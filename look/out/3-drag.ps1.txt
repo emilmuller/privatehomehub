@@ -1,0 +1,31 @@
+--- before
+3708 684x756 at 618,144 [GpuiFast::Window]    <- in front
+1984 1920x48 at 0,1032 [Shell_TrayWnd] 
+10180 1129x635 at 122,130 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+1984 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10180 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+3708 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+3708 362x172 at 1548,200 [GpuiFast::Window] Weather
+3708 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+1984 1920x1080 at 0,0 [Progman] Program Manager
+1729 286
+--- dropped
+3708 684x756 at 618,144 [GpuiFast::Window]    <- in front
+1984 1920x48 at 0,1032 [Shell_TrayWnd] 
+10180 1129x635 at 122,130 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+1984 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10180 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+3708 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+3708 362x172 at 848,330 [GpuiFast::Window] Weather
+3708 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+1984 1920x1080 at 0,0 [Progman] Program Manager
+--- snapped
+3708 684x756 at 618,144 [GpuiFast::Window]    <- in front
+1984 1920x48 at 0,1032 [Shell_TrayWnd] 
+10180 1129x635 at 122,130 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+1984 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10180 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+3708 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+3708 362x172 at 848,330 [GpuiFast::Window] Weather
+3708 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+1984 1920x1080 at 0,0 [Progman] Program Manager

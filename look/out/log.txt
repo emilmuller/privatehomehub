@@ -4,3 +4,4 @@
 14:30:25 built hub-test-home: 0
 14:31:36 did 1-start.ps1: 0
 14:32:14 did 2-app.ps1: 0
+14:32:34 did 3-drag.ps1: 0
