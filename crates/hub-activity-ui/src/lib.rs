@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, SharedString, Window, div, px};
 use hub_app::{
-    Account, AskHub, HomeAssistant, Loaded, Section, change_details, failure, on_change, seen_by, turn_back,
+    Account, AskHub, HomeAssistant, Loaded, Section, Seen, change_details, failure, on_change, seen_by, turn_back,
     words::{day_name, many},
 };
 use hub_chat_ui::model_input;
@@ -32,8 +32,9 @@ use hub_views::{
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-pub const ACTIVITY: Section =
-    Section::new("activity", "Activity", Icon::History, |_, cx| cx.new(Activity::new).into()).setting();
+pub const ACTIVITY: Section = Section::new("activity", "Activity", Icon::History, |_, cx| cx.new(Activity::new).into())
+    .seen(Seen::Each)
+    .setting();
 
 const WIDTH: f32 = 620.;
 /// Fields that stand under the title. All of them are there after a press.
@@ -218,9 +219,7 @@ impl Activity {
         if let Some(for_whom) = item.person.as_ref().filter(|by| item.by == By::Assistant && Some(by.id) != me) {
             caption.push(format!("For {}", for_whom.name));
         }
-        if item.audience != Audience::Home {
-            caption.push(seen_by(item.audience, cx).to_string());
-        }
+        caption.push(seen_by(item.audience, cx).to_string());
         match only {
             Some(change) => {
                 if let [thing] = &change.things[..] {

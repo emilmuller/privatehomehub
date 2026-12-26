@@ -21,6 +21,7 @@ mod pictures;
 mod player;
 mod portrait;
 mod restore_points;
+mod roll;
 mod shelf;
 mod shot;
 mod slides;

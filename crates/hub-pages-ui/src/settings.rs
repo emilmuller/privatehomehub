@@ -274,7 +274,12 @@ impl Render for Settings {
                         ),
                 ),
             )
-            .child(div().flex_1().min_w_0().h_full().child(turns("setting", self.page.clone(), window, cx)))
+            .child(div().flex_1().min_w_0().h_full().child(self.section.signed(turns(
+                "setting",
+                self.page.clone(),
+                window,
+                cx,
+            ))))
     }
 }
 

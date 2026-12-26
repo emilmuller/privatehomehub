@@ -1,0 +1,20 @@
+[package]
+name = "hub-viewer-ui"
+description = "Looking at one thing after the other in a window of its own"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+gpui-kit.workspace = true
+hub-app.workspace = true
+hub-client.workspace = true
+hub-tasks.workspace = true
+hub-ui.workspace = true
+image.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

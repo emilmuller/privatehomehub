@@ -1,4 +1,9 @@
-use std::{collections::HashSet, rc::Rc, sync::OnceLock, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::OnceLock,
+    time::Duration,
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -7,7 +12,7 @@ use gpui_kit::{
     WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::tab_row};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -399,8 +404,8 @@ impl ParentElement for TitleBar {
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let buttons = window_buttons(window, cx);
-        div()
+        let (buttons, tabs) = (window_buttons(window, cx), tab_row(window, cx));
+        let bar = div()
             .id("title-bar")
             .relative()
             .flex()
@@ -433,7 +438,8 @@ impl RenderOnce for TitleBar {
                     .children(self.children),
             )
             // They have to be read on what is dark as well.
-            .children(buttons)
+            .children(buttons);
+        div().flex().flex_col().flex_none().w_full().child(bar).children(tabs)
     }
 }
 
@@ -531,17 +537,36 @@ impl Control {
         matches!(self, Self::Maximize | Self::Restore)
     }
 
-    fn act(self, window: &mut Window) {
+    fn act(self, window: &mut Window, cx: &mut App) {
         match self {
             Self::Minimize => window.minimize_window(),
             Self::Maximize | Self::Restore => window.zoom_window(),
-            Self::Close => close(window),
+            Self::Close => close(window, cx),
         }
     }
 }
 
+type BeforeClosing = fn(&mut Window, &mut App) -> bool;
+
+/// What to ask before a window closes, see [`before_closing`].
+#[derive(Default)]
+struct Asked(HashMap<WindowId, BeforeClosing>);
+
+impl Global for Asked {}
+
+/// Calls this whenever somebody closes this window, with our button or with what their system has for it. It stays open if
+/// that says no.
+pub fn before_closing(window: &mut Window, cx: &mut App, can_close: BeforeClosing) {
+    cx.default_global::<Asked>().0.insert(window.window_handle().window_id(), can_close);
+    window.on_window_should_close(cx, can_close);
+}
+
+pub(crate) fn forget(window: WindowId, cx: &mut App) {
+    cx.default_global::<Asked>().0.remove(&window);
+}
+
 /// Closes a window as its system does, so that it hears of it before, as a call does that hangs up.
-fn close(window: &mut Window) {
+fn close(window: &mut Window, cx: &mut App) {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::{
@@ -557,7 +582,10 @@ fn close(window: &mut Window) {
             }
         }
     }
-    window.remove_window();
+    let asked = cx.try_global::<Asked>().and_then(|asked| asked.0.get(&window.window_handle().window_id())).copied();
+    if asked.is_none_or(|can_close| can_close(window, cx)) {
+        window.remove_window();
+    }
 }
 
 /// What the buttons of a window take in its upper left corner, before anything else begins. Only a Mac has them there.
@@ -620,7 +648,7 @@ fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl Into
             })
             .when(!cfg!(target_os = "windows") || !control.has_snap_layouts(), |this| {
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, window, _| control.act(window))
+                    .on_click(move |_, window, cx| control.act(window, cx))
             })
             .map(|this| match &style.window_font {
                 Some(font) => this

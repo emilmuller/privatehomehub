@@ -129,7 +129,7 @@ pub fn set_tabs(
     cx.default_global::<TabRows>().0.insert(window.window_handle().window_id(), row);
 }
 
-fn tab_row(window: &mut Window, cx: &mut App) -> Option<Div> {
+pub(crate) fn tab_row(window: &mut Window, cx: &mut App) -> Option<Div> {
     let (draw, open) = tab_row_of(window, cx)?.draw(cx, |row, cx| {
         row.springs.begin(cx);
         let open = row.springs.send(&mut row.height, f32::from(row.is_open), USUAL_SPRING, 0.004).clamp(0., 1.);
@@ -165,6 +165,7 @@ pub fn forget_window(window: WindowId, cx: &mut App) {
     arranged::forget(window, cx);
     drawer::forget(window, cx);
     window_glass::forget(window, cx);
+    crate::window::forget(window, cx);
 }
 
 /// What the button in the corner of the windows does. The app sets it.
@@ -246,6 +247,42 @@ const ROOM_FOR_ONE_LINE: f32 = 560.;
 const LIST: f32 = 280.;
 /// A list that hangs under its name is a little wider than most are beside a page.
 const LEAST_UNDER_NAME: f32 = 250.;
+
+/// Said to a whole page: what stands beside its title, whatever that says at the moment. See [`with_title_sign`].
+#[derive(Clone)]
+struct BesideTitle {
+    of: SharedString,
+    draw: Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>,
+}
+
+impl PartialEq for BesideTitle {
+    fn eq(&self, other: &Self) -> bool {
+        self.of == other.of
+    }
+}
+
+/// Puts something small beside the title of a page, such as who can see everything on it. A page can have several titles
+/// over time, and one above a list beside another. Each of them gets it, and the page doesn't have to know. `of` says which
+/// sign it is, because one that stays the same isn't drawn again.
+pub fn with_title_sign(
+    of: impl Into<SharedString>,
+    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    page: impl IntoElement,
+) -> impl IntoElement {
+    Says(BesideTitle { of: of.into(), draw: Rc::new(draw) }, page.into_any_element())
+}
+
+/// The place for it, right after the words of a title. It takes no room when there is nothing.
+#[derive(IntoElement)]
+pub(crate) struct TitleSign;
+
+impl RenderOnce for TitleSign {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let beside = window.surroundings::<BesideTitle>().cloned();
+        let sign = beside.map(|beside| div().ml(px(10.)).child((beside.draw)(window, cx)));
+        div().relative().flex_none().occlude().children(sign)
+    }
+}
 
 /// Something that people do on a [`Toolbar`].
 struct Tool {
@@ -535,7 +572,8 @@ impl RenderOnce for Toolbar {
         let is_place = folds && lead.is_none() && !self.title.is_empty();
         let name = places.clone().or_else(|| is_place.then(|| self.title.clone())).filter(|_| lead.is_none());
         let before = places.filter(|_| lead.is_some()).map(WhereButton);
-        let has_title = name.is_some() || !self.title.is_empty() || self.detail.is_some() || self.sign.is_some();
+        let has_words = name.is_some() || !self.title.is_empty();
+        let has_title = has_words || self.detail.is_some() || self.sign.is_some();
         let inner = self.inner && !folds;
         // Its list slides out of the window while somebody hides it, and what takes its place comes from the same side.
         let shown = if inner { list_shown(window, cx) } else { 0. };
@@ -642,7 +680,10 @@ impl RenderOnce for Toolbar {
             .children(before)
             .children(lead)
             // Something else can be in its place, such as a path.
-            .children(has_title.then(|| div().flex().min_w_0().pr(px(8.)).child(title)))
+            .children(has_title.then(|| {
+                let sign = has_words.then_some(TitleSign);
+                div().flex().items_center().min_w_0().pr(px(8.)).child(title).children(sign)
+            }))
             .children(on_the_bar(self.left));
         let right = on_the_bar(self.right);
         let bar = div()
@@ -858,7 +899,9 @@ pub fn list_title(title: impl Into<SharedString>, tools: Tools, cx: &App) -> Div
         .pl(px(16.))
         .pr(px(10.))
         .child(drag_area())
-        .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title.into()))
+        .child(div().relative().min_w_0().truncate().text_subtitle(&style).child(title.into()))
+        .child(TitleSign)
+        .child(div().flex_1().min_w(px(10.)))
         .child(div().relative().flex().items_center().gap(px(4.)).occlude().child(tools))
 }
 

@@ -241,7 +241,8 @@ pub(super) async fn came_along(work: &Work, id: FileId, found: &Found, asked: &A
     };
     let text = format!("# {about}, {}\n{}", size(&read.pages), written(&read.pages, glance, asked));
     let is_picture = !is_heard && (read.unseen || characters(&read.pages) == 0);
-    let left = missing(hub_files::can_read(&loose.name, &loose.mime, found.size), read.unseen, read.is_cut, &read.pages);
+    let left =
+        missing(hub_files::can_read(&loose.name, &loose.mime, found.size), read.unseen, read.is_cut, &read.pages);
     let mut opened = opened(text + &left + if is_heard { HEARD } else { "" });
     if is_picture && asked.find.is_none() {
         opened.pictures = files.look_at_loose(&loose, closely(asked, &pages)).await.0;

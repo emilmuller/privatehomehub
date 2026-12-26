@@ -93,7 +93,7 @@ mod who;
 mod windows;
 pub mod words;
 
-pub use access::{AccessChip, Fact, stands};
+pub use access::{AccessChip, Fact, seen_sign, stands};
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders, ask_where_to};
@@ -149,7 +149,7 @@ pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_not
 pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, CONNECTIONS, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
-    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
+    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Seen, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
     go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, hide_shared, share};
@@ -160,17 +160,19 @@ pub use to_dos::{
     TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
 };
 pub use told::Told;
-pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, say_here, undo, went_wrong};
+pub use undo::{
+    can_restore, can_undo, did_not_work, gone, gone_and, is_anything_done, keep_clear, say_here, undo, went_wrong,
+};
 pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
-    InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
-    count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame, frame_on, gather,
-    had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy, keep_windows_for_later, known_place,
-    new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame,
-    remember_window, reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in,
-    stay_on_top, tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets,
-    window_used_last,
+    Asks, InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, close_window,
+    connection_line, count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame,
+    frame_on, gather, had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy,
+    keep_windows_for_later, known_place, new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set,
+    own_section, own_window, plain_frame, remember_window, reopen_windows, save_window_set, save_windows, show,
+    show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place,
+    when_none_is_left, window_count, window_sets, window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};

@@ -49,6 +49,13 @@ impl WeatherPlace {
         is_same_place(self.place.as_ref(), place)
     }
 
+    /// Who can see that it is in the list. None as long as nobody added it.
+    pub fn seen_by(&self) -> Option<Audience> {
+        let saved = self.saved.as_ref().map(|saved| saved.audience);
+        let saved = saved.or_else(|| Some(self.calendars.first()?.audience));
+        saved.or(self.place.is_none().then_some(Audience::Home))
+    }
+
     /// Whether it stays in the list when somebody has seen enough of it.
     pub fn is_kept(&self) -> bool {
         self.saved.is_some() || !self.calendars.is_empty()

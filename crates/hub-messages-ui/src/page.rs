@@ -20,7 +20,7 @@ use hub_client::{
     protocol::Audience,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
+    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Portrait, RightClickMenu, Scrolls,
     StyledText, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
     motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
 };
@@ -29,7 +29,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    MESSAGES,
+    MESSAGES, album,
     assistants::ai_face,
     calls,
     chats::Chats,
@@ -938,8 +938,8 @@ pub fn thing(chat: &str, cx: &mut App) -> Option<Thing> {
         let page = move |window: &mut Window, cx: &mut App| Messages::back_to(Some(spot), window, cx);
         return Some(MESSAGES.thing_at(whole(Some(spot)), page));
     }
-    if let Some(old) = old::thing(chat, cx) {
-        return Some(old);
+    if let Some(thing) = album::thing(chat, cx).or_else(|| old::thing(chat, cx)) {
+        return Some(thing);
     }
     Some(thing_of(chat.parse().ok()?, cx))
 }

@@ -8259,6 +8259,7 @@ dependencies = [
  "hub-talk-ui",
  "hub-tasks",
  "hub-ui",
+ "hub-viewer-ui",
  "hub-views",
  "image",
  "jiff 1.1.1",
@@ -8884,6 +8885,7 @@ dependencies = [
  "hub-sites",
  "hub-tasks",
  "hub-ui",
+ "hub-viewer-ui",
  "hub-views",
  "hub-wiki-ui",
  "image",
@@ -9029,10 +9031,12 @@ dependencies = [
  "hub-position",
  "hub-tasks",
  "hub-ui",
+ "hub-viewer-ui",
  "hub-views",
  "hub-words",
  "image",
  "jiff 1.1.1",
+ "tempfile",
  "thumbhash",
  "tokio",
  "tracing",
@@ -10360,6 +10364,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-viewer-ui"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-tasks",
+ "hub-ui",
+ "image",
+ "uuid",
+]
+
+[[package]]
 name = "hub-views"
 version = "0.1.0"
 dependencies = [
@@ -10537,6 +10555,7 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-connectors-ui",
+ "hub-disk",
  "hub-elements-ui",
  "hub-find-ui",
  "hub-ui",

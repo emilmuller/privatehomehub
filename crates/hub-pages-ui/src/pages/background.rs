@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Toggled, Window, div, px};
-use hub_app::{Account, For, HomeBackground, Loaded, Part, Section, awaited, on_awaited, on_change};
+use hub_app::{Account, For, HomeBackground, Loaded, Part, Section, Seen, awaited, on_awaited, on_change};
 use hub_client::{
     Session,
     protocol::{
@@ -22,6 +22,7 @@ use crate::device::device;
 pub const BACKGROUND: Section = Section::new("background", "Background", Icon::Named("wallpaper"), |window, cx| {
     cx.new(|cx| BackgroundPage::new(window, cx)).into()
 })
+.seen(Seen::App)
 .setting()
 .parts(&[PHOTO, SCENE]);
 

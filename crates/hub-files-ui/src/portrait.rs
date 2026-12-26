@@ -25,15 +25,12 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
     for_screen, open_dialog, progress_ring_on, smooth,
 };
+use hub_viewer_ui::framed;
 use hub_views::photos::portrait::Cut;
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
 
-use crate::{
-    cover::{framed, photo},
-    files::as_photo,
-    pictures::Pictures,
-};
+use crate::{cover::photo, files::as_photo, pictures::Pictures};
 
 const WIDTH: Pixels = px(640.);
 /// The square that a picture lies in, and how far the frame stays away from its edges.

@@ -25,7 +25,7 @@ mod words;
 use std::time::Duration;
 
 use gpui_kit::{Context, Task};
-use hub_app::Section;
+use hub_app::{Section, Seen};
 use hub_ui::Icon;
 pub use widget::widget;
 pub use words::{icon, warmth};
@@ -38,6 +38,7 @@ pub const WEATHER: Section = Section::new("weather", "Weather", Icon::Named("wea
     page.update(cx, |page, cx| page.take_keys(window, cx));
     page.into()
 })
+.seen(Seen::Each)
 .about("Forecast, sun and moon")
 .size(1180., 800.);
 

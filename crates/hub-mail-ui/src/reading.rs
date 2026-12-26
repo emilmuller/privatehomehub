@@ -69,7 +69,6 @@ use crate::{
     labels, leaving, links,
     looks::Looks,
     post::Post,
-    viewer::Viewer,
     who::{self, Act, Subject},
 };
 
@@ -126,8 +125,6 @@ pub struct Reading {
     handled: Option<Entity<Arrivals>>,
     /// What came with the mails, in small.
     looks: Entity<Looks>,
-    /// One of the files, over the whole window.
-    viewer: Option<(Entity<Viewer>, Subscription)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,17 +220,8 @@ impl Reading {
             letter: None,
             handled: None,
             looks: Looks::of(cx),
-            viewer: None,
         };
         cx.observe(&this.looks, |_, _, cx| cx.notify()).detach();
-        // Nobody sees the page behind the viewer.
-        cx.observe_self(|this, cx| {
-            if let Some((viewer, _)) = &this.viewer {
-                let (is_busy, said) = (this.busy == Some(Busy::Opening), this.said.clone());
-                viewer.update(cx, |viewer, cx| viewer.say(is_busy, said, cx));
-            }
-        })
-        .detach();
         this.load(cx);
         this.find_letter(cx);
         this
@@ -1438,6 +1426,6 @@ impl Render for Reading {
                         .child(div().pt(px(8.)).child(below)),
                 ),
         );
-        whole.children(leads_to).children(self.viewer.as_ref().map(|(viewer, _)| viewer.clone()))
+        whole.children(leads_to)
     }
 }

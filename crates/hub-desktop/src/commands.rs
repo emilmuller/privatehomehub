@@ -2,7 +2,8 @@
 
 use gpui_kit::{Action, App, KeyBinding, Window, actions};
 use hub_app::{
-    Account, bring_back, close_tab, new_tab, next_tab, save_windows, show_twice, stay_on_top, tab_to_window, undo,
+    Account, bring_back, close_tab, close_window, new_tab, next_tab, save_windows, show_twice, stay_on_top,
+    tab_to_window, undo,
 };
 use hub_pages_ui::{dock, leads, sections::creates};
 use hub_ui::{cancel, main_key, toggle_list};
@@ -85,7 +86,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowShortcuts, cx| in_front(cx, shortcuts::show));
     cx.on_action(|_: &NewTab, cx| in_front(cx, new_tab));
     cx.on_action(|_: &CloseTab, cx| in_front(cx, close_tab));
-    cx.on_action(|_: &CloseWindow, cx| in_front(cx, |window, _| window.remove_window()));
+    cx.on_action(|_: &CloseWindow, cx| in_front(cx, close_window));
     cx.on_action(|_: &NextTab, cx| in_front(cx, |window, cx| next_tab(true, window, cx)));
     cx.on_action(|_: &TabBefore, cx| in_front(cx, |window, cx| next_tab(false, window, cx)));
     cx.on_action(|_: &ShowTwice, cx| in_front(cx, show_twice));

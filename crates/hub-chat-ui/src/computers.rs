@@ -7,7 +7,7 @@ use gpui_kit::component::input::{OtpEvent, OtpState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, SharedString, Task, Window, div, px};
 use hub_app::{
-    Account, AskHub, Loaded, Section, failure, keep_in, on_change, online, rename_device_button, words::ago,
+    Account, AskHub, Loaded, Section, Seen, failure, keep_in, on_change, online, rename_device_button, words::ago,
 };
 use hub_client::{
     Choosing,
@@ -26,7 +26,9 @@ use uuid::Uuid;
 use crate::{assistant::Assistant, hands, this_computer};
 
 pub const COMPUTERS: Section =
-    Section::new("ai-computers", "Computers", Icon::Laptop, |window, cx| Computers::of(window, cx).into()).setting();
+    Section::new("ai-computers", "Computers", Icon::Laptop, |window, cx| Computers::of(window, cx).into())
+        .seen(Seen::App)
+        .setting();
 
 /// What somebody turns on at a computer before they can use it from elsewhere.
 pub(crate) const SHARE: &str = "Use from my other devices";

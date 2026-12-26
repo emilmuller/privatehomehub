@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Window, div, px};
-use hub_app::{Part, Section};
+use hub_app::{Part, Section, Seen};
 use hub_client::protocol::front::{ChosenBy, HomeKind};
 use hub_day_ui::Front;
 use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, on_desktop, on_off, page, row};
@@ -11,6 +11,7 @@ use crate::{device::device, look};
 /// Windows has a place for widgets, and everything else has Home.
 pub const HOME_SCREEN: Section =
     Section::new("home-screen", NAME, ICON, |window, cx| cx.new(|cx| HomeScreenPage::new(window, cx)).into())
+        .seen(Seen::App)
         .setting()
         .parts(PARTS);
 

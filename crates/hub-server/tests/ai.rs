@@ -5964,7 +5964,9 @@ async fn it_runs_python_on_the_hub_itself() {
         last if last.contains("Save it") => call("save_to_hub", json!({ "paths": ["warmest.txt"] })),
         last if last.contains("Look again") => call("list_files", json!({})),
         last if last.contains("Build it") => call("run_command", json!({ "command": "echo two > two.txt" })),
-        last if last.contains("calculate") => call("run_python", json!({ "purpose": "Adding", "code": "print(20 + 22)" })),
+        last if last.contains("calculate") => {
+            call("run_python", json!({ "purpose": "Adding", "code": "print(20 + 22)" }))
+        }
         _ if seen.last_is_result() => say(&format!("Result: {}", seen.last())),
         _ => say("Here it is."),
     })
