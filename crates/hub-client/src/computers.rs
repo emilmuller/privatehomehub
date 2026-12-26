@@ -10,7 +10,7 @@ use hub_crypto::{
     device::{DeviceKey, DevicePublicKey},
 };
 use hub_protocol::{
-    Audience, Bytes, File, HubInfo, HubKey, Place,
+    Audience, Bytes, HubInfo, HubKey, Kept, Place,
     ai::{
         computer::{ComputerNews, RunningCommand},
         computers::{
@@ -283,7 +283,7 @@ impl Ai {
     }
 
     /// Puts a file that the AI has made on a computer of this person among their own files on the hub.
-    pub async fn keep_file(&self, computer: Uuid, file: &KeepFile) -> Result<File, Error> {
+    pub async fn keep_file(&self, computer: Uuid, file: &KeepFile) -> Result<Kept, Error> {
         self.post(&format!("/computers/{computer}/keep"), file).await
     }
 }

@@ -54,6 +54,7 @@ mod presses;
 mod previews;
 mod programs;
 mod projects;
+mod put_away;
 mod questions;
 mod recorder;
 mod routes;
@@ -688,20 +689,15 @@ impl Agents {
         whose: Whose,
         who: Option<(Uuid, Uuid)>,
     ) -> Result<Vec<Candidate>, AskError> {
-        let mut line = self.line_for(who, what.is_for()).await?;
-        let may = |one: &Candidate| self.0.shared.consents.allows(what, whose, &one.choice);
-        // When the one that people know of may not, another one that steps in for it does not either.
-        if !line.first().is_some_and(may) {
-            return Err(AskError::NoModel);
-        }
-        line.retain(may);
-        Ok(line)
+        let line = self.0.shared.consents.allowed(what, whose, self.line_for(who, what.is_for()).await?);
+        if line.is_empty() { Err(AskError::NoModel) } else { Ok(line) }
     }
 
     /// Whether the AI may look at everything of `whose` that there is to ask about. Says nothing about who decides it.
     async fn may_see(&self, whose: Whose, who: Option<(Uuid, Uuid)>) -> Vec<AiMaySee> {
         let mut all = Vec::new();
-        for what in AiSees::ALL {
+        // Nobody uploads something for others without choosing them.
+        for what in AiSees::ALL.into_iter().filter(|what| *what != AiSees::Uploads || who.is_some()) {
             let line = self.line_for(who, what.is_for()).await.unwrap_or_default();
             let (model, price) = line.into_iter().next().map(|one| (one.choice, Price::of(&one.model))).unzip();
             let consents = &self.0.shared.consents;
@@ -711,7 +707,7 @@ impl Agents {
             });
             let most = match what {
                 AiSees::Photos => price.flatten().map(|_| hub_files::FREELY),
-                AiSees::Other => None,
+                AiSees::Uploads | AiSees::Other => None,
             };
             let space = match (whose, who) {
                 (_, Some(_)) => Audience::Private,
