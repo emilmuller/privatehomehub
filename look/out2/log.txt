@@ -1,2 +1,3 @@
 16:39:00 began on 10.0.26100.0
 16:39:07 the desktop
+17:07:45 built hub-desktop: 0
