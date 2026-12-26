@@ -1,11 +1,14 @@
 //! What people work on for longer, see [`crate::projects`].
 
-use hub_protocol::projects::{NewProject, Project, ProjectChange};
+use hub_protocol::{
+    Audience,
+    projects::{NewProject, Project, ProjectChange},
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Spot, Work, is_helper, open::Opened, sharing, skill::Edit};
+use super::{Failure, Job, Output, Place, Request, Spot, Work, is_helper, open::Opened, sharing, skill::Edit};
 use crate::{
     books::Talk,
     projects::{self, ProjectError},
@@ -18,8 +21,9 @@ pub(super) async fn list(work: &Work) -> Result<Opened, Failure> {
     if all.is_empty() {
         return Ok(Opened::new("There are no projects yet.", Secrecy::Open));
     }
-    let text = all.iter().map(|project| format!("- {}", projects::in_short(project))).collect::<Vec<_>>();
-    Ok(Opened::new(text.join("\n"), all.iter().any(|project| project.private)))
+    let groups = work.account.groups.names().await?;
+    let text = all.iter().map(|project| format!("- {}", projects::in_short(project, &groups))).collect::<Vec<_>>();
+    Ok(Opened::new(text.join("\n"), all.iter().map(|project| project.audience).collect::<Secrecy>()))
 }
 
 /// What is written about a project, what belongs to it, and its conversations.
@@ -52,10 +56,9 @@ pub struct SaveInput {
     /// the new text is added at the end.
     #[serde(default)]
     edits: Vec<Edit>,
-    /// Whether everybody at home has it, with their own conversations. New ones are only for the person if you do not say
-    /// so.
+    /// Who has it, each with their own conversations. A new one is only for the person when left out.
     #[serde(default)]
-    shared: Option<bool>,
+    visible_to: Option<Place>,
     /// Whether the conversation that you are in belongs to it from now on. False takes it out.
     #[serde(default)]
     this_conversation: Option<bool>,
@@ -128,17 +131,20 @@ impl Job for SaveProject {
             let question = format!("Move this chat to “{name}”, where I can work on your computer?");
             return Ok(Some(request(question, computer.folder.clone())));
         }
-        let is_shared = known.as_ref().is_some_and(|project| !project.private);
-        if input.shared == Some(true) && !is_shared && known.is_some() {
-            let known = known.into_iter().map(|project| format!("{}\n\n{}", project.name, project.about));
-            let details = known.chain([input.details()]).collect::<Vec<_>>().join("\n\n");
-            return Ok(Some(request("Share this project with everyone at home?".into(), details.trim().into())));
+        let now = known.as_ref().map_or(Audience::Private, |project| project.audience);
+        let spot = match &input.visible_to {
+            Some(place) => place.find(&work.account).await?,
+            None => now.into(),
+        };
+        if let Some(known) = known.filter(|_| spot != now.into() && spot != Audience::Private.into()) {
+            let question = format!("Share this project with {}?", spot.who(&work.account).await?);
+            let details = [known.name, known.about, input.details()].join("\n\n");
+            return Ok(Some(request(question, details.trim().into())));
         }
-        if input.shared.unwrap_or(is_shared) && input.writes() {
-            let question = |who: &str| format!("Update a project that {who} can see?");
-            return sharing(work, &[Spot::HOME], question, input.details()).await;
+        if !input.writes() {
+            return Ok(None);
         }
-        Ok(None)
+        sharing(work, &[spot], |who| format!("Update a project that {who} can see?"), input.details()).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -147,6 +153,10 @@ impl Job for SaveProject {
         if input.about.is_some() && !input.edits.is_empty() {
             return Err(Failure("Give either the text or edits".into()));
         }
+        let audience = match &input.visible_to {
+            Some(place) => Some(place.find(account).await?.made(account).await?),
+            None => None,
+        };
         let project = match input.project {
             Some(id) => {
                 let known = account.project(id).await?;
@@ -159,7 +169,7 @@ impl Job for SaveProject {
                     name: input.name,
                     icon: input.icon,
                     about,
-                    private: input.shared.map(|shared| !shared),
+                    audience,
                     archived: input.put_away,
                     ..Default::default()
                 };
@@ -173,7 +183,7 @@ impl Job for SaveProject {
                         true => input.about.unwrap_or_default(),
                         false => super::skill::edited("", &input.edits)?,
                     },
-                    private: input.shared != Some(true),
+                    audience: audience.unwrap_or(Audience::Private),
                     ..Default::default()
                 };
                 account.make_project(new, is_open).await?
@@ -194,6 +204,6 @@ impl Job for SaveProject {
         if let Some(belongs) = input.this_conversation {
             account.put_into_project(work.talk.shown.id, belongs.then_some(id)).await?;
         }
-        Ok(format!("Saved. {}", projects::in_short(&project)).into())
+        Ok(format!("Saved. {}", projects::in_short(&project, &account.groups.names().await?)).into())
     }
 }

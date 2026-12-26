@@ -12,10 +12,11 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, failure, online, show as show_thing, words::short_time};
+use hub_app::{Account, failure, online, seen_by_icon, show as show_thing, words::short_time};
 use hub_client::{
     Error, Session,
     protocol::{
+        Audience,
         ai::{Conversation, ConversationChange, ConversationKind, ConversationState},
         projects::Project,
         search::{Find, Found},
@@ -404,7 +405,8 @@ impl Page {
                 this.project_menu(id, event.position(), window, cx);
             },
         ));
-        let whose = (!project.private).then(|| Icon::People.size(px(12.)).flex_none().text_color(c.text_tertiary));
+        let whose = (project.audience != Audience::Private)
+            .then(|| seen_by_icon(project.audience).size(px(12.)).flex_none().text_color(c.text_tertiary));
         let dropped = c.selected;
         let head = div()
             .id(("project", number))

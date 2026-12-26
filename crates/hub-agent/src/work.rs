@@ -254,8 +254,8 @@ impl Thread {
         let last = ids.last().copied();
         let scene = Scene::of(&account, talk).await?;
         let setup = context::setup(&account, talk, &scene).await?;
-        let is_own = scene.is_private() || letters.iter().any(|letter| letter.private);
-        let secrecy = talk.secrecy.clone().and(is_own.into());
+        let of_the_letters = Secrecy::from(letters.iter().any(|letter| letter.private));
+        let secrecy = talk.secrecy.clone().and(scene.secrecy()).and(of_the_letters);
 
         let mut bodies = Vec::new();
         if context::differs(self.path(), &setup) {

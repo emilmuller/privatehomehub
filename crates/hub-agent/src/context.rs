@@ -234,11 +234,11 @@ impl Scene {
         Ok(Self { project: project?, around })
     }
 
-    /// Whether the AI hears something private here before anybody says anything. Files on somebody's own computer are as
-    /// private as it gets, unless the AI has made all of them here.
-    pub fn is_private(&self) -> bool {
-        self.around.as_ref().is_some_and(|around| !around.is_all_own)
-            || self.project.as_ref().is_some_and(|project| project.is_private)
+    /// Who may know what the AI hears here before anybody says anything. Files on somebody's own computer are as private as
+    /// it gets, unless the AI has made all of them here.
+    pub fn secrecy(&self) -> Secrecy {
+        let of_the_project = self.project.as_ref().map(|project| project.secrecy.clone()).unwrap_or_default();
+        of_the_project.and(self.around.as_ref().is_some_and(|around| !around.is_all_own).into())
     }
 }
 
@@ -375,7 +375,7 @@ pub async fn news(
         topics.push(("How helpers work".into(), helpers::guide(account, talk).await?));
     }
     if let Some(project) = &scene.project {
-        topics.extend(project.topics(account, talk, private).await?);
+        topics.extend(project.topics(account, talk, secrecy).await?);
     }
     topics.extend(knowledge::topics(account, secrecy, talk.is_in_a_folder).await?);
     if let Some(all) = instructions::differs_in_private(account, secrecy).await? {
