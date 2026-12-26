@@ -1,11 +1,11 @@
-//! The posts, each as a text with its photos and with what others said about it.
+//! The posts and the notes on the wall, each as a text with its photos and with what others said about it.
 
 use std::{collections::HashMap, path::Path};
 
 use hub_client::{
     Error,
     protocol::{
-        History, Post,
+        History, Note, Post,
         data::{FileCopy, FilesCopy, POSTS},
     },
 };
@@ -28,6 +28,8 @@ impl Export<'_> {
     /// folder `name`, and photos that are only here because of a post are added to `files`.
     pub async fn posts(&mut self, to: &Path, name: &str, exact: &Path, files: &mut FilesCopy) -> Result<(), Error> {
         let mut posts = self.session.all_posts().await?;
+        posts.extend(self.session.notes().await?.notes);
+        posts.extend(self.session.removed_notes().await?);
         posts.retain(|post| post.author.home.is_none() && (post.is_mine || self.wanted.shared));
         let mut places: HashMap<Uuid, String> = files.files.iter().map(|file| (file.id, file.path.clone())).collect();
         let mut names = Names::default();
@@ -58,7 +60,8 @@ impl Export<'_> {
         tokio::fs::create_dir_all(to.join(folder)).await.map_err(crate::disk)?;
         self.session.download(id, &to.join(&path)).await?;
         self.outcome.files += 1;
-        let photo = History { taken_at: Some(photo.taken_at), place: photo.place, is_complete: true, ..History::default() };
+        let photo =
+            History { taken_at: Some(photo.taken_at), place: photo.place, is_complete: true, ..History::default() };
         Ok(FileCopy { id, path, photo: Some(photo) })
     }
 }
@@ -71,6 +74,11 @@ fn title(post: &Post) -> String {
 
 fn markdown(post: &Post, photos: impl Iterator<Item = String>) -> String {
     let mut text = format!("**{}**, {}\n", post.author.name, moment(post.at));
+    match &post.note {
+        Some(Note { removed_at: Some(at), .. }) => text += &format!("\nNote, removed from the wall {}\n", moment(*at)),
+        Some(_) => text += "\nNote on the wall\n",
+        None => {}
+    }
     if !post.text.is_empty() {
         text += &format!("\n{}\n", post.text);
     }

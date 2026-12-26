@@ -231,7 +231,7 @@ fn from_a_hub(found: &Found, choices: &Choices, rows: &mut Rows) {
     if posts > 0 {
         rows.add(
             Icon::Named("posts"),
-            words::many(posts, "post", "posts"),
+            words::many(posts, "post or note", "posts and notes"),
             "Visible to everyone at home",
             None,
             Some((choices.with_posts, Box::new(|choices, on| choices.with_posts = on))),

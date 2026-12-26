@@ -15,7 +15,8 @@ use hub_client::{
     Error, OldChatWriter, OldMessage, Prepared, Session, Source,
     messenger::Attachment,
     protocol::{
-        Audience, Bytes, FileKind, History, NewFolder, NewPost, NewUpload, Post, TreeItem, UploadState,
+        Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, TreeItem,
+        UploadState,
         data::{ChatCopy, DataCopy},
         wiki::{SaveWikiPage, WikiPage},
     },
@@ -33,6 +34,7 @@ use uuid::Uuid;
 
 use crate::{
     CalendarFile, Chat, Data, Entry, Found, Id, OtherFile, Photo, Several, Unfinished,
+    hub::comes_along,
     journal::{Journal, short},
     moment,
 };
@@ -630,20 +632,32 @@ impl Import {
         Ok(())
     }
 
-    /// The posts of this person, the oldest first. The hub knows each of them again.
+    /// The posts and notes of this person, the oldest first. The hub knows each of them again.
     async fn posts(&self, posts: &Several) -> Result<(), Error> {
         self.tell(|progress| progress.now = "Posts".into());
         let posts: Vec<Post> = serde_json::from_str(&self.of_a_hub(posts.file).await?).map_err(|_| Error::Protocol)?;
-        let here: HashSet<Uuid> =
-            self.here.lock().unwrap_or_else(PoisonError::into_inner).values().copied().collect();
-        for post in posts.into_iter().rev().filter(|post| post.is_mine) {
+        let here: HashSet<Uuid> = self.here.lock().unwrap_or_else(PoisonError::into_inner).values().copied().collect();
+        for post in posts.into_iter().rev().filter(comes_along) {
             let photos: Vec<Uuid> = post.photos.iter().map(|photo| photo.id).filter(|id| here.contains(id)).collect();
             if photos.is_empty() && post.text.trim().is_empty() {
                 continue;
             }
             let name = post.text.lines().next().unwrap_or("Post").to_owned();
-            let new = NewPost { id: Some(post.id), text: post.text, photos, homes: vec![], at: Some(post.at) };
-            let written = patiently!(self, self.session.write_post(&new).await);
+            let (id, text, at) = (Some(post.id), post.text, Some(post.at));
+            let written = match post.note {
+                Some(Note { color, until, .. }) => {
+                    if until.is_some_and(|until| until <= Timestamp::now()) {
+                        continue;
+                    }
+                    let stays = until.map_or(NoteStays::UntilRemoved, NoteStays::Until);
+                    let new = NewNote { id, text, photos, color: Some(color), stays, at };
+                    patiently!(self, self.session.write_note(&new).await)
+                }
+                None => {
+                    let new = NewPost { id, text, photos, homes: vec![], at };
+                    patiently!(self, self.session.write_post(&new).await)
+                }
+            };
             if self.note(&name, written)?.is_some() {
                 self.tell(|progress| progress.outcome.posts += 1);
             }

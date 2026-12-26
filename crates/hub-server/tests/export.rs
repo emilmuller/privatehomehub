@@ -9,7 +9,7 @@ use hub_client::{
     Topic,
     messenger::{Attachment, ChatKind, Content, Text},
     protocol::{
-        Audience, NewAlbum, NewFolder, NewPost, ProblemCode,
+        Audience, NewAlbum, NewFolder, NewNote, NewPost, NoteStays, ProblemCode,
         ai::{Content as Said, EntryBody},
         calendar::{EventDetails, EventStatus, When},
         contacts::{Contact, Way, Ways},
@@ -150,7 +150,8 @@ async fn people_take_their_things_along() {
         "Wiki/index.md",
     ];
     let is_for_a_hub = |name: &&String| name.starts_with("Data/") || name.starts_with("For another hub/");
-    let (tables, rest): (BTreeSet<String>, BTreeSet<String>) = all.iter().cloned().partition(|name| is_for_a_hub(&name));
+    let (tables, rest): (BTreeSet<String>, BTreeSet<String>) =
+        all.iter().cloned().partition(|name| is_for_a_hub(&name));
     assert_eq!(rest, wanted.map(str::to_owned).into());
     let known = [
         // Everybody starts with one.
@@ -282,7 +283,8 @@ async fn everything_comes_along_to_another_hub() {
         lake = lake.id,
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(made)).execute(&mut private).await.unwrap();
-    let milk = "insert into to_dos (list, name) select id, 'Milk' from entities where kind = 'list' and name = 'Shopping'";
+    let milk =
+        "insert into to_dos (list, name) select id, 'Milk' from entities where kind = 'list' and name = 'Shopping'";
     sqlx::query(milk).execute(&mut old.home().await).await.unwrap();
 
     // A chat with the assistant, written down the way the hub does it.
@@ -316,12 +318,17 @@ async fn everything_comes_along_to_another_hub() {
     let swim = NewPost { text: "What a day".into(), photos: vec![sea.id], ..NewPost::default() };
     let swim = emil.write_post(&swim).await.unwrap();
     anna.add_comment(Topic::Post(swim.id), "Lovely").await.unwrap();
+    let note = |text: &str| NewNote { text: text.into(), stays: NoteStays::UntilRemoved, ..NewNote::default() };
+    let clean = emil.write_note(&note("The dishwasher is clean")).await.unwrap();
+    let store = emil.write_note(&note("At the store")).await.unwrap();
+    anna.remove_note(store.id).await.unwrap();
 
     let wanted = Wanted { folder: folder.path().join("out"), shared: true };
     let outcome = export(&emil, &[], &wanted, |_| {}).await.unwrap();
     assert_eq!(outcome.left_out, Vec::<String>::new());
     let all = files(&wanted.folder);
-    let read = |name: &str| std::fs::read_to_string(wanted.folder.join(name)).unwrap_or_else(|_| panic!("{name}: {all:?}"));
+    let read =
+        |name: &str| std::fs::read_to_string(wanted.folder.join(name)).unwrap_or_else(|_| panic!("{name}: {all:?}"));
     let to_dos = read("Data/Private/To dos.csv");
     assert!(to_dos.contains("Tasks,Call the bank,Emil Müller,"), "{to_dos}");
     let facts = read("Data/Private/Facts.csv");
@@ -332,6 +339,9 @@ async fn everything_comes_along_to_another_hub() {
     let post = all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("What a day.md")).unwrap();
     let post = read(post);
     assert!(post.contains("\nWhat a day\n") && post.contains("sea.jpg)") && post.contains("\nLovely\n"), "{post}");
+    let store_is_there =
+        all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("At the store.md")).unwrap();
+    assert!(read(store_is_there).contains("\nNote, removed from the wall "));
 
     // Somebody else set up the other hub, and in it Emil goes by the same name.
     let there = owner(&new).await;
@@ -347,7 +357,7 @@ async fn everything_comes_along_to_another_hub() {
     let choices = Choices { with_posts: true, ..Choices::default() };
     let outcome = bring(&choices).await;
     assert_eq!(outcome.failed, []);
-    assert_eq!((outcome.photos, outcome.files, outcome.pages, outcome.posts, outcome.assistant), (2, 1, 1, 1, 1));
+    assert_eq!((outcome.photos, outcome.files, outcome.pages, outcome.posts, outcome.assistant), (2, 1, 1, 2, 1));
     assert!(outcome.entries > 0);
 
     let me = there.me().await.unwrap();
@@ -383,6 +393,9 @@ async fn everything_comes_along_to_another_hub() {
     let posts = there.all_posts().await.unwrap();
     assert_eq!((posts.len(), posts[0].text.as_str(), posts[0].at), (1, "What a day", swim.at));
     assert_eq!(posts[0].photos[0].id, sea.id);
+    // Only what is on the wall comes along, and nobody has to write it again.
+    let wall = there.notes().await.unwrap().notes;
+    assert_eq!((wall.len(), wall[0].id, wall[0].at), (1, clean.id, clean.at));
 
     let asked = there.ai().conversation(chat).await.unwrap().entries.remove(0).body;
     let EntryBody::Person { content } = asked else { panic!("{asked:?}") };
@@ -391,7 +404,7 @@ async fn everything_comes_along_to_another_hub() {
     // Once more, and there is nothing new. Whoever wants it can share what others saw in the other home.
     let again = bring(&choices).await;
     assert_eq!((again.entries, again.pages, again.assistant, again.failed.len()), (0, 0, 0, 0), "{again:?}");
-    assert_eq!(there.all_posts().await.unwrap().len(), 1);
+    assert_eq!((there.all_posts().await.unwrap().len(), there.notes().await.unwrap().notes.len()), (1, 1));
     let shared = Choices { shared_data: ["Everyone at home".to_owned()].into(), ..Choices::default() };
     bring(&shared).await;
     let milk = "select e.name from to_dos t join entities e on e.id = t.list where t.name = 'Milk'";

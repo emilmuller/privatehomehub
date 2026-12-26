@@ -130,6 +130,9 @@ pub struct NewNote {
     pub color: Option<String>,
     #[serde(default)]
     pub stays: NoteStays,
+    /// The same as in [`NewPost::at`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
 }
 
 /// What is missing stays as it is.

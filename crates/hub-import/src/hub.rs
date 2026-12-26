@@ -55,10 +55,14 @@ pub struct Several {
 
 impl Reader for Hub {
     fn read(&self, bundle: &Bundle, _: &Hints, taken: &mut Taken, things: &mut Things) {
-        let tops: Vec<(String, String)> = bundle.entries.iter().filter_map(|entry| {
-            let (top, _) = entry.path.split_once(FOR_ANOTHER_HUB)?;
-            (top.is_empty() || top.ends_with('/')).then(|| (entry.container.clone(), top.to_owned()))
-        }).collect();
+        let tops: Vec<(String, String)> = bundle
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                let (top, _) = entry.path.split_once(FOR_ANOTHER_HUB)?;
+                (top.is_empty() || top.ends_with('/')).then(|| (entry.container.clone(), top.to_owned()))
+            })
+            .collect();
         for (n, top) in tops.iter().enumerate() {
             if !tops[..n].contains(top) {
                 read(bundle, top, taken, things);
@@ -125,7 +129,7 @@ fn read(bundle: &Bundle, (container, top): &(String, String), taken: &mut Taken,
     if let Some(id) = exact(POSTS)
         && let Some(posts) = parsed::<Vec<Post>>(bundle, id, things)
     {
-        let count = posts.iter().filter(|post| post.is_mine).count();
+        let count = posts.iter().filter(|post| comes_along(post)).count();
         if count > 0 {
             things.posts.push(Several { count, file: id });
         }
@@ -167,4 +171,9 @@ fn kinds(copy: &DataCopy) -> BTreeMap<String, usize> {
         }
     }
     kinds
+}
+
+/// Whether a post is somebody's own. A note that nobody sees on the wall any more stays behind, like something deleted.
+pub fn comes_along(post: &Post) -> bool {
+    post.is_mine && post.note.as_ref().is_none_or(|note| note.removed_at.is_none())
 }

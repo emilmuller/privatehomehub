@@ -22,7 +22,7 @@ const WHAT: [(Icon, &str, &str); 8] = [
     (Icon::Named("messages"), "Messages", "Text files, with the photos and files that were sent"),
     (Icon::Assistant, "Chats with the assistant", "Text files (.md)"),
     (Icon::Named("book"), "Wiki", "Text files (.md), with links and sources"),
-    (Icon::Named("posts"), "Posts", "Text files (.md), with photos, hearts and comments"),
+    (Icon::Named("posts"), "Posts and notes", "Text files (.md), with photos, hearts and comments"),
 ];
 
 pub struct Page {
