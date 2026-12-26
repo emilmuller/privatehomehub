@@ -102,7 +102,7 @@ impl Render for Page {
                 .justify_between()
                 .p(px(8.))
                 .rounded(px(8.))
-                .bg(style.colors.surface)
+                .bg(style.colors.subtle_hover)
                 .child(div().text_body(&style).child(format!("{row}: what somebody wrote down about a person")))
                 .child(Button::icon_only(id, Icon::Copy, "Copy").small())
         };
