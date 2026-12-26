@@ -314,6 +314,10 @@ async fn everything_says_who_can_see_it() {
     let task = Named { source: "tasks".into(), id: ai.add_task(&task).await.unwrap().id };
     all.extend([("chat", Named::conversation(chat), private), ("scheduled task", task, private)]);
 
+    let mut screens = emil.screens().await.unwrap().into_iter();
+    let screen = screens.find(|screen| screen.audience == home).unwrap();
+    all.push(("page of the app", Named::thing(screen.id), home));
+
     // What the search knows comes a moment later.
     for (what, which, audience) in &all {
         let mut answer = emil.access(which).await;

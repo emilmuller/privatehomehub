@@ -5,7 +5,7 @@
 //! not private does not become it. What was said to a model at home is only read by that model.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, hash_map::Entry::Vacant},
     sync::Arc,
     time::Duration,
 };
@@ -497,12 +497,19 @@ impl New {
         .bind(is_private)
         .fetch_all(&account.books.pool)
         .await?;
-        let at_home = |name: &Option<String>| name.clone().filter(|name| account.is_at_home(name));
-        self.model = rows.first().and_then(|(.., model, _, _)| at_home(model));
+        // An AI that was chosen for a website which somebody used there goes before the one of the conversation.
+        let mut at_home: HashMap<Uuid, Option<String>> = HashMap::new();
+        for (_, talk, _, model, ..) in &rows {
+            if let Vacant(place) = at_home.entry(*talk) {
+                let model = account.chosen_for_websites(*talk).await?.or_else(|| model.clone());
+                place.insert(model.filter(|name| account.is_at_home(name)));
+            }
+        }
+        self.model = rows.first().and_then(|(_, talk, ..)| at_home[talk].clone());
         let zone = account.zone().await?;
         let mut said = String::new();
-        for (entry, talk, title, model, at, body) in rows {
-            if at_home(&model) != self.model {
+        for (entry, talk, title, _, at, body) in rows {
+            if at_home[&talk] != self.model {
                 continue;
             }
             let (who, text) = match &body.0 {
