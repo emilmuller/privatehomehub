@@ -68,8 +68,8 @@ pub use live::Changed;
 pub use messages::*;
 pub use names::{NameError, clean_name, file_name, normalize_password, normalize_username};
 pub use place::{
-    AllowWeather, FindPlaces, Location, MapArea, MapPlace, NewHubName, NewPlace, Outside, PhotosThere, SavePlace,
-    SavedPlace, StartByItself, Weather,
+    AllowWeather, ChangePlace, FindPlaces, Location, MapArea, MapPlace, NewHubName, NewPlace, Outside, PhotosThere,
+    SavePlace, SavedPlace, StartByItself, Weather,
 };
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};

@@ -21,6 +21,7 @@ futures.workspace = true
 gethostname.workspace = true
 hub-backup.workspace = true
 hub-blobs.workspace = true
+hub-emoji.workspace = true
 hub-calendar.workspace = true
 hub-accounts.workspace = true
 hub-agent.workspace = true
