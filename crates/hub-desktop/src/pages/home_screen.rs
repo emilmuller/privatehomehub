@@ -160,7 +160,7 @@ fn looks(kind: HomeKind) -> (Icon, &'static str) {
         HomeKind::Schedule => (Icon::People, "When everyone is busy"),
         HomeKind::Weather => (Icon::Named("weather"), "Current weather and forecast"),
         HomeKind::House => (Icon::Home, "Lights, doors and temperature"),
-        HomeKind::Photo => (Icon::Photos, "One of your best photos, in the background or as a picture"),
+        HomeKind::Photo => (Icon::Photos, "One of your best photos"),
         HomeKind::Earth => (Icon::Globe, "The Earth from space, as it looks right now"),
         HomeKind::SetUp => (Icon::Settings, "Suggestions for setting up your hub"),
         HomeKind::Screen => (Icon::Assistant, "Made by the assistant"),
@@ -174,7 +174,7 @@ impl Render for HomeScreenPage {
         let has_home = desk::has_home(cx);
         let words = match has_home {
             true => "Right-click anything on Home to see why it's there, or to hide it.",
-            false => WIDGETS.about,
+            false => "Your calendar, the weather and more on your desktop.",
         };
         let first = if has_home { self.automatic(cx) } else { self.widgets(cx) };
         let has_things = (has_home || for_you::is_there(cx)) && !self.known(cx).is_empty();
