@@ -4,7 +4,7 @@ set -uo pipefail
 
 # What the app needs for its first version, then what calls and other pages need.
 first=(hub-protocol hub-crypto hub-tls hub-reach hub-away hub-release hub-map hub-media hub-passkey hub-messenger hub-client
-  hub-words hub-views)
+  hub-words hub-views hub-astronomy hub-sky)
 later=(hub-colors hub-dates hub-design hub-diagrams hub-figures hub-format hub-icons hub-written hub-player hub-soundtrack
   hub-meet hub-line hub-sound hub-call hub-audio hub-sockets hub-relay hub-video hub-looks hub-calls hub-call-in)
 
