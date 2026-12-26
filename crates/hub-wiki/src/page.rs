@@ -3,7 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use hub_index::{Audience, Key, Thing};
-use hub_protocol::wiki::{WikiCard, WikiCite, WikiEdit, WikiLine, WikiLink, WikiPage, WikiSource};
+use hub_protocol::{
+    self as protocol,
+    wiki::{WikiCard, WikiCite, WikiEdit, WikiLine, WikiLink, WikiMention, WikiPage, WikiSource},
+};
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp};
 use serde::{Deserialize, Serialize};
@@ -13,6 +16,7 @@ use uuid::Uuid;
 use crate::{
     Result, Wiki, WikiError,
     check::says,
+    mentions::{Mention, Names},
     text::{self, Written, heading, links},
 };
 
@@ -319,11 +323,12 @@ impl Wiki {
         }
         let place = |source: Uuid| order.iter().position(|known| *known == source).map_or(0, |at| at as u32 + 1);
         let numbers: BTreeMap<Uuid, u32> = lines.iter().map(|line| (line.id, line.number as u32)).collect();
-        let shown: Vec<WikiLine> = lines
+        let mut shown: Vec<WikiLine> = lines
             .iter()
             .map(|line| WikiLine {
                 number: line.number as u32,
                 text: line.text.clone(),
+                mentions: Vec::new(),
                 gap: line.gap,
                 by: line.by_person.map(|_| line.by_name.clone()),
                 at: line.made_at.to_jiff(),
@@ -345,7 +350,7 @@ impl Wiki {
         let named: Vec<&Source> = order.iter().filter_map(|id| seen.sources.get(id)).collect();
         let written: Vec<Written> = shown.iter().map(written).collect();
         let linked_from = self.linking_to(&row, &cards, sight).await?;
-        let links = self.leading_to(&shown, &cards, sight).await?;
+        let links = self.leading_to(&row, &mut shown, &cards, sight).await?;
         Ok(WikiPage {
             version: version.unwrap_or(row.version as u32),
             text: text::write(&written, &named.iter().map(|source| source.in_words(&zone)).collect::<Vec<_>>()),
@@ -372,52 +377,73 @@ impl Wiki {
         }
     }
 
-    /// Where the links in these lines lead: to a page beside this one, or else to one of the family or of a group.
-    async fn leading_to(&self, lines: &[WikiLine], cards: &[WikiCard], sight: Sight) -> Result<Vec<WikiLink>> {
-        let mut names: BTreeSet<String> = lines.iter().flat_map(|line| links(&line.text)).collect();
-        let mut found = self.pages_called(&mut names, cards).await?;
+    /// Where the links in the lines of this page lead. The first time that another page is named without a link, that leads
+    /// there as well.
+    async fn leading_to(
+        &self,
+        page: &PageRow,
+        lines: &mut [WikiLine],
+        cards: &[WikiCard],
+        sight: Sight,
+    ) -> Result<Vec<WikiLink>> {
+        let within_reach = self.within_reach(cards, sight).await?;
+        let written: BTreeSet<String> = lines.iter().flat_map(|line| links(&line.text)).collect();
+        let find = |name: &String| {
+            let mut found = within_reach.iter().filter_map(|(of, rows)| Some((*of, named(rows, name)?.id)));
+            found.next().map(|(of, page)| WikiLink { name: name.clone(), of, page })
+        };
+        let links: Vec<WikiLink> = written.iter().filter_map(find).collect();
+
+        let mut linked: HashSet<_> = links.iter().map(|link| (link.of, link.page)).collect();
+        linked.insert((self.of(), page.id));
+        let all = within_reach.iter().flat_map(|(of, rows)| rows.iter().map(|row| (row, (*of, row.id))));
+        let mentions = Names::new(all).in_lines(lines.iter().map(|line| &line.text[..]));
+        for (line, mut mentions) in lines.iter_mut().zip(mentions) {
+            mentions.retain(|mention| linked.insert(mention.to));
+            let shown = mentions.into_iter().map(|Mention { at, to: (of, page) }| WikiMention { at, of, page });
+            line.mentions = shown.collect();
+        }
+        Ok(links)
+    }
+
+    /// The pages that a link can lead to: those beside this one come first, then those of the family and of groups.
+    async fn within_reach(&self, cards: &[WikiCard], sight: Sight) -> Result<Vec<(protocol::Audience, Vec<PageRow>)>> {
         let mut others = Vec::new();
-        if !names.is_empty() && self.sees_home && self.audience != Audience::Home {
+        if self.sees_home && self.audience != Audience::Home {
             others.push(self.all.home());
         }
         // A page of their own can be with a group by now.
-        if let Some(person) = self.person.filter(|_| !names.is_empty() && sight == Sight::All) {
+        if let Some(person) = self.person.filter(|_| sight == Sight::All) {
             others.extend(self.all.of_circles(person).await?);
         }
+        let mut all = vec![(self.of(), self.rows_of(cards).await?)];
         for other in others {
-            if !names.is_empty() {
-                found.extend(other.pages_called(&mut names, &other.cards(sight).await?).await?);
-            }
+            let cards = other.cards(sight).await?;
+            all.push((other.of(), other.rows_of(&cards).await?));
         }
-        Ok(found)
+        Ok(all)
     }
 
-    /// Takes out of `names` what is found.
-    async fn pages_called(&self, names: &mut BTreeSet<String>, cards: &[WikiCard]) -> Result<Vec<WikiLink>> {
-        if names.is_empty() {
-            return Ok(Vec::new());
-        }
+    async fn rows_of(&self, cards: &[WikiCard]) -> Result<Vec<PageRow>> {
+        let ids: HashSet<Uuid> = cards.iter().map(|card| card.id).collect();
         let mut rows = self.rows().await?;
-        rows.retain(|row| cards.iter().any(|card| card.id == row.id));
-        let link =
-            |name: &String| named(&rows, name).map(|row| WikiLink { name: name.clone(), of: self.of(), page: row.id });
-        let found: Vec<WikiLink> = names.iter().filter_map(link).collect();
-        for link in &found {
-            names.remove(&link.name);
-        }
-        Ok(found)
+        rows.retain(|row| ids.contains(&row.id));
+        Ok(rows)
     }
 
+    /// Pages in which somebody reads of this one, with a link or without.
     async fn linking_to(&self, page: &PageRow, cards: &[WikiCard], sight: Sight) -> Result<Vec<WikiCard>> {
-        let query = format!(
-            "select {LINE} from lines where gone_in is null and page <> $1 and strpos(text, '[[') > 0
-             order by page, about desc, place, number"
-        );
-        let lines: Vec<Line> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page.id).fetch_all(&self.pool).await?;
-        let lines = lines.into_iter().filter(|line| links(&line.text).iter().any(|link| page.is_called(link)));
-        let seen = self.seen(lines.collect(), sight, false).await?;
-        let from: HashSet<Uuid> = seen.lines.iter().map(|line| line.page).collect();
-        Ok(cards.iter().filter(|card| from.contains(&card.id)).cloned().collect())
+        let seen = self.seen(self.all_lines().await?, sight, false).await?;
+        let rows = self.rows_of(cards).await?;
+        let names = Names::new(rows.iter().map(|row| (row, row.id)));
+        let leads_here = |lines: &&[Line]| {
+            let mut mentions = names.in_lines(lines.iter().map(|line| &line.text[..])).into_iter().flatten();
+            mentions.any(|mention| mention.to == page.id)
+                || lines.iter().any(|line| links(&line.text).iter().any(|link| page.is_called(link)))
+        };
+        let pages = seen.lines.chunk_by(|one, next| one.page == next.page);
+        let from: HashSet<Uuid> = pages.filter(leads_here).map(|lines| lines[0].page).collect();
+        Ok(cards.iter().filter(|card| card.id != page.id && from.contains(&card.id)).cloned().collect())
     }
 
     /// Every page of which this reader may see something, by folder and name.

@@ -20,7 +20,7 @@ const WHAT: [(Icon, &str, &str); 6] = [
     (Icon::Phone, "Contacts", "vCard files (.vcf)"),
     (Icon::Named("messages"), "Messages", "Text files, with the photos and files that were sent"),
     (Icon::Assistant, "Chats with the assistant", "Text files (.md)"),
-    (Icon::Named("book"), "Wiki", "Text files (.md)"),
+    (Icon::Named("book"), "Wiki", "Text files (.md), with links and sources"),
 ];
 
 pub struct Page {

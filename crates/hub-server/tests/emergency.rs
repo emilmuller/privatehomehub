@@ -14,7 +14,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
 /// Everything except for the file names of the contents, which is a list of its own.
-const COPY: [&str; 2] = ["Private/will.txt", "Wiki/Private/Money/Insurance.md"];
+const COPY: [&str; 3] = ["Private/will.txt", "Wiki/Private/Money/Insurance.md", "Wiki/index.md"];
 
 async fn person(session: &Session) -> Uuid {
     session.me().await.unwrap().person.id
