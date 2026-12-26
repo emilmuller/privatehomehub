@@ -73,6 +73,7 @@ mod takes;
 mod taskbar;
 pub mod tint;
 mod to_dos;
+mod told;
 mod undo;
 mod visible;
 mod who;
@@ -134,6 +135,7 @@ pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, 
 pub use to_dos::{
     TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
 };
+pub use told::Told;
 pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
 pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
 pub use who::{names, who};
