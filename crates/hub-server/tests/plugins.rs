@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -26,6 +26,7 @@ use hub_client::{
         plugins::{BuildPlugin, ChangePlugin, Given, NewPlugin, Plugin, PluginState, Step},
     },
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sqlx::Connection;
 
@@ -41,7 +42,7 @@ struct There {
 type Shared = Arc<Mutex<There>>;
 
 fn check(there: &Shared, headers: &HeaderMap) -> Result<(), StatusCode> {
-    if there.lock().unwrap().is_away {
+    if there.lock().is_away {
         return Err(StatusCode::BAD_GATEWAY);
     }
     let is_right = headers.get("x-key").is_some_and(|key| key == KEY);
@@ -50,7 +51,7 @@ fn check(there: &Shared, headers: &HeaderMap) -> Result<(), StatusCode> {
 
 async fn everything(State(there): State<Shared>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
     check(&there, &headers)?;
-    let there = there.lock().unwrap();
+    let there = there.lock();
     let lamps = there.lamps.iter();
     let lamps: Vec<_> = lamps.map(|(id, (on, level))| json!({ "id": id, "on": on, "level": level })).collect();
     Ok(Json(json!({ "owner": "Emil", "lamps": lamps, "warmth": there.warmth })))
@@ -63,7 +64,7 @@ async fn set(
     Json(new): Json<Value>,
 ) -> Result<Json<Value>, StatusCode> {
     check(&there, &headers)?;
-    let mut there = there.lock().unwrap();
+    let mut there = there.lock();
     let lamp = there.lamps.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
     lamp.0 = new["on"].as_bool().unwrap_or(lamp.0);
     lamp.1 = new["level"].as_f64().unwrap_or(lamp.1);
@@ -73,7 +74,7 @@ async fn set(
 async fn service() -> (Shared, SocketAddr) {
     let there = Shared::default();
     {
-        let mut there = there.lock().unwrap();
+        let mut there = there.lock();
         there.lamps = [("kitchen", (true, 60.)), ("door", (false, 0.))].map(|(id, lamp)| (id.into(), lamp)).into();
         there.warmth = 20.;
     }
@@ -178,7 +179,7 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     // Anna switches it, and it is off there and here.
     let mut news = Box::pin(emil.changes());
     anna.use_device(lamp.id, &Command::new("off"), false).await.unwrap();
-    assert!(!there.lock().unwrap().lamps["kitchen"].0);
+    assert!(!there.lock().lamps["kitchen"].0);
     assert!(hears(&mut news, HOUSE).await);
     let is_off = async || named(&emil, "Lamp kitchen").await.filter(|lamp| lamp.is_on == Some(false));
     eventually("the lamp going off", is_off).await;
@@ -194,7 +195,7 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     // What people decide stays when the service says something new.
     let change = ChangeDevice { name: Some("Ceiling".into()), room: Some("Hall".into()), hidden: Some(true) };
     anna.change_device(lamp.id, &change).await.unwrap();
-    there.lock().unwrap().lamps.get_mut("kitchen").unwrap().0 = true;
+    there.lock().lamps.get_mut("kitchen").unwrap().0 = true;
     let is_on = async || named(&emil, "Ceiling").await.filter(|lamp| lamp.is_on == Some(true));
     let lamp = eventually("the lamp going on", is_on).await;
     assert_eq!((lamp.room.as_deref(), lamp.hidden), (Some("Hall"), true));
@@ -210,7 +211,7 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
         sqlx::query_scalar("select times from visits").fetch_one(&mut hub.home().await).await.unwrap()
     };
     let before = visits().await;
-    there.lock().unwrap().lamps.get_mut("kitchen").unwrap().0 = false;
+    there.lock().lamps.get_mut("kitchen").unwrap().0 = false;
     let is_off = async || named(&emil, "Ceiling").await.filter(|lamp| lamp.is_on == Some(false));
     eventually("the lamp going off", is_off).await;
     eventually("two more visits", async || (visits().await > before + 2).then_some(())).await;
@@ -234,7 +235,7 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     eventually("the lamp coming back", is_back).await;
 
     // One that is gone there is gone here.
-    there.lock().unwrap().lamps.remove("door");
+    there.lock().lamps.remove("door");
     eventually("the lamp going away", async || named(&emil, "Lamp door").await.is_none().then_some(())).await;
 
     // Its own table is one like any other.
@@ -244,14 +245,14 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     // It goes on after the hub was started again, and nothing gets lost when the service is away.
     let hub = hub.restart().await;
     eventually("working again", async || (state(&emil).await == PluginState::Working).then_some(())).await;
-    there.lock().unwrap().is_away = true;
+    there.lock().is_away = true;
     let trouble = async || match state(&emil).await {
         PluginState::Trouble { why, broken } => Some((why, broken)),
         _ => None,
     };
     assert_eq!(eventually("trouble", trouble).await, ("The service returned an error (502)".into(), false));
     assert!(!named(&emil, "Ceiling").await.unwrap().reachable);
-    there.lock().unwrap().is_away = false;
+    there.lock().is_away = false;
     eventually("reaching it again", async || named(&emil, "Ceiling").await.filter(|lamp| lamp.reachable)).await;
 
     emil.remove_plugin(plugin.id).await.unwrap();

@@ -4,11 +4,12 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use hub_shell::{Order, Runner, Tell, has_sandbox, is_installed};
+use parking_lot::Mutex;
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -60,7 +61,7 @@ impl Place {
         };
         let told = Arc::new(Mutex::new(String::new()));
         let tell = told.clone();
-        let tell: Tell = Arc::new(move |line: &str| *tell.lock().unwrap() += &format!("{line}\n"));
+        let tell: Tell = Arc::new(move |line: &str| *tell.lock() += &format!("{line}\n"));
         let begun = Instant::now();
         let mut process = self.runner.start(order, tell).await.unwrap();
         let started = begun.elapsed();
@@ -69,8 +70,7 @@ impl Place {
         let read = async { tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err)) };
         let ended = tokio::time::timeout(Duration::from_secs(400), async { tokio::join!(process.end(), read).0 }).await;
         let code = ended.unwrap_or(Some(-1000));
-        let text =
-            format!("{}{}{}", told.lock().unwrap(), String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
+        let text = format!("{}{}{}", told.lock(), String::from_utf8_lossy(&out), String::from_utf8_lossy(&err));
         println!("--- {code:?} after {:?}, started in {started:?}\n{text}", begun.elapsed());
         Said { code, text }
     }

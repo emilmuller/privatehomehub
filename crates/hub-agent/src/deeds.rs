@@ -2033,7 +2033,7 @@ fn post(post: &mut Value) {
 }
 
 /// Set once the hub has started, and empty again when it stops.
-pub type Held = std::sync::RwLock<Option<Arc<dyn Hands>>>;
+pub type Held = parking_lot::RwLock<Option<Arc<dyn Hands>>>;
 
 #[cfg(test)]
 mod tests {

@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, can_undo, failure, on_change, online, online_aside, open, tick_task};
+use hub_app::{Account, AskHub, Loaded, can_undo, failure, on_change, online, online_aside, open, tick_task};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -109,20 +109,16 @@ impl Suggestions {
     {
         self.busy.extend(&busy);
         self.trouble = None;
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.busy.retain(|id| !busy.contains(id));
-                match answer {
-                    Ok(paper) => {
-                        this.paper = Loaded::Ready(paper);
-                        then(this, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(call(Account::session(cx)), move |this, answer, cx| {
+            this.busy.retain(|id| !busy.contains(id));
+            match answer {
+                Ok(paper) => {
+                    this.paper = Loaded::Ready(paper);
+                    then(this, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

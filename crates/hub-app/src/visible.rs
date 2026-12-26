@@ -12,8 +12,8 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    Account, Circles, HomePeople, add_group_with, audience::everyone, audiences, edit_group, failure, group_sign,
-    online, seen_by, seen_by_icon, seen_by_means,
+    Account, AskHub, Circles, HomePeople, add_group_with, audience::everyone, audiences, edit_group, failure,
+    group_sign, seen_by, seen_by_icon, seen_by_means,
 };
 
 /// Who can see something, and a list to choose somebody else from. `on_pick` hears what somebody chose, also when they
@@ -228,22 +228,18 @@ impl ChoosePeople {
         }
         (self.is_saving, self.trouble) = (true, None);
         let (session, people) = (Account::session(cx), self.people.clone());
-        let answer = online(cx, async move { session.choose_people(None, people).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.is_saving = false;
-                match answer {
-                    Ok(circle) => {
-                        // The hub tells it too, but whoever asked shows it right away.
-                        Circles::learn(circle.clone(), cx);
-                        close_dialog(window, cx);
-                        (this.on_done)(circle, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.choose_people(None, people).await }, |this, answer, window, cx| {
+            this.is_saving = false;
+            match answer {
+                Ok(circle) => {
+                    // The hub tells it too, but whoever asked shows it right away.
+                    Circles::learn(circle.clone(), cx);
+                    close_dialog(window, cx);
+                    (this.on_done)(circle, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

@@ -463,7 +463,12 @@ pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
 
 /// What a dialog asks. Scrolls if the screen is too small for it, so that the buttons under it always stay in view.
 pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
-    let most = dialog_room(window, cx).height;
+    dialog_content_above(px(0.), content, window, cx)
+}
+
+/// The same if something else stays in view under it besides the buttons, which is this high.
+pub fn dialog_content_above(under: Pixels, content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
+    let most = dialog_room(window, cx).height - under;
     // What still opens in there makes the window no higher than this.
     let limit = canvas(move |bounds, _, _| limit_to_come(most - bounds.size.height), |_, (), _, _| ());
     // Rings around whatever has the focus need a little room at the sides.

@@ -331,12 +331,12 @@ async fn the_ais_of_two_homes_take_turns() {
         said_by_ais(view.chat(chat).unwrap()),
         [said(the_müllers, "On Friday at ten."), said(None, "Two bottles of red."), said(None, "Kari does.")]
     );
-    let heard_there = seen_there.lock().unwrap().clone();
+    let heard_there = seen_there.lock().clone();
     let heard = heard_there.iter().find(|seen| seen.contains("When is the dentist?")).unwrap();
     assert!(heard.contains("(the AI of The Müllers): On Friday at ten."), "{heard}");
     let looked_closely = heard_there.iter().find(|seen| seen.contains("You take turns")).unwrap();
     assert!(looked_closely.contains("any wine"), "it had nothing to do with the dentist: {looked_closely}");
-    assert!(seen_here.lock().unwrap().iter().any(|seen| seen.contains("Two bottles of red.")));
+    assert!(seen_here.lock().iter().any(|seen| seen.contains("Two bottles of red.")));
 
     // Each home chooses for its own AI, and both see what either of them uses.
     emil.session.ai().choose_model_in_chat(chat, Some("Fake".into())).await.unwrap();
@@ -372,13 +372,13 @@ async fn the_ais_of_two_homes_take_turns() {
     // Later it may come back. It says nothing about what it heard when it was there before.
     asks_for(&kari, chat, theirs, true);
     is_asked(&emil, chat, theirs).await;
-    let before = seen_there.lock().unwrap().len();
+    let before = seen_there.lock().len();
     asks_for(&emil, chat, theirs, true);
     sees_ais(chat, 2).await;
     kari.chats.say(chat, "Good night!").unwrap();
     emil.reads(chat, "Good night!").await;
     all_have_read(chat).await;
-    let heard = seen_there.lock().unwrap()[before..].to_vec();
+    let heard = seen_there.lock()[before..].to_vec();
     assert!(heard.iter().any(|seen| seen.contains("Good night!")));
     assert!(!heard.iter().any(|seen| seen.contains("any wine")), "{heard:?}");
     assert_eq!(said_by_ais(emil.chats.view().borrow().chat(chat).unwrap()).len(), 3);

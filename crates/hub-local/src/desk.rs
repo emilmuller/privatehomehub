@@ -4,16 +4,14 @@ use std::{
     collections::{HashMap, VecDeque},
     ops::Range,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
+use parking_lot::Mutex;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use crate::{
-    diff::{Hunk, moved, moved_by},
-    lock,
-};
+use crate::diff::{Hunk, moved, moved_by};
 
 /// The AI may still count in what it saw this many changes ago.
 const VERSIONS: usize = 12;
@@ -122,7 +120,7 @@ impl Desk {
     }
 
     fn remember(&self, place: &Path, version: Version) {
-        let mut seen = lock(&self.seen);
+        let mut seen = self.seen.lock();
         if version.text.len() > LARGEST {
             seen.remove(place);
             return;
@@ -139,13 +137,13 @@ impl Desk {
     }
 
     pub fn newest(&self, place: &Path) -> Option<Arc<str>> {
-        lock(&self.seen).get(place)?.front().map(|version| version.text.clone())
+        self.seen.lock().get(place)?.front().map(|version| version.text.clone())
     }
 
     /// What the AI knew of the file while it wrote this answer. `now` is what the file says.
     pub fn seen(&self, place: &Path, answer: Uuid, now: &str) -> Seen {
         let versions: Vec<Version> =
-            lock(&self.seen).get(place).map(|versions| versions.iter().cloned().collect()).unwrap_or_default();
+            self.seen.lock().get(place).map(|versions| versions.iter().cloned().collect()).unwrap_or_default();
         let is_changed = versions.first().is_some_and(|newest| newest.answer == answer && newest.text == plain(now));
         Seen { versions, answer, is_changed }
     }

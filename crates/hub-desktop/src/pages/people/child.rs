@@ -2,8 +2,8 @@
 //! the account over.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, failure, go_to, online};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use hub_app::{Account, AskHub, Loaded, failure, go_to};
 use hub_client::{
     Error,
     protocol::{Device, InviteCreated, PersonSummary, Role},
@@ -98,17 +98,13 @@ impl Child {
             return;
         }
         (self.busy, self.trouble) = (true, None);
-        let call: Task<_> = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                (this.busy, this.leaving) = (false, None);
-                match answer {
-                    Ok(answer) => then(this, answer),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(call, |this, answer, cx| {
+            (this.busy, this.leaving) = (false, None);
+            match answer {
+                Ok(answer) => then(this, answer),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

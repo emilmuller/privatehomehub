@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, AskHub, Loaded, failure};
 use hub_client::protocol::ai::{AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
 use hub_ui::{ActiveStyle, Card, Choice, Icon, Notice, Picked, Tone, row};
 use hub_views::models::{
@@ -117,16 +117,12 @@ impl OwnUses {
     fn choose(&mut self, what: AiUse, model: Option<String>, cx: &mut Context<Self>) {
         self.trouble = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.choose_for_use(&ChooseForUse { what, model }).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(uses) => this.uses = Loaded::Ready(uses),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { ai.choose_for_use(&ChooseForUse { what, model }).await }, |this, answer, cx| {
+            match answer {
+                Ok(uses) => this.uses = Loaded::Ready(uses),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
