@@ -288,9 +288,11 @@ impl Backdrop {
         self.turning = Task::ready(());
         let scene = scene_behind(cx);
         let is_right = |shown: &Shown| shown.scene == scene && shown.down.is_down() == self.is_home;
-        if self.scene.as_ref().is_some_and(is_right) {
-            // Nobody is left to take it away once the new one has covered it.
-            self.last_scene = None;
+        if let Some(shown) = self.scene.as_ref().filter(|shown| is_right(shown)) {
+            // Until there is a picture of it, the one before has to stay.
+            if shown.is_there {
+                self.drop_last_scene(cx);
+            }
             return;
         }
         // The one that is there stays below the new one until that has covered it.
@@ -302,10 +304,7 @@ impl Backdrop {
         let begins = cx.subscribe_in(&live, window, move |this, _, _: &Began, _, cx| {
             let Some(shown) = this.scene.as_mut().filter(|shown| shown.turn == turn) else { return };
             shown.is_there = true;
-            this.turning = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(UNVEIL).await;
-                this.update(cx, |this, _| this.last_scene = None).ok();
-            });
+            this.drop_last_scene(cx);
             cx.notify();
         });
         let changes = cx.subscribe_in(&live, window, move |this, _, _: &NewStill, window, cx| {
@@ -315,6 +314,14 @@ impl Backdrop {
         });
         self.scene = Some(Shown { scene, live, down, turn, is_there: false, _subscriptions: [begins, changes] });
         cx.notify();
+    }
+
+    /// Takes the scene before away, once the new one has covered it.
+    fn drop_last_scene(&mut self, cx: &mut Context<Self>) {
+        self.turning = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNVEIL).await;
+            this.update(cx, |this, _| this.last_scene = None).ok();
+        });
     }
 
     /// Somebody comes in, so the scene comes closer.
