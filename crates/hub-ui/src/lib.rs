@@ -180,7 +180,8 @@ pub use page::{PAGE_EDGE, PAGE_WIDTH, heading, note_width, page, page_column, ro
 pub use painting::Painting;
 pub use parts::{
     Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, fold_arrow, front, head,
-    icon_badge, name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines, words_below,
+    icon_badge, letter_tile, name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines,
+    words_below,
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};

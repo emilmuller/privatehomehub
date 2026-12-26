@@ -13,13 +13,10 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Copyable, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog,
-    dialog_buttons, on_off, open_dialog, smooth,
+    dialog_buttons, letter_tile, on_off, open_dialog, smooth,
 };
 
-use crate::{
-    look::{icon_of, tile},
-    page::Page,
-};
+use crate::{look::icon_of, page::Page};
 
 /// Which app it is about.
 pub enum About {
@@ -233,7 +230,7 @@ impl Decide {
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .child(tile(name, px(48.), cx))
+                .child(letter_tile(name, px(48.), cx))
                 .child(
                     div()
                         .flex()
@@ -334,7 +331,7 @@ impl Decide {
             .flex_col()
             .gap(px(20.))
             .child(
-                div().flex().items_center().gap(px(14.)).child(tile(&made.app.name, px(48.), cx)).child(
+                div().flex().items_center().gap(px(14.)).child(letter_tile(&made.app.name, px(48.), cx)).child(
                     div()
                         .flex()
                         .flex_col()

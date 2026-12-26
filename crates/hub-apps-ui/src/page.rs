@@ -9,12 +9,14 @@ use hub_client::{
         apps::{AreaInfo, ConnectedApp, ConnectedApps},
     },
 };
-use hub_ui::{ActiveStyle, Button, Card, Copyable, Field, Icon, Kind, Notice, StyledText, Tone, page, paper, smooth};
+use hub_ui::{
+    ActiveStyle, Button, Card, Copyable, Field, Icon, Kind, Notice, StyledText, Tone, letter_tile, page, paper, smooth,
+};
 use uuid::Uuid;
 
 use crate::{
     decide::{About, Decide},
-    look::{permissions, tile},
+    look::permissions,
 };
 
 /// Letters in the code of an app that wants to connect.
@@ -273,7 +275,7 @@ impl Page {
                     .when(first, |this| this.rounded_t(radius))
                     .when(last, |this| this.rounded_b(radius))
             })
-            .child(tile(&app.name, px(44.), cx))
+            .child(letter_tile(&app.name, px(44.), cx))
             .child(
                 div()
                     .flex()

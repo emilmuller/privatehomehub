@@ -222,17 +222,24 @@ pub fn go_on_with(
 pub struct LongField {
     state: Entity<TextareaState>,
     label: SharedString,
-    height: Pixels,
+    /// None if it is as high as what is in it.
+    height: Option<Pixels>,
 }
 
 impl LongField {
     pub fn new(state: &Entity<TextareaState>, label: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), label: label.into(), height: px(90.) }
+        Self { state: state.clone(), label: label.into(), height: Some(px(90.)) }
     }
 
     /// For a text that people write in peace, such as in a dialog of its own.
     pub fn height(mut self, height: Pixels) -> Self {
-        self.height = height;
+        self.height = Some(height);
+        self
+    }
+
+    /// Begins with one line and gets higher with what is in it, as far as the `auto_grow` of its state lets it.
+    pub fn grows(mut self) -> Self {
+        self.height = None;
         self
     }
 }
@@ -247,9 +254,10 @@ impl RenderOnce for LongField {
         let radius = style.metrics.control_radius;
         let text = Textarea::new(&self.state)
             .appearance(false)
-            .h(self.height)
-            .px(px(0.))
-            .py(px(0.))
+            .map(|this| match self.height {
+                Some(height) => this.h(height).px(px(0.)).py(px(0.)),
+                None => this.px(px(10.)).py(px(7.)),
+            })
             .letters(style.metrics.body)
             .aria_label(self.label.clone());
         div()
