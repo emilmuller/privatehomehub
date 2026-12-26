@@ -193,6 +193,9 @@ pub(crate) struct Frame {
     before: Cell<Option<Bounds<Pixels>>>,
     /// The same for as long as the page has no room for its box.
     without_room: Cell<Option<Bounds<Pixels>>>,
+    is_dialog: bool,
+    /// Where a dialog belongs that is higher up now, because a keyboard would cover it there.
+    pushed_from: Cell<Option<Point<Pixels>>>,
     /// Where in the window somebody holds it while they move it.
     held_at: Cell<Option<Point<Pixels>>>,
     is_shown: Cell<bool>,
@@ -223,6 +226,8 @@ impl Frame {
             is_usual: !matches!(params.kind, WindowKind::Dialog | WindowKind::PopUp),
             before: Cell::new(None),
             without_room: Cell::new(None),
+            is_dialog: matches!(params.kind, WindowKind::Dialog),
+            pushed_from: Cell::new(None),
             held_at: Cell::new(None),
             is_shown: Cell::new(params.show),
         };
@@ -284,23 +289,32 @@ impl Frame {
         self.without_room.get().is_none()
     }
 
-    /// Where it belongs in a page of this size, if it is at `bounds` now.
-    fn fits(&self, bounds: Bounds<Pixels>, page: Size<Pixels>) -> Bounds<Pixels> {
-        let whole = Bounds::new(Point::default(), page);
-        let has_room = !self.is_usual || page.width >= ROOM_FOR_BOXES;
+    /// Where it belongs with this much room, if it is at `bounds` now.
+    fn fits(&self, bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
+        let has_room = !self.is_usual || room.size.width >= ROOM_FOR_BOXES;
         let was = self.without_room.take();
         self.without_room.set(if has_room { None } else { was.or(Some(bounds)) });
         self.mark("data-maximized", self.is_maximized());
-        if self.is_maximized() { whole } else { in_reach(was.unwrap_or(bounds), page) }
+        if self.is_maximized() {
+            return room;
+        }
+        let bounds = was.unwrap_or(bounds);
+        if !self.is_dialog {
+            return in_reach(bounds, room);
+        }
+        let belongs = self.pushed_from.take().unwrap_or(bounds.origin);
+        let top = belongs.y.min(room.bottom() - bounds.size.height).max(room.top());
+        self.pushed_from.set(Some(belongs).filter(|belongs| belongs.y != top));
+        in_reach(Bounds::new(point(belongs.x, top), bounds.size), room)
     }
 
     /// Where it opens: where it wants to, as far as the page goes.
     pub(crate) fn opens_at(&self, params: &WindowParams, browser_window: &web_sys::Window) -> Bounds<Pixels> {
-        let (page, wanted) = (page_size(browser_window), params.window_bounds.get_bounds());
-        let size = size(wanted.size.width.min(page.width), wanted.size.height.min(page.height));
-        let left = wanted.left().min(page.width - size.width).max(px(0.));
-        let top = wanted.top().min(page.height - size.height).max(px(0.));
-        self.fits(Bounds::new(point(left, top), size), page)
+        let (room, wanted) = (room(browser_window), params.window_bounds.get_bounds());
+        let size = size(wanted.size.width.min(room.size.width), wanted.size.height.min(room.size.height));
+        let left = wanted.left().min(room.right() - size.width).max(room.left());
+        let top = wanted.top().min(room.bottom() - size.height).max(room.top());
+        self.fits(Bounds::new(point(left, top), size), room)
     }
 
     fn put(&self, bounds: Bounds<Pixels>) {
@@ -319,15 +333,23 @@ impl Frame {
     }
 }
 
-fn page_size(browser_window: &web_sys::Window) -> Size<Pixels> {
-    let length = |length: Result<JsValue, JsValue>| length.ok().and_then(|length| length.as_f64()).unwrap_or_default();
-    size(px(length(browser_window.inner_width()) as f32), px(length(browser_window.inner_height()) as f32))
+/// The part of the page that people see. Safari leaves the page as it is when it opens a keyboard on the screen, and says
+/// what is left above it.
+fn room(browser_window: &web_sys::Window) -> Bounds<Pixels> {
+    let length = |length: f64| px(length as f32);
+    // Whoever has zoomed in sees a part of the page too, and it still has all of its room.
+    if let Some(seen) = browser_window.visual_viewport().filter(|seen| (seen.scale() - 1.).abs() < 0.001) {
+        let start = point(length(seen.offset_left()), length(seen.offset_top()));
+        return Bounds::new(start, size(length(seen.width()), length(seen.height())));
+    }
+    let of_page = |side: Result<JsValue, JsValue>| length(side.ok().and_then(|side| side.as_f64()).unwrap_or_default());
+    Bounds::new(Point::default(), size(of_page(browser_window.inner_width()), of_page(browser_window.inner_height())))
 }
 
 /// The same window, but with enough of it in the page.
-fn in_reach(bounds: Bounds<Pixels>, page: Size<Pixels>) -> Bounds<Pixels> {
-    let left = bounds.left().min(page.width - IN_REACH).max(IN_REACH - bounds.size.width);
-    let top = bounds.top().min(page.height - IN_REACH).max(px(0.));
+fn in_reach(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
+    let left = bounds.left().min(room.right() - IN_REACH).max(room.left() + IN_REACH - bounds.size.width);
+    let top = bounds.top().min(room.bottom() - IN_REACH).max(room.top());
     Bounds::new(point(left, top), bounds.size)
 }
 
@@ -379,8 +401,8 @@ impl WebWindowInner {
         }
     }
 
-    fn page_size(&self) -> Size<Pixels> {
-        page_size(&self.browser_window)
+    fn room(&self) -> Bounds<Pixels> {
+        room(&self.browser_window)
     }
 
     /// Somebody takes the window where the pointer is.
@@ -403,7 +425,10 @@ impl WebWindowInner {
     pub(crate) fn follows(&self, pointer: Point<Pixels>) -> bool {
         let Some(held_at) = self.frame.as_ref().and_then(|frame| frame.held_at.get()) else { return false };
         let size = self.state.borrow().bounds.size;
-        self.move_to(in_reach(Bounds::new(pointer - held_at, size), self.page_size()));
+        if let Some(frame) = &self.frame {
+            frame.pushed_from.set(None);
+        }
+        self.move_to(in_reach(Bounds::new(pointer - held_at, size), self.room()));
         true
     }
 
@@ -411,10 +436,34 @@ impl WebWindowInner {
     pub(crate) fn fit_into_page(&self) {
         let Some(frame) = &self.frame else { return };
         let bounds = self.state.borrow().bounds;
-        let fits = frame.fits(bounds, self.page_size());
+        let fits = frame.fits(bounds, self.room());
         if fits != bounds {
             self.move_to(fits);
         }
+    }
+
+    /// Keeps what somebody types above the keyboard on the screen. A window that fills the page ends at the keyboard, so
+    /// what is at its bottom stays in view, such as the field of a chat. A field further up on a long page can still be
+    /// below that, and then the whole window goes up as far as it has to.
+    pub(crate) fn keep_caret_in_view(self: &Rc<Self>) {
+        if !self.touch_input || self.frame.as_ref().is_none_or(|frame| frame.has_room()) {
+            return;
+        }
+        // The app can't be asked while it does something with the window.
+        let this = self.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let room = this.room();
+            let caret = this
+                .with_input_handler(|handler| handler.ime_candidate_bounds())
+                .flatten()
+                .filter(|_| this.ime_mirror.virtual_keyboard_enabled());
+            let covered = caret.map_or(px(0.), |caret| caret.bottom() + AROUND_CARET - room.size.height).max(px(0.));
+            let start = point(room.left(), room.top() - covered);
+            let bounds = Bounds::new(start, size(room.size.width, room.size.height + covered));
+            if this.state.borrow().bounds != bounds {
+                this.move_to(bounds);
+            }
+        });
     }
 
     /// Fills the page, or goes back to where it was. The window only hears it afterwards.
@@ -425,7 +474,7 @@ impl WebWindowInner {
             Some(before) => before,
             None => {
                 frame.before.set(Some(bounds));
-                Bounds::new(Point::default(), self.page_size())
+                self.room()
             }
         };
         frame.mark("data-maximized", frame.is_maximized());
