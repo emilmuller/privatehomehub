@@ -1,0 +1,29 @@
+field: 1678 1040 1714 1072
+3-48 Start (StartButton)
+50-270 Search (SearchButton)
+272-316 Task View (TaskViewButton)
+316-360 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+360-404 Microsoft Edge pinned (Appid: MSEdge)
+404-509 Messages - 1 running window (Window: 0xc004c)
+509-676 Performance Options - 1 running window (Window: 0x20036)
+676-856 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x20176)
+856-971 Pick an app - 1 running window (Window: 0x150340)
+971-1071 Calendar - 1 running window (Window: 0x602aa)
+1071-1161 Photos - 1 running window (Window: 0xa0074)
+1161-1237 Files - 1 running window (Window: 0xb023e)
+1237-1313 Mail - 1 running window (Window: 0x70152)
+1313-1411 Weather - 1 running window (Window: 0xc02b2)
+1411-1488 Map - 1 running window (Window: 0x90110)
+1488-1564 Wiki - 1 running window (Window: 0x4102dc)
+1564-1660 Settings - 1 running window (Window: 0x1d003c)
+1718-1750 Show Hidden Icons (SystemTrayIcon)
+1750-1778 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1778-1806 Volume No audio device is installed (SystemTrayIcon)
+1806-1880 Clock 5:00 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1880-1908 Notifications No new notifications (Do not disturb on) (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
