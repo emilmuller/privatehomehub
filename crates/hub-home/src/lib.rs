@@ -9,6 +9,8 @@ mod assistant;
 pub mod changes;
 mod circles;
 mod doer;
+mod guests;
+pub mod learning;
 mod moving;
 mod place;
 mod preview;
@@ -18,25 +20,27 @@ mod restore;
 pub mod sql;
 mod tables;
 mod taking;
+mod trying;
 pub mod undo;
 
-pub use activity::{Entry, Journal};
+pub use activity::{Entry, Journal, there_since};
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use changes::PartOf;
 pub use circles::Circles;
 pub use doer::Doer;
-pub use moving::{Moving, may_move, move_between, own_tables};
+pub use guests::{Lent, LentTable, Limits};
+pub use moving::{Moving, forget_about, may_move, move_between, own_tables};
 pub use place::time_zone_at;
 pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
-pub use tables::Tables;
+pub use tables::{Tables, made_by};
 pub use taking::{bring, rename, take};
 
 use std::{
     collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
-    sync::{Arc, RwLock},
+    sync::Arc,
     time::Duration,
 };
 
@@ -44,6 +48,7 @@ use hub_live::{Live, To};
 use hub_protocol::Person;
 use jiff::civil::Date;
 use jiff_sqlx::Date as SqlDate;
+use parking_lot::RwLock;
 use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use tokio::sync::OwnedRwLockReadGuard;
 use uuid::Uuid;
@@ -57,6 +62,8 @@ pub enum HomeError {
     /// In words for whoever asked for it.
     #[error("{0}")]
     Circle(String),
+    #[error("programs from other homes cannot run here")]
+    NoGuests,
     /// Something cannot be moved to other people. Says why in words for them.
     #[error("{0}")]
     Stays(String),
@@ -73,8 +80,9 @@ pub struct Home {
     pool: PgPool,
     needed: Arc<RwLock<Vec<&'static [Part]>>>,
     /// Tables that every database has, although the hub does not rely on them.
-    brought: Arc<RwLock<HashSet<&'static str>>>,
+    brought: Arc<RwLock<HashMap<&'static str, HashSet<String>>>>,
     in_use: restore::Gate,
+    guests: guests::Guests,
     /// Go on until the last copy of this is gone.
     _tasks: Arc<Tasks>,
 }
@@ -128,9 +136,6 @@ pub type Part = (&'static str, &'static str, &'static str);
 const NEEDED: &[Part] =
     &[("entities", "id", "uuid"), ("entities", "kind", "text"), ("entities", "name", "text"), ("people", "id", "uuid")];
 
-/// What else every database has from the beginning.
-const BROUGHT: [&str; 3] = ["links", "pages", "skills"];
-
 impl Home {
     /// Opens the database, creating or updating its first tables. Knows about its restore points, so that making one
     /// waits for whoever is using the database. `to` hears about it whenever something in the database changes.
@@ -139,10 +144,8 @@ impl Home {
         let mut connection = pool.acquire().await?;
         announce::give_voice(&mut connection).await?;
         activity::prepare(&mut connection).await?;
-        // The AI has more to say about them, such as which version counts.
-        announce::leave_out(&mut connection, "skills", &["*"]).await?;
-        // They keep all of their versions.
-        changes::leave_out(&mut connection, &["skills", "pages"]).await?;
+        // Where a place is shown is nothing that anybody wants to undo.
+        changes::leave_out(&mut connection, &["place_uses"]).await?;
         drop(connection);
         let in_use = restore_points.in_use.clone();
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));
@@ -151,10 +154,12 @@ impl Home {
         let home = Self {
             pool,
             needed,
-            brought: Arc::new(RwLock::new(HashSet::from(BROUGHT))),
+            brought: Arc::default(),
             in_use,
+            guests: Default::default(),
             _tasks: Arc::new(Tasks([listening, forgetting])),
         };
+        home.brings("hub-home", || made_by(sqlx::migrate!().iter().map(|migration| migration.sql.as_str())));
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
         }
@@ -227,24 +232,27 @@ impl Home {
 
     /// Says that a feature relies on these columns, so that [`missing_parts`](Self::missing_parts) watches them too.
     pub fn needs(&self, parts: &'static [Part]) {
-        let mut needed = self.needed.write().unwrap_or_else(|e| e.into_inner());
+        let mut needed = self.needed.write();
         if !needed.contains(&parts) {
             needed.push(parts);
         }
     }
 
-    /// Says that every database has these tables, although the AI can do with them what it wants.
-    pub fn brings(&self, tables: &[&'static str]) {
-        self.brought.write().unwrap_or_else(|e| e.into_inner()).extend(tables);
+    /// Says that every database has these tables from `feature`, although the AI can do with them what it wants. See
+    /// [`made_by`].
+    pub fn brings(&self, feature: &'static str, tables: impl FnOnce() -> HashSet<String>) {
+        if !self.brought.read().contains_key(feature) {
+            self.brought.write().insert(feature, tables());
+        }
     }
 
     /// Whether every database has this table from the hub. All others were made by the AI, for what somebody wanted.
     pub fn is_from_hub(&self, table: &str) -> bool {
-        let needed = self.needed.read().unwrap_or_else(|e| e.into_inner());
+        let needed = self.needed.read();
         let is_needed = needed.iter().copied().flatten().any(|(one, ..)| *one == table);
-        let is_brought = || self.brought.read().unwrap_or_else(|e| e.into_inner()).contains(table);
+        let brought = self.brought.read();
         // Each feature keeps a list of what it has done, and calls it something like `_calendar_migrations`.
-        is_needed || is_brought() || table.starts_with('_')
+        is_needed || brought.values().any(|tables| tables.contains(table)) || table.starts_with('_')
     }
 
     /// The parts the server needs that are gone, such as `people.id`. Check this after changing the structure and
@@ -262,7 +270,7 @@ impl Home {
         )
         .fetch_all(connection)
         .await?;
-        let needed = self.needed.read().unwrap_or_else(|e| e.into_inner());
+        let needed = self.needed.read();
         Ok(needed
             .iter()
             .copied()

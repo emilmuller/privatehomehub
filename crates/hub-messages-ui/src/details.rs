@@ -1,7 +1,7 @@
 //! Who is in a chat, in a small window of its own next to it.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, Entity, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{edit_group, remove_from_group, show, thing};
 use hub_calls_ui::MeetingLink;
 use hub_client::{
@@ -9,7 +9,8 @@ use hub_client::{
     protocol::Circle,
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Picked, RightClickMenu, StyledText, Sure, dialog_content, menu, open_one_beside,
+    ActiveStyle, Button, CARD_EDGE, FORM_PICTURE, FormGroup, Icon, Kind, Picked, RightClickMenu, StyledText, Sure,
+    dialog_content, form_item, menu, open_one_beside,
 };
 use hub_views::chat::others;
 use uuid::Uuid;
@@ -47,7 +48,6 @@ impl Details {
     }
 
     fn member(&self, index: usize, member: &MemberView, chat: &ChatView, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         // Everyone at home can change a group, so there is nobody to point out.
         let has_admins = chat.kind == ChatKind::Group && chat.group.is_none() && chat.guest_of.is_none();
         let words = match member.role {
@@ -62,22 +62,9 @@ impl Details {
             let trigger = Button::icon_only(("member", index), Icon::More, format!("Options for {}", member.name));
             menu(("member-menu", index), trigger, Anchor::TopRight, options.clone(), run.clone())
         });
-        let face = member_face(index as u64, member, px(36.), cx);
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .py(px(6.))
-            .right_click_menu(move |_, _| (options.clone(), run.clone()))
-            .child(div().when(member.reach != Reach::Here, |this| this.opacity(0.5)).child(face))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_body(&style).font_weight(FontWeight::MEDIUM).truncate().child(name))
-                    .when(!words.is_empty(), |this| this.child(div().text_caption(&style).truncate().child(words))),
-            )
-            .children(more)
+        let face = member_face(index as u64, member, FORM_PICTURE, cx);
+        let face = div().flex_none().when(member.reach != Reach::Here, |this| this.opacity(0.5)).child(face);
+        form_item(face, name, words, cx).children(more).right_click_menu(move |_, _| (options.clone(), run.clone()))
     }
 
     /// Whoever somebody writes with alone. What can be done is there as buttons, because there is only this one.
@@ -111,7 +98,7 @@ impl Render for Details {
         let other_rules = chat.has_other_rules.then(|| {
             let words = "Some settings of this chat aren't available because this version of the app doesn't \
                          support them. An update may add them.";
-            div().text_caption(&style).child(words)
+            div().px(CARD_EDGE).text_note(&style).child(words)
         });
         let group = group_of(&chat, cx);
         // The people of the home whose group it is look after it.
@@ -124,7 +111,7 @@ impl Render for Details {
                 let members = chat.members.iter().filter(is_here).enumerate();
                 let members: Vec<_> =
                     members.map(|(index, member)| self.member(index, member, &chat, cx).into_any_element()).collect();
-                div().flex().flex_col().children(members).into_any_element()
+                FormGroup::new().children(members).into_any_element()
             }
         };
         let head = is_group.then(|| {
@@ -250,7 +237,7 @@ impl Act {
                 let remove = move |cx: &mut App| chats.read(cx).change(chat, Wish::Remove(who));
                 let words = "They keep the messages they've already received, but won't get new ones.";
                 let title = format!("Remove {name} from this chat?");
-                Sure::ask(title, words, "Remove", "Cancel", remove, window, cx);
+                Sure::lose(title, words, "Remove", remove, window, cx);
             }
         }
     }

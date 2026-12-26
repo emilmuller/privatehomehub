@@ -6,7 +6,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
@@ -18,6 +18,7 @@ use hub_client::{
         Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, TreeItem,
         UploadState,
         data::{ChatCopy, DataCopy},
+        safe_name,
         wiki::{SaveWikiPage, WikiPage},
     },
 };
@@ -26,6 +27,7 @@ use jiff::{
     civil::{Date, Time},
     tz::TimeZone,
 };
+use parking_lot::Mutex;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -189,7 +191,7 @@ impl Import {
 
     /// The photos and videos that are here now, whether they came just now or before.
     pub fn photos(&self) -> HashSet<Uuid> {
-        self.photos.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.photos.lock().clone()
     }
 
     fn tell(&self, change: impl FnOnce(&mut Progress)) {
@@ -401,7 +403,7 @@ impl Import {
     /// One more photo is through: it is here, somebody has deleted it here, or it did not work.
     fn count(&self, brought: Option<Option<Uuid>>) {
         if let Some(Some(file)) = brought {
-            self.photos.lock().unwrap_or_else(PoisonError::into_inner).insert(file);
+            self.photos.lock().insert(file);
         }
         self.tell(|progress| {
             progress.photos.done += 1;
@@ -416,7 +418,7 @@ impl Import {
     /// Remembers what a file of another hub is called here.
     fn knows(&self, theirs: Option<Uuid>, ours: Option<Uuid>) {
         if let (Some(theirs), Some(ours)) = (theirs, ours) {
-            self.here.lock().unwrap_or_else(PoisonError::into_inner).insert(theirs, ours);
+            self.here.lock().insert(theirs, ours);
         }
     }
 
@@ -572,7 +574,7 @@ impl Import {
 
     /// The text of something that another hub wrote, with the ids that files have here.
     async fn of_a_hub(&self, file: Id) -> Result<String, Error> {
-        let (found, here) = (self.found.clone(), self.here.lock().unwrap_or_else(PoisonError::into_inner).clone());
+        let (found, here) = (self.found.clone(), self.here.lock().clone());
         blocking(move || Ok(with_ids(&found.bundle.whole_text(file)?, &here))).await
     }
 
@@ -636,7 +638,7 @@ impl Import {
     async fn posts(&self, posts: &Several) -> Result<(), Error> {
         self.tell(|progress| progress.now = "Posts".into());
         let posts: Vec<Post> = serde_json::from_str(&self.of_a_hub(posts.file).await?).map_err(|_| Error::Protocol)?;
-        let here: HashSet<Uuid> = self.here.lock().unwrap_or_else(PoisonError::into_inner).values().copied().collect();
+        let here: HashSet<Uuid> = self.here.lock().values().copied().collect();
         for post in posts.into_iter().rev().filter(comes_along) {
             let photos: Vec<Uuid> = post.photos.iter().map(|photo| photo.id).filter(|id| here.contains(id)).collect();
             if photos.is_empty() && post.text.trim().is_empty() {
@@ -654,7 +656,8 @@ impl Import {
                     patiently!(self, self.session.write_note(&new).await)
                 }
                 None => {
-                    let new = NewPost { id, text, photos, homes: vec![], at };
+                    // If its group is not here, nobody else gets to see it instead.
+                    let new = NewPost { id, text, audience: post.audience, photos, homes: vec![], at };
                     patiently!(self, self.session.write_post(&new).await)
                 }
             };
@@ -675,7 +678,7 @@ impl Import {
                 return Ok(Ready { path: path.into(), content, _folder: None });
             }
             let folder = TempDir::new_in(temporary)?;
-            let path = folder.path().join(safe_name(entry.name()));
+            let path = folder.path().join(short_name(&safe_name(entry.name())));
             let content = found.bundle.copy(id, &mut std::fs::File::create(&path)?)?;
             Ok(Ready { path, content: Some(content), _folder: Some(folder) })
         });
@@ -769,13 +772,7 @@ fn named_after(name: &str) -> Option<Timestamp> {
     (at <= Timestamp::now()).then_some(at)
 }
 
-/// A name every system can store. The ending stays, because it says what kind of file it is.
-fn safe_name(name: &str) -> String {
-    let name = short_name(&hub_client::protocol::file_name(name));
-    if name.is_empty() { "file".into() } else { name }
-}
-
-/// At most as long as the hub and most systems allow.
+/// At most as long as the hub and most systems allow. The ending stays, because it says what kind of file it is.
 fn short_name(name: &str) -> String {
     const LONGEST: usize = 200;
     if name.len() <= LONGEST {
@@ -829,8 +826,6 @@ mod tests {
 
     #[test]
     fn names_fit_everywhere() {
-        assert_eq!(safe_name("a/b:c?.jpg"), "a_b_c_.jpg");
-        assert_eq!(safe_name(" .. "), "file");
         let long = short_name(&format!("{}.jpg", "\u{e6}".repeat(150)));
         assert!(long.len() <= 200 && long.ends_with("\u{e6}.jpg"));
     }

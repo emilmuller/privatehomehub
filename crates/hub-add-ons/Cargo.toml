@@ -1,0 +1,36 @@
+[package]
+name = "hub-add-ons"
+description = "Pages that homes send each other as a copy: packing them, trying them out and adding them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+blake3.workspace = true
+futures.workspace = true
+hub-features.workspace = true
+hub-home.workspace = true
+hub-homes.workspace = true
+hub-libraries.workspace = true
+hub-live.workspace = true
+hub-notice.workspace = true
+hub-postgres.workspace = true
+hub-protocol.workspace = true
+hub-screens.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

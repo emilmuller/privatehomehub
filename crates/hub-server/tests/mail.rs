@@ -2,12 +2,9 @@
 
 mod common;
 
-use std::{
-    sync::{Arc, Mutex, MutexGuard},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
-use common::{TestHub, family, owner, refusal};
+use common::{TestHub, companies, family, owner, refusal};
 use data_encoding::BASE64;
 use futures::future::BoxFuture;
 use hub_client::{
@@ -28,6 +25,7 @@ use hub_client::{
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 const EMIL: &str = "emil@post.example";
@@ -871,7 +869,9 @@ async fn rules_count_from_the_moment_mail_arrives() {
     let shop = |id: &str| letter("Shop <offers@mail.shop.example>", "Big sale", id, "", "Everything must go.");
     service.deliver(EMIL, &shop("one"));
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "two", "", "Friday at six?"));
-    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let own = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let closed = MailboxDetails { assistant: false, ..own.details.clone() };
+    emil.change_mailbox(own.id, &closed).await.unwrap();
     threads(&emil, INBOX, |found| found.len() == 2).await;
 
     let label = emil.add_mail_label(&new_label("Shopping")).await.unwrap();
@@ -907,7 +907,7 @@ async fn rules_count_from_the_moment_mail_arrives() {
     let empty = RuleDetails { fits: Fits::default(), ..details.clone() };
     let refused = emil.add_mail_rule(&NewRule { details: empty, also_old: false, task: None }).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::BadRequest);
-    // The model may not read along in a mailbox where it only answers questions.
+    // The model may not read along in a mailbox that the assistant cannot see.
     let judged = RuleDetails { fits: Fits { about: "Invitations".into(), ..Fits::default() }, ..details };
     let refused = emil.add_mail_rule(&NewRule { details: judged, also_old: false, task: None }).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::NotAllowed);
@@ -1126,15 +1126,11 @@ async fn what_cannot_be_sent_is_tried_again_and_said() {
     hub.running.stop().await.unwrap();
 }
 
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
-    what.lock().unwrap()
-}
-
 /// A site that writes down what somebody asked it for.
 async fn site(asked: Arc<Mutex<Vec<String>>>) -> String {
     let png = BASE64.decode(PIXELS.as_bytes()).unwrap();
     let answer = move |address: axum::http::Uri| {
-        lock(&asked).push(address.path().to_owned());
+        asked.lock().push(address.path().to_owned());
         async move { if address.path().ends_with(".png") { Ok(png) } else { Err(axum::http::StatusCode::NOT_FOUND) } }
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1166,7 +1162,7 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     let line = threads(&emil, INBOX, |found| found.len() == 1).await.remove(0);
     let seen = asked.clone();
     within("the pictures", move || {
-        let count = lock(&seen).len();
+        let count = seen.lock().len();
         Box::pin(async move { (count == 2).then_some(()) })
     })
     .await;
@@ -1184,7 +1180,7 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     })
     .await;
     // Reading it says nothing to the shop, and what counts readers was never asked for.
-    let mut all = lock(&asked).clone();
+    let mut all = asked.lock().clone();
     all.sort();
     assert_eq!(all, ["/one-gone.jpg", "/one.png"]);
     let not_found = |error: Error| refusal(error) == ProblemCode::NotFound;
@@ -1201,12 +1197,12 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     let page = emil.mail_page(mail.id).await.unwrap();
     assert!(page.holds_back && !page.reaches_out);
     assert!(not_found(emil.mail_picture(mail.id, 0).await.unwrap_err()));
-    assert_eq!(lock(&asked).len(), 2);
+    assert_eq!(asked.lock().len(), 2);
     emil.show_mail_pictures(mail.id).await.unwrap();
     let page = emil.mail_page(mail.id).await.unwrap();
     assert!(!page.holds_back && page.reaches_out);
     emil.mail_picture(mail.id, 0).await.unwrap();
-    assert_eq!(lock(&asked).last().unwrap(), "/two.png");
+    assert_eq!(asked.lock().last().unwrap(), "/two.png");
     hub.running.stop().await.unwrap();
 }
 
@@ -1821,5 +1817,58 @@ async fn guests_are_invited_and_answer() {
         "{raw}"
     );
     guest_list(&emil, "the end", event.id, |list| list.guests.is_empty()).await;
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn companies_that_write_are_shown_with_their_logo() {
+    let service = PretendMail::start(Skills::ALL).await.unwrap();
+    service.add_mailbox(EMIL, "abcd efgh");
+    let address = service.address().to_owned();
+    let sites = [("shop.example", 1), ("bank.example", 2), ("sh0p.example", 1), ("friends.example", 3)];
+    let sites = companies::start(Vec::leak(sites.to_vec())).await;
+    let hub = TestHub::start_with(|config| {
+        (config.mail_service, config.logo_service) = (Some(address), Some(sites));
+    })
+    .await;
+    let (emil, anna) = family(&hub).await;
+    let post = |from: &str, subject: &str, result: &str| {
+        let proof = format!("Authentication-Results: mx.post.example; dkim=none; dmarc={result}\n");
+        service.deliver(EMIL, &letter(from, subject, &subject.replace(' ', "-"), &proof, "Thank you"));
+    };
+    // Whoever writes for the first time could be anybody.
+    for number in 1..=3 {
+        post("The Shop <orders@shop.example>", &format!("Order {number}"), "pass");
+        post("Kari Berg <kari@friends.example>", &format!("Photo {number}"), "pass");
+        post("Your bank <service@bank.example>", &format!("Letter {number}"), "none");
+    }
+    post("Once <hello@once.example>", "Hello", "pass");
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let logo = |found: &[ThreadLine], subject: &str| {
+        found.iter().find(|line| line.subject == subject).and_then(|line| line.people[0].picture)
+    };
+    let shown = threads(&emil, INBOX, move |found| found.len() == 10 && logo(found, "Order 1").is_some()).await;
+    let shop = logo(&shown, "Order 1").unwrap();
+    assert_eq!(logo(&shown, "Order 3"), Some(shop));
+    // Somebody has a face and no logo, and nobody can say whether the bank is the bank.
+    assert_eq!((logo(&shown, "Photo 3"), logo(&shown, "Letter 3"), logo(&shown, "Hello")), (None, None, None));
+    let picture = image::load_from_memory(&emil.mail_logo(shop).await.unwrap()).unwrap();
+    assert_eq!(picture.width(), picture.height());
+    let about = emil.about_mail_address("orders@shop.example", "The Shop").await.unwrap();
+    assert_eq!(about.logo_from.as_deref(), Some("shop.example"));
+    // Which companies write to Emil is nobody else's business.
+    assert_eq!(refusal(anna.mail_logo(shop).await.unwrap_err()), ProblemCode::NotFound);
+
+    // Somebody who pretends to be the shop looks nothing like it, with its address or with one that is almost the same.
+    post("The Shop <orders@shop.example>", "Pay again", "fail");
+    for number in 1..=3 {
+        post("The Shop <orders@sh0p.example>", &format!("Last call {number}"), "pass");
+    }
+    post("The Shop <orders@shop.example>", "Order 4", "pass");
+    let shown = threads(&emil, INBOX, move |found| found.len() == 15 && logo(found, "Order 4").is_some()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!((logo(&shown, "Pay again"), logo(&shown, "Last call 1")), (None, None));
+    let later = threads(&emil, INBOX, |found| found.len() == 15).await;
+    assert_eq!((logo(&later, "Order 1"), logo(&later, "Last call 3")), (Some(shop), None));
     hub.running.stop().await.unwrap();
 }

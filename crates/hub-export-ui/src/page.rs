@@ -2,12 +2,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Pixels, Window, div, px, relative};
 use hub_app::keep;
 use hub_export::{Outcome, Progress};
-use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, smooth};
+use hub_ui::{
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, smooth,
+};
 use std::path::Path;
 
 use crate::{
     EXPORT,
-    exporter::{Exporter, Now, ask, how_far, saved, share},
+    exporter::{Exporter, Now, ask, how_far},
 };
 
 /// Between the parts of the page.
@@ -67,7 +69,7 @@ impl Page {
             .gap(GAP)
             .child(Card::new().flush().children(rows))
             .child(Card::new().flush().child(everyone))
-            .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(
+            .child(div().px(CARD_EDGE).text_caption(&style).text_color(style.colors.text_secondary).child(
                 "You can import the export into another hub. Not included yet: scheduled tasks, skills, connected \
                  accounts and settings. Email stays with your email provider. The files aren't encrypted, so save \
                  them somewhere safe.",
@@ -80,7 +82,7 @@ impl Page {
         let style = cx.style();
         let c = &style.colors;
         let exporter = self.exporter.clone();
-        let bar = progress.and_then(share).map(|share| {
+        let bar = progress.and_then(|progress| progress.share()).map(|share| {
             div()
                 .h(px(6.))
                 .rounded_full()
@@ -131,7 +133,7 @@ impl Page {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_subtitle(&style).child(saved(outcome)))
+                                    .child(div().text_subtitle(&style).child(outcome.in_words()))
                                     .child(div().text_caption(&style).truncate().child(folder.display().to_string())),
                             ),
                     )

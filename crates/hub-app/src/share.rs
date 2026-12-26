@@ -5,27 +5,29 @@
 
 use std::{collections::HashMap, time::Duration};
 
+use futures::channel::oneshot;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Pixels, SharedString, Task, Window, div, px};
 use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        homes::{
-            ALBUMS, Access, CALENDARS, CONTACTS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing, THINGS,
-            WIKI,
-        },
+        access::{AboutToShare, Reach},
+        homes::{Access, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing},
     },
 };
 use hub_ui::{
     ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, close_dialog, dialog_room,
     home_sign, open_dialog, smooth,
 };
+use hub_views::sharing::{
+    about_to_share, access_means, access_words, shared_since, stays_at_home, what_comes_along, why_not_yet,
+};
 use uuid::Uuid;
 
 use crate::{
-    Account, Circles, HomePeople, Loaded, can_undo, did_not_work, failure, go_to, gone, online, seen_by, seen_by_icon,
-    visible::whom_list, words::ago,
+    Account, AskHub, Circles, HomePeople, Loaded, before_sharing, can_undo, did_not_work, failure, go_to, gone, online,
+    seen_by, seen_by_icon, visible::whom_list, words::ago,
 };
 
 /// What the other homes and the headings take in the dialog, below and above the list of who sees something at home.
@@ -38,14 +40,17 @@ pub struct ToShare {
     pub area: SharedString,
     /// Who sees each of them, as far as that is known. For one alone the hub says it.
     items: Vec<(String, Option<Audience>)>,
+    /// What it is called, or “3 photos”.
+    name: String,
     /// The start of the dialog: “Share 3 photos”.
     title: SharedString,
 }
 
 impl ToShare {
     pub fn new(area: impl Into<SharedString>, item: impl ToString, name: impl Into<SharedString>) -> Self {
-        let title = format!("Share “{}”", name.into()).into();
-        Self { area: area.into(), items: vec![(item.to_string(), None)], title }
+        let name = name.into().to_string();
+        let title = format!("Share “{name}”").into();
+        Self { area: area.into(), items: vec![(item.to_string(), None)], name, title }
     }
 
     /// Several things at once. `what` names them together, such as “3 photos”.
@@ -55,7 +60,7 @@ impl ToShare {
         what: impl std::fmt::Display,
     ) -> Self {
         let items = items.into_iter().map(|(item, audience)| (item.to_string(), Some(audience))).collect();
-        Self { area: area.into(), items, title: format!("Share {what}").into() }
+        Self { area: area.into(), items, name: what.to_string(), title: format!("Share {what}").into() }
     }
 
     /// What it is, if it is only one.
@@ -72,41 +77,9 @@ impl ToShare {
         first.filter(|_| self.items.iter().all(|(_, audience)| *audience == first))
     }
 
-    /// What people should know before they share it with another home.
-    fn note(&self) -> &'static str {
-        match &*self.area {
-            CALENDARS => "They also see events you add later.",
-            ALBUMS => {
-                "They also see photos you add later. Locations aren't shared. \
-                 Their hub keeps small copies of photos they've viewed until you stop sharing."
-            }
-            FILES => {
-                "They also see files you add later. Locations of photos aren't shared. \
-                 Their hub keeps small copies of photos they've viewed until you stop sharing."
-            }
-            SCREENS => {
-                "They see the page as it is and as it changes. Events, photos, files and devices on it aren't shared."
-            }
-            _ => "They also see what you add later.",
-        }
-    }
-}
-
-/// What another home can do, in the words of the dialog.
-pub fn access_words(access: Access) -> &'static str {
-    match access {
-        Access::Busy => "Can view busy times",
-        Access::Read => "Can view",
-        Access::Edit => "Can edit",
-    }
-}
-
-/// What another home gets with it, for before somebody picks it.
-fn access_means(access: Access) -> &'static str {
-    match access {
-        Access::Busy => "Only when you're busy, without any details",
-        Access::Read => "All of it, without changing anything",
-        Access::Edit => "All of it, and they can add and change things",
+    /// What the assistant hears of it before others see it.
+    fn about_to(&self, reach: Reach) -> AboutToShare {
+        about_to_share(&self.area, &self.name, self.items.iter().map(|(item, _)| item.as_str()), reach)
     }
 }
 
@@ -145,6 +118,10 @@ struct Share {
     homes: Loaded<Homes>,
     /// For one thing. Several are only shared at home from here.
     sharing: Loaded<Sharing>,
+    /// Who was chosen, while the assistant has a look at whether that fits.
+    checked: Option<Audience>,
+    /// Whether some of those who saw it don't any more.
+    was_taken_back: bool,
     /// Who at home is about to see it. Something large takes a while.
     moving: Option<Audience>,
     /// Says so, once that has taken longer than a moment.
@@ -177,6 +154,8 @@ impl Share {
             thing,
             homes: Loaded::Loading,
             sharing: Loaded::Loading,
+            checked: None,
+            was_taken_back: false,
             moving: None,
             is_slow: None,
             says_slow: false,
@@ -187,7 +166,59 @@ impl Share {
 
     /// Who at home sees it. `None` if that is not known yet, or not the same for all.
     fn audience(&self) -> Option<Audience> {
-        self.moving.or(self.sharing.ready().map(|sharing| sharing.audience)).or(self.thing.audience())
+        self.checked.or(self.moving).or(self.sharing.ready().map(|sharing| sharing.audience)).or(self.thing.audience())
+    }
+
+    /// Who sees each of them now.
+    fn seen(&self) -> Vec<(String, Audience)> {
+        let known = self.sharing.ready().map(|sharing| sharing.audience);
+        let items = self.thing.items.iter();
+        items.filter_map(|(item, was)| Some((item.clone(), known.or(*was)?))).collect()
+    }
+
+    /// Somebody chose who at home sees it. If that is more than now, the assistant has a look first.
+    fn choose_people(&mut self, audience: Audience, window: &mut Window, cx: &mut Context<Self>) {
+        if self.moving.is_some() || self.audience() == Some(audience) {
+            return;
+        }
+        if self.seen().iter().all(|(_, was)| audience.is_within(*was)) {
+            self.checked = None;
+            return self.show_to(audience, cx);
+        }
+        (self.checked, self.trouble) = (Some(audience), None);
+        let what = self.thing.about_to(Reach { audience, homes: Vec::new() });
+        self.look_first(what, window, cx, move |this, settled, cx| {
+            // They can choose somebody else in the meantime.
+            if this.checked != Some(audience) {
+                return;
+            }
+            this.checked = None;
+            if let Some(settled) = settled {
+                this.show_to(settled.audience, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// Lets the assistant look at it. `go` hears who is to see it, or nothing if they went back to it.
+    fn look_first(
+        &mut self,
+        what: AboutToShare,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        go: impl FnOnce(&mut Self, Option<Reach>, &mut Context<Self>) + 'static,
+    ) {
+        let (settled, answer) = oneshot::channel();
+        before_sharing(what, window, cx, move |chosen, _, _| _ = settled.send(chosen.reach));
+        cx.spawn(async move |this, cx| {
+            // Without a word if the question was closed.
+            let settled = answer.await.ok();
+            _ = this.update(cx, |this, cx| {
+                go(this, settled, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Lets other people at home see it. Whatever does not work for some of them is still done for the others.
@@ -195,12 +226,9 @@ impl Share {
         if self.moving.is_some() || self.audience() == Some(audience) {
             return;
         }
-        let known = self.sharing.ready().map(|sharing| sharing.audience);
-        let before: Vec<(String, Audience)> = {
-            let items = self.thing.items.iter();
-            items.filter_map(|(item, was)| Some((item.clone(), known.or(*was)?))).collect()
-        };
-        (self.moving, self.trouble) = (Some(audience), None);
+        let before = self.seen();
+        let takes_back = before.iter().any(|(_, was)| !was.is_within(audience));
+        (self.moving, self.trouble, self.was_taken_back) = (Some(audience), None, false);
         self.is_slow = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(600)).await;
             _ = this.update(cx, |this, cx| {
@@ -210,7 +238,10 @@ impl Share {
         }));
         let count = before.len();
         let (session, area) = (Account::session(cx), self.thing.area.clone());
-        let answer = online(cx, show_all(session, area.clone(), before, move |_| audience));
+        let answer = online(cx, {
+            let area = area.clone();
+            async move { session.show_all(&area, before, move |_| audience).await }
+        });
         cx.spawn(async move |this, cx| {
             let (done, trouble) = answer.await;
             cx.update(|cx| {
@@ -218,13 +249,14 @@ impl Share {
                     let done = done.clone();
                     let back = async move |session: Session| {
                         let was: HashMap<String, Audience> = done.iter().cloned().collect();
-                        let (_, trouble) = show_all(session, area, done, move |item| was[item]).await;
+                        let (_, trouble) = session.show_all(&area, done, move |item| was[item]).await;
                         trouble.map_or(Ok(()), Err)
                     };
                     can_undo(back, cx);
                 }
                 let shown = this.update(cx, |this, cx| {
                     (this.moving, this.is_slow, this.says_slow) = (None, None, false);
+                    this.was_taken_back = takes_back && !done.is_empty();
                     for (item, seen) in &mut this.thing.items {
                         if done.iter().any(|(moved, _)| moved == item) {
                             *seen = Some(audience);
@@ -252,21 +284,44 @@ impl Share {
         cx.notify();
     }
 
+    /// Somebody chose what another home can do with it. The assistant has a look before it leaves this home.
+    fn choose_home(&mut self, home: Uuid, access: Option<Access>, window: &mut Window, cx: &mut Context<Self>) {
+        let sharing = self.sharing.ready();
+        let mut homes: Vec<Uuid> = sharing.iter().flat_map(|now| now.with.iter().map(|with| with.home)).collect();
+        let audience = sharing.map_or(Audience::Home, |now| now.audience);
+        if access.is_none() || homes.contains(&home) {
+            return self.choose(home, access, cx);
+        }
+        homes.push(home);
+        self.chosen.insert(home, access);
+        let what = self.thing.about_to(Reach { audience, homes });
+        self.look_first(what, window, cx, move |this, settled, cx| {
+            // They can choose something else in the meantime.
+            if this.chosen.get(&home) != Some(&access) {
+                return;
+            }
+            match settled.is_some_and(|settled| settled.homes.contains(&home)) {
+                true => this.choose(home, access, cx),
+                false => _ = this.chosen.remove(&home),
+            }
+        });
+        cx.notify();
+    }
+
     fn choose(&mut self, home: Uuid, access: Option<Access>, cx: &mut Context<Self>) {
         self.chosen.insert(home, access);
         self.trouble = None;
         let Some(item) = self.thing.only().map(str::to_owned) else { return };
         let (session, area) = (Account::session(cx), self.thing.area.clone());
-        let answer = online(cx, async move {
-            match access {
-                Some(access) => session.share_with_home(&area, &item, home, access).await?,
-                None => session.unshare_with_home(&area, &item, home).await?,
-            }
-            session.sharing(&area, &item).await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                match access {
+                    Some(access) => session.share_with_home(&area, &item, home, access).await?,
+                    None => session.unshare_with_home(&area, &item, home).await?,
+                }
+                session.sharing(&area, &item).await
+            },
+            move |this, answer, cx| {
                 // Somebody can choose again before the hub has answered.
                 if this.chosen.get(&home) == Some(&access) {
                     this.chosen.remove(&home);
@@ -276,8 +331,8 @@ impl Share {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
@@ -288,17 +343,12 @@ impl Share {
         let with = sharing.with.iter().find(|with| with.home == id);
         let access = self.chosen.get(&id).copied().unwrap_or(with.map(|with| with.access));
         let more = with.filter(|with| with.shows_more && access == Some(with.access)).map(|with| with.access);
-        let state = match (with, home.state) {
-            (Some(with), _) if access.is_some() => {
+        let state = match with.filter(|_| access.is_some()) {
+            Some(with) => {
                 let by = with.by.and_then(|by| HomePeople::name(by, cx));
-                Some(by.map_or_else(
-                    || format!("Shared {}", ago(with.since)),
-                    |by| format!("Shared by {by} {}", ago(with.since)),
-                ))
+                Some(shared_since(by, &ago(with.since)))
             }
-            _ if sharing.unsupported_by.contains(&id) => Some("Their hub doesn't support this yet".into()),
-            (_, HomeState::Away { .. }) => Some("Offline".into()),
-            _ => None,
+            None => why_not_yet(home, sharing).map(str::to_owned),
         };
         let ways = sharing.ways.iter().map(|way| Picked::from(access_words(*way)).note(access_means(*way)));
         let options = std::iter::once(Picked::from("Not shared")).chain(ways);
@@ -308,9 +358,9 @@ impl Share {
             Some(selected.map_or(0, |index| index + 1))
         })
         .width(px(186.))
-        .on_pick(move |index, _, cx| {
+        .on_pick(move |index, window, cx| {
             let access = index.checked_sub(1).and_then(|index| ways.get(index).copied());
-            _ = this.update(cx, |this, cx| this.choose(id, access, cx));
+            _ = this.update(cx, |this, cx| this.choose_home(id, access, window, cx));
         });
         let renew = more.map(|access| {
             let words = "It now shows more. They can't see it until you share the new version.";
@@ -363,12 +413,19 @@ impl Share {
             return div().flex().flex_col().gap(px(5.)).child(label).child(line).into_any_element();
         }
         let this = cx.weak_entity();
-        let list = whom_list(now, cx, move |audience, _, cx| {
-            _ = this.update(cx, |this, cx| this.show_to(audience, cx));
+        let homes: Vec<Uuid> = match self.sharing.ready() {
+            Some(sharing) => sharing.with.iter().map(|with| with.home).collect(),
+            None => Vec::new(),
+        };
+        let list = whom_list(now, &homes, cx, move |audience, window, cx| {
+            _ = this.update(cx, |this, cx| this.choose_people(audience, window, cx));
         });
         let words: Option<SharedString> = match now {
             _ if self.says_slow => Some("This can take a while. You can close this window.".into()),
             None if self.thing.only().is_none() => Some("They don't all have the same setting.".into()),
+            _ if self.was_taken_back => {
+                Some("The others can't see it any more. Copies they saved stay with them.".into())
+            }
             _ => None,
         };
         // Someone in many groups has a long list, and the other homes are below it.
@@ -386,8 +443,7 @@ impl Share {
 
     /// Which other homes see it.
     fn elsewhere(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // It would only say that no other home can have it.
-        if [CONTACTS, THINGS, WIKI].contains(&&*self.thing.area) {
+        if stays_at_home(&self.thing.area) {
             return None;
         }
         let style = cx.style();
@@ -425,7 +481,7 @@ impl Share {
                     .flex_col()
                     .gap(px(6.))
                     .child(lines)
-                    .child(words(self.thing.note().into()))
+                    .child(words(what_comes_along(&self.thing.area).into()))
                     .into_any_element()
             }
             // Whichever of the two is missing says so.
@@ -435,23 +491,6 @@ impl Share {
         let title = div().text_strong(&style).child("Other homes");
         Some(div().flex().flex_col().gap(px(8.)).child(title).child(content).into_any_element())
     }
-}
-
-/// Changes who at home sees each of these. Says with which it worked, and who saw them before.
-async fn show_all(
-    session: Session,
-    area: SharedString,
-    items: Vec<(String, Audience)>,
-    to: impl Fn(&str) -> Audience + Send,
-) -> (Vec<(String, Audience)>, Option<Error>) {
-    let (mut done, mut trouble) = (Vec::new(), None);
-    for (item, was) in items {
-        match session.show_to(&area, &item, to(&item)).await {
-            Ok(()) => done.push((item, was)),
-            Err(error) => trouble = trouble.or(Some(error)),
-        }
-    }
-    (done, trouble)
 }
 
 impl Render for Share {

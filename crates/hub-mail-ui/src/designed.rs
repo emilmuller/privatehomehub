@@ -3,7 +3,6 @@
 
 use std::{collections::BTreeMap, ops::Range, sync::Arc, time::Duration};
 
-use data_encoding::BASE64;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, CursorStyle, EventEmitter, FocusHandle, Global, HitboxBehavior, Hsla,
@@ -19,11 +18,12 @@ use hub_page::{Look, Over, PIECE, Page, Paper, Piece, Reading, Said};
 use hub_ui::{
     ActiveStyle, Button, Coming, Icon, ReadingFont, StyledText, TEXT_FONTS, blue_first, progress_ring, small_letters,
 };
+use hub_views::mail::{links::Sender, page::with_pictures};
 use image::RgbaImage;
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
 
-use crate::links::{Sender, follow};
+use crate::links::follow;
 
 /// How long the pictures may take before the page is shown without them. The hub mostly has them already.
 const PATIENCE: Duration = Duration::from_millis(700);
@@ -586,28 +586,6 @@ pub async fn whole(session: &Session, mail: Uuid) -> Result<String, hub_client::
     Ok(with_pictures(&page.html, &pictures))
 }
 
-fn with_pictures(html: &str, pictures: &[Vec<u8>]) -> String {
-    let mut whole = String::from(
-        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
-         img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\"><meta name=\"referrer\" \
-         content=\"no-referrer\">",
-    );
-    let mut parts = html.split("picture:");
-    whole.push_str(parts.next().unwrap_or_default());
-    for part in parts {
-        let (number, rest) = part.split_at(part.find(|c: char| !c.is_ascii_digit()).unwrap_or(part.len()));
-        // The words of an email can say the same.
-        let is_address = whole.ends_with("=\"") || whole.ends_with("url(");
-        match number.parse::<usize>().ok().and_then(|number| pictures.get(number)).filter(|_| is_address) {
-            // A browser looks at the picture itself to learn what kind it is.
-            Some(picture) => whole += &format!("data:image/png;base64,{}", BASE64.encode(picture)),
-            None => whole += &format!("picture:{number}"),
-        }
-        whole.push_str(rest);
-    }
-    whole
-}
-
 impl Render for Designed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -704,20 +682,5 @@ pub fn trackers_said(trackers: &[String]) -> Option<SharedString> {
         0 => None,
         1 => Some(format!("Tracker blocked: {names}").into()),
         count => Some(format!("{count} trackers blocked: {names}").into()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::with_pictures;
-
-    #[test]
-    fn a_browser_gets_all_of_it_and_reaches_nowhere() {
-        let whole = with_pictures(
-            "<img src=\"picture:1\"><p style=\"background:url(picture:0)\">picture:1",
-            &[vec![1], vec![2]],
-        );
-        assert!(whole.contains("base64,Ag==\"") && whole.contains("base64,AQ==)") && whole.ends_with(">picture:1"));
-        assert!(whole.contains("default-src 'none'"));
     }
 }

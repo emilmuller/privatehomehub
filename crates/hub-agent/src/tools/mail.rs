@@ -1,8 +1,8 @@
 //! The mail of the person the AI works for. In a chat with others these tools do not exist.
 //!
 //! Everything goes through the routes of the app, so it is the mail of that person and nobody else's. The routes know that
-//! the AI asks, and stop it where the person has not allowed it that much ([`MailAccess`]). Nothing leaves without a yes
-//! from them. It is for exactly the mail that they saw, or for good for whoever gets it.
+//! the AI asks, and stop it in mailboxes that the person has closed to it. Nothing leaves without a yes from them. It is for
+//! exactly the mail that they saw, or for good for whoever gets it.
 
 use bytes::Bytes;
 use hub_protocol::{
@@ -10,10 +10,12 @@ use hub_protocol::{
     changes::{ChangedThing, How, Said},
     mail::{
         Author, Begins, Change, ChangeThreads, Deed as Happened, Doubt, Draft, DraftContent, DraftState, FindThreads,
-        Folder, FolderRole, Kind, Label, Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft,
-        Thread, ThreadLine, Threads,
+        Folder, FolderRole, Kind, Label, Last, Mail, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread,
+        ThreadLine, Threads, closed_to_the_assistant,
     },
+    wiki::Topic,
 };
+use hub_words::shortened;
 use jiff::{Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -21,7 +23,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, cut, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, cut, is_helper,
     loose::FileId,
     mail_care, mail_invitation,
     open::{As, Asked, Opened},
@@ -201,15 +203,15 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
         thread.id,
         clock::written(thread.at, zone),
         names(&thread.people),
-        first_words(&thread.subject, 150),
-        first_words(thread.gist.as_ref().unwrap_or(&thread.beginning), 200),
+        shortened(&thread.subject, 150),
+        shortened(thread.gist.as_ref().unwrap_or(&thread.beginning), 200),
     )
 }
 
 /// A line for each mailbox that the assistant has no access to, so that it does not say that there is nothing.
 fn closed<'a>(mailboxes: impl Iterator<Item = &'a Mailbox>) -> Vec<String> {
-    let closed = mailboxes.filter(|one| one.details.access == MailAccess::Off);
-    closed.map(|one| format!("Not searched: {}.", one.details.access.refusal(&one.address))).collect()
+    let closed = mailboxes.filter(|one| !one.details.assistant);
+    closed.map(|one| format!("Not searched: {}.", closed_to_the_assistant(&one.address))).collect()
 }
 
 /// The same for a search of everything.
@@ -267,7 +269,7 @@ pub(super) async fn list(
             (_, Some(_)) => "No mail there fits this",
             _ => "It is empty",
         };
-        let open = mailboxes.iter().filter(|one| one.details.access != MailAccess::Off);
+        let open = mailboxes.iter().filter(|one| one.details.assistant);
         let names: Vec<_> = open.map(|one| one.address.as_str()).collect();
         let text = format!("{which}. Connected mailboxes: {}.", names.join(", "));
         let text = [text].into_iter().chain(closed).collect::<Vec<_>>().join("\n");
@@ -295,18 +297,18 @@ fn happened(deed: &Happened, zone: &TimeZone) -> String {
         Author::ToDo => "whoever changed the task on the page To-do".into(),
     };
     let did: Vec<_> = deed.did.iter().map(|did| did.in_words(|at| clock::written(at, zone))).collect();
-    let why = deed.why.as_ref().map(|why| format!(". Reason: {}", first_words(why, 300))).unwrap_or_default();
-    format!("- [{}] {} by {by}{why}\n", clock::written(deed.at, zone), first_words(&did.join(", "), 400))
+    let why = deed.why.as_ref().map(|why| format!(". Reason: {}", shortened(why, 300))).unwrap_or_default();
+    format!("- [{}] {} by {by}{why}\n", clock::written(deed.at, zone), shortened(&did.join(", "), 400))
 }
 
 /// A mail as the AI reads it. Whatever is written in one, only the hub can begin a line without a space.
 fn show(mail: &Mail, zone: &TimeZone, longest: usize, with_quoted: bool) -> String {
     let inside = |text: &str| text.trim().lines().map(|line| format!("    {}\n", line.trim_end())).collect::<String>();
-    let who = if mail.is_mine { "the person".into() } else { first_words(&mail.from.to_string(), 200) };
+    let who = if mail.is_mine { "the person".into() } else { shortened(&mail.from.to_string(), 200) };
     let mut text = format!("Mail {} from {who} [{}]\n", mail.id, clock::written(mail.at, zone));
-    text += &format!("To: {}\n", first_words(&names(&mail.to), 1000));
+    text += &format!("To: {}\n", shortened(&names(&mail.to), 1000));
     if !mail.cc.is_empty() {
-        text += &format!("Copy to: {}\n", first_words(&names(&mail.cc), 1000));
+        text += &format!("Copy to: {}\n", shortened(&names(&mail.cc), 1000));
     }
     if !mail.doubts.is_empty() {
         let doubts: Vec<_> = mail.doubts.iter().map(Doubt::in_words).collect();
@@ -314,7 +316,7 @@ fn show(mail: &Mail, zone: &TimeZone, longest: usize, with_quoted: bool) -> Stri
     }
     for file in &mail.files {
         let id = FileId::Mail { mail: mail.id, file: file.index };
-        text += &format!("File {id}: {} ({} kB)\n", first_words(&file.name, 200), file.size.div_ceil(1000));
+        text += &format!("File {id}: {} ({} kB)\n", shortened(&file.name, 200), file.size.div_ceil(1000));
     }
     text += &mail.invitation.as_deref().map(mail_invitation::show).unwrap_or_default();
     text += &inside(&cut(&mail.text, longest));
@@ -377,7 +379,7 @@ pub(super) async fn read(work: &Work, id: Uuid, asked: &Asked<'_>, zone: &TimeZo
             false => format!("What happened to it, the newest first:\n{lines}"),
         });
     }
-    let subject = first_words(&thread.line.subject, 300);
+    let subject = shortened(&thread.line.subject, 300);
     let text = format!("# “{subject}” (email conversation, id {})\n\n{}", thread.line.id, texts.join("\n"));
     Ok(Some(Opened::new(text, Secrecy::Own).titled("Reading an email", thread.line.subject)))
 }
@@ -587,6 +589,12 @@ impl Job for ChangeMail {
         if input.ids.is_empty() {
             return Err(Failure("Say which conversations".into()));
         }
+        if work.is_unasked() {
+            for id in &input.ids {
+                let thread: Thread = get(work, format!("/mail/threads/{id}")).await?;
+                may_act_in(work, thread.line.mailbox)?;
+            }
+        }
         let change = match input.what {
             Deed::MarkRead => Change::Read(true),
             Deed::MarkUnread => Change::Read(false),
@@ -737,7 +745,7 @@ fn whole(draft: &Draft, from: &str, quoted: Option<&Mail>) -> String {
     let lines: Vec<_> = lines.iter().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
     let mut text = format!("{}\n\n{}", lines.join("\n"), content.text);
     if let Some(mail) = quoted {
-        let beginning: Vec<_> = first_words(&mail.text, 300).lines().map(|line| format!("> {line}")).collect();
+        let beginning: Vec<_> = shortened(&mail.text, 300).lines().map(|line| format!("> {line}")).collect();
         text += &format!("\n\nIncludes the email from {}:\n{}", mail.from, beginning.join("\n"));
     }
     text
@@ -803,7 +811,7 @@ impl Job for WriteMail {
     const ABOUT: &'static str = "Writes an email for the person and saves it as a draft, which they find under Mail \
                                  in the app. Nothing is sent. Never make up a fact or a promise. Use it whenever they \
                                  want something written to someone outside, then show them the text or, if they want \
-                                 it sent, use send_mail. If your access to the mailbox is not enough, write the text \
+                                 it sent, use send_mail. If you have no access to the mailbox, write the text \
                                  in your answer instead.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Mail);
@@ -815,7 +823,7 @@ impl Job for WriteMail {
     fn title(input: &Self::Input) -> String {
         match (&input.draft, input.to.first()) {
             (Some(_), _) => "Editing an email".into(),
-            (None, Some(to)) => format!("Writing an email to {}", first_words(to, 60)),
+            (None, Some(to)) => format!("Writing an email to {}", shortened(to, 60)),
             (None, None) => "Writing an email".into(),
         }
     }
@@ -837,6 +845,12 @@ impl Job for WriteMail {
             Some(id) => get(work, format!("/mail/drafts/{id}")).await?,
             None => {
                 let draft: Draft = post(work, "/mail/drafts", &NewDraft { mailbox, begins }).await?;
+                // Without an address, the hub has chosen one.
+                if let Err(why) = may_act_in(work, draft.content.mailbox) {
+                    let _: Value =
+                        ask(&work.account, "DELETE", format!("/mail/drafts/{}", draft.id), None::<&()>).await?;
+                    return Err(why);
+                }
                 let subject = input.subject.as_deref().filter(|subject| !subject.trim().is_empty());
                 let told = ChangedThing::new(How::Added, "mail", draft.id, subject.unwrap_or("Draft"));
                 work.can_go_back(Back::Draft { id: draft.id }, vec![told]).await?;
@@ -888,10 +902,20 @@ impl SendMailInput {
 
 /// The hub says the same when something is sent. Nobody should be asked about something that cannot happen.
 pub(super) fn may_send(mailbox: &Mailbox) -> Result<(), Failure> {
-    match mailbox.details.access < MailAccess::Send {
-        true => Err(Failure(mailbox.details.access.refusal(&mailbox.address))),
-        false => Ok(()),
+    if mailbox.details.assistant { Ok(()) } else { Err(Failure(closed_to_the_assistant(&mailbox.address))) }
+}
+
+/// What nobody has asked for only happens in mailboxes where the person wants that.
+pub(super) fn may_act_in(work: &Work, mailbox: Uuid) -> Result<(), Failure> {
+    let topic = Topic::mail_account(mailbox);
+    if !work.is_unasked() || work.account.autonomy_in(&topic).acts() {
+        return Ok(());
     }
+    Err(Failure(
+        "Nothing was changed. In this mailbox, the person wants you to change nothing without asking. Make it a part of \
+         what you suggest"
+            .into(),
+    ))
 }
 
 async fn as_it_was(work: &Work, input: &SendMailInput) -> Result<Letter, Failure> {
@@ -961,13 +985,13 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
         cut(&told.collect::<Vec<_>>().join("\n\n"), OF_A_MAIL),
         letter.whole()
     );
-    let line = account.line_for(AiUse::Reading).await?;
+    let line = account.line_in(&work.talk.shown, AiUse::Reading).await?;
     let occasion = account.part_of(&work.talk.shown, "Checked an email for private information");
     let job = "whether an email says too much";
     let answer = chat::ask(account, &line, job, &occasion, SAYS_TOO_MUCH, question).await;
     Ok(match answer {
         Ok(answer) if answer.trim_matches(['.', '*', '"', ' ']).eq_ignore_ascii_case("fine") => None,
-        Ok(answer) if !answer.is_empty() => Some(first_words(&answer, 200)),
+        Ok(answer) if !answer.is_empty() => Some(shortened(&answer, 200)),
         Ok(_) => Some("It may contain something private.".into()),
         Err(error) => {
             tracing::info!("Nobody knows whether an email says too much: {error:#}");

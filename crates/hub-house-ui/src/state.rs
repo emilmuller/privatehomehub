@@ -1,37 +1,21 @@
-//! All devices in the house, for every window that shows some of them.
-//!
-//! A lamp that somebody clicks on is on in the app at once. The hub asks the lamp in the meantime, and what the lamp says
-//! then counts. While somebody drags, only the newest of what they want is sent, as fast as the device keeps up.
+//! All devices in the house, for every window that shows some of them, the way they are about to be: see [`Wishes`].
 
 use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{App, Context, Entity, SharedString, Window};
-use hub_app::{Account, Loaded, failure, keep, online};
+use hub_app::{Account, AskHub, Loaded, failure, keep, online};
 use hub_client::protocol::house::{ChangeDevice, Command, Device, HOUSE};
 use hub_ui::Sure;
-use hub_views::house::{expect, question};
+use hub_views::house::{SETTLES, ToSend, Wishes, names_of_rooms, question};
 use uuid::Uuid;
 
-/// How long a device has to say how it is after it did something. Lamps that dim take their time.
-const SETTLES: Duration = Duration::from_millis(2500);
 /// How long words about something that did not work stay.
 const COMPLAINS: Duration = Duration::from_secs(7);
 
 pub struct House {
     all: Loaded<Vec<Device>>,
-    wishes: HashMap<Uuid, Wish>,
+    wishes: Wishes,
     trouble: HashMap<Uuid, SharedString>,
-}
-
-/// What somebody wants from a device that it has not confirmed yet.
-#[derive(Default)]
-struct Wish {
-    /// The device is shown as if it had done these.
-    shown: Vec<Command>,
-    waiting: Vec<(Command, bool)>,
-    is_sending: bool,
-    /// Counts what was asked, to notice when there is something newer.
-    turn: u64,
 }
 
 impl House {
@@ -39,7 +23,7 @@ impl House {
         keep(cx, |cx| {
             let fetch = |session: hub_client::Session| async move { session.house().await };
             Loaded::follow(cx, &[HOUSE], |this: &mut Self| &mut this.all, fetch);
-            Self { all: Loaded::Loading, wishes: HashMap::new(), trouble: HashMap::new() }
+            Self { all: Loaded::Loading, wishes: Wishes::default(), trouble: HashMap::new() }
         })
     }
 
@@ -50,12 +34,7 @@ impl House {
 
     /// Everything there is, the way it is about to be. None until the hub has answered.
     pub fn devices(&self) -> Option<Vec<Device>> {
-        let mut all = self.all.ready()?.clone();
-        for device in &mut all {
-            let wish = self.wishes.get(&device.id);
-            wish.iter().flat_map(|wish| &wish.shown).for_each(|command| expect(device, command));
-        }
-        Some(all)
+        Some(self.wishes.shown(self.all.ready()?))
     }
 
     pub fn device(&self, id: Uuid) -> Option<Device> {
@@ -69,11 +48,7 @@ impl House {
 
     /// The names of all rooms, in the order of the alphabet.
     pub fn rooms(&self) -> Vec<String> {
-        let mut rooms: Vec<_> =
-            self.all.ready().into_iter().flatten().filter_map(|device| device.room.clone()).collect();
-        rooms.sort_by_key(|room| room.to_lowercase());
-        rooms.dedup();
-        rooms
+        self.all.ready().map(|all| names_of_rooms(all)).unwrap_or_default()
     }
 
     /// Sets the level while somebody drags. What is between two whole percent is not worth telling anybody.
@@ -87,22 +62,13 @@ impl House {
 
     fn ask(&mut self, id: Uuid, command: Command, confirmed: bool, cx: &mut Context<Self>) {
         self.trouble.remove(&id);
-        let wish = self.wishes.entry(id).or_default();
-        wish.turn += 1;
-        wish.shown.retain(|before| before.name != command.name);
-        wish.shown.push(command.clone());
-        wish.waiting.retain(|(before, _)| before.name != command.name);
-        wish.waiting.push((command, confirmed));
-        if !wish.is_sending {
-            self.send(id, cx);
+        if let Some(first) = self.wishes.ask(id, command, confirmed) {
+            Self::send(id, first, cx);
         }
         cx.notify();
     }
 
-    fn send(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let Some(wish) = self.wishes.get_mut(&id).filter(|wish| !wish.waiting.is_empty()) else { return };
-        let (command, confirmed) = wish.waiting.remove(0);
-        wish.is_sending = true;
+    fn send(id: Uuid, (command, confirmed): ToSend, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         let answer = online(cx, async move { session.use_device(id, &command, confirmed).await });
         cx.spawn(async move |this, cx| {
@@ -111,15 +77,13 @@ impl House {
             let wait = if turn.is_some() { SETTLES } else { COMPLAINS };
             cx.background_executor().timer(wait).await;
             this.update(cx, |this, cx| {
-                match turn {
-                    // Unless somebody wants something else by now.
-                    Some(turn) if this.wishes.get(&id).is_some_and(|wish| wish.turn == turn) => {
-                        this.wishes.remove(&id);
-                    }
-                    Some(_) => return,
-                    None => drop(this.trouble.remove(&id)),
+                let is_done = match turn {
+                    Some(turn) => this.wishes.settled(id, turn),
+                    None => this.trouble.remove(&id).is_some(),
+                };
+                if is_done {
+                    cx.notify();
                 }
-                cx.notify();
             })
         })
         .detach();
@@ -129,31 +93,26 @@ impl House {
     fn sent(&mut self, id: Uuid, answer: Result<(), hub_client::Error>, cx: &mut Context<Self>) -> Option<u64> {
         cx.notify();
         if let Err(error) = answer {
-            // Whatever else was to follow would only fail too.
-            self.wishes.remove(&id);
+            self.wishes.failed(id);
             self.trouble.insert(id, failure(&error, cx));
             return None;
         }
-        let wish = self.wishes.get_mut(&id)?;
-        wish.is_sending = false;
-        let turn = wish.turn;
-        self.send(id, cx);
+        let (turn, next) = self.wishes.sent(id)?;
+        if let Some(next) = next {
+            Self::send(id, next, cx);
+        }
         Some(turn)
     }
 
     /// For everybody at home.
     pub fn change(&mut self, id: Uuid, change: ChangeDevice, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.change_device(id, &change).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    let words = failure(&error, cx);
-                    this.trouble.insert(id, words);
-                    cx.notify();
-                }
-            })
+        cx.ask(async move { session.change_device(id, &change).await }, move |this, answer, cx| {
+            if let Err(error) = answer {
+                let words = failure(&error, cx);
+                this.trouble.insert(id, words);
+                cx.notify();
+            }
         })
         .detach();
     }

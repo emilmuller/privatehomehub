@@ -7,7 +7,7 @@
 //! What moves, grows or fades as a whole is [`posed`], which the graphics card does without anything being built again. A
 //! [`Moving`] is for what a view has to work out itself.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub use gpui_kit::Glide;
 use gpui_kit::{
@@ -15,6 +15,7 @@ use gpui_kit::{
     IntoElement, Pixels, Point, Pose, Posed, SpringAnimation, SpringConfig, SpringPlayback, SpringState,
     StyleRefinement, Styled, TooltipTimes, Window, anchored, base::motion::Transition, posed, px,
 };
+use web_time::Instant;
 
 use crate::turn::came_with_page;
 
@@ -231,11 +232,6 @@ impl Opener {
     pub fn clicked(window: &Window) -> Self {
         let clicked = window.last_clicked().filter(|clicked| clicked.at.elapsed() < Duration::from_secs(1));
         Self { bounds: clicked.map(|clicked| clicked.bounds), side: MIDDLE }
-    }
-
-    /// The same, or if nothing was clicked, it is on this side.
-    pub fn or_beside(self, side: Point<f32>) -> Self {
-        Self { side, ..self }
     }
 }
 

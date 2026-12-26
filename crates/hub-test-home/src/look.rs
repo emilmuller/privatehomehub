@@ -26,14 +26,13 @@ pub type Seen = BTreeMap<String, Value>;
 const LISTS: &[&str] = &[
     "/assistant",
     "/hub/away",
-    "/calendar/places",
+    "/places",
     "/photos/order/spaces",
     "/posts?count=100",
     "/wall",
     "/wall/removed",
     "/notices/kinds",
     "/ai/settings",
-    "/ai/skills",
     "/ai/ideas",
 ];
 

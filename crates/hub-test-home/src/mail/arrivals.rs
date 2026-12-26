@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use hub_client::protocol::{
-    ai::{ConversationState, handling::Outcome},
+    ai::{Autonomy, ConversationState, handling::Outcome},
     wiki::Topic,
 };
 use hub_pretend_mail::PretendMail;
@@ -16,6 +16,7 @@ use crate::{family::Family, files, pretend_ai::Say};
 
 const GARAGE: (&str, &str) = ("Lars at Fjord Garage", "lars@fjordgarage.example");
 const PARCELS: (&str, &str) = ("Nordpost", "no-reply@nordpost.example");
+const CLINIC: (&str, &str) = ("Fjord Clinic", "no-reply@fjordclinic.example");
 const SOUPS: (&str, &str) = ("The Slow Kitchen", "hello@slowkitchen.example");
 
 const TICKETS: &str = "Itinerary Lisbon.pdf";
@@ -26,6 +27,7 @@ const PARCEL: &str = "Your parcel is ready for pickup";
 const DECISIONS: &[(&str, &str, &str, &str, &str)] = &[
     ("Our flights to Lisbon", "work", "Has flights for your calendar", "", ""),
     ("Your car is ready", "work", "Needs to know when you pick it up", "", ""),
+    ("New letter from Fjord Clinic", "work", "A letter to read for you", "", ""),
     (PARCEL, "nothing", "You don't want to be notified about parcels", "", ""),
     ("Twenty soups for January", "nothing", "Only recipes, nothing to do", "", ""),
     (
@@ -83,6 +85,17 @@ const LETTERS: &[Letter] = &[
         ..EMPTY
     },
     Letter {
+        talk: "clinic",
+        from: CLINIC,
+        to: &[BOB],
+        subject: "New letter from Fjord Clinic",
+        at: (0, 0, 8),
+        text: "Hello Bob,\n\nYou have received a new letter. Log in to Fjord Clinic to read it.\n\nYou can't reply to \
+               this email.",
+        is_new: true,
+        ..EMPTY
+    },
+    Letter {
         talk: "flights",
         from: ALICE,
         to: &[BOB],
@@ -100,7 +113,7 @@ pub async fn fill(family: &Family, post: &PretendMail, samples: &std::path::Path
     let mailboxes = bob.mailboxes().await?;
     let mailbox = mailboxes.first().context("Bob has no mailbox")?;
     let topic = Topic::mail_account(mailbox.id);
-    bob.ai().turn_handling(&topic, true).await?;
+    bob.ai().choose_level(topic.clone(), Some(Autonomy::WorksFreely)).await?;
     let now = ZonedDateTime::now();
     let tickets: &'static [u8] = Box::leak(tickets(now.date()).into_boxed_slice());
     for (index, letter) in LETTERS.iter().enumerate() {

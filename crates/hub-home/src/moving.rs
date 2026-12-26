@@ -8,15 +8,21 @@
 //! What it was before stays with nobody: whoever cannot see something any more doesn't find it among the last changes
 //! either, and whoever sees it from now on doesn't learn what it said earlier.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    time::Duration,
+};
 
 use futures::TryStreamExt;
-use hub_protocol::Audience;
+use hub_protocol::{Audience, activity::ACTIVITY};
 use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::{
-    Home, HomeError, Result, announce,
+    Home, HomeError, Result,
+    activity::forget_requests,
+    announce,
+    changes::CHANGES,
     reads::{Named, named_in},
 };
 
@@ -135,7 +141,6 @@ fn in_words(error: sqlx::Error) -> HomeError {
         // It exists already, or other rows have the same key.
         "42P07" | "42710" | "42723" | "23505" => stays(HAS_ONE),
         "2BP01" | "23503" | "23001" => stays("Something else uses the same data, so it can't be moved on its own"),
-        "40001" | "40P01" => stays("Someone is changing this right now. Try again"),
         _ if code.starts_with("42") || code.starts_with("23") || code.starts_with("0A") => {
             tracing::warn!("Something cannot be moved: {error}");
             stays(UNUSUAL)
@@ -151,8 +156,29 @@ pub(crate) async fn run(connection: &mut PgConnection, statement: String) -> Res
     Ok(done.rows_affected())
 }
 
+/// How often it begins again when something else changes the same at that moment.
+const TRIES: u32 = 6;
+
 /// Moves it from one database to another. `family` is the database that knows everyone who lives here.
 pub async fn move_between(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
+    for tried in 1..=TRIES {
+        match move_once(from, to, family, what).await {
+            Err(HomeError::Database(error)) if is_overtaken(&error) => {
+                tracing::debug!(tried, "Moves it again: {error}")
+            }
+            done => return done,
+        }
+        tokio::time::sleep(Duration::from_millis(20) * tried * tried).await;
+    }
+    Err(stays("Someone is changing this right now. Try again"))
+}
+
+/// Whether PostgreSQL has stopped this only because of what somebody else did at the same time.
+fn is_overtaken(error: &sqlx::Error) -> bool {
+    error.as_database_error().and_then(|error| error.code()).is_some_and(|code| code == "40001" || code == "40P01")
+}
+
+async fn move_once(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
     let everyone: BTreeSet<Uuid> = family.people().await?.into_iter().map(|person| person.id).collect();
     let (mut here, mut there) = (from.connection().await?, to.connection().await?);
     let mut here = here.begin_with("begin isolation level repeatable read").await?;
@@ -621,16 +647,38 @@ async fn forget(here: &mut PgConnection, what: &Moving<'_>, tables: &[String]) -
         ids.extend(sqlx::query_scalar::<_, String>(AssertSqlSafe(query)).bind(table).fetch_all(&mut *here).await?);
     }
     // Also what belonged to it once and is gone. Only an id that nothing else can have says so.
-    ids.retain(|id| id.parse::<Uuid>().is_ok());
+    let ids: Vec<Uuid> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+    sqlx::query("delete from hub.changes where tab = any($1)")
+        .bind(what.tables.iter().cloned().collect::<Vec<_>>())
+        .execute(&mut *here)
+        .await?;
+    forget_about(here, &ids).await
+}
+
+/// Leaves nothing about these among the last changes or in Activity, for whoever takes something away in their own way.
+/// What models were asked meanwhile goes as well, see [`forget_requests`].
+/// This belongs into the transaction that does so, at the end of it. Otherwise it would be a change itself.
+pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
+    let names: Vec<String> = ids.iter().map(Uuid::to_string).collect();
     sqlx::query(
-        "delete from hub.changes c where c.tab = any($1)
-             or exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($2))",
+        "delete from hub.changes c
+         where exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($1))",
     )
-    .bind(what.tables.iter().cloned().collect::<Vec<_>>())
-    .bind(ids)
+    .bind(&names)
     .execute(&mut *here)
     .await?;
-    run(here, "select pg_notify('hub', 'changes')".into()).await?;
+    // An entry says in its key what it is about.
+    sqlx::query(
+        "delete from hub.activity a
+         where exists (select from regexp_matches(a.key, '[0-9a-f-]{36}', 'g') found where found[1] = any($1))",
+    )
+    .bind(&names)
+    .execute(&mut *here)
+    .await?;
+    forget_requests(here, ids).await?;
+    for topic in [CHANGES, ACTIVITY] {
+        sqlx::query("select pg_notify('hub', $1)").bind(topic).execute(&mut *here).await?;
+    }
     Ok(())
 }
 

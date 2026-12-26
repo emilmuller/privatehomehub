@@ -7,9 +7,8 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    path::Path,
-    sync::Mutex,
-    time::UNIX_EPOCH,
+    path::{Path, PathBuf},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use hub_client::protocol::ai::{
@@ -17,11 +16,12 @@ use hub_client::protocol::ai::{
     computers::{Step, Undone},
 };
 use jiff::{SignedDuration, Timestamp};
+use parking_lot::Mutex;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    diff, files, lock,
+    diff, files,
     place::{inside, name, to_change, walk},
 };
 
@@ -50,6 +50,9 @@ fn key(step: &Step) -> String {
 #[derive(Serialize, Deserialize)]
 struct Kept {
     at: Timestamp,
+    /// Where the files are. Empty for what was kept before this was written down.
+    #[serde(default)]
+    folder: PathBuf,
     files: Vec<KeptFile>,
     #[serde(default)]
     undone: bool,
@@ -96,6 +99,25 @@ from!(
 
 type Result<T> = std::result::Result<T, Trouble>;
 
+/// An app that has just been closed may still hold its book for a moment.
+const WAITS_FOR_BOOK: Duration = Duration::from_secs(2);
+
+/// Opens a book of the app, and makes it if there is none.
+pub(crate) fn open_book(file: &Path) -> Result<Database> {
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let until = Instant::now() + WAITS_FOR_BOOK;
+    loop {
+        match Database::create(file) {
+            Err(redb::DatabaseError::DatabaseAlreadyOpen) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            book => return Ok(book?),
+        }
+    }
+}
+
 pub struct History {
     book: Database,
     /// Looking at a folder and going back are one after another.
@@ -104,10 +126,7 @@ pub struct History {
 
 impl History {
     pub fn open(file: &Path) -> Result<Self> {
-        if let Some(folder) = file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let book = Database::create(file)?;
+        let book = open_book(file)?;
         let write = book.begin_write()?;
         write.open_table(CONTENTS)?;
         write.open_table(KNOWN)?;
@@ -120,13 +139,13 @@ impl History {
 
     /// Remembers one file that a step has changed.
     pub fn keep(&self, step: &Step, folder: &Path, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) {
-        let _turn = lock(&self.turn);
+        let _turn = self.turn.lock();
         let keep = || -> Result<()> {
             let write = self.book.begin_write()?;
             let hash = |bytes: Option<&[u8]>| bytes.map(|bytes| put_away(&write, bytes)).transpose();
             let file = KeptFile { path: path.into(), before: hash(before)?, after: hash(after)? };
             now_known(&write, folder, [(path, file.after)])?;
-            add(&write, step, vec![file])?;
+            add(&write, step, folder, vec![file])?;
             write.commit()?;
             Ok(())
         };
@@ -137,7 +156,7 @@ impl History {
 
     /// Before a command. What has changed since the last time was somebody else. Returns whether nothing has.
     pub fn look(&self, folder: &Path) -> bool {
-        let _turn = lock(&self.turn);
+        let _turn = self.turn.lock();
         match self.differences(folder) {
             Ok(differences) => differences.is_some_and(|differences| differences.is_empty()),
             Err(error) => {
@@ -149,7 +168,7 @@ impl History {
 
     /// After a command. Returns what it has changed.
     pub fn look_again(&self, folder: &Path, step: &Step) -> Vec<FileChange> {
-        let _turn = lock(&self.turn);
+        let _turn = self.turn.lock();
         let look = || -> Result<Vec<FileChange>> {
             let Some(differences) = self.differences(folder)? else { return Ok(Vec::new()) };
             if differences.is_empty() {
@@ -161,7 +180,7 @@ impl History {
                 after: now.after.as_ref().map(|(hash, _)| *hash),
             });
             let write = self.book.begin_write()?;
-            add(&write, step, files.collect())?;
+            add(&write, step, folder, files.collect())?;
             write.commit()?;
             let mut room = LONGEST_DIFFS;
             let shown = differences.into_iter().take(MOST_SHOWN).map(|now| {
@@ -257,6 +276,11 @@ impl History {
         self.kept(step).ok().flatten().map(|kept| kept.undone)
     }
 
+    /// Whether all of these steps have changed something in this folder.
+    pub fn were_in(&self, folder: &Path, steps: &[Step]) -> bool {
+        steps.iter().all(|step| self.kept(step).ok().flatten().is_some_and(|kept| kept.folder == folder))
+    }
+
     fn kept(&self, step: &Step) -> Result<Option<Kept>> {
         let table = self.book.begin_read()?.open_table(STEPS)?;
         let kept = table.get(key(step).as_str())?;
@@ -285,7 +309,7 @@ impl History {
     /// Puts files back to how they were before these steps, or with `again` to how they were after them. Either all of
     /// it happens or nothing. `anyway` is for somebody who has seen what they would lose.
     pub fn undo(&self, folder: &Path, steps: &[Step], again: bool, anyway: bool) -> Result<Undone> {
-        let _turn = lock(&self.turn);
+        let _turn = self.turn.lock();
         let mut all = Vec::new();
         for step in steps {
             if let Some(kept) = self.kept(step)?.filter(|kept| kept.undone == again) {
@@ -414,11 +438,12 @@ fn now_known<'a>(
 }
 
 /// A command in the background can go on changing files after its step.
-fn add(write: &WriteTransaction, step: &Step, files: Vec<KeptFile>) -> Result<()> {
+fn add(write: &WriteTransaction, step: &Step, folder: &Path, files: Vec<KeptFile>) -> Result<()> {
     let mut steps = write.open_table(STEPS)?;
     let key = key(step);
     let old = steps.get(key.as_str())?.map(|kept| serde_json::from_slice::<Kept>(kept.value())).transpose()?;
-    let mut kept = old.unwrap_or(Kept { at: Timestamp::now(), files: Vec::new(), undone: false });
+    let folder = folder.to_owned();
+    let mut kept = old.unwrap_or(Kept { at: Timestamp::now(), folder, files: Vec::new(), undone: false });
     for file in files {
         match kept.files.iter_mut().find(|other| other.path == file.path) {
             Some(other) => other.after = file.after,

@@ -6,18 +6,18 @@ use std::{
 
 use gpui_kit::{App, ClipboardItem, Context, Entity, Task};
 use hub_app::{
-    About, Account, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, did_not_work, end_live, gone, keep, line, nudge,
-    on_change, online, online_aside, set_badge, show_live, shows_live, went_wrong, words::many,
+    About, Account, AskHub, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, Turns, did_not_work, end_live, gone,
+    keep, line, nudge, on_change, online, online_aside, set_badge, show_live, shows_live, went_wrong, words::many,
 };
+use hub_client::Session;
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
-    mail::{Change, Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, MailAccess, Mailbox, NewMail, Template},
+    mail::{Change, Counts, DRAFTS, Draft, DraftState, FindNews, Kind, Label, Mailbox, NewMail, Template},
     notices::{Thing, ThingKind},
 };
-use hub_client::{Error, Session};
 use hub_ui::Icon;
 use hub_views::mail;
-use jiff::{Timestamp, ToSpan};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{MAIL, open_draft, show_thread};
@@ -40,9 +40,8 @@ pub struct Post {
     late: BTreeSet<Uuid>,
     /// The newest mail that was there the last time, so that only what comes after it is news.
     newest: Option<Uuid>,
-    /// Somebody asks what is new at this moment, or has to ask again right after that.
-    asks: bool,
-    asks_again: bool,
+    /// Asks what is new.
+    news: Turns<Self>,
 }
 
 const TOPICS: &[&str] = &[hub_client::protocol::mail::MAIL];
@@ -59,7 +58,7 @@ impl Post {
             this.load_labels(cx);
             this.load_templates(cx);
             this.count(cx);
-            this.ask_for_news(cx);
+            this.news.take(cx);
         });
         on_change(cx, &[DRAFTS, CONTACTS, KNOWN], |this, cx| this.load_drafts(cx));
         let mut this = Self {
@@ -73,14 +72,13 @@ impl Post {
             answered: 0,
             late: BTreeSet::new(),
             newest: None,
-            asks: false,
-            asks_again: false,
+            news: Turns::new(Self::ask_for_news),
         };
         this.load_labels(cx);
         this.load_templates(cx);
         this.count(cx);
         this.load_drafts(cx);
-        this.ask_for_news(cx);
+        this.news.take(cx);
         this
     }
 
@@ -94,21 +92,22 @@ impl Post {
         Loaded::fetch(cx, |this: &mut Self| &mut this.mailboxes, async move { session.mailboxes().await });
     }
 
-    /// Chooses how much the assistant may do with a mailbox. It shows at once, and not any more if that could not be saved.
-    pub fn let_assistant(&mut self, id: Uuid, access: MailAccess, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
+    /// Lets the assistant see a mailbox, or not any more. It shows at once.
+    pub fn let_assistant(&mut self, id: Uuid, sees: bool, cx: &mut Context<Self>) {
         let mailbox = self.mailboxes.ready_mut().and_then(|all| all.iter_mut().find(|mailbox| mailbox.id == id));
-        let Some(mailbox) = mailbox else { return Task::ready(Ok(())) };
-        mailbox.details.access = access;
+        let Some(mailbox) = mailbox else { return };
+        mailbox.details.assistant = sees;
         let (session, details) = (Account::session(cx), mailbox.details.clone());
-        cx.notify();
         let answer = online(cx, async move { session.change_mailbox(id, &details).await.map(drop) });
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            if answer.is_err() {
-                let _ = this.update(cx, |_, cx| Self::load_mailboxes(cx));
-            }
-            answer
+            let Err(error) = answer.await else { return };
+            let _ = this.update(cx, |_, cx| {
+                did_not_work("Couldn't change the assistant's access.", &error, cx);
+                Self::load_mailboxes(cx);
+            });
         })
+        .detach();
+        cx.notify();
     }
 
     /// Asks the hub for something. A page that opens only waits for it the first time: later there is what was there before.
@@ -233,19 +232,18 @@ impl Post {
         self.drafts.retain(|draft| !drafts.contains(&draft.id));
         cx.notify();
         let (session, all) = (Account::session(cx), drafts.clone());
-        let answer = online(cx, async move {
-            for id in all {
-                match session.remove_mail_draft(id).await {
-                    // Somebody deleted it on another device a moment ago.
-                    Err(error) if error.is_not_found() => {}
-                    answer => answer?,
+        cx.ask(
+            async move {
+                for id in all {
+                    match session.remove_mail_draft(id).await {
+                        // Somebody deleted it on another device a moment ago.
+                        Err(error) if error.is_not_found() => {}
+                        answer => answer?,
+                    }
                 }
-            }
-            Ok(())
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| match answer {
+                Ok(())
+            },
+            |this, answer, cx| match answer {
                 Ok(()) => {
                     this.deleted.extend(drafts.iter().map(|id| (*id, true)));
                     let back = async move |session: Session| {
@@ -261,40 +259,28 @@ impl Post {
                     did_not_work("Couldn't delete the draft.", &error, cx);
                     this.load_drafts(cx);
                 }
-            });
-        })
+            },
+        )
         .detach();
     }
 
-    fn ask_for_news(&mut self, cx: &mut Context<Self>) {
-        self.asks_again = self.asks;
-        if self.asks {
-            return;
-        }
-        self.asks = true;
+    fn ask_for_news(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let (session, find) = (Account::session(cx), FindNews { after: self.newest });
         let answer = self.ask(cx, async move { session.mail_news(&find).await });
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
+            let Ok(news) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
-                this.asks = false;
-                if let Ok(news) = answer {
-                    this.newest = Some(news.newest);
-                    for mail in news.mails.into_iter().filter(|mail| mail.unread) {
-                        match &mail.code {
-                            Some(code) if shows_live(LiveAbout::Codes, cx) => show_code(code, &mail, cx),
-                            // The assistant decides whether they hear of it.
-                            _ if mail.kind == Kind::ForYou && !mail.is_handled => tell(mail, cx),
-                            _ => {}
-                        }
+                this.newest = Some(news.newest);
+                for mail in news.mails.into_iter().filter(|mail| mail.unread) {
+                    match &mail.code {
+                        Some(code) if shows_live(LiveAbout::Codes, cx) => show_code(code, &mail, cx),
+                        // The assistant decides whether they hear of it.
+                        _ if mail.kind == Kind::ForYou && !mail.is_handled => tell(mail, cx),
+                        _ => {}
                     }
-                }
-                if this.asks_again {
-                    this.ask_for_news(cx);
                 }
             });
         })
-        .detach();
     }
 
     /// All addresses that mail comes to.
@@ -308,24 +294,12 @@ impl Post {
 
     /// Those that go out at a time that somebody chose, or once the hub gets through to the service, the next one first.
     pub fn scheduled(&self) -> Vec<(Timestamp, &Draft)> {
-        // The others are only given a moment to change one's mind.
-        let soon = Timestamp::now() + 30.seconds();
-        let all = self.drafts.iter().filter_map(|draft| match draft.state {
-            DraftState::Waiting { until, ref problem } if until > soon || problem.is_some() => Some((until, draft)),
-            // It does not leave the list for the moment in which the hub tries it.
-            DraftState::Sending if self.late.contains(&draft.id) => Some((soon, draft)),
-            _ => None,
-        });
-        let mut all: Vec<_> = all.collect();
-        all.sort_by_key(|(until, _)| *until);
-        all
+        mail::scheduled(&self.drafts, &self.late, Timestamp::now())
     }
 
     /// What somebody can still write, or has to look at because it could not be sent.
     pub fn open_drafts(&self) -> impl Iterator<Item = &Draft> {
-        self.drafts.iter().filter(|draft| {
-            matches!(draft.state, DraftState::Writing | DraftState::Failed { .. }) && says_something(draft)
-        })
+        mail::open_drafts(&self.drafts)
     }
 }
 
@@ -396,11 +370,4 @@ fn tell(mail: NewMail, cx: &mut App) {
         thing: Some(Thing::new(ThingKind::Mail, thread)),
     };
     nudge(new, cx);
-}
-
-/// Whether somebody wrote anything in it. The receivers and the subject of an answer are there by themselves.
-fn says_something(draft: &Draft) -> bool {
-    let content = &draft.content;
-    let is_begun = draft.thread.is_none() && !(content.to.is_empty() && content.subject.trim().is_empty());
-    is_begun || !content.text.trim().is_empty() || !draft.files.is_empty() || content.is_for_calendars()
 }

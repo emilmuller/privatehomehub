@@ -5,10 +5,14 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod access;
+mod add_ons;
 mod apps;
 mod calendar;
 mod chats;
+mod clinic;
 mod coding;
+mod companies;
+mod connectors;
 mod contacts;
 mod day;
 mod designs;
@@ -130,16 +134,19 @@ async fn start() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
-    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it.
-    config.homes_only_here = true;
+    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
+    // starts a relay for this home wants to be somewhere else with it, such as in a browser.
+    config.homes_only_here = config.relays.is_empty();
     let data = config.data()?;
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;
 
     pretend_ai::start(config.listen).await?;
+    connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
+    config.logo_service = Some(companies::start().await?);
     let post = mail::open(practice_restore_from.as_deref().unwrap_or(&data)).await?;
     config.mail_service = Some(post.address().to_owned());
     if let Some(folder) = practice_restore_from {
@@ -222,6 +229,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     family.bob.set_location(&home).await?;
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
+    connectors::connect(&family.bob).await?;
     house::build(&family.bob).await?;
     // Some of them come to events.
     contacts::save(family).await?;
@@ -290,7 +298,7 @@ fn forget_people(secrets: &Path) -> anyhow::Result<()> {
     if safe.exists() {
         // The keys of the AI and of other services are in there too, and those stay.
         let mut content: BTreeMap<String, String> = serde_json::from_slice(&fs::read(&safe)?)?;
-        content.retain(|name, _| !name.starts_with("account/"));
+        content.retain(|name, _| !name.starts_with("account/") && !name.starts_with("connector"));
         fs::write(&safe, serde_json::to_vec(&content)?)?;
     }
     Ok(())

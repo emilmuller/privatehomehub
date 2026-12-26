@@ -1,40 +1,41 @@
 //! Papers in the private database of one person.
 
-use hub_home::{Home, HomeConnection, Part};
+use hub_home::{Home, HomeConnection, Tables};
 use hub_protocol::{
     notices::Thing,
     papers::{PaperState, ProposalState, Suggested},
 };
 use jiff::{Timestamp, civil::Date};
 use jiff_sqlx::ToSqlx;
-use sqlx::{AssertSqlSafe, Connection, migrate::Migrator, types::Json};
+use sqlx::{Connection, types::Json};
 use uuid::Uuid;
 
 use crate::{Result, understand::Understood};
 
-const NEEDED: &[Part] = &[
-    ("papers", "id", "uuid"),
-    ("papers", "files", "ARRAY"),
-    ("papers", "state", "text"),
-    ("papers", "problem", "text"),
-    ("papers", "sender", "text"),
-    ("papers", "summary", "text"),
-    ("papers", "content", "text"),
-    ("papers", "written", "date"),
-    ("papers", "added_at", "timestamp with time zone"),
-    ("papers", "place", "jsonb"),
-    ("paper_proposals", "id", "uuid"),
-    ("paper_proposals", "paper_id", "uuid"),
-    ("paper_proposals", "what", "jsonb"),
-    ("paper_proposals", "quote", "text"),
-    ("paper_proposals", "doubt", "text"),
-    ("paper_proposals", "state", "text"),
-    ("paper_proposals", "thing", "uuid"),
-];
+static TABLES: Tables = Tables::new(
+    || sqlx::migrate!(),
+    "_paper_migrations",
+    &[
+        ("papers", "id", "uuid"),
+        ("papers", "files", "ARRAY"),
+        ("papers", "state", "text"),
+        ("papers", "problem", "text"),
+        ("papers", "sender", "text"),
+        ("papers", "summary", "text"),
+        ("papers", "content", "text"),
+        ("papers", "written", "date"),
+        ("papers", "added_at", "timestamp with time zone"),
+        ("papers", "place", "jsonb"),
+        ("paper_proposals", "id", "uuid"),
+        ("paper_proposals", "paper_id", "uuid"),
+        ("paper_proposals", "what", "jsonb"),
+        ("paper_proposals", "quote", "text"),
+        ("paper_proposals", "doubt", "text"),
+        ("paper_proposals", "state", "text"),
+        ("paper_proposals", "thing", "uuid"),
+    ],
+);
 
-static MIGRATIONS: Migrator = sqlx::migrate!();
-/// Which of them this database has had.
-const DONE: &str = "_paper_migrations";
 /// Nobody scrolls further back than this. Search finds the rest.
 const MOST: i64 = 200;
 
@@ -121,29 +122,8 @@ impl Store {
     /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
     /// restore point can take the tables away while the hub runs.
     pub async fn open(home: Home) -> Result<Self> {
-        /// Only one at a time, so that nobody sees half of it.
-        static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        home.needs(NEEDED);
-        let store = Self(home);
-        if !store.is_ready().await? {
-            let _one = PREPARING.lock().await;
-            if !store.is_ready().await? {
-                store.0.update(sqlx::migrate!(), DONE).await?;
-            }
-        }
-        Ok(store)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        let mut connection = self.connection().await?;
-        let there: bool =
-            sqlx::query_scalar("select to_regclass($1) is not null").bind(DONE).fetch_one(&mut *connection).await?;
-        if !there {
-            return Ok(false);
-        }
-        let newest = format!("select max(version) from {DONE} where success");
-        let done: Option<i64> = sqlx::query_scalar(AssertSqlSafe(newest)).fetch_one(&mut *connection).await?;
-        Ok(done >= MIGRATIONS.iter().map(|migration| migration.version).max())
+        TABLES.furnish(&home).await?;
+        Ok(Self(home))
     }
 
     async fn connection(&self) -> Result<HomeConnection> {

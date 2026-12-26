@@ -12,12 +12,12 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, Focusable,
     Role, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, failure, gone, online, words::size};
+use hub_app::{Account, AskHub, DraggedFiles, HomeAssistant, ask_files, failure, gone, online, words::size};
 use hub_client::{
     Error, Session,
     protocol::{
         calendar::{Calendar, EventDetails},
-        mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, ReplyIdea, SendDraft, Wish},
+        mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, Mailbox, ReplyIdea, SendDraft, Wish},
     },
 };
 use hub_ui::{
@@ -430,6 +430,8 @@ impl Composer {
         if self.text.read(cx).value().trim().is_empty() && self.draft.files.is_empty() {
             let session = Account::session(cx);
             online(cx, async move { session.remove_mail_draft(id).await }).detach();
+            // A frame can still hold it when the hub says that the draft is gone, which is no news then.
+            self.let_go();
         } else {
             let (saved, post) = (self.save(cx), self.post.clone());
             cx.spawn(async move |_, cx| {
@@ -457,6 +459,8 @@ impl Composer {
         if self.is_untouched && !self.is_writing && self.draft.files.is_empty() && self.coming.is_empty() {
             let (session, id) = (Account::session(cx), self.draft.id);
             online(cx, async move { session.remove_mail_draft(id).await }).detach();
+            // A frame can still hold it when the hub says that the draft is gone, which is no news then.
+            self.let_go();
         } else {
             self.save(cx).detach();
         }
@@ -466,14 +470,14 @@ impl Composer {
 
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = ask_files("Attach files", None, window);
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let paths = chosen.await;
-            this.update_in(cx, |this, window, cx| this.add_files(paths, window, cx))
+            this.update(cx, |this, cx| this.add_files(paths, cx))
         })
         .detach();
     }
 
-    pub fn add_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn add_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         for path in paths.into_iter().filter(|path| path.is_file()) {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let is_too_large = path.metadata().is_ok_and(|about| about.len() > LARGEST_MAIL);
@@ -490,37 +494,27 @@ impl Composer {
                     let content = tokio::fs::read(&path).await.map_err(|error| Error::Disk(error.into()))?;
                     session.attach_to_mail(id, &name, "application/octet-stream", content).await
                 },
-                window,
                 cx,
             );
         }
     }
 
-    fn bring<F>(
-        &mut self,
-        name: String,
-        call: impl FnOnce(Session, Uuid) -> F + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) where
+    fn bring<F>(&mut self, name: String, call: impl FnOnce(Session, Uuid) -> F + 'static, cx: &mut Context<Self>)
+    where
         F: Future<Output = Result<Draft, Error>> + Send + 'static,
     {
         let name = SharedString::from(name);
         self.coming.push(name.clone());
         self.is_untouched = false;
-        let answer = online(cx, call(Account::session(cx), self.draft.id));
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if let Some(at) = this.coming.iter().position(|one| *one == name) {
-                    this.coming.remove(at);
-                }
-                match answer {
-                    Ok(draft) => this.take_files(draft),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx), self.draft.id), move |this, answer, cx| {
+            if let Some(at) = this.coming.iter().position(|one| *one == name) {
+                this.coming.remove(at);
+            }
+            match answer {
+                Ok(draft) => this.take_files(draft),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -534,21 +528,17 @@ impl Composer {
 
     fn remove_file(&mut self, index: u32, cx: &mut Context<Self>) {
         let (session, id) = (Account::session(cx), self.draft.id);
-        let answer = online(cx, async move { session.detach_from_mail(id, index).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(draft) => this.take_files(draft),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.detach_from_mail(id, index).await }, |this, answer, cx| {
+            match answer {
+                Ok(draft) => this.take_files(draft),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
 
-    fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         let mut found = false;
         for entry in item.entries() {
             match entry {
@@ -560,11 +550,11 @@ impl Composer {
                         let name = name.clone();
                         async move |session: Session, id| session.attach_to_mail(id, &name, mime, content).await
                     };
-                    self.bring(name, call, window, cx);
+                    self.bring(name, call, cx);
                     found = true;
                 }
                 ClipboardEntry::ExternalPaths(paths) => {
-                    self.add_files(paths.paths().to_vec(), window, cx);
+                    self.add_files(paths.paths().to_vec(), cx);
                     found = true;
                 }
                 _ => {}
@@ -573,10 +563,10 @@ impl Composer {
         found
     }
 
-    fn drop_from_hub(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
+    fn drop_from_hub(&mut self, files: &DraggedFiles, cx: &mut Context<Self>) {
         for &file in files.ids.iter() {
             let call = async move |session: Session, id| session.attach_hub_file(id, file).await;
-            self.bring("From your hub's files".into(), call, window, cx);
+            self.bring("From your hub's files".into(), call, cx);
         }
     }
 
@@ -634,7 +624,7 @@ impl Composer {
                     .items_center()
                     .gap(px(8.))
                     .py(px(3.))
-                    .child(div().w(px(40.)).text_caption(&style).child("From"))
+                    .child(div().w(px(40.)).text_body(&style).text_color(style.colors.text_secondary).child("From"))
                     .child(Choice::new("from", options, here).width(px(280.)).on_pick(pick)),
                 cx,
             )
@@ -672,12 +662,7 @@ impl Composer {
 
     /// Where the assistant gets told what to say. It doesn't help with a mailbox that it has no access to.
     fn helper(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self
-            .post
-            .read(cx)
-            .mailbox(self.draft.content.mailbox)
-            .is_some_and(|one| one.details.access == MailAccess::Off)
-        {
+        if self.post.read(cx).mailbox(self.draft.content.mailbox).is_some_and(|one| !one.details.assistant) {
             return None;
         }
         let style = cx.style();
@@ -817,7 +802,7 @@ impl Render for Composer {
             .appearance(false)
             .bordered(false)
             .aria_label("Message")
-            .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
+            .on_paste(move |item, _, cx| this.update(cx, |this, cx| this.paste(item, cx)).unwrap_or(false))
             .px(px(0.))
             .py(px(0.))
             .text_reading(&style);
@@ -901,10 +886,10 @@ impl Render for Composer {
             .flex_col()
             .gap(px(12.))
             .w_full()
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                this.add_files(paths.paths().to_vec(), window, cx);
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.add_files(paths.paths().to_vec(), cx);
             }))
-            .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| this.drop_from_hub(files, window, cx)))
+            .on_drop(cx.listener(|this, files: &DraggedFiles, _, cx| this.drop_from_hub(files, cx)))
             .child(self.head(cx))
             .children(self.helper(cx))
             .child(self.with_format_keys(text, cx))

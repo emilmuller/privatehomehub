@@ -3,7 +3,10 @@
 //!
 //! What it suggests by itself is one already, see [`crate::ideas`].
 
-use std::sync::{Arc, Weak};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Weak},
+};
 
 use hub_live::To;
 use hub_notice::{Answer as Noticed, Asked, Lookout};
@@ -11,6 +14,7 @@ use hub_protocol::{
     ai::{Answer, Conversation, WaitsFor},
     notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
+use hub_words::shortened;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, types::Json};
@@ -18,10 +22,10 @@ use uuid::Uuid;
 
 use crate::{
     Agents, Inner,
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     books::Books,
     ideas::account_of,
-    tools::{SUGGEST, first_words},
+    tools::SUGGEST,
 };
 
 /// What each of them is called in the list, in front of its id.
@@ -67,7 +71,7 @@ async fn open(books: &Books) -> sqlx::Result<Vec<Row>> {
 }
 
 fn notice(Row { call, conversation, title, waits_for: Json(waits_for) }: Row) -> Option<Notice> {
-    let question = waits_for.asks()?.to_owned();
+    let mut question = waits_for.asks()?.into_owned();
     let chat = if title.is_empty() { "In a chat with your assistant".to_owned() } else { format!("In “{title}”") };
     let (text, presses) = match waits_for {
         WaitsFor::Question { details, choices, .. } => {
@@ -77,7 +81,12 @@ fn notice(Row { call, conversation, title, waits_for: Json(waits_for) }: Row) ->
                 Press { label: choice, does: Does::Touch(serde_json::to_value(chosen).unwrap_or_default()) }
             };
             let presses = if fit { choices.into_iter().map(press).collect() } else { vec![] };
-            (if details.is_empty() { chat } else { first_words(&details, LONGEST) }, presses)
+            (if details.is_empty() { chat } else { shortened(&details, LONGEST) }, presses)
+        }
+        WaitsFor::SignIn(sign_in) => {
+            let why = std::mem::replace(&mut question, sign_in.question());
+            let about = Some(&sign_in.about).filter(|about| !about.is_empty());
+            (about.map_or(why.clone(), |about| format!("{}. {about}", why.trim_end_matches('.'))), vec![])
         }
         // Whoever says yes has to see to what, and that is in the chat.
         _ => (chat, vec![]),
@@ -114,7 +123,7 @@ impl Account {
     pub(crate) fn question_is(&self, conversation: Uuid, question: Option<String>) {
         let WorksFor::Person { user, .. } = self.works_for else { return };
         // Nobody knows what was there before the hub started.
-        if lock(&self.questions).insert(conversation, question.clone()) != Some(question) {
+        if self.questions.lock().insert(conversation, question.clone()) != Some(question) {
             self.hub.notices.changed(To::User(user));
         }
     }
@@ -129,7 +138,13 @@ impl Lookout for Questions {
         Box::pin(async {
             let Some(account) = account_of(&self.0, asked).await? else { return Ok(vec![]) };
             let open = open(&account.books).await.map_err(|error| error.to_string())?;
-            Ok(open.into_iter().filter_map(notice).collect())
+            // One sign-in is enough for everything that waits for it.
+            let mut sites = HashSet::new();
+            let is_first = |row: &Row| match &row.waits_for.0 {
+                WaitsFor::SignIn(sign_in) => sign_in.site.is_empty() || sites.insert(sign_in.site.clone()),
+                _ => true,
+            };
+            Ok(open.into_iter().filter(is_first).filter_map(notice).collect())
         })
     }
 

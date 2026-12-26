@@ -3,16 +3,18 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, did_not_work, failure, gone, on_change, online};
+use hub_app::{Account, AskHub, Loaded, did_not_work, failure, gone, on_change, online};
 use hub_client::{
     Session,
     protocol::mail::{MAIL, Template, TemplateContent},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Field, Icon, LongField, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, open_dialog, row, smooth,
+    ActiveStyle, Asked, Button, Card, Field, FormGroup, Icon, LongField, Notice, Tone, close_dialog, dialog_buttons,
+    dialog_content, empty_page, open_dialog, row, smooth,
 };
 use uuid::Uuid;
+
+use crate::settings;
 
 pub struct Templates {
     all: Loaded<Vec<Template>>,
@@ -57,21 +59,17 @@ impl Templates {
 
 impl Render for Templates {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let new = Button::new("new-template", "New template")
-            .icon(Icon::Add)
-            .on_click(|_, window, cx| TemplateForm::open(None, TemplateContent::default(), window, cx));
+        let new = || {
+            Button::new("new-template", "New template")
+                .icon(Icon::Add)
+                .on_click(|_, window, cx| TemplateForm::open(None, TemplateContent::default(), window, cx))
+        };
         let words = "Text you use often. Insert it from the bar below any email you write.";
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(div().flex_1().text_body(&style).text_color(style.colors.text_secondary).child(words))
-            .child(new);
         let this = cx.weak_entity();
-        let list = self.all.show(cx, |all| {
+        self.all.show(cx, |all| {
             if all.is_empty() {
-                return div().into_any_element();
+                let empty = empty_page(Icon::Notes, "No templates", words, cx);
+                return empty.child(div().mt(px(16.)).child(new())).into_any_element();
             }
             let rows = all.iter().enumerate().map(|(index, template)| {
                 let beginning = template.content.text.split_whitespace().take(30).collect::<Vec<_>>().join(" ");
@@ -81,13 +79,19 @@ impl Render for Templates {
                 });
                 let delete = Button::icon_only(("delete-template", index), Icon::Delete, "Delete")
                     .on_click(move |_, _, cx| drop(this.update(cx, |this, cx| this.remove(gone.clone(), cx))));
-                let front = Icon::Named("notes").size(px(20.)).text_color(style.colors.accent_text);
+                let front = Icon::Notes.size(px(20.)).text_color(cx.style().colors.accent_text);
                 let actions = vec![edit.into_any_element(), delete.into_any_element()];
                 row(front, template.content.name.clone(), beginning, actions, index == 0, cx)
             });
-            Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
-        });
-        div().flex().flex_col().gap(px(16.)).child(head).child(list)
+            let rows = Card::new().flush().children(rows.collect::<Vec<_>>());
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(settings::head(words, Some(new()), cx))
+                .child(rows)
+                .into_any_element()
+        })
     }
 }
 
@@ -138,23 +142,23 @@ impl TemplateForm {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (session, id, content) = (Account::session(cx), self.id, self.content(cx));
         (self.busy, self.trouble) = (true, None);
-        let answer = online(cx, async move {
-            match id {
-                Some(id) => session.change_mail_template(id, &content).await,
-                None => session.add_mail_template(&content).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match id {
+                    Some(id) => session.change_mail_template(id, &content).await,
+                    None => session.add_mail_template(&content).await,
+                }
+            },
+            |this, answer, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(_) => close_dialog(window, cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
@@ -173,9 +177,12 @@ impl Render for TemplateForm {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(Field::new(&self.name, "Name"))
-            .child(Field::new(&self.subject, "Subject"))
-            .child(LongField::new(&self.text, "Text").height(px(200.)))
+            .child(
+                FormGroup::new()
+                    .child(Field::new(&self.name, "Name"))
+                    .child(Field::new(&self.subject, "Subject"))
+                    .child(LongField::new(&self.text, "Text").height(px(200.))),
+            )
             .child(smooth("trouble").in_gap(px(16.)).children(trouble));
         div().flex().flex_col().gap(px(20.)).child(dialog_content(fields, window, cx)).child(dialog_buttons(
             Button::new("save-template", "Save")
@@ -183,7 +190,7 @@ impl Render for TemplateForm {
                 .busy(self.busy)
                 .needs(missing)
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-            Button::new("no-template", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::cancel("no-template").on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))

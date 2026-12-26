@@ -3,17 +3,17 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
     http::{StatusCode, header::CONTENT_TYPE},
     response::IntoResponse,
-    routing::{any, delete, get, post, put},
+    routing::{any, get, post, put},
 };
 use hub_dates::{holidays, time_zone};
 use hub_home::Doer;
-use hub_protocol::{Location, ProblemCode, calendar::*, changes::DeletedBy};
+use hub_protocol::{ProblemCode, calendar::*, changes::DeletedBy};
 use hub_web::{ApiError, Area, Body, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{CalendarError, Calendars, Viewer, dav, import, preview, special_days};
+use crate::{CalendarError, Calendars, Viewer, dav, import, special_days};
 
 /// Years of a busy calendar are a few megabytes.
 const LARGEST_FILE: usize = 32 * 1024 * 1024;
@@ -44,14 +44,11 @@ pub fn router(gate: Gate, calendars: Calendars) -> Router {
         .route("/calendar/events/{id}/guests/{contact}/reply", put(say_reply))
         .route("/calendar/undo/{id}", post(undo))
         .route("/calendar/read", post(read))
-        .route("/calendar/preview", post(show_preview))
         .route("/calendar/special-days", get(list_special_days))
         .route("/calendar/providers", get(providers))
         .route("/calendar/find", post(find))
         .route("/calendar/accounts/{id}/calendars", get(calendars_in).post(connect))
         .route("/calendar/countries", get(countries))
-        .route("/calendar/places", get(world_places).post(add_world_place))
-        .route("/calendar/places/{id}", delete(remove_world_place))
         .route("/people/{id}/birthday", put(set_birthday))
         .with_state(RouterState { gate, calendars })
 }
@@ -338,39 +335,9 @@ async fn read(
     Ok(Json(calendars.read(viewer(&me), &typed, &gate.household().await?).await?))
 }
 
-async fn show_preview(
-    _: SignedIn,
-    Query(place): Query<Place>,
-    Body(repeat): Body<PreviewRepeat>,
-) -> Result<Json<RepeatPreview>> {
-    Ok(Json(preview(&repeat, &place.zone()?)?))
-}
-
 async fn list_special_days(_: SignedIn, Query(place): Query<Place>) -> Result<Json<Vec<SpecialDay>>> {
     let zone = place.zone()?;
     Ok(Json(special_days(zone.to_datetime(Timestamp::now()).date(), &zone)))
-}
-
-async fn world_places(State(calendars): State<Calendars>, me: SignedIn) -> Result<Json<Vec<WorldPlace>>> {
-    Ok(Json(calendars.world_places(viewer(&me)).await?))
-}
-
-async fn add_world_place(
-    State(calendars): State<Calendars>,
-    me: SignedIn,
-    Body(location): Body<Location>,
-) -> Result<StatusCode> {
-    calendars.add_world_place(viewer(&me), location).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn remove_world_place(
-    State(calendars): State<Calendars>,
-    me: SignedIn,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode> {
-    calendars.remove_world_place(viewer(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn countries(_: SignedIn) -> Json<Vec<Country>> {

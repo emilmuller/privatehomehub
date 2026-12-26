@@ -12,31 +12,33 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, Role, ScrollStrategy, SharedString, Toggled, UniformListScrollHandle, Window, div, px,
-    size, uniform_list,
+    MouseButton, MouseDownEvent, Pixels, Role, ScrollStrategy, SharedString, Toggled, UniformListScrollHandle, Window,
+    div, px, size, uniform_list,
 };
 use hub_app::{
-    AccessChip, Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone,
-    keep_in, online, seen_by_icon, share,
+    AccessChip, Account, AskHub, HomePeople, Loaded, Offer, OtherHomes, ToShare, ask_files, did_not_work, each,
+    each_of, failure, gone, keep_in, online, open_address, picture_of_contact, seen_by_icon, share,
 };
 use hub_calendar_ui::{With, next_with};
 use hub_client::{
     Session,
     protocol::{
         Audience,
-        contacts::{Contact, Contacts, ImportContacts, ImportedContacts},
+        contacts::{Contact, Contacts, ImportContacts, PictureFrom},
         homes::CONTACTS,
         search::Named,
         wiki::WikiCard,
     },
 };
 use hub_day_ui::{Today, noticed_by};
-use hub_files_ui::{Shown, photos_of};
+use hub_files_ui::{Shown, choose_picture_of_contact, photos_of, show_photo};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Order, Picked, Scrolls,
-    StyledText, Tone, Toolbar, Tools, chosen_bar, high, list_room, list_title, main_row, menu, motion::Appears,
-    on_page, open_menu, page_width, pt, screen, screen_about, shortcut, side, smooth, with_bar,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Chosen, Edge, Faces, Field, FormGroup, Icon, Kind, Link,
+    ListKey, ListKeys, Notice, Order, PAGE_EDGE, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar,
+    empty_page, form_row, high, list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width,
+    pt, screen, screen_about, shortcut, side, smooth, with_bar,
 };
+use hub_views::people::{imported, relation};
 use uuid::Uuid;
 
 use super::{
@@ -177,17 +179,13 @@ impl ContactsPage {
         (self.is_importing, self.imported, self.trouble) = (true, None, None);
         let session = Account::session(cx);
         let file = ImportContacts { audience: Audience::Private, text };
-        let answer = online(cx, async move { session.import_contacts(&file).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_importing = false;
-                match answer {
-                    Ok(counts) => this.imported = Some(what_came(counts).into()),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(async move { session.import_contacts(&file).await }, |this, answer, cx| {
+            this.is_importing = false;
+            match answer {
+                Ok(counts) => this.imported = Some(imported(counts).into()),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -198,7 +196,7 @@ impl ContactsPage {
         let words = self.search.read(cx).value().trim().to_lowercase();
         let Some(all) = self.all.ready() else { return Vec::new() };
         let fits = |contact: &&Contact| {
-            let relation = ways::relation(contact.id, all).unwrap_or_default();
+            let relation = relation(contact.id, all).unwrap_or_default();
             relation.to_lowercase().contains(&words) || contact.words().to_lowercase().contains(&words)
         };
         all.contacts.iter().filter(fits).cloned().collect()
@@ -317,7 +315,7 @@ impl ContactsPage {
             .rounded_full()
             .border_2()
             .border_color(c.accent)
-            .bg(if is_chosen { c.accent } else { c.flyout })
+            .bg(if is_chosen { c.accent_ground } else { c.flyout })
             .child(Icon::Check.size(px(16.)).text_color(if is_chosen { c.on_accent } else { c.accent_text }))
             .when(!is_chosen, |this| this.opacity(0.).group_hover("face", |this| this.opacity(1.)));
         div()
@@ -515,19 +513,23 @@ impl ContactsPage {
         let delete = Button::icon_only("delete", Icon::Delete, "Delete")
             .on_click(move |_, _, cx| delete(vec![left.clone()], cx));
         let toolbar = toolbar.right(share).right(edit).right(delete);
-        let page = div()
-            .id(("contact", contact.id.as_u64_pair().1))
-            .track_focus(&self.page)
-            .size_full()
-            .scrolls()
-            .child(div().max_w(px(600.)).mx_auto().px(px(24.)).pt(px(8.)).pb(px(36.)).child(self.details(contact, cx)))
-            .appears(ElementId::Uuid(contact.id));
+        let page =
+            div().id(("contact", contact.id.as_u64_pair().1)).track_focus(&self.page).size_full().scrolls().child(
+                div()
+                    .max_w(px(600.))
+                    .mx_auto()
+                    .px(PAGE_EDGE)
+                    .pt(px(8.))
+                    .pb(px(36.))
+                    .child(self.details(contact, cx))
+                    .appears(ElementId::Uuid(contact.id)),
+            );
         screen_about(Some(contact.id), &contact.name, toolbar, page, cx).into_any_element()
     }
 
     /// What somebody is to whoever looks.
     fn relation(&self, contact: Uuid) -> Option<String> {
-        ways::relation(contact, self.all.ready()?)
+        relation(contact, self.all.ready()?)
     }
 
     /// Everything about one of them.
@@ -535,7 +537,13 @@ impl ContactsPage {
         let style = cx.style();
         let c = &style.colors;
         let about = (!contact.about.is_empty()).then(|| div().text_note(&style).child(contact.about.clone()));
-        let head = div().flex().items_center().gap(px(18.)).px(px(8.)).pb(px(16.)).child(picture(contact, 76.)).child(
+        let changed = contact.clone();
+        let label = format!("Choose a picture of {}", contact.name);
+        let face = Changeable::new("picture", label, picture(contact, 76.), move |_, window, cx| {
+            choose_picture_of_contact(&changed, window, cx);
+        });
+        let face = face.round(Faces::round(contact.id, cx));
+        let head = div().flex().items_center().gap(px(18.)).px(px(8.)).pb(px(16.)).child(face).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -546,69 +554,71 @@ impl ContactsPage {
                 .children(self.relation(contact.id).map(|words| div().text_note(&style).child(words)))
                 .children(about),
         );
-        let born = contact.birthday.map(|day| {
+        let known = |icon: Icon, name: &'static str, words: String| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .px(px(8.))
-                .py(px(5.))
-                .child(Icon::Named("birthday").size(px(18.)).text_color(c.accent_text))
+                .px(CARD_EDGE)
+                .py(px(8.))
+                .child(icon.size(px(18.)).text_color(c.accent_text))
                 .child(
                     div()
-                        .child(div().text_caption(&style).child("Birthday"))
-                        .child(div().text_body(&style).child(day.strftime("%-d %B %Y").to_string())),
+                        .child(div().text_caption(&style).text_color(c.text_secondary).child(name))
+                        .child(div().text_body(&style).child(words)),
                 )
-        });
-        // Most contacts are in neither, so these come only with something in them.
-        let part = |title: &'static str, content: AnyElement| {
-            div().px(px(8.)).pt(px(18.)).child(div().text_strong(&style).pb(px(6.)).child(title)).child(content)
         };
+        let born = contact.birthday;
+        let born = born.map(|day| known(Icon::Named("birthday"), "Birthday", day.strftime("%-d %B %Y").to_string()));
+        let all = self.all.ready();
+        let own = all.map(|all| ways::own_lines(contact.id, &contact.name, all, cx)).unwrap_or_default();
+        let ways = FormGroup::new()
+            .title("Contact details")
+            .children(ways::lines(&contact.name, &contact.ways, cx))
+            .children(own)
+            .children(born);
+        let relation = all.map(|all| ways::relation_link(contact.id, contact.name.clone().into(), all));
+        let ways = relation.into_iter().fold(ways, FormGroup::aside);
+        let added_by = contact.added_by.filter(|by| *by != cx.global::<Account>().me.person.id);
+        let added_by = added_by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!("Added by {name}."));
+        let sees = AccessChip::new("contact-access", Named::thing(contact.id), contact.audience).plain();
+        let sees = FormGroup::new().child(form_row("Visible to", sees, cx));
+        let sees = sees.children(picture_from(contact.id, cx).map(|from| form_row("Picture", from, cx)));
+        let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
+        // Most contacts are in neither, so these come only with something in them.
         let (events, photos) = match &self.with {
-            Some((_, events, photos)) => (
-                (!events.read(cx).is_empty(cx))
-                    .then(|| part("Upcoming", div().mx(px(-12.)).child(events.clone()).into_any_element())),
-                (!photos.read(cx).is_empty()).then(|| part("Photos", photos.clone().into_any_element())),
-            ),
+            Some((_, events, photos)) => {
+                let shown = photos.clone();
+                let photos = (!photos.read(cx).is_empty()).then(|| {
+                    let title = div().px(CARD_EDGE).text_strong(&style).child("Photos");
+                    div().flex().flex_col().gap(px(8.)).child(title).child(shown)
+                });
+                ((!events.read(cx).is_empty(cx)).then(|| smooth("next").child(events.clone())), photos)
+            }
             None => (None, None),
         };
+        const GAP: Pixels = px(20.);
         div()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(GAP)
             .child(head)
-            .child(ways::lines(&contact.name, &contact.ways, cx))
-            .children(self.all.ready().and_then(|all| ways::own_lines(contact.id, &contact.name, all, cx)))
-            .children(born)
+            .child(ways)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
-            .child(who_sees(contact, cx))
-            .children(self.all.ready().map(|all| {
-                let relation = ways::relation_button(contact.id, contact.name.clone().into(), all);
-                div().flex().px(px(8.)).pt(px(10.)).child(relation)
-            }))
-            .child(smooth("upcoming").children(events))
-            .child(smooth("photos").children(photos))
+            .child(sees)
+            .child(smooth("upcoming").in_gap(GAP).children(events))
+            .child(smooth("photos").in_gap(GAP).children(photos))
     }
 
     /// An empty page says what belongs there.
     fn none_yet(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
         let import = Button::new("import-first", "Import from a file")
             .busy(self.is_importing)
             .on_click(cx.listener(|this, _, window, cx| this.import(window, cx)));
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(12.))
-            .pt(px(70.))
-            .child(Icon::Phone.size(px(40.)).text_color(style.colors.accent_text))
-            .child(div().text_subtitle(&style).child("No contacts yet"))
-            .child(div().max_w(px(430.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(
-                "Add colleagues, friends, your doctor or the school. Only you can see them until you share them. \
-                     Your phone can export its contacts as a vCard file (.vcf) that you can import here.",
-            ))
-            .child(div().flex().gap(px(8.)).child(add_button()).child(import))
+        let words = "Add colleagues, friends, your doctor or the school. Only you can see them until you share them. Your \
+                     phone can export its contacts as a vCard file (.vcf) that you can import here.";
+        empty_page(Icon::Phone, "No contacts yet", words, cx)
+            .child(div().flex().gap(px(8.)).pt(px(8.)).child(add_button()).child(import))
     }
 }
 
@@ -616,11 +626,31 @@ fn picture(contact: &Contact, size: f32) -> Avatar {
     Avatar::new(contact.name.clone()).of(contact.id).size(px(size))
 }
 
-fn what_came(ImportedContacts { added, updated, known }: ImportedContacts) -> String {
-    let some = [(added, "added"), (updated, "updated"), (known, "unchanged")];
-    let some = some.into_iter().filter(|(number, _)| *number > 0);
-    let words: Vec<_> = some.map(|(number, what)| format!("{number} {what}")).collect();
-    format!("Contacts imported: {}", words.join(", "))
+/// Where the picture of a contact is from, unless somebody at home chose it.
+fn picture_from(contact: Uuid, cx: &App) -> Option<AnyElement> {
+    let link = |words: String, open: Box<dyn Fn(&mut App)>| {
+        Link::new("picture-from", words, move |_, _, cx| open(cx)).in_text().into_any_element()
+    };
+    let site = |address: &str| {
+        let address = address.split_once("://").map_or(address, |(_, rest)| rest);
+        address.split('/').next().unwrap_or_default().trim_start_matches("www.").to_owned()
+    };
+    Some(match picture_of_contact(contact, cx)?.from {
+        PictureFrom::Chosen => return None,
+        PictureFrom::Elsewhere { person } => {
+            let (home, person) = OtherHomes::person(person, cx)?;
+            let words = format!("Chosen by {} in {}", person.name, home.name);
+            div().text_note(&cx.style()).child(words).into_any_element()
+        }
+        PictureFrom::Photo { photo } => link("From a photo".into(), Box::new(move |cx| show_photo(photo, cx))),
+        PictureFrom::Page { address } => {
+            link(format!("Found on {}", site(&address)), Box::new(move |cx| open_address(&address, cx)))
+        }
+        PictureFrom::Logo { site } => {
+            let address = format!("https://{site}");
+            link(format!("Logo from {site}"), Box::new(move |cx| open_address(&address, cx)))
+        }
+    })
 }
 
 fn add_button() -> Button {
@@ -629,24 +659,6 @@ fn add_button() -> Button {
 
 pub fn add(window: &mut Window, cx: &mut App) {
     ways::edit(Whose::Contact(Contact::new()), window, cx);
-}
-
-/// Who can see somebody, and who added them if that was somebody else.
-fn who_sees(contact: &Contact, cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    let c = &style.colors;
-    let added_by = contact.added_by.filter(|by| *by != cx.global::<Account>().me.person.id);
-    let added_by = added_by
-        .and_then(|by| HomePeople::name(by, cx))
-        .map(|name| div().text_caption(&style).text_color(c.text_secondary).child(format!("Added by {name}")));
-    div()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .px(px(8.))
-        .py(px(5.))
-        .child(AccessChip::new("contact-access", Named::thing(contact.id), contact.audience))
-        .children(added_by)
 }
 
 /// What they are called together, such as in the title of a dialog.
@@ -753,7 +765,8 @@ impl Render for ContactsPage {
             }
             Some(all) if all.contacts.is_empty() => {
                 let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-                let page = div().max_w(px(620.)).mx_auto().p(px(24.)).children(trouble).child(self.none_yet(cx));
+                let page =
+                    div().size_full().max_w(px(620.)).mx_auto().p(px(24.)).children(trouble).child(self.none_yet(cx));
                 screen(Toolbar::new("Contacts").inner(), page, cx).into_any_element()
             }
             Some(_) => {

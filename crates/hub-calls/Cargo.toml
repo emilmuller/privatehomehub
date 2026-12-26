@@ -10,16 +10,15 @@ publish.workspace = true
 hub-audio.workspace = true
 hub-call.workspace = true
 hub-extras.workspace = true
-hub-line.workspace = true
 hub-looks.workspace = true
 hub-sockets.workspace = true
 hub-sound.workspace = true
 hub-video.workspace = true
 image.workspace = true
 ogg = "0.9.2"
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 uuid.workspace = true

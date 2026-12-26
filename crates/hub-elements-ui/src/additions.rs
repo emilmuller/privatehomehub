@@ -53,6 +53,7 @@ impl Additions {
             name: format!("The addition “{name}”").into(),
             room: Room::Added,
             on: Some(self.subject.clone()),
+            widget: None,
             is_live: true,
             touch: Rc::new(move |session, touch| Box::pin(async move { session.screen(id, &touch).await })),
             ask: Rc::new(own::press),

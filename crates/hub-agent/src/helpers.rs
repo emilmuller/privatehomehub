@@ -12,6 +12,7 @@ use crate::{
     account::Account,
     books::{Books, CallState, NewHelper, NewLetter, Talk},
     settings::effort_of,
+    show,
     standins::Candidate,
     tools::{self, CALL, Failure, Work},
 };
@@ -27,6 +28,8 @@ pub struct Order {
     pub project: Option<uuid::Uuid>,
     pub model: Option<String>,
     pub effort: Option<AiEffort>,
+    /// The computer that it works on, if not on the one of the conversation.
+    pub computer: Option<uuid::Uuid>,
 }
 
 /// Gives this to a new helper, or to the one that has this title already. Returns what the AI gets to read.
@@ -48,6 +51,7 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
         Some(helper) => {
             // It gets to read what is known here by now.
             account.books.mark(helper.shown.id, &work.secrecy()).await?;
+            account.books.knows_from(helper.shown.id, parent).await?;
             let when = match is_busy(&helper) {
                 true => "is still working and reads this before its next step",
                 false => "goes on with this and still knows what it did before",
@@ -57,7 +61,13 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
                 Some(model) if order.model.as_ref().is_some_and(is_other) => format!(" It keeps its model, {model}."),
                 _ => String::new(),
             };
-            let answer = format!("The helper “{title}” {when}.{keeps} Its answer will arrive here.");
+            let stays = match (&helper.shown.computer, order.computer) {
+                (Some(place), Some(wished)) if place.device_id != wished => {
+                    format!(" It stays on “{}”, and can use other computers itself.", place.name)
+                }
+                _ => String::new(),
+            };
+            let answer = format!("The helper “{title}” {when}.{keeps}{stays} Its answer will arrive here.");
             (helper, answer)
         }
         None => {
@@ -71,14 +81,22 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
                 true => String::new(),
                 false => format!(" with {model}"),
             };
-            (helper, format!("The helper “{title}” has started{with}. Its answer will arrive here."))
+            let on = match order.computer {
+                Some(computer) => {
+                    let place = account.give_folder(&helper, Some(computer)).await?;
+                    account.work_there(helper.shown.id, Some(&place)).await?;
+                    format!(" on “{}”", place.name)
+                }
+                None => String::new(),
+            };
+            (helper, format!("The helper “{title}” has started{with}{on}. Its answer will arrive here."))
         }
     };
     let id = helper.shown.id;
     if let Ok(call) = CALL.try_with(String::clone) {
         account.books.add_helper_call(id, &call).await?;
     }
-    let letter = NewLetter::notice(work.origin, order.task, work.is_own());
+    let letter = NewLetter::notice(work.origin, show::helps(&order.task), work.is_own());
     Books::post(&mut *account.books.pool.acquire().await?, id, &letter).await?;
     if let Some(helper) = account.books.talk(id).await? {
         account.emit(AiEvent::Conversation { conversation: helper.shown });
@@ -242,7 +260,14 @@ mod tests {
     }
 
     fn order(model: Option<&str>, effort: Option<AiEffort>) -> Order {
-        Order { title: "One".into(), task: "Count".into(), project: None, model: model.map(Into::into), effort }
+        Order {
+            title: "One".into(),
+            task: "Count".into(),
+            project: None,
+            model: model.map(Into::into),
+            effort,
+            computer: None,
+        }
     }
 
     #[test]

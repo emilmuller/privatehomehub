@@ -3,7 +3,8 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
+    time::Duration,
 };
 
 use hub_client::protocol::ai::{
@@ -11,21 +12,21 @@ use hub_client::protocol::ai::{
     computers::{ComputerCall, ComputerResult, Step},
 };
 use hub_python::{Python, Script};
+use hub_shell::{Process, Runner};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{
     Outcome,
     asks::in_words,
-    commands::{Commands, Tell, cannot_start},
+    commands::{self, Commands, Tell, cannot_start},
     desk::Desk,
     files::{self, Place},
+    folder::rules_at,
     folders::Folders,
     history::{self, History},
-    lock,
     pages::Pages,
-    pictures,
-    process::Process,
-    read, said,
+    pictures, place, read, room, said,
 };
 
 pub struct Tools {
@@ -34,12 +35,13 @@ pub struct Tools {
     pub commands: Commands,
     pub pages: Pages,
     pub python: Arc<Python>,
+    pub runner: Arc<Runner>,
     pub desks: Mutex<HashMap<Uuid, Arc<Desk>>>,
 }
 
 impl Tools {
     pub fn desk(&self, conversation: Uuid) -> Arc<Desk> {
-        lock(&self.desks).entry(conversation).or_default().clone()
+        self.desks.lock().entry(conversation).or_default().clone()
     }
 
     pub async fn perform(&self, call: ComputerCall) -> Outcome {
@@ -56,7 +58,8 @@ impl Tools {
             return self.perform_in(folder, call).await;
         }
         // These can reach everything on this computer, and so can what comes of them.
-        if matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
+        if call.elsewhere.is_some()
+            || matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
             || !self.is_untouched(folder).await
         {
             self.folders.has_others(folder);
@@ -76,7 +79,19 @@ impl Tools {
         };
         let desk = self.desk(call.conversation);
         let (step, answer) = (Step { conversation: call.conversation, call: call.call }, call.answer);
-        let input = call.input;
+        let (input, in_sandbox) = (call.input, call.in_sandbox);
+        // Whoever asks for that has got it wrong, because the data of everybody is there.
+        let gets_out = !in_sandbox && call.name == "run_python" || ["run_command", "use_page"].contains(&&*call.name);
+        if self.folders.is_the_hub() && gets_out {
+            return Err(format!("The hub itself doesn't support {}. A computer does", call.name));
+        }
+        if self.folders.is_the_hub() && call.elsewhere.is_some() {
+            return Err("On the hub, only the folder of the conversation can be used".into());
+        }
+        // These are about one file, and the project may want something for that one.
+        let about = matches!(call.name.as_str(), "read_file" | "write_file" | "edit_file")
+            .then(|| input["path"].as_str().map(str::to_owned))
+            .flatten();
         let work: fn(&Place, serde_json::Value) -> Outcome = match call.name.as_str() {
             "list_files" => |here, input| files::list(here, &read(input)?),
             "read_file" => |here, input| files::read(here, &read(input)?),
@@ -84,10 +99,14 @@ impl Tools {
             "write_file" => |here, input| files::write(here, &read(input)?),
             "edit_file" => |here, input| files::edit(here, &read(input)?),
             "run_command" => {
-                let input = read(input)?;
-                return self.watch(folder, &step, self.commands.run_in_shell(folder, &step, &input)).await;
+                let (input, runner) = (read(input)?, self.runner.clone());
+                let run = self.commands.run_in_shell(runner, folder, &step, &input, in_sandbox);
+                return self.watch(folder, &step, run).await;
             }
-            "run_python" => return self.watch(folder, &step, self.run_python(folder, &step, read(input)?)).await,
+            "run_python" => {
+                let run = self.run_python(folder, &step, read(input)?, in_sandbox);
+                return self.watch(folder, &step, run).await;
+            }
             "use_page" => {
                 return self.pages.use_page(step.conversation, folder, freedom, &read(input)?).await;
             }
@@ -102,10 +121,25 @@ impl Tools {
         };
         // Files can take a while, so they are not for the threads that everything else runs on.
         let (history, conversation, here) = (self.history.clone(), step.conversation, folder.to_owned());
-        let work =
-            move || work(&Place { folder: &here, desk: &desk, history: history.as_deref(), step, answer }, input);
+        let (name, elsewhere) = (call.name, call.elsewhere);
+        let is_here = elsewhere.is_none();
+        let work = move || {
+            let other = elsewhere.map(|folder| place::elsewhere(&folder, name == "write_file")).transpose()?;
+            let place = other.as_deref().unwrap_or(&here);
+            let place = Place { folder: place, desk: &desk, history: history.as_deref(), step, answer };
+            let mut result = work(&place, input)?;
+            match other {
+                // The AI would look for them in its own folder.
+                Some(other) if matches!(name.as_str(), "list_files" | "search_files") => {
+                    result.output = format!("[In {}]\n{}", other.display(), result.output);
+                }
+                Some(_) => {}
+                None => result.rules = about.map(|path| rules_at(&here, &path)).unwrap_or_default(),
+            }
+            Ok::<_, String>(result)
+        };
         let result = tokio::task::spawn_blocking(work).await.map_err(|error| error.to_string())??;
-        if !result.changes.is_empty() {
+        if is_here && !result.changes.is_empty() {
             self.pages.changed(conversation, folder).await;
         }
         Ok(result)
@@ -141,28 +175,71 @@ impl Tools {
                 pictures = pictures_among(folder, &changes);
             }
         }
-        Ok(ComputerResult { output, failed, changes, pictures, is_all_own: false })
+        Ok(ComputerResult { output, failed, changes, pictures, ..Default::default() })
     }
 
-    /// In the folder of a conversation it only reaches that, so nobody had to allow it. Everywhere else somebody has.
-    async fn run_python(&self, folder: &Path, step: &Step, input: PythonScript) -> Result<String, String> {
+    /// In a sandbox it only reaches the folder, so nobody had to allow it.
+    async fn run_python(
+        &self,
+        folder: &Path,
+        step: &Step,
+        input: PythonScript,
+        in_sandbox: bool,
+    ) -> Result<String, String> {
         let PythonScript { purpose, code, packages, seconds } = input;
-        let in_sandbox = self.folders.is_own(folder) && hub_sandbox::is_possible();
-        let shown = computer::Program { command: "python script.py".into(), purpose, seconds, background: false };
-        let (python, folder) = (self.python.clone(), folder.to_owned());
+        let is_the_hub = self.folders.is_the_hub();
+        let command = "python script.py".into();
+        let shown = computer::Program { command, purpose, seconds, ..computer::Program::default() };
+        let (python, folder, folder_too) = (self.python.clone(), folder.to_owned(), folder);
         let begin = async move |tell: Tell| {
             let ready = python.prepare(&packages, |text| tell.tell(text)).await.map_err(|error| error.to_string())?;
             let name = blake3::hash(folder.as_os_str().as_encoded_bytes()).to_hex();
             let script = Script { name: &format!("PrivateHomeHub.{}", &name[..16]), code: &code, folder: &folder };
-            let (program, home) = ready.script(&script).map_err(cannot_start)?;
-            let begun = match in_sandbox {
-                true => Process::start_in_sandbox(&program, home),
-                false => Process::start(without_sandbox(&program), false, Some(home)),
-            };
-            begun.map_err(cannot_start)
+            let (mut program, home) = ready.script(&script).map_err(cannot_start)?;
+            if !in_sandbox {
+                return Process::start(without_sandbox(&program), false, Some(Box::new(home))).map_err(cannot_start);
+            }
+            if is_the_hub {
+                program.most_memory = room::memory();
+            } else if hub_shell::has_sandbox() {
+                program.keeps = hub_shell::kept_in(&folder);
+            }
+            let mut process = Process::start_in_sandbox(&program, Some(Box::new(home))).map_err(cannot_start)?;
+            if cfg!(windows) {
+                process.stderr = process.stderr.map(without_warning);
+            }
+            Ok(process)
         };
-        self.commands.run(step, &shown, begin).await
+        if !is_the_hub {
+            return self.commands.run(step, &shown, begin).await;
+        }
+        // It has other things to do, and nothing goes on there that nobody waits for.
+        let seconds = seconds.unwrap_or(commands::USUAL).clamp(1, commands::LONGEST);
+        let shown = computer::Program { seconds: Some(commands::LONGEST), ..shown };
+        tokio::select! {
+            result = self.commands.run(step, &shown, begin) => result,
+            () = tokio::time::sleep(Duration::from_secs(seconds)) => Err(format!(
+                "[Stopped after {seconds} seconds. Give it more `seconds`, 1800 at most, or make it faster]"
+            )),
+            () = room::is_gone(folder_too) => Err("[Stopped, because the hub is running out of storage]".into()),
+        }
     }
+}
+
+/// Python says on Windows that it cannot see where it really is. That is how it should be in a sandbox.
+fn without_warning(from: hub_shell::Output) -> hub_shell::Output {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    const WARNING: &[u8] = b"Failed to find real location of ";
+    let (mut to, rest) = tokio::io::duplex(16 * 1024);
+    tokio::spawn(async move {
+        let (mut from, mut line) = (BufReader::new(from), Vec::new());
+        from.read_until(b'\n', &mut line).await?;
+        if !line.starts_with(WARNING) {
+            to.write_all(&line).await?;
+        }
+        tokio::io::copy(&mut from, &mut to).await
+    });
+    Box::new(rest)
 }
 
 fn without_sandbox(program: &hub_sandbox::Program) -> tokio::process::Command {

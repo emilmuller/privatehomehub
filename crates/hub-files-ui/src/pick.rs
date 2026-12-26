@@ -4,15 +4,16 @@ use std::{path::PathBuf, pin::Pin, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
-use hub_app::{AddWho, Known, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
+use hub_app::{AddWho, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
 use hub_client::{
     Session,
-    protocol::{Album, Audience, NewAlbum, Tagged},
+    protocol::{Album, Audience, Destination, NewAlbum, Tagged},
 };
 use hub_ui::{AskName, Button, Icon, Kind, Picked, menu};
+use hub_views::people::Known;
 use uuid::Uuid;
 
-use crate::uploads::{PHOTOS, Target, Uploads};
+use crate::uploads::{PHOTOS, Uploads};
 
 /// Asks for files and who may see them.
 pub fn upload_button(uploads: Entity<Uploads>, cx: &App) -> impl IntoElement + use<> {
@@ -28,7 +29,7 @@ pub fn ask_for_photos(uploads: Entity<Uploads>, window: &mut Window, cx: &mut Ap
 }
 
 fn photos_for(space: Audience, uploads: Entity<Uploads>, window: &Window, cx: &mut App) {
-    ask_for(uploads, Target { space, folder: None }, Wanted::Photos, window, cx);
+    ask_for(uploads, Destination { space, parent: None }, Wanted::Photos, window, cx);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -38,7 +39,7 @@ pub enum Wanted {
     Folder,
 }
 
-pub fn ask_for(uploads: Entity<Uploads>, target: Target, wanted: Wanted, window: &Window, cx: &mut App) {
+pub fn ask_for(uploads: Entity<Uploads>, target: Destination, wanted: Wanted, window: &Window, cx: &mut App) {
     let asked: Pin<Box<dyn Future<Output = Vec<PathBuf>>>> = match wanted {
         Wanted::Photos => Box::pin(ask_files("Upload photos and videos", Some(PHOTOS), window)),
         Wanted::Files => Box::pin(ask_files("Upload files", None, window)),

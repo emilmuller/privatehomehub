@@ -2,17 +2,14 @@
 //! draws its windows, so whatever is slow here never holds up a click.
 
 mod paper;
-#[cfg(windows)]
-mod screen;
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use image::{DynamicImage, GenericImageView};
+use parking_lot::Mutex;
 
 pub use paper::Paper;
-#[cfg(windows)]
-pub use screen::Screen;
 pub use wgpu;
 
 /// Something that the graphics card draws, as often as it changes.
@@ -51,8 +48,6 @@ pub const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 /// The graphics card, or the processor when there is none.
 pub struct Gpu {
-    #[cfg(windows)]
-    instance: wgpu::Instance,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pub name: String,
@@ -99,7 +94,7 @@ impl Gpu {
         let note = |trouble: &Arc<Mutex<Option<String>>>| {
             let trouble = trouble.clone();
             move |words: String| {
-                trouble.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(words);
+                trouble.lock().get_or_insert(words);
             }
         };
         let (wrong, lost) = (note(&trouble), note(&trouble));
@@ -107,16 +102,7 @@ impl Gpu {
         device.set_device_lost_callback(move |reason, words| {
             lost(format!("the graphics card is gone: {reason:?} {words}"))
         });
-        Ok(Self {
-            #[cfg(windows)]
-            instance,
-            device,
-            queue,
-            name,
-            is_real,
-            trouble,
-            halves: Default::default(),
-        })
+        Ok(Self { device, queue, name, is_real, trouble, halves: Default::default() })
     }
 
     /// Hands a picture to the graphics card, with smaller copies for where it is far away.
@@ -187,7 +173,7 @@ impl Gpu {
     /// Waits until the graphics card has done everything until now. If any of it went wrong, nothing works from then on.
     pub fn finish(&self) -> Result<()> {
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
-        match &*self.trouble.lock().unwrap_or_else(PoisonError::into_inner) {
+        match &*self.trouble.lock() {
             Some(words) => bail!("{words}"),
             None => Ok(()),
         }

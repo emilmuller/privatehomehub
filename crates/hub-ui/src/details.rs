@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, StyledText, fold_arrow, high, smooth};
+use crate::{ActiveStyle, LineAbove, StyledText, fold_arrow, high, smooth};
 
 /// Wide enough for the longest of [`DetailRows`]' own names.
 const NAMES: f32 = 84.;
@@ -12,7 +12,6 @@ const NAMES: f32 = 84.;
 #[derive(IntoElement, Default)]
 pub struct DetailRows {
     rows: Vec<(SharedString, Vec<AnyElement>)>,
-    is_narrow: bool,
 }
 
 impl DetailRows {
@@ -73,6 +72,11 @@ impl DetailRows {
         }
         self
     }
+
+    /// For what the line above already names, across the whole width.
+    pub fn whole(self, what: impl IntoElement) -> Self {
+        self.row("", [what.into_any_element()])
+    }
 }
 
 /// The last line of a [`Card`](crate::Card) without an edge, for something that the hub does by itself: when, for how long,
@@ -83,23 +87,16 @@ pub struct Details {
     name: SharedString,
     rows: DetailRows,
     is_alone: bool,
-    is_in_list: bool,
 }
 
 impl Details {
     pub fn new(id: impl Into<ElementId>, rows: DetailRows) -> Self {
-        Self { id: id.into(), name: "Details".into(), rows, is_alone: false, is_in_list: false }
+        Self { id: id.into(), name: "Details".into(), rows, is_alone: false }
     }
 
     /// For a card that has nothing else in it, so that people know what the details are about.
     pub fn alone(mut self, name: impl Into<SharedString>) -> Self {
         (self.name, self.is_alone) = (name.into(), true);
-        self
-    }
-
-    /// For the list beside a page. It has no room for names and words next to each other.
-    pub fn in_list(mut self) -> Self {
-        (self.is_in_list, self.rows.is_narrow) = (true, true);
         self
     }
 }
@@ -110,7 +107,6 @@ impl RenderOnce for Details {
         let is_open = *opened.read(cx);
         let style = cx.style();
         let c = &style.colors;
-        let (side, height, inside) = if self.is_in_list { (10., 32., 32.) } else { (20., 40., 42.) };
         let line = div()
             .id("line")
             .role(Role::Button)
@@ -119,9 +115,8 @@ impl RenderOnce for Details {
             .flex()
             .items_center()
             .gap(px(8.))
-            .min_h(high(height))
-            .px(px(side))
-            .when(self.is_in_list, |this| this.rounded(px(7.)))
+            .min_h(high(40.))
+            .px(px(14.))
             .text_body(&style)
             .text_color(c.text_secondary)
             .hover(|this| this.bg(c.subtle_hover))
@@ -134,10 +129,10 @@ impl RenderOnce for Details {
             })
             .child(fold_arrow(is_open, px(14.), cx))
             .child(self.name);
-        let rows = div().pl(px(inside)).pr(px(side)).pt(px(2.)).pb(px(16.)).child(self.rows);
+        let rows = div().pl(px(36.)).pr(px(14.)).pt(px(2.)).pb(px(16.)).child(self.rows);
         div()
             .id(self.id)
-            .when(!self.is_alone, |this| this.border_t_1().border_color(c.divider))
+            .when(!self.is_alone, |this| this.line_above(&style))
             .child(line)
             .child(smooth("rows").children(is_open.then_some(rows)))
     }
@@ -148,12 +143,12 @@ impl RenderOnce for DetailRows {
         let style = cx.style();
         let c = &style.colors;
         let rows = self.rows.into_iter().map(|(name, all)| {
-            let name = div().flex_none().text_color(c.text_tertiary).child(name);
             let all = div().min_w_0().flex().flex_col().gap(px(4.)).text_color(c.text).children(all);
-            match self.is_narrow {
-                true => div().flex().flex_col().gap(px(1.)).child(name).child(all),
-                false => div().flex().gap(px(12.)).child(name.w(px(NAMES))).child(all.flex_1()),
+            if name.is_empty() {
+                return all;
             }
+            let name = div().flex_none().text_color(c.text_tertiary).child(name);
+            div().flex().gap(px(12.)).child(name.w(px(NAMES))).child(all.flex_1())
         });
         div().flex().flex_col().gap(px(8.)).text_caption(&style).children(rows.collect::<Vec<_>>())
     }

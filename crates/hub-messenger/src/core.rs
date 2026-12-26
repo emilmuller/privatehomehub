@@ -5,11 +5,12 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use hub_crypto::{account::AccountKey, locker::Locker, secret::random_bytes};
 use hub_protocol::{Bytes, Circle, Era, HubKey, chats::*, known::More};
+use hub_tasks::Instant;
 use jiff::{SignedDuration, Timestamp};
 use openmls_traits::OpenMlsProvider;
 use serde::{Deserialize, Serialize};
@@ -739,6 +740,10 @@ impl Core {
     pub fn join(&mut self, chat: Uuid, door: &ChatDoor) -> Result<(), Error> {
         let Changed { data, change } = self.device.join(chat, &door.data, &door.key)?;
         let state = self.device.state(chat)?;
+        if !state.is_what_its_id_says(chat, self.me(), &self.contacts, self.groups.as_deref().unwrap_or_default()) {
+            self.device.forget(chat)?;
+            return Err(Error::Forged("another chat in the place of this one"));
+        }
         let row = self.row_mut(chat)?;
         row.state = state;
         row.leaving.clear();
@@ -1184,7 +1189,7 @@ impl Core {
     ) -> Result<Uuid, Error> {
         let me = self.me();
         let (keeper, seed) = match (kind, others) {
-            (ChatKind::Direct, [other]) => direct_chat(me, *other),
+            (ChatKind::Direct, [other]) => NewChat::seed_of_two(me, *other),
             (ChatKind::Direct, _) => return Err(Error::NoSuchContact),
             (ChatKind::Group, _) => (me.home, random_bytes::<16>().to_vec()),
         };
@@ -1575,15 +1580,6 @@ impl Core {
 
 fn archive_place(chat: Uuid, letter: Uuid) -> Vec<u8> {
     [chat.as_bytes().as_slice(), letter.as_bytes()].concat()
-}
-
-/// Who keeps the chat between two people, and what its id is made of. Both come to the same answer, so there is never a
-/// second one.
-fn direct_chat(one: Address, other: Address) -> (HubKey, Vec<u8>) {
-    let mut both = [one, other];
-    both.sort();
-    let seed = both.map(|address| [address.home.0.as_slice(), address.account.as_bytes()].concat()).concat();
-    (both[0].home, seed)
 }
 
 /// Whether the hub knows somebody, but does not know this device of theirs any more.

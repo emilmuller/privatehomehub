@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 gpui-kit.workspace = true
 hub-accounts-ui.workspace = true
+hub-add-ons-ui.workspace = true
 hub-app.workspace = true
 hub-calendar-ui.workspace = true
 hub-chat-ui.workspace = true

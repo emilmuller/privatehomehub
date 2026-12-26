@@ -115,6 +115,11 @@ impl Edited {
                 }
             }
             let who = |id: Option<Uuid>| people.iter().find(|person| Some(person.id) == id).cloned();
+            let by = |edit: &Edit| {
+                // Older edits only know the account.
+                let is_viewer = edit.by_person == Some(viewer.user);
+                who(edit.person.or(is_viewer.then_some(viewer.person))).or_else(|| edit.signed())
+            };
             changes.extend(deeds.into_iter().filter_map(|(id, edits)| {
                 let last = edits.first()?;
                 let undone = edits.iter().filter(|edit| !edit.is_move).map(|edit| edit.undone_at).min().flatten();
@@ -130,7 +135,7 @@ impl Edited {
                 Some(Change {
                     id,
                     at: last.at.to_jiff(),
-                    by: who(last.person),
+                    by: by(last),
                     by_assistant: last.is_assistant,
                     home: None,
                     audience: wiki.of(),
@@ -254,6 +259,7 @@ impl Wiki {
         if let [then, before] = &covers[..] {
             draft.cover_with(draft.page.cover.clone().back(then, before)).await?;
         }
+        let has_kept_files = draft.files_before(turned).await?;
         if !draft.is_changed() {
             return Ok(nothing);
         }
@@ -275,6 +281,6 @@ impl Wiki {
         let says = format!("{} version {version}", if is_again { "Redid" } else { "Undid" });
         let private = !self.is_shared && draft.lines.iter().any(|line| line.private && draft.is_new(line));
         draft.finish(self, Some(who), Why { says: &says, private, kind: Kind::Undo, ..Why::default() }).await?;
-        Ok(Turned { went_back: 1, stayed: usize::from(!stays.is_empty()) })
+        Ok(Turned { went_back: 1, stayed: usize::from(has_kept_files || !stays.is_empty()) })
     }
 }

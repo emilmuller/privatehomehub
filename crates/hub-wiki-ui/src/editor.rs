@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{AccessChip, Account, can_undo, failure, online, seen_by_means, visible_to};
+use hub_app::{AccessChip, Account, AskHub, can_undo, failure, seen_by_means, visible_to};
 use hub_client::{
     Session,
     protocol::{
@@ -17,17 +17,19 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
-    Toolbar, page_column, screen, smooth, switch,
+    ActiveStyle, AskName, Button, CARD_EDGE, Choice, Field, FormGroup, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls,
+    StyledText, Tone, Toolbar, form_row, form_words, page_column, screen, smooth, switch,
 };
-use hub_views::wiki_sources::{again, title};
+use hub_views::{
+    wiki::{
+        tree::in_words,
+        writing::{cited, without_definitions},
+    },
+    wiki_sources::{again, title},
+};
 use uuid::Uuid;
 
-use crate::{
-    change::{unchanged, undo},
-    source,
-    words::path,
-};
+use crate::{deeds::can_undo_change, source};
 
 /// What a page is called that has no name yet.
 pub const NEW_PAGE: &str = "New page";
@@ -65,7 +67,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Self {
         let sources = page.sources.clone();
-        Self::new(unchanged(page), sources, folders, window, cx)
+        Self::new(page.unchanged(), sources, folders, window, cx)
     }
 
     /// A new page.
@@ -103,7 +105,7 @@ impl Editor {
     ) -> Self {
         // What the sources are stands beside the text, and the hub writes it anew every time.
         page.text = without_definitions(&page.text);
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Page name").default_value(page.name.clone()));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Add name").default_value(page.name.clone()));
         let about = cx.new(|cx| {
             InputState::new(window, cx).placeholder("One sentence about this page").default_value(page.about.clone())
         });
@@ -171,28 +173,24 @@ impl Editor {
         let (before, now) = (self.before.clone(), self.now(cx));
         (self.is_busy, self.trouble) = (true, None);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.save_wiki_page(&now).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(saved) => {
-                        let (of, id) = (saved.page.card.of, saved.page.card.id);
-                        let after = unchanged(&saved.page);
-                        match before.id {
-                            Some(_) => can_undo(move |session| undo(session, before, after), cx),
-                            None => {
-                                let back = async move |session: Session| session.remove_wiki_page(of, id).await;
-                                can_undo(back, cx);
-                            }
+        cx.ask(async move { session.save_wiki_page(&now).await }, |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(saved) => {
+                    let (of, id) = (saved.page.card.of, saved.page.card.id);
+                    let after = saved.page.unchanged();
+                    match before.id {
+                        Some(_) => can_undo_change(before, after, cx),
+                        None => {
+                            let back = async move |session: Session| session.remove_wiki_page(of, id).await;
+                            can_undo(back, cx);
                         }
-                        cx.emit(EditorEvent::Done(of, id));
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                    cx.emit(EditorEvent::Done(of, id));
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -202,11 +200,9 @@ impl Editor {
     fn insert(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| {
             let value = text.value();
-            let place = behind_line(&value, text.cursor());
-            let before = &value[..place];
-            let space = if before.is_empty() || before.ends_with(']') { "" } else { " " };
+            let (place, note) = cited(&value, text.cursor(), at + 1);
             text.set_selected_range(place..place, cx);
-            text.insert(format!("{space}[^{}]", at + 1), window, cx);
+            text.insert(note, window, cx);
             text.focus(window, cx);
         });
     }
@@ -240,27 +236,26 @@ impl Editor {
         }
         self.is_busy = true;
         let (session, sources) = (Account::session(cx), self.sources.clone());
-        let answer = online(cx, async move {
-            let mut there = Vec::with_capacity(sources.len());
-            for source in sources {
-                there.push(match again(&source) {
-                    Some(new) => session.add_wiki_source(of, &new).await?,
-                    None => source,
-                });
-            }
-            Ok(there)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let mut there = Vec::with_capacity(sources.len());
+                for source in sources {
+                    there.push(match again(&source) {
+                        Some(new) => session.add_wiki_source(of, &new).await?,
+                        None => source,
+                    });
+                }
+                Ok(there)
+            },
+            move |this, answer, cx| {
                 this.is_busy = false;
                 match answer {
                     Ok(sources) => this.sources = sources,
                     Err(error) => (this.of, this.trouble) = (before, Some(failure(&error, cx))),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
     }
 
@@ -288,7 +283,7 @@ impl Editor {
             folders.push(self.folder.clone());
         }
         let mut options = vec![Picked::from("No folder")];
-        options.extend(folders.iter().map(|folder| Picked::from(path(folder)).icon(Icon::Folder)));
+        options.extend(folders.iter().map(|folder| Picked::from(in_words(folder)).icon(Icon::Folder)));
         options.push(Picked::from("New folder").icon(Icon::Named("folder-add")).divided());
         let chosen = folders.iter().position(|folder| *folder == self.folder).map_or(0, |at| at + 1);
         let this = cx.weak_entity();
@@ -309,26 +304,16 @@ impl Editor {
 
     /// Who sees what somebody writes here. For a new page they choose that, and it stays so while they change one.
     fn whose(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
         if let Some(id) = self.before.id {
-            return div()
-                .flex()
-                .child(AccessChip::new("editor-access", Named::wiki_page(id), self.of))
-                .into_any_element();
+            let whose = AccessChip::new("editor-access", Named::wiki_page(id), self.of).plain();
+            return form_row("Visible to", whose, cx).into_any_element();
         }
         let this = cx.weak_entity();
         let pick = move |of: Audience, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.show_to(of, cx));
         };
-        let choice = visible_to("whose-page", self.of, cx, pick).width(px(240.));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(div().flex().child(choice))
-            .child(div().text_caption(&style).text_color(c.text_secondary).child(seen_by_means(self.of, cx)))
-            .into_any_element()
+        let choice = visible_to("whose-page", self.of, cx, pick);
+        div().w_full().child(choice).child(form_words(seen_by_means(self.of, cx), cx)).into_any_element()
     }
 
     fn sources(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -368,38 +353,12 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(div().text_label(&style).child("Sources"))
-            .child(div().text_caption(&style).child(hint))
+            .child(div().px(CARD_EDGE).text_label(&style).child("Sources"))
+            .child(div().px(CARD_EDGE).text_caption(&style).child(hint))
             .child(div().mx(px(-10.)).children(rows))
             .child(div().flex().pt(px(4.)).child(add))
             .into_any_element()
     }
-}
-
-/// Where the number of a source goes, which is behind the words of a line. `cursor` is where somebody writes.
-fn behind_line(text: &str, cursor: usize) -> usize {
-    // Nobody has been in the text yet.
-    let cursor = if cursor == 0 { text.len() } else { cursor };
-    let mut before = &text[..text[cursor..].find('\n').map_or(text.len(), |end| cursor + end)];
-    loop {
-        before = before.trim_end();
-        let begins = before.rfind('\n').map_or(0, |end| end + 1);
-        let line = before[begins..].trim_start();
-        let Some(row) = line.strip_prefix('|').and_then(|row| row.strip_suffix('|')) else { return before.len() };
-        if row.contains(|letter| !matches!(letter, '|' | '-' | ':' | ' ')) {
-            // The last bar of a table stays the last.
-            return before[..before.len() - 1].trim_end().len();
-        }
-        // This only separates the header from the rows.
-        before = &before[..begins];
-    }
-}
-
-/// The text without the lines at its end that say what the sources are.
-fn without_definitions(text: &str) -> String {
-    let is_definition = |line: &&str| line.strip_prefix("[^").is_some_and(|rest| rest.contains("]:"));
-    let lines: Vec<&str> = text.lines().filter(|line| !is_definition(line)).collect();
-    lines.join("\n").trim_end().to_owned()
 }
 
 impl Render for Editor {
@@ -425,7 +384,7 @@ impl Render for Editor {
                 .flex()
                 .flex_col()
                 .gap(px(5.))
-                .child(div().text_label(&style).child("Text"))
+                .child(div().px(CARD_EDGE).text_label(&style).child("Text"))
                 .child(
                     div()
                         .rounded(style.metrics.control_radius)
@@ -434,15 +393,15 @@ impl Render for Editor {
                         .bg(if is_writing { c.field_focused } else { c.field })
                         .child(Textarea::new(&self.text).appearance(false).text_reading(&style).aria_label("Text")),
                 )
-                .child(div().text_caption(&style).child(
+                .child(div().px(CARD_EDGE).text_caption(&style).child(
                     "Markdown works: ## for a heading, - for a list, [[Page name]] for a link to another page.",
                 ));
         let (whose, place, sources) = (self.whose(cx), self.place(cx), self.sources(cx));
         let private = (self.of == Audience::Private).then(|| {
             let this = cx.weak_entity();
-            switch("keep-private", "Don't use new facts in shared chats", self.is_private, cx, move |on, _, cx| {
+            switch("tell", "Use new facts in shared chats", !self.is_private, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.is_private = on;
+                    this.is_private = !on;
                     cx.notify();
                 });
             })
@@ -450,47 +409,18 @@ impl Render for Editor {
         let content = div().id("wiki-editor").size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(48.)).child(
             page_column()
                 .gap(px(16.))
-                .child(smooth("trouble").children(trouble))
-                .child(whose)
+                .child(smooth("trouble").in_gap(px(16.)).children(trouble))
                 .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(12.))
-                        .child(div().flex_1().min_w(px(240.)).child(Field::new(&self.name, "Name")))
-                        .child(div().w(px(240.)).child(place)),
+                    FormGroup::new()
+                        .child(Field::new(&self.name, "Name").bare().large())
+                        .child(Field::new(&self.about, "Summary"))
+                        .child(place)
+                        .child(whose)
+                        .children(private),
                 )
-                .child(Field::new(&self.about, "Summary"))
                 .child(text)
-                .children(private)
                 .child(sources),
         );
         screen(toolbar, content, cx)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_the_sources_are_is_not_part_of_the_text() {
-        let text = "Size 38 [^1]\n\n## Shoes\nRed\n\n[^1]: “38 now”, Anna\n[^2]: Bill\n";
-        assert_eq!(without_definitions(text), "Size 38 [^1]\n\n## Shoes\nRed");
-    }
-    #[test]
-    fn the_number_of_a_source_stands_behind_the_words() {
-        let text = "Leaks since May\n\n| Code | Means |\n|---|---|\n| E04 | Too little water |\n";
-        let behind = |words: &str| {
-            let place = behind_line(text, text.find(words).unwrap() + 1);
-            text[..place].lines().last().unwrap().to_owned()
-        };
-        assert_eq!(behind("since"), "Leaks since May");
-        assert_eq!(behind("Code"), "| Code | Means");
-        assert_eq!(behind("---|---"), "| Code | Means");
-        assert_eq!(behind("little"), "| E04 | Too little water");
-        assert_eq!(behind_line(text, 16), 15, "a new line that is still empty");
-        assert_eq!(behind_line(text, 0), text.len() - 3, "nobody has been in the text");
-        assert_eq!(behind_line("", 0), 0);
     }
 }

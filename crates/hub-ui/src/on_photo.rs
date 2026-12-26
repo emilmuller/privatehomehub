@@ -1,4 +1,10 @@
-use std::{panic::Location, sync::Arc};
+//! What has a ground of its own, such as a photo, the dark room of a call or the accent color, can't take the colors of
+//! the app: dark words on it would be lost by day. So whoever draws it borrows a style that reads well there.
+//!
+//! Colors that somebody asked for before that are still those of the app. That is why `draw` has to ask for the style by
+//! itself, and can't use one from outside. `cargo test -p hub-wording` finds every place that does.
+
+use std::{borrow::Borrow, panic::Location, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -11,17 +17,12 @@ use crate::{
     style::{self, lend, own},
 };
 
-/// Draws something that lies right on a photo. Everything in it gets the colours that read well there, whether the app
-/// is light or dark.
-pub fn on_photo(content: impl IntoElement) -> OnPhoto {
-    OnPhoto(content.into_any_element(), As::Now(its_style))
-}
-
-/// The same for a view that draws all of it by itself, and asks for the style on the way.
+/// Draws something that lies right on a photo, or on something as dark. Everything in it gets the colors that read well
+/// there, whether the app is light or dark.
 pub fn over_photo<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
     let style = its_style(cx);
     let content = lend(&style, cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, As::Now(its_style))
+    OnPhoto(content, its_style)
 }
 
 fn its_style(cx: &App) -> Arc<Style> {
@@ -33,12 +34,25 @@ fn its_style(cx: &App) -> Arc<Style> {
     Arc::new(style)
 }
 
+/// Draws a warning that somebody may get hurt. It has the color for that, [`danger`](crate::Colors::danger), whatever is
+/// behind it.
+pub fn in_danger<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
+    let content = lend(&on_danger(cx), cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, on_danger)
+}
+
+fn on_danger(cx: &App) -> Arc<Style> {
+    let mut style = Style::clone(&its_style(cx));
+    style.colors = own(cx).colors.on_danger();
+    Arc::new(style)
+}
+
 /// Draws something the way the app looks when it is dark, whatever it looks like otherwise. Text fields only follow with
 /// [`set_night`](crate::set_night).
 pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
     let night = Arc::new(cx.style().by_night(cx));
     let content = lend(&night, cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, As::Now(|cx| Arc::new(cx.style().by_night(cx))))
+    OnPhoto(content, |cx| Arc::new(cx.style().by_night(cx)))
 }
 
 /// Draws something the way people chose, also while the rest of the app is dark because of [`set_night`](crate::set_night).
@@ -48,7 +62,7 @@ pub(crate) fn beside_night<V, E: IntoElement>(
 ) -> AnyElement {
     let Some(style) = style::beside_night(cx) else { return draw(cx).into_any_element() };
     let content = lend(&style, cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, As::Now(|cx| style::beside_night(cx).unwrap_or_else(|| own(cx)))).into_any_element()
+    OnPhoto(content, |cx| style::beside_night(cx).unwrap_or_else(|| own(cx))).into_any_element()
 }
 
 /// Draws a row of the list that a window is about, such as the chats, the emails or the settings. The one where somebody
@@ -62,7 +76,7 @@ pub fn main_row<V, E: IntoElement>(
         return draw(cx).into_any_element();
     }
     let content = lend(&on_accent(cx), cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, As::Now(on_accent)).into_any_element()
+    OnPhoto(content, on_accent).into_any_element()
 }
 
 fn on_accent(cx: &App) -> Arc<Style> {
@@ -71,17 +85,31 @@ fn on_accent(cx: &App) -> Arc<Style> {
     Arc::new(style)
 }
 
-/// Draws something that opens over a photo and has a ground of its own, such as a menu. It gets the colours of the app
-/// back.
-pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
-    let content = lend(&own(cx), cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, As::Now(own))
+/// Draws what a message says. The messages that somebody wrote themselves have a strong color, and everything in them gets
+/// the colors that read well there.
+pub fn in_message<C: Borrow<App>, E: IntoElement>(
+    is_mine: bool,
+    cx: &mut C,
+    draw: impl FnOnce(&mut C) -> E,
+) -> AnyElement {
+    if !is_mine {
+        return draw(cx).into_any_element();
+    }
+    let content = lend(&on_own_message((*cx).borrow()), cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, on_own_message).into_any_element()
 }
 
-/// The same for what opens on glass. A field there has a ground of its own instead of glass on glass.
-pub(crate) fn on_glass<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
+fn on_own_message(cx: &App) -> Arc<Style> {
+    let mut style = Style::clone(&cx.style());
+    style.colors = style.colors.on_own_message();
+    Arc::new(style)
+}
+
+/// Draws something that opens on glass, such as a popover. It gets the colors of the app back, also if what opened it lies
+/// on a photo, and a field there has a ground of its own instead of glass on glass.
+pub fn on_glass<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
     let content = lend(&glassy(cx), cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, As::Now(glassy))
+    OnPhoto(content, glassy)
 }
 
 fn glassy(cx: &App) -> Arc<Style> {
@@ -94,14 +122,10 @@ fn glassy(cx: &App) -> Arc<Style> {
     Arc::new(style)
 }
 
-/// Keeps the style that something was made with. For what lies above all else, such as a menu: that is drawn last, when
-/// nobody lends it a style any more.
-pub(crate) fn as_made(content: impl IntoElement, cx: &App) -> AnyElement {
-    let style = cx.style();
-    if Arc::ptr_eq(&style, &own(cx)) {
-        return content.into_any_element();
-    }
-    OnPhoto(content.into_any_element(), As::Made(style)).into_any_element()
+/// Keeps the style of what is around it. For what lies above all else, such as a menu: that is drawn last, when nobody
+/// lends it a style any more.
+pub(crate) fn keeps_style(content: impl IntoElement) -> OnPhoto {
+    OnPhoto(content.into_any_element(), |cx| cx.style())
 }
 
 /// When only one view has changed, GPUI draws it again without the ones around it. Nobody would lend it the style then.
@@ -137,6 +161,9 @@ fn draw_in<T>(
     cx: &mut App,
     draw: impl FnOnce(&mut Window, &mut App) -> T,
 ) -> T {
+    if Arc::ptr_eq(style, &cx.style()) {
+        return draw(window, cx);
+    }
     let color = TextStyleRefinement { color: Some(style.colors.text), ..Default::default() };
     let together = cx.global::<TogetherGlobal>().0.clone();
     lend(style, cx, |cx| {
@@ -144,14 +171,8 @@ fn draw_in<T>(
     })
 }
 
-/// What to draw, and in which style.
-pub struct OnPhoto(AnyElement, As);
-
-enum As {
-    /// The one that this gives at the time.
-    Now(fn(&App) -> Arc<Style>),
-    Made(Arc<Style>),
-}
+/// What to draw, and what gives the style for it.
+pub struct OnPhoto(AnyElement, fn(&App) -> Arc<Style>);
 
 impl Element for OnPhoto {
     type RequestLayoutState = Arc<Style>;
@@ -172,10 +193,7 @@ impl Element for OnPhoto {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Arc<Style>) {
-        let style = match &self.1 {
-            As::Now(style) => style(cx),
-            As::Made(style) => style.clone(),
-        };
+        let style = (self.1)(cx);
         (draw_in(&style, window, cx, |window, cx| self.0.request_layout(window, cx)), style)
     }
 

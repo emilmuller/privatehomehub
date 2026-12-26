@@ -9,7 +9,7 @@ use gpui_kit::{
 use hub_app::words::size as size_of;
 use hub_client::protocol::mail::MailFile;
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Notice, Scrolls, StyledText, Tone, WindowMenuArea, motion::Opener, on_photo,
+    ActiveStyle, Button, FileIcon, Icon, Notice, Scrolls, StyledText, Tone, WindowMenuArea, motion::Opener,
     over_window, progress_ring_on,
 };
 use uuid::Uuid;
@@ -368,6 +368,12 @@ impl Viewer {
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        over_window("viewer-opens", self.opener, window, cx, |window, cx| self.view(window, cx))
+    }
+}
+
+impl Viewer {
+    fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let all = window.viewport_size();
         let room = size(all.width, all.height - px(BAR));
         let file = self.file().clone();
@@ -415,7 +421,7 @@ impl Render for Viewer {
             div().absolute().bottom(px(20.)).left_0().right_0().flex().justify_center().child(said)
         });
         let (before, next) = (self.arrow(false, cx), self.arrow(true, cx));
-        let content = div()
+        div()
             .id("viewer")
             .role(Role::Dialog)
             .aria_label(file.name.clone())
@@ -427,7 +433,6 @@ impl Render for Viewer {
             .h(all.height)
             .on_key_down(cx.listener(Self::on_key))
             .child(self.bar(about, cx))
-            .child(div().relative().flex_1().min_h_0().child(content).children(before).children(next).children(said));
-        over_window("viewer-opens", self.opener, black().opacity(0.94), on_photo(content), window)
+            .child(div().relative().flex_1().min_h_0().child(content).children(before).children(next).children(said))
     }
 }

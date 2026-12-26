@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use hub_colors::Hue;
 use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
-use hub_home::{Home, HomeConnection, Part, Preview};
+use hub_home::{Home, HomeConnection, Preview, Tables};
 use hub_postgres::{quote_name, quote_text};
 use hub_protocol::{
     Audience,
@@ -20,74 +20,73 @@ use jiff::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator, types::Json};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{CalendarError, Result, follow::Seen, suggest::Before};
 
 /// The server relies on these. The AI can add to the tables and reshape everything else.
-const NEEDED: &[Part] = &[
-    ("calendars", "id", "uuid"),
-    ("calendars", "color", "text"),
-    ("calendars", "icon", "text"),
-    ("calendars", "people", "ARRAY"),
-    ("calendars", "content", "jsonb"),
-    ("calendars", "version", "bigint"),
-    ("events", "id", "uuid"),
-    ("events", "calendar_id", "uuid"),
-    ("events", "starts", "timestamp without time zone"),
-    ("events", "ends", "timestamp without time zone"),
-    ("events", "time_zone", "text"),
-    ("events", "end_time_zone", "text"),
-    ("events", "repeat", "jsonb"),
-    ("events", "skipped", "ARRAY"),
-    ("events", "series_id", "uuid"),
-    ("events", "original", "timestamp without time zone"),
-    ("events", "location", "text"),
-    ("events", "notes", "text"),
-    ("events", "color", "text"),
-    ("events", "icon", "text"),
-    ("events", "busy", "boolean"),
-    ("events", "status", "text"),
-    ("events", "reminders", "ARRAY"),
-    ("events", "uid", "text"),
-    ("events", "file", "text"),
-    ("events", "created_by", "uuid"),
-    ("events", "meeting", "uuid"),
-    ("events", "version", "bigint"),
-    ("followed_calendars", "calendar_id", "uuid"),
-    ("followed_calendars", "address", "text"),
-    ("followed_calendars", "tag", "text"),
-    ("followed_calendars", "modified", "text"),
-    ("followed_calendars", "checked_at", "timestamp with time zone"),
-    ("followed_calendars", "worked_at", "timestamp with time zone"),
-    ("followed_calendars", "problem", "text"),
-    ("connected_calendars", "calendar_id", "uuid"),
-    ("connected_calendars", "token", "text"),
-    ("connected_calendars", "worked_at", "timestamp with time zone"),
-    ("connected_calendars", "problem", "text"),
-    ("connected_calendars", "needs_help", "boolean"),
-    ("connected_events", "calendar_id", "uuid"),
-    ("connected_events", "address", "text"),
-    ("connected_events", "tag", "text"),
-    ("connected_events", "file", "text"),
-    ("connected_events", "events", "ARRAY"),
-    ("connected_events", "mark", "text"),
-    ("connected_events", "problem", "text"),
-    ("imported_events", "calendar_id", "uuid"),
-    ("imported_events", "uid", "text"),
-    ("imported_events", "mark", "text"),
-    ("people", "birthday", "date"),
-    ("links", "from_id", "uuid"),
-    ("links", "relation", "text"),
-    ("links", "to_id", "uuid"),
-    ("links", "attributes", "jsonb"),
-];
-
-static MIGRATIONS: Migrator = sqlx::migrate!();
-
-/// Remembers which of them a database has seen.
-const DONE: &str = "_calendar_migrations";
+static TABLES: Tables = Tables::new(
+    || sqlx::migrate!(),
+    "_calendar_migrations",
+    &[
+        ("calendars", "id", "uuid"),
+        ("calendars", "color", "text"),
+        ("calendars", "icon", "text"),
+        ("calendars", "people", "ARRAY"),
+        ("calendars", "content", "jsonb"),
+        ("calendars", "version", "bigint"),
+        ("events", "id", "uuid"),
+        ("events", "calendar_id", "uuid"),
+        ("events", "starts", "timestamp without time zone"),
+        ("events", "ends", "timestamp without time zone"),
+        ("events", "time_zone", "text"),
+        ("events", "end_time_zone", "text"),
+        ("events", "repeat", "jsonb"),
+        ("events", "skipped", "ARRAY"),
+        ("events", "series_id", "uuid"),
+        ("events", "original", "timestamp without time zone"),
+        ("events", "location", "text"),
+        ("events", "notes", "text"),
+        ("events", "color", "text"),
+        ("events", "icon", "text"),
+        ("events", "busy", "boolean"),
+        ("events", "status", "text"),
+        ("events", "reminders", "ARRAY"),
+        ("events", "uid", "text"),
+        ("events", "file", "text"),
+        ("events", "created_by", "uuid"),
+        ("events", "meeting", "uuid"),
+        ("events", "version", "bigint"),
+        ("followed_calendars", "calendar_id", "uuid"),
+        ("followed_calendars", "address", "text"),
+        ("followed_calendars", "tag", "text"),
+        ("followed_calendars", "modified", "text"),
+        ("followed_calendars", "checked_at", "timestamp with time zone"),
+        ("followed_calendars", "worked_at", "timestamp with time zone"),
+        ("followed_calendars", "problem", "text"),
+        ("connected_calendars", "calendar_id", "uuid"),
+        ("connected_calendars", "token", "text"),
+        ("connected_calendars", "worked_at", "timestamp with time zone"),
+        ("connected_calendars", "problem", "text"),
+        ("connected_calendars", "needs_help", "boolean"),
+        ("connected_events", "calendar_id", "uuid"),
+        ("connected_events", "address", "text"),
+        ("connected_events", "tag", "text"),
+        ("connected_events", "file", "text"),
+        ("connected_events", "events", "ARRAY"),
+        ("connected_events", "mark", "text"),
+        ("connected_events", "problem", "text"),
+        ("imported_events", "calendar_id", "uuid"),
+        ("imported_events", "uid", "text"),
+        ("imported_events", "mark", "text"),
+        ("people", "birthday", "date"),
+        ("links", "from_id", "uuid"),
+        ("links", "relation", "text"),
+        ("links", "to_id", "uuid"),
+        ("links", "attributes", "jsonb"),
+    ],
+);
 
 #[derive(Clone)]
 pub struct Store {
@@ -292,20 +291,13 @@ impl Store {
     /// Gets a database ready. Cheap after the first time, so it is done for every request: going back to an old
     /// restore point can take the tables away while the hub runs.
     pub async fn open(home: Home, audience: Audience) -> Result<Self> {
-        /// Only one at a time, so that nobody sees half of it.
-        static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        home.needs(NEEDED);
-        home.brings(&["offered_calendars", "world_places"]);
         let store = Self { home, audience };
         Preview::none(async {
-            if !store.is_ready().await? {
-                let _one = PREPARING.lock().await;
-                if !store.is_ready().await? {
-                    let is_new = !store.has_table("calendars").await?;
-                    store.home.update(sqlx::migrate!(), DONE).await?;
-                    if is_new {
-                        store.add_first_calendars().await?;
-                    }
+            if let Some(missing) = TABLES.missing(&store.home).await? {
+                let is_new = !store.has_table("calendars").await?;
+                missing.bring().await?;
+                if is_new {
+                    store.add_first_calendars().await?;
                 }
             }
             Ok(store)
@@ -331,16 +323,6 @@ impl Store {
     pub async fn has_table(&self, name: &str) -> Result<bool> {
         let found = sqlx::query_scalar("select to_regclass($1) is not null").bind(quote_name(name));
         Ok(found.fetch_one(&mut *self.connection().await?).await?)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        if !self.has_table(DONE).await? {
-            return Ok(false);
-        }
-        // Counted, because parts of the calendar that grow at the same time can get theirs out of order.
-        let done = format!("select count(*) from {DONE} where success");
-        let done: i64 = sqlx::query_scalar(AssertSqlSafe(done)).fetch_one(&mut *self.connection().await?).await?;
-        Ok(usize::try_from(done).unwrap_or_default() >= MIGRATIONS.iter().count())
     }
 
     async fn add_first_calendars(&self) -> Result<()> {
@@ -474,6 +456,20 @@ impl Store {
     /// Deletes a calendar with all its events.
     pub async fn delete_calendar(&self, id: Uuid) -> Result<()> {
         sqlx::query("delete from calendars where id = $1").bind(id).execute(&mut *self.connection().await?).await?;
+        Ok(())
+    }
+
+    /// Takes away a calendar that is with other people from now on. Whoever cannot see it any more does not find it or
+    /// what is in it among the last changes either.
+    pub async fn give_away_calendar(&self, id: Uuid) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let mut gone: Vec<Uuid> =
+            sqlx::query_scalar("select id from events where calendar_id = $1").bind(id).fetch_all(&mut *tx).await?;
+        gone.push(id);
+        sqlx::query("delete from calendars where id = $1").bind(id).execute(&mut *tx).await?;
+        hub_home::forget_about(&mut tx, &gone).await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -723,6 +719,16 @@ impl Store {
 
     /// Like [`Store::apply`], and returns what takes the changes back.
     pub async fn change(&self, changes: Vec<Change>) -> Result<Vec<Back>> {
+        self.change_and_forget(changes, false).await
+    }
+
+    /// Like [`Store::change`], for events that are with other people from now on. Whoever cannot see them any more does
+    /// not find what is deleted among the last changes either.
+    pub async fn give_away(&self, changes: Vec<Change>) -> Result<Vec<Back>> {
+        self.change_and_forget(changes, true).await
+    }
+
+    async fn change_and_forget(&self, changes: Vec<Change>, forgets: bool) -> Result<Vec<Back>> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let mut back = vec![];
@@ -742,18 +748,28 @@ impl Store {
             });
             make(&mut tx, change).await?;
         }
+        if forgets {
+            let gone = changes.iter().filter_map(|change| match change {
+                Change::Delete(id) => Some(*id),
+                Change::Add(_) | Change::Update(_) => None,
+            });
+            hub_home::forget_about(&mut tx, &gone.collect::<Vec<_>>()).await?;
+        }
         tx.commit().await?;
         back.reverse();
         Ok(back)
     }
 
-    /// Takes changes back: all of them or none.
-    pub async fn go_back(&self, back: Vec<Back>) -> Result<()> {
+    /// Takes changes back: all of them or none. If they moved something, whatever goes from here is only with other people
+    /// again, and nothing about it stays among the last changes.
+    pub async fn go_back(&self, back: Vec<Back>, has_moved: bool) -> Result<()> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
+        let mut gone = vec![];
         for step in back {
             match step {
                 Back::Remove(id, version) => {
+                    gone.push(id);
                     let removed = sqlx::query("delete from events where id = $1 and version = $2");
                     if removed.bind(id).bind(version).execute(&mut *tx).await?.rows_affected() == 0 {
                         return Err(CalendarError::Conflict);
@@ -762,6 +778,9 @@ impl Store {
                 Back::Return(row) => make(&mut tx, &Change::Update(*row)).await?,
                 Back::Restore(whole) => restore(&mut tx, whole).await?,
             }
+        }
+        if has_moved {
+            hub_home::forget_about(&mut tx, &gone).await?;
         }
         tx.commit().await?;
         Ok(())

@@ -21,6 +21,7 @@ mod names;
 mod posts;
 mod texts;
 mod wiki;
+mod words;
 
 use std::{path::PathBuf, sync::Arc};
 

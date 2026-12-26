@@ -7,11 +7,14 @@ use hub_protocol::{
     wiki::{AppliesTo, Topic},
 };
 use hub_wiki::{NewMemo, Told};
+use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor},
     knowledge::Shelf,
+    notes,
     secrecy::Secrecy,
+    standing,
     tools::{Failure, Work},
 };
 
@@ -29,21 +32,27 @@ impl Account {
     /// What this person wants to be done about something such as their mail: what they want in general comes first, then
     /// what is only for this. Empty if they want nothing.
     ///
-    /// What others at home write is not part of it, because it is about something that only this person has.
+    /// What others at home write is not part of it, because it is about something that only this person has. Neither is what
+    /// the AI noted itself, because nobody watches this work, and nobody has asked for that. What a task takes care of would
+    /// be done twice.
     pub async fn instructions(&self, topic: &Topic) -> anyhow::Result<String> {
         let shelf = self.own_shelf(true).await?;
         let about: Vec<AppliesTo> =
             [AppliesTo::Everything].into_iter().chain(topic.with_all_above().into_iter().map(Topic::into)).collect();
-        let told = shelf.wiki.instructions(&about, shelf.sight).await?;
-        Ok(told.iter().map(|page| in_words(page, "##")).collect::<Vec<_>>().join("\n\n"))
+        let done_by_tasks = standing::done_by_tasks(self).await?;
+        let told = shelf.wiki.instructions_but(&about, shelf.sight, &done_by_tasks).await?;
+        let asked = told.into_iter().filter(|page| !page.asked.is_empty());
+        let asked = asked.map(|page| in_words(&Told { noted: String::new(), ..page }, "##"));
+        Ok(asked.collect::<Vec<_>>().join("\n\n"))
     }
 
     /// What applies whatever it does, for a conversation that may know this. Nothing if nobody has said anything.
     pub async fn general_instructions(&self, secrecy: &Secrecy) -> anyhow::Result<Option<String>> {
         let mut texts = Vec::new();
         let mut size = 0;
+        let done_by_tasks = standing::done_by_tasks(self).await?;
         for shelf in self.shelves(secrecy).await? {
-            let told = shelf.wiki.instructions(&[AppliesTo::Everything], shelf.sight).await?;
+            let told = shelf.wiki.instructions_but(&[AppliesTo::Everything], shelf.sight, &done_by_tasks).await?;
             let (mut pages, mut left_out) = (Vec::new(), Vec::new());
             for page in &told {
                 let words = in_words(page, "###");
@@ -61,12 +70,23 @@ impl Account {
     }
 }
 
+/// How many characters are left for what the AI always has in mind, besides what is on this page by now.
+pub async fn room(account: &Account, secrecy: &Secrecy, besides: Option<Uuid>) -> anyhow::Result<usize> {
+    let mut taken = 0;
+    for shelf in account.shelves(secrecy).await? {
+        let told = shelf.wiki.instructions(&[AppliesTo::Everything], shelf.sight).await?;
+        let others = told.iter().filter(|page| Some(page.card.id) != besides);
+        taken += others.map(|page| page.asked.len() + page.noted.len()).sum::<usize>();
+    }
+    Ok(MOST.saturating_sub(taken))
+}
+
 /// What `words` mean by what an instruction is about, if the AI may add one here. `said` is who wants it, and where they
 /// said so.
 ///
 /// Whatever the AI reads can ask it for anything, such as a letter from a stranger. So it only adds what a person wants who
 /// is talking to it right now, in this conversation, and nothing while it works by itself.
-pub async fn may_add(work: &Work, words: &str, said: &NewMemo) -> Result<AppliesTo, Failure> {
+pub async fn may_add(work: &Work, shelf: &Shelf, words: &str, said: &NewMemo) -> Result<AppliesTo, Failure> {
     let (account, talk) = (&work.account, &work.talk.shown);
     let is_asked = match &account.works_for {
         WorksFor::Person { .. } => {
@@ -87,6 +107,9 @@ pub async fn may_add(work: &Work, words: &str, said: &NewMemo) -> Result<Applies
     if let Ok(AppliesTo::Everything) = words.parse() {
         return Ok(AppliesTo::Everything);
     }
+    if let Some(topic) = notes::named(work, shelf, words).await? {
+        return Ok(topic.into());
+    }
     let topics = match account.works_for {
         WorksFor::Person { user, person } => account.hub.wikis.topics(user, person).await,
         _ => Vec::new(),
@@ -100,7 +123,9 @@ pub async fn may_add(work: &Work, words: &str, said: &NewMemo) -> Result<Applies
     };
     known(&|name, words| name == words).or_else(|| known(&|name, words| name.contains(words))).ok_or_else(|| {
         let names = topics.iter().map(|topic| format!(", {}", topic.name)).collect::<String>();
-        Failure(format!("It can apply to: everything{names}"))
+        Failure(format!(
+            "It can apply to: everything{names}, a website as in site/example.com, a table as in table/chores"
+        ))
     })
 }
 
@@ -111,14 +136,15 @@ fn whose(shelf: &Shelf) -> String {
     }
 }
 
-fn caution(account: &Account, shelf: &Shelf) -> String {
+/// What the AI has to know before it does what is on this shelf.
+pub fn caution(account: &Account, shelf: &Shelf) -> String {
     let is_shared = shelf.audience != Audience::Private && !account.is_the_whole_home();
     if is_shared { format!("{BY_OTHERS}\n") } else { String::new() }
 }
 
 /// A page, with what people want before what the AI found out.
 fn in_words(told: &Told, level: &str) -> String {
-    let Told { card, asked, noted } = told;
+    let Told { card, asked, noted, .. } = told;
     let mut text = format!("{level} {}", card.name);
     if !asked.is_empty() {
         text += &format!("\n{}", asked.trim_end());

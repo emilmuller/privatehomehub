@@ -57,6 +57,8 @@ struct Press {
     at: POINT,
     /// Where on the window that was, from 0 to 1.
     share: (f64, f64),
+    /// Whether nothing in the window needs the mouse for itself, see [`lets_drag`].
+    is_free: bool,
     is_drag: bool,
 }
 
@@ -204,9 +206,18 @@ fn set_press(window: HWND, press: Option<Press>) {
     });
 }
 
+/// The mouse went down where nothing else needs it, so it drags the window from now on.
+pub fn lets_drag(window: isize) {
+    let window = HWND(window as *mut _);
+    if let Some(press) = press_of(window) {
+        set_press(window, Some(Press { is_free: true, ..press }));
+    }
+}
+
 /// Whether the mouse drags the window, and has gone far enough for that.
 fn drags(window: HWND, l: LPARAM) -> bool {
-    let (Some(press), Some(seen)) = (press_of(window), seen_place(window.0 as isize)) else { return false };
+    let press = press_of(window).filter(|press| press.is_free);
+    let (Some(press), Some(seen)) = (press, seen_place(window.0 as isize)) else { return false };
     let now = mouse(window, l);
     // SAFETY: only asks.
     let [far_x, far_y] = [SM_CXDRAG, SM_CYDRAG].map(|far| unsafe { GetSystemMetrics(far) }.max(4));
@@ -246,6 +257,7 @@ unsafe extern "system" fn listen(window: HWND, message: u32, w: WPARAM, l: LPARA
             let press = seen_place(window.0 as isize).map(|seen| Press {
                 at,
                 share: (share(at.x, seen.left, seen.width), share(at.y, seen.top, seen.height)),
+                is_free: false,
                 is_drag: false,
             });
             set_press(window, press);
@@ -517,7 +529,7 @@ fn is_wallpaper_live() -> bool {
             let _ = GetWindowRect(window, &mut place);
             let place = Place::from(place);
             let is_large = place.width > 600 && place.height > 400;
-            if whose != shell && whose != std::process::id() && is_large && IsWindowVisible(window).as_bool() {
+            if whose != shell && is_large && IsWindowVisible(window).as_bool() {
                 *(found.0 as *mut bool) = true;
                 return false.into();
             }

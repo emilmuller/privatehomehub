@@ -9,7 +9,7 @@
 //! time does not get into another, and a task that runs for years does not get more expensive. What it changes can be
 //! undone, see [`crate::backs`].
 
-use std::{collections::HashMap, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 use anyhow::{Context, ensure};
 use hub_protocol::{
@@ -17,6 +17,7 @@ use hub_protocol::{
     ai::{AiEvent, ConversationKind, ConversationState, NewTask, Schedule, TaskRun, Undone, WaitsFor, When},
     notices::Thing,
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, types::Json};
@@ -31,7 +32,7 @@ use crate::{
     finds::TASKS,
     handling, saved,
     secrecy::Secrecy,
-    show, timer, tools,
+    show, timer,
 };
 
 /// So much can be seen of what it did.
@@ -89,10 +90,12 @@ them what you want to do and waits. Never ask with notify.
 yourself. What belongs to one person or one thing never goes to another.
 - notify is for what they wanted to hear about, or would be sorry to find out later. They see the rest in their list.
 - If you cannot finish it, do what you can. Then tell them once, with notify: what you wanted to do, how far you came, what \
-stopped you and what they can do now. If this app is missing something for it, note that with feature_requests first, and say in the \
-message that you did. A page that is down or someone who has not answered yet is nothing that is missing.
+stopped you and what they can do now. A to-do or a note that you leave for them is good, but does not tell them. If this app is \
+missing something for it, note that with feature_requests first, and say in the message that you did. A page that is down or someone \
+who has not answered yet is nothing that is missing.
 - End with one sentence for that list, about what you did and for whom, in the language of their task and not longer than 15 words. If \
-there was nothing to do, answer only with the word none.
+you could not finish, begin it with what did not work, so that nobody takes it for done. If there was nothing to do, answer only with \
+the word none.
 When {person} writes here, they want something about this time changed. If it should be so from now on, put it into the instructions \
 of the task with change_schedule as well.";
 
@@ -124,33 +127,52 @@ impl Agents {
 
 /// Somebody has written down what they want. The AI sets it up right away.
 pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedule> {
-    let words = readable(&new.words)?;
+    readable(&new.words)?;
     if let Some(zone) = new.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
         account.set_time_zone(&zone).await?;
     }
-    let title = tools::first_words(&words, 60);
-    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
-    let id: Uuid = sqlx::query_scalar(
-        "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, enabled, is_ready, own)
-         values ($1, $2, '', $3, $4, $5, $6, false, false, true) returning id",
-    )
-    .bind(talk.shown.id)
-    .bind(&title)
-    .bind(&words)
-    .bind(&new.about)
-    // Nothing counts of this until it is set up.
-    .bind(Json(When::Once(Timestamp::now())))
-    .bind(account.time_zone().await?)
-    .fetch_one(&account.books.pool)
-    .await?;
-    account.changed(TASKS, id);
     let place = match new.about.as_slice() {
         [] => String::new(),
         about => format!("They wrote it where they have only this in front of them: {}.\n", about.join(", ")),
     };
-    let orders = format!("{place}{}", SET_UP.replace("{id}", &id.to_string()));
-    set_up(account, talk.shown.id, id, show::given(&words, &orders)).await?;
+    let id = add_from(account, &new.words, &Given { place: &place, about: &new.about, secrecy: Secrecy::Open }).await?;
     shown(account, id).await
+}
+
+/// Where somebody has written what they want.
+pub struct Given<'a> {
+    /// In words for the AI.
+    pub place: &'a str,
+    /// The kinds of things that it is about.
+    pub about: &'a [String],
+    pub secrecy: Secrecy,
+}
+
+/// The same for what they have written elsewhere. Returns the task.
+pub async fn add_from(account: &Arc<Account>, words: &str, given: &Given<'_>) -> anyhow::Result<Uuid> {
+    let words = readable(words)?;
+    let title = shortened(&words, 60);
+    let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &given.secrecy).await?;
+    let id: Uuid = sqlx::query_scalar(
+        "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, private, groups,
+             enabled, is_ready, own)
+         values ($1, $2, '', $3, $4, $5, $6, $7, $8, false, false, true) returning id",
+    )
+    .bind(talk.shown.id)
+    .bind(&title)
+    .bind(&words)
+    .bind(given.about)
+    // Nothing counts of this until it is set up.
+    .bind(Json(When::Once(Timestamp::now())))
+    .bind(account.time_zone().await?)
+    .bind(!given.secrecy.is_open())
+    .bind(given.secrecy.groups())
+    .fetch_one(&account.books.pool)
+    .await?;
+    account.changed(TASKS, id);
+    let orders = format!("{}{}", given.place, SET_UP.replace("{id}", &id.to_string()));
+    set_up(account, talk.shown.id, id, show::given(&words, &orders)).await?;
+    Ok(id)
 }
 
 /// They have changed their words. Until the AI has adapted it, the task goes on as it was, but with the new words.
@@ -326,7 +348,7 @@ pub async fn is_too_often(account: &Account, task: Uuid) -> sqlx::Result<bool> {
 /// as over, so that nobody reads that there was nothing to do.
 pub async fn sum_up(account: &Account, talk: &Talk, last_words: &str) -> anyhow::Result<()> {
     let is_nothing = last_words.trim().trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case("none");
-    let words = if is_nothing { String::new() } else { tools::first_words(last_words, 400) };
+    let words = if is_nothing { String::new() } else { shortened(last_words, 400) };
     // Whatever it says, what it changed is worth knowing.
     sqlx::query("update conversations set summary = coalesce(nullif($2, ''), did[cardinality(did)], '') where id = $1")
         .bind(talk.shown.id)
@@ -413,7 +435,7 @@ fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
         did: row.did,
         can_undo: row.can_undo,
         undone: row.undone,
-        question: row.waits_for.and_then(|waits_for| waits_for.0.asks().map(str::to_owned)),
+        question: row.waits_for.and_then(|waits_for| waits_for.0.asks().map(Cow::into_owned)),
     }
 }
 

@@ -43,17 +43,10 @@ const KNOWN: &str = "updates/troubles.json";
 const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     // The hub asks in the name of the assistant, which cannot see the accounts themselves.
     ("hub-accounts", &["/accounts/services"]),
+    ("hub-add-ons", &["/add-ons"]),
     (
         "hub-agent",
-        &[
-            "/ai/status",
-            "/ai/conversations",
-            "/ai/schedules",
-            "/ai/ideas",
-            "/ai/skills",
-            "/ai/permissions",
-            "/ai/notifications",
-        ],
+        &["/ai/status", "/ai/conversations", "/ai/schedules", "/ai/ideas", "/ai/permissions", "/ai/notifications"],
     ),
     ("hub-apps", &["/apps"]),
     ("hub-calendar", &["/calendars", "/calendar/providers"]),

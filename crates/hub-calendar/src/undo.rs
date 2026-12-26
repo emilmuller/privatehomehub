@@ -5,11 +5,12 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use hub_protocol::Audience;
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{CalendarError, Calendars, Result, Viewer, guests::Coming, store::Back};
@@ -33,7 +34,7 @@ pub(crate) struct Undos(Arc<Mutex<HashMap<Uuid, Vec<Undo>>>>);
 impl Undos {
     /// `steps` are in the order they happened. Without an id, nobody will ask for it.
     pub fn keep(&self, user: Uuid, id: Option<Uuid>, steps: Vec<(Audience, Vec<Back>)>, guests: Option<Coming>) {
-        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = self.0.lock();
         all.retain(|_, undos| {
             undos.retain(|undo| undo.at.elapsed() < KEPT);
             !undos.is_empty()
@@ -47,7 +48,7 @@ impl Undos {
     }
 
     fn take(&self, user: Uuid, id: Uuid) -> Option<Undo> {
-        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = self.0.lock();
         let undos = all.get_mut(&user)?;
         let index = undos.iter().position(|undo| undo.id == id && undo.at.elapsed() < KEPT)?;
         Some(undos.remove(index))
@@ -59,8 +60,9 @@ impl Calendars {
     pub async fn undo(&self, viewer: Viewer, id: Uuid) -> Result<()> {
         let stores = self.stores(viewer).await?;
         let undo = self.undos.take(viewer.user, id).ok_or(CalendarError::NotFound)?;
+        let has_moved = undo.steps.len() > 1;
         for (audience, back) in undo.steps.into_iter().rev() {
-            stores.of(audience)?.go_back(back).await?;
+            stores.of(audience)?.go_back(back, has_moved).await?;
         }
         if let Some(guests) = undo.guests {
             self.let_come(&stores, viewer, &guests.back()).await?;

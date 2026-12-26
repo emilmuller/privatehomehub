@@ -1,19 +1,15 @@
 //! Asks for how long somebody wants to share where they are.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, EventEmitter, FontWeight, Role, SharedString, Window, div, px};
+use gpui_kit::{Context, Entity, EventEmitter, Role, SharedString, Window, div, px};
 use hub_app::HomeAssistant;
 use hub_client::messenger::{Address, Sharing};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, high, region, switch};
+use hub_ui::{ActiveStyle, Button, FormGroup, Icon, StyledText, high, region, switch};
+use hub_views::locations::{STEPS, USUAL, end, length};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::chats::Chats;
-
-/// In minutes. After the last one comes `until I stop it`.
-const STEPS: [i64; 16] = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440, 2880, 4320, 7200, 10_080];
-/// What most people want, one click away.
-const USUAL: [(&str, usize); 4] = [("15 min", 0), ("1 hour", 3), ("8 hours", 9), ("No time limit", STEPS.len())];
 
 /// Who gets to see it.
 pub enum To {
@@ -71,28 +67,6 @@ impl HowLong {
     }
 }
 
-/// Such as `1 hour 30 minutes`.
-fn length(minutes: i64) -> String {
-    let some = |count: i64, one: &str| match count {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        _ => Some(format!("{count} {one}s")),
-    };
-    let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
-    [some(days, "day"), some(hours, "hour"), some(minutes, "minute")]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// The time something ends, with its day if that is not today.
-pub fn end(until: Timestamp, now: &ZonedDateTime) -> String {
-    let until = until.to_zoned_datetime(now.time_zone().clone());
-    let time = region().time(until.time());
-    if until.date() == now.date() { time } else { format!("{} {time}", until.strftime("%A")) }
-}
-
 impl Render for HowLong {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -100,7 +74,7 @@ impl Render for HowLong {
         let is_new = self.sharing.is_none();
         let (large, small): (SharedString, SharedString) = match (STEPS.get(self.step), self.until()) {
             (Some(minutes), Some(until)) => {
-                (length(*minutes).into(), format!("Until {}", end(until, &ZonedDateTime::now())).into())
+                (length(*minutes).into(), format!("Until {}", end(until, &ZonedDateTime::now(), region())).into())
             }
             _ => ("No time limit".into(), "Until you turn it off".into()),
         };
@@ -114,15 +88,16 @@ impl Render for HowLong {
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(high(30.))
+                .h(high(28.))
                 .rounded_full()
-                .border_1()
-                .border_color(if is_on { c.selected_border } else { c.control_border })
-                .bg(if is_on { c.selected } else { c.control })
-                .when(!is_on, |this| this.hover(|this| this.bg(c.control_hover)))
-                .text_caption(&style)
-                .text_color(if is_on { c.text } else { c.text_secondary })
-                .font_weight(FontWeight::MEDIUM)
+                .text_body(&style)
+                .map(|this| match is_on {
+                    true => this.bg(c.accent_ground).text_color(c.on_accent),
+                    false => this
+                        .bg(c.control)
+                        .hover(|this| this.bg(c.control_hover))
+                        .active(|this| this.bg(c.control_pressed)),
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.set(step, cx)))
                 .child(name)
         });
@@ -134,26 +109,14 @@ impl Render for HowLong {
                 (false, To::Chat(_)) => "Only the people in this chat can see your location.".into(),
                 (false, To::One { name, .. }) => format!("Only {name} can see your location."),
             };
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .p(px(12.))
-                .rounded(px(14.))
-                .bg(c.subtle_hover)
-                .child(switch(
-                    "ai-knows",
-                    format!("Share with {}", HomeAssistant::called(cx)),
-                    self.with_ai,
-                    cx,
-                    move |on, _, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.with_ai = on;
-                            cx.notify();
-                        });
-                    },
-                ))
-                .child(div().text_caption(&style).child(words))
+            let name = format!("Share with {}", HomeAssistant::called(cx));
+            let choice = switch("ai-knows", name, self.with_ai, cx, move |on, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.with_ai = on;
+                    cx.notify();
+                });
+            });
+            FormGroup::new().child(choice).note(words)
         });
         let can = hub_position::is_possible() || !is_new;
         let title = if is_new { "Share live location" } else { "Change end time" };
@@ -212,26 +175,5 @@ impl Render for HowLong {
                         .on_click(cx.listener(|this, _, _, cx| this.go(cx))),
                 )
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lengths_are_said_in_whole_words() {
-        assert_eq!(
-            [15, 60, 90, 480, 1440, 10_080].map(length),
-            ["15 minutes", "1 hour", "1 hour 30 minutes", "8 hours", "1 day", "7 days"]
-        );
-    }
-
-    #[test]
-    fn an_end_on_another_day_says_which() {
-        let now: ZonedDateTime = "2026-12-23T22:00[Europe/Oslo]".parse().unwrap();
-        let end = |hours| end(now.timestamp() + SignedDuration::from_hours(hours), &now);
-        assert!(!end(1).contains("day"));
-        assert!(end(3).starts_with("Thursday "));
     }
 }

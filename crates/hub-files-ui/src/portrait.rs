@@ -1,24 +1,30 @@
-//! Choosing the picture that stands for a person or a group everywhere: from this computer or from the photos in the
-//! hub, and then which part of it others see.
+//! Choosing the picture that stands for a person, a contact or a group everywhere: from this computer or from the photos in
+//! the hub, and then which part of it others see. A contact can also be somebody from a connected home, who has a picture
+//! already, and the assistant can look for one online.
 
 use std::{fs, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, DevicePixels, Entity, ExternalPaths, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent, SharedString, Size,
-    Task, Window, black, canvas, div, point, px, size, white,
+    AnyElement, App, Bounds, Context, CursorStyle, DevicePixels, ElementId, Entity, ExternalPaths, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Role, ScrollEvent,
+    SharedString, Size, Task, Window, black, canvas, div, point, px, size, white,
 };
-use hub_app::{Account, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
+use hub_app::{Account, AskHub, HomeAssistant, Loaded, PICTURES, ask_file, failure, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Face, FileKind, Person, PreviewSize, Tagged, WallPhoto},
+    protocol::{
+        Face, FileKind, Person, PreviewSize, WallPhoto,
+        contacts::Contact,
+        homes::{HOMES, PersonElsewhere},
+    },
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
     for_screen, open_dialog, progress_ring_on, smooth,
 };
+use hub_views::photos::portrait::Cut;
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
 
@@ -33,8 +39,6 @@ const WIDTH: Pixels = px(640.);
 const STAGE: Pixels = px(284.);
 const RIM: Pixels = px(16.);
 const SMALL: Pixels = px(88.);
-/// How many times larger than needed a picture can be made.
-const CLOSEST: f32 = 6.;
 /// The hub keeps pictures of people this large.
 const KEPT: f32 = 512.;
 /// Pictures from this computer are made this small before anything else, which is still enough to come close.
@@ -64,8 +68,38 @@ pub fn choose_picture(person: Person, photo: Option<WallPhoto>, window: &mut Win
             let session = Account::session(cx);
             online(cx, async move { session.choose_picture(id, jpeg).await })
         }),
+        remove: Some(Rc::new(move |cx| {
+            let session = Account::session(cx);
+            online(cx, async move { session.remove_picture(id).await })
+        })),
+        contact: None,
     };
     choose(subject, photo, window, cx);
+}
+
+/// Asks which picture shows a contact from now on, to everybody who can see the contact.
+pub fn choose_picture_of_contact(contact: &Contact, window: &mut Window, cx: &mut App) {
+    let (id, name) = (contact.id, SharedString::from(contact.name.clone()));
+    let subject = Subject {
+        title: format!("Picture of {name}").into(),
+        person: Some(id),
+        round: 0.5,
+        now: Rc::new({
+            let name = name.clone();
+            move |size, _| Avatar::new(name.clone()).of(id).size(size).into_any_element()
+        }),
+        done: "Save",
+        take: Rc::new(move |jpeg, cx| {
+            let session = Account::session(cx);
+            online(cx, async move { session.choose_contact_picture(id, jpeg).await })
+        }),
+        remove: Some(Rc::new(move |cx| {
+            let session = Account::session(cx);
+            online(cx, async move { session.remove_contact_picture(id).await })
+        })),
+        contact: Some(name),
+    };
+    choose(subject, None, window, cx);
 }
 
 /// Asks for a photo of something else, such as a group. `take` gets the part that others will see, as a square JPEG.
@@ -88,6 +122,8 @@ pub fn choose_photo(
             take(jpeg, cx);
             Task::ready(Ok(()))
         }),
+        remove: None,
+        contact: None,
     };
     choose(subject, None, window, cx);
 }
@@ -119,6 +155,26 @@ struct Subject {
     /// What the button says that takes the picture.
     done: &'static str,
     take: Rc<dyn Fn(Vec<u8>, &mut App) -> Task<Result<(), Error>>>,
+    remove: Option<Rc<dyn Fn(&mut App) -> Task<Result<(), Error>>>>,
+    /// The name of a contact. There are more places to find their picture.
+    contact: Option<SharedString>,
+}
+
+/// Somebody in a connected home who has a picture there.
+#[derive(Clone)]
+struct Elsewhere {
+    id: Uuid,
+    name: SharedString,
+    home: SharedString,
+}
+
+impl Elsewhere {
+    /// Whether a contact may be called like this.
+    fn is_called(&self, name: &str) -> bool {
+        let own = format!("{} {}", self.name, self.home).to_lowercase();
+        let own: Vec<&str> = own.split_whitespace().collect();
+        name.to_lowercase().split_whitespace().any(|word| own.contains(&word))
+    }
 }
 
 /// For the middle of a sentence. `None` for whoever is asked.
@@ -141,6 +197,10 @@ struct Choosing {
     subject: Subject,
     /// Photos of the person first, and then the newest ones.
     photos: Loaded<Vec<WallPhoto>>,
+    /// For a contact, everybody whom it could be. Those with a similar name come first.
+    elsewhere: Loaded<Vec<Elsewhere>>,
+    /// The contact is this one of them.
+    them: Option<Elsewhere>,
     pictures: Entity<Pictures>,
     /// On its way to the stage.
     opening: Option<Source>,
@@ -161,99 +221,6 @@ struct Chosen {
     haze: Arc<RenderImage>,
     since: Instant,
     cut: Cut,
-}
-
-/// The part of a picture that goes in the frame.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Cut {
-    /// Of the picture, in pixels. Only their proportion matters.
-    whole: (f32, f32),
-    /// As shares of the width and the height.
-    middle: (f32, f32),
-    /// With 1 the frame is as large as fits in the picture.
-    zoom: f32,
-}
-
-impl Cut {
-    /// Around a face if there is one.
-    fn start(width: u32, height: u32, face: Option<Face>) -> Self {
-        let whole = (width.max(1) as f32, height.max(1) as f32);
-        let cut = match face {
-            Some(face) => {
-                let side = (face.width * whole.0).max(face.height * whole.1) * 2.;
-                let middle = (face.x + face.width / 2., face.y + face.height / 2.);
-                Self { whole, middle, zoom: whole.0.min(whole.1) / side.max(1.) }
-            }
-            // In photos that are higher than wide, faces are mostly in the upper half.
-            None => Self { whole, middle: (0.5, if height > width { 0.4 } else { 0.5 }), zoom: 1. },
-        };
-        cut.inside()
-    }
-
-    /// Never past the edges of the picture.
-    fn inside(self) -> Self {
-        let zoom = self.zoom.clamp(1., CLOSEST);
-        let half = self.whole.0.min(self.whole.1) / zoom / 2.;
-        let keep = |middle: f32, whole: f32| middle.clamp((half / whole).min(0.5), (1. - half / whole).max(0.5));
-        Self { middle: (keep(self.middle.0, self.whole.0), keep(self.middle.1, self.whole.1)), zoom, ..self }
-    }
-
-    /// How large the whole picture is when the frame is `across` wide.
-    fn spread(&self, across: f32) -> (f32, f32) {
-        let scale = across / (self.whole.0.min(self.whole.1) / self.zoom);
-        (self.whole.0 * scale, self.whole.1 * scale)
-    }
-
-    /// Moves the picture under the frame.
-    fn moved(self, by: (f32, f32), across: f32) -> Self {
-        let (width, height) = self.spread(across);
-        Self { middle: (self.middle.0 - by.0 / width, self.middle.1 - by.1 / height), ..self }.inside()
-    }
-
-    /// What is at `around`, measured from the middle of the frame, stays where it is.
-    fn zoomed(self, zoom: f32, around: (f32, f32), across: f32) -> Self {
-        let zoom = zoom.clamp(1., CLOSEST);
-        let (before, after) = (self.spread(across), Self { zoom, ..self }.spread(across));
-        let middle = (
-            self.middle.0 + around.0 / before.0 - around.0 / after.0,
-            self.middle.1 + around.1 / before.1 - around.1 / after.1,
-        );
-        Self { middle, zoom, ..self }.inside()
-    }
-
-    /// Where the whole picture lies when the frame is `frame`.
-    fn place(&self, frame: Bounds<Pixels>) -> Bounds<Pixels> {
-        let (width, height) = self.spread(frame.size.width.as_f32());
-        let origin = frame.center() - point(px(self.middle.0 * width), px(self.middle.1 * height));
-        Bounds::new(origin, size(px(width), px(height)))
-    }
-
-    /// The same part of a larger or smaller version of the picture: its corner, and how wide it is.
-    fn of(&self, width: u32, height: u32) -> (u32, u32, u32) {
-        let side = (width.min(height) as f32 / self.zoom).round().max(1.);
-        let start =
-            |middle: f32, whole: u32| (middle * whole as f32 - side / 2.).round().clamp(0., whole as f32 - side);
-        (start(self.middle.0, width) as u32, start(self.middle.1, height) as u32, side as u32)
-    }
-
-    /// Cuts it out, as a JPEG that is no larger than needed.
-    fn out_of(&self, picture: &DynamicImage) -> Result<Vec<u8>, image::ImageError> {
-        let (left, top, side) = self.of(picture.width(), picture.height());
-        let part = picture.crop_imm(left, top, side, side);
-        let part =
-            if side as f32 > KEPT { part.resize_exact(KEPT as u32, KEPT as u32, FilterType::Lanczos3) } else { part };
-        // What was see-through becomes white, and not black.
-        let mut flat = part.to_rgba8();
-        for pixel in flat.pixels_mut() {
-            let share = u32::from(pixel[3]);
-            for channel in 0..3 {
-                pixel[channel] = ((u32::from(pixel[channel]) * share + 255 * (255 - share)) / 255) as u8;
-            }
-        }
-        let mut jpeg = Vec::new();
-        DynamicImage::from(flat).to_rgb8().write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 94))?;
-        Ok(jpeg)
-    }
 }
 
 impl Choosing {
@@ -279,11 +246,37 @@ impl Choosing {
                 Ok(photos)
             },
         );
+        if let Some(name) = subject.contact.clone() {
+            Loaded::follow(
+                cx,
+                &[HOMES],
+                |this: &mut Self| &mut this.elsewhere,
+                move |session| {
+                    let name = name.clone();
+                    async move {
+                        let homes = session.homes().await?.homes.into_iter();
+                        let mut all: Vec<Elsewhere> = homes
+                            .flat_map(|home| {
+                                let there = SharedString::from(home.name);
+                                let has_picture = |person: &PersonElsewhere| person.picture.is_some();
+                                home.people.into_iter().filter(has_picture).map(move |person| Elsewhere {
+                                    id: person.id,
+                                    name: person.name.into(),
+                                    home: there.clone(),
+                                })
+                            })
+                            .collect();
+                        all.sort_by_key(|them| !them.is_called(&name));
+                        Ok(all)
+                    }
+                },
+            );
+        }
         let zoom = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01));
         cx.subscribe(&zoom, |this, _, event: &SliderEvent, cx| {
             if let (SliderEvent::Change(value), Some(chosen)) = (event, &mut this.chosen) {
                 chosen.cut =
-                    chosen.cut.zoomed(CLOSEST.powf(value.end()), (0., 0.), frame(this.stage).size.width.as_f32());
+                    chosen.cut.zoomed(Cut::zoom_at(value.end()), (0., 0.), frame(this.stage).size.width.as_f32());
                 cx.notify();
             }
         })
@@ -299,6 +292,8 @@ impl Choosing {
         Self {
             subject,
             photos: Loaded::Loading,
+            elsewhere: Loaded::Loading,
+            them: None,
             pictures,
             opening: None,
             chosen: None,
@@ -317,29 +312,29 @@ impl Choosing {
         self.opening = Some(source.clone());
         self.trouble = None;
         let (session, person, from) = (Account::session(cx), self.subject.person, source.clone());
-        let answer = online(cx, async move {
-            let (bytes, face) = match from {
-                Source::Computer(file) => (read(file).await?, None),
-                Source::Hub(photo) => {
-                    let (preview, face) =
-                        tokio::join!(session.preview(photo, PreviewSize::Large), face_of(&session, photo, person));
-                    (preview?.to_vec(), face)
-                }
-            };
-            let open = move || {
-                let picture = hub_media::open(&bytes).map_err(|_| None)?;
-                let too_large = picture.width().max(picture.height()) > LARGEST;
-                let picture = if too_large { picture.thumbnail(LARGEST, LARGEST) } else { picture };
-                let shown = for_screen(picture.thumbnail(1600, 1600).into_rgba8());
-                let haze = for_screen(picture.thumbnail(48, 48).fast_blur(3.).into_rgba8());
-                let cut = Cut::start(picture.width(), picture.height(), face);
-                Ok((Arc::new(picture), shown, haze, cut))
-            };
-            tokio::task::spawn_blocking(open).await.expect("opening a picture does not panic")
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                let (bytes, face) = match from {
+                    Source::Computer(file) => (read(file).await?, None),
+                    Source::Hub(photo) => {
+                        let (preview, face) =
+                            tokio::join!(session.preview(photo, PreviewSize::Large), face_of(&session, photo, person));
+                        (preview?.to_vec(), face)
+                    }
+                };
+                let open = move || {
+                    let picture = hub_media::open(&bytes).map_err(|_| None)?;
+                    let too_large = picture.width().max(picture.height()) > LARGEST;
+                    let picture = if too_large { picture.thumbnail(LARGEST, LARGEST) } else { picture };
+                    let shown = for_screen(picture.thumbnail(1600, 1600).into_rgba8());
+                    let haze = for_screen(picture.thumbnail(48, 48).fast_blur(3.).into_rgba8());
+                    let cut = Cut::start(picture.width(), picture.height(), face);
+                    Ok((Arc::new(picture), shown, haze, cut))
+                };
+                tokio::task::spawn_blocking(open).await.expect("opening a picture does not panic")
+            },
+            |this, answer, window, cx| {
                 // Somebody may have picked another one already.
                 if this.opening.as_ref() != Some(&source) {
                     return;
@@ -347,11 +342,12 @@ impl Choosing {
                 this.opening = None;
                 match answer {
                     Ok((picture, shown, haze, cut)) => {
-                        let chosen = Chosen { source, picture, shown, haze, since: Instant::now(), cut };
-                        if let Some(before) = this.chosen.replace(chosen) {
-                            cx.drop_image(before.shown, Some(&mut *window));
-                            cx.drop_image(before.haze, Some(&mut *window));
-                        }
+                        this.them = None;
+                        this.show(
+                            Some(Chosen { source, picture, shown, haze, since: Instant::now(), cut }),
+                            window,
+                            cx,
+                        );
                         this.show_zoom(window, cx);
                     }
                     Err(Some(error)) => this.trouble = Some(failure(&error, cx)),
@@ -361,10 +357,26 @@ impl Choosing {
                     }
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
+    }
+
+    fn show(&mut self, chosen: Option<Chosen>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(before) = std::mem::replace(&mut self.chosen, chosen) {
+            cx.drop_image(before.shown, Some(&mut *window));
+            cx.drop_image(before.haze, Some(window));
+        }
+    }
+
+    /// The contact would look like this one does at home.
+    fn pick(&mut self, them: Elsewhere, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.saving {
+            (self.them, self.opening, self.trouble) = (Some(them), None, None);
+            self.show(None, window, cx);
+            cx.notify();
+        }
     }
 
     fn ask_for_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -380,7 +392,7 @@ impl Choosing {
     /// Has the slider say how close the picture is.
     fn show_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chosen) = &self.chosen else { return };
-        let share = chosen.cut.zoom.log(CLOSEST);
+        let share = chosen.cut.closeness();
         self.zoom.update(cx, |zoom, cx| zoom.set_value(share, window, cx));
     }
 
@@ -417,6 +429,11 @@ impl Choosing {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Some(them), Some(contact), false) = (&self.them, self.subject.person, self.saving) {
+            let (session, person) = (Account::session(cx), them.id);
+            let call = online(cx, async move { session.contact_is_person(contact, person).await });
+            return self.close_after(call, window, cx);
+        }
         let Some(Chosen { source, picture, cut, .. }) = self.chosen.as_ref().filter(|_| !self.saving) else { return };
         let (session, take) = (Account::session(cx), self.subject.take.clone());
         let (source, mut picture, cut) = (source.clone(), picture.clone(), *cut);
@@ -428,7 +445,7 @@ impl Choosing {
             {
                 picture = Arc::new(original);
             }
-            let jpeg = tokio::task::spawn_blocking(move || cut.out_of(&picture)).await;
+            let jpeg = tokio::task::spawn_blocking(move || out_of(cut, &picture)).await;
             Ok::<_, Error>(jpeg.expect("cutting a picture does not panic").map_err(io::Error::other)?)
         });
         let call = cx.spawn(async move |_, cx| {
@@ -438,10 +455,11 @@ impl Choosing {
         self.close_after(call, window, cx);
     }
 
-    fn remove(&mut self, person: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        let call = online(cx, async move { session.remove_picture(person).await });
-        self.close_after(call, window, cx);
+    fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(remove) = self.subject.remove.clone() {
+            let call = remove(cx);
+            self.close_after(call, window, cx);
+        }
     }
 
     fn close_after(&mut self, call: Task<Result<(), Error>>, window: &mut Window, cx: &mut Context<Self>) {
@@ -496,7 +514,13 @@ impl Choosing {
             )
         });
         let Some(chosen) = &self.chosen else {
-            let words = "Choose a photo, or drop one here";
+            let (now, words) = match &self.them {
+                Some(Elsewhere { id, name, home }) => {
+                    let avatar = Avatar::new(name.clone()).of(*id).size(px(168.));
+                    (avatar.into_any_element(), format!("The picture of {name} in {home}, also when it changes there"))
+                }
+                None => ((self.subject.now)(px(168.), cx), "Choose a photo, or drop one here".to_owned()),
+            };
             return stage
                 .flex()
                 .flex_col()
@@ -506,8 +530,8 @@ impl Choosing {
                 .border_1()
                 .border_dashed()
                 .border_color(c.text_secondary.opacity(0.35))
-                .child((self.subject.now)(px(168.), cx))
-                .child(div().text_caption(&style).child(words))
+                .child(now)
+                .child(div().px(px(16.)).text_center().text_caption(&style).child(words))
                 .children(busy)
                 .into_any_element();
         };
@@ -516,9 +540,9 @@ impl Choosing {
             window.request_animation_frame();
         }
         let cut = chosen.cut;
-        let around = move |stage: Bounds<Pixels>, _: Size<DevicePixels>| Cut { zoom: 1., ..cut }.inside().place(stage);
-        let behind = move |stage: Bounds<Pixels>, _: Size<DevicePixels>| cut.place(frame(stage));
-        let inside = move |frame: Bounds<Pixels>, _: Size<DevicePixels>| cut.place(frame);
+        let around = move |stage: Bounds<Pixels>, _: Size<DevicePixels>| place(cut.whole(), stage);
+        let behind = move |stage: Bounds<Pixels>, _: Size<DevicePixels>| place(cut, frame(stage));
+        let inside = move |frame: Bounds<Pixels>, _: Size<DevicePixels>| place(cut, frame);
         let round = (STAGE - RIM * 2.) * self.subject.round;
         let this = cx.entity();
         let follow = canvas(
@@ -585,23 +609,49 @@ impl Choosing {
         let style = cx.style();
         let c = &style.colors;
         let radius = px(10.);
-        let from_here = div()
-            .id("computer")
-            .role(Role::Button)
-            .aria_label("Choose file")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .size(SMALL)
-            .rounded(radius)
-            .bg(c.control)
-            .hover(|this| this.bg(c.control_hover))
+        let tile = |id: ElementId, label: SharedString| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .size(SMALL)
+                .rounded(radius)
+                .bg(c.control)
+                .hover(|this| this.bg(c.control_hover))
+        };
+        let ring = || div().absolute().inset(px(-3.)).rounded(radius + px(3.)).border_2().border_color(c.accent);
+        let from_here = tile("computer".into(), "Choose file".into())
             .on_click(cx.listener(|this, _, window, cx| this.ask_for_file(window, cx)))
             .child(Icon::Laptop.size(px(22.)))
             .child(div().text_caption(&style).child("From a file"));
+        let find = self.subject.contact.clone().map(|name| {
+            tile("online".into(), "Ask your assistant to find a picture online".into())
+                .on_click(move |_, window, cx| {
+                    close_dialog(window, cx);
+                    hub_elements_ui::ask(format!("Find a profile picture for my contact {name}"), cx);
+                })
+                .child(Icon::Globe.size(px(22.)))
+                .child(div().text_caption(&style).child("Find online"))
+        });
+        let elsewhere = self.elsewhere.ready().map(Vec::as_slice).unwrap_or_default();
+        let elsewhere = elsewhere.iter().map(|them| {
+            let is_current = self.them.as_ref().is_some_and(|picked| picked.id == them.id);
+            let picked = them.clone();
+            let called = format!("{} in {}", them.name, them.home);
+            tile(them.id.into(), called.into())
+                .on_click(cx.listener(move |this, _, window, cx| this.pick(picked.clone(), window, cx)))
+                .child(Avatar::new(them.name.clone()).of(them.id).size(px(46.)))
+                .child(div().max_w_full().px(px(4.)).text_caption(&style).truncate().child(them.name.clone()))
+                .when(is_current, |this| this.child(ring()))
+        });
+        let elsewhere: Vec<_> = elsewhere.collect();
         let photos = self.photos.ready().map(Vec::as_slice).unwrap_or_default();
         let current = self.opening.as_ref().or(self.chosen.as_ref().map(|chosen| &chosen.source));
         let tiles: Vec<AnyElement> = photos
@@ -620,10 +670,7 @@ impl Choosing {
                     .hover(|this| this.opacity(0.88))
                     .on_click(cx.listener(move |this, _, window, cx| this.open(source.clone(), window, cx)))
                     .child(photo(it, false, radius, &self.pictures, window, cx))
-                    .when(is_current, |this| {
-                        let ring = div().absolute().inset(px(-3.)).rounded(radius + px(3.)).border_2();
-                        this.child(ring.border_color(c.accent))
-                    })
+                    .when(is_current, |this| this.child(ring()))
                     .into_any_element()
             })
             .collect();
@@ -641,6 +688,8 @@ impl Choosing {
             .flex_1()
             .scrolls()
             .child(from_here)
+            .children(find)
+            .children(elsewhere)
             .children(tiles)
             .children(nothing)
             .into_any_element()
@@ -661,14 +710,15 @@ impl Render for Choosing {
         let save = Button::new("save", self.subject.done)
             .primary()
             .busy(self.saving)
-            .disabled(self.chosen.is_none() || self.opening.is_some())
+            .disabled(self.chosen.is_none() && self.them.is_none() || self.opening.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        let has_picture = self.subject.person.filter(|person| Faces::knows(*person, cx) && self.chosen.is_none());
-        let remove = has_picture.map(|person| {
+        let has_picture = self.subject.person.is_some_and(|person| Faces::knows(person, cx));
+        let can_remove = self.subject.remove.is_some() && self.chosen.is_none() && self.them.is_none();
+        let remove = (has_picture && can_remove).then(|| {
             Button::new("remove", "Remove picture")
                 .disabled(self.saving)
-                .on_click(cx.listener(move |this, _, window, cx| this.remove(person, window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx)))
                 .into_any_element()
         });
         div()
@@ -706,6 +756,32 @@ fn frame(stage: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::new(stage.origin + point(RIM, RIM), size(across - RIM * 2., across - RIM * 2.))
 }
 
+/// Where the whole picture lies when the frame is `frame`.
+fn place(cut: Cut, frame: Bounds<Pixels>) -> Bounds<Pixels> {
+    let (width, height) = cut.spread(frame.size.width.as_f32());
+    let origin = frame.center() - point(px(cut.middle.0 * width), px(cut.middle.1 * height));
+    Bounds::new(origin, size(px(width), px(height)))
+}
+
+/// Cuts it out, as a JPEG that is no larger than needed.
+fn out_of(cut: Cut, picture: &DynamicImage) -> Result<Vec<u8>, image::ImageError> {
+    let (left, top, side) = cut.of(picture.width(), picture.height());
+    let part = picture.crop_imm(left, top, side, side);
+    let part =
+        if side as f32 > KEPT { part.resize_exact(KEPT as u32, KEPT as u32, FilterType::Lanczos3) } else { part };
+    // What was see-through becomes white, and not black.
+    let mut flat = part.to_rgba8();
+    for pixel in flat.pixels_mut() {
+        let share = u32::from(pixel[3]);
+        for channel in 0..3 {
+            pixel[channel] = ((u32::from(pixel[channel]) * share + 255 * (255 - share)) / 255) as u8;
+        }
+    }
+    let mut jpeg = Vec::new();
+    DynamicImage::from(flat).to_rgb8().write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 94))?;
+    Ok(jpeg)
+}
+
 async fn read(file: PathBuf) -> Result<Vec<u8>, Option<Error>> {
     let read = move || {
         if fs::metadata(&file)?.len() > hub_media::MAX_PICTURE {
@@ -720,7 +796,7 @@ async fn read(file: PathBuf) -> Result<Vec<u8>, Option<Error>> {
 async fn face_of(session: &Session, photo: Uuid, person: Option<Uuid>) -> Option<Face> {
     let person = person?;
     let (tags, faces) = tokio::join!(session.tags(photo), session.faces(photo));
-    let theirs = tags.ok()?.into_iter().find(|tag| tag.tag.who == Tagged::Person(person));
+    let theirs = tags.ok()?.into_iter().find(|tag| tag.tag.who.id() == person);
     theirs.and_then(|tag| tag.tag.face).or_else(|| match faces.unwrap_or_default().as_slice() {
         [only] => Some(*only),
         _ => None,
@@ -742,44 +818,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_frame_never_leaves_the_picture() {
-        let cut = Cut::start(4000, 3000, None);
-        assert_eq!((cut.middle, cut.zoom), ((0.5, 0.5), 1.));
-        assert_eq!(cut.of(4000, 3000), (500, 0, 3000));
-        // Pulled far to the right, its left edge stops at the frame.
-        assert_eq!(cut.moved((9000., 50.), 250.).of(4000, 3000), (0, 0, 3000));
-        // The same part of a smaller version.
-        assert_eq!(cut.moved((-9000., 0.), 250.).of(1600, 1200), (400, 0, 1200));
-        assert_eq!(cut.zoomed(99., (0., 0.), 250.).zoom, CLOSEST);
-        assert_eq!(Cut::start(3000, 4000, None).of(3000, 4000), (0, 100, 3000));
-    }
-
-    #[test]
-    fn what_is_under_the_pointer_stays_there() {
-        let cut = Cut::start(4000, 3000, None);
-        let frame = Bounds::new(point(px(100.), px(100.)), size(px(250.), px(250.)));
-        // The part of the picture that lies 40 to the right of the middle and 30 below it.
-        let under = |cut: Cut| {
-            let all = cut.place(frame);
-            let at = frame.center() + point(px(40.), px(30.)) - all.origin;
-            (at.x / all.size.width, at.y / all.size.height)
-        };
-        let (before, after) = (under(cut), under(cut.zoomed(2.5, (40., 30.), 250.)));
-        assert!((before.0 - after.0).abs() < 1e-3 && (before.1 - after.1).abs() < 1e-3, "{before:?} {after:?}");
-    }
-
-    #[test]
-    fn it_starts_close_to_a_face() {
-        let face = Face { x: 0.7, y: 0.2, width: 0.1, height: 0.15 };
-        let (left, top, side) = Cut::start(4000, 3000, Some(face)).of(4000, 3000);
-        // The face is 450 pixels high, in the middle of a frame twice as large.
-        assert_eq!((left, top, side), (2550, 375, 900));
-    }
-
-    #[test]
     fn what_is_see_through_becomes_white() {
         let clear = DynamicImage::from(image::RgbaImage::new(800, 600));
-        let jpeg = Cut::start(800, 600, None).out_of(&clear).unwrap();
+        let jpeg = out_of(Cut::start(800, 600, None), &clear).unwrap();
         let cut = image::load_from_memory(&jpeg).unwrap();
         assert_eq!((cut.width(), cut.height()), (512, 512));
         assert!(cut.to_rgb8().pixels().all(|pixel| pixel.0.iter().all(|c| *c > 250)));

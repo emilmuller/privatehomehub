@@ -3,15 +3,15 @@
 
 use hub_protocol::{
     calendar::Event,
-    mail::{Changed, EventGuest, GuestList, MailAccess, Mailbox, News, TellGuests},
+    mail::{Changed, EventGuest, GuestList, Mailbox, News, TellGuests},
 };
-use hub_words::listed;
+use hub_words::{listed, shortened};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, is_helper,
     mail::{get, may_send, post},
     mail_invitation::told,
 };
@@ -27,7 +27,7 @@ pub struct InviteGuestsInput {
 }
 
 fn called<'a>(guests: impl IntoIterator<Item = &'a EventGuest>) -> String {
-    let mut names: Vec<String> = guests.into_iter().map(|guest| first_words(&guest.name, 60)).collect();
+    let mut names: Vec<String> = guests.into_iter().map(|guest| shortened(&guest.name, 60)).collect();
     names.dedup();
     listed(&names)
 }
@@ -57,7 +57,7 @@ impl Plan {
             Some(id) => mailboxes.find(|mailbox| mailbox.id == id),
             None => {
                 let all: Vec<_> = mailboxes.collect();
-                let first = all.iter().find(|mailbox| mailbox.details.access >= MailAccess::Send).or(all.first());
+                let first = all.iter().find(|mailbox| mailbox.details.assistant).or(all.first());
                 first.cloned()
             }
         };
@@ -78,7 +78,7 @@ impl Plan {
     }
 
     fn title(&self) -> String {
-        first_words(&self.list.title, 100)
+        shortened(&self.list.title, 100)
     }
 }
 

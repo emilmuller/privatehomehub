@@ -30,7 +30,7 @@ use crate::{
     Agents, FAMILY,
     account::{Account, WorksFor},
     books::{Books, NewLetter, Origin},
-    deeds, lock, timer,
+    deeds, timer,
     tools::{self, Work},
 };
 
@@ -144,7 +144,7 @@ impl Back {
 }
 
 impl Work {
-    /// Whether it made this version of a screen in this conversation.
+    /// Whether it made this version of a screen in this conversation, or one of its helpers.
     pub async fn has_made(&self, version: Uuid) -> sqlx::Result<bool> {
         sqlx::query_scalar(
             "select exists (
@@ -152,18 +152,18 @@ impl Work {
                  where conversation_id = $1 and back->>'type' = 'screen' and (back->>'version')::uuid = $2
              )",
         )
-        .bind(self.talk.shown.id)
+        .bind(self.talk.whole())
         .bind(version)
         .fetch_one(&self.account.books.pool)
         .await
     }
 
-    /// The rows that it has changed in this conversation so far.
+    /// The rows that it and its helpers have changed in this conversation so far.
     pub async fn recorded(&self) -> sqlx::Result<Vec<Recorded>> {
         let backs: Vec<Json<Back>> = sqlx::query_scalar(
             "select back from backs where conversation_id = $1 and back->>'type' = 'rows' order by id",
         )
-        .bind(self.talk.shown.id)
+        .bind(self.talk.whole())
         .fetch_all(&self.account.books.pool)
         .await?;
         let rows = |Json(back)| match back {
@@ -180,16 +180,16 @@ impl Work {
             return Ok(());
         }
         // A task does not wake up because of what it did itself.
-        if self.talk.shown.task.is_some() {
+        if self.talk.for_task.is_some() {
             sqlx::query("insert into touched select $1, unnest($2::uuid[]) on conflict do nothing")
-                .bind(self.talk.shown.id)
+                .bind(self.talk.whole())
                 .bind(back.things())
                 .execute(&self.account.books.pool)
                 .await?;
         }
         sqlx::query("insert into backs (conversation_id, deed, back, things) values ($1, $2, $3, $4)")
             // What another app does has no conversation here.
-            .bind(Some(self.talk.shown.id).filter(|id| !id.is_nil()))
+            .bind(Some(self.talk.whole()).filter(|id| !id.is_nil()))
             .bind(self.doer.deed)
             .bind(Json(back))
             .bind(Json(things))
@@ -326,7 +326,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             None
         }
         Back::Schedule { id } => {
-            stayed = usize::from(!timer::remove(account, id).await?);
+            stayed = usize::from(!timer::unplan(account, id).await?);
             None
         }
         Back::RenameFile { id, name, now } => {
@@ -530,7 +530,7 @@ impl Elsewhere for Agents {
     fn turn_back(&self, viewer: Viewer, id: Uuid, again: bool) -> BoxFuture<'_, anyhow::Result<Option<Turned>>> {
         Box::pin(async move {
             if !again {
-                lock(&self.0.shared.undone).insert(id);
+                self.0.shared.undone.lock().insert(id);
             }
             let mut all: Option<Turned> = None;
             for account in self.seen_by(viewer).await?.into_iter().filter(|account| may_undo(viewer, account)) {
@@ -558,7 +558,12 @@ impl Elsewhere for Agents {
                     all.stayed += turned.stayed;
                 }
                 let by_a_person = Doer::now().is_none_or(|doer| !doer.is_assistant);
-                if let Some(talk) = backs.first().and_then(|(_, talk)| *talk).filter(|_| by_a_person) {
+                let talk = match backs.first() {
+                    Some((_, talk)) => *talk,
+                    // Most of it is only in the history of the home.
+                    None => account.books.talk_of_run(id).await?,
+                };
+                if let Some(talk) = talk.filter(|_| by_a_person) {
                     let what = if again { "done again" } else { "undone" };
                     say(&account, talk, format!("Someone has {what} what you changed here.")).await?;
                 }

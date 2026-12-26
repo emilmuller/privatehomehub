@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Audience, Location, accounts::Service, homes::Access, sky::SkyScene};
+use crate::{Audience, accounts::Service, homes::Access, sky::SkyScene};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Calendar {
@@ -505,7 +505,7 @@ pub struct EditEvent {
     pub details: EventDetails,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DeleteEvent {
     #[serde(default)]
     pub scope: Scope,
@@ -633,17 +633,6 @@ impl Look {
     pub fn is_happening(&self) -> bool {
         matches!(self, Self::Event | Self::Task { .. })
     }
-}
-
-/// A place elsewhere whose time and daylight somebody sees next to their own hours.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WorldPlace {
-    pub id: Uuid,
-    /// Such as `Jaipur`.
-    pub name: String,
-    pub location: Location,
-    /// Such as `Asia/Kolkata`.
-    pub time_zone: String,
 }
 
 /// A part of the hub that can fill a calendar, and what there is to choose about it.
@@ -779,21 +768,6 @@ pub enum Meaning {
     When,
     Repeat,
     Place,
-}
-
-/// Shows what a repeat would do before it is saved.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PreviewRepeat {
-    pub when: When,
-    pub repeat: Repeat,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepeatPreview {
-    /// Such as `Every full moon` or `Every Tuesday`.
-    pub description: String,
-    /// The first few times it happens.
-    pub next: Vec<When>,
 }
 
 /// A day in the catalogue: a feast, a moon phase, the start of summer.

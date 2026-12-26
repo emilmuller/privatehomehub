@@ -38,8 +38,14 @@ fn week_numbers() -> f32 {
 }
 
 fn names_high() -> f32 {
-    high(26.).into()
+    high(30.).into()
 }
+
+/// The numbers of the days are at the right, below the ends of the names above them.
+const NUMBER_EDGE: f32 = 11.;
+/// How large the circle of today is, and how far it is from the lines around its day.
+const CIRCLE: f32 = 26.;
+const AROUND_CIRCLE: f32 = 4.;
 
 /// A day has to be this wide to show times next to the names.
 fn room_for_times() -> f32 {
@@ -79,7 +85,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
     let names = if page.room.get().0 / 7. > room_for_names() { "%A" } else { "%a" };
     let names = (0..7).map(|day| {
         let day = words::days_after(weeks[0], day);
-        div().flex_1().min_w_0().px(px(10.)).truncate().child(day.strftime(names).to_string())
+        div().flex_1().min_w_0().px(px(NUMBER_EDGE)).text_right().truncate().child(day.strftime(names).to_string())
     });
     div()
         .size_full()
@@ -92,7 +98,8 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                 .items_center()
                 .h(px(names_high()))
                 .pl(px(week_numbers()))
-                .text_caption(&style)
+                .letters(style.metrics.subtitle)
+                .text_color(style.colors.text_secondary)
                 .children(names.collect::<Vec<_>>()),
         )
         .child(
@@ -202,17 +209,16 @@ fn week(
                         .flex()
                         .items_center()
                         .h_full()
-                        .px(px(7.))
+                        .px(px(9.))
                         .rounded(px(4.))
                         .text_caption(&style)
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .hover(|this| this.bg(c.subtle_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_day(day, cx);
                         }))
                         .gap(px(4.))
-                        .when(dots.is_empty(), |this| this.child(format!("{} more", hidden.len())))
+                        .when(dots.is_empty(), |this| this.child(format!("+{} more", hidden.len())))
                         .children(dots),
                 ),
         );
@@ -249,11 +255,12 @@ fn day_cell(
         (true, _) => c.on_today,
         _ if on_photo => gpui_kit::white(),
         (_, true) => c.text_disabled,
+        _ if weekend => c.text_secondary,
         _ => c.text,
     };
     let highlight = c.selected;
     // Beside the number and the moon.
-    let number = pt(if words.len() > 2 { 42. } else { 22. });
+    let number = pt(if words.len() > 2 { 58. } else { CIRCLE });
     let room = day_width(page) - number.as_f32() - 41.;
     let room = if photos.is_some() && is_full { room - 28. } else { room };
     let with_number = is_full && room > NUMBER - 10.;
@@ -291,7 +298,7 @@ fn day_cell(
             let shown = if taken == 0 {
                 behind(page, day, &photos, (width, height), window, cx)
             } else if is_full {
-                beside(page, day, &photos, number.as_f32() + 10., with_number, window, cx)
+                beside(page, day, &photos, with_number, window, cx)
             } else {
                 let size = (width - 2. * EDGE, free);
                 let photos = collage(page, day, &photos, size, Fill::Height, window, cx);
@@ -303,9 +310,9 @@ fn day_cell(
         .child(
             div()
                 .absolute()
-                .top(px(5.))
-                .right(px(8.))
-                .h(pt(22.))
+                .top(px(3.))
+                .right(number + px(AROUND_CIRCLE + 6.))
+                .h(pt(CIRCLE))
                 .flex()
                 .items_center()
                 .gap(px(GAP))
@@ -320,18 +327,23 @@ fn day_cell(
         .child(
             div()
                 .id("number")
+                .absolute()
+                .top(px(3.))
+                .right(px(AROUND_CIRCLE))
                 .flex()
                 .items_center()
-                .justify_center()
-                .h(pt(22.))
+                .h(pt(CIRCLE))
                 .w(number)
-                .mt(px(5.))
-                .ml(px(5.))
                 .rounded_full()
-                .letters(style.metrics.caption)
+                .letters(style.metrics.subtitle)
                 .text_color(color)
-                .when(is_today, |this| this.bg(c.today).font_weight(gpui_kit::FontWeight::SEMIBOLD))
-                .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
+                .map(|this| match is_today {
+                    true => this.justify_center().bg(c.today).font_weight(gpui_kit::FontWeight::MEDIUM),
+                    // The last digits are below each other.
+                    false => {
+                        this.justify_end().pr(px(NUMBER_EDGE - AROUND_CIRCLE)).hover(|this| this.bg(c.subtle_hover))
+                    }
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_day(day, cx);

@@ -13,13 +13,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_client::protocol::{Destination, FileKind, Seen, TreeItem, TreeSpace};
+use hub_client::protocol::{Destination, FileKind, Seen, TreeItem, TreeSpace, numbered};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
     disk::{Entry, join, name, parent},
-    place::{Layout, Node, Print, Spot, Tag, fitting, is_clutter, is_litter, numbered},
+    place::{Layout, Node, Print, Spot, Tag, fitting, is_clutter, is_litter},
 };
 
 /// How something was when the hub and the disk were last the same.

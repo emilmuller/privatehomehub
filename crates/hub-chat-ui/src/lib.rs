@@ -6,8 +6,11 @@
 //!   where people write.
 //! - `page` is what a window shows: a chat, the page of a project (`project`, with `details` beside it), or the one where
 //!   something new begins (`start`). `list` stands beside it.
-//! - `jobs` is the page of what the AI does by itself. [`tasks`] is what people have asked for there, and also stands in
-//!   other sections. [`handling`] is what it does by itself when something comes in there. `news` is what it says without being asked, and `mind` what it knows and may do.
+//! - `jobs` is the page of the scheduled tasks. [`tasks`] are the tasks themselves, which also stand in other sections.
+//!   [`handling`] is what the AI does by itself when something comes in there. [`levels`] is how much it does by itself
+//!   anywhere, and `autonomy` the page where people see all of that together. What it suggests is a notice like all
+//!   others, and what it did is in the activity. `news` is what it says without being asked, and `mind` what it knows
+//!   and may do.
 //! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
 //!   as a whole took.
 //! - `watch` is the assistant's browser on the hub while it is used.
@@ -43,9 +46,9 @@ pub mod handling;
 mod hands;
 mod helpers;
 mod how;
-mod ideas;
 mod jobs;
 mod json;
+pub mod levels;
 mod list;
 mod mention;
 mod mind;
@@ -63,7 +66,6 @@ mod project;
 mod saved;
 mod setup;
 mod signs;
-mod skill;
 mod start;
 mod take_over;
 pub mod tasks;
@@ -79,7 +81,7 @@ mod workplace;
 use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::App;
-use hub_app::{Create, Section, Taker, kept};
+use hub_app::{Create, Section, Taker, kept, offer_standing};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
@@ -93,6 +95,7 @@ pub use page::{AtField, PANEL, PANEL_RADIUS, Page, at_field, begin, panel, show,
 pub use setup::MODELS;
 pub use signs::mood;
 pub use transcript::{InChat, Moved, Shape, Transcript};
+pub use websites::Websites;
 
 /// Chats with the assistant, and the projects they belong to.
 pub const ASSISTANT: Section =
@@ -113,6 +116,7 @@ pub const ASSISTANT: Section =
             hands::start(cx);
             // It hears of news for as long as somebody is signed in, whatever windows are open.
             Assistant::listening(cx);
+            offer_standing(tasks::STANDING, cx);
         })
         .things(page::thing)
         .takes(|_, _| vec![Taker::new(ASSISTANT.icon, "Assistant", "In a new chat", ask_about)])

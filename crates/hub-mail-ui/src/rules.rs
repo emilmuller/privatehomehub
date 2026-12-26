@@ -6,24 +6,62 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, SharedString, Task, Window, div, px};
 use hub_app::{
-    Account, HomeAssistant, Loaded, did_not_work, failure, gone, on_change, online,
+    Account, AskHub, HomeAssistant, Loaded, Standing, StandingKind, StandingState, ThereFor, did_not_work, failure,
+    gone, on_change, online,
     words::{ago, capital, many},
 };
 use hub_client::{
     Session,
-    protocol::mail::{Change, Fits, FolderRole, Kind, MAIL, NewRule, Party, Rule, RuleDetails, TriedRule},
+    protocol::mail::{
+        Change, Fits, FolderRole, Kind, Label, MAIL, Mailbox, NewRule, Party, Rule, RuleDetails, TriedRule,
+    },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Notice, Picked, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, menu, on_off, open_dialog, row, side_heading, smooth, switch,
+    ActiveStyle, Asked, Button, Card, Choice, Field, FormGroup, Icon, Link, Notice, Picked, StyledText, Tone,
+    close_dialog, dialog_buttons, dialog_content, empty_page, form_block, menu, on_off, open_dialog, row, smooth,
+    switch,
 };
 use hub_views::mail;
 use uuid::Uuid;
 
-use crate::{labels, post::Post};
+use crate::{labels, post::Post, settings, signs::one_of_a_few};
+
+const FILTER: Icon = Icon::Named("filter");
 
 /// How long somebody has to stop typing until the hub looks for what fits.
 const PAUSE: Duration = Duration::from_millis(350);
+
+/// The rules for the page of the wiki with everything that somebody told their assistant.
+pub const STANDING: StandingKind = StandingKind {
+    name: "Mail rules",
+    about: "Rules that you or your assistant created for new emails.",
+    none: "No mail rules",
+    topics: &[MAIL],
+    fetch: |session| {
+        Box::pin(async move {
+            let known = (session.mail_rules(), session.mailboxes(), session.mail_labels());
+            let (rules, mailboxes, labels) = futures::try_join!(known.0, known.1, known.2)?;
+            let standing = |rule: &Rule| Standing {
+                id: rule.id,
+                icon: FILTER,
+                title: capital(&rule.details.fits.in_words()),
+                about: does(rule, &mailboxes, &labels),
+                state: if rule.details.is_on && !rule.is_paused { StandingState::On } else { StandingState::Paused },
+                there_for: rule.task.map(ThereFor::Standing),
+            };
+            // Whom somebody has blocked is no rule to them.
+            Ok(rules.iter().filter(|rule| rule.details.blocks().is_none()).map(standing).collect())
+        })
+    },
+    open: |_, cx| settings::Topic::Rules.open(cx),
+    open_all: |cx| settings::Topic::Rules.open(cx),
+};
+
+/// What it does with an email, such as `Archive, label “Receipts”`.
+fn does(rule: &Rule, mailboxes: &[Mailbox], labels: &[Label]) -> String {
+    let each: Vec<String> = rule.details.changes.iter().map(|change| mail::does(*change, mailboxes, labels)).collect();
+    capital(&each.join(", "))
+}
 
 pub struct Rules {
     post: Entity<Post>,
@@ -103,10 +141,9 @@ impl Rules {
             about += &format!(". Only {}", mailbox.address);
         }
         let mailboxes = post.mailboxes.ready().map(Vec::as_slice).unwrap_or_default();
-        let does: Vec<String> =
-            rule.details.changes.iter().map(|change| mail::does(*change, mailboxes, &post.labels)).collect();
+        let does = does(rule, mailboxes, &post.labels);
         let title = capital(&rule.details.fits.in_words());
-        let icon = if rule.details.fits.about.is_empty() { Icon::Named("filter") } else { Icon::Assistant };
+        let icon = if rule.details.fits.about.is_empty() { FILTER } else { Icon::Assistant };
         let c = cx.style().colors.clone();
         let front = icon.size(px(20.)).text_color(if rule.details.is_on { c.accent_text } else { c.text_disabled });
         let (this, id) = (cx.weak_entity(), rule.id);
@@ -121,70 +158,51 @@ impl Rules {
                 0 => RuleForm::change(&known, window, cx),
                 _ => drop(this.update(cx, |this, cx| this.remove(known.clone(), cx))),
             });
-        let words = format!("{}. {about}", capital(&does.join(", ")));
+        let words = format!("{does}. {about}");
         row(front, title, words, vec![on.into_any_element(), more.into_any_element()], index == 0, cx)
             .into_any_element()
     }
 
     fn blocked(&self, blocked: &[&Rule], cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
         let chips = blocked.iter().enumerate().map(|(index, rule)| {
             let who = rule.details.fits.from.join(", ");
             let known = (*rule).clone();
             let unblock = Button::icon_only(("unblock", index), Icon::Close, format!("Unblock {who}"))
-                .small()
                 .on_click(cx.listener(move |this, _, _, cx| this.remove(known.clone(), cx)));
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .pl(px(10.))
-                .pr(px(3.))
-                .rounded_full()
-                .bg(c.control)
-                .border_1()
-                .border_color(c.control_border)
-                .text_caption(&style)
-                .text_color(c.text)
-                .child(who)
-                .child(unblock)
+            one_of_a_few(who, unblock, cx)
         });
         let chips: Vec<_> = chips.collect();
-        div()
-            .child(side_heading("Blocked senders", cx))
-            .child(Card::new().child(div().flex().flex_wrap().gap(px(6.)).children(chips)))
+        FormGroup::new()
+            .title("Blocked senders")
+            .note("Their emails go to spam.")
+            .child(form_block().flex().flex_wrap().gap(px(6.)).children(chips))
             .into_any_element()
     }
 }
 
 impl Render for Rules {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let new = Button::new("new-rule", "New rule")
             .icon(Icon::Add)
             .on_click(|_, window, cx| RuleForm::open(None, empty(), window, cx));
         let words = "Rules apply to every new email the moment it arrives. You can also ask your assistant to create \
                      one.";
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(div().flex_1().text_body(&style).text_color(style.colors.text_secondary).child(words))
-            .child(new);
-        let list = match self.all.ready().cloned() {
-            None => self.all.show(cx, |_| div().into_any_element()),
-            Some(all) => {
-                let (blocked, rules): (Vec<&Rule>, Vec<&Rule>) =
-                    all.iter().partition(|rule| rule.details.blocks().is_some());
+        let Some(all) = self.all.ready().cloned() else { return self.all.show(cx, |_| div().into_any_element()) };
+        let (blocked, rules): (Vec<&Rule>, Vec<&Rule>) = all.iter().partition(|rule| rule.details.blocks().is_some());
+        let blocked = (!blocked.is_empty()).then(|| div().pt(px(12.)).child(self.blocked(&blocked, cx)));
+        let page = div().flex().flex_col().gap(px(16.));
+        let page = match rules.is_empty() {
+            true => {
+                let empty = empty_page(FILTER, "No rules", words, cx);
+                page.child(empty.child(div().mt(px(16.)).child(new)))
+            }
+            false => {
                 let rows = rules.iter().enumerate().map(|(index, rule)| self.line(rule, index, cx));
                 let rows: Vec<_> = rows.collect();
-                let rows = (!rows.is_empty()).then(|| Card::new().flush().children(rows));
-                let blocked = (!blocked.is_empty()).then(|| self.blocked(&blocked, cx));
-                div().flex().flex_col().gap(px(12.)).children(rows).children(blocked).into_any_element()
+                page.child(settings::head(words, Some(new), cx)).child(Card::new().flush().children(rows))
             }
         };
-        div().flex().flex_col().gap(px(16.)).child(head).child(list)
+        page.children(blocked).into_any_element()
     }
 }
 
@@ -385,23 +403,23 @@ impl RuleForm {
         }
         (self.busy, self.trouble) = (true, None);
         let (session, id, also_old) = (Account::session(cx), self.id, self.also_old);
-        let answer = online(cx, async move {
-            match id {
-                Some(id) => session.change_mail_rule(id, &details).await,
-                None => session.add_mail_rule(&NewRule { details, also_old, task: None }).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match id {
+                    Some(id) => session.change_mail_rule(id, &details).await,
+                    None => session.add_mail_rule(&NewRule { details, also_old, task: None }).await,
+                }
+            },
+            |this, answer, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(_) => close_dialog(window, cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
@@ -409,14 +427,14 @@ impl RuleForm {
     /// Where mail can go, with the folders and without those that are labels.
     fn ways(&self, cx: &App) -> (Vec<Picked>, Vec<Goes>) {
         let mut ways = vec![
-            (Picked::from("Stay in the inbox").icon(crate::ENVELOPE), Goes::Stays),
+            (Picked::from("Inbox").icon(crate::INBOX), Goes::Stays),
             (Picked::from("Archive").icon(Icon::Archive), Goes::To(FolderRole::Archive)),
-            (Picked::from("Move to trash").icon(Icon::Delete), Goes::To(FolderRole::Trash)),
-            (Picked::from("Move to spam").icon(Icon::Named("not-allowed")), Goes::To(FolderRole::Spam)),
+            (Picked::from("Trash").icon(Icon::Delete), Goes::To(FolderRole::Trash)),
+            (Picked::from("Spam").icon(Icon::Named("not-allowed")), Goes::To(FolderRole::Spam)),
         ];
         for (index, kind) in mail::KINDS.into_iter().enumerate() {
             let picked = Picked::from(kind.name());
-            let picked = if index == 0 { picked.divided().heading("Show in") } else { picked };
+            let picked = if index == 0 { picked.divided().heading("Inbox") } else { picked };
             ways.push((picked, Goes::Shown(kind)));
         }
         let post = self.post.read(cx);
@@ -424,7 +442,7 @@ impl RuleForm {
         let folders = folders.filter(|folder| folder.role.is_none() && folder.label.is_none());
         for (index, folder) in folders.enumerate() {
             let picked = Picked::from(folder.name.clone()).icon(Icon::Folder);
-            let picked = if index == 0 { picked.divided().heading("Move to") } else { picked };
+            let picked = if index == 0 { picked.divided().heading("Folders") } else { picked };
             ways.push((picked, Goes::ToFolder(folder.id)));
         }
         ways.into_iter().unzip()
@@ -479,50 +497,47 @@ impl RuleForm {
                 });
             })
         });
-        let found = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .p(px(14.))
-            .rounded(style.metrics.card_radius)
-            .bg(c.subtle_hover)
-            .child(div().text_strong(&style).child(title))
-            .children(newest)
-            .children(also.map(|also| div().pt(px(4.)).child(also)));
-        Some(found.into_any_element())
+        let mails = form_block().flex().flex_col().gap(px(6.)).child(div().text_strong(&style).child(title));
+        Some(FormGroup::new().child(mails.children(newest)).children(also).into_any_element())
     }
 }
 
 impl Render for RuleForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let part = |words: &'static str| div().text_strong(&style).child(words);
-        let more = match self.shows_more {
-            true => div()
-                .flex()
-                .flex_col()
-                .gap(px(14.))
+        let more = self.shows_more.then(|| {
+            let is_stranger = "From someone I've never written to";
+            FormGroup::new()
                 .child(Field::new(&self.to, "To"))
                 .child(Field::new(&self.contains, "Contains"))
                 .child(self.toggle("has-files", "Has attachments", self.has_files, |this, on| this.has_files = on, cx))
                 .child(self.toggle(
                     "from-stranger",
-                    "From someone I've never written to",
+                    is_stranger,
                     self.from_stranger,
                     |this, on| this.from_stranger = on,
                     cx,
                 ))
-                .into_any_element(),
-            false => {
-                let show = Button::new("more-conditions", "More conditions")
-                    .kind(hub_ui::Kind::Subtle)
-                    .icon(Icon::ChevronDown)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.shows_more = true;
-                        cx.notify();
-                    }));
-                div().flex().child(show).into_any_element()
-            }
+        });
+        let when = FormGroup::new()
+            .title("When an email arrives")
+            .child(Field::new(&self.from, "From"))
+            .child(Field::new(&self.subject, "Subject contains"))
+            .child(
+                Field::new(&self.about, "Is about")
+                    .hint("Describe it in your own words. Your assistant checks each email."),
+            )
+            .child(smooth("more-conditions").children(more));
+        let when = match self.shows_more {
+            true => when,
+            false => when.aside(Link::new(
+                "show-more",
+                "More conditions",
+                cx.listener(|this, _, _, cx| {
+                    this.shows_more = true;
+                    cx.notify();
+                }),
+            )),
         };
 
         let (ways, goes) = self.ways(cx);
@@ -577,28 +592,31 @@ impl Render for RuleForm {
         let content = div()
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .child(part("When an email arrives"))
-            .child(Field::new(&self.from, "From"))
-            .child(Field::new(&self.subject, "Subject contains"))
+            .gap(px(16.))
+            .child(when)
+            .child(smooth("found").in_gap(px(16.)).children(self.found(cx)))
             .child(
-                Field::new(&self.about, "Is about")
-                    .hint("Describe it in your own words. Your assistant checks each email."),
+                FormGroup::new()
+                    .title("Do this")
+                    .child(way)
+                    .child(label)
+                    .child(self.toggle(
+                        "marks-read",
+                        "Mark as read",
+                        self.marks_read,
+                        |this, on| this.marks_read = on,
+                        cx,
+                    ))
+                    .child(self.toggle("flags", "Flag", self.flags, |this, on| this.flags = on, cx)),
             )
-            .child(more)
-            .child(smooth("found").in_gap(px(14.)).children(self.found(cx)))
-            .child(div().pt(px(6.)).child(part("Do this")))
-            .child(div().flex().gap(px(12.)).child(way).child(label))
-            .child(self.toggle("marks-read", "Mark as read", self.marks_read, |this, on| this.marks_read = on, cx))
-            .child(self.toggle("flags", "Flag", self.flags, |this, on| this.flags = on, cx))
-            .child(smooth("trouble").in_gap(px(14.)).children(trouble));
+            .child(smooth("trouble").in_gap(px(16.)).children(trouble));
         div().flex().flex_col().gap(px(20.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("save-rule", if self.id.is_some() { "Save" } else { "Create" })
                 .primary()
                 .busy(self.busy)
                 .needs(missing)
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-            Button::new("no-rule", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::cancel("no-rule").on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))

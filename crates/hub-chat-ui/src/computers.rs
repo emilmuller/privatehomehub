@@ -6,7 +6,9 @@ use std::{io, time::Duration};
 use gpui_kit::component::input::{OtpEvent, OtpState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, Section, failure, keep_in, on_change, online, words::ago};
+use hub_app::{
+    Account, AskHub, Loaded, Section, failure, keep_in, on_change, online, rename_device_button, words::ago,
+};
 use hub_client::{
     Choosing,
     protocol::{
@@ -17,8 +19,9 @@ use hub_client::{
 use hub_local::Folders;
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, CodeField, Copyable, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
-    heading, on_off, open_dialog, page, row, smooth,
+    on_off, open_dialog, page, row, section, smooth,
 };
+use hub_views::conversations::{programs_in_short, system_name};
 use uuid::Uuid;
 
 use crate::{
@@ -79,13 +82,9 @@ impl Computers {
     fn sign_out(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.trouble = None;
         let session = Account::session(cx);
-        let call = online(cx, async move { session.sign_out_device(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.sign_out_device(id).await }, |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -96,7 +95,7 @@ impl Computers {
         let title = format!("Remove “{}”?", computer.name);
         let words = "The assistant can no longer work there. Files and folders on that computer stay as they are.";
         let act = move |cx: &mut App| drop(this.update(cx, |this, cx| this.sign_out(id, cx)));
-        Sure::ask(title, words, "Remove", "Cancel", act, window, cx);
+        Sure::lose(title, words, "Remove", act, window, cx);
     }
 
     fn this_one(&self, cx: &mut Context<Self>) -> Card {
@@ -128,11 +127,7 @@ impl Computers {
         let rows = others.iter().enumerate().map(|(index, computer)| self.other(computer, index == 0, cx));
         let rows = rows.collect::<Vec<_>>();
         (!rows.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(heading("Your other computers", "Choose one when you create a project or open a folder.", cx))
+            section("Your other computers", "Choose one when you create a project or open a folder.", cx)
                 .child(Card::new().flush().children(rows))
                 .into_any_element()
         })
@@ -149,9 +144,11 @@ impl Computers {
         if !computer.about.is_shared {
             words.push(format!("To use it, turn on “{SHARE}” there"));
         }
-        words.extend(Some(shown(&computer.about.programs)).filter(|programs| !programs.is_empty()));
+        words.extend(computer.about.strength());
+        words.extend(Some(programs_in_short(&computer.about.programs)).filter(|programs| !programs.is_empty()));
         words.retain(|word| !word.is_empty());
         let color = if computer.is_on { c.accent_text } else { c.text_tertiary };
+        let rename = rename_device_button(computer.id, computer.name.clone()).into_any_element();
         // The app there is a device like any other. The helper is only for this.
         let remove = computer.is_helper.then(|| {
             let known = computer.clone();
@@ -161,8 +158,15 @@ impl Computers {
                 .into_any_element()
         });
         let front = Icon::Laptop.size(px(24.)).text_color(color);
-        row(front, computer.name.clone(), words.join(" · "), remove.into_iter().collect(), is_first, cx)
-            .into_any_element()
+        row(
+            front,
+            computer.name.clone(),
+            words.join(" · "),
+            std::iter::once(rename).chain(remove).collect(),
+            is_first,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Those that ask for it on the network right now, and how others get to ask.
@@ -175,7 +179,7 @@ impl Computers {
                 .primary()
                 .on_click(cx.listener(move |_, _, window, cx| connect(&one, window, cx)));
             let front = Icon::Laptop.size(px(24.)).text_color(color);
-            let words = format!("{}, ready to connect", system(&computer.platform));
+            let words = format!("{}, ready to connect", system_name(&computer.platform));
             row(front, computer.name.clone(), words, vec![connect.into_any_element()], index == 0, cx)
         });
         let rows = rows.collect::<Vec<_>>();
@@ -191,27 +195,8 @@ impl Computers {
         };
         let command = command.map(|command| Card::new().flush().child(Copyable::new("helper", "Command", command)));
         let rows = (!rows.is_empty()).then(|| Card::new().flush().children(rows));
-        let all = div().flex().flex_col().gap(px(10.)).child(heading("Add a computer", words, cx));
+        let all = section("Add a computer", words, cx);
         Some(all.child(smooth("found").children(rows)).children(command).into_any_element())
-    }
-}
-
-/// Such as `Xcode 26.2, swift, git`. Only what says what the computer is good for.
-fn shown(programs: &[String]) -> String {
-    const TELLING: [&str; 14] = [
-        "swift", "flutter", "adb", "node", "bun", "python3", "cargo", "go", "java", "dotnet", "docker", "godot",
-        "blender", "git",
-    ];
-    let is_telling = |program: &&String| program.starts_with("Xcode") || TELLING.contains(&program.as_str());
-    programs.iter().filter(is_telling).cloned().collect::<Vec<_>>().join(", ")
-}
-
-fn system(platform: &str) -> &str {
-    match platform {
-        "windows" => "Windows",
-        "macos" => "Mac",
-        "linux" => "Linux",
-        other => other,
     }
 }
 
@@ -224,11 +209,9 @@ impl Render for Computers {
             .flex_col()
             .gap(px(10.))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
-            .child(heading("This computer", here, cx))
-            .child(self.this_one(cx))
-            .child(div().h(px(14.)))
-            .child(smooth("others").children(self.others(cx).map(|others| div().pb(px(24.)).child(others))))
-            .child(smooth("arriving").children(self.arriving(cx)));
+            .child(section("This computer", here, cx).child(self.this_one(cx)))
+            .child(smooth("others").in_gap(px(10.)).children(self.others(cx)))
+            .child(smooth("arriving").in_gap(px(10.)).children(self.arriving(cx)));
         page("computers", "Computers", "Where the assistant can create files and run programs for you.", body, cx)
     }
 }
@@ -267,16 +250,12 @@ impl Connecting {
         })
         .detach();
         let (session, id) = (Account::session(cx), computer.id);
-        let chosen = online(cx, async move { session.choose_computer(id).await });
-        cx.spawn(async move |this, cx| {
-            let chosen = chosen.await;
-            this.update(cx, |this, cx| {
-                match chosen {
-                    Ok(choosing) => this.choosing = Some(choosing),
-                    Err(error) => this.problem = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.choose_computer(id).await }, |this, chosen, cx| {
+            match chosen {
+                Ok(choosing) => this.choosing = Some(choosing),
+                Err(error) => this.problem = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         // Whoever closes this can begin again, with another code.
@@ -300,16 +279,12 @@ impl Connecting {
         }
         let Some(choosing) = self.choosing.take() else { return };
         (self.is_busy, self.problem) = (true, None);
-        let allowed = online(cx, async move { choosing.allow().await });
-        cx.spawn_in(window, async move |this, cx| {
-            let allowed = allowed.await;
-            this.update_in(cx, |this, window, cx| match allowed {
-                Ok(()) => close_dialog(window, cx),
-                Err(error) => {
-                    (this.is_busy, this.problem) = (false, Some(failure(&error, cx)));
-                    cx.notify();
-                }
-            })
+        cx.ask_in(window, async move { choosing.allow().await }, |this, allowed, window, cx| match allowed {
+            Ok(()) => close_dialog(window, cx),
+            Err(error) => {
+                (this.is_busy, this.problem) = (false, Some(failure(&error, cx)));
+                cx.notify();
+            }
         })
         .detach();
         cx.notify();

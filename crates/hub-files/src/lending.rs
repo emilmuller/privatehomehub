@@ -22,8 +22,7 @@ use uuid::Uuid;
 use crate::{
     Files, FilesError, Result, Viewer,
     elsewhere::{Lent, LentPhoto},
-    items::{Item, PAGE, blob_id, is_shown, items},
-    previews::BlobReader,
+    items::{Item, PAGE, is_shown, items},
 };
 
 pub(crate) const MAY_SAY_WHERE: &str =
@@ -279,7 +278,7 @@ impl Files {
     pub(crate) async fn guest(&self, home: Uuid, thing: Uuid) -> Result<Guest> {
         let found: Option<(Uuid, String)> = sqlx::query_as(
             "select audience, $2 from albums where id = $1
-             union all select a.id, s.area from sets s, audiences a where s.id = $1 and a.owner is null
+             union all select coalesce(s.audience, a.id), s.area from sets s, audiences a where s.id = $1 and a.owner is null
              union all select audience, $3 from items where id = $1 and trashed_at is null",
         )
         .bind(thing)
@@ -336,9 +335,10 @@ impl Files {
 
     async fn item_for(&self, guest: &Guest, file: Uuid) -> Result<Item> {
         const IN_ALBUM: &str = items!(
-            "where i.id = $2 and i.audience = $3 and i.trashed_at is null
-               and (exists (select from album_items where album = $1 and item = i.id)
-                    or exists (select from set_items where set_id = $1 and item = i.id))"
+            "where i.id = $2 and i.trashed_at is null
+               and (i.audience = $3 and exists (select from album_items where album = $1 and item = i.id)
+                    or exists (select from set_items si join audiences a on a.id = i.audience
+                               where si.set_id = $1 and si.item = i.id and (a.id = $3 or a.owner is null)))"
         );
         const IN_FOLDER: &str = items!(
             "where i.id = $2 and i.audience = $3 and i.trashed_at is null
@@ -579,7 +579,7 @@ impl Files {
         }
         let (audience, len): (Uuid, i64) =
             sqlx::query_as("select audience, len from blobs where id = $1").bind(blob).fetch_one(&self.0.pool).await?;
-        let reader = BlobReader::new(self.clone(), blob_id(blob)?, self.key(audience).await?, len as u64);
+        let reader = self.reader_of(blob, audience, len).await?;
         let found = match tokio::task::spawn_blocking(move || hub_media::blots(reader)).await {
             Ok(Ok(found)) => found,
             // It may work the next time.

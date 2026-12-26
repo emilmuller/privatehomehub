@@ -1,9 +1,15 @@
-use hub_protocol::ai::{
-    AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
-    Entry, EntryBody, Preview, Queued, WaitsFor,
-    record::{Act, Did, Record, WebPage},
+use hub_protocol::{
+    Audience,
+    access::Saved,
+    ai::{
+        AiEvent, AiPart, Call, Computer, Content, Conversation, ConversationDetails, ConversationKind,
+        ConversationState, Draft, Effects, Entry, EntryBody, Freedom, Preview, Queued, RunsOn, WaitsFor,
+        computer::{ChangeKind, FileChange},
+        record::{Act, Did, Record, WebPage},
+    },
+    changes::How,
 };
-use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, is_result, listening};
+use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, computers_of, is_result, listening};
 use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
@@ -24,6 +30,7 @@ fn conversation(state: ConversationState) -> Conversation {
         effort: None,
         project: None,
         computer: None,
+        also_on: Vec::new(),
         task: None,
         archived: false,
         created_at: Timestamp::UNIX_EPOCH,
@@ -113,6 +120,27 @@ fn its_icon_thinks_speaks_and_rests_without_changing_its_mind_in_between() {
 }
 
 #[test]
+fn it_works_from_the_moment_somebody_sends_something() {
+    let mut talk = talk(None);
+    let done = AiPart::Text { text: "There is.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert!(!talk.is_working());
+    let question = words("Is there milk?");
+    talk.sending(&question);
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    // The hub has it, and says a moment later that it is at work.
+    talk.sent(Some(Queued { id: Uuid::now_v7(), content: question.clone() }));
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Working) });
+    talk.apply(entry(EntryBody::Person { content: question }));
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![] });
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert!(!talk.is_working());
+}
+
+#[test]
 fn nothing_is_missed_or_repeated_when_the_conversation_is_opened_in_the_middle_of_an_answer() {
     let mut talk = talk(Some(Draft { thinking: String::new(), text: "Snø på ".into() }));
     // Sent before the draft was loaded, and one that overlaps with it.
@@ -133,6 +161,7 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         failed: false,
         pictures: vec![],
         changed_on: None,
+        ran_on: None,
         changes: vec![],
         paper: None,
         sent: vec![],
@@ -151,6 +180,7 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         failed: true,
         pictures: vec![],
         changed_on: None,
+        ran_on: None,
         changes: vec![],
         paper: None,
         sent: vec![],
@@ -174,6 +204,7 @@ fn a_letter_is_shown_with_what_was_found_in_it() {
         failed: false,
         pictures: vec![],
         changed_on: None,
+        ran_on: None,
         changes: vec![],
         paper: Some(paper),
         sent: vec![],
@@ -202,6 +233,7 @@ fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
             name: "x".into(),
             title: "x".into(),
             waits_for,
+            runs_on: None,
             began_at: None,
             record: Record::default(),
         },
@@ -297,6 +329,7 @@ fn a_preview_waits_for_somebody_like_a_question_does() {
             name: "x".into(),
             title: "x".into(),
             waits_for,
+            runs_on: None,
             began_at: None,
             record: Record::default(),
         },
@@ -326,6 +359,7 @@ fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
         failed: false,
         pictures: vec![],
         changed_on: None,
+        ran_on: None,
         changes: vec![],
         paper: None,
         sent: vec![],
@@ -415,6 +449,7 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
         name: "change_data".into(),
         title: "Add milk".into(),
         waits_for: None,
+        runs_on: None,
         began_at: Some(Timestamp::now()),
         record: Record::default(),
     };
@@ -440,6 +475,7 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
         pictures: vec![],
         changes: vec![],
         changed_on: None,
+        ran_on: None,
         paper: None,
         sent: vec![],
         deed: None,
@@ -457,6 +493,77 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
     let Some(Row::Foot { turn, .. }) = rows.last() else { panic!("{rows:?}") };
     let sources: Vec<_> = turn.sources.iter().map(|page| &*page.address).collect();
     assert_eq!(sources, ["https://b.example", "https://c.example"], "quoted or linked, and not only found");
+}
+
+#[test]
+fn files_on_each_computer_are_a_list_of_their_own() {
+    let mut talk = talk(None);
+    let [desk, mac] = ["Desk", "MacBook"].map(|name| Computer {
+        device_id: Uuid::now_v7(),
+        name: name.into(),
+        folder: "/shop".into(),
+        platform: String::new(),
+        freedom: Freedom::default(),
+        is_own: false,
+    });
+    talk.apply(entry(EntryBody::Ai { parts: vec![call("a"), call("b")], interrupted: false, made: None }));
+    let runs_on = |on: &Computer| RunsOn { device_id: on.device_id, name: on.name.clone(), in_sandbox: true };
+    let change =
+        FileChange { path: "a.txt".into(), kind: ChangeKind::Created, added: 1, removed: 0, diff: "+a".into() };
+    for (call, on) in [("a", &desk), ("b", &mac)] {
+        talk.apply(entry(EntryBody::Result {
+            call: call.into(),
+            output: "Done".into(),
+            failed: false,
+            pictures: vec![],
+            changes: vec![change.clone()],
+            changed_on: Some(on.clone()),
+            ran_on: Some(runs_on(on)),
+            paper: None,
+            sent: vec![],
+            deed: None,
+            saved: vec![],
+            record: Record::default(),
+        }));
+    }
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    let rows = talk.rows();
+    let Row::Work { steps, .. } = &rows[0] else { panic!("{rows:?}") };
+    let names: Vec<_> = computers_of(steps).into_iter().map(|on| on.name.as_str()).collect();
+    assert_eq!(names, ["Desk", "MacBook"]);
+    let lists = rows.iter().filter_map(|row| match row {
+        Row::Changed { changed, .. } => {
+            Some((changed.on.clone().unwrap().name, changed.files.len(), changed.calls.len()))
+        }
+        _ => None,
+    });
+    assert_eq!(lists.collect::<Vec<_>>(), [("Desk".to_owned(), 1, 1), ("MacBook".to_owned(), 1, 1)]);
+}
+
+#[test]
+fn what_a_helper_saved_is_shown_below_the_answer_to_its_report() {
+    let mut talk = talk(None);
+    let saved = Saved {
+        source: "home".into(),
+        kind: "event".into(),
+        id: Uuid::now_v7(),
+        name: "Dentist".into(),
+        within: String::new(),
+        how: How::Added,
+        audience: Audience::Home,
+        before: None,
+    };
+    let deed = Uuid::now_v7();
+    let effects = Effects { sent: vec![], deed: Some(deed), saved: vec![saved.clone()] };
+    let text = "Helper “Dentist” finished".into();
+    talk.apply(entry(EntryBody::Notice { text, report: Some("It is on Friday.".into()), effects }));
+    let parts = vec![AiPart::Text { text: "The dentist is on Friday.".into() }];
+    talk.apply(entry(EntryBody::Ai { parts, interrupted: false, made: None }));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    let rows = talk.rows();
+    let mut below = rows.iter().skip_while(|row| !matches!(row, Row::Answer { .. })).skip(1);
+    assert!(matches!(below.next(), Some(Row::Saved { saved: shown, .. }) if **shown == [saved]), "{rows:?}");
+    assert!(matches!(below.next(), Some(Row::Foot { turn, .. }) if turn.deeds == [deed]), "{rows:?}");
 }
 
 #[test]

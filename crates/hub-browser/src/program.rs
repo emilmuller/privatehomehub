@@ -6,10 +6,11 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
+use parking_lot::Mutex;
 use serde_json::json;
 use tokio::process::{Child, Command};
 use uuid::Uuid;
@@ -31,7 +32,7 @@ pub fn find() -> impl Iterator<Item = PathBuf> {
     let found = if given.is_some() { Vec::new() } else { usual_places() };
     let mut found: Vec<PathBuf> =
         given.into_iter().chain(found.into_iter().filter(|program| program.is_file())).collect();
-    let works = WORKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let works = WORKS.lock();
     found.sort_by_key(|program| Some(program) != works.as_ref());
     found.into_iter()
 }
@@ -84,6 +85,8 @@ pub struct Start<'a> {
     pub folder: &'a Path,
     /// How many pixels of the screen show one of a page.
     pub scale: f32,
+    /// Decides how pages write days and times, such as `en-GB`. Without it, that of the system does.
+    pub language: Option<&'a str>,
     /// What it remembers from before, and how far its pages may reach. Without it, it remembers nothing, and every
     /// conversation in it has a way out of its own.
     pub profile: Option<(&'a Profile, &'a Reach)>,
@@ -128,7 +131,7 @@ impl Program {
             match &result {
                 Err(error) => tracing::warn!("{}: {error}", program.display()),
                 Ok(_) => {
-                    *WORKS.lock().unwrap_or_else(PoisonError::into_inner) = Some(program);
+                    *WORKS.lock() = Some(program);
                     break;
                 }
             }
@@ -183,9 +186,10 @@ impl Program {
             Some(Seals { sounds }) => &["--enable-unsafe-swiftshader", "--mute-audio"][..if sounds { 1 } else { 2 }],
             None => &["--mute-audio"],
         };
+        let language = how.language.map(|language| format!("--lang={language}"));
         let always = sometimes.iter().copied().chain(always).map(str::to_owned);
-        let arguments = arguments.into_iter().chain(always).collect();
-        let (child, connection) = spawn(program, arguments).map_err(wrong)?;
+        let arguments = arguments.into_iter().chain(language).chain(always).collect();
+        let (child, connection) = spawn(program, arguments, how.language).map_err(wrong)?;
         let profile = how.profile.map(|(profile, _)| profile.clone());
         let mut this = Self { connection, gate: Arc::new(gate), child, folder, profile };
         let ready = this.connection.call(None, "Browser.getVersion", json!({}));
@@ -249,13 +253,15 @@ impl Program {
 /// Starts a browser that listens to this program and to nobody else. It ends when the pipe does, so none is left behind
 /// by a hub that stops at a bad moment.
 #[cfg(unix)]
-fn spawn(program: &Path, arguments: Vec<String>) -> io::Result<(Child, Connection)> {
+fn spawn(program: &Path, arguments: Vec<String>, language: Option<&str>) -> io::Result<(Child, Connection)> {
     // Browsers look for the pipe at 3 and 4. The shell puts it there and becomes the browser.
     let mut child = Command::new("/bin/sh")
         .args(["-c", r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null"#])
         .arg(program)
         .arg("--remote-debugging-pipe")
         .args(arguments)
+        // Only Windows and macOS listen to `--lang`.
+        .envs(language.map(|language| ("LANGUAGE", language.replace('-', "_"))))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -267,7 +273,7 @@ fn spawn(program: &Path, arguments: Vec<String>) -> io::Result<(Child, Connectio
 }
 
 #[cfg(windows)]
-fn spawn(program: &Path, arguments: Vec<String>) -> io::Result<(Child, Connection)> {
+fn spawn(program: &Path, arguments: Vec<String>, _: Option<&str>) -> io::Result<(Child, Connection)> {
     use std::os::windows::io::{AsRawHandle, OwnedHandle};
 
     use windows::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
@@ -309,7 +315,7 @@ mod tests {
             return;
         }
         let folder = tempfile::tempdir().unwrap();
-        let how = Start { folder: folder.path(), scale: 1., profile: None, seals: None };
+        let how = Start { folder: folder.path(), scale: 1., language: None, profile: None, seals: None };
         let programs = [PathBuf::from("/bin/false")].into_iter().chain(find());
         Program::start_first(programs, how).await.map_err(|error| error.to_string()).unwrap().stop().await;
         let none = Program::start_first([PathBuf::from("/bin/false")].into_iter(), how).await;

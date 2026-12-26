@@ -5,12 +5,16 @@ use std::{cell::RefCell, rc::Rc};
 
 use futures::channel::oneshot;
 use gpui_kit::{App, Context, Entity, SharedString, prelude::*};
-use hub_client::protocol::screens::{Act, Keep, OnDevice, Touch};
+use hub_client::protocol::screens::{Act, Keep, OnDevice, Touch, USE};
 use hub_runner_ui::{Event, Runner};
 use hub_sealed::Theme;
 use hub_ui::ActiveStyle;
 
-use crate::{Live, design::scheme};
+use crate::{
+    Live,
+    design::scheme,
+    live::{ONLY_BY_HAND, Press},
+};
 
 type Answer = (bool, Option<String>);
 
@@ -76,18 +80,18 @@ impl Live {
                 // What is in a file could be on its way to somebody else.
                 let has_files = runner.read(cx).has_files() && !matches!(act, Act::Set { .. });
                 if !by_hand && (has_files || self.concerns_somebody(act)) {
-                    let why = "This only works right after a click or a key press".to_owned();
-                    return runner.read(cx).done(number, false, Some(why));
+                    return runner.read(cx).done(number, false, Some(ONLY_BY_HAND.into()));
                 }
                 let (told, answer) = Told::new();
-                let (act, values, title) = (act.clone(), values.clone(), runner.read(cx).title());
+                let (act, values, is_by_itself) = (act.clone(), values.clone(), !by_hand);
+                let label = Some(runner.read(cx).title().into());
                 let this = cx.weak_entity();
                 // The window may be drawing this at the moment.
                 let window = *window;
                 cx.defer(move |cx| {
                     let _ = window.update(cx, |_, window, cx| {
                         this.update(cx, |this, cx| {
-                            this.press_and_tell(Some(title.into()), &act, None, values, told, window, cx);
+                            this.press_with(&act, Press { label, undo: None, values, told, is_by_itself }, window, cx);
                         })
                     });
                 });
@@ -105,11 +109,17 @@ impl Live {
     /// out of the blue.
     fn concerns_somebody(&self, act: &Act) -> bool {
         match act {
-            Act::Run { confirm, shares, .. } => {
-                confirm.is_some() || shares.as_ref().is_some_and(|shares| self.asks(shares))
+            Act::Run { action, confirm, shares, .. } => {
+                action == USE || confirm.is_some() || shares.as_ref().is_some_and(|shares| self.asks(shares))
             }
             Act::Set { .. } => false,
-            Act::Form(_) | Act::Ask(_) | Act::Screen(_) | Act::Link(_) | Act::Open(_) | Act::Share { .. } => true,
+            Act::Form(_)
+            | Act::Ask(_)
+            | Act::Screen(_)
+            | Act::Link(_)
+            | Act::LinkOf { .. }
+            | Act::Open(_)
+            | Act::Share { .. } => true,
         }
     }
 

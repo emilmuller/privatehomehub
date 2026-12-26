@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, Pixels, SharedString, StyleRefinement,
     Window, div, px,
 };
-use hub_app::{Account, Loaded, Thing, failure, keep, keep_in, online, words};
+use hub_app::{Account, AskHub, Loaded, Thing, failure, keep, keep_in, online, words};
 use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
     days::between,
@@ -17,19 +17,19 @@ use hub_chat_ui::{
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, messages, progress_ring,
-    pt, screen,
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, emoji_row, in_message,
+    messages, progress_ring, pt, screen,
 };
 use hub_views::{
-    chat::{SAME_BREATH, first_name, is_same_day},
+    chat::{OldRow, first_name, old_rows},
     emoji::only_emoji,
 };
-use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
+use jiff::{ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     MESSAGES,
-    conversation::{FACE, aside},
+    conversation::{FACE, LONE_EMOJI, aside},
     sent::Files,
 };
 
@@ -98,15 +98,6 @@ pub fn from_key(key: &str) -> Option<Uuid> {
     key.strip_prefix(OLD)?.parse().ok()
 }
 
-/// Messages are numbered from the beginning of the chat, however many of them are open.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Row {
-    Beginning,
-    Day(Date),
-    Notice(usize),
-    Said { number: usize, opens: bool, closes: bool },
-}
-
 pub struct OldTalk {
     pub id: Uuid,
     /// Next to the list of chats.
@@ -121,7 +112,7 @@ pub struct OldTalk {
     /// How many messages those have.
     before: usize,
     messages: Vec<Rc<OldMessage>>,
-    rows: Vec<Row>,
+    rows: Vec<OldRow>,
     scroller: Entity<MessageScrollerState>,
     is_opening: bool,
     trouble: Option<SharedString>,
@@ -176,17 +167,13 @@ impl OldTalk {
         }
         self.is_opening = true;
         let (session, chat) = (Account::session(cx), self.id);
-        let answer = online(cx, async move { session.old_page(chat, page).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_opening = false;
-                match answer {
-                    Ok(messages) => this.put_before(messages, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(async move { session.old_page(chat, page).await }, |this, answer, cx| {
+            this.is_opening = false;
+            match answer {
+                Ok(messages) => this.put_before(messages, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -196,7 +183,8 @@ impl OldTalk {
         self.closed -= 1;
         self.before = self.before.saturating_sub(page.len());
         self.messages.splice(0..0, page.into_iter().map(Rc::new));
-        let new = rows(&self.messages, self.before, self.closed == 0, &TimeZone::system());
+        let said = self.messages.iter().map(|message| (message.at, message.from));
+        let new = old_rows(said, self.before, self.closed == 0, &TimeZone::system());
         let same = new.iter().rev().zip(self.rows.iter().rev()).take_while(|(new, old)| new == old).count();
         let (added, gone) = (new.len() - same, self.rows.len() - same);
         self.rows = new;
@@ -216,18 +204,18 @@ impl OldTalk {
         }
         let Some(row) = self.rows.get(index).cloned() else { return div().into_any_element() };
         let gap = match (&row, index.checked_sub(1).map(|before| &self.rows[before])) {
-            (Row::Said { opens: false, .. }, _) => 3.,
-            (Row::Said { .. }, Some(Row::Said { .. })) => 14.,
-            (Row::Notice(_), Some(Row::Notice(_))) => 2.,
-            (Row::Day(_), _) => 22.,
+            (OldRow::Said { opens: false, .. }, _) => 3.,
+            (OldRow::Said { .. }, Some(OldRow::Said { .. })) => 14.,
+            (OldRow::Notice(_), Some(OldRow::Notice(_))) => 2.,
+            (OldRow::Day(_), _) => 22.,
             _ => 12.,
         };
         let is_last = index + 1 == self.rows.len();
         let content = match row {
-            Row::Beginning => self.beginning(cx),
-            Row::Day(day) => between(words::day_name(day, ZonedDateTime::now().date()).into(), cx),
-            Row::Notice(number) => aside(self.messages[number - self.before].text.clone().into(), cx),
-            Row::Said { number, opens, closes } => self.said(number, opens, closes, window, cx),
+            OldRow::Beginning => self.beginning(cx),
+            OldRow::Day(day) => between(words::day_name(day, ZonedDateTime::now().date()).into(), cx),
+            OldRow::Notice(number) => aside(self.messages[number - self.before].text.clone().into(), cx),
+            OldRow::Said { number, opens, closes } => self.said(number, opens, closes, window, cx),
         };
         div()
             .w_full()
@@ -291,35 +279,37 @@ impl OldTalk {
         let name = author.map(|author| author.name.clone()).unwrap_or_default();
         let id = number_in_chat as u64;
         let side = if is_mine { Side::Mine } else { Side::Theirs };
-        let ink = if is_mine { c.on_said } else { c.text };
 
         let frame = div().max_w(bubble::widest(&style)).min_w_0();
-        let bubble = if message.files.is_empty() && !message.is_left_out && only_emoji(&message.text).is_some() {
-            let emoji = message.text.trim().to_owned();
-            frame.text_emoji(pt(46.)).px(px(4.)).child(emoji)
+        let alone = only_emoji(&message.text).filter(|_| message.files.is_empty() && !message.is_left_out);
+        let bubble = if let Some(emoji) = alone {
+            frame.p(px(4.)).child(emoji_row(emoji, pt(LONE_EMOJI)))
         } else {
             let room = self.room;
-            let files = self.files.update(cx, |files, cx| files.of(&message.files, &[], id, side, room, window, cx));
             self.writings.hug(bubble::room_for_words(room, &style));
-            let words = (!message.text.trim().is_empty())
-                .then(|| self.writings.draw(id, &message.text, ink, side == Side::Mine, cx))
-                .map(|words| div().px(bubble::BESIDE).py(px(8.)).child(words));
-            let left_out = message.is_left_out.then(|| {
-                div()
-                    .px(px(15.))
-                    .pt(px(9.))
-                    .when(words.is_none(), |this| this.pb(px(9.)))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_body(&style)
-                    .text_color(ink.opacity(bubble::QUIET))
-                    .child(Icon::Photos.size(px(16.)))
-                    .child("Attachment not included in the export")
+            let says = in_message(is_mine, cx, |cx| {
+                let style = cx.style();
+                let files = self.files.update(cx, |files, cx| files.of(&message.files, &[], id, room, window, cx));
+                let words = (!message.text.trim().is_empty())
+                    .then(|| self.writings.draw(id, &message.text, cx))
+                    .map(|words| div().px(bubble::BESIDE).py(px(8.)).child(words));
+                let left_out = message.is_left_out.then(|| {
+                    div()
+                        .px(px(15.))
+                        .pt(px(9.))
+                        .when(words.is_none(), |this| this.pb(px(9.)))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_body(&style)
+                        .text_color(style.colors.text_secondary)
+                        .child(Icon::Photos.size(px(16.)))
+                        .child("Attachment not included in the export")
+                });
+                div().relative().flex().flex_col().children(files).children(left_out).children(words)
             });
-            frame.relative().child(bubble::background(side, bubble::corners(side, opens, closes), 0., cx)).child(
-                div().relative().flex().flex_col().text_color(ink).children(files).children(left_out).children(words),
-            )
+            let ground = bubble::background(side, bubble::corners(side, opens, closes), 0., cx);
+            frame.relative().child(ground).child(says)
         };
         let time = closes.then(|| {
             let time = div().px(px(8.)).pt(px(5.)).text_caption(&style).child(words::time(message.at));
@@ -360,11 +350,10 @@ impl OldTalk {
 
     fn delete(&self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (id, this) = (self.id, cx.weak_entity());
-        Sure::ask(
+        Sure::lose(
             "Delete this imported chat?",
             format!("This deletes “{title}” from all your devices. The original in the other app isn't affected."),
             "Delete",
-            "Cancel",
             move |cx| {
                 let session = Account::session(cx);
                 let answer = online(cx, async move { session.delete_old_chat(id).await });
@@ -384,33 +373,6 @@ impl OldTalk {
             cx,
         );
     }
-}
-
-/// Who speaks for how long, days, and what the other app said in between.
-fn rows(messages: &[Rc<OldMessage>], before: usize, is_whole: bool, zone: &TimeZone) -> Vec<Row> {
-    let mut rows = Vec::with_capacity(messages.len() + messages.len() / 8);
-    if is_whole {
-        rows.push(Row::Beginning);
-    }
-    let mut day = None;
-    for (at, message) in messages.iter().enumerate() {
-        let number = before + at;
-        let date = message.at.to_zoned_datetime(zone.clone()).date();
-        if day.replace(date) != Some(date) {
-            rows.push(Row::Day(date));
-        }
-        if message.from.is_none() {
-            rows.push(Row::Notice(number));
-            continue;
-        }
-        let together = |a: &OldMessage, b: &OldMessage| {
-            a.from == b.from && is_same_day(a.at, b.at, zone) && b.at.duration_since(a.at) < SAME_BREATH
-        };
-        let opens = !at.checked_sub(1).is_some_and(|other| together(&messages[other], message));
-        let closes = !messages.get(at + 1).is_some_and(|other| together(message, other));
-        rows.push(Row::Said { number, opens, closes });
-    }
-    rows
 }
 
 impl Render for OldTalk {
@@ -472,49 +434,5 @@ impl Render for OldTalk {
             .children(trouble.map(|trouble| div().flex_none().px(px(24.)).pb(px(12.)).child(trouble)))
             .children(viewer);
         screen(toolbar, body, cx).into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn message(at: &str, from: Option<usize>) -> Rc<OldMessage> {
-        Rc::new(OldMessage {
-            mark: vec![].into(),
-            at: at.parse().unwrap(),
-            from,
-            text: "Hello".into(),
-            files: vec![],
-            is_left_out: false,
-        })
-    }
-
-    /// Opening an earlier page changes nothing further down than the seam, so what people look at stays in place.
-    #[test]
-    fn earlier_pages_only_change_the_seam() {
-        let all = [
-            message("2024-05-01T10:00:00Z", None),
-            message("2024-05-01T10:01:00Z", Some(0)),
-            message("2024-05-02T10:00:00Z", Some(0)),
-            message("2024-05-02T10:01:00Z", Some(0)),
-            message("2024-05-02T10:02:00Z", Some(1)),
-        ];
-        let said = |number, opens, closes| Row::Said { number, opens, closes };
-        let day = |day| Row::Day(Date::new(2024, 5, day).unwrap());
-        let end = rows(&all[3..], 3, false, &TimeZone::UTC);
-        assert_eq!(end, [day(2), said(3, true, true), said(4, true, true)]);
-        let whole = rows(&all, 0, true, &TimeZone::UTC);
-        let expected = [
-            Row::Beginning,
-            day(1),
-            Row::Notice(0),
-            said(1, true, true),
-            day(2),
-            said(2, true, false),
-            said(3, false, true),
-            said(4, true, true),
-        ];
-        assert_eq!(whole, expected);
     }
 }

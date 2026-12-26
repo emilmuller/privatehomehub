@@ -14,10 +14,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, ExternalPaths, Global, Hsla, SharedString, Stateful, Window, div, px, relative,
 };
-use hub_app::{Account, Doing, Offer, done_doing, failure, go_to, now_doing, online, seen_by, seen_by_icon};
+use hub_app::{Account, AskHub, Doing, Offer, done_doing, failure, go_to, now_doing, seen_by, seen_by_icon};
 use hub_client::{
     Session,
-    protocol::{Audience, NewFolder},
+    protocol::{Audience, Destination, NewFolder},
 };
 use hub_ui::{
     ActiveStyle, Button, Icon, StyledText, glass,
@@ -34,18 +34,11 @@ const DOING: &str = "uploads";
 /// At the same time. Two keep the line busy while the hub thinks about one of them.
 const AT_ONCE: usize = 2;
 
-/// Where files go.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Target {
-    pub space: Audience,
-    pub folder: Option<Uuid>,
-}
-
 struct Item {
     id: usize,
     name: SharedString,
     path: PathBuf,
-    target: Target,
+    target: Destination,
     size: u64,
     sent: Arc<AtomicU64>,
     state: State,
@@ -89,37 +82,36 @@ impl Uploads {
     }
 
     /// Uploads files, and folders with everything in them. `pictures` leaves out everything else.
-    pub fn add(&mut self, paths: Vec<PathBuf>, target: Target, pictures: bool, cx: &mut Context<Self>) {
+    pub fn add(&mut self, paths: Vec<PathBuf>, target: Destination, pictures: bool, cx: &mut Context<Self>) {
         self.looking = true;
         self.place = if pictures { photos::PHOTOS.id } else { FILES.id };
         let session = Account::session(cx);
-        let found = online(cx, async move {
-            let mut found = Vec::new();
-            for path in paths {
-                let result = if pictures {
-                    tokio::task::spawn_blocking(move || pictures_in(&path))
-                        .await
-                        .unwrap_or_else(|crashed| Err(crashed.into()))
-                        .map(|paths| {
-                            found.extend(paths.into_iter().map(|path| (path, target)));
-                        })
-                } else {
-                    all_in(&session, path, target, &mut found).await
-                };
-                if let Err(error) = result {
-                    tracing::warn!(%error, "a folder could not be read completely");
+        cx.ask(
+            async move {
+                let mut found = Vec::new();
+                for path in paths {
+                    let result = if pictures {
+                        tokio::task::spawn_blocking(move || pictures_in(&path))
+                            .await
+                            .unwrap_or_else(|crashed| Err(crashed.into()))
+                            .map(|paths| {
+                                found.extend(paths.into_iter().map(|path| (path, target)));
+                            })
+                    } else {
+                        all_in(&session, path, target, &mut found).await
+                    };
+                    if let Err(error) = result {
+                        tracing::warn!(%error, "a folder could not be read completely");
+                    }
                 }
-            }
-            let mut sized = Vec::new();
-            for (path, target) in found {
-                let size = tokio::fs::metadata(&path).await.map_or(0, |meta| meta.len());
-                sized.push((path, target, size));
-            }
-            sized
-        });
-        cx.spawn(async move |this, cx| {
-            let found = found.await;
-            this.update(cx, |this, cx| {
+                let mut sized = Vec::new();
+                for (path, target) in found {
+                    let size = tokio::fs::metadata(&path).await.map_or(0, |meta| meta.len());
+                    sized.push((path, target, size));
+                }
+                sized
+            },
+            |this, found, cx| {
                 this.looking = false;
                 // What went well before is no longer interesting.
                 if !this.busy() {
@@ -140,8 +132,8 @@ impl Uploads {
                 this.send_more(cx);
                 this.watch(cx);
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
@@ -211,13 +203,12 @@ impl Uploads {
             item.state = State::Sending;
             let (id, path, target, sent) = (item.id, item.path.clone(), item.target, item.sent.clone());
             let session = Account::session(cx);
-            let answer = online(cx, async move {
-                let progress = |progress: hub_client::Progress| sent.store(progress.sent, Ordering::Relaxed);
-                session.upload(&path, target.space, target.folder, progress).await
-            });
-            cx.spawn(async move |this, cx| {
-                let answer = answer.await;
-                this.update(cx, |this, cx| {
+            cx.ask(
+                async move {
+                    let progress = |progress: hub_client::Progress| sent.store(progress.sent, Ordering::Relaxed);
+                    session.upload(&path, target.space, target.parent, progress).await
+                },
+                move |this, answer, cx| {
                     let state = match answer {
                         Ok(_) => State::Done,
                         Err(error) => State::Failed(failure(&error, cx)),
@@ -227,8 +218,8 @@ impl Uploads {
                     }
                     this.send_more(cx);
                     cx.notify();
-                })
-            })
+                },
+            )
             .detach();
         }
     }
@@ -313,8 +304,8 @@ pub(crate) fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
 pub(crate) async fn all_in(
     session: &Session,
     path: PathBuf,
-    target: Target,
-    found: &mut Vec<(PathBuf, Target)>,
+    target: Destination,
+    found: &mut Vec<(PathBuf, Destination)>,
 ) -> std::io::Result<()> {
     if !path.is_dir() {
         found.push((path, target));
@@ -323,9 +314,9 @@ pub(crate) async fn all_in(
     let mut folders = vec![(path, target)];
     while let Some((path, target)) = folders.pop() {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let folder = NewFolder { space: target.space, parent: target.folder, name, keep_out_of_photos: false };
+        let folder = NewFolder { space: target.space, parent: target.parent, name, keep_out_of_photos: false };
         let folder = session.create_folder(&folder).await.map_err(std::io::Error::other)?;
-        let target = Target { folder: Some(folder.id), ..target };
+        let target = Destination { parent: Some(folder.id), ..target };
         let mut entries = tokio::fs::read_dir(&path).await?;
         while let Some(entry) = entries.next_entry().await? {
             let kind = entry.file_type().await?;
@@ -424,13 +415,13 @@ impl Render for Uploads {
 
 /// Asks which files of this computer a group should get, or whoever else will see them.
 pub fn ask_and_upload_for(space: Audience, window: &mut Window, cx: &mut App) {
-    pick::ask_for(Uploads::of(cx), Target { space, folder: None }, pick::Wanted::Files, window, cx);
+    pick::ask_for(Uploads::of(cx), Destination { space, parent: None }, pick::Wanted::Files, window, cx);
 }
 
 /// Lets people drop files on the page of a group.
 pub fn drop_for(page: Stateful<Div>, space: Audience, cx: &mut App) -> Stateful<Div> {
     let uploads = Uploads::of(cx);
-    drop_zone(page, uploads, Some(Target { space, folder: None }), false, cx)
+    drop_zone(page, uploads, Some(Destination { space, parent: None }), false, cx)
 }
 
 /// Lets people drop files on a page. Without a folder to put them in, they choose who may see them by where they drop
@@ -438,13 +429,13 @@ pub fn drop_for(page: Stateful<Div>, space: Audience, cx: &mut App) -> Stateful<
 pub fn drop_zone(
     page: Stateful<Div>,
     uploads: Entity<Uploads>,
-    folder: Option<Target>,
+    folder: Option<Destination>,
     pictures: bool,
     cx: &App,
 ) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
-    let half = |target: Target, icon: Icon, title: SharedString, text: &'static str| {
+    let half = |target: Destination, icon: Icon, title: SharedString, text: &'static str| {
         let uploads = uploads.clone();
         let (glow, line) = (c.selected, c.selected_border);
         div().id(title.clone()).relative().flex_1().rounded(px(28.)).child(glass(px(28.))).child(
@@ -471,20 +462,20 @@ pub fn drop_zone(
         )
     };
     let halves = match folder {
-        Some(target @ Target { space: Audience::Circle(_), folder: None }) => {
+        Some(target @ Destination { space: Audience::Circle(_), parent: None }) => {
             let title = format!("Drop to share with {}", seen_by(target.space, cx));
             vec![half(target, seen_by_icon(target.space), title.into(), "Everyone in the group can see the files.")]
         }
         Some(target) => vec![half(target, Icon::Upload, "Drop to upload".into(), "Files are added to this folder.")],
         None => vec![
             half(
-                Target { space: Audience::Home, folder: None },
+                Destination { space: Audience::Home, parent: None },
                 Icon::People,
                 "Everyone at home".into(),
                 "Anyone at home can see them.",
             ),
             half(
-                Target { space: Audience::Private, folder: None },
+                Destination { space: Audience::Private, parent: None },
                 Icon::Lock,
                 "Private".into(),
                 "Nobody else can see them, not even administrators.",

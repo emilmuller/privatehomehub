@@ -1,5 +1,6 @@
 //! Everything about getting in: on this computer, with passkeys, and where else somebody is signed in.
 
+mod browser;
 mod devices;
 mod emergency;
 mod here;
@@ -12,7 +13,7 @@ use hub_ui::{Icon, page};
 
 use self::{devices::Devices, emergency::Emergency, here::Here, passkeys::Passkeys};
 
-pub use devices::device_row;
+pub use devices::{ask_to_sign_out, device_row};
 
 pub const SECURITY: Section =
     Section::new("security", "Sign-in and security", Icon::Shield, |_, cx| cx.new(Security::new).into())
@@ -23,6 +24,7 @@ pub const SECURITY: Section =
             Part::of("Auto-lock", Icon::Lock),
             Part::of("Passkeys", Icon::Key),
             Part::of("Your devices", Icon::Devices),
+            Part::of("Sign in on a browser", Icon::Globe),
             Part::of("Emergency access", Icon::Key),
         ]);
 

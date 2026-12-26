@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Pixels, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::count};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
+use hub_app::{Account, AskHub, Loaded, failure, online, words::count};
 use hub_client::protocol::search::{EmbeddingModel, ModelServer, SearchModels, SearchStage, SearchStatus};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Notice, Picked, StyledText, Tone, motion::Appears, progress_ring,
-    smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Icon, LineAbove, Notice, Picked, StyledText, Tone,
+    form_block, motion::Appears, progress_ring, row, smooth,
 };
 use hub_views::models::{is_for_meaning, is_reranker};
 
@@ -122,26 +122,22 @@ impl Search {
         change(&mut models);
         (self.is_saving, self.problem) = (true, None);
         let session = Account::session(cx).clone();
-        let answer = online(cx, async move { session.change_search_models(&models).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_saving = false;
-                match answer {
-                    Ok(status) => {
-                        this.status = Loaded::Ready(status);
-                        this.connecting = None;
-                    }
-                    Err(error) => {
-                        let problem = Some(failure(&error, cx));
-                        match &mut this.connecting {
-                            Some(connecting) => connecting.problem = problem,
-                            None => this.problem = problem,
-                        }
+        cx.ask(async move { session.change_search_models(&models).await }, |this, answer, cx| {
+            this.is_saving = false;
+            match answer {
+                Ok(status) => {
+                    this.status = Loaded::Ready(status);
+                    this.connecting = None;
+                }
+                Err(error) => {
+                    let problem = Some(failure(&error, cx));
+                    match &mut this.connecting {
+                        Some(connecting) => connecting.problem = problem,
+                        None => this.problem = problem,
                     }
                 }
-                cx.notify();
-            });
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -265,6 +261,7 @@ impl Search {
         let stage = (!is_connecting).then(|| stage(status.stage, cx)).flatten();
         let problem = status.problem.clone().filter(|_| !is_connecting);
         self.card(
+            Icon::Search,
             "Embedding model",
             "Finds results by meaning, in other words and other languages too.",
             choice,
@@ -294,6 +291,7 @@ impl Search {
         );
         let problem = status.reranker_problem.clone().filter(|_| !is_connecting);
         self.card(
+            Icon::Named("sort"),
             "Reranker",
             "Sorts the top 20 results by relevance. Needs a graphics card to be fast enough.",
             choice,
@@ -307,6 +305,7 @@ impl Search {
     #[expect(clippy::too_many_arguments, reason = "two cards that look the same")]
     fn card(
         &self,
+        icon: Icon,
         title: &'static str,
         text: &'static str,
         choice: Choice,
@@ -315,48 +314,25 @@ impl Search {
         is_connecting: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        const GAP: Pixels = px(14.);
         let style = cx.style();
         let form = self.connecting.as_ref().filter(|_| is_connecting).map(|connecting| self.form(connecting, cx));
-        let words = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(230.))
-            .gap(px(2.))
-            .child(div().text_strong(&style).child(title))
-            .child(div().text_caption(&style).child(text));
-        Card::new().child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(GAP)
-                .child(div().flex().flex_wrap().items_center().gap(px(16.)).child(words).child(choice))
-                .child(smooth(SharedString::from(format!("{title} server"))).in_gap(GAP).children(server))
-                .child(smooth(SharedString::from(format!("{title} form"))).in_gap(GAP).children(form))
-                .children(below.into_iter().flatten()),
-        )
+        let icon = icon.size(px(20.)).text_color(style.colors.accent_text);
+        let below = below.into_iter().flatten();
+        Card::new()
+            .flush()
+            .child(row(icon, title, text, vec![choice.into_any_element()], true, cx))
+            .child(smooth(SharedString::from(format!("{title} server"))).children(server))
+            .child(smooth(SharedString::from(format!("{title} form"))).children(form))
+            .children(below.map(|words| div().px(CARD_EDGE).py(px(10.)).line_above(&style).child(words)))
     }
 
     /// The server that is in use.
     fn server(&self, job: Job, server: &ModelServer, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(Icon::Home.size(px(18.)).text_color(style.colors.accent_text))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_body(&style).truncate().child(server.model.clone()))
-                    .child(div().text_caption(&style).truncate().child(server.address.clone())),
-            )
-            .child(
-                Button::new("edit", "Edit")
-                    .on_click(cx.listener(move |this, _, window, cx| this.begin(job, window, cx))),
-            )
+        let icon = Icon::Home.size(px(20.)).text_color(cx.style().colors.accent_text);
+        let edit = Button::new("edit", "Edit")
+            .on_click(cx.listener(move |this, _, window, cx| this.begin(job, window, cx)))
+            .into_any_element();
+        row(icon, server.model.clone(), server.address.clone(), vec![edit], false, cx)
     }
 
     fn form(&self, connecting: &Connecting, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -382,10 +358,10 @@ impl Search {
             this.connecting = None;
             cx.notify();
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
+        let go = go.primary().busy(connecting.is_busy || self.is_saving).disabled(connecting.server(cx).is_none());
+        let cancel = Button::cancel("cancel").disabled(self.is_saving).on_click(cancel);
+        let rows = FormGroup::new()
+            .in_card()
             .child(
                 Field::new(&connecting.address, "Base URL")
                     .hint("A computer on your home network. The search reads private mail and messages."),
@@ -397,19 +373,8 @@ impl Search {
                     .error(connecting.problem.clone()),
             )
             .children(model)
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(Button::cancel("cancel").disabled(self.is_saving).on_click(cancel))
-                    .child(
-                        go.primary()
-                            .busy(connecting.is_busy || self.is_saving)
-                            .disabled(connecting.server(cx).is_none()),
-                    ),
-            )
-            .appears("form")
+            .child(form_block().flex().justify_end().gap(px(8.)).child(cancel).child(go));
+        div().child(rows).appears("form")
     }
 }
 

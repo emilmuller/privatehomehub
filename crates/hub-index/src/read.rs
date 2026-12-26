@@ -87,6 +87,37 @@ impl Index {
         keys.into_iter().find(|key| there.contains(key))
     }
 
+    /// Which of these are still there for this reader, whatever part of the hub keeps them.
+    pub async fn seen_by(&self, reader: &Reader, ids: &[Uuid]) -> HashSet<Uuid> {
+        let sources = self.sources();
+        let keys = sources.iter().flat_map(|source| ids.iter().map(|id| Key::new(source.name(), *id)));
+        self.are_there(reader, &keys.collect::<Vec<_>>()).await.into_iter().map(|key| key.id).collect()
+    }
+
+    /// Who has each of these, of everybody whose things can be found. If nobody can say, nobody has them.
+    pub async fn who_has(&self, keys: &[Key]) -> HashMap<Key, Vec<Audience>> {
+        let audiences: Vec<Audience> = self.0.places.lock().keys().copied().collect();
+        let sources = by_source(keys).into_iter().filter_map(|(name, ids)| Some((self.source(&name)?, ids)));
+        let asked = sources.flat_map(|(source, ids)| {
+            let ask = move |audience: &Audience| {
+                let (source, ids, audience) = (source.clone(), ids.clone(), *audience);
+                async move {
+                    let there = source.still_there(audience, &ids).await.unwrap_or_else(|error| {
+                        tracing::error!("Nobody knows who has something from {}: {error:#}", source.name());
+                        Vec::new()
+                    });
+                    there.into_iter().map(|id| (Key::new(source.name(), id), audience)).collect::<Vec<_>>()
+                }
+            };
+            audiences.iter().map(ask)
+        });
+        let mut who: HashMap<Key, Vec<Audience>> = HashMap::new();
+        for (key, audience) in futures::future::join_all(asked).await.into_iter().flatten() {
+            who.entry(key).or_default().push(audience);
+        }
+        who
+    }
+
     /// Which of these are still there for this reader. If nobody can say, they are not.
     pub async fn are_there(&self, reader: &Reader, keys: &[Key]) -> HashSet<Key> {
         let sources = by_source(keys).into_iter().filter_map(|(name, ids)| Some((self.source(&name)?, ids)));

@@ -5,21 +5,23 @@
 //! `hub_glass::spark` moves and draws them. The page around them is not built again for that, so the icon runs smoothly
 //! next to a long chat and doesn't slow it down, and at rest it costs nothing.
 
-use std::{sync::LazyLock, time::Instant};
+use std::sync::LazyLock;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, Bounds, DevicePixels, DynamicTexture, ElementId, Entity, ObjectFit, Pixels, Rgba,
-    SpringAnimation, Window, canvas, deferred, div, img, point, px, size, svg,
+    SpringAnimation, Window, canvas, div, img, point, px, size, svg,
 };
 use hub_glass::spark::{self, Look, Mood, PICTURE, REACH, Spark};
 use hub_icons::Layer;
 use uuid::Uuid;
+use web_time::Instant;
 
 use crate::{
     ActiveStyle, Colors,
     faces::face,
     icon,
+    in_front::foremost,
     motion::{USUAL_SPRING, mix, moves_in_lists},
 };
 
@@ -52,8 +54,9 @@ impl AssistantLight {
     }
 
     /// Where it belongs now: in the [`AssistantIcon`] with this `id`, or nowhere. The others leave their place empty.
+    /// A page says so while it is drawn, and isn't drawn again for what the light does there.
     pub fn stand_at(&self, place: Option<ElementId>, cx: &mut App) {
-        self.0.update(cx, |light, _| light.stand_at(place));
+        self.0.aside(cx, |light, _| light.stand_at(place));
     }
 }
 
@@ -155,7 +158,7 @@ impl RenderOnce for AssistantIcon {
                 },
                 |_, mut whole, window, cx| whole.paint(window, cx),
             );
-            return place.child(deferred(flies.absolute().inset_0()));
+            return place.child(foremost(flies.absolute().inset_0(), 0));
         }
         let whole = whole(size, window);
         if !is_shared {

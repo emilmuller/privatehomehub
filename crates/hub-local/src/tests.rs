@@ -1,9 +1,14 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use hub_client::protocol::ai::{
     computer::{ChangeKind, CommandState, Surroundings},
     computers::{Ask, ComputerCall, Step, Undone},
 };
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -24,6 +29,10 @@ struct Computer {
     told: mpsc::UnboundedReceiver<Happened>,
 }
 
+fn runner(place: &Path) -> Arc<Runner> {
+    Arc::new(Runner::new(place.join("tools"), place.join("commands")))
+}
+
 fn computer() -> Computer {
     let place = tempfile::tempdir().unwrap();
     let folder = place.path().join("mine");
@@ -38,6 +47,7 @@ fn computer() -> Computer {
         commands: Commands::new(tell, None),
         pages: Pages::new(place.path().join("browser")),
         python: Arc::new(Python::new(place.path().join("python"))),
+        runner: runner(place.path()),
         desks: Mutex::default(),
     };
     Computer { place, folder, tools, told }
@@ -50,8 +60,27 @@ impl Computer {
 
     async fn step_of(&self, answer: Uuid, call: &str, name: &str, input: Value) -> Outcome {
         let folder = self.folder.to_str().unwrap().to_owned();
+        let in_sandbox = name == "run_python" && hub_sandbox::is_possible();
         let (id, conversation, call, name) = (Uuid::now_v7(), Uuid::nil(), call.into(), name.into());
-        self.tools.perform(ComputerCall { id, conversation, call, answer, folder, name, input }).await
+        self.tools
+            .perform(ComputerCall { id, conversation, call, answer, folder, in_sandbox, elsewhere: None, name, input })
+            .await
+    }
+
+    /// Something in a folder that the person has allowed for it.
+    async fn does_elsewhere(&self, call: &str, folder: &Path, name: &str, input: Value) -> Outcome {
+        let call = ComputerCall {
+            id: Uuid::now_v7(),
+            conversation: Uuid::nil(),
+            call: call.into(),
+            answer: Uuid::nil(),
+            folder: self.folder.to_string_lossy().into_owned(),
+            in_sandbox: false,
+            elsewhere: Some(folder.to_string_lossy().into_owned()),
+            name: name.into(),
+            input,
+        };
+        self.tools.perform(call).await
     }
 
     async fn does(&self, name: &str, input: Value) -> Result<String, String> {
@@ -92,7 +121,7 @@ fn lines(from: usize, to: usize, first: &str, last: &str, text: &str) -> Value {
 }
 
 fn in_bash() -> bool {
-    matches!(crate::shell::Shell::here(), crate::shell::Shell::Bash(_))
+    cfg!(unix) || hub_shell::shell_name() == "Git Bash"
 }
 
 #[tokio::test]
@@ -108,6 +137,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         commands: Commands::new(tell, None),
         pages: Pages::new(here.place.path().join("other")),
         python: Arc::new(Python::new(here.place.path().join("python"))),
+        runner: runner(here.place.path()),
         desks: Mutex::default(),
     };
     let call = ComputerCall {
@@ -116,6 +146,8 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         call: String::new(),
         answer: Uuid::nil(),
         folder: here.folder.to_str().unwrap().into(),
+        in_sandbox: false,
+        elsewhere: None,
         name: "list_files".into(),
         input: json!({}),
     };
@@ -180,20 +212,32 @@ async fn it_finds_its_way_around() {
 }
 
 #[tokio::test]
-async fn it_reads_long_files_in_parts_and_learns_the_rules_on_the_way() {
+async fn steps_at_a_file_bring_the_rules_for_it() {
     let here = computer();
     here.put("AGENTS.md", "For everything");
     here.put("app/AGENTS.md", "Only tabs here");
+    for (name, input) in
+        [("write_file", json!({ "path": "app/a.txt", "text": "a" })), ("read_file", json!({ "path": "app/a.txt" }))]
+    {
+        let result = here.step("", name, input).await.unwrap();
+        let rules: Vec<_> = result.rules.iter().map(|rules| (&*rules.path, &*rules.text)).collect();
+        assert_eq!(rules, [("app/AGENTS.md", "Only tabs here")], "{name}");
+    }
+    here.put("b.txt", "b");
+    assert_eq!(here.step("", "read_file", json!({ "path": "b.txt" })).await.unwrap().rules, []);
+}
+
+#[tokio::test]
+async fn it_reads_long_files_in_parts() {
+    let here = computer();
     here.put("app/long.txt", &(1..=9000).map(|line| format!("line {line}\n")).collect::<String>());
     let first = here.does("read_file", json!({ "path": "app/long.txt" })).await.unwrap();
     assert!(first.starts_with("1\tline 1\n2\t") && first.len() < 30_000, "{}", first.len());
-    assert!(first.contains("[Rules for everything in app, from app/AGENTS.md:]\nOnly tabs here"));
-    assert!(!first.contains("For everything"));
     let next: usize =
         first.split("Continue with from_line ").nth(1).unwrap().split(']').next().unwrap().parse().unwrap();
     let second =
         here.does("read_file", json!({ "path": "app/long.txt", "from_line": next, "lines": 1 })).await.unwrap();
-    assert!(second.starts_with(&format!("{next}\tline {next}\n[")) && !second.contains("Only tabs"), "{second}");
+    assert!(second.starts_with(&format!("{next}\tline {next}\n[")), "{second}");
     assert!(
         here.does("read_file", json!({ "path": "app/long.txt", "from_line": 9001 }))
             .await
@@ -422,7 +466,7 @@ async fn it_works_with_what_runs_in_the_background() {
         match tokio::time::timeout(Duration::from_secs(5), here.told.recv()).await.unwrap().unwrap() {
             Happened::Now(now, _) => seen.push((now.number, now.state, now.printed)),
             Happened::News(_, news) => break news,
-            Happened::GoesOn(_) | Happened::Over(_) => {}
+            Happened::Over => {}
         }
     };
     assert!(news.now && news.text.contains("Command 2") && news.text.contains("ended. Exit code 4"), "{}", news.text);
@@ -530,4 +574,55 @@ async fn it_draws_in_the_folder_of_a_conversation() {
     assert!(here.step("", "list_files", json!({})).await.unwrap().is_all_own);
     here.put("mine.txt", "from somewhere else");
     assert!(!here.step("", "list_files", json!({})).await.unwrap().is_all_own);
+}
+
+#[tokio::test]
+async fn files_in_another_folder_that_somebody_allowed() {
+    let (here, there) = (computer(), tempfile::tempdir().unwrap());
+    let there = there.path().canonicalize().unwrap();
+    let there = PathBuf::from(there.to_string_lossy().trim_start_matches(r"\\?\"));
+    std::fs::write(there.join("bills.csv"), "may,12\n").unwrap();
+    let path = |name: &str| there.join(name).to_string_lossy().into_owned();
+
+    let refused = here.does("read_file", json!({ "path": path("bills.csv") })).await.unwrap_err();
+    assert!(refused.contains("outside"), "{refused}");
+    let read = here.does_elsewhere("1", &there, "read_file", json!({ "path": path("bills.csv") })).await.unwrap();
+    assert!(read.output.contains("may,12"), "{}", read.output);
+    let list = here.does_elsewhere("2", &there, "list_files", json!({ "path": path("") })).await.unwrap();
+    assert!(list.output.contains("bills.csv") && list.output.contains(&*there.to_string_lossy()), "{}", list.output);
+
+    // A new folder in it, and back again.
+    let new = there.join("2026");
+    let input = json!({ "path": path("2026/june.csv"), "text": "june,3\n" });
+    let written = here.does_elsewhere("3", &new, "write_file", input).await.unwrap();
+    assert_eq!(written.changes[0].path, "june.csv");
+    let step = |call: &str| vec![Step { conversation: Uuid::nil(), call: call.into() }];
+    let undo = |folder: &Path| {
+        let folder = folder.to_string_lossy().into_owned();
+        here.tools.answer(Ask::Undo { folder, steps: step("3"), again: false, anyway: false }, true)
+    };
+    assert!(undo(&there).await.is_err());
+    let undone: Undone = serde_json::from_value(undo(&new).await.unwrap()).unwrap();
+    assert_eq!(undone, Undone::Done(vec!["june.csv".into()]));
+    assert!(!new.join("june.csv").exists());
+
+    // The data of a hub stays out of reach, whatever somebody allows.
+    std::fs::create_dir_all(there.join("hub/secrets")).unwrap();
+    std::fs::create_dir_all(there.join("hub/files")).unwrap();
+    std::fs::write(there.join("hub/secrets/identity"), "secret").unwrap();
+    for (folder, name) in [("hub/secrets", "identity"), ("hub/files", "new.txt")] {
+        let input = json!({ "path": path(&format!("{folder}/{name}")), "text": "mine" });
+        let tool = if name == "identity" { "read_file" } else { "write_file" };
+        let refused = here.does_elsewhere("5", &there.join(folder), tool, input).await.unwrap_err();
+        assert!(refused.contains("belongs to the hub"), "{refused}");
+    }
+
+    // They were asked about the name that they saw.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc", there.join("link")).unwrap();
+        let input = json!({ "path": path("link/passwd") });
+        let refused = here.does_elsewhere("4", &there.join("link"), "read_file", input).await.unwrap_err();
+        assert!(refused.contains("leads to /etc"), "{refused}");
+    }
 }

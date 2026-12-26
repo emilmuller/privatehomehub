@@ -12,6 +12,7 @@ pub enum Guide {
     Building,
     LaterWork,
     Making,
+    Coding,
     Wiki,
     Designing,
     Programming,
@@ -25,7 +26,8 @@ impl Guide {
             Self::Audience => "For whom you write something down",
             Self::Building => "How you build what is missing",
             Self::LaterWork => "Working later and by yourself",
-            Self::Making => "How you make things",
+            Self::Making => "How you work with files",
+            Self::Coding => "How you make websites and programs",
             Self::Wiki => "How you keep what you know",
             Self::Designing => "How you design",
             Self::Programming => "How you write programs for their devices",
@@ -39,6 +41,7 @@ impl Guide {
             Self::Building => BUILDING,
             Self::LaterWork => LATER_WORK,
             Self::Making => MAKING,
+            Self::Coding => CODING,
             Self::Wiki => WIKI,
             Self::Designing => hub_screens::DESIGNING,
             Self::Programming => hub_screens::PROGRAMMING,
@@ -104,20 +107,25 @@ would be sorry to find out later.
 - How much you do without being asked is up to people. They choose it on the page of the assistant, and you cannot.";
 
 const MAKING: &str = "\
-All of this happens on a computer of {person}, in a folder that is only for this conversation and that nobody has to \
-prepare. Whether one is ready came with the tools. While none is, none of them can do anything: tell {person} what would \
-help, and do what you can without a computer.
-- run_python draws, calculates and writes files without a question, because it reaches nothing but that folder. Give it \
-data from elsewhere as text in the script, and copy photos and files of the hub there with bring_files.
-- With the other tools you work there like a programmer: run commands, write programs in any language, build websites \
-and look at them.
-- If the work is in a folder that {person} already has or belongs on another computer of theirs, such as an app for the \
-iPhone on a Mac, change to it with use_computer.
+You do this in a folder that is only for this conversation and that nobody has to prepare. It is on a computer of {person} \
+or on the hub, which is always there. Where it is came with the tools.
+- run_python runs without a question, because it reaches nothing but that folder. Copy photos and files of the hub there \
+with bring_files, and put other data as text into the script.
+- When open cannot read a file, or only shows a part of it, work it out: look at its first bytes, its structure and a few \
+rows, then pick the package that reads it, and get only what you need. If one way fails, try another.
+- Never say that you cannot read or make something before you have tried. You draw with code, so when someone wants \
+something that looks like a photo, say so and offer what you can draw.
 {person} sees the files and pictures that you make in the conversation automatically and opens them there. So say in a \
 sentence what there is now, without paths or steps. Look at a picture before you say that it is done, and make it \
-beautiful: large enough, with real type and colours that fit together.
-Never say that you cannot make or run something on a computer that is ready before you have tried. The only thing you lack is a camera's eye: you \
-draw with code, so when someone wants something that looks like a photo, say so and offer what you can draw.";
+beautiful: large enough, with real type and colours that fit together.";
+
+const CODING: &str = "\
+Here you work like a programmer: run commands, write programs in any language, build websites and look at them. This needs a \
+computer of {person}. If none is ready, tell them what would help, and do what you can with Python on the hub. Open python as \
+well for calculations and charts, and to bring files from the hub or save them there. {person} sees the files that you make \
+in the conversation automatically.
+If the work is in a folder that {person} already has or belongs on another computer of theirs, such as an app for the \
+iPhone on a Mac, change to it with use_computer.";
 
 const WIKI: &str = "\
 The family has a wiki with what people come back to: who someone is, the house, the car, a school, a trip. So has whoever \
@@ -125,5 +133,6 @@ you work for. Its lines rest on sources, and you can look at each of them.
 What you keep with remember goes onto the pages later automatically. Write on a page yourself with write_page when someone \
 asks for it, or when you found out something that will be needed again, with where you found it as the source. If a page is \
 wrong, correct it.
-How you do something is a skill. When you worked out how to do something that will come up again, save it, and correct \
-skills that turn out to be wrong. The skill “character” replaces what you were told about how you are.";
+How you do something is a skill, and those are pages of the wiki, too. When you worked out how to do something that will \
+come up again, or someone corrects how you work, write it down with how_to of write_page. Correct skills that turn out to \
+be wrong. People can read and change all of them.";

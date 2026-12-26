@@ -4,6 +4,7 @@
 //! Texts are [`Arc<str>`], because the rows are made anew with every word that comes.
 
 pub mod acts;
+pub mod begin;
 pub mod code;
 pub mod json;
 pub mod made;
@@ -11,7 +12,7 @@ pub mod mention;
 pub mod places;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -21,8 +22,8 @@ use hub_protocol::{
     activity::Sent,
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Computer, Content, Conversation,
-        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, SAID_NO,
-        STOPPED, WaitsFor,
+        ConversationDetails, ConversationKind, ConversationState, Draft, Effects, Entry, EntryBody, Made, Queued,
+        RunsOn, SAID_NO, STOPPED, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
         record::{Did, Record, WebPage},
     },
@@ -64,8 +65,6 @@ pub enum Row {
     Saved {
         number: usize,
         saved: Arc<[Saved]>,
-        /// What can be undone of it.
-        deeds: Arc<[Uuid]>,
     },
     /// The end of everything the AI did and said without anybody in between.
     Foot {
@@ -99,7 +98,7 @@ pub struct Turn {
     pub last: Option<Uuid>,
     /// What left the home, besides what the models read.
     pub sent: Vec<Sent>,
-    /// What it may have changed.
+    /// What it may have changed, which can be undone.
     pub deeds: Vec<Uuid>,
     /// The web pages that the answer is based on.
     pub sources: Vec<WebPage>,
@@ -136,6 +135,15 @@ impl From<FileChange> for ChangedFile {
 }
 
 impl Changed {
+    /// What the steps did on each computer, in the order in which they came to them.
+    pub fn on_each(steps: &[Step]) -> Vec<Self> {
+        let place = |step: &Step| step.changed_on.as_ref().map(|on| (on.device_id, on.folder.clone()));
+        let mut places: Vec<_> = steps.iter().filter(|step| !step.changes.is_empty()).map(place).collect();
+        let mut seen = HashSet::new();
+        places.retain(|one| seen.insert(one.clone()));
+        places.iter().map(|one| Self::by(steps.iter().filter(|step| place(step) == *one))).collect()
+    }
+
     pub fn by<'a>(steps: impl Iterator<Item = &'a Step>) -> Self {
         let mut calls = Vec::new();
         let mut files: BTreeMap<&str, ChangedFile> = BTreeMap::new();
@@ -314,6 +322,8 @@ pub struct Step {
     /// What it did to files on somebody's computer.
     pub changes: Arc<[FileChange]>,
     pub changed_on: Option<Computer>,
+    /// The computer that it ran on. Nothing for what the hub did.
+    pub runs_on: Option<RunsOn>,
     /// The command that it started there, while it runs.
     pub command: Option<Arc<RunningCommand>>,
     /// What left the home with it.
@@ -382,6 +392,17 @@ impl Step {
         self.state == StepState::Failed
     }
 
+    /// Whether there is more to see than its words. In a chat with others, what is behind a step comes only when somebody
+    /// wants to see it.
+    pub fn has_more(&self, is_in_chat: bool) -> bool {
+        let is_known = !(self.input.is_empty()
+            && self.output.is_empty()
+            && self.changes.is_empty()
+            && self.sent.is_empty()
+            && self.record.acts.is_empty());
+        self.kind != StepKind::Thinking && (is_known || (is_in_chat && !self.call.is_empty()))
+    }
+
     /// What it does, or did once it is over.
     pub fn words(&self) -> Arc<str> {
         match self.state {
@@ -390,6 +411,12 @@ impl Step {
             _ => self.title.clone(),
         }
     }
+}
+
+/// The computers that steps ran on, each once, in the order in which they came to them.
+pub fn computers_of(steps: &[Step]) -> Vec<&RunsOn> {
+    let mut seen = HashSet::new();
+    steps.iter().filter_map(|step| step.runs_on.as_ref()).filter(|on| seen.insert(on.device_id)).collect()
 }
 
 /// What the hub and the AI call a step while it runs, and what it is called afterwards.
@@ -516,8 +543,8 @@ enum Piece {
         built: Option<Built>,
         shown: Option<Shown>,
     },
-    /// With what a helper has to say.
-    Notice(Arc<str>, Option<Arc<str>>),
+    /// With what a helper has to say, and what it did.
+    Notice(Arc<str>, Option<Arc<str>>, Effects),
     Interrupted,
     Shortened,
     /// With what the model wrote.
@@ -567,6 +594,7 @@ struct Came {
     pictures: Arc<[Seen]>,
     changes: Arc<[FileChange]>,
     changed_on: Option<Computer>,
+    ran_on: Option<RunsOn>,
     paper: Option<Uuid>,
     sent: Arc<[Sent]>,
     deed: Option<Uuid>,
@@ -650,6 +678,7 @@ impl Talk {
             effort: None,
             project: None,
             computer: None,
+            also_on: Vec::new(),
             task: None,
             archived: false,
             created_at: at,
@@ -750,7 +779,12 @@ impl Talk {
     }
 
     pub fn is_working(&self) -> bool {
-        self.conversation.state == ConversationState::Working || !self.sending.is_empty()
+        self.conversation.state == ConversationState::Working || !self.sending.is_empty() || self.begins()
+    }
+
+    /// Whether the hub has a message that the AI starts with now, and has not said yet that it is at work.
+    fn begins(&self) -> bool {
+        self.queued.iter().any(|queued| self.next == Some(queued.id))
     }
 
     /// What it does right now, and how many letters of its answer there are.
@@ -759,6 +793,7 @@ impl Talk {
         // After its last word, the hub says in a moment that it is done.
         let has_spoken = self.draft == Draft::default()
             && self.sending.is_empty()
+            && !self.begins()
             && matches!(self.pieces.iter().rfind(|piece| !matches!(piece, Piece::Made(..))), Some(Piece::Text(_)));
         let doing = match self.is_working() {
             true if has_spoken || !self.draft.text.trim().is_empty() => Doing::Speaking,
@@ -848,8 +883,8 @@ impl Talk {
                 self.queued.retain(|queued| queued.content != content);
                 self.pieces.push(Piece::Person(said(&content, None)));
             }
-            EntryBody::Notice { text, report } => {
-                self.pieces.push(Piece::Notice(text.into(), report.map(Into::into)));
+            EntryBody::Notice { text, report, effects } => {
+                self.pieces.push(Piece::Notice(text.into(), report.map(Into::into), effects));
             }
             EntryBody::Ai { parts, interrupted, made } => {
                 self.pieces.extend(parts.into_iter().filter_map(piece));
@@ -866,8 +901,20 @@ impl Talk {
     /// Takes in what came back from a call. The hub says it as soon as the call is done, and again as an entry when all
     /// calls that the AI made together are.
     fn done(&mut self, result: EntryBody) {
-        let EntryBody::Result { call, output, failed, pictures, changes, changed_on, paper, sent, deed, saved, record } =
-            result
+        let EntryBody::Result {
+            call,
+            output,
+            failed,
+            pictures,
+            changes,
+            changed_on,
+            ran_on,
+            paper,
+            sent,
+            deed,
+            saved,
+            record,
+        } = result
         else {
             return;
         };
@@ -875,7 +922,19 @@ impl Talk {
         let pictures = pictures.into_iter().filter_map(Seen::read).collect();
         let (changes, record) = (changes.into(), Arc::new(record));
         let (output, sent, saved) = (output.into(), sent.into(), saved.into());
-        let came = Came { output, has_failed: failed, pictures, changes, changed_on, paper, sent, deed, saved, record };
+        let came = Came {
+            output,
+            has_failed: failed,
+            pictures,
+            changes,
+            changed_on,
+            ran_on,
+            paper,
+            sent,
+            deed,
+            saved,
+            record,
+        };
         self.results.insert(call, came);
     }
 
@@ -941,6 +1000,7 @@ impl Talk {
                         pictures: came.pictures,
                         changes: came.changes,
                         changed_on: came.changed_on,
+                        runs_on: came.ran_on.or_else(|| runs?.runs_on.clone()),
                         command: self.commands.get(id).cloned(),
                         sent: came.sent,
                         saved: came.saved,
@@ -972,7 +1032,7 @@ impl Talk {
                     rows.turn.took += made.milliseconds;
                     rows.turn.last = *wrote;
                 }
-                Piece::Notice(text, Some(report)) => {
+                Piece::Notice(text, Some(report), Effects { sent, deed, saved }) => {
                     rows.finish();
                     // The rest of what happens by itself are commands on somebody's computer.
                     let kind = match () {
@@ -981,11 +1041,22 @@ impl Talk {
                         () if text.starts_with("New email from ") => StepKind::Mail,
                         () => StepKind::Computer,
                     };
-                    rows.step(Step { kind, title: text.clone(), output: report.clone(), ..Step::default() });
+                    // What a helper did belongs to the answer that is based on its report.
+                    rows.turn.sent.extend(sent.iter().cloned());
+                    rows.turn.deeds.extend(deed);
+                    saved.iter().cloned().for_each(|one| one.add_to(&mut rows.saved));
+                    rows.step(Step {
+                        kind,
+                        title: text.clone(),
+                        output: report.clone(),
+                        sent: sent.clone().into(),
+                        saved: saved.clone().into(),
+                        ..Step::default()
+                    });
                     // Why it does something is not a part of what it does.
                     rows.has_begun = matches!(kind, StepKind::Time | StepKind::Mail);
                 }
-                Piece::Notice(text, None) => {
+                Piece::Notice(text, None, _) => {
                     rows.finish();
                     rows.push(Row::Notice(text.clone()));
                 }
@@ -1010,8 +1081,7 @@ impl Talk {
             rows.at = last;
         }
         // With a message that begins something new, what was before is done, even if the hub is already at work on it.
-        let begins = self.queued.iter().any(|queued| self.next == Some(queued.id));
-        if begins || !self.is_working() && self.conversation.state != ConversationState::Waiting {
+        if self.begins() || !self.is_working() && self.conversation.state != ConversationState::Waiting {
             rows.finish();
         }
         // Nobody should have to wait for the end to see what is saved already. A question or what they say next is below it.
@@ -1038,7 +1108,7 @@ impl Talk {
             rows.date();
         }
         // There is always a sign that something goes on, and always in the same line.
-        if (self.is_working() || begins) && self.draft.text.trim().is_empty() && !rows.shows_work() {
+        if self.is_working() && self.draft.text.trim().is_empty() && !rows.shows_work() {
             match rows.all.last() {
                 Some(Row::Work { .. }) => {
                     rows.step(Step { began: since, ..thought(Arc::default(), StepState::Running) });
@@ -1076,7 +1146,10 @@ impl Talk {
             | WaitsFor::WhoSees { .. }
             | WaitsFor::Folder { .. }
             | WaitsFor::Preview { .. }
-            | WaitsFor::TakeOver { .. } => true,
+            | WaitsFor::TakeOver { .. }
+            | WaitsFor::Form { .. }
+            | WaitsFor::Connect { .. }
+            | WaitsFor::SignIn(_) => true,
             WaitsFor::Computer { .. } => false,
         };
         self.calls.iter().filter(move |call| call.waits_for.as_ref().is_some_and(is_for_people))
@@ -1150,8 +1223,8 @@ impl Rows {
         // It belongs to what was said last, not to what comes now.
         let at = self.dates.last().copied().unwrap_or(self.at);
         self.all.extend(self.built.drain(..).map(Row::Built));
-        let changed = Changed::by(self.did.drain(..).collect::<Vec<_>>().iter());
-        if !changed.is_empty() {
+        let did = std::mem::take(&mut self.did);
+        for changed in Changed::on_each(&did) {
             self.push(Row::Changed { number: self.turns, changed: Arc::new(changed) });
         }
         self.show_saved();
@@ -1170,8 +1243,7 @@ impl Rows {
     /// What it saved so far. It may still be at work.
     fn show_saved(&mut self) {
         if !self.saved.is_empty() {
-            let (saved, deeds) = (self.saved.clone().into(), self.turn.deeds.clone().into());
-            self.push(Row::Saved { number: self.turns, saved, deeds });
+            self.push(Row::Saved { number: self.turns, saved: self.saved.clone().into() });
         }
     }
 
@@ -1309,10 +1381,11 @@ impl StepKind {
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" => Self::Web,
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
-            | "browser_sites" => Self::Browser,
+            | "browser_sites" | "visit_site" => Self::Browser,
             "search" => Self::Search,
-            "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember" | "forget"
-            | "use_people" | "use_history" => Self::Knowledge,
+            "write_page" | "leave_out" | "save_detail" | "remember" | "forget" | "use_people" | "use_history" => {
+                Self::Knowledge
+            }
             "create_schedule" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,

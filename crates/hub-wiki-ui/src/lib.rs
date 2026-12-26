@@ -2,12 +2,11 @@
 //!
 //! [`page`] has the list of all pages, and beside it one of these: the [`overview`], the [`memories`], the
 //! [`instructions`], a page to read
-//! ([`whole`]) or a page to write ([`editor`]). What several audiences have written about the same is one page here, as
-//! [`subject`] says, and [`reading`] is one of its parts. `hub_views::wiki` makes something to draw of the lines of a page,
-//! [`source`] opens what they are known from, and [`sign`] is the picture that a page is known by. What can be done with a
-//! page is in [`deeds`].
+//! ([`whole`]), a page to write ([`editor`]), or the [`tables`] of the databases. What several audiences have written about
+//! the same is one page here, and [`reading`] is one of its parts. [`pages`] knows all of them. `hub_views::wiki` says what
+//! belongs together, makes something to draw of the lines of a page and changes them, [`source`] opens what they are known
+//! from, and [`sign`] is the picture that a page is known by. What can be done with a page is in [`deeds`].
 
-mod change;
 mod deeds;
 mod editor;
 mod instructions;
@@ -15,18 +14,18 @@ mod live;
 mod memories;
 mod overview;
 mod page;
+mod pages;
 mod reading;
 mod sign;
 mod source;
-mod subject;
-mod tree;
+mod standing;
+mod tables;
 mod whole;
-mod words;
 
 use std::rc::Rc;
 
 use gpui_kit::{App, SharedString, Window};
-use hub_app::{Go, Reference, Section, Thing, show};
+use hub_app::{Go, Part, Reference, Section, Thing, show};
 use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
@@ -37,11 +36,31 @@ use uuid::Uuid;
 pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| WikiPages::of(window, cx).into())
     .about("Facts about your family and home")
     .size(SIZE.0, SIZE.1)
+    .parts(&[
+        Part::of("Instructions", INSTRUCTIONS).entered(enter_instructions),
+        Part::of("Skills", Icon::Idea).entered(enter_instructions),
+        Part::of("Memories", Icon::Notes).entered(enter_memories),
+        Part::of("Tables", Icon::Table).entered(enter_tables),
+    ])
     .things(|key, _| Some(thing_at(Here::from_key(key)?, "Wiki".into())))
     .opens(opens)
     .creates("New page", |window, cx| {
         WikiPages::of(window, cx).update(cx, |page, cx| page.new_page(window, cx));
     });
+
+const INSTRUCTIONS: Icon = Icon::Named("checklist");
+
+fn enter_instructions(window: &mut Window, cx: &mut App) {
+    WikiPages::of(window, cx).update(cx, |page, cx| page.go(Here::Instructions, window, cx));
+}
+
+fn enter_memories(window: &mut Window, cx: &mut App) {
+    WikiPages::of(window, cx).update(cx, |page, cx| page.go(Here::Memories(None), window, cx));
+}
+
+fn enter_tables(window: &mut Window, cx: &mut App) {
+    WikiPages::of(window, cx).update(cx, |page, cx| page.go(Here::Tables, window, cx));
+}
 
 const SIZE: (f32, f32) = (1180., 780.);
 
@@ -50,8 +69,9 @@ const LIST: (&str, f32) = ("wiki-list", 260.);
 
 /// The wiki with this in front, for a window or a tab of its own.
 fn thing_at(here: Here, title: SharedString) -> Thing {
-    let make = move |window: &mut Window, cx: &mut App| WikiPages::at(here, window, cx);
-    Thing::new(here.key(), title, WIKI.icon, SIZE, make)
+    let key = here.key();
+    let make = move |window: &mut Window, cx: &mut App| WikiPages::at(here.clone(), window, cx);
+    Thing::new(key, title, WIKI.icon, SIZE, make)
 }
 
 /// Opens a page of the wiki, from anywhere in the app.
@@ -68,5 +88,5 @@ fn opens(reference: &Reference, _: &App) -> Option<Go> {
         _ => return None,
     };
     let title: SharedString = "Wiki".into();
-    Some(Rc::new(move |_, cx| show(thing_at(here, title.clone()), cx)))
+    Some(Rc::new(move |_, cx| show(thing_at(here.clone(), title.clone()), cx)))
 }

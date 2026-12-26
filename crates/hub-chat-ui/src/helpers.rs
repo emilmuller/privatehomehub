@@ -15,13 +15,14 @@ use hub_ui::{
 };
 use hub_views::{
     conversation::{acts::time, conversation_of},
-    models::effort_name,
+    models::with_effort,
 };
 use uuid::Uuid;
 
 use crate::{
     assistant::{Assistant, Trouble},
     composer::WIDEST,
+    hands,
     page::{Page, thing_of},
 };
 
@@ -177,7 +178,8 @@ impl Helpers {
         let now = match chat.state {
             ConversationState::Working => helper.doing.clone().unwrap_or_else(|| "Thinking".into()),
             ConversationState::Waiting => {
-                chat.asks.clone().or(helper.doing.clone()).unwrap_or_else(|| "Waiting for an answer".into())
+                let why = chat.asks.clone().or(chat.problem.clone()).or(helper.doing.clone());
+                why.unwrap_or_else(|| "Waiting for an answer".into())
             }
             ConversationState::Failed => chat.problem.clone().unwrap_or_else(|| "Failed".into()),
             ConversationState::Idle if helper.was_stopped => "Stopped".into(),
@@ -186,8 +188,8 @@ impl Helpers {
         let since = if chat.state == ConversationState::Working { self.at.elapsed().as_millis() as u64 } else { 0 };
         // In whole seconds, so that nothing flickers.
         let took = time((helper.milliseconds + since) / 1000 * 1000);
-        let model = helper.by.as_ref().map(|by| format!("{}, {}", by.name, effort_name(helper.effort)));
-        let place = chat.computer.as_ref().map_or("Hub".to_owned(), |computer| computer.name.clone());
+        let model = helper.by.as_ref().map(|by| with_effort(&by.name, helper.effort));
+        let place = chat.computer.as_ref().map_or("Hub".into(), |computer| hands::name_of(computer, cx).to_string());
         let cost = (helper.dollars > 0.).then(|| dollars(helper.dollars));
         let facts: Vec<String> = [Some(place), model, Some(took), cost].into_iter().flatten().collect();
         let stop = is_busy(helper).then(|| {
@@ -336,7 +338,7 @@ impl Render for Whole {
 impl Page {
     /// The helpers of the open chat, for as long as one of them works.
     pub(crate) fn helpers_now(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let chat = self.open_id(cx)?;
+        let chat = self.open_id()?;
         if self.helpers.as_ref().is_none_or(|helpers| helpers.read(cx).of != chat) {
             let helpers = cx.new(|cx| Helpers::new(chat, cx));
             cx.observe(&helpers, |_, _, cx| cx.notify()).detach();

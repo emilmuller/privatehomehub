@@ -1,23 +1,20 @@
 //! What goes on with the files somebody chose, whichever page they are on.
 
-use std::{collections::HashSet, path::PathBuf, pin::pin, rc::Rc, sync::Arc, time::Duration};
+use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc};
 
-use futures::{FutureExt, Stream};
+use futures::FutureExt;
 use gpui_kit::{App, Context, SharedString, Task, Window};
 use hub_app::{
-    Account, Doing, ask_files, ask_folders, done_doing, failure, folder, follow, go_to, keep, now_doing, online, words,
+    Account, AskHub, Doing, Step, ask_files, ask_folders, done_doing, failure, folder, follow_work, go_to, keep,
+    now_doing,
 };
-use hub_client::Error;
-use hub_import::{Choices, Found, Hints, Import, Outcome, Progress, State, Unfinished, give_up, look, unfinished};
+use hub_import::{Choices, Found, Hints, Import, Outcome, Progress, Unfinished, give_up, look, unfinished};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::BRING;
 
 const DOING: &str = "import";
-
-/// The hub takes several small photos in a moment. Nobody can read that fast.
-const TELL: Duration = Duration::from_millis(200);
 
 pub enum Now {
     Nothing,
@@ -43,11 +40,6 @@ pub struct Importer {
     pub trouble: Option<SharedString>,
     /// Dropping it stops the work.
     work: Option<Task<()>>,
-}
-
-enum Step {
-    Now(Progress),
-    Ended(Result<(Outcome, HashSet<Uuid>), Error>),
 }
 
 impl Importer {
@@ -86,10 +78,9 @@ impl Importer {
         self.trouble = None;
         let hints = hints(cx);
         let chosen = paths.clone();
-        let found = online(cx, async move { tokio::task::spawn_blocking(move || look(paths, &hints)).await });
-        self.work = Some(cx.spawn(async move |this, cx| {
-            let found = found.await;
-            let _ = this.update(cx, |this, cx| {
+        self.work = Some(cx.ask(
+            async move { tokio::task::spawn_blocking(move || look(paths, &hints)).await },
+            move |this, found, cx| {
                 match found {
                     Err(crashed) => {
                         tracing::error!(%crashed, "files could not be looked at");
@@ -105,8 +96,8 @@ impl Importer {
                     }
                 }
                 cx.notify();
-            });
-        }));
+            },
+        ));
         cx.notify();
     }
 
@@ -141,14 +132,16 @@ impl Importer {
             }
         };
         self.tell(import.progress().borrow().clone(), cx);
-        let mut steps = follow(cx, steps(import));
+        let progress = import.progress();
+        let work = async move { import.run().await.map(|outcome| (outcome, import.photos())) };
+        let mut steps = follow_work(cx, progress, work);
         self.work = Some(cx.spawn(async move |this, cx| {
             while let Some(step) = steps.recv().await {
                 let told = this.update(cx, |this, cx| {
                     match step {
                         Step::Now(progress) => this.tell(progress, cx),
                         Step::Ended(Ok((outcome, photos))) => {
-                            let words = summary(&outcome).into();
+                            let words = outcome.in_words().into();
                             done_doing(DOING, Some(("Import complete".into(), words)), cx);
                             this.now = Now::Done { outcome, photos: Arc::new(photos) };
                         }
@@ -171,8 +164,8 @@ impl Importer {
         let doing = Doing {
             id: DOING,
             name: BRING.name.into(),
-            words: how_far(&progress).into(),
-            share: Some(share(&progress)),
+            words: progress.in_words().into(),
+            share: Some(progress.share()),
             place: BRING.id,
             open: Rc::new(|cx| go_to(BRING.id, cx)),
         };
@@ -193,28 +186,6 @@ impl Importer {
         }
         self.now = Now::Nothing;
         cx.notify();
-    }
-}
-
-/// Runs for as long as somebody reads it.
-fn steps(import: Import) -> impl Stream<Item = Step> + Send {
-    async_stream::stream! {
-        let mut progress = import.progress();
-        let mut tick = tokio::time::interval(TELL);
-        let mut run = pin!(import.run());
-        loop {
-            tokio::select! {
-                outcome = &mut run => {
-                    yield Step::Ended(outcome.map(|outcome| (outcome, import.photos())));
-                    return;
-                }
-                _ = tick.tick() => {}
-            }
-            if progress.has_changed().unwrap_or(false) {
-                let now = progress.borrow_and_update().clone();
-                yield Step::Now(now);
-            }
-        }
     }
 }
 
@@ -247,52 +218,4 @@ pub fn ask(folders: bool, window: &Window, cx: &mut App) {
         }
     })
     .detach();
-}
-
-/// Photos take the most time by far, so everything else hardly counts next to them.
-pub fn share(progress: &Progress) -> f32 {
-    let parts = [(progress.photos, 100), (progress.files, 100), (progress.calendars, 20), (progress.messages, 1)];
-    let (done, of) =
-        parts.iter().fold((0, 0), |(done, of), (count, weight)| (done + count.done * weight, of + count.of * weight));
-    done as f32 / of.max(1) as f32
-}
-
-pub fn how_far(progress: &Progress) -> String {
-    if progress.state == State::Waiting {
-        return "Can't connect to your hub. The import will continue automatically".into();
-    }
-    let (photos, messages, files) = (progress.photos, progress.messages, progress.files);
-    if messages.done < messages.of {
-        format!("{} remaining", words::many(messages.of - messages.done, "message", "messages"))
-    } else if photos.done < photos.of {
-        format!("{} remaining", words::many(photos.of - photos.done, "photo or video", "photos and videos"))
-    } else if files.done < files.of {
-        format!("{} remaining", words::many(files.of - files.done, "file", "files"))
-    } else {
-        "Finishing up".into()
-    }
-}
-
-/// What came of it, in a sentence.
-pub fn summary(outcome: &Outcome) -> String {
-    let counts = [
-        (outcome.photos, "photo or video", "photos and videos"),
-        (outcome.events, "new event", "new events"),
-        (outcome.messages, "old message", "old messages"),
-        (outcome.files, "other file", "other files"),
-        (outcome.entries, "new entry in lists and other data", "new entries in lists and other data"),
-        (outcome.pages, "new wiki page", "new wiki pages"),
-        (outcome.assistant, "chat with the assistant", "chats with the assistant"),
-        (outcome.posts, "post", "posts"),
-    ];
-    let parts: Vec<_> = counts
-        .iter()
-        .filter(|(count, ..)| *count > 0)
-        .map(|(count, one, more)| words::many(*count, one, more))
-        .collect();
-    match parts.as_slice() {
-        [] => "No new items. Everything was already imported".into(),
-        [one] => one.clone(),
-        [parts @ .., last] => format!("{} and {last}", parts.join(", ")),
-    }
 }

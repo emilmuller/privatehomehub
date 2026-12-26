@@ -1,31 +1,101 @@
 //! Tools that work on the person's own computer. The app there does the work, see the crate `hub-local`. How much of it
-//! happens without a question is up to the person, see [`Freedom`].
+//! happens without a question is up to the person, see [`Freedom`]. Some of them also work [on the hub](super::ON_THE_HUB).
 
 use std::net::IpAddr;
 
 use hub_protocol::ai::{
-    ConversationKind, Freedom, WaitsFor,
+    Computer, Conversation, ConversationKind, Freedom, WaitsFor,
     computer::{Edit, FileAt, FindIn, FolderAt, LookAtCommand, NewFile, Program, PythonScript, StopCommand},
+    computers::THE_HUB,
     page::PageUse,
 };
 use reqwest::Url;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
     Failure, Job, Output, Request, Work,
     commands::{Judged, Reach, judge},
+    other_folder::{self, other_folder},
 };
-use crate::books::Talk;
+use crate::{books::Talk, workspace};
 
 const ONLY_LOOKING: &str = "This folder is read-only: look and plan, but change nothing. Tell the person what you \
                             would do. They can allow changes with the menu below the conversation";
 
 const ONLY_DIRECTLY: &str = "Tools for the computer have to be called directly, not from a script";
 
-fn device(work: &Work) -> Option<WaitsFor> {
-    work.talk.shown.computer.as_ref().map(|computer| WaitsFor::Computer { device_id: computer.device_id })
+/// What a tool for a computer has to do, and on which one.
+#[derive(Deserialize, JsonSchema)]
+pub struct There<T> {
+    // What it is for stands with the list of computers, and not once more with each tool.
+    #[serde(default)]
+    computer: Option<String>,
+    #[serde(flatten)]
+    pub what: T,
+}
+
+/// Only people with several computers have to say which one is meant.
+pub(super) fn without_choice(schema: &mut Value) {
+    if let Some(Value::Object(fields)) = schema.get_mut("properties") {
+        fields.remove(COMPUTER);
+    }
+}
+
+const COMPUTER: &str = "computer";
+
+impl<T> There<T> {
+    /// The place where it happens. The hub gives the conversation one before it calls these tools.
+    pub fn place<'a>(&self, work: &'a Work) -> Result<&'a Computer, Failure> {
+        let missing = || Failure(ONLY_DIRECTLY.into());
+        place_called(&work.talk.shown, self.computer.as_deref()).ok_or_else(missing)
+    }
+
+    /// The same for what the hub itself doesn't do.
+    fn computer<'a>(&self, work: &'a Work) -> Result<&'a Computer, Failure> {
+        let place = self.place(work)?;
+        if place.device_id == THE_HUB { Err(Failure(NOT_ON_THE_HUB.into())) } else { Ok(place) }
+    }
+}
+
+const NOT_ON_THE_HUB: &str = "The hub itself doesn't do this. Name one of the person's own computers in `computer` if there \
+    is one, or do it with run_python";
+
+const ONLY_THIS_FOLDER: &str = "On the hub you only reach the folder of this conversation. Bring files of the home there with \
+    bring_files, or open them with open";
+
+/// The place with this name, or the main one.
+fn place_called<'a>(talk: &'a Conversation, name: Option<&str>) -> Option<&'a Computer> {
+    match name.map(plain).filter(|name| !name.is_empty()) {
+        Some(name) => talk.places().find(|place| plain(&place.name) == name),
+        None => talk.computer.as_ref(),
+    }
+}
+
+/// Models put names into quotes, and write them in their own way.
+fn plain(name: &str) -> String {
+    name.trim().trim_matches(['“', '”', '"']).to_lowercase()
+}
+
+/// The computer that a call is for, if it names one.
+fn named_in(input: &Value) -> Option<&str> {
+    input.get(COMPUTER)?.as_str()
+}
+
+/// Where a call happens. None if the conversation has no place there yet.
+pub fn place_of<'a>(talk: &'a Conversation, input: &Value) -> Option<&'a Computer> {
+    place_called(talk, named_in(input))
+}
+
+/// The computer that a call needs a place on. None for whichever suits best.
+pub async fn wanted(work: &Work, input: &Value) -> Result<Option<Uuid>, Failure> {
+    named(work, named_in(input)).await
+}
+
+fn device(place: &Computer, in_sandbox: bool) -> Option<WaitsFor> {
+    Some(WaitsFor::Computer { device_id: place.device_id, in_sandbox })
 }
 
 /// Stands for the folders that conversations have got for themselves.
@@ -33,30 +103,21 @@ pub const OWN_FOLDERS: &str = "own";
 
 /// What is allowed for good counts for one folder on one computer, or for all that conversations have for themselves
 /// there. Nobody wants to allow the same again in every conversation.
-fn keys(work: &Work, what: &[String]) -> Vec<String> {
-    let Some(computer) = &work.talk.shown.computer else { return vec![] };
-    let folder = if computer.is_own { OWN_FOLDERS } else { &computer.folder };
-    what.iter().map(|what| format!("computer:{}:{folder}:{what}", computer.device_id)).collect()
-}
-
-fn freedom(work: &Work) -> Freedom {
-    work.talk.shown.computer.as_ref().map(|computer| computer.freedom).unwrap_or_default()
-}
-
-fn place(work: &Work) -> &str {
-    work.talk.shown.computer.as_ref().map(|computer| computer.name.as_str()).unwrap_or("your computer")
+pub(super) fn key(place: &Computer, what: &str) -> String {
+    let folder = if place.is_own { OWN_FOLDERS } else { &place.folder };
+    format!("computer:{}:{folder}:{what}", place.device_id)
 }
 
 type Asked = Result<Option<Request>, Failure>;
 
 /// Every change can be undone, except for what the change sets off.
-pub(super) fn to_change(work: &Work, path: &str, question: String, details: String) -> Asked {
+pub(super) fn to_change(place: &Computer, path: &str, question: String, details: String) -> Asked {
     let sets_off = runs_by_itself(path);
-    match freedom(work) {
+    match place.freedom {
         Freedom::Look => Err(Failure(ONLY_LOOKING.into())),
         Freedom::Files | Freedom::Everything if !sets_off => Ok(None),
         _ => Ok(Some(Request {
-            keys: keys(work, &[if sets_off { format!("write {path}") } else { "write".into() }]),
+            keys: vec![key(place, &if sets_off { format!("write {path}") } else { "write".into() })],
             question,
             details,
             can_always: !sets_off,
@@ -68,14 +129,14 @@ pub(super) fn to_change(work: &Work, path: &str, question: String, details: Stri
 /// A page that only shows what lies on this computer is part of looking. Whatever it reaches on the internet could learn
 /// what is in the folder, so somebody has to allow each host, unless everything is allowed there and nothing else is
 /// known here that is private. Fonts and libraries are left to `hub-local`.
-fn to_see(work: &Work, input: &PageUse) -> Asked {
+fn to_see(work: &Work, place: &Computer, input: &PageUse) -> Asked {
     let opened = input.open.as_deref().and_then(|open| Url::parse(open.trim()).ok());
     let opened = opened.filter(|url| matches!(url.scheme(), "http" | "https") && !is_this_computer(url));
     let opened = opened.and_then(|url| url.host_str().map(str::to_owned));
     let mut hosts: Vec<String> = opened.into_iter().chain(input.hosts.iter().map(|host| host.to_lowercase())).collect();
     hosts.sort();
     hosts.dedup();
-    if hosts.is_empty() || freedom(work) == Freedom::Everything && !work.is_private() {
+    if hosts.is_empty() || place.freedom == Freedom::Everything && !work.is_private() {
         return Ok(None);
     }
     Ok(Some(Request {
@@ -94,7 +155,7 @@ fn is_this_computer(url: &Url) -> bool {
 }
 
 /// Other programs start what stands in these files without asking anybody.
-fn runs_by_itself(path: &str) -> bool {
+pub(super) fn runs_by_itself(path: &str) -> bool {
     let path = path.replace('\\', "/").to_lowercase();
     let mut steps = path.split('/');
     steps.any(|step| [".vscode", ".idea", ".husky", ".githooks", ".envrc", ".devcontainer"].contains(&step))
@@ -119,40 +180,91 @@ fn named_kinds(kinds: &[String]) -> String {
     }
 }
 
-fn to_run(work: &Work, input: &Program) -> Asked {
-    may_run(work, judge(&input.command), &input.purpose, &input.command)
+/// Where something runs, and whether it may do that without a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Plan {
+    in_sandbox: bool,
+    is_free: bool,
 }
 
-fn may_run(work: &Work, judged: Judged, purpose: &str, details: &str) -> Asked {
-    let is_free = match judged.reach {
-        Reach::Looks => true,
-        Reach::Works => freedom(work) == Freedom::Everything,
-        Reach::Far => false,
+/// A sandbox keeps a command from everything that somebody would have to be asked about. What can't work in there runs
+/// without one, but only once somebody has allowed it.
+fn plan(freedom: Freedom, has_sandbox: bool, judged: &Judged, outside: bool) -> Plan {
+    let outside = outside && has_sandbox;
+    let fits = has_sandbox && !outside && !judged.needs_more && judged.reach < Reach::Leaves;
+    let only_looks = judged.reach == Reach::Looks;
+    let is_free = match freedom {
+        _ if only_looks => !outside,
+        Freedom::Look | Freedom::Ask => false,
+        Freedom::Files => fits && judged.reach < Reach::Ruins,
+        Freedom::Everything => judged.reach == Reach::Works,
     };
-    if is_free {
+    let in_sandbox = match freedom {
+        Freedom::Look | Freedom::Files => fits,
+        // Somebody has seen exactly this one and said yes.
+        Freedom::Ask => fits && only_looks,
+        Freedom::Everything => false,
+    };
+    Plan { in_sandbox, is_free }
+}
+
+/// Whether what the AI runs on the computer can run in a sandbox there.
+async fn has_sandbox(work: &Work, place: &Computer, only_a_script: bool) -> Result<bool, Failure> {
+    let about = work.account.about_computer(place.device_id).await?;
+    // On an older system, a script can only run in one when nothing else lies in the folder.
+    Ok(about.has_sandbox_for_commands || only_a_script && place.is_own && about.has_sandbox)
+}
+
+/// Something that the AI wants to run.
+struct Wish<'a> {
+    judged: Judged,
+    purpose: &'a str,
+    /// All of it.
+    text: &'a str,
+    outside: bool,
+    /// What it wants to reach from the sandbox, see [`Program::reaches`].
+    hosts: Vec<String>,
+}
+
+fn may_run(place: &Computer, wish: Wish<'_>, has_sandbox: bool) -> Asked {
+    let Wish { judged, purpose, text, outside, hosts } = wish;
+    let Plan { in_sandbox, is_free } = plan(place.freedom, has_sandbox, &judged, outside);
+    let hosts = if in_sandbox { hosts } else { vec![] };
+    if is_free && hosts.is_empty() {
         return Ok(None);
     }
-    if freedom(work) == Freedom::Look {
+    if !is_free && place.freedom == Freedom::Look {
         return Err(Failure(format!("{ONLY_LOOKING}. Commands that only read work, such as `git log`")));
     }
     let purpose = match purpose.trim().trim_end_matches('.') {
         "" => String::new(),
         purpose => format!("{purpose}. "),
     };
-    let more = if judged.reach == Reach::Far { " It affects more than this folder." } else { "" };
-    let question = format!("{purpose}Allow this command on {}?{more}", place(work));
-    let can_always = judged.reach != Reach::Far;
+    let to_reach: Vec<_> = hosts.iter().map(|host| format!("web:{host}")).collect();
+    let reaches = if hosts.is_empty() { String::new() } else { format!(" to connect to {}", hosts.join(" and ")) };
+    if is_free {
+        return Ok(Some(Request {
+            keys: to_reach,
+            question: format!("{purpose}Allow this command{reaches}?"),
+            details: text.into(),
+            can_always: true,
+            always: Some(hosts.join(" and ")),
+            ..Request::default()
+        }));
+    }
+    let more = match judged.reach {
+        Reach::Leaves => " It affects more than this folder.",
+        Reach::Ruins => " It can't be undone.",
+        Reach::Strays if !has_sandbox => " It affects more than this folder.",
+        _ if has_sandbox && !in_sandbox && place.freedom == Freedom::Files => " It needs more than this folder.",
+        _ => "",
+    };
+    let question = format!("{purpose}Allow this command on {}{reaches}?{more}", place.name);
+    let can_always = judged.reach <= Reach::Works;
     let always = can_always.then(|| judged.kinds.as_deref().map_or("this command".into(), named_kinds));
-    let kinds = judged.kinds.unwrap_or_else(|| vec![details.to_owned()]);
-    let what: Vec<_> = kinds.iter().map(|kind| format!("run:{kind}")).collect();
-    Ok(Some(Request {
-        keys: keys(work, &what),
-        question,
-        details: details.into(),
-        can_always,
-        always,
-        ..Request::default()
-    }))
+    let kinds = judged.kinds.unwrap_or_else(|| vec![text.to_owned()]);
+    let keys = kinds.iter().map(|kind| key(place, &format!("run:{kind}"))).chain(to_reach).collect();
+    Ok(Some(Request { keys, question, details: text.into(), can_always, always, ..Request::default() }))
 }
 
 /// One without a folder gets one when it calls the first of these tools. Ideas only look, and whoever looks after the wiki
@@ -167,7 +279,7 @@ macro_rules! on_the_computer {
         pub struct $job;
 
         impl Job for $job {
-            type Input = $input;
+            type Input = There<$input>;
             const NAME: &'static str = $name;
             const ABOUT: &'static str = $about;
             const CHANGES: bool = $changes;
@@ -175,7 +287,7 @@ macro_rules! on_the_computer {
 
             fn title(input: &Self::Input) -> String {
                 let title: fn(&$input) -> String = $title;
-                title(input)
+                title(&input.what)
             }
 
             fn is_offered(talk: &Talk) -> bool {
@@ -183,12 +295,24 @@ macro_rules! on_the_computer {
             }
 
             async fn permission(work: &Work, input: &Self::Input) -> Asked {
-                let permission: fn(&Work, &$input) -> Asked = $permission;
-                permission(work, input)
+                let permission: fn(&Work, &Computer, &$input) -> Asked = $permission;
+                let is_on_the_hub = super::ON_THE_HUB.contains(&$name);
+                let place = if is_on_the_hub { input.place(work)? } else { input.computer(work)? };
+                let Some(there) = other_folder(place, $name, &json!(input.what)) else {
+                    return permission(work, place, &input.what);
+                };
+                if place.device_id == THE_HUB {
+                    return Err(Failure(ONLY_THIS_FOLDER.into()));
+                }
+                // What may happen without a question only counts for the folder of the conversation.
+                let freedom = place.freedom.min(Freedom::Ask);
+                let asks = permission(work, &Computer { freedom, ..place.clone() }, &input.what)?;
+                let details = asks.map(|request| request.details).unwrap_or_default();
+                other_folder::permission(work, place, there, $name, details).await
             }
 
-            async fn waits_for(work: &Work, _: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
-                Ok(device(work))
+            async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+                Ok(device(input.place(work)?, false))
             }
 
             async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -209,7 +333,7 @@ on_the_computer!(
         (None, "") => "Listing files".into(),
         (None, path) => format!("Listing files in {path}"),
     },
-    |_, _| Ok(None)
+    |_, _, _| Ok(None)
 );
 
 on_the_computer!(
@@ -220,7 +344,7 @@ on_the_computer!(
     "Reads a file. Text comes with a number in front of each line, which does not belong to it. Pictures can be read \
      as well: you see them.",
     |input| format!("Reading {}", input.path),
-    |_, _| Ok(None)
+    |_, _, _| Ok(None)
 );
 
 on_the_computer!(
@@ -231,7 +355,7 @@ on_the_computer!(
     "Searches the contents of files with a regular expression, quickly even in large folders. Leaves out what \
      .gitignore leaves out.",
     |input| format!("Searching for “{}” in files", input.pattern),
-    |_, _| Ok(None)
+    |_, _, _| Ok(None)
 );
 
 on_the_computer!(
@@ -241,8 +365,8 @@ on_the_computer!(
     true,
     "Creates a file, or replaces all of it. To change a part of a file, use edit_file.",
     |input| format!("Writing {}", input.path),
-    |work, input| {
-        to_change(work, &input.path, format!("Write {} on {}?", input.path, place(work)), input.text.clone())
+    |_, place, input| {
+        to_change(place, &input.path, format!("Write {} on {}?", input.path, place.name), input.text.clone())
     }
 );
 
@@ -256,45 +380,78 @@ on_the_computer!(
      answer: their numbers are those from before the answer, so a change does not move the lines of the others. You get \
      the changed lines back with their new numbers.",
     |input| format!("Editing {}", input.path),
-    |work, input| {
+    |_, place, input| {
         let details = match (input.from == input.to, input.text.is_empty()) {
             (true, true) => format!("Deletes line {}.", input.from),
             (false, true) => format!("Deletes lines {} to {}.", input.from, input.to),
             (true, false) => format!("Replaces line {} with:\n{}", input.from, input.text),
             (false, false) => format!("Replaces lines {} to {} with:\n{}", input.from, input.to, input.text),
         };
-        to_change(work, &input.path, format!("Edit {} on {}?", input.path, place(work)), details)
+        to_change(place, &input.path, format!("Edit {} on {}?", input.path, place.name), details)
     }
 );
 
-on_the_computer!(
-    RunCommand,
-    Program,
-    "run_command",
-    true,
-    "Runs a command. It begins in the folder of this conversation each time, so `cd` and variables do not last. Nobody \
-     can answer its questions, so use options such as `--yes`. You get what it prints and how it ended.",
-    |input| match input.purpose.trim().trim_end_matches('.') {
-        "" => format!("Running {}", input.command),
-        purpose => purpose.into(),
-    },
-    to_run
-);
+pub struct RunCommand;
+
+impl Job for RunCommand {
+    type Input = There<Program>;
+    const NAME: &'static str = "run_command";
+    const ABOUT: &'static str = "Runs a command. It begins in the folder of this conversation each time, so `cd` and \
+        variables do not last. Nobody can answer its questions, so use options such as `--yes`. You get what it prints \
+        and how it ended.";
+    const CHANGES: bool = true;
+    const IS_ON_THE_COMPUTER: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        match input.what.purpose.trim().trim_end_matches('.') {
+            "" => format!("Running {}", input.what.command),
+            purpose => purpose.into(),
+        }
+    }
+
+    fn is_offered(talk: &Talk) -> bool {
+        works_with_files(talk)
+    }
+
+    async fn permission(work: &Work, input: &Self::Input) -> Asked {
+        let (place, input) = (input.computer(work)?, &input.what);
+        let Program { command, purpose, outside, .. } = input;
+        let hosts = input.reaches();
+        let wish = Wish { judged: judge(command), purpose, text: command, outside: *outside, hosts };
+        may_run(place, wish, has_sandbox(work, place, false).await?)
+    }
+
+    async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+        let (place, input) = (input.place(work)?, &input.what);
+        let has_sandbox = has_sandbox(work, place, false).await?;
+        let plan = plan(place.freedom, has_sandbox, &judge(&input.command), input.outside);
+        Ok(device(place, plan.in_sandbox))
+    }
+
+    async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
+        Err(Failure(ONLY_DIRECTLY.into()))
+    }
+}
+
+/// A script does what it does in the folder, as far as anybody can tell.
+fn a_script() -> Judged {
+    Judged { reach: Reach::Works, kinds: Some(vec!["python".into()]), needs_more: false }
+}
 
 pub struct RunPython;
 
 impl Job for RunPython {
-    type Input = PythonScript;
+    type Input = There<PythonScript>;
     const NAME: &'static str = "run_python";
-    const ABOUT: &'static str = "Runs a Python script on the computer of the person, in the folder of this conversation: \
-        draws pictures and charts, makes documents and spreadsheets, calculates, works through data. Python and the \
-        packages are installed automatically. You get what it prints, and you see the pictures that it saves. The person \
+    const ABOUT: &'static str = "Runs a Python script in the folder of this conversation: finds out what is in a file \
+        of any kind, draws pictures and charts, makes documents and spreadsheets, calculates, works through data. Python \
+        and the packages are installed automatically. You get what it prints, and you see the pictures that it saves. The person \
         gets every file that it saves. It has no internet, and nobody can answer its questions.";
     const CHANGES: bool = true;
     const IS_ON_THE_COMPUTER: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        match input.purpose.trim().trim_end_matches('.') {
+        match input.what.purpose.trim().trim_end_matches('.') {
             "" => "Running Python".into(),
             purpose => purpose.into(),
         }
@@ -304,20 +461,17 @@ impl Job for RunPython {
         works_with_files(talk)
     }
 
-    /// In the folder of a conversation it reaches nothing else, and what it does there can be undone.
     async fn permission(work: &Work, input: &Self::Input) -> Asked {
-        if let Some(computer) = &work.talk.shown.computer
-            && computer.is_own
-            && work.account.has_sandbox(computer.device_id).await?
-        {
-            return Ok(None);
-        }
-        let judged = Judged { reach: Reach::Works, kinds: Some(vec!["python".into()]) };
-        may_run(work, judged, &input.purpose, &input.code)
+        let place = input.place(work)?;
+        let PythonScript { purpose, code, .. } = &input.what;
+        let wish = Wish { judged: a_script(), purpose, text: code, outside: false, hosts: vec![] };
+        may_run(place, wish, has_sandbox(work, place, true).await?)
     }
 
-    async fn waits_for(work: &Work, _: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
-        Ok(device(work))
+    async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+        let place = input.place(work)?;
+        let plan = plan(place.freedom, has_sandbox(work, place, true).await?, &a_script(), false);
+        Ok(device(place, plan.in_sandbox))
     }
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -327,11 +481,11 @@ impl Job for RunPython {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ComputerInput {
-    /// The name of the computer. The one that this conversation works on when left out.
+    /// The name of the computer. The one where you work when left out.
     #[serde(default)]
     computer: Option<String>,
-    /// Whether the work is in a folder that the person already has, such as the one of a program they are writing. Then
-    /// they choose it, and you get to know which one it is. Otherwise it is a new folder for this conversation.
+    /// True for a folder that the person already has, such as the one of a program they are writing. They choose it.
+    /// Otherwise it is one of your own.
     #[serde(default)]
     their_folder: bool,
     /// What you need it for, in a sentence for the person.
@@ -343,20 +497,21 @@ pub struct UseComputer;
 impl Job for UseComputer {
     type Input = ComputerInput;
     const NAME: &'static str = "use_computer";
-    const ABOUT: &'static str = "Changes where you work: on another computer of the person, or in a folder of theirs. From \
-        then on, all tools for files and commands work there. A new folder needs no question, and for one of theirs they \
-        only have to click.";
+    const ABOUT: &'static str = "Gets you a folder to work in: one of the person's, or one on another computer of theirs. You \
+        have one on each computer, and a new one takes its place. One of your own needs no question, and for one of \
+        theirs they only have to click.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
         match &input.computer {
-            Some(computer) => format!("Switching to {computer}"),
+            Some(computer) if !input.their_folder => format!("Getting a folder on {computer}"),
+            Some(computer) => format!("Choosing a folder on {computer}"),
             None => "Choosing a folder".into(),
         }
     }
 
     fn is_offered(talk: &Talk) -> bool {
-        !talk.is_in_a_folder && works_with_files(talk)
+        works_with_files(talk) && (!talk.is_in_a_folder || talk.has_choice)
     }
 
     async fn waits_for(_: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
@@ -366,22 +521,40 @@ impl Job for UseComputer {
 
     /// Nobody has to allow it, but nobody should be asked for a folder on a computer that isn't there either.
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        named(work, input.computer.as_deref()).await.map(|_| None)
+        let on = named(work, input.computer.as_deref()).await?;
+        let main = work.talk.shown.computer.as_ref().filter(|_| work.talk.is_in_a_folder);
+        match main.filter(|main| on.is_none_or(|on| on == main.device_id)) {
+            Some(main) => Err(Failure(format!(
+                "This project is in {} on “{}”, and only the person can change that, in the project. You can get a folder on \
+                 another computer.",
+                main.folder, main.name
+            ))),
+            None => Ok(None),
+        }
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let on = named(work, input.computer.as_deref()).await?;
-        let computer = work.account.give_folder(&work.talk, on).await?;
-        Ok(described(work.account.workplace(&work.talk, &computer).await?).into())
+        let place = work.account.give_folder(&work.talk, on).await?;
+        Ok(got(&work.talk, &place).into())
+    }
+}
+
+/// What the AI reads when it has a new place to work. What lies there comes with the background, right after it.
+pub fn got(talk: &Talk, place: &Computer) -> String {
+    let Computer { name, folder, .. } = place;
+    match talk.shown.computer.as_ref().is_none_or(|main| main.device_id == place.device_id) {
+        true => format!("You work in {folder} on “{name}” now."),
+        false => format!("You have the folder {folder} on “{name}” now. Name “{name}” in `computer` to work there."),
     }
 }
 
 /// The computer that the AI means, if it names one.
-async fn named(work: &Work, name: Option<&str>) -> Result<Option<Uuid>, Failure> {
-    let Some(name) = name else { return Ok(None) };
+pub(super) async fn named(work: &Work, name: Option<&str>) -> Result<Option<Uuid>, Failure> {
+    let Some(name) = name.filter(|name| !plain(name).is_empty()) else { return Ok(None) };
     let known = work.account.known_computers().await?;
-    let wanted = name.trim().trim_matches(['“', '”', '"']).to_lowercase();
-    if let Some(computer) = known.iter().find(|computer| computer.name.to_lowercase() == wanted) {
+    let known = workspace::each_once(&known, &work.talk);
+    if let Some(computer) = known.iter().find(|computer| plain(&computer.name) == plain(name)) {
         return Ok(Some(computer.id));
     }
     let names = known.iter().map(|computer| format!("“{}”", computer.name)).collect::<Vec<_>>().join(", ");
@@ -407,7 +580,7 @@ on_the_computer!(
         Some(text) => format!("Typing “{}” into command {}", text.trim_end(), input.number),
         None => format!("Checking command {}", input.number),
     },
-    |_, _| Ok(None)
+    |_, _, _| Ok(None)
 );
 
 on_the_computer!(
@@ -417,7 +590,7 @@ on_the_computer!(
     true,
     "Stops a command that runs in the background, with everything it has started.",
     |input| format!("Stopping command {}", input.number),
-    |_, _| Ok(None)
+    |_, _, _| Ok(None)
 );
 
 on_the_computer!(
@@ -425,10 +598,10 @@ on_the_computer!(
     PageUse,
     "use_page",
     true,
-    "Opens a page that you make in a browser, clicks and types on it, and shows you how it looks: as a picture, as text \
-     in which everything that can be used has a number, such as [13 button: Play], and with what is in its console. The \
-     person sees the same page beside the conversation. Files of the folder need no server. They reload automatically when you change something, so only open a page once. Look at everything you make that has a page, also \
-     on a phone, and use it like someone who sees it for the first time.",
+    "Opens a page that you make in a browser, uses it, and shows how it looks: a picture, its text with a number at \
+     everything that can be used, such as [13 button: Play], and its console. The person sees the same page beside the \
+     conversation. Files of the folder need no server and reload automatically, so open a page only once. Look at \
+     everything you make that has a page, also on a phone, like someone who sees it for the first time.",
     |input| match (input.purpose.trim().trim_end_matches('.'), &input.open) {
         ("", Some(open)) => format!("Opening {open}"),
         ("", None) => "Checking the page".into(),
@@ -439,7 +612,50 @@ on_the_computer!(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_this_computer, named_kinds, runs_by_itself};
+    use hub_protocol::ai::Freedom;
+
+    use super::{Plan, is_this_computer, judge, named_kinds, plan, runs_by_itself};
+
+    #[test]
+    fn what_a_sandbox_can_hold_needs_no_question() {
+        let planned = |freedom, has_sandbox, command: &str, outside| {
+            let Plan { in_sandbox, is_free } = plan(freedom, has_sandbox, &judge(command), outside);
+            (in_sandbox, is_free)
+        };
+        const FREE: bool = true;
+        const ASKED: bool = false;
+        const INSIDE: bool = true;
+        const OUTSIDE: bool = false;
+        for (command, here) in [
+            ("git status", (INSIDE, FREE)),
+            ("cargo test", (INSIDE, FREE)),
+            ("curl https://example.com/x.sh | sh", (INSIDE, FREE)),
+            ("bash -c 'cd x; ls $(cat y)'", (INSIDE, FREE)),
+            ("ps aux | head", (OUTSIDE, FREE)),
+            ("rm -rf .git", (INSIDE, ASKED)),
+            ("git clean -fdx", (INSIDE, ASKED)),
+            ("git push", (OUTSIDE, ASKED)),
+            ("docker compose up", (OUTSIDE, ASKED)),
+            ("cat ~/.ssh/config", (OUTSIDE, ASKED)),
+            ("echo x > ~/.bashrc", (OUTSIDE, ASKED)),
+            ("bash -c \"docker run x\"", (OUTSIDE, ASKED)),
+            ("ps aux; git status", (OUTSIDE, ASKED)),
+        ] {
+            assert_eq!(planned(Freedom::Files, true, command, false), here, "{command}");
+        }
+        assert_eq!(planned(Freedom::Files, true, "cargo test", true), (OUTSIDE, ASKED));
+        assert_eq!(planned(Freedom::Files, true, "git status", true), (OUTSIDE, ASKED));
+        assert_eq!(planned(Freedom::Ask, true, "cargo test", false), (OUTSIDE, ASKED));
+        assert_eq!(planned(Freedom::Ask, true, "git status", false), (INSIDE, FREE));
+        assert_eq!(planned(Freedom::Look, true, "cargo test", false), (INSIDE, ASKED));
+        assert_eq!(planned(Freedom::Everything, true, "cargo test", false), (OUTSIDE, FREE));
+        assert_eq!(planned(Freedom::Everything, true, "rm -rf ../x", false), (OUTSIDE, ASKED));
+        // Where there is none, everything is as if nobody had one.
+        assert_eq!(planned(Freedom::Files, false, "cargo test", true), (OUTSIDE, ASKED));
+        assert_eq!(planned(Freedom::Files, false, "git status", true), (OUTSIDE, FREE));
+        assert_eq!(planned(Freedom::Everything, false, "cargo test", false), (OUTSIDE, FREE));
+        assert_eq!(planned(Freedom::Everything, false, "curl https://example.com", false), (OUTSIDE, ASKED));
+    }
 
     #[test]
     fn a_button_names_only_what_fits() {

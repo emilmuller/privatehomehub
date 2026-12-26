@@ -3,9 +3,11 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{
+    Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px,
+};
 use hub_app::{
-    Account, HomePeople, InTab, Loaded, Sign, Thing, failure, online,
+    Account, AskHub, HomePeople, InTab, Loaded, Sign, Thing, failure,
     words::{capital, until},
 };
 use hub_calendar_ui::{With, next_with};
@@ -15,15 +17,16 @@ use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, Scrolls, StyledText, Tone, Toolbar, flyout, pt,
-    screen_about, smooth, switch,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, FormGroup, Icon, Link, Notice, PAGE_EDGE, Scrolls, StyledText,
+    Tone, Toolbar, flyout, form_block, page_width, pt, screen_about, smooth, switch, wide,
 };
-use jiff::{Unit, ZonedDateTime, civil::Date, tz::TimeZone};
+use hub_views::people::{Rights, is_young, looked_after_by, relation, role_in_words};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use super::{
     PEOPLE, TOPICS,
-    care::{self, Care, decides_for, is_offered, looked_after_by},
+    care::{self, Care, Change},
     child::{self, Child},
     facts, first_name,
     one_line::{OneLine, Saved},
@@ -136,17 +139,13 @@ impl Person {
         self.busy = true;
         self.trouble = None;
         let (session, id, is_child) = (Account::session(cx), self.id, self.is_child.unwrap_or(false));
-        let call = online(cx, async move { session.invite(id, is_child).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(link) => this.invite = Some(link),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.invite(id, is_child).await }, |this, answer, cx| {
+            this.busy = false;
+            match answer {
+                Ok(link) => this.invite = Some(link),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -190,13 +189,14 @@ impl Person {
         &self,
         person: &PersonSummary,
         people: &[PersonSummary],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let me = &cx.global::<Account>().me;
+        let me = &cx.global::<Account>().me.clone();
+        let rights = Rights { me, person };
         let (is_me, is_in_charge) = (me.person.id == self.id, me.role.is_in_charge());
         let has_account = person.account.is_some();
-        let decides = decides_for(person, cx);
+        let decides = rights.decides();
         let name = person.person.name.clone();
         let size = px(112.);
         let avatar = Avatar::new(name.clone()).of(self.id).size(size);
@@ -215,16 +215,16 @@ impl Person {
             birthday.map(|birthday| format!("{} on {}", capital(&birthday.words), birthday.day.strftime("%A %-d %B")));
         let role = match &person.account {
             Some(account) if account.role == Role::Child => {
-                Some(looked_after_by(person, people, cx).unwrap_or_else(|| "Child account".into()))
+                Some(looked_after_by(person, people, me.person.id).unwrap_or_else(|| "Child account".into()))
             }
             Some(account) => role_in_words(account.role).map(str::to_owned),
             None if let Some(removed) = &person.removed => {
                 let day = TimeZone::system().to_datetime(removed.at).strftime("%-d %B %Y");
                 Some(format!("Account removed on {day}"))
             }
-            None => looked_after_by(person, people, cx).or_else(|| Some("No account".to_owned())),
+            None => looked_after_by(person, people, me.person.id).or_else(|| Some("No account".to_owned())),
         };
-        let relation = self.contacts.ready().and_then(|contacts| ways::relation(self.id, contacts));
+        let relation = self.contacts.ready().and_then(|contacts| relation(self.id, contacts));
         let relation = if is_me { Some("You".to_owned()) } else { relation };
         let words = relation.into_iter().chain(words).chain(role).collect::<Vec<_>>().join(" · ");
         let id = self.id;
@@ -233,68 +233,55 @@ impl Person {
         });
         let ask = (self.birthdays.ready().is_some() && birthday.is_none()).then(|| self.ask_birthday(is_me, cx));
         let invite = (is_in_charge && !has_account && person.removed.is_none()).then(|| {
-            let is_young = person.birthday.is_some_and(is_young);
-            let managed_by = looked_after_by(person, people, cx).unwrap_or_else(|| "Managed by you".into());
+            let is_young = person.birthday.is_some_and(|born| is_young(born, ZonedDateTime::now().date()));
+            let managed_by = looked_after_by(person, people, me.person.id).unwrap_or_else(|| "Managed by you".into());
             self.ask_invite(&person.person.name, is_young, managed_by, cx)
         });
         let restore = (is_in_charge && person.removed.is_some()).then(|| {
-            let care = self.care.clone();
-            Button::new("restore", "Restore account")
-                .icon(Icon::Undo)
-                .on_click(move |_, _, cx| care.update(cx, |care, cx| care.ask_to_restore(cx)))
+            let (care, person) = (self.care.clone(), person.clone());
+            Button::new("restore", "Restore account").icon(Icon::Undo).on_click(move |_, window, cx| {
+                care.update(cx, |care, cx| care.ask(Change::RestoreAccount, &person, window, cx));
+            })
         });
-        let care = is_offered(person, cx)
+        let care = rights
+            .any(Timestamp::now())
             .then(|| Care::button(&self.care, person.clone(), people.to_vec(), birthday.is_some(), cx));
-        div().flex().items_center().gap(px(24.)).child(avatar).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(div().heading(&style, pt(28.)).truncate().child(name))
-                .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .pt(px(14.))
-                        .children(
-                            write.map(|write| {
-                                div().flex().flex_wrap().gap(px(8.)).child(write).child(self.share.clone())
-                            }),
-                        )
-                        .children(ask)
-                        .children(invite)
-                        .children(restore)
-                        .children(care),
-                ),
-        )
+        let write = write.map(|write| div().flex().flex_wrap().gap(px(8.)).child(write).child(self.share.clone()));
+        let buttons = write.map(IntoElement::into_any_element).into_iter();
+        let buttons = buttons.chain(ask.map(IntoElement::into_any_element));
+        let buttons = buttons.chain(invite.map(IntoElement::into_any_element));
+        let buttons = buttons.chain(restore.map(IntoElement::into_any_element));
+        let buttons = buttons.chain(care.map(IntoElement::into_any_element));
+        headed(avatar, name, words, buttons.collect(), window, cx)
     }
 
     /// How to reach them, for whoever lives here. Those who decide for them can change it.
     fn ways(&self, person: &PersonSummary, cx: &App) -> Option<AnyElement> {
         let contacts = self.contacts.ready()?;
         let ways = ways::of_person(contacts, self.id);
-        let decides = decides_for(person, cx);
-        let is_me = cx.global::<Account>().me.person.id == self.id;
-        if ways.is_empty() && !decides && is_me {
+        let me = &cx.global::<Account>().me;
+        let decides = Rights { me, person }.decides();
+        let is_me = me.person.id == self.id;
+        let (id, name) = (self.id, SharedString::from(person.person.name.clone()));
+        let rows = ways::lines(&name, &ways, cx).into_iter().chain(ways::own_lines(id, &name, contacts, cx));
+        let mut rows: Vec<_> = rows.collect();
+        if rows.is_empty() && !decides && is_me {
             return None;
         }
-        let (id, name) = (self.id, SharedString::from(person.person.name.clone()));
-        let words = if ways.is_empty() { "Add a phone number or email" } else { "Edit" };
-        let icon = if ways.is_empty() { Icon::Add } else { Icon::Edit };
+        let words = if ways.is_empty() { "Add contact details" } else { "Edit" };
+        let relation = (!is_me).then(|| ways::relation_link(id, name.clone(), contacts));
         let change = decides.then(|| {
-            let (name, ways) = (name.clone(), ways.clone());
-            Button::new("edit-ways", words).icon(icon).on_click(move |_, window, cx| {
+            Link::new("edit-ways", words, move |_, window, cx| {
                 ways::edit(Whose::Person { id, name: name.clone(), ways: ways.clone() }, window, cx);
             })
         });
-        let relation = (!is_me).then(|| ways::relation_button(id, name.clone(), contacts));
-        let lines = ways::lines(&name, &ways, cx).mx(px(-8.));
-        let own = ways::own_lines(id, &name, contacts, cx).map(|own| own.mx(px(-8.)));
-        let buttons = div().flex().flex_wrap().gap(px(8.)).pt(px(6.)).children(change).children(relation);
-        Some(div().flex().flex_col().gap(px(2.)).child(lines).children(own).child(buttons).into_any_element())
+        if rows.is_empty() {
+            let words = div().text_body(&cx.style()).text_color(cx.style().colors.text_secondary);
+            rows.push(form_block().child(words.child("No phone number or email yet.")));
+        }
+        let group = FormGroup::new().title("Contact details").children(rows);
+        let group = relation.into_iter().chain(change).fold(group, FormGroup::aside);
+        Some(group.into_any_element())
     }
 
     /// The button for a birthday. It asks in a small sheet next to it, so that the page stays as it is.
@@ -328,7 +315,7 @@ impl Person {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (this, name) = (cx.entity(), first_name(name).to_owned());
-        let trigger = Button::new("invite", format!("Create an account for {name}")).icon(Icon::Link);
+        let trigger = Button::new("invite", "Create account").icon(Icon::Link);
         let content = {
             let this = this.clone();
             move |_: &mut Window, cx: &mut App| {
@@ -405,20 +392,31 @@ impl Person {
     }
 }
 
-/// Whether whoever was born then is a child to most services, and to the law where the family may live.
-pub fn is_young(born: Date) -> bool {
-    let years = born.until((Unit::Year, ZonedDateTime::now().date())).map(|since| since.get_years());
-    years.is_ok_and(|years| years < 16)
-}
-
-/// What somebody is on the hub, if they do more than live there.
-pub fn role_in_words(role: Role) -> Option<&'static str> {
-    match role {
-        Role::Owner => Some("Owner"),
-        Role::Administrator => Some("Administrator"),
-        Role::Child => Some("Child account"),
-        Role::Member => None,
-    }
+/// The top of a page about somebody or a group: their face, their name with a line about them, and what can be done. In a
+/// narrow window all of it stands in the middle, below the face.
+pub fn headed(
+    face: impl IntoElement,
+    name: impl Into<SharedString>,
+    words: impl Into<SharedString>,
+    buttons: Vec<AnyElement>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let style = cx.style();
+    let is_narrow = page_width(window, cx) < wide(520.);
+    let around = div().flex().items_center();
+    let around = if is_narrow { around.flex_col().gap(px(14.)) } else { around.gap(px(24.)) };
+    let buttons = (!buttons.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).pt(px(14.)).children(buttons));
+    around.child(face).child(
+        div()
+            .map(|this| if is_narrow { this.w_full().items_center().text_center() } else { this.flex_1() })
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(div().heading(&style, pt(28.)).max_w_full().truncate().child(name.into()))
+            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words.into()))
+            .children(buttons.map(|buttons| if is_narrow { buttons.justify_center() } else { buttons })),
+    )
 }
 
 /// What somebody gets who has never heard of all this. The app finds the link in it.
@@ -430,12 +428,13 @@ fn invitation(home: &str, link: &str, app: Option<&str>) -> String {
 }
 
 impl Render for Person {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let people = self.people.ready().cloned();
         let person = people.as_ref().map(|people| people.iter().find(|person| person.person.id == self.id).cloned());
-        let part = |words: &'static str, body: gpui_kit::AnyElement| {
-            div().flex().flex_col().gap(px(10.)).child(div().text_strong(&style).child(words)).child(body)
+        // What has a ground of its own stands under words that begin where the ones in a group do.
+        let part = |words: &'static str, body: AnyElement| {
+            div().flex().flex_col().gap(px(8.)).child(div().px(CARD_EDGE).text_strong(&style).child(words)).child(body)
         };
         let additions = Some(self.additions.clone()).filter(|additions| !additions.read(cx).is_empty(cx));
         let child = match &person {
@@ -444,11 +443,9 @@ impl Render for Person {
         };
         let child = child.map(|child| part("Child account", child.into_any_element()));
         let there = person.as_ref().and_then(Option::as_ref);
-        let ways = there.and_then(|person| self.ways(person, cx)).map(|ways| part("Contact details", ways));
+        let ways = there.and_then(|person| self.ways(person, cx));
         let facts = there.zip(self.facts.ready()).map(|(person, facts)| facts::list(person, facts, cx));
-        let facts = facts.map(|facts| part("Details", facts));
         let wiki = there.and_then(|person| wiki::pages(&person.person.name, self.wiki.ready(), cx));
-        let wiki = wiki.map(|pages| part("Wiki", div().mx(px(-8.)).child(pages).into_any_element()));
         let body = match person {
             None => self.people.show(cx, |_| div().into_any_element()),
             Some(None) => Notice::new(Tone::Info, "This person no longer exists").into_any_element(),
@@ -456,17 +453,14 @@ impl Render for Person {
                 .flex()
                 .flex_col()
                 .gap(px(28.))
-                .child(self.top(&person, people.as_deref().unwrap_or_default(), cx))
+                .child(self.top(&person, people.as_deref().unwrap_or_default(), window, cx))
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(smooth("ways").in_gap(px(28.)).children(ways))
                 .child(smooth("facts").in_gap(px(28.)).children(facts))
                 .child(smooth("wiki").in_gap(px(28.)).children(wiki))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
                 .child(smooth("child").in_gap(px(28.)).children(child))
-                .child(part(
-                    "Upcoming",
-                    smooth("next").child(div().mx(px(-12.)).child(self.next.clone())).into_any_element(),
-                ))
+                .child(smooth("next").child(self.next.clone()))
                 .child(part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()))
                 .into_any_element(),
         };
@@ -477,7 +471,7 @@ impl Render for Person {
         };
         let name = HomePeople::name(self.id, cx).unwrap_or_default().to_owned();
         let body = div().max_w(px(760.)).mx_auto().child(body);
-        let body = div().id("person").size_full().scrolls().px(px(32.)).pt(px(8.)).pb(px(32.)).child(body);
+        let body = div().id("person").size_full().scrolls().px(PAGE_EDGE).pt(px(8.)).pb(px(32.)).child(body);
         screen_about(Some(self.id), &name, toolbar, body, cx)
     }
 }

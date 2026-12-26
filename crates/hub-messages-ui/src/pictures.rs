@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui_kit::{App, Context, Entity, RenderImage};
-use hub_app::{Account, keep, online};
+use hub_app::{Account, AskHub, keep};
 use hub_client::{Error, SentFile, messenger::Attachment, open_picture};
 use hub_ui::for_screen;
 use image::{RgbaImage, imageops::FilterType};
@@ -53,15 +53,14 @@ impl Pictures {
         }
         if !self.failed.contains(&id) && self.loading.insert(id) {
             let session = Account::session(cx);
-            let answer = online(cx, async move {
-                let bytes = session.chat_file(chat, &wanted).await?;
-                let picture =
-                    tokio::task::spawn_blocking(move || open_picture(&bytes).map(|it| for_screen(it.into_rgba8())));
-                Ok::<_, Error>(picture.await.unwrap_or(None))
-            });
-            cx.spawn(async move |this, cx| {
-                let answer = answer.await;
-                this.update(cx, |this, cx| {
+            cx.ask(
+                async move {
+                    let bytes = session.chat_file(chat, &wanted).await?;
+                    let picture =
+                        tokio::task::spawn_blocking(move || open_picture(&bytes).map(|it| for_screen(it.into_rgba8())));
+                    Ok::<_, Error>(picture.await.unwrap_or(None))
+                },
+                move |this, answer, cx| {
                     this.loading.remove(&id);
                     match answer {
                         Ok(Some(image)) => this.keep(id, image, cx),
@@ -70,8 +69,8 @@ impl Pictures {
                         _ => drop(this.failed.insert(id)),
                     }
                     cx.notify();
-                })
-            })
+                },
+            )
             .detach();
         }
         None

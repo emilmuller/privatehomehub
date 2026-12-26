@@ -10,16 +10,17 @@ use hub_protocol::{
     ai::Area,
     changes::{ChangedThing, Field, How, Said},
 };
+use hub_words::shortened;
 use jiff::{civil::DateTime, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Place, Request, Spot, Work, capital, cut, first_words,
+    Failure, Job, Output, Place, Request, Spot, Work, capital, cut,
     open::{Asked, Opened},
     reaching_homes,
-    reading::{about, viewer},
+    reading::{self, about, viewer},
     sharing,
 };
 use crate::{account::WorksFor, backs::Back, clock, groups::Names, recorder, secrecy::Secrecy};
@@ -116,6 +117,23 @@ pub(super) async fn folder(
     opened.text.insert_str(0, &format!("# {}\n", about(folder, names, zone)));
     opened.secrecy = opened.secrecy.and(folder.space.into());
     Ok(opened.titled("Opening a folder", &*folder.name))
+}
+
+/// A file or folder by its name. If several have the same, the AI has to say which one.
+pub(super) async fn called(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Option<Opened>, Failure> {
+    let zone = zone(work).await?;
+    let files = work.account.hub.files.called(&viewer(work).await?, name).await?;
+    match &files[..] {
+        [] => Ok(None),
+        [one] => reading::file(work, one.id, asked, &zone).await,
+        several => {
+            let shown = &several[..several.len().min(MOST_LISTED)];
+            let lines = lines(shown, &work.account.groups.names().await?, &zone);
+            let text =
+                format!("There are {} with this name, so open the one you need by its id:\n{lines}", several.len());
+            Ok(Some(Opened::new(text, secrecy(shown)).titled("Checking the files", name)))
+        }
+    }
 }
 
 /// What is in an album.
@@ -451,7 +469,7 @@ impl FileStep {
 
     fn title(&self) -> String {
         let files = many(self.ids.len(), "file");
-        let name = || first_words(self.path.as_deref().or(self.name.as_deref()).unwrap_or_default(), 60);
+        let name = || shortened(self.path.as_deref().or(self.name.as_deref()).unwrap_or_default(), 60);
         match self.change {
             FileChange::Rename => "Renaming a file".into(),
             FileChange::Move => format!("Moving {files}"),
@@ -741,7 +759,7 @@ impl Job for ChangeFiles {
         let replaces =
             |step: &FileStep| matches!(step.change, FileChange::Rename | FileChange::Move | FileChange::Trash);
         let replaces = input.changes.iter().any(replaces);
-        (replaces && !work.may_replace()).then(|| "People keep these files where they want them".into())
+        (replaces && !work.may_replace(Area::Files)).then(|| "People keep these files where they want them".into())
     }
 
     fn title(input: &Self::Input) -> String {
@@ -915,13 +933,13 @@ impl Job for ArrangePhotos {
         if !can {
             return Some("Of all this, only albums can be undone".into());
         }
-        let replaces = matches!(input.change, RemoveFromAlbum | RenameAlbum) && !work.may_replace();
+        let replaces = matches!(input.change, RemoveFromAlbum | RenameAlbum) && !work.may_replace(Area::Files);
         replaces.then(|| "People made this album as they like it".into())
     }
 
     fn title(input: &Self::Input) -> String {
         let photos = many(input.photos.len(), "photo");
-        let name = first_words(input.name.as_deref().unwrap_or("an album"), 60);
+        let name = shortened(input.name.as_deref().unwrap_or("an album"), 60);
         match input.change {
             Arrangement::CreateAlbum => format!("Creating the album {name}"),
             Arrangement::AddToAlbum => format!("Adding {photos} to an album"),
@@ -932,7 +950,7 @@ impl Job for ArrangePhotos {
             Arrangement::TagPerson | Arrangement::UntagPerson => format!("Tagging people in {photos}"),
             Arrangement::TakenAt => format!("Setting the date of {photos}"),
             Arrangement::TakenIn => {
-                let town = first_words(input.town.as_deref().unwrap_or("a town"), 60);
+                let town = shortened(input.town.as_deref().unwrap_or("a town"), 60);
                 format!("Setting the location of {photos} to {town}")
             }
             Arrangement::Undo | Arrangement::Redo => "Changing how photos are organized".into(),

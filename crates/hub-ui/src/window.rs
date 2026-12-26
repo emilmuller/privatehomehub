@@ -1,18 +1,13 @@
-use std::{
-    collections::HashSet,
-    rc::Rc,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{collections::HashSet, rc::Rc, sync::OnceLock, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point, Role,
     SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
-    WindowDecorations, WindowId, WindowOptions, div, point, px, rgb, white,
+    WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, style::lend};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -264,6 +259,23 @@ pub fn let_others_come_to_front() {
     }
 }
 
+/// Brings a window back to the front when somebody is done with what the app sent them to another program for, such as a
+/// sign-in in the browser. Only for that: nobody wants a window to jump in front of what they are doing.
+pub fn come_back_to_front(window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+        // Windows lets a program to the front if the last input came from it. This one moves and presses nothing.
+        let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        // SAFETY: it reads one value, which lives until it returns.
+        #[allow(unsafe_code)]
+        unsafe {
+            SendInput(&[nothing], size_of::<INPUT>() as i32);
+        }
+    }
+    window.activate_window();
+}
+
 /// What every window says next to its buttons, and first in its title, if this is not the app that somebody lives with.
 static MARK: OnceLock<SharedString> = OnceLock::new();
 
@@ -349,22 +361,32 @@ pub fn window_options() -> WindowOptions {
     WindowOptions { inactive_frame_interval: None, ..Default::default() }
 }
 
+/// For a window that floats above the others and has no frame, so that people see only what is drawn in it. It does not
+/// take the keys from the window that has them.
+pub fn floating_options(bounds: Bounds<Pixels>, display: Option<Rc<dyn PlatformDisplay>>) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: false,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        display_id: display.map(|display| display.id()),
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..window_options()
+    }
+}
+
 /// The strip at the top that moves the window. Windows and Linux get their window buttons here, macOS brings its own.
 #[derive(IntoElement, Default)]
 pub struct TitleBar {
     children: Vec<AnyElement>,
-    in_the_dark: bool,
 }
 
 impl TitleBar {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// For the top of something that is always dark, such as a photo that fills the window.
-    pub fn in_the_dark(mut self) -> Self {
-        self.in_the_dark = true;
-        self
     }
 }
 
@@ -376,11 +398,8 @@ impl ParentElement for TitleBar {
 
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut style = Style::clone(&cx.style());
-        if self.in_the_dark {
-            style.colors = style.colors.on_photo();
-        }
-        let buttons = lend(&Arc::new(style.clone()), cx, |cx| window_buttons(window, cx));
+        let style = cx.style();
+        let buttons = window_buttons(window, cx);
         div()
             .id("title-bar")
             .relative()
@@ -566,7 +585,8 @@ pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement
 /// As Windows draws them, and as high as the row that they are in.
 fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let style = cx.style();
-    if style.platform == Platform::MacOs {
+    // A tab in a browser has none of these.
+    if style.platform == Platform::MacOs || cfg!(target_family = "wasm") {
         return None;
     }
     let c = &style.colors;

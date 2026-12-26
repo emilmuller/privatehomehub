@@ -4,17 +4,17 @@
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, Role, SharedString, Subscription, Window, deferred,
-    div, px,
+    AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, Role, SharedString, Subscription, Window, div, px,
 };
 use hub_app::{AccessChip, DraggedFiles, go_to, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, search::Named};
 use hub_ui::{
-    ActiveStyle, Button, Colors, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, Tools, glass, high,
-    is_searching, list_folds, open_menu, status_bar, wide,
+    ActiveStyle, Button, Colors, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, Tools, foremost, glass,
+    high, is_searching, list_folds, open_menu, status_bar, wide,
 };
+use hub_views::files::{places::Where, things};
 
-use super::{Explorer, keys::keys, places::Where, things};
+use super::{Explorer, keys::keys, places::icon};
 
 /// The path while somebody types it.
 pub struct Typing {
@@ -79,7 +79,7 @@ impl Explorer {
     fn open_way(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let mut way = self.folders.read(cx).way_to(&self.here);
         way.reverse();
-        let name = |place: &Where| Picked::from(self.folders.read(cx).name(place)).icon(place.icon());
+        let name = |place: &Where| Picked::from(self.folders.read(cx).name(place)).icon(icon(place));
         let mut options: Vec<Picked> = way.iter().map(name).collect();
         options.push(Picked::from("Go to folder").icon(Icon::Named("forward")).keys(keys("Ctrl+L")).divided());
         let page = cx.weak_entity();
@@ -99,7 +99,7 @@ impl Explorer {
         let folders = self.folders.read(cx);
         let way = folders.way_to(&self.here);
         let way: Vec<(Where, SharedString)> =
-            way.into_iter().map(|place| (place.clone(), folders.name(&place))).collect();
+            way.into_iter().map(|place| (place.clone(), folders.name(&place).into())).collect();
         let last = way.len() - 1;
         // The first steps go when it becomes too long, but never the last one.
         let letters = |steps: &[(Where, SharedString)]| -> f32 {
@@ -112,7 +112,7 @@ impl Explorer {
             let target = self.folders.read(cx).target(&place);
             let icon = match &place {
                 Where::Folder(_) => FileIcon::folder().size(px(14.)).into_any_element(),
-                place => place.icon().size(px(13.)).into_any_element(),
+                place => icon(place).size(px(13.)).into_any_element(),
             };
             let step = div()
                 .id(("step", depth))
@@ -253,7 +253,7 @@ impl Explorer {
                 .rounded(px(12.))
                 .on_glass(glass(px(12.)).thick(0.6))
                 .children(offers);
-            deferred(list).with_priority(2)
+            foremost(list, 2)
         });
         let walk = |by: isize| {
             move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {

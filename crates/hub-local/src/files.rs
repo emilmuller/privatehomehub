@@ -1,6 +1,6 @@
 //! Reading and changing files in one folder.
 
-use std::{collections::BTreeMap, fmt::Write, fs, io, path::Path, sync::Mutex};
+use std::{collections::BTreeMap, fmt::Write, fs, io, path::Path};
 
 use grep_matcher::LineTerminator;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
@@ -9,10 +9,12 @@ use hub_client::protocol::ai::{
     computer::{Edit, FileAt, FindIn, FolderAt, NewFile},
     computers::{ComputerResult, Step},
 };
+use hub_words::cut;
 use ignore::{
     WalkBuilder, WalkState,
     overrides::{Override, OverrideBuilder},
 };
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{
@@ -20,9 +22,8 @@ use crate::{
     desk::Desk,
     diff::{self, Hunk},
     edit::apply,
-    folder::rules_in,
     history::History,
-    lock, pictures,
+    pictures,
     place::{inside, name, to_change, walk},
     said,
 };
@@ -143,13 +144,6 @@ pub fn short(line: &str) -> String {
     cut(line, LONGEST_LINE)
 }
 
-pub fn cut(line: &str, longest: usize) -> String {
-    match line.char_indices().nth(longest) {
-        Some((end, _)) => format!("{}…", &line[..end]),
-        None => line.into(),
-    }
-}
-
 pub fn read(here: &Place, input: &FileAt) -> Outcome {
     let place = inside(here.folder, &input.path)?;
     let bytes = bytes(&place, &input.path)?;
@@ -187,22 +181,7 @@ pub fn read(here: &Place, input: &FileAt) -> Outcome {
     if last < all {
         let _ = writeln!(out, "[{} more lines. Continue with from_line {}]", all - last, last + 1);
     }
-    out.push_str(&rules_on_the_way(here, &place));
     said(out.trim_end())
-}
-
-/// What the project wants for this part of it. The rules of the folder itself are known from the beginning.
-fn rules_on_the_way(here: &Place, place: &Path) -> String {
-    let Ok(root) = inside(here.folder, "") else { return String::new() };
-    let mut out = String::new();
-    for folder in place.ancestors().skip(1).take_while(|folder| *folder != root) {
-        let Some((file, text)) = rules_in(folder) else { continue };
-        if here.desk.is_news(&file) && file != place {
-            let (file, folder) = (name(&root, &file), name(&root, folder));
-            let _ = write!(out, "\n[Rules for everything in {folder}, from {file}:]\n{text}\n");
-        }
-    }
-    out
 }
 
 /// What was found in one file.
@@ -307,13 +286,13 @@ pub fn search(here: &Place, input: &FindIn) -> Outcome {
                 let sink = Collect { finds: &mut finds, only_count: input.only_names };
                 let _ = searcher.search_path(matcher, entry.path(), sink);
                 if finds.count > 0 {
-                    lock(found).insert(name(root, entry.path()), finds);
+                    found.lock().insert(name(root, entry.path()), finds);
                 }
             }
             WalkState::Continue
         })
     });
-    let mut found = found.into_inner().unwrap_or_default();
+    let mut found = found.into_inner();
     // Everything if it is not much, so that nobody has to read the files as well. Otherwise a few from each.
     if found.values().map(|finds: &Finds| finds.lines.len()).sum::<usize>() > ALL_FINDS {
         for finds in found.values_mut() {

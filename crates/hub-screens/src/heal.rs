@@ -14,7 +14,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Ran, Reach, Row, ScreenError, Task, Viewer,
+    Guest, Ran, Reach, Row, ScreenError, Task, Viewer,
     on_calendar::emoji,
     on_page::{self, still_shows},
     run,
@@ -30,8 +30,11 @@ pub(crate) async fn show(
     state: &Map<String, Value>,
     task: impl Fn() -> Task,
 ) -> Result<Ran, ScreenError> {
+    // Whoever knows already what it gets to says so.
+    let guest = if reach.guest.is_none() { Guest::of(&reach, row).await? } else { None };
+    let reach = Reach { guest: guest.as_ref().or(reach.guest), ..reach };
     let attempt = async |code: &str| run(reach, code, viewer, state.clone(), task()).await;
-    let is_done_by_someone = matches!(task(), Task::Act(_) | Task::Add(_, Some(_)));
+    let is_done_by_someone = matches!(task(), Task::Act(_) | Task::Add(_, Some(_)) | Task::Widget(_, Some(_)));
     let blames_program = |error: &ScreenError| match error {
         ScreenError::Broken(_) => !is_done_by_someone,
         ScreenError::Unshown(_) => true,
@@ -99,6 +102,10 @@ impl Watch {
     ) -> Result<Self, ScreenError> {
         let mut watch = Self { screens: Vec::new(), pages: Vec::new() };
         for row in versions::list_in(connection).await? {
+            // What another home has made cannot run on this connection, which can do more than it may.
+            if row.add_on().is_some() {
+                continue;
+            }
             if still_works(connection, reach, &row.code, viewer).await.is_ok() {
                 watch.screens.push(row);
             }

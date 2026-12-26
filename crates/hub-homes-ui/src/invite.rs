@@ -2,11 +2,11 @@ use std::{collections::HashSet, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::until};
+use hub_app::{Account, AskHub, Loaded, failure, words::until};
 use hub_client::protocol::homes::{HomeInvitation, Homes, OtherHome};
 use hub_ui::{
-    ActiveStyle, Button, Copyable, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, heading, home_sign,
-    open_dialog, smooth,
+    ActiveStyle, Button, Copyable, FormGroup, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, home_sign,
+    intro, open_dialog, smooth,
 };
 use uuid::Uuid;
 
@@ -60,17 +60,13 @@ impl Invite {
         }
         (self.is_busy, self.trouble) = (true, None);
         let (session, find) = (Account::session(cx), self.found.iter().copied().collect());
-        let call = online(cx, async move { session.invite_home(find).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(invitation) => this.invitation = Some(invitation),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.invite_home(find).await }, |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(invitation) => this.invitation = Some(invitation),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -98,7 +94,6 @@ impl Invite {
     }
 
     fn ask(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let this = cx.weak_entity();
         let choose = move |person: Uuid, on: bool, _: &mut Window, cx: &mut App| {
             _ = this.update(cx, |this, cx| {
@@ -114,17 +109,11 @@ impl Invite {
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(
-                div().text_body(&style).text_color(style.colors.text_secondary).child(
-                    "Create an invitation to send to your friends. Your homes are connected when they accept it.",
-                ),
-            )
-            .child(heading(
-                "Who can they find?",
-                "They only see the name and picture. Everyone can change this for themselves later.",
+            .child(intro(
+                "Create an invitation to send to your friends. Your homes are connected when they accept it.",
                 cx,
             ))
-            .child(who_is_found(&self.decides_for, &self.found, false, Rc::new(choose), cx))
+            .child(find_whom(who_is_found(&self.decides_for, &self.found, false, Rc::new(choose), cx)))
             .child(Notice::new(Tone::Info, "Connected homes reach your hub over the internet").text(
                 "Everything you send each other is encrypted. When you disconnect the last home, this access is \
                      turned off.",
@@ -142,7 +131,6 @@ impl Invite {
     }
 
     fn send(&self, invitation: &HomeInvitation, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let message = format!(
             "Let's connect our homes! In Private Home Hub, open People and Other homes, choose “Use an invitation” and paste this message:\n\n{}",
             invitation.link
@@ -156,14 +144,8 @@ impl Invite {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(div().text_body(&style).child("Send this message to your friends."))
-            .child(
-                div()
-                    .rounded(style.metrics.control_radius + px(2.))
-                    .bg(style.colors.subtle_hover)
-                    .child(Copyable::new("link", "Copy link only", invitation.link.clone())),
-            )
-            .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(format!(
+            .child(intro("Send this message to your friends.", cx))
+            .child(FormGroup::new().child(Copyable::new("link", "Link", invitation.link.clone())).note(format!(
                 "Works once and expires {}. Send it only to the home you want to connect with, and keep your hub \
                      on until then.",
                 until(invitation.expires_at)
@@ -176,6 +158,13 @@ impl Invite {
             ))
             .into_any_element()
     }
+}
+
+/// Says what the switches of [`who_is_found`] are for.
+pub fn find_whom(people: FormGroup) -> FormGroup {
+    people
+        .title("Who can they find?")
+        .note("They only see the name and picture. Everyone can change this for themselves later.")
 }
 
 /// Two homes have found each other.
@@ -202,8 +191,7 @@ pub fn connected(home: &OtherHome, ours: &str, cx: &App) -> AnyElement {
                         .child("They only see the people you chose, and what you share with them."),
                 ),
         )
-        .child(numbers(&home.name, &home.number, ours, cx))
-        .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(COMPARE))
+        .child(numbers(&home.name, &home.number, ours, cx).note(COMPARE))
         .child(dialog_buttons(
             Button::new("done", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx)),
             div(),

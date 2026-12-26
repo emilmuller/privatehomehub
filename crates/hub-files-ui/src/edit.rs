@@ -8,14 +8,13 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, Role, SharedString, Window,
     black, canvas, div, img, point, px, size, white,
 };
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure};
 use hub_client::{
     Error, Session,
     protocol::{Crop, Edit, Edited, File, MOST_TILT, PreviewSize},
 };
-use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, for_screen, high, on_photo, page_bounds,
-};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, for_screen, high, page_bounds};
+use hub_views::photos::crop::{self, SHAPES};
 use image::DynamicImage;
 use uuid::Uuid;
 
@@ -25,20 +24,8 @@ const CONTROLS: f32 = 128.;
 const SIDE: u32 = 1280;
 /// How wide the ruler for straightening is.
 const RULER: f32 = 360.;
-/// Less than that cannot be cropped by hand.
-const LEAST: f32 = 0.05;
 /// How far from the edge of the frame it can still be taken, in pixels.
 const NEAR: f32 = 18.;
-
-const SHAPES: [(&str, Option<f32>); 6] = [
-    ("Freeform", None),
-    // Whatever the photo has.
-    ("Original", Some(0.)),
-    ("Square", Some(1.)),
-    ("4:3", Some(4. / 3.)),
-    ("3:2", Some(3. / 2.)),
-    ("16:9", Some(16. / 9.)),
-];
 
 pub enum EditorEvent {
     /// The photo is different now, and these are its previews.
@@ -87,17 +74,20 @@ impl Editor {
     pub fn new(photo: Uuid, edited: Option<Edited>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
         let from = edited.map_or(photo, |edited| edited.from);
-        let answer = online(cx, async move {
-            let jpeg = session.preview(from, PreviewSize::Large).await?;
-            let decoded = tokio::task::spawn_blocking(move || {
-                let picture = image::load_from_memory(&jpeg).ok()?;
-                Some(if picture.width().max(picture.height()) > SIDE { picture.thumbnail(SIDE, SIDE) } else { picture })
-            });
-            Ok::<_, Error>(decoded.await.ok().flatten())
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let jpeg = session.preview(from, PreviewSize::Large).await?;
+                let decoded = tokio::task::spawn_blocking(move || {
+                    let picture = image::load_from_memory(&jpeg).ok()?;
+                    Some(if picture.width().max(picture.height()) > SIDE {
+                        picture.thumbnail(SIDE, SIDE)
+                    } else {
+                        picture
+                    })
+                });
+                Ok::<_, Error>(decoded.await.ok().flatten())
+            },
+            |this, answer, cx| {
                 match answer {
                     Ok(Some(taken)) => this.taken = Some(Arc::new(taken)),
                     Ok(None) => this.trouble = Some("This photo can't be edited".into()),
@@ -105,8 +95,8 @@ impl Editor {
                 }
                 this.draw(cx);
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -161,29 +151,17 @@ impl Editor {
 
     /// The shape that the frame has to keep, as its width by its height in shares of the photo.
     fn kept_shape(&self) -> Option<f32> {
-        let aspect = self.aspect();
-        let wanted = match SHAPES[self.shape].1? {
-            0. => aspect,
-            // They lie or stand like the photo.
-            shape if aspect < 1. => 1. / shape,
-            shape => shape,
-        };
-        Some(wanted / aspect)
+        crop::kept(SHAPES[self.shape].1, self.aspect())
     }
 
     fn turn(&mut self, cx: &mut Context<Self>) {
-        self.edit.turns = (self.edit.turns + 1) % 4;
-        let Crop { x, y, width, height } = self.edit.crop;
-        self.edit.crop = Crop { x: (1. - y - height).max(0.), y: x, width: height, height: width };
-        // What was tilted stays as straight as it was.
+        self.edit = crop::turned(self.edit);
         self.draw(cx);
         cx.notify();
     }
 
     fn tilt(&mut self, tilt: f32, cx: &mut Context<Self>) {
-        // Tenths of a degree are as much as anybody can see, and straight is easy to find.
-        let tilt = (tilt.clamp(-MOST_TILT, MOST_TILT) * 10.).round() / 10.;
-        self.edit.tilt = if tilt.abs() < 0.35 { 0. } else { tilt };
+        self.edit.tilt = crop::steady(tilt);
         self.draw(cx);
         cx.notify();
     }
@@ -191,14 +169,7 @@ impl Editor {
     fn choose_shape(&mut self, shape: usize, cx: &mut Context<Self>) {
         self.shape = shape;
         if let Some(kept) = self.kept_shape() {
-            // As much as possible around the same middle.
-            let old = self.edit.crop;
-            let (width, height) = if kept > 1. { (1., 1. / kept) } else { (kept, 1.) };
-            let share = (old.width / width).max(old.height / height).min(1.);
-            let (width, height) = (width * share, height * share);
-            let x = (old.x + (old.width - width) / 2.).clamp(0., 1. - width);
-            let y = (old.y + (old.height - height) / 2.).clamp(0., 1. - height);
-            self.edit.crop = Crop { x, y, width, height };
+            self.edit.crop = crop::reshaped(self.edit.crop, kept);
         }
         cx.notify();
     }
@@ -206,25 +177,8 @@ impl Editor {
     /// Takes the frame where the pointer is: at a corner, a side, or in the middle.
     fn grip(&self, at: Point<Pixels>) -> Option<(i8, i8)> {
         let frame = self.frame();
-        let near = Bounds::new(
-            frame.origin - point(px(NEAR), px(NEAR)),
-            size(frame.size.width + px(2. * NEAR), frame.size.height + px(2. * NEAR)),
-        );
-        if !near.contains(&at) {
-            return None;
-        }
-        let side = |at: Pixels, from: Pixels, to: Pixels| {
-            // A small frame can be taken in the middle too.
-            let reach = px(NEAR).min((to - from) / 4.);
-            if at < from + reach {
-                -1
-            } else if at > to - reach {
-                1
-            } else {
-                0
-            }
-        };
-        Some((side(at.x, frame.left(), frame.right()), side(at.y, frame.top(), frame.bottom())))
+        let corner = |at: Point<Pixels>| (at.x.as_f32(), at.y.as_f32());
+        crop::sides_at(corner(at), corner(frame.origin), corner(frame.bottom_right()), NEAR)
     }
 
     /// Where the frame is in the window.
@@ -241,7 +195,7 @@ impl Editor {
             Some(Held::Frame { x, y, from, crop }) => {
                 let by = at - from;
                 let by = (by.x / self.stage.size.width, by.y / self.stage.size.height);
-                self.edit.crop = dragged(crop, (x, y), by, self.kept_shape());
+                self.edit.crop = crop::dragged(crop, (x, y), by, self.kept_shape());
             }
             // The ruler moves under the mark, as if one took hold of it.
             Some(Held::Ruler { from, tilt }) => {
@@ -263,23 +217,24 @@ impl Editor {
         self.saving = true;
         self.trouble = None;
         let (session, photo) = (Account::session(cx), self.photo);
-        let answer = online(cx, async move {
-            let file = session.edit_photo(photo, &edit).await?;
-            let (large, small) =
-                tokio::try_join!(now(&session, photo, PreviewSize::Large), now(&session, photo, PreviewSize::Small))?;
-            Ok::<_, Error>((file, [(PreviewSize::Large, large), (PreviewSize::Small, small)]))
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let file = session.edit_photo(photo, &edit).await?;
+                let (large, small) = tokio::try_join!(
+                    now(&session, photo, PreviewSize::Large),
+                    now(&session, photo, PreviewSize::Small)
+                )?;
+                Ok::<_, Error>((file, [(PreviewSize::Large, large), (PreviewSize::Small, small)]))
+            },
+            |this, answer, cx| {
                 this.saving = false;
                 match answer {
                     Ok((file, previews)) => cx.emit(EditorEvent::Saved(Box::new(file), previews)),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
@@ -464,7 +419,7 @@ impl Editor {
                             .on_click(cx.listener(move |this, _, _, cx| this.save(edit, cx))),
                     ),
             );
-        on_photo(content).into_any_element()
+        content.into_any_element()
     }
 }
 
@@ -489,45 +444,6 @@ async fn now(session: &Session, photo: Uuid, size: PreviewSize) -> Result<Arc<Re
             .unwrap_or_else(|_| for_screen(image::RgbaImage::new(1, 1)))
     });
     Ok(decoded.await.expect("decoding does not panic"))
-}
-
-/// The frame after somebody pulled at one of its sides or corners. `shape` is its width by its height if it keeps that.
-fn dragged(crop: Crop, (x, y): (i8, i8), by: (f32, f32), shape: Option<f32>) -> Crop {
-    let Crop { x: left, y: top, width, height } = crop;
-    if (x, y) == (0, 0) {
-        return Crop { x: (left + by.0).clamp(0., 1. - width), y: (top + by.1).clamp(0., 1. - height), ..crop };
-    }
-    // How large it wants to be, and how large it can be with the other side where it is.
-    let wish = |side: i8, by: f32, size: f32| size + by * f32::from(side);
-    let most = |side: i8, from: f32, size: f32| match side {
-        -1 => from + size,
-        1 => 1. - from,
-        // It grows on both sides.
-        _ => 2. * (from + size / 2.).min(1. - from - size / 2.),
-    };
-    let (most_wide, most_high) = (most(x, left, width), most(y, top, height));
-    let (mut wide, mut high) = (wish(x, by.0, width), wish(y, by.1, height));
-    match shape {
-        Some(shape) => {
-            // The side that moved decides, and at a corner the one that moved further.
-            let by_height = x == 0 || (y != 0 && (high / height - 1.).abs() > (wide / width - 1.).abs());
-            let wanted = if by_height { high * shape } else { wide };
-            let least = LEAST.max(LEAST * shape);
-            let most = most_wide.min(most_high * shape);
-            wide = wanted.clamp(least.min(most), most);
-            high = wide / shape;
-        }
-        None => {
-            wide = if x == 0 { width } else { wide.clamp(LEAST.min(most_wide), most_wide) };
-            high = if y == 0 { height } else { high.clamp(LEAST.min(most_high), most_high) };
-        }
-    }
-    let place = |side: i8, from: f32, before: f32, after: f32| match side {
-        -1 => from + before - after,
-        1 => from,
-        _ => from + (before - after) / 2.,
-    };
-    Crop { x: place(x, left, width, wide).max(0.), y: place(y, top, height, high).max(0.), width: wide, height: high }
 }
 
 impl Render for Editor {
@@ -613,7 +529,7 @@ impl Render for Editor {
                     }),
             )
             // The window can still be moved and closed.
-            .child(div().absolute().top_0().left_0().right_0().child(TitleBar::new().in_the_dark()))
+            .child(div().absolute().top_0().left_0().right_0().child(TitleBar::new()))
             .child(div().absolute().left_0().right_0().bottom_0().h(px(CONTROLS)).child(self.controls(cx)))
     }
 }
@@ -625,36 +541,5 @@ fn cursor((x, y): (i8, i8)) -> CursorStyle {
         (0, _) => CursorStyle::ResizeUpDown,
         _ if x == y => CursorStyle::ResizeUpLeftDownRight,
         _ => CursorStyle::ResizeUpRightDownLeft,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn frames_stay_inside_and_keep_their_shape() {
-        let crop = Crop { x: 0.2, y: 0.2, width: 0.4, height: 0.4 };
-        for side in [(-1, -1), (0, -1), (1, 0), (1, 1), (-1, 1), (0, 0)] {
-            for by in [(0.9, 0.9), (-0.9, 0.3), (0.05, -0.02), (-2., -2.)] {
-                for shape in [None, Some(1.), Some(1.5), Some(0.4)] {
-                    let start = shape.map_or(crop, |shape: f32| Crop {
-                        height: 0.4 / shape.max(1.),
-                        width: 0.4 * shape.min(1.),
-                        ..crop
-                    });
-                    let new = dragged(start, side, by, shape);
-                    let inside =
-                        new.x >= 0. && new.y >= 0. && new.x + new.width <= 1.0001 && new.y + new.height <= 1.0001;
-                    assert!(inside && new.width > 0.01 && new.height > 0.01, "{side:?} {by:?} {shape:?}: {new:?}");
-                    if let Some(shape) = shape {
-                        assert!(
-                            (new.width / new.height / shape - 1.).abs() < 0.001,
-                            "{side:?} {by:?} {shape}: {new:?}"
-                        );
-                    }
-                }
-            }
-        }
     }
 }

@@ -4,7 +4,6 @@ use std::{
     collections::HashSet,
     io::Cursor,
     path::PathBuf,
-    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -12,11 +11,10 @@ use bytes::Bytes;
 use hub_hearing::{Heard, Hearing, HearingError, Kind, Sound, Whole};
 use hub_reader::{Page, Reading};
 use hub_words::playback_time;
+use parking_lot::Mutex;
 
 use crate::{
     Files, FilesError, Result,
-    items::blob_id,
-    previews::BlobReader,
     texts::{Job, TRIES, jobs},
 };
 
@@ -43,7 +41,7 @@ struct Busy<'a>(&'a Ears, &'a [u8]);
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
-        self.0.busy.lock().unwrap_or_else(PoisonError::into_inner).remove(self.1);
+        self.0.busy.lock().remove(self.1);
     }
 }
 
@@ -53,13 +51,13 @@ impl Ears {
     }
 
     pub fn rest(&self) {
-        if let Some(hearing) = &*self.hearing.lock().unwrap_or_else(PoisonError::into_inner) {
+        if let Some(hearing) = &*self.hearing.lock() {
             hearing.release(Duration::from_secs(5 * 60));
         }
     }
 
     fn reserve<'a>(&'a self, source: &'a [u8]) -> Option<Busy<'a>> {
-        let is_free = self.busy.lock().unwrap_or_else(PoisonError::into_inner).insert(source.to_vec());
+        let is_free = self.busy.lock().insert(source.to_vec());
         is_free.then_some(Busy(self, source))
     }
 }
@@ -75,7 +73,7 @@ impl Files {
         let Some(folder) = &self.0.ears.folder else { return Ok(None) };
         let country = self.0.home.location().await?.and_then(|location| location.country);
         let kind = Kind::spoken_in(country.as_deref());
-        let mut hearing = self.0.ears.hearing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut hearing = self.0.ears.hearing.lock();
         if hearing.as_ref().is_none_or(|hearing| hearing.name() != kind.name) {
             *hearing = Some(Hearing::new(folder, kind));
         }
@@ -131,8 +129,7 @@ impl Files {
 
     pub(crate) async fn listen_to_job(&self, job: &Job) -> Result<Reading> {
         let Some(hearing) = self.hearing().await? else { return Ok(Reading::default()) };
-        let reader =
-            BlobReader::new(self.clone(), blob_id(&job.source)?, self.key(job.audience).await?, job.len as u64);
+        let reader = self.reader_of(&job.source, job.audience, job.len).await?;
         let (whole, name) = (Whole(reader, job.len as u64), job.name.clone());
         let sound = tokio::task::spawn_blocking(move || Sound::open(whole, &name)).await?;
         let Some(sound) = sound else { return Ok(Reading::default()) };

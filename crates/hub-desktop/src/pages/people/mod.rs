@@ -23,8 +23,8 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, add_group, did_not_work, failure,
-    go_to_and, group_deeds, group_face, keep_in, online, show, words::capital,
+    Account, AskHub, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, add_group, did_not_work,
+    failure, go_to_and, group_deeds, group_face, keep_in, online, show, words::capital,
 };
 use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::Birthday;
@@ -33,14 +33,16 @@ use hub_client::{
     protocol::{Circle, DeletedCircle, Person, PersonSummary, clean_name},
 };
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
-use hub_messages_ui::{
-    Friend, InShort, NewMeeting, Steady, can_write_to, friends, message_group, where_people_are, write_to,
-};
+use hub_messages_ui::{InShort, NewMeeting, Steady, can_write_to, friends, message_group, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, PAGE_EDGE,
-    Picked, RightClickMenu, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign,
-    list_room, motion::Appears, open_menu, options, page_width, screen, side, side_heading, side_icon, side_title,
-    smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, FormGroup, Icon, Link, ListKey, ListKeys, Notice,
+    PAGE_EDGE, Picked, RightClickMenu, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, heading,
+    high, home_sign, list_room, motion::Appears, open_menu, options, page_width, screen, side, side_heading, side_icon,
+    side_title, smooth, switch, with_list,
+};
+use hub_views::{
+    chat::{Friend, first_name},
+    people::is_young,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -119,11 +121,6 @@ const LIST_WIDTH: f32 = 220.;
 
 /// A birthday is worth a word from this many days before.
 const SOON: i32 = 30;
-
-/// What to call somebody whose whole name is this.
-fn first_name(name: &str) -> &str {
-    name.split_whitespace().next().unwrap_or(name)
-}
 
 /// Adds somebody, with the day they were born if `born` says one. `None` if it says something else.
 async fn add(session: &Session, name: &str, born: String) -> Result<Option<(Person, Option<Date>)>, Error> {
@@ -207,7 +204,7 @@ impl People {
         );
         let deleted = |session: Session| async move { session.deleted_circles().await };
         Loaded::follow(cx, &[], |this: &mut Self| &mut this.deleted_groups, deleted);
-        let [name, born] = ["Nora Hill", care::A_DAY].map(|example| {
+        let [name, born] = ["Add name", care::A_DAY].map(|example| {
             let field = cx.new(|cx| InputState::new(window, cx).placeholder(example));
             cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::PressEnter { .. } => this.add(cx),
@@ -399,22 +396,19 @@ impl People {
         self.trouble = None;
         let (session, born) = (Account::session(cx), self.born.read(cx).value().trim().to_owned());
         let invites = self.gets_account && cx.global::<Account>().me.role.is_in_charge();
-        let call = online(cx, async move { add(&session, &name, born).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.adding = false;
-                match answer {
-                    Ok(Some((person, born))) => {
-                        this.asks = false;
-                        this.invites = invites.then(|| (person.id, born.is_some_and(person::is_young)));
-                        this.go(Here::Person(person.id), cx);
-                    }
-                    Ok(None) => this.trouble = Some(care::NO_DAY.into()),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(async move { add(&session, &name, born).await }, move |this, answer, cx| {
+            this.adding = false;
+            match answer {
+                Ok(Some((person, born))) => {
+                    this.asks = false;
+                    this.invites = invites
+                        .then(|| (person.id, born.is_some_and(|born| is_young(born, ZonedDateTime::now().date()))));
+                    this.go(Here::Person(person.id), cx);
                 }
-                cx.notify();
-            })
+                Ok(None) => this.trouble = Some(care::NO_DAY.into()),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -479,7 +473,8 @@ impl People {
             div()
                 .id("card")
                 .on_mouse_down(MouseButton::Right, menu)
-                .p(px(6.))
+                .px(px(2.))
+                .py(px(6.))
                 .flex()
                 .flex_col()
                 .gap(px(2.))
@@ -519,7 +514,7 @@ impl People {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(div().text_strong(&style).child(home.to_owned()))
+            .child(heading(home.to_owned(), "", cx))
             .child(div().grid().grid_cols(columns).gap(px(12.)).children(people))
     }
 
@@ -636,10 +631,13 @@ impl People {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(Field::new(name, "Name").icon(Icon::Person).disabled(*adding))
+                    .child(
+                        FormGroup::new()
+                            .child(Field::new(name, "Name").disabled(*adding))
+                            .child(born)
+                            .children(account),
+                    )
                     .child(smooth("known").in_gap(px(10.)).children(known))
-                    .child(born)
-                    .children(account)
                     .child(
                         div()
                             .flex()

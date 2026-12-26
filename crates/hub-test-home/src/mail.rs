@@ -524,8 +524,7 @@ async fn arrange(bob: &Session, post: &PretendMail, now: &ZonedDateTime) -> anyh
 }
 
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
-    let mailbox = person.add_mailbox(&NewAccount::mailbox(address, PASSWORD)).await?;
-    person.change_mailbox(mailbox.id, &MailboxDetails { access: MailAccess::Organize, ..mailbox.details }).await?;
+    person.add_mailbox(&NewAccount::mailbox(address, PASSWORD)).await?;
     Ok(())
 }
 
@@ -600,7 +599,10 @@ impl Letter {
         for (name, photo) in photos::of(self.album, samples).into_iter().take(3) {
             mail = mail.attachment("image/jpeg", name, fs::read(photo)?);
         }
-        Ok(mail.write_to_string()?)
+        let (_, site) = self.from.1.split_once('@').context("no address")?;
+        // The service of the mailbox says so for all of them. Even one that pretends to be somebody has a name of its own.
+        let proof = format!("Authentication-Results: mx.bergs.example; dmarc=pass header.from={site}\r\n");
+        Ok(proof + &mail.write_to_string()?)
     }
 }
 
@@ -776,8 +778,8 @@ pub fn tell_erik(last: Option<String>, turn: usize) -> Say {
                 Say { calls: vec![("send_mail", json!({ "draft": draft, "version": version }))], ..Say::default() }
             }
             _ => Say {
-                text: "I can't write emails for you yet. To change that, go to Mail, open your mailbox and set \
-                       “Assistant access” to “Organize”.",
+                text: "I can't write emails for you yet. To change that, go to Mail, open your mailbox and turn on \
+                       “Assistant access”.",
                 ..Say::default()
             },
         },

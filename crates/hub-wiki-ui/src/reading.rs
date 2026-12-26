@@ -1,6 +1,11 @@
 //! One part of a page, to read it and to change single lines of it. What is around the parts is in [`whole`](crate::whole).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -11,8 +16,9 @@ use gpui_kit::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, Loaded, ToShare, can_undo, every_minute, failure, on_any_change, on_change, online, share,
-    words::ago,
+    AccessChip, Account, AskHub, Loaded, ToShare, did_not_work, every_minute, failure, on_any_change, on_change,
+    online, open, share,
+    words::{ago, size},
 };
 use hub_client::{
     Error, Session,
@@ -20,8 +26,9 @@ use hub_client::{
         Audience,
         homes::WIKI,
         search::Named,
-        wiki::{SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
-        wiki_data::{LiveBlock, Shows, fence, live_values},
+        skills::INCLUDED,
+        wiki::{AppliesTo, SaveWikiPage, WikiEdit, WikiLine, WikiPage, WikiSource},
+        wiki_data::{Shows, live_values},
     },
 };
 use hub_elements_ui::{
@@ -29,23 +36,24 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu, motion::Appears,
-    progress_ring, smooth,
+    ActiveStyle, Button, Choice, FileIcon, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu,
+    motion::Appears, progress_ring, region, smooth,
 };
 use hub_views::{
-    wiki::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
+    wiki::{
+        Block, Piece, Target, edited, known_from, pieces, target,
+        writing::{self, Place, Writing, line, said_anew, ticked},
+    },
     wiki_sources::{details, numbers, title},
 };
-use jiff::tz::TimeZone;
+use jiff::{ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    change::{note, unchanged, undo},
-    deeds::part_deeds,
+    deeds::{can_undo_change, part_deeds},
     live,
     sign::sign,
     source::{self, Preview, changed_since},
-    words::edited,
 };
 
 /// Where somebody wants to go from here.
@@ -53,6 +61,9 @@ use crate::{
 pub enum Leads {
     To(Audience, Uuid),
     Memory(Audience, Uuid),
+    Tables,
+    /// By its name in the database.
+    Table(Audience, String),
     /// To a page that somebody has yet to write.
     New(String),
     Edit(Arc<WikiPage>),
@@ -102,23 +113,11 @@ struct Laid {
 
 /// A line that somebody is writing.
 struct LineEdit {
-    what: Edited,
-    /// What the line begins with, such as the sign of a list. Nobody has to know about it to write something.
-    mark: String,
+    /// Without the sources that they have just taken away.
+    writing: Writing,
     text: Entity<TextareaState>,
-    /// What it rests on, without what somebody has just taken away.
-    sources: Vec<WikiSource>,
-    /// Set for a block of data, of which only the query or the program is written then.
-    shows: Option<Shows>,
     in_view: InView,
     _typing: Subscription,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Edited {
-    Line(u32),
-    /// A new one, behind this one or at the beginning.
-    After(Option<u32>),
 }
 
 impl Laid {
@@ -137,14 +136,6 @@ impl Laid {
         }
         let data = live::blocks(&page, before.map(|before| &before.data), cx);
         Self { page: Arc::new(page), numbers, pieces, targets: Arc::new(targets), texts, data }
-    }
-
-    fn line(&self, number: u32) -> Option<&WikiLine> {
-        self.page.lines.iter().find(|line| line.number == number)
-    }
-
-    fn source(&self, number: u32) -> Option<&WikiSource> {
-        self.page.sources.get((number as usize).checked_sub(1)?)
     }
 }
 
@@ -234,18 +225,14 @@ impl Reading {
 
     fn load_history(&mut self, cx: &mut Context<Self>) {
         let (session, of, id) = (Account::session(cx), self.of, self.id);
-        let answer = online(cx, async move { session.wiki_page_history(of, id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if this.history.is_some() {
-                    this.history = Some(match answer {
-                        Ok(edits) => Loaded::Ready(edits),
-                        Err(error) => Loaded::Failed(failure(&error, cx)),
-                    });
-                    cx.notify();
-                }
-            })
+        cx.ask(async move { session.wiki_page_history(of, id).await }, |this, answer, cx| {
+            if this.history.is_some() {
+                this.history = Some(match answer {
+                    Ok(edits) => Loaded::Ready(edits),
+                    Err(error) => Loaded::Failed(failure(&error, cx)),
+                });
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -297,21 +284,17 @@ impl Reading {
             return;
         }
         (self.is_busy, self.trouble) = (true, None);
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok((page, is_both)) => {
-                        (this.then, this.is_both) = (None, is_both);
-                        then(this, &page, cx);
-                        this.show(page, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok((page, is_both)) => {
+                    (this.then, this.is_both) = (None, is_both);
+                    then(this, &page, cx);
+                    this.show(page, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -319,45 +302,35 @@ impl Reading {
 
     /// Changes the page and offers to undo that.
     fn save(&mut self, change: SaveWikiPage, cx: &mut Context<Self>) {
-        let Some(before) = self.laid.ready().map(|laid| unchanged(&laid.page)) else { return };
         let call = async move |session: Session| {
             let saved = session.save_wiki_page(&change).await?;
             Ok((saved.page, !saved.both.is_empty()))
         };
-        let then = move |this: &mut Self, page: &WikiPage, cx: &mut Context<Self>| {
-            this.line = None;
-            let after = unchanged(page);
-            can_undo(move |session| undo(session, before, after), cx);
-        };
-        self.ask(call, then, cx);
+        self.change(call, |this| this.line = None, cx);
     }
 
-    fn change(&mut self, change: &Change, cx: &mut Context<Self>) {
-        if let Some(laid) = self.laid.ready() {
-            let save = SaveWikiPage { text: rewritten(&laid.page, change), ..unchanged(&laid.page) };
-            self.save(save, cx);
-        }
+    /// The same for anything else that the hub does with the page.
+    fn change<F>(
+        &mut self,
+        call: impl FnOnce(Session) -> F,
+        then: impl FnOnce(&mut Self) + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = Result<(WikiPage, bool), Error>> + Send + 'static,
+    {
+        let Some(before) = self.laid.ready().map(|laid| laid.page.unchanged()) else { return };
+        let then = move |this: &mut Self, page: &WikiPage, cx: &mut Context<Self>| {
+            then(this);
+            can_undo_change(before, page.unchanged(), cx);
+        };
+        self.ask(call, then, cx);
     }
 
     fn settle(&mut self, right: u32, wrong: Vec<u32>, cx: &mut Context<Self>) {
-        let Some(before) = self.laid.ready().map(|laid| unchanged(&laid.page)) else { return };
         let (of, page) = (self.of, self.id);
-        let call = async move |session: Session| {
-            let mut last = None;
-            // It is another line after every step, and the last one of the page.
-            let mut right = right;
-            for wrong in wrong {
-                let settled = session.settle_in_wiki(&SettleWiki { of, page, right, wrong }).await?;
-                right = settled.lines.iter().map(|line| line.number).max().unwrap_or(right);
-                last = Some(settled);
-            }
-            last.map(|page| (page, false)).ok_or(Error::Protocol)
-        };
-        let then = move |_: &mut Self, page: &WikiPage, cx: &mut Context<Self>| {
-            let after = unchanged(page);
-            can_undo(move |session| undo(session, before, after), cx);
-        };
-        self.ask(call, then, cx);
+        let call =
+            async move |session: Session| Ok((session.settle_all_in_wiki(of, page, right, &wrong).await?, false));
+        self.change(call, |_| {}, cx);
     }
 
     fn restore(&mut self, version: u32, cx: &mut Context<Self>) {
@@ -366,27 +339,10 @@ impl Reading {
         self.ask(call, |_, _, _| {}, cx);
     }
 
-    fn write(&mut self, what: Edited, window: &mut Window, cx: &mut Context<Self>) {
-        let line = match what {
-            Edited::Line(number) => self.laid.ready().and_then(|laid| laid.line(number)),
-            Edited::After(_) => None,
-        };
-        let data = line.and_then(|line| LiveBlock::read(&line.text));
-        let is_code = line.is_some_and(|line| fence(&line.text).is_some());
-        let (mark, words) = match (what, line, self.laid.ready()) {
-            (Edited::After(after), _, Some(laid)) => (next_mark(&laid.page, after), String::new()),
-            (_, Some(line), _) if is_code => {
-                (String::new(), data.map_or(line.text.as_str(), |block| block.code).to_owned())
-            }
-            (_, Some(line), _) => {
-                let (mark, words) = mark(&line.text);
-                (mark.to_owned(), words.to_owned())
-            }
-            _ => Default::default(),
-        };
-        let cites = line.iter().flat_map(|line| &line.sources);
-        let sources = cites.filter_map(|cite| self.laid.ready()?.source(cite.source).cloned()).collect();
-        let shows = data.map(|block| block.shows);
+    fn write(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(laid) = self.laid.ready() else { return };
+        let mut writing = Writing::begin(&laid.page, place);
+        let (words, is_code) = (std::mem::take(&mut writing.words), writing.is_code);
         let text = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, if is_code { 24 } else { 12 })
@@ -399,40 +355,19 @@ impl Reading {
             InputEvent::PressEnter { shift: false, .. } if !is_code => this.write_done(cx),
             _ => cx.notify(),
         });
-        self.line = Some(LineEdit { what, mark, text, sources, shows, in_view: InView::default(), _typing: typing });
+        self.line = Some(LineEdit { writing, text, in_view: InView::default(), _typing: typing });
         cx.notify();
     }
 
     fn write_done(&mut self, cx: &mut Context<Self>) {
         let (Some(edit), Some(laid)) = (&self.line, self.laid.ready()) else { return };
-        // The page may have come again since then, with its sources in another order.
-        let mut save = unchanged(&laid.page);
-        let notes: Vec<u32> = edit.sources.iter().map(|source| note(&mut save.sources, source.id)).collect();
-        let text = edit.text.read(cx).value().trim().to_owned();
-        let code = match edit.shows {
-            Some(shows) => Some(LiveBlock { shows, code: &text }.written()),
-            None => fence(&text).is_some().then(|| text.clone()),
-        };
-        // What is one line on the page stays one.
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let with = (!text.is_empty()).then(|| {
-            if let Some(code) = code {
-                return with_notes(&code, notes);
-            }
-            // Somebody who writes a sign knows what it does.
-            let mark = if mark(&text).0.is_empty() { edit.mark.as_str() } else { "" };
-            with_notes(&format!("{mark}{text}"), notes)
-        });
-        let change = match (edit.what, with) {
-            (Edited::Line(line), with) => Change::Replace { line, with },
-            (Edited::After(after), Some(text)) => Change::Add { after, text },
-            (Edited::After(_), None) => {
+        match edit.writing.done(&laid.page, &edit.text.read(cx).value()) {
+            Some(save) => self.save(save, cx),
+            None => {
                 self.line = None;
-                return cx.notify();
+                cx.notify();
             }
-        };
-        save.text = rewritten(&laid.page, &change);
-        self.save(save, cx);
+        }
     }
 
     fn ask_source(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -440,8 +375,8 @@ impl Reading {
         let then = move |source: WikiSource, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 let Some(edit) = &mut this.line else { return };
-                if edit.sources.iter().all(|known| known.id != source.id) {
-                    edit.sources.push(source);
+                if edit.writing.sources.iter().all(|known| known.id != source.id) {
+                    edit.writing.sources.push(source);
                 }
                 cx.notify();
             });
@@ -449,13 +384,17 @@ impl Reading {
         source::ask(self.of, then, window, cx);
     }
 
+    fn remove(&mut self, number: u32, cx: &mut Context<Self>) {
+        if let Some(save) = self.laid.ready().and_then(|laid| said_anew(&laid.page, number, None)) {
+            self.save(save, cx);
+        }
+    }
+
     /// Ticks or unticks something in a list.
     fn tick(&mut self, number: u32, is_done: bool, cx: &mut Context<Self>) {
-        let Some(line) = self.laid.ready().and_then(|laid| laid.line(number)) else { return };
-        let (from, to) = if is_done { ("[ ]", "[x]") } else { ("[x]", "[ ]") };
-        let text = line.text.replacen(&from.to_uppercase(), from, 1).replacen(from, to, 1);
-        let with = with_notes(&text, line.sources.iter().map(|cite| cite.source));
-        self.change(&Change::Replace { line: number, with: Some(with) }, cx);
+        if let Some(save) = self.laid.ready().and_then(|laid| ticked(&laid.page, number, is_done)) {
+            self.save(save, cx);
+        }
     }
 
     fn follow(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
@@ -467,7 +406,7 @@ impl Reading {
                 let has_it = |line: &&WikiLine| live_values(&line.text).iter().any(|(_, other)| other == asks);
                 let line = self.laid.ready().and_then(|laid| laid.page.lines.iter().find(has_it));
                 if let Some(number) = line.map(|line| line.number).filter(|_| self.is_current() && !self.is_busy) {
-                    self.write(Edited::Line(number), window, cx);
+                    self.write(Place::Line(number), window, cx);
                 }
             }
         }
@@ -476,7 +415,7 @@ impl Reading {
     /// Opens a source where it is. What there is only in the wiki is shown there: a memory among the others, and what
     /// somebody wrote here themselves in the list of sources.
     fn open_source(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(source) = self.laid.ready().and_then(|laid| laid.source(number)) else { return };
+        let Some(source) = self.laid.ready().and_then(|laid| writing::source(&laid.page, number)) else { return };
         if let Some(go) = source::way(source, cx) {
             window.defer(cx, move |window, cx| go(window, cx));
         } else if source.kind == "memo" {
@@ -564,13 +503,13 @@ impl Reading {
         };
         let whole = div().pt(px(above));
         if let [line] = block.lines[..]
-            && let Some(edit) = self.line.as_ref().filter(|edit| edit.what == Edited::Line(line))
+            && let Some(edit) = self.line.as_ref().filter(|edit| edit.writing.place == Place::Line(line))
         {
             return whole.child(self.writing(edit, cx)).into_any_element();
         }
         let style = cx.style();
         let last = block.lines.last().copied();
-        let lines = || block.lines.iter().filter_map(|number| laid.line(*number));
+        let lines = || block.lines.iter().filter_map(|number| line(&laid.page, *number));
         let name = SharedString::from(format!("line-{}", last.unwrap_or_default()));
         let is_private = self.of == Audience::Private && lines().any(|line| line.private);
         let notes = lines().flat_map(|line| &line.sources).any(|cite| cite.changed).then(|| changed_since(cx));
@@ -599,7 +538,7 @@ impl Reading {
                 )
             })
             .children(tools);
-        let added = self.line.as_ref().filter(|edit| last.is_some() && edit.what == Edited::After(last));
+        let added = self.line.as_ref().filter(|edit| last.is_some() && edit.writing.place == Place::After(last));
         whole.child(text).children(added.map(|edit| div().pt(px(5.)).child(self.writing(edit, cx)))).into_any_element()
     }
 
@@ -610,7 +549,7 @@ impl Reading {
         let last = block.lines.last().copied();
         let edit = Button::icon_only("edit-line", Icon::Edit, "Edit").small().on_click(cx.listener(
             move |this, _, window, cx| match (only, this.laid.ready()) {
-                (Some(line), _) => this.write(Edited::Line(line), window, cx),
+                (Some(line), _) => this.write(Place::Line(line), window, cx),
                 // A table or a list with more under its items is easier to change as a whole.
                 (None, Some(laid)) => cx.emit(Leads::Edit(laid.page.clone())),
                 _ => {}
@@ -618,7 +557,7 @@ impl Reading {
         ));
         let add = Button::icon_only("add-below", Icon::Add, "Add below")
             .small()
-            .on_click(cx.listener(move |this, _, window, cx| this.write(Edited::After(last), window, cx)));
+            .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
         let change = only.filter(|_| block.data.is_some()).map(|line| {
             Button::icon_only("change-data", Icon::Assistant, "Change with assistant").small().on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -630,7 +569,7 @@ impl Reading {
         let remove = only.map(|line| {
             Button::icon_only("remove-line", Icon::Delete, "Delete line")
                 .small()
-                .on_click(cx.listener(move |this, _, _, cx| this.change(&Change::Replace { line, with: None }, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.remove(line, cx)))
         });
         // What is written in the corner of a table can be read all the same.
         let above = if block.data.is_some() { -20. } else { -4. };
@@ -665,6 +604,7 @@ impl Reading {
         let style = cx.style();
         let c = &style.colors;
         let sources: Vec<AnyElement> = edit
+            .writing
             .sources
             .iter()
             .enumerate()
@@ -686,7 +626,7 @@ impl Reading {
                     .child(Button::icon_only(("without", at), Icon::Close, "Remove source").small().on_click(
                         cx.listener(move |this, _, _, cx| {
                             if let Some(edit) = &mut this.line {
-                                edit.sources.retain(|other| other.id != id);
+                                edit.writing.sources.retain(|other| other.id != id);
                                 cx.notify();
                             }
                         }),
@@ -699,18 +639,17 @@ impl Reading {
             .kind(Kind::Subtle)
             .small()
             .on_click(cx.listener(|this, _, window, cx| this.ask_source(window, cx)));
-        let is_code = edit.shows.is_some() || fence(edit.text.read(cx).value().trim()).is_some();
+        let words = edit.text.read(cx).value();
+        let is_code = edit.writing.is_code_now(&words);
         let field = Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).aria_label("Text");
         let field = if is_code { field.text_code(&style) } else { field.text_reading(&style) };
         let this = cx.weak_entity();
-        // A program says itself how it looks.
-        let is_query = LiveBlock { shows: Shows::Table, code: &edit.text.read(cx).value() }.is_query();
-        let shows = edit.shows.filter(|_| is_query).map(|shows| {
+        let shows = edit.writing.shows_rows_as(&words).map(|shows| {
             let selected = Shows::ALL.iter().position(|other| *other == shows);
             Choice::new("shown-as", live::choices(), selected).width(px(170.)).on_pick(move |index, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(edit) = &mut this.line {
-                        edit.shows = Shows::ALL.get(index).copied();
+                        edit.writing.shows = Shows::ALL.get(index).copied();
                     }
                     cx.notify();
                 });
@@ -721,9 +660,9 @@ impl Reading {
             this.line = None;
             cx.notify();
         }));
-        let done = if matches!(edit.what, Edited::Line(_)) { "Save" } else { "Add" };
+        let done = if matches!(edit.writing.place, Place::Line(_)) { "Save" } else { "Add" };
         // A line that has no words any more goes away, but there is nothing to add without any.
-        let is_nothing = matches!(edit.what, Edited::After(_)) && edit.text.read(cx).value().trim().is_empty();
+        let is_nothing = matches!(edit.writing.place, Place::After(_)) && edit.text.read(cx).value().trim().is_empty();
         let done = Button::new("save-line", done).primary().small().busy(self.is_busy).disabled(is_nothing);
         let done = done.on_click(cx.listener(|this, _, _, cx| this.write_done(cx)));
         div()
@@ -770,7 +709,7 @@ impl Reading {
         let rows: Vec<AnyElement> = sides
             .iter()
             .filter_map(|side| {
-                let line = laid.line(*side.lines.first()?)?;
+                let line = line(&laid.page, *side.lines.first()?)?;
                 let (right, wrong) = (line.number, all.iter().copied().filter(|other| *other != line.number).collect());
                 let wrong: Vec<u32> = wrong;
                 let keep = Button::new(("keep", right as usize), "Keep this")
@@ -785,13 +724,9 @@ impl Reading {
                     .py(px(10.))
                     .border_t_1()
                     .border_color(c.divider)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(220.))
-                            .child(self.text(laid, side, cx))
-                            .child(div().text_caption(&style).child(known_from(laid, line))),
-                    )
+                    .child(div().flex_1().min_w(px(220.)).child(self.text(laid, side, cx)).child(
+                        div().text_caption(&style).child(known_from(&laid.page, line, &ZonedDateTime::now(), region())),
+                    ))
                     .when(self.is_current(), |this| this.child(keep));
                 Some(row.into_any_element())
             })
@@ -877,6 +812,70 @@ impl Reading {
         Some(section("Sources", div().mx(px(-10.)).children(rows), cx))
     }
 
+    /// What belongs to the page besides its text, such as the scripts of a skill.
+    fn files(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if laid.page.files.is_empty() {
+            return None;
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let rows: Vec<AnyElement> = laid
+            .page
+            .files
+            .iter()
+            .enumerate()
+            .map(|(at, file)| {
+                let path = file.path.clone();
+                div()
+                    .id(("file", at))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .hover(|this| this.bg(c.subtle_hover))
+                    .child(FileIcon::of(&file.path).size(px(18.)))
+                    .child(div().flex_1().min_w_0().text_body(&style).truncate().child(file.path.clone()))
+                    .child(div().flex_none().text_caption(&style).child(size(file.size.cast_signed())))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_file(path.clone(), cx)))
+                    .into_any_element()
+            })
+            .collect();
+        Some(section("Files", div().mx(px(-10.)).children(rows), cx))
+    }
+
+    /// Shows the text of a file. One that this computer would run can only be downloaded.
+    fn open_file(&self, path: String, cx: &mut Context<Self>) {
+        let Some(version) = self.laid.ready().map(|laid| laid.page.version) else { return };
+        // Every version of a file is another one.
+        let mut known = DefaultHasher::new();
+        (self.id, version, &path).hash(&mut known);
+        let id = Uuid::from_u64_pair(self.id.as_u64_pair().0, known.finish());
+        let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+        let (session, of, page) = (Account::session(cx), self.of, self.id);
+        let bring =
+            move |to: PathBuf| async move { Ok(std::fs::write(to, session.wiki_file(of, page, &path).await?)?) };
+        let opened = if open::can_open(&name) {
+            open::open(id, &name, bring, cx)
+        } else {
+            let home = std::env::home_dir().unwrap_or_default();
+            let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
+            let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&name)));
+            cx.spawn(async move |_, cx| match asked.await {
+                Ok(Ok(Some(to))) => cx.update(|cx| online(cx, bring(to))).await,
+                _ => Ok(()),
+            })
+        };
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = opened.await {
+                cx.update(|cx| did_not_work("The file didn't open.", &error, cx));
+            }
+        })
+        .detach();
+    }
+
     fn linked_from(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
         if laid.page.linked_from.is_empty() {
             return None;
@@ -911,20 +910,38 @@ impl Reading {
     }
 
     /// Who can see it, and who changed it last.
-    fn facts(&self, card: &WikiCard, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn facts(&self, page: &WikiPage, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let card = &page.card;
         let style = cx.style();
         let c = &style.colors;
         let quiet = |icon: Icon, words: SharedString| {
             div()
                 .flex()
                 .items_center()
+                .max_w_full()
                 .gap(px(6.))
                 .text_caption(&style)
                 .child(icon.size(px(13.)).flex_none().text_color(c.text_tertiary))
-                .child(words)
+                .child(div().min_w_0().child(words))
         };
-        let changed = edited(card.changed_by.as_deref(), card.changed_at);
+        let changed = edited(card.changed_by.as_deref(), card.changed_at, &ZonedDateTime::now(), region());
         let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Assistant };
+        let origin = page.origin.as_ref().map(|origin| {
+            let version = Some(&origin.version).filter(|version| !version.is_empty());
+            let from = match origin.from.starts_with(INCLUDED) {
+                true => "Included with your hub".to_owned(),
+                false => format!("From {}", origin.from.trim_start_matches("https://")),
+            };
+            let words = [Some(from), version.map(|version| format!("version {version}"))];
+            let license = origin.license.as_ref().map(|license| format!("license {license}"));
+            let words = words.into_iter().flatten().chain(license).collect::<Vec<_>>().join(", ");
+            let address = Some(origin.from.clone()).filter(|from| is_safe(from));
+            quiet(Icon::Globe, words.into()).id("origin").when_some(address, |this, address| {
+                this.cursor_pointer()
+                    .hover(|this| this.text_color(c.accent_text))
+                    .on_click(move |_, _, cx| cx.open_url(&address))
+            })
+        });
         div()
             .flex()
             .flex_wrap()
@@ -932,7 +949,11 @@ impl Reading {
             .gap_y(px(4.))
             .child(AccessChip::new("page-access", Named::wiki_page(card.id), card.of).plain())
             .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
-            .when(card.always, |this| this.child(quiet(Icon::Named("pin"), "Used in every conversation".into())))
+            .when(card.always || card.applies_to == Some(AppliesTo::Everything), |this| {
+                this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))
+            })
+            .when(card.applies_to == Some(AppliesTo::WhenItFits), |this| this.child(quiet(Icon::Idea, "Skill".into())))
+            .children(origin)
     }
 
     fn head(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
@@ -946,7 +967,7 @@ impl Reading {
                 .flex()
                 .items_start()
                 .gap(px(12.))
-                .child(div().flex_1().min_w_0().pt(px(6.)).child(self.facts(card, cx)))
+                .child(div().flex_1().min_w_0().pt(px(6.)).child(self.facts(&laid.page, cx)))
                 .child(self.actions(&laid.page, cx));
             return div().flex().flex_col().gap(px(6.)).pb(px(14.)).child(line).children(about).into_any_element();
         }
@@ -961,7 +982,7 @@ impl Reading {
             .child(div().pb(px(8.)).child(sign(card, px(56.), cx)))
             .child(div().text_title(&style).child(card.name.clone()))
             .children(about)
-            .child(div().pt(px(4.)).child(self.facts(card, cx)))
+            .child(div().pt(px(4.)).child(self.facts(&laid.page, cx)))
             .into_any_element()
     }
 
@@ -1047,10 +1068,11 @@ impl Reading {
             .collect();
         let last = laid.page.lines.last().map(|line| line.number);
         let add = (self.is_current() && self.line.is_none()).then(|| {
-            let add = Button::new("add-line", "Add a fact")
+            let what = if laid.page.card.applies_to.is_some() { "Add an instruction" } else { "Add a fact" };
+            let add = Button::new("add-line", what)
                 .icon(Icon::Add)
                 .kind(Kind::Subtle)
-                .on_click(cx.listener(move |this, _, window, cx| this.write(Edited::After(last), window, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
             div().flex().ml(px(-10.)).pt(px(10.)).child(add)
         });
         div()
@@ -1061,6 +1083,7 @@ impl Reading {
             .child(self.head(laid, cx))
             .children(pieces)
             .children(add)
+            .children(self.files(laid, cx))
             .children(self.sources(laid, cx))
             .children(self.linked_from(laid, cx))
             .shown("page-text", !self.is_busy || self.line.is_some())
@@ -1135,14 +1158,6 @@ impl Reading {
             )
             .child(div().id("versions").flex_1().min_h_0().scrolls().px(px(8.)).pb(px(12.)).children(edits))
             .into_any_element()
-    }
-}
-
-/// What a line rests on, in short. That is what tells somebody which of two is right.
-fn known_from(laid: &Laid, line: &WikiLine) -> SharedString {
-    match line.sources.first().and_then(|cite| laid.source(cite.source)) {
-        Some(source) => format!("{} · {}", title(source), details(source, &TimeZone::system())).into(),
-        None => edited(line.by.as_deref(), line.at).into(),
     }
 }
 

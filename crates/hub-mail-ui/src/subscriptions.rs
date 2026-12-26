@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, EventEmitter, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, failure, gone, on_change, online,
+    Account, AskHub, Loaded, failure, gone, on_change, online,
     words::{ago, many},
 };
 use hub_client::{
@@ -16,11 +16,11 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, FRONT, Icon, Kind, Notice, Picked, StyledText, Sure, Tick, Tone, menu, progress_ring,
-    row, side_heading, smooth,
+    ActiveStyle, Button, Card, FRONT, Icon, Kind, Notice, Picked, Sure, Tick, Tone, empty_page, heading, menu,
+    progress_ring, row, smooth,
 };
 
-use crate::who;
+use crate::{settings, who};
 
 pub struct Subscriptions {
     all: Loaded<Vec<Subscription>>,
@@ -79,18 +79,14 @@ impl Subscriptions {
             }
             self.busy.insert(address.clone());
             let (session, stop) = (Account::session(cx), StopSubscription { address: address.clone(), moves_old: old });
-            let answer = online(cx, async move { session.stop_mail_subscription(&stop).await });
-            cx.spawn(async move |this, cx| {
-                let answer = answer.await;
-                let _ = this.update(cx, |this, cx| {
-                    this.busy.remove(&address);
-                    if let Err(error) = answer {
-                        let why = failure(&error, cx);
-                        this.trouble = Some(format!("Couldn't unsubscribe from {}. {why}", one.from.called()).into());
-                    }
-                    Self::load(cx);
-                    cx.notify();
-                });
+            cx.ask(async move { session.stop_mail_subscription(&stop).await }, move |this, answer, cx| {
+                this.busy.remove(&address);
+                if let Err(error) = answer {
+                    let why = failure(&error, cx);
+                    this.trouble = Some(format!("Couldn't unsubscribe from {}. {why}", one.from.called()).into());
+                }
+                Self::load(cx);
+                cx.notify();
             })
             .detach();
         }
@@ -201,8 +197,6 @@ fn is_unread(one: &Subscription) -> bool {
 
 impl Render for Subscriptions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let secondary = style.colors.text_secondary;
         let words = "Everyone who sends you newsletters and notifications you can unsubscribe from.";
         let chosen: Vec<Subscription> = self.all.ready().into_iter().flatten().cloned().collect();
         let chosen: Vec<_> = chosen.into_iter().filter(|one| self.chosen.contains(&one.from.address)).collect();
@@ -212,23 +206,12 @@ impl Render for Subscriptions {
                 .kind(Kind::Primary)
                 .on_click(cx.listener(move |this, _, window, cx| this.ask(chosen.clone(), window, cx)))
         });
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .min_h(px(34.))
-            .child(div().flex_1().text_body(&style).text_color(secondary).child(words))
-            .children(several);
         let list = match self.all.ready().cloned() {
             None => self.all.show(cx, |_| div().into_any_element()),
-            Some(all) if all.is_empty() => div()
-                .py(px(40.))
-                .flex()
-                .justify_center()
-                .text_body(&style)
-                .text_color(secondary)
-                .child("No subscriptions found.")
-                .into_any_element(),
+            Some(all) if all.is_empty() => {
+                let words = "Newsletters and notifications that you can unsubscribe from are listed here.";
+                return empty_page(crate::ENVELOPE, "No subscriptions", words, cx);
+            }
             Some(all) => {
                 let (stopped, others): (Vec<_>, Vec<_>) =
                     all.into_iter().enumerate().partition(|(_, one)| one.stopped_at.is_some() && !one.goes_on());
@@ -244,12 +227,12 @@ impl Render for Subscriptions {
                 let groups = groups.into_iter().filter(|(_, all)| !all.is_empty()).map(|(name, all)| {
                     let rows = all.iter().enumerate().map(|(at, (index, one))| self.line(one, *index, at == 0, cx));
                     let rows: Vec<_> = rows.collect();
-                    let count = SharedString::from(format!("{name}  {}", all.len()));
-                    let heading = (!is_plain).then(|| side_heading(count, cx));
-                    div().children(heading).child(Card::new().flush().children(rows))
+                    let heading = (!is_plain).then(|| heading(format!("{name} ({})", all.len()), "", cx));
+                    let rows = Card::new().flush().children(rows);
+                    div().flex().flex_col().gap(px(7.)).children(heading).child(rows)
                 });
                 let groups: Vec<_> = groups.collect();
-                div().flex().flex_col().gap(px(8.)).children(groups).into_any_element()
+                div().flex().flex_col().gap(px(20.)).children(groups).into_any_element()
             }
         };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
@@ -257,7 +240,7 @@ impl Render for Subscriptions {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(head)
+            .child(settings::head(words, several, cx).min_h(px(34.)))
             .child(smooth("stop-trouble").in_gap(px(12.)).children(trouble))
             .child(list)
     }

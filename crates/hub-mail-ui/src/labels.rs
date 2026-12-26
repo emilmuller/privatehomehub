@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{
-    Account, failure, online,
+    Account, AskHub, failure, online,
     tint::{Tint, color_dots},
 };
 use hub_client::protocol::{
@@ -14,8 +14,8 @@ use hub_client::protocol::{
     mail::{Label, NewLabel},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, Notice, StyledText, Sure, Tone, close_dialog, dialog_buttons, open_dialog,
-    smooth,
+    ActiveStyle, Asked, Button, Field, FormGroup, Icon, Notice, StyledText, Sure, Tone, close_dialog, dialog_buttons,
+    form_name, open_dialog, smooth,
 };
 use uuid::Uuid;
 
@@ -100,7 +100,7 @@ pub fn remove_label(label: &Label, window: &mut Window, cx: &mut App) {
         .detach();
     };
     let words = "It will be removed from all emails. The emails themselves stay.";
-    Sure::ask(format!("Delete “{}”?", label.name), words, "Delete", "Cancel", remove, window, cx);
+    Sure::lose(format!("Delete “{}”?", label.name), words, "Delete", remove, window, cx);
 }
 
 impl LabelForm {
@@ -111,7 +111,7 @@ impl LabelForm {
             let focus = form.read(cx).name.focus_handle(cx);
             Asked::focused(form, focus)
         };
-        open_dialog(title, px(460.), make, window, cx);
+        open_dialog(title, px(560.), make, window, cx);
     }
 
     fn new(label: Option<Label>, then: OnLabel, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -143,15 +143,15 @@ impl LabelForm {
         }
         (self.busy, self.trouble) = (true, None);
         let (session, id, new) = (Account::session(cx), self.id, NewLabel { name, color: Some(self.color.clone()) });
-        let answer = online(cx, async move {
-            match id {
-                Some(id) => session.change_mail_label(id, &new).await,
-                None => session.add_mail_label(&new).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match id {
+                    Some(id) => session.change_mail_label(id, &new).await,
+                    None => session.add_mail_label(&new).await,
+                }
+            },
+            |this, answer, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(label) => {
@@ -162,8 +162,8 @@ impl LabelForm {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
@@ -172,6 +172,9 @@ impl LabelForm {
 impl Render for LabelForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_empty = self.name.read(cx).value().trim().is_empty();
+        let color = Tint::of(&self.color, &cx.style()).plain;
+        let tag = div().flex().flex_none().items_center().justify_center().size(px(30.));
+        let tag = tag.child(Icon::Named("tag").size(px(20.)).text_color(color));
         let this = cx.weak_entity();
         let pick = move |color, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -183,17 +186,20 @@ impl Render for LabelForm {
         div()
             .flex()
             .flex_col()
-            .gap(px(18.))
-            .child(Field::new(&self.name, "Name"))
-            .child(color_dots(&self.color, pick, cx))
-            .child(smooth("trouble").in_gap(px(18.)).children(trouble))
+            .gap(px(16.))
+            .child(FormGroup::new().child(form_name(tag, Field::new(&self.name, "Name"))).child(color_dots(
+                &self.color,
+                pick,
+                cx,
+            )))
+            .child(smooth("trouble").in_gap(px(16.)).children(trouble))
             .child(dialog_buttons(
                 Button::new("save-label", if self.id.is_some() { "Save" } else { "Create" })
                     .primary()
                     .busy(self.busy)
                     .needs(is_empty.then_some("Enter a name"))
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                Button::new("no-label", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("no-label").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

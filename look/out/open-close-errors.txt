@@ -1,7 +1,0 @@
-Get-Process : Cannot find a process with the name "notepad". Verify the process name and call the cmdlet again.
-At D:\a\privatehomehub\privatehomehub\look\open-close.ps1:8 char:1
-+ Get-Process notepad | Select-Object -First 2 | Stop-Process; Wait 1
-+ ~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : ObjectNotFound: (notepad:String) [Get-Process], ProcessCommandException
-    + FullyQualifiedErrorId : NoProcessFoundForGivenName,Microsoft.PowerShell.Commands.GetProcessCommand
- 

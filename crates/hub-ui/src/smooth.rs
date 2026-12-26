@@ -3,16 +3,14 @@
 //!
 //! What is in it has its full size from the first moment, so a click or a key never waits for the movement.
 
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Display, Edges, ElementId, FlexDirection, GlobalElementId, InspectorElementId, LayoutId,
     Length, Pixels, Pose, Size, Style, Window, div, point, posed, px, relative,
 };
+use web_time::Instant;
 
 use crate::{
     motion::{Glide, Moving, ROOM, USUAL},
@@ -32,6 +30,11 @@ thread_local! {
 /// How much higher what was drawn since the last call still gets, for a window that has the size of what is in it.
 pub(crate) fn take_to_come() -> Pixels {
     TO_COME.replace(px(0.))
+}
+
+/// For something that scrolls, once everything in it was drawn: it has only this much room left to get higher.
+pub(crate) fn limit_to_come(room: Pixels) {
+    TO_COME.set(TO_COME.get().min(room.max(px(0.))));
 }
 
 /// Lays its children out below each other. Without any it has no height, so something that comes and goes has one of

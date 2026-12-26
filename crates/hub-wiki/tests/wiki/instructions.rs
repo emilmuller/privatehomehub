@@ -1,14 +1,15 @@
 //! Pages that say what the AI should do.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use futures::future::BoxFuture;
+use hub_home::Doer;
 use hub_index::OPEN;
 use hub_protocol::{
     Audience::{Home, Private},
-    wiki::{AppliesTo, Topic, WikiTopic},
+    wiki::{AppliesTo, Instruction, Topic, WikiSuggestion, WikiTopic},
 };
-use hub_wiki::{INSTRUCTIONS, Told, Topics};
+use hub_wiki::{Ask, INSTRUCTIONS, Orders, Told, Topics};
 
 use super::*;
 
@@ -123,6 +124,53 @@ async fn the_ai_goes_by_what_people_ask_for_and_by_nothing_else() {
     kit.end().await;
 }
 
+/// Whoever does something about a line finds it again after somebody has changed it, moved it or restored it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_that_somebody_has_written_is_known_whatever_happens_to_it() {
+    let kit = Kit::new().await;
+    let home = kit.wikis.home();
+    let general = AppliesTo::Everything;
+    let short = home.instruct(&emil(), &general, "Keep it short").await.unwrap();
+    let dinner = home.instruct(&anna(), &general, "Dinner is at six").await.unwrap();
+    let list = changed(&page(&home, "General").await, |text| format!("# Every week\n- [ ] Water the *plants*\n{text}"));
+    home.save(&emil(), &list).await.unwrap();
+    let orders = async |user: Uuid| home.orders_of(user).await.unwrap().pop().unwrap();
+    let own = |orders: &Orders| -> Vec<(u32, String)> {
+        let own = orders.lines.iter().filter(|order| order.is_own);
+        own.map(|order| (order.line, order.text.clone())).collect()
+    };
+
+    let his = orders(EMIL).await;
+    assert_eq!((his.name.as_str(), &his.applies_to, his.lines.len()), ("General", &general, 4));
+    let plants = his.lines.iter().find(|order| order.text == "Water the plants").unwrap().line;
+    assert_eq!(own(&his), [(plants, "Water the plants".into()), (short.line, "Keep it short".into())]);
+    assert_eq!(own(&orders(ANNA).await), [(dinner.line, "Dinner is at six".to_owned())]);
+    assert!(his.lines.iter().any(|order| order.is_heading && order.text == "Every week"));
+
+    // Other words are another line, which knows what it was before. What marks it in a list stays.
+    let at = Instruction { page: short.page, line: plants };
+    assert_eq!(home.reword(&anna(), at, "Water the garden").await.unwrap(), None, "it is not hers");
+    let now = home.reword(&emil(), at, "Water\nthe garden").await.unwrap().unwrap();
+    let garden = orders(EMIL).await.lines.into_iter().find(|order| order.line == now.line).unwrap();
+    assert_eq!((garden.text.as_str(), &garden.before[..]), ("Water the garden", &[plants][..]));
+    assert!(page(&home, "General").await.text.contains("- [ ] Water the garden"));
+
+    let doer = Doer::new(Some(EMIL), false);
+    doer.does(home.withdraw(&emil(), now)).await.unwrap();
+    let ended = home.who_ended(now).await.unwrap().unwrap();
+    assert_eq!((ended.change, ended.is_assistant), (Some(doer.deed), false));
+    assert_eq!(home.who_ended(dinner).await.unwrap(), None);
+    assert_eq!(own(&orders(EMIL).await), [(short.line, "Keep it short".to_owned())]);
+    home.go_back(&emil(), short.page, 4).await.unwrap();
+    let back = orders(EMIL).await.lines.into_iter().find(|order| order.text == "Water the garden").unwrap();
+    assert_eq!(back.before, [now.line, plants]);
+    // What a task takes care of can be left out.
+    let but = HashSet::from([Instruction { page: short.page, line: back.line }]);
+    let told = home.instructions_but(&[general], Sight::Open, &but).await.unwrap();
+    assert_eq!(told[0].asked, "# Every week\nKeep it short\nDinner is at six\n");
+    kit.end().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_with_facts_cannot_tell_the_ai_what_to_do() {
     let kit = Kit::new().await;
@@ -217,10 +265,79 @@ async fn there_is_one_page_for_each_topic() {
     mine.go_back(&emil, all[0].page, 3).await.unwrap();
     mine.drop_topic(&Topic::mail()).await.unwrap();
     assert!(mine.instructions(&[mail], Sight::All).await.unwrap().is_empty());
-    assert_eq!(mine.history(all[0].page, 1, Sight::All).await.unwrap()[0].why, "There is nothing left that it applies to");
+    assert_eq!(
+        mine.history(all[0].page, 1, Sight::All).await.unwrap()[0].why,
+        "There is nothing left that it applies to"
+    );
     // Everybody at home can say what the AI should do for all of them.
     let home = kit.wikis.home();
     home.instruct(&anna(), &AppliesTo::Everything, "Speak Norwegian").await.unwrap();
     assert_eq!(home.page_about(&AppliesTo::Everything, Sight::Open).await.unwrap().card.of, Home);
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ai_notes_how_to_use_something_and_people_say_how_they_want_it() {
+    let kit = Kit::new().await;
+    let mine = kit.wikis.of(Private, EMIL, EMIL).await.unwrap();
+    let (site, table) = (Topic::site("helsenorge.no"), Topic::table("boiler_services"));
+    let note = |topic: &Topic, text: &str| Write {
+        needs_folder: false,
+        text: Some(text.into()),
+        ..page_for(topic.clone().into(), &topic.name().unwrap(), Vec::new())
+    };
+    let steps = "1. Prescriptions are under Medicines.\n2. The list loads after ten seconds.";
+    let written = mine.write(note(&site, steps)).await.unwrap();
+    mine.write(note(&table, "A service has one row, also if two people came.")).await.unwrap();
+
+    // It gets both by themselves, so they are not among what it has to look for.
+    assert_eq!(mine.in_mind(Sight::Open).await.unwrap().instructions, []);
+    assert_eq!(mine.topics_with_a_page(&site).await.unwrap(), std::slice::from_ref(&site));
+    assert_eq!(mine.topics_with_a_page(&table).await.unwrap(), std::slice::from_ref(&table));
+    assert_eq!(kit.wikis.home().topics_with_a_page(&site).await.unwrap(), []);
+
+    // What a person wants stands apart from it, and the AI cannot write over that.
+    mine.instruct(&emil(), &site.clone().into(), "Never send a message to the doctor there").await.unwrap();
+    let about: Vec<AppliesTo> = site.with_all_above().into_iter().map(AppliesTo::from).collect();
+    let told = mine.instructions(&about, Sight::Open).await.unwrap();
+    assert_eq!(asked(&told), [("helsenorge.no", "Never send a message to the doctor there")]);
+    assert_eq!((told[0].noted.trim_end(), told[0].version), (steps, 2));
+    let again = Write { page: Some(written.page), name: None, ..note(&site, "1. Prescriptions are under Health.") };
+    mine.write(again).await.unwrap();
+    let told = mine.instructions(&about, Sight::Open).await.unwrap();
+    assert_eq!(asked(&told), [("helsenorge.no", "Never send a message to the doctor there")]);
+    assert_eq!((told[0].noted.trim_end(), told[0].version), ("1. Prescriptions are under Health.", 3));
+
+    // Nobody has to say that there is such a website before they say something about it.
+    let page = mine.instruct(&emil(), &Topic::site("yr.no").into(), "Use Celsius").await.unwrap().page;
+    assert_eq!(mine.page(page, None, Sight::Open).await.unwrap().card.name, "yr.no");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suggestion_is_an_instruction_once_somebody_says_yes() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.of(Private, EMIL, EMIL).await.unwrap();
+    let ask = |text: &str| Ask {
+        question: format!("{text} from now on?"),
+        instruction: Some(WikiSuggestion { applies_to: AppliesTo::Everything, text: text.into() }),
+        private: true,
+        ..Ask::default()
+    };
+    let id = wiki.ask(&ask("Answer in two sentences.")).await.unwrap();
+    let asked = async || wiki.instructions(&[AppliesTo::Everything], Sight::All).await.unwrap();
+    assert!(asked().await.iter().all(|page| page.asked.is_empty()));
+    let open = wiki.questions(Sight::All).await.unwrap();
+    assert_eq!(open[0].instruction.as_ref().unwrap().text, "Answer in two sentences.");
+    assert!(wiki.questions(Sight::Open).await.unwrap().is_empty());
+
+    wiki.accept(&emil(), id).await.unwrap();
+    assert!(asked().await[0].asked.contains("Answer in two sentences."));
+    assert!(matches!(wiki.accept(&emil(), id).await, Err(WikiError::NotFound)));
+
+    // Whoever doesn't want something isn't asked about it again.
+    let other = wiki.ask(&ask("Say hello first.")).await.unwrap();
+    wiki.settle_question(other).await.unwrap();
+    assert_eq!(wiki.ask(&ask("Say hello first.")).await.unwrap(), other);
+    assert!(wiki.questions(Sight::All).await.unwrap().is_empty());
     kit.end().await;
 }

@@ -36,14 +36,18 @@ use hub_client::protocol::{
 use hub_design::{Scheme, Surface, Use};
 use hub_ui::{KeyboardFocus, motion::Appears};
 use jiff::Timestamp;
-use serde_json::Map;
 
 use self::{
     look::{Back, Change, GENTLE, Look, Measure, QUICK, hsla, rgba},
     picture::Pictures,
     words::{Ruler, Words},
 };
-use crate::{draw::Draw, icon, live::Room, own};
+use crate::{
+    draw::Draw,
+    icon,
+    live::{Press, Room},
+    own,
+};
 
 /// How often something that moves all the time is drawn.
 const FRAME: u64 = 16;
@@ -562,7 +566,11 @@ impl Artist<'_, '_, '_, '_> {
             _ => None,
         };
         let this = this
-            .role(if matches!(press, Act::Link(_) | Act::Screen(_) | Act::Open(_)) { Kind::Link } else { Kind::Button })
+            .role(if matches!(press, Act::Link(_) | Act::LinkOf { .. } | Act::Screen(_) | Act::Open(_)) {
+                Kind::Link
+            } else {
+                Kind::Button
+            })
             .aria_label(name)
             .cursor_pointer()
             .track_focus(&focus.handle)
@@ -579,7 +587,8 @@ impl Artist<'_, '_, '_, '_> {
         let live = self.draw.cx.weak_entity();
         move |_, window, cx| {
             cx.stop_propagation();
-            let _ = live.update(cx, |live, cx| live.press_called(None, &press, undo.as_ref(), Map::new(), window, cx));
+            let how = Press { undo: undo.as_ref(), ..Press::default() };
+            let _ = live.update(cx, |live, cx| live.press_with(&press, how, window, cx));
         }
     }
 
@@ -710,7 +719,7 @@ fn round(mut this: Div, corners: Corners<Pixels>) -> Div {
 fn told(about: Option<&str>, press: Option<&Act>) -> Option<String> {
     let does = match press {
         Some(Act::Ask(words)) if !words.trim().is_empty() => Some(format!("Send “{}”", words.trim())),
-        Some(Act::Link(address)) => Some(address.clone()),
+        Some(Act::Link(address) | Act::LinkOf { address, .. }) => Some(address.clone()),
         _ => None,
     };
     match (about, does) {

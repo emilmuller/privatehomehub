@@ -5,16 +5,16 @@ use std::sync::Arc;
 use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, SharedString, SpringAnimation, Window, div,
-    linear_color_stop, linear_gradient, px, relative,
+    AnimationExt, AnyElement, Context, Div, FontWeight, Hsla, Pixels, SharedString, SpringAnimation, Window, div, px,
+    relative,
 };
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Button as ButtonPart, Choice, Color, Part, Size, TableColumn, TableRow};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, FaceTab, FaceTabs, Field, Icon, Kind, Notice, Scrolls, Segmented, Slider, Style,
-    StyledText, Tile, Tone, code_colors,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, FaceTab, FaceTabs, Field, Icon, Kind, LineAbove, Notice, Scrolls,
+    Segmented, Slider, Style, StyledText, Tile, Tone, code_colors, empty_page,
     motion::{Appears, USUAL_SPRING},
-    paper, pt,
+    paper, pt, tile_icon,
 };
 use serde_json::{Map, Value};
 
@@ -22,7 +22,7 @@ use crate::{
     chart, design,
     drawing::Drawing,
     figures::{ready, with_figures},
-    form::FormView,
+    form::{FormView, Place},
     icon,
     live::{Live, Room},
     paint::{ink, paint},
@@ -42,20 +42,40 @@ pub struct Draw<'a, 'b, 'c> {
 impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     pub fn new(page: &'a mut Live, window: &'a mut Window, cx: &'b mut Context<'c, Live>) -> Self {
         let style = cx.style();
-        Self { page, window, cx, style, on_card: false }
+        // A widget is a card already.
+        let on_card = page.room() == Room::Widget;
+        Self { page, window, cx, style, on_card }
     }
 
     /// Everything there is.
     pub fn all(&mut self, parts: &[Part]) -> AnyElement {
-        let gap = if self.page.room() == Room::Page { 18. } else { 12. };
-        div().flex().flex_col().w_full().gap(px(gap)).children(self.parts(parts, "")).into_any_element()
+        let gap = match self.page.room() {
+            Room::Page => 18.,
+            Room::Between | Room::Added => 12.,
+            Room::Widget => 8.,
+        };
+        let edge = if self.page.room() == Room::Widget { px(0.) } else { CARD_EDGE };
+        let drawn = self.parts(parts, "").into_iter().enumerate().map(|(at, drawn)| {
+            // Small words below a group belong to it: they begin where its rows do, and closer to it than the next part.
+            let is_note = matches!(parts[at], Part::Text { size: Size::Small, .. });
+            match is_note && at > 0 && matches!(parts[at - 1], Part::List { .. } | Part::Table { .. } | Part::Form(_)) {
+                true => div().mt(px(8. - gap)).px(edge).child(drawn).into_any_element(),
+                false => drawn,
+            }
+        });
+        let drawn: Vec<_> = drawn.collect();
+        let fills = self.page.is_empty_widget();
+        let all = div().flex().flex_col().w_full().when(fills, |this| this.h_full());
+        all.gap(px(gap)).children(drawn).into_any_element()
     }
 
     fn parts(&mut self, parts: &[Part], path: &str) -> Vec<AnyElement> {
         // Counted by kind, so that a list is still the same list when something appears above it.
         let mut counts = std::collections::HashMap::<&'static str, usize>::new();
         let mut drawn = Vec::new();
-        for part in parts {
+        // In a widget, a form waits behind a button, see `ProgramWidget`.
+        let is_widget = self.page.room() == Room::Widget;
+        for part in parts.iter().filter(|part| !is_widget || !matches!(part, Part::Form(_))) {
             let kind = kind_of(part);
             let count = counts.entry(kind).or_default();
             let path = format!("{path}/{kind}{count}");
@@ -164,7 +184,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     }
                     None => {
                         let window = &mut *self.window;
-                        let view = self.cx.new(|cx| FormView::new(form.clone(), false, page, window, cx));
+                        let view = self.cx.new(|cx| FormView::new(form.clone(), Place::Page, page, window, cx));
                         self.page.forms.insert(path.to_owned(), view.clone());
                         view
                     }
@@ -204,9 +224,17 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 let field = Field::new(&input, hint.to_owned()).bare().icon(Icon::Search);
                 div().w_full().max_w(px(420.)).child(field).into_any_element()
             }
+            Part::Empty { title, icon: name, .. } if self.page.room() == Room::Widget => {
+                let icon = tile_icon(icon(name.as_deref().unwrap_or("layout-grid")), px(28.), self.cx);
+                let words = div().text_center().text_caption(&style).text_color(c.text_secondary).child(title.clone());
+                let whole = div().flex().flex_col().size_full().items_center().justify_center().gap(px(8.));
+                whole.child(icon).child(words).into_any_element()
+            }
             Part::Empty { title, icon: name, text, button } => {
                 let button = button.as_ref().map(|button| self.button(button, path));
-                empty(title, name.as_deref(), text.as_deref(), &style)
+                let icon = icon(name.as_deref().unwrap_or("layout-grid"));
+                empty_page(icon, title.clone(), text.clone().unwrap_or_default(), self.cx)
+                    .py(px(44.))
                     .children(button.map(|button| div().pt(px(10.)).child(button)))
                     .into_any_element()
             }
@@ -259,6 +287,9 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
 
     /// Puts something on glass of its own, or lets it be when there is glass already.
     pub fn surface(&self, inside: impl IntoElement, path: &str) -> AnyElement {
+        if self.page.room() == Room::Widget {
+            return div().w_full().child(inside).into_any_element();
+        }
         if self.on_card {
             let c = &self.style.colors;
             return div().w_full().p(px(16.)).rounded(px(14.)).bg(c.subtle_hover).child(inside).into_any_element();
@@ -300,7 +331,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 let press = press.clone();
                 let go = self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx));
                 let id = SharedString::from(path.to_owned());
-                Tile::new(id, title.unwrap_or("Open").to_owned(), go).child(content).into_any_element()
+                let tile = Tile::new(id, title.unwrap_or("Open").to_owned(), go).whole().child(content);
+                Card::new().flush().child(tile).into_any_element()
             }
             _ => self.surface(content, path),
         }
@@ -335,10 +367,9 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         let style = self.style.clone();
         let c = &style.colors;
         const GAP: f32 = 18.;
-        const EDGE: f32 = 20.;
         let widths = widths(columns, rows);
         let least: Vec<f32> = widths.iter().map(|width| least_width(*width)).collect();
-        let whole = least.iter().sum::<f32>() + GAP * least.len().saturating_sub(1) as f32 + 2. * EDGE;
+        let whole = least.iter().sum::<f32>() + GAP * least.len().saturating_sub(1) as f32 + 2. * f32::from(CARD_EDGE);
         let cell = |index: usize| {
             let number = columns.get(index).is_some_and(|column| column.number);
             div()
@@ -354,9 +385,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         let head = div()
             .flex()
             .gap(px(GAP))
-            .px(px(EDGE))
-            .pt(px(15.))
-            .pb(px(10.))
+            .px(CARD_EDGE)
+            .py(px(8.))
             .text_caption(&style)
             .font_weight(FontWeight::MEDIUM)
             .children(columns.iter().enumerate().map(|(index, column)| cell(index).child(column.title.clone())));
@@ -364,26 +394,22 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         for (number, row) in rows.iter().enumerate() {
             let cells = row.cells.iter().enumerate().map(|(index, words)| {
                 let quiet = index > 0 && !columns.get(index).is_some_and(|column| column.number);
-                cell(index)
-                    .when(index == 0, |this| this.font_weight(FontWeight::MEDIUM))
-                    .when(quiet, |this| this.text_color(c.text_secondary))
-                    .child(words.0.clone())
+                cell(index).when(quiet, |this| this.text_color(c.text_secondary)).child(words.0.clone())
             });
             let line = div()
                 .id((SharedString::from(path.to_owned()), number))
                 .flex()
                 .items_center()
                 .gap(px(GAP))
-                .min_h(px(46.))
-                .px(px(EDGE))
-                .border_t_1()
-                .border_color(c.divider)
+                .min_h(px(40.))
+                .px(CARD_EDGE)
+                .line_above(&style)
                 .text_body(&style)
                 .children(cells.collect::<Vec<_>>());
             let name = row.cells.first().map_or("", |cell| &cell.0);
             lines.push(self.pressable(line, name, row.press.as_ref()).into_any_element());
         }
-        let table = div().flex().flex_col().w_full().min_w(px(whole)).pb(px(4.)).child(head).children(lines);
+        let table = div().flex().flex_col().w_full().min_w(px(whole)).child(head).children(lines);
         // In a narrow window, somebody moves it sideways to see the rest. The wheel still moves the page.
         let id = SharedString::from(format!("{path} sideways"));
         let room = div().id(id).w_full().restrict_scroll_to_axis().scrolls_sideways();
@@ -393,9 +419,12 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     /// Glass without padding, for rows that reach the edges.
     pub fn sheet(&self, inside: Div, path: &str) -> AnyElement {
         let radius = self.style.metrics.card_radius;
+        if self.page.room() == Room::Widget {
+            return inside.into_any_element();
+        }
         if self.on_card {
             // The edges of the card are the edges of the list, too.
-            return div().mx(px(-20.)).child(inside).into_any_element();
+            return div().mx(-CARD_EDGE).child(inside).into_any_element();
         }
         div()
             .relative()
@@ -497,53 +526,18 @@ fn progress(path: &str, value: f32, color: Option<Hsla>, style: &Style) -> impl 
     let c = &style.colors;
     let color = color.unwrap_or(c.accent);
     let filled = SpringAnimation::new(USUAL_SPRING).to(value.clamp(0., 1.));
-    div().relative().w_full().h(px(10.)).rounded_full().bg(c.field).border_1().border_color(c.field_edge).child(
-        div()
-            .absolute()
-            .left(px(-1.))
-            .top(px(-1.))
-            .h(px(10.))
-            .rounded_full()
-            .bg(linear_gradient(90., linear_color_stop(color.opacity(0.72), 0.), linear_color_stop(color, 1.)))
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(2.), color.opacity(0.45)).blur_radius(px(9.)).spread_radius(px(-2.)),
-            ])
-            .with_spring(SharedString::from(format!("{path} fills")), filled, |this, value: f32| {
+    const HIGH: Pixels = px(6.);
+    div().relative().w_full().h(HIGH).rounded_full().bg(c.control).child(
+        div().absolute().left_0().top_0().h(HIGH).rounded_full().bg(color).with_spring(
+            SharedString::from(format!("{path} fills")),
+            filled,
+            |this, value: f32| {
                 let value = value.clamp(0., 1.);
                 // Even a little has to look like something.
-                this.when(value > 0., |this| this.w(relative(value)).min_w(px(10.)))
-            }),
+                this.when(value > 0., |this| this.w(relative(value)).min_w(HIGH))
+            },
+        ),
     )
-}
-
-/// For when there is nothing yet: an invitation instead of a hole.
-fn empty(title: &str, name: Option<&str>, text: Option<&str>, style: &Style) -> Div {
-    let c = &style.colors;
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .w_full()
-        .gap(px(6.))
-        .py(px(44.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(76.))
-                .mb(px(14.))
-                .rounded_full()
-                .bg(c.selected)
-                .border_1()
-                .border_color(c.selected_border)
-                .shadow(vec![BoxShadow::new(px(0.), px(0.), c.selected).blur_radius(px(38.))])
-                .child(icon(name.unwrap_or("layout-grid")).size(px(32.)).text_color(c.accent_text)),
-        )
-        .child(div().text_subtitle(style).text_center().child(title.to_owned()))
-        .children(text.map(|text| {
-            div().max_w(px(400.)).text_center().text_body(style).text_color(c.text_secondary).child(text.to_owned())
-        }))
 }
 
 #[cfg(test)]

@@ -80,11 +80,11 @@ impl Fact {
             is_on: plan.it.starts_at <= known.asked.now.max(day.start),
         };
         Self {
-            title: if plan.private { PRIVATE.into() } else { plan.it.title.clone() },
+            title: if plan.is_private() { PRIVATE.into() } else { plan.it.title.clone() },
             thing: plan.thing(),
             times: (plan.is_timed() && !fills).then(times),
-            is_private: plan.private,
-            place: if plan.private { String::new() } else { plan.it.location.clone() },
+            is_private: plan.is_private(),
+            place: if plan.is_private() { String::new() } else { plan.it.location.clone() },
         }
     }
 
@@ -232,6 +232,8 @@ impl Facts {
         let day = if self.is_today { "today" } else { "tomorrow" };
         let timed: Vec<&Fact> = self.mine.iter().filter(|fact| fact.times.is_some()).collect();
         let when = |fact: &Fact| fact.times.as_ref().map(Times::words).unwrap_or_default();
+        // Somebody else can still have to be somewhere, and the next sentence says so.
+        let is_all = self.theirs.is_empty();
         match (timed.as_slice(), self.mine.first()) {
             ([], Some(all_day)) => {
                 words.sentence("").link(all_day);
@@ -239,18 +241,19 @@ impl Facts {
             }
             ([], None) => {
                 let more = if self.over > 0 { " more" } else { "" };
-                // Somebody else can still have to be somewhere.
-                let whom = if self.theirs.is_empty() { "" } else { "for you " };
+                let whom = if is_all { "" } else { "for you " };
                 words.sentence(&format!("Nothing{more} planned {whom}{day}."));
             }
             ([only], _) if only.is_on() => {
                 let is_said = self.is_today || !self.marks.is_empty();
                 words.sentence(if is_said { "" } else { "Tomorrow: " }).link(only);
-                words.say(&format!("{}, then nothing else.", when(only)));
+                let whom = if is_all { "" } else { " for you" };
+                words.say(&format!("{}, then nothing else{whom}.", when(only)));
             }
             ([only], _) => {
-                let rest = if self.over > 0 { "is the last event" } else { "is the only event" };
-                words.sentence("").link(only).say(&format!("{} {rest} {day}.", when(only)));
+                let whose = if is_all { "the" } else { "your" };
+                let which = if self.over > 0 { "last" } else { "only" };
+                words.sentence("").link(only).say(&format!("{} is {whose} {which} event {day}.", when(only)));
             }
             ([first, second], _) => {
                 // A mark before it has said so already.

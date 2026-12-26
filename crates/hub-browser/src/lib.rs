@@ -10,6 +10,7 @@
 //! - [`Along`] sees every step before it happens and can stop it.
 //! - `kept` is what a profile remembers, encrypted while nobody uses it.
 //! - [`Sealed`] is a program of the AI in a page that reaches nothing, for games, 3D and whatever else moves by itself.
+//! - [`WayIn`] is how somebody signs in on a website, so that the hub does the same steps the next time.
 //! - `gate` decides how far its pages may reach, which is never to other devices at home.
 //! - `page.js` reads pages.
 
@@ -22,6 +23,7 @@ mod program;
 mod sealed;
 mod tab;
 mod view;
+mod way_in;
 
 use std::{
     collections::HashMap,
@@ -44,6 +46,7 @@ pub use sealed::{Files, Sealed};
 use tab::Home;
 pub use tab::{Seen, Tab};
 pub use view::{MouseButton, Press, Sight, Size, View};
+pub use way_in::{Does, Progress, Turn, WayIn};
 
 /// Nobody comes back to a page after this, and a browser takes up a lot of memory.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -113,6 +116,7 @@ pub struct Browsers {
     folder: PathBuf,
     reach: Reach,
     scale: f32,
+    language: Option<&'static str>,
     sounds: bool,
     inner: Arc<Mutex<Inner>>,
 }
@@ -127,13 +131,20 @@ impl Browsers {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
-        Self { folder, reach, scale: 1., sounds: false, inner: Arc::default() }
+        Self { folder, reach, scale: 1., sounds: false, language: None, inner: Arc::default() }
     }
 
     /// How many pixels of the screen show one of a page, for people who look on. The next browser starts with it.
     #[must_use]
     pub fn sharp(mut self, scale: f32) -> Self {
         self.scale = scale;
+        self
+    }
+
+    /// The language in which pages write days and times, such as `en-GB`. Without it, that of the system decides.
+    #[must_use]
+    pub fn speaking(mut self, language: &'static str) -> Self {
+        self.language = Some(language);
         self
     }
 
@@ -158,6 +169,7 @@ impl Browsers {
             let how = Start {
                 folder: &self.folder,
                 scale: self.scale,
+                language: self.language,
                 profile: None,
                 seals: Some(Seals { sounds: self.sounds }),
             };
@@ -225,6 +237,14 @@ impl Browsers {
         self.open(conversation, Some(profile)).await
     }
 
+    /// Somebody signs in on the page of this conversation now. If it `goes`, the hub does the steps that it knows. See
+    /// [`View::sign_in`] for how far that is, and [`Tab::way_in`] for the end of it.
+    pub async fn lead_in(&self, conversation: Uuid, known: Option<WayIn>, goes: bool) -> Result<()> {
+        let tab = self.current(conversation).await.ok_or(BrowserError::Gone)?;
+        tab.lock().await.lead_in(Arc::downgrade(&tab), known, goes);
+        Ok(())
+    }
+
     async fn open(&self, conversation: Uuid, profile: Option<&Profile>) -> Result<Arc<Mutex<Tab>>> {
         let whose = profile.map(|profile| profile.id);
         let slot = self.inner.lock().await.programs.entry(whose).or_default().clone();
@@ -234,6 +254,7 @@ impl Browsers {
             let how = Start {
                 folder: &self.folder,
                 scale: self.scale,
+                language: self.language,
                 profile: profile.map(|profile| (profile, &self.reach)),
                 seals: None,
             };

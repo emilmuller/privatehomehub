@@ -3,9 +3,10 @@ use std::time::Duration;
 use hub_calls::{Caller, Chats, Ending, Entered, Entering, From, Setup, ToGuest};
 use hub_client::{
     Chats as Client, Session,
-    messenger::{CallEnd, ChatKind, ChatView, Content, MemberRole, MemberView, Wish},
+    messenger::{CallEnd, ChatKind, Content, Wish},
     protocol::chats::{JoinCall, JoinedCall, LeftCall},
 };
+use hub_views::chat::others;
 use tokio::{
     runtime::Handle,
     sync::{
@@ -18,11 +19,6 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{Guests, link_of};
-
-/// Everybody in a chat whom a call could reach.
-pub fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> + Clone {
-    chat.members.iter().filter(|member| !member.is_me && member.role != MemberRole::Ai)
-}
 
 /// The calls of somebody who is signed in, in all of their chats. They end when this is dropped.
 pub struct Phone {

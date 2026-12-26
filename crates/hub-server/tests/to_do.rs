@@ -9,7 +9,7 @@ use hub_client::{
         Audience, ProblemCode,
         calendar::{EventDetails, EventStatus, When},
         notices::{Does, Notice, PressNotice, TakeBack, Thing, ThingKind, Weight},
-        screens::{Act, Doing, Item, Look, Part, Screen, Touch},
+        screens::{Act, Doing, Item, Look, Part, Screen, Touch, Widget},
         to_dos::{Listed, NewTask, Source},
     },
 };
@@ -262,6 +262,7 @@ async fn a_task_leads_back_to_what_it_is_about() {
     assert_eq!(named, [("Tasks", Audience::Private), ("Chores", Audience::Home), ("Shopping", Audience::Home)]);
 
     // The photo is only Emil's, so the family sees what to do and not why.
+    let me = emil.me().await.unwrap().person;
     let photo = Thing::new(ThingKind::File, Uuid::now_v7());
     let source = |audience| Some(Source { thing: photo.clone(), title: "Broken gate.jpg".into(), audience });
     let gate = NewTask {
@@ -269,6 +270,7 @@ async fn a_task_leads_back_to_what_it_is_about() {
         due: Some(today.checked_add(30.days()).unwrap()),
         notes: "The hinge is 40 mm".into(),
         list: Some(lists[1].id),
+        who: Some(me.id),
         source: source(Audience::Private),
         ..NewTask::default()
     };
@@ -295,6 +297,8 @@ async fn a_task_leads_back_to_what_it_is_about() {
     assert!(names(&later).contains(&"Buy a hinge"), "{:?}", names(&later));
     let tag = later.iter().find(|item| item.title == "Buy a hinge").unwrap().tags.first().unwrap();
     assert_eq!((tag.text.as_str(), tag.press.is_some()), ("Broken gate.jpg", true));
+    let gate = later.iter().find(|item| item.title == "Fix the gate").unwrap();
+    assert_eq!(gate.person, Some(me.name), "who it is assigned to");
 
     // Only those who see a task can change it.
     let secret = emil.tasks_of(&photo).await.unwrap().into_iter().find(|one| one.audience == Audience::Private);
@@ -383,6 +387,95 @@ async fn tasks_repeat_and_shopping_comes_back() {
     );
     let glance = &emil.glances().await.unwrap()[&screen];
     assert_eq!((glance.big.as_str(), glance.small.as_str()), ("1 to do", "3 to buy"));
+}
+
+/// What a widget shows, after doing something there.
+async fn on_widget(session: &Session, widget: &Widget, act: Option<Doing>) -> Look {
+    let touch = Touch { act, widget: Some(widget.id.clone()), ..Touch::default() };
+    session.screen(widget.screen, &touch).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_list_is_a_widget() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = to_do(&emil).await;
+    let (screen, own) = (page.id, page.mine().unwrap());
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let on = |days: i32| today.saturating_add(days.days());
+    let trip = json!({ "name": "Lisbon", "kind": "packing", "starts": on(20), "ends": on(24) });
+    act(&anna, screen, &nothing, "create", trip).await;
+    let past = json!({ "name": "Oslo", "kind": "packing", "starts": on(-20), "ends": on(-18) });
+    act(&anna, screen, &nothing, "create", past).await;
+
+    // The shared ones first, then what is only their own. A trip that is over needs none.
+    let widgets = emil.widgets().await.unwrap();
+    let known: Vec<_> = widgets.iter().map(|one| (one.name.as_str(), one.screen, one.audience)).collect();
+    let (home, private) = (Audience::Home, Audience::Private);
+    let expected = [
+        ("Shopping", screen, home),
+        ("Chores", screen, home),
+        ("Lisbon", screen, home),
+        ("My tasks", own, private),
+        ("Tasks", own, private),
+    ];
+    assert_eq!(known, expected);
+    let [shopping, chores, _, mine, _] = &*widgets else { unreachable!() };
+    assert_eq!((shopping.icon.as_str(), &shopping.open["list"]), ("cart", &json!(shopping.id)));
+    assert!(shopping.about.ends_with("Everyone at home can see this list."), "{}", shopping.about);
+    assert_eq!(anna.widgets().await.unwrap()[3].screen, to_do(&anna).await.mine().unwrap(), "she has her own");
+
+    // Adding and checking off happens right there.
+    let empty = on_widget(&emil, shopping, None).await;
+    assert!(matches!(&empty.parts[0], Part::Empty { title, .. } if title == "No items"), "{empty:?}");
+    let adds = |look: &Look, name: &str| {
+        let form = look.parts.iter().find_map(|part| if let Part::Form(form) = part { Some(form) } else { None });
+        let Some(Act::Run { action, with, .. }) = form.map(|form| form.done.clone()) else { panic!("{look:?}") };
+        let values = Map::from_iter([("name".to_owned(), name.into())]);
+        Some(Doing { action, with, values, ..Doing::default() })
+    };
+    let runs = |act: Option<&Act>| match act {
+        Some(Act::Run { action, with, at, .. }) => {
+            Some(Doing { action: action.clone(), with: with.clone(), at: *at, ..Doing::default() })
+        }
+        other => panic!("{other:?}"),
+    };
+    let two = on_widget(&emil, shopping, adds(&empty, "milk, eggs")).await;
+    assert_eq!(titles(&two), ["Milk", "Eggs"]);
+    let milk = items(&two)[0].clone();
+    let one = on_widget(&anna, shopping, runs(milk.check.as_ref())).await;
+    assert_eq!(titles(&one), ["Eggs"], "what is bought is gone");
+    let two = on_widget(&anna, shopping, runs(milk.uncheck.as_ref())).await;
+    assert_eq!(titles(&two), ["Milk", "Eggs"], "and it comes back where it was");
+
+    // What repeats moves on, and back.
+    let bins = json!({ "list": chores.id, "name": "Bins", "due": today, "repeat": every("WEEKLY") });
+    act(&emil, screen, &nothing, "add", bins).await;
+    act(&emil, screen, &nothing, "add", json!({ "list": chores.id, "name": "Fix the bike" })).await;
+    let before = on_widget(&emil, chores, None).await;
+    assert_eq!(titles(&before), ["Bins", "Fix the bike"]);
+    let bins = items(&before)[0].clone();
+    let after = on_widget(&emil, chores, runs(bins.check.as_ref())).await;
+    assert_eq!(titles(&after), ["Fix the bike", "Bins"], "nobody has to do it before next week");
+    let again = on_widget(&emil, chores, runs(bins.uncheck.as_ref())).await;
+    assert_eq!(items(&again), items(&before));
+
+    // Everything that somebody has to do, wherever it is, and what they add there is on their own list.
+    let all = on_widget(&emil, mine, None).await;
+    assert_eq!(titles(&all), ["Bins"]);
+    let all = on_widget(&emil, mine, adds(&all, "Call the bank")).await;
+    assert_eq!(titles(&all), ["Bins", "Call the bank"]);
+    let bins = items(&all)[0].clone();
+    let all = on_widget(&emil, mine, runs(bins.check.as_ref())).await;
+    assert_eq!(titles(&all), ["Bins", "Call the bank"]);
+    assert_ne!(items(&all)[0].tags, bins.tags, "it is due next week now");
+    assert_eq!(titles(&on_widget(&anna, &anna.widgets().await.unwrap()[3], None).await), ["Bins"]);
+
+    // Once the list is gone, there is nothing to see, and nothing to choose.
+    act(&emil, screen, &nothing, "drop", json!({ "id": shopping.id })).await;
+    assert_eq!(on_widget(&emil, shopping, None).await.parts, []);
+    assert!(!emil.widgets().await.unwrap().iter().any(|one| one.name == "Shopping"));
 }
 
 fn every(often: &str) -> Value {

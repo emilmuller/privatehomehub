@@ -65,8 +65,17 @@ pub fn is_possible() -> bool {
     has_landlock && without_network().is_ok()
 }
 
+/// Landlock can keep nothing in a folder that may be changed, and does not know this computer from others.
+pub fn is_possible_for_commands() -> bool {
+    false
+}
+
 pub fn start(program: &Program) -> io::Result<Running> {
+    if program.has_localhost || !program.keeps.is_empty() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
     let (mut files, filter) = (Some(files(program).map_err(io::Error::other)?), without_network()?);
+    let most_memory = program.most_memory;
     let mut command = Command::new(&program.file);
     command.args(&program.args);
     let mut command = unix::prepared(command, program);
@@ -74,6 +83,9 @@ pub fn start(program: &Program) -> io::Result<Running> {
     #[allow(unsafe_code)]
     unsafe {
         command.pre_exec(move || {
+            if let Some(most) = most_memory {
+                gives_way(most)?;
+            }
             let files = files.take().ok_or(io::ErrorKind::Other)?;
             files.restrict_self().map_err(|_| io::ErrorKind::PermissionDenied)?;
             seccompiler::apply_filter(&filter).map_err(|_| io::ErrorKind::PermissionDenied)?;
@@ -81,6 +93,27 @@ pub fn start(program: &Program) -> io::Result<Running> {
         });
     }
     unix::started(command)
+}
+
+/// Leaves the rest of the memory and the processor to others, and is the first to go when there is too little of it. Runs in
+/// the new process, where nothing may allocate.
+#[allow(unsafe_code)]
+fn gives_way(most_memory: u64) -> io::Result<()> {
+    const LEAST_IMPORTANT: &[u8] = b"1000";
+    let most = libc::rlimit { rlim_cur: most_memory, rlim_max: most_memory };
+    // SAFETY: These only call the system, with values that live as long as the calls.
+    unsafe {
+        if libc::setrlimit(libc::RLIMIT_DATA, &raw const most) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+        let file = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+        if file >= 0 {
+            libc::write(file, LEAST_IMPORTANT.as_ptr().cast(), LEAST_IMPORTANT.len());
+            libc::close(file);
+        }
+    }
+    Ok(())
 }
 
 fn files(program: &Program) -> Result<RulesetCreated, RulesetError> {

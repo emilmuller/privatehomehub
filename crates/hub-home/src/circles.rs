@@ -1,12 +1,10 @@
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, PoisonError, RwLock},
-};
+use std::{collections::BTreeSet, sync::Arc};
 
 use hub_live::Live;
 use hub_protocol::{Circle, DeletedCircle, KEEP_DELETED_CIRCLES, clean_name};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
+use parking_lot::RwLock;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -98,12 +96,12 @@ impl Circles {
     }
 
     fn look(&self, is_wanted: impl Fn(&Circle) -> bool) -> Vec<Circle> {
-        let all = self.all.read().unwrap_or_else(PoisonError::into_inner);
+        let all = self.all.read();
         all.there.iter().filter(|circle| is_wanted(circle)).cloned().collect()
     }
 
     fn look_deleted(&self, is_wanted: impl Fn(&DeletedCircle) -> bool) -> Vec<DeletedCircle> {
-        let all = self.all.read().unwrap_or_else(PoisonError::into_inner);
+        let all = self.all.read();
         all.deleted.iter().filter(|gone| is_wanted(gone)).cloned().collect()
     }
 
@@ -174,7 +172,7 @@ impl Circles {
         let delete = sqlx::query("update circles set deleted_at = $2, deleted_by = $3 where id = $1");
         delete.bind(id).bind(gone.deleted.to_sqlx()).bind(by).execute(&self.pool).await?;
         {
-            let mut all = self.all.write().unwrap_or_else(PoisonError::into_inner);
+            let mut all = self.all.write();
             all.there.retain(|circle| circle.id != id);
             all.deleted.push(gone.clone());
         }
@@ -198,7 +196,7 @@ impl Circles {
         self.free_name(by, circle.name.as_deref().unwrap_or_default(), Some(id))?;
         let restore = sqlx::query("update circles set deleted_at = null, deleted_by = null where id = $1");
         restore.bind(id).execute(&self.pool).await?;
-        self.all.write().unwrap_or_else(PoisonError::into_inner).deleted.retain(|gone| gone.circle.id != id);
+        self.all.write().deleted.retain(|gone| gone.circle.id != id);
         self.now(circle.clone());
         Ok(circle)
     }
@@ -230,7 +228,7 @@ impl Circles {
         tx.commit().await?;
         let theirs = self.of(person);
         {
-            let mut all = self.all.write().unwrap_or_else(PoisonError::into_inner);
+            let mut all = self.all.write();
             let All { there, deleted } = &mut *all;
             for circle in there.iter_mut().chain(deleted.iter_mut().map(|gone| &mut gone.circle)) {
                 circle.people.retain(|one| *one != person);
@@ -250,7 +248,7 @@ impl Circles {
         let _turn = self.turn.lock().await;
         sqlx::query("delete from circles where id = $1").bind(id).execute(&self.pool).await?;
         {
-            let mut all = self.all.write().unwrap_or_else(PoisonError::into_inner);
+            let mut all = self.all.write();
             all.there.retain(|circle| circle.id != id);
             all.deleted.retain(|gone| gone.circle.id != id);
         }
@@ -292,7 +290,7 @@ impl Circles {
     /// First what everybody may see, and then the news about it.
     fn now(&self, circle: Circle) {
         {
-            let mut all = self.all.write().unwrap_or_else(PoisonError::into_inner);
+            let mut all = self.all.write();
             match all.there.iter_mut().find(|one| one.id == circle.id) {
                 Some(there) => *there = circle.clone(),
                 None => all.there.push(circle.clone()),

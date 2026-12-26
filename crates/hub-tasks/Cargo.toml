@@ -1,0 +1,20 @@
+[package]
+name = "hub-tasks"
+description = "Time and tasks: from tokio, or from the browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+web-time.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+n0-future.workspace = true
+send_wrapper.workspace = true
+
+[lints]
+workspace = true

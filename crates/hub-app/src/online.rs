@@ -8,12 +8,15 @@ use futures::{
     Stream, StreamExt,
     future::{Either, select},
 };
-use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task};
+use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task, Window};
 use hub_client::{Error, Session};
 use hub_ui::{Coming, PATIENCE};
 use tokio::{
     runtime::{Builder, Handle, Runtime},
-    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    sync::{
+        mpsc::{UnboundedReceiver, unbounded_channel},
+        watch,
+    },
 };
 
 use crate::{Account, failure};
@@ -88,6 +91,51 @@ fn run<T: Send + 'static>(coming: Option<Coming>, cx: &App, call: impl Future<Ou
     })
 }
 
+/// What a page does with the answer of the hub. The task ends with the page, and when it is dropped.
+pub trait AskHub<V> {
+    /// Runs a call to the hub like [`online`], and then `then` with the answer.
+    fn ask<T: Send + 'static>(
+        &mut self,
+        call: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
+    ) -> Task<()>;
+
+    /// The same for what needs the window as well.
+    fn ask_in<T: Send + 'static>(
+        &mut self,
+        window: &mut Window,
+        call: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&mut V, T, &mut Window, &mut Context<V>) + 'static,
+    ) -> Task<()>;
+}
+
+impl<V: 'static> AskHub<V> for Context<'_, V> {
+    fn ask<T: Send + 'static>(
+        &mut self,
+        call: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&mut V, T, &mut Context<V>) + 'static,
+    ) -> Task<()> {
+        let call = online(self, call);
+        self.spawn(async move |this, cx| {
+            let answer = call.await;
+            _ = this.update(cx, |this, cx| then(this, answer, cx));
+        })
+    }
+
+    fn ask_in<T: Send + 'static>(
+        &mut self,
+        window: &mut Window,
+        call: impl Future<Output = T> + Send + 'static,
+        then: impl FnOnce(&mut V, T, &mut Window, &mut Context<V>) + 'static,
+    ) -> Task<()> {
+        let call = online(self, call);
+        self.spawn_in(window, async move |this, cx| {
+            let answer = call.await;
+            _ = this.update_in(cx, |this, window, cx| then(this, answer, window, cx));
+        })
+    }
+}
+
 /// Runs a last call when the app quits, for `on_app_quit`. What [`online`] gives back comes through the user interface, and
 /// that stands still by then, so waiting for it would only take all the time there is.
 pub fn online_at_quit<F: Future<Output = ()> + Send + 'static>(cx: &App, call: F) -> impl Future<Output = ()> + use<F> {
@@ -131,6 +179,44 @@ pub fn follow<T: Send + 'static>(cx: &App, events: impl Stream<Item = T> + Send 
             let Some(event) = event else { return };
             if sender.send(event).is_err() {
                 return;
+            }
+        }
+    });
+    receiver
+}
+
+/// Work that takes a while: how far it is, and what came of it.
+pub enum Step<P, O> {
+    Now(P),
+    Ended(O),
+}
+
+/// Nobody can read faster than this.
+const TELL: Duration = Duration::from_millis(200);
+
+/// Does something that takes a while, for as long as somebody holds the receiver.
+pub fn follow_work<P, O>(
+    cx: &App,
+    mut progress: watch::Receiver<P>,
+    work: impl Future<Output = O> + Send + 'static,
+) -> UnboundedReceiver<Step<P, O>>
+where
+    P: Clone + Send + Sync + 'static,
+    O: Send + 'static,
+{
+    let (sender, receiver) = unbounded_channel();
+    cx.global::<Online>().handle.spawn(async move {
+        let mut work = pin!(work);
+        let mut tick = tokio::time::interval(TELL);
+        loop {
+            tokio::select! {
+                outcome = &mut work => return drop(sender.send(Step::Ended(outcome))),
+                () = sender.closed() => return,
+                _ = tick.tick() => {}
+            }
+            if progress.has_changed().unwrap_or(false) {
+                let now = progress.borrow_and_update().clone();
+                let _ = sender.send(Step::Now(now));
             }
         }
     });

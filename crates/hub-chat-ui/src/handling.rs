@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, Context, Div, Entity, Focusable, Hsla, SharedString, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    Account, HomeAssistant, Loaded, failure, gone, online, open_thing_from_afar,
+    Account, AskHub, Loaded, failure, gone, open_thing_from_afar,
     words::{ago, capital, dollars},
 };
 use hub_client::{
@@ -28,13 +28,13 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Card, DetailRows, Details, Icon, Kind, StyledText, go_on_with, on_off,
-    progress_ring, row, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, LineAbove, StyledText, edges, go_on_with,
+    progress_ring, row, section, smooth,
 };
 use hub_views::{conversation::made::name_of, tasks::changes};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::edges, model_input, page};
+use crate::{assistant::Assistant, model_input, page};
 
 /// More of it only shows on request.
 const AT_FIRST: usize = 6;
@@ -48,13 +48,6 @@ enum Of {
     Thing(Thing),
 }
 
-/// What has to be different before the assistant can handle anything there, such as that it may read it.
-pub struct Needs {
-    /// For whoever is about to turn it on.
-    pub words: SharedString,
-    pub see_to: Rc<dyn Fn(&mut App) -> Task<Result<(), Error>>>,
-}
-
 /// Marks one of them as unread where it came in.
 type MarksUnread = Rc<dyn Fn(Uuid, &mut App) -> Task<Result<(), Error>>>;
 
@@ -63,11 +56,10 @@ pub struct Arrivals {
     /// What people call one thing that comes in there, such as `email`.
     noun: &'static str,
     all: Loaded<Handling>,
-    needs: Option<Needs>,
+    head: Option<AnyView>,
     /// Where people write down how they want it.
     instructions: Option<AnyView>,
     marks_unread: Option<MarksUnread>,
-    is_turning: bool,
     /// The one that shows its details.
     opened: Option<Uuid>,
     shows_all: bool,
@@ -94,8 +86,9 @@ struct Said {
 }
 
 impl Arrivals {
-    pub fn at(topic: Topic, noun: &'static str, cx: &mut Context<Self>) -> Self {
-        Self::new(Of::Place(topic), noun, cx)
+    /// `head` is where people choose how much the assistant does there by itself.
+    pub fn at(topic: Topic, noun: &'static str, head: impl Into<AnyView>, cx: &mut Context<Self>) -> Self {
+        Self { head: Some(head.into()), ..Self::new(Of::Place(topic), noun, cx) }
     }
 
     pub fn about(thing: Thing, noun: &'static str, cx: &mut Context<Self>) -> Self {
@@ -114,10 +107,9 @@ impl Arrivals {
             of,
             noun,
             all: Loaded::Loading,
-            needs: None,
+            head: None,
             instructions: None,
             marks_unread: None,
-            is_turning: false,
             opened: None,
             shows_all: false,
             instructing: None,
@@ -128,7 +120,7 @@ impl Arrivals {
         this
     }
 
-    /// Puts what the person wants between the switch and what came of it.
+    /// Puts what the person wants between how much it does and what came of it.
     pub fn set_instructions(&mut self, instructions: impl Into<AnyView>, cx: &mut Context<Self>) {
         self.instructions = Some(instructions.into());
         cx.notify();
@@ -138,11 +130,6 @@ impl Arrivals {
     pub fn marks_unread(mut self, how: impl Fn(Uuid, &mut App) -> Task<Result<(), Error>> + 'static) -> Self {
         self.marks_unread = Some(Rc::new(how));
         self
-    }
-
-    pub fn set_needs(&mut self, needs: Option<Needs>, cx: &mut Context<Self>) {
-        self.needs = needs;
-        cx.notify();
     }
 
     pub fn is_on(&self) -> bool {
@@ -165,39 +152,6 @@ impl Arrivals {
         });
     }
 
-    fn turn(&mut self, is_on: bool, cx: &mut Context<Self>) {
-        let Of::Place(topic) = self.of.clone() else { return };
-        // It moves at once, and back if the hub could not do it.
-        if let Some(all) = self.all.ready_mut() {
-            (all.is_on, all.problem) = (is_on, None);
-        }
-        (self.is_turning, self.trouble) = (true, None);
-        let first = self.needs.as_ref().filter(|_| is_on).map(|needs| needs.see_to.clone()).map(|see_to| see_to(cx));
-        let ai = Account::session(cx).ai();
-        let turned = online(cx, async move {
-            if let Some(first) = first {
-                first.await?;
-            }
-            ai.turn_handling(&topic, is_on).await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = turned.await;
-            this.update(cx, |this, cx| {
-                this.is_turning = false;
-                match answer {
-                    Ok(all) => this.all = Loaded::Ready(all),
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        this.load(cx);
-                    }
-                }
-                cx.notify();
-            })
-        })
-        .detach();
-        cx.notify();
-    }
-
     fn undo(&mut self, chat: Uuid, cx: &mut Context<Self>) {
         let runs = self.all.ready_mut().into_iter().flat_map(|all| &mut all.handled).filter_map(|one| one.run.as_mut());
         if let Some(run) = runs.into_iter().find(|run| run.conversation == chat) {
@@ -205,20 +159,16 @@ impl Arrivals {
         }
         self.trouble = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.undo_run(chat).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(Undone { stayed: 0, out_of_reach: 0 }) => {}
-                    Ok(undone) => drop(this.stayed.insert(chat, undone.in_words().into())),
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        this.load(cx);
-                    }
+        cx.ask(async move { ai.undo_run(chat).await }, move |this, answer, cx| {
+            match answer {
+                Ok(Undone { stayed: 0, out_of_reach: 0 }) => {}
+                Ok(undone) => drop(this.stayed.insert(chat, undone.in_words().into())),
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    this.load(cx);
                 }
-                cx.notify();
-            })
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -276,25 +226,21 @@ impl Arrivals {
         let whole = Topic { part: topic.part.clone(), thing: None };
         let new = NewInstruction { of: Audience::Private, applies_to: whole.into(), text };
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.instruct(&new).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(line) => {
-                        this.instructing = None;
-                        let back = move |session: Session| async move {
-                            session.withdraw_instruction(Audience::Private, line).await
-                        };
-                        gone("Added to your instructions", back, cx);
-                    }
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        this.instructing.iter_mut().for_each(|instructing| instructing.is_saving = false);
-                    }
+        cx.ask(async move { session.instruct(&new).await }, |this, answer, cx| {
+            match answer {
+                Ok(line) => {
+                    this.instructing = None;
+                    let back = move |session: Session| async move {
+                        session.withdraw_instruction(Audience::Private, line).await
+                    };
+                    gone("Added to your instructions", back, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    this.instructing.iter_mut().for_each(|instructing| instructing.is_saving = false);
+                }
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -427,8 +373,8 @@ impl Arrivals {
             .flex()
             .items_start()
             .gap(px(14.))
-            .px(px(16.))
-            .py(px(10.))
+            .px(CARD_EDGE)
+            .py(px(9.))
             .map(|this| edges(this, is_first, is_last && !is_open, &style))
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -439,7 +385,7 @@ impl Arrivals {
             .child(div().flex_1().min_w_0().child(head).child(self.words(one, words, is_quiet, cx)))
             .children(self.deed(one, cx).map(|deed| div().flex_none().self_center().child(deed)));
         div()
-            .when(!is_first, |this| this.border_t_1().border_color(c.divider))
+            .when(!is_first, |this| this.line_above(&style))
             .child(line)
             .child(smooth(("arrival-details", number)).children(is_open.then(|| self.details(one, cx))))
             .into_any_element()
@@ -543,48 +489,21 @@ impl Arrivals {
             .flex_col()
             .gap(px(12.))
             .pt(px(8.))
-            .pl(px(50.))
-            .pr(px(16.))
-            .pb(px(16.))
+            .pl(CARD_EDGE + px(34.))
+            .pr(CARD_EDGE)
+            .pb(px(14.))
             .child(rows)
             .child(buttons)
-            .child(smooth(("instruction", number)).children(instruction))
+            .child(smooth(("instruction", number)).in_gap(px(12.)).children(instruction))
             .into_any_element()
     }
 
-    /// The switch for the place, with what it means.
-    fn head(&self, all: &Handling, cx: &Context<Self>) -> Div {
-        let style = cx.style();
-        let c = &style.colors;
-        let noun = self.noun;
-        let words = match (&all.problem, all.is_on) {
-            (Some(problem), _) => problem.clone(),
-            (None, true) => {
-                format!("{} reads each new {noun} and notifies you only when it matters.", HomeAssistant::begins(cx))
-            }
-            (None, false) => {
-                let does = format!(
-                    "{} reads each new {noun}, does what needs to be done and notifies you only when it matters. It always \
-                     asks before it sends or shares something.",
-                    HomeAssistant::begins(cx)
-                );
-                [Some(does), self.needs.as_ref().map(|needs| needs.words.to_string())]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }
-        };
-        let icon = match all.problem {
-            Some(_) => Icon::Warning.size(px(20.)).text_color(c.waiting_text).into_any_element(),
-            None => AssistantIcon::new("handling", px(20.)).working(self.is_turning).into_any_element(),
-        };
-        let name = format!("Handle new {noun}s automatically");
-        let this = cx.weak_entity();
-        let turn = on_off("handle", name.clone(), all.is_on, cx, move |on, _, cx| {
-            let _ = this.update(cx, |this, cx| this.turn(on, cx));
-        });
-        row(icon, name, words, vec![turn.into_any_element()], true, cx)
+    /// Why it has stopped by itself.
+    fn problem(&self, all: &Handling, cx: &Context<Self>) -> Option<Div> {
+        let words = all.problem.clone()?;
+        let icon = Icon::Warning.size(px(20.)).text_color(cx.style().colors.waiting_text);
+        let title = format!("New {}s aren't handled automatically", self.noun);
+        Some(row(icon, title, words, Vec::new(), false, cx))
     }
 
     /// Who gets to read what comes in, where it goes for that and what it costs. None without an AI.
@@ -621,7 +540,7 @@ impl Arrivals {
         let c = &style.colors;
         // Each part of it is a card with its name above, so that nobody has to look for where one ends.
         let part = |name: &'static str, card: AnyElement| {
-            div().pt(px(20.)).child(div().pb(px(8.)).text_strong(&style).child(name)).child(card).into_any_element()
+            div().pt(px(8.)).child(section(name, "", cx).child(card)).into_any_element()
         };
         let instructions = self
             .instructions
@@ -629,7 +548,7 @@ impl Arrivals {
             .filter(|_| all.is_on)
             .map(|instructions| part("Instructions", instructions.into_any_element()));
         let trouble = self.trouble.clone().map(|words| {
-            div().px(px(16.)).pb(px(12.)).text_caption(&style).text_color(c.critical).child(words).into_any_element()
+            div().px(CARD_EDGE).pb(px(10.)).text_caption(&style).text_color(c.critical).child(words).into_any_element()
         });
         let shown = if self.shows_all { all.handled.len() } else { AT_FIRST };
         let has_more = all.handled.len() > shown;
@@ -641,11 +560,11 @@ impl Arrivals {
                 this.shows_all = true;
                 cx.notify();
             }));
-            div().flex().px(px(16.)).py(px(12.)).border_t_1().border_color(c.divider).child(more)
+            div().flex().px(CARD_EDGE).py(px(10.)).line_above(&style).child(more)
         });
         let nothing = (all.is_on && all.handled.is_empty()).then(|| {
             let words = format!("New {}s and what the assistant did with them appear here.", self.noun);
-            div().px(px(16.)).py(px(16.)).text_note(&style).child(words)
+            div().px(CARD_EDGE).py(px(12.)).text_note(&style).child(words)
         });
         let activity = (all.is_on || !all.handled.is_empty()).then(|| {
             let card = Card::new().flush().children(nothing).child(smooth("arrivals").children(rows)).children(more);
@@ -655,7 +574,8 @@ impl Arrivals {
             .child(
                 Card::new()
                     .flush()
-                    .child(self.head(all, cx))
+                    .children(self.head.clone())
+                    .children(self.problem(all, cx))
                     .child(smooth("handling-trouble").children(trouble))
                     .children(self.about_it(all)),
             )

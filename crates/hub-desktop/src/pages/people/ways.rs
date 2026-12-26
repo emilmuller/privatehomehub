@@ -3,21 +3,22 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, ask_relation, did_not_work, failure, online, visible_to, your};
+use hub_app::{Account, Loaded, ask_relation, did_not_work, failure, online, visible_to};
 use hub_client::{
     Error, Session,
     protocol::{
         Audience, clean_name,
-        contacts::{CONTACTS, Contact, Contacts, Introduce, KNOWN, KnownAs, Way, Ways},
+        contacts::{CONTACTS, Contact, Contacts, Introduce, KNOWN, Way, Ways},
         mail::Party,
     },
 };
 use hub_mail_ui::write_mail_to;
 use hub_map_ui::{Wish, show_on_map};
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, LongField, Notice, Picked, Reachable, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, menu, open_one_beside, smooth,
+    ActiveStyle, Button, Field, FormGroup, Icon, Link, LongField, Notice, Picked, Reachable, StyledText, Tone,
+    close_dialog, dialog_buttons, dialog_content, form_block, form_clickable, menu, open_one_beside, smooth,
 };
+use hub_views::people::known_as;
 use uuid::Uuid;
 
 use super::care::{A_DAY, NO_DAY};
@@ -115,14 +116,14 @@ pub fn all(ways: &Ways) -> impl Iterator<Item = &Way> {
     Kind::ALL.into_iter().flat_map(|kind| kind.of(ways))
 }
 
-/// One line for each. A click uses it, and a button beside it copies it.
-pub fn lines(name: &str, ways: &Ways, cx: &App) -> Div {
+/// One row of a group for each. A click uses it, and a button beside it copies it.
+pub fn lines(name: &str, ways: &Ways, cx: &App) -> Vec<Div> {
     let all = Kind::ALL.into_iter().flat_map(|kind| kind.of(ways).iter().map(move |way| (kind, way)));
     let lines = all.enumerate().map(|(index, (kind, way))| {
         let label = if way.label.is_empty() { kind.name().to_owned() } else { way.label.clone() };
-        line(("way", index), kind, name, label, &way.value, cx)
+        form_clickable(line(("way", index), kind, name, label, &way.value, cx))
     });
-    div().flex().flex_col().gap(px(2.)).children(lines)
+    lines.collect()
 }
 
 fn line(id: (&'static str, usize), kind: Kind, name: &str, label: String, value: &str, cx: &App) -> Div {
@@ -151,7 +152,7 @@ fn line(id: (&'static str, usize), kind: Kind, name: &str, label: String, value:
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .px(px(8.))
+                .px(px(10.))
                 .py(px(5.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
@@ -164,19 +165,9 @@ fn line(id: (&'static str, usize), kind: Kind, name: &str, label: String, value:
         .child(copy)
 }
 
-/// What only whoever looks knows about somebody.
-fn known(id: Uuid, contacts: &Contacts) -> Option<&KnownAs> {
-    contacts.known.iter().find(|known| known.id == id)
-}
-
-/// What somebody is to whoever looks, such as `Your mother`.
-pub fn relation(id: Uuid, contacts: &Contacts) -> Option<String> {
-    your(&known(id, contacts)?.relation)
-}
-
 /// The addresses that whoever looks has said in Mail are theirs. Nobody else sees those.
-pub fn own_lines(id: Uuid, name: &str, contacts: &Contacts, cx: &App) -> Option<Div> {
-    let emails = known(id, contacts).map(|known| known.emails.as_slice()).filter(|emails| !emails.is_empty())?;
+pub fn own_lines(id: Uuid, name: &str, contacts: &Contacts, cx: &App) -> Vec<Div> {
+    let emails = known_as(id, contacts).map(|known| known.emails.as_slice()).unwrap_or_default();
     let lines = emails.iter().enumerate().map(|(index, way)| {
         let address = way.value.clone();
         let remove = Button::icon_only(("remove-own", index), Icon::Close, "Remove").on_click(move |_, _, cx| {
@@ -190,18 +181,17 @@ pub fn own_lines(id: Uuid, name: &str, contacts: &Contacts, cx: &App) -> Option<
             })
             .detach();
         });
-        line(("own-way", index), Kind::Email, name, "Email, only you see this".into(), &way.value, cx).child(remove)
+        let label = "Email, only you see this".into();
+        form_clickable(line(("own-way", index), Kind::Email, name, label, &way.value, cx).child(remove))
     });
-    Some(div().flex().flex_col().gap(px(2.)).children(lines))
+    lines.collect()
 }
 
 /// Says what somebody is to whoever looks, or asks for it.
-pub fn relation_button(id: Uuid, name: SharedString, contacts: &Contacts) -> Button {
-    let now = known(id, contacts).map(|known| known.relation.clone()).unwrap_or_default();
+pub fn relation_link(id: Uuid, name: SharedString, contacts: &Contacts) -> Link {
+    let now = known_as(id, contacts).map(|known| known.relation.clone()).unwrap_or_default();
     let words = if now.is_empty() { "Add relation" } else { "Edit relation" };
-    Button::new("relation", words)
-        .icon(Icon::Named("people"))
-        .on_click(move |_, window, cx| ask_relation(id, name.clone(), &now, window, cx))
+    Link::new("relation", words, move |_, window, cx| ask_relation(id, name.clone(), &now, window, cx))
 }
 
 /// Whose they are.
@@ -267,7 +257,7 @@ impl Form {
             };
             let born = contact.birthday.map(|day| day.strftime("%-d %B %Y").to_string());
             About {
-                name: line(contact.name.clone(), "Nora Hill", window, cx),
+                name: line(contact.name.clone(), "Add name", window, cx),
                 words: cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .placeholder("Such as “Leo's dentist, closed on Fridays”")
@@ -365,25 +355,23 @@ impl Form {
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .pl(px(14.))
+            .pr(px(8.))
             .child(line.kind.icon().size(px(18.)).text_color(cx.style().colors.text_secondary))
             .child(div().flex_1().min_w_0().child(Field::new(&line.value, name).bare().disabled(self.busy)))
-            .child(div().w(px(110.)).child(Field::new(&line.label, format!("Label of {name}")).bare()))
+            .child(div().w(px(130.)).child(Field::new(&line.label, format!("Label of {name}")).bare()))
             .child(Button::icon_only(("remove", index), Icon::Close, "Remove").on_click(remove))
     }
 
     /// Who somebody outside the home is.
-    fn who(&self, about: &About) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(Field::new(&about.name, "Name").icon(Icon::Person).disabled(self.busy))
+    fn who(&self, about: &About) -> FormGroup {
+        FormGroup::new()
+            .child(Field::new(&about.name, "Name").disabled(self.busy))
             .child(LongField::new(&about.words, "Description (optional)").height(px(48.)))
     }
 
     /// When they were born, and who sees all of it.
-    fn more(&self, about: &About, cx: &mut Context<Self>) -> Div {
+    fn more(&self, about: &About, cx: &mut Context<Self>) -> FormGroup {
         let choose = cx.listener(|this, audience: &Audience, _, cx| {
             if let Some(about) = &mut this.about {
                 about.contact.audience = *audience;
@@ -393,9 +381,9 @@ impl Form {
         let choose = move |audience, window: &mut Window, cx: &mut App| choose(&audience, window, cx);
         // For one that is there already, that has a place of its own.
         let is_new = about.contact.name.is_empty();
-        let whose = is_new.then(|| div().flex().child(visible_to("audience", about.contact.audience, cx, choose)));
+        let whose = is_new.then(|| visible_to("audience", about.contact.audience, cx, choose));
         let born = Field::new(&about.born, "Birthday (optional)").disabled(self.busy);
-        div().flex().flex_col().gap(px(12.)).child(born.hint("Shown in the Birthdays calendar")).children(whose)
+        FormGroup::new().child(born.hint("Shown in the Birthdays calendar")).children(whose)
     }
 }
 
@@ -419,7 +407,7 @@ impl Render for Form {
         self.lines = lines;
         let this = cx.entity();
         let kinds = Kind::ALL.map(|kind| Picked::from(kind.name()).icon(kind.icon()));
-        let trigger = Button::new("add-way", "Add").icon(Icon::Add);
+        let trigger = Button::new("add-way", "Add").icon(Icon::Add).kind(hub_ui::Kind::Subtle).small();
         let add = menu("add-way-menu", trigger, Anchor::TopLeft, kinds.to_vec(), move |index, window, cx| {
             this.update(cx, |this, cx| {
                 let field = this.add(Kind::ALL[index], Way::default(), window, cx);
@@ -440,7 +428,7 @@ impl Render for Form {
             .flex_col()
             .gap(px(16.))
             .children(who)
-            .child(div().flex().flex_col().gap(px(8.)).children(shown).child(div().flex().child(add)))
+            .child(FormGroup::new().children(shown).child(form_block().flex().py(px(6.)).pl(px(4.)).child(add)))
             .children(more);
         div()
             .flex()

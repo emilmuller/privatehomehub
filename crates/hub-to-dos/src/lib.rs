@@ -21,7 +21,7 @@ mod store;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
 };
 
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
@@ -33,6 +33,7 @@ use hub_protocol::{
     to_dos::{Listed, NewTask, TaskList},
 };
 use jiff::civil::Date;
+use parking_lot::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 pub use news::News;
@@ -128,7 +129,7 @@ impl ToDos {
     }
 
     fn known(&self) -> MutexGuard<'_, HashMap<Uuid, (Uuid, ThingKind)>> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+        self.known.lock()
     }
 
     async fn own(&self, asking: Asking) -> Result<Store> {
@@ -137,10 +138,10 @@ impl ToDos {
 
     /// The lists that this person shares with others. One of their own may be among them by now.
     async fn shared(&self, asking: Asking) -> Result<Vec<(Audience, Store)>> {
-        let mut all = vec![(Audience::Home, Store::open(self.family.clone()).await?)];
-        for (audience, home) in self.private_homes.reach(asking.user, asking.person).await? {
+        let mut all = vec![];
+        for (audience, home) in self.private_homes.everywhere(&self.family, asking.user, asking.person).await? {
             if audience != Audience::Private {
-                all.push((audience, Store::open(home.home).await?));
+                all.push((audience, Store::open(home).await?));
             }
         }
         Ok(all)
@@ -303,6 +304,11 @@ impl ToDos {
             let list = |store::List { id, name, kind }| TaskList { id, name, kind, audience };
             all.extend(lists.map(list));
         }
+        all.sort_by_key(|list| match list.audience {
+            Audience::Private => 0,
+            Audience::Home => 1,
+            Audience::Circle(_) => 2,
+        });
         Ok(all)
     }
 

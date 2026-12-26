@@ -15,20 +15,21 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        notices::{Thing, ThingKind},
+        notices::Thing,
         to_dos::{ListKind, Listed, NewTask, Source, TaskList},
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Choice, Colors, DateField, Field, Icon, Kind, Link, LongField, Notice, Picked,
-    StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, open_dialog,
+    ActiveStyle, Asked, Button, Choice, Colors, DateField, Field, FormGroup, Icon, Kind, Link, LongField, Notice,
+    Picked, StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, form_words, open_dialog,
 };
+use hub_views::kinds::source_in_words;
 use hub_words::{Urgency, due};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    Account, HomePeople, Loaded, can_undo, did_not_work, failure, go_to_screen_called, gone, online, seen_by,
+    Account, AskHub, HomePeople, Loaded, can_undo, did_not_work, failure, go_to_screen_called, gone, online, seen_by,
     seen_by_means,
 };
 
@@ -133,7 +134,6 @@ impl TaskForm {
 
 impl Render for TaskForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let who_sees = self.list().map(|list| {
             let who: SharedString = match list.audience {
                 Audience::Private => return "Only you can see it.".into(),
@@ -143,35 +143,18 @@ impl Render for TaskForm {
             // The hub keeps the way back to itself then.
             match self.task.source.as_ref().filter(|source| source.audience != list.audience) {
                 Some(source) => {
-                    format!("{who} Only you can see the link to {}.", in_a_sentence(source.thing.kind)).into()
+                    format!("{who} Only you can see the link to {}.", source_in_words(source.thing.kind)).into()
                 }
                 None => who,
             }
         });
-        let who_sees = who_sees.map(|words: SharedString| div().text_caption(&style).child(words));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
+        let who_sees = who_sees.map(|words: SharedString| form_words(words, cx));
+        FormGroup::new()
             .child(Field::new(&self.name, "Task"))
             .child(DateField::new(&self.due, "Due date").optional("None"))
-            .child(div().flex().flex_col().gap(px(5.)).children(self.choice(cx)).children(who_sees))
+            .children(self.choice(cx).map(|choice| div().child(choice).children(who_sees)))
             .children(self.who(cx))
             .child(LongField::new(&self.notes, "Notes").height(px(70.)))
-    }
-}
-
-/// What a task is about, in a sentence.
-fn in_a_sentence(kind: ThingKind) -> &'static str {
-    match kind {
-        ThingKind::Mail => "the email",
-        ThingKind::Paper => "the letter",
-        ThingKind::Event => "the event",
-        ThingKind::File => "the file",
-        ThingKind::Conversation => "the message",
-        ThingKind::Chat => "the chat",
-        ThingKind::Person => "the page",
-        _ => "where it's from",
     }
 }
 
@@ -211,20 +194,16 @@ impl Adding {
         let Some(task) = self.form.read(cx).value(cx).filter(|_| !self.is_busy) else { return };
         (self.is_busy, self.trouble) = (true, None);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.add_task(&task).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(id) => {
-                        can_undo(async move |session| session.take_back_task(id).await, cx);
-                        close_dialog(window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.add_task(&task).await }, |this, answer, window, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(id) => {
+                    can_undo(async move |session| session.take_back_task(id).await, cx);
+                    close_dialog(window, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

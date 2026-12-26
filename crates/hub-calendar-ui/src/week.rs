@@ -6,7 +6,11 @@ use gpui_kit::{
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
 use hub_ui::{ActiveStyle, Button, Icon, Scrolls, Settles, Settling, StyledText, daylight::Daylight, high, pt, region};
-use hub_views::calendar::ahead::done;
+use hub_views::calendar::{
+    ahead::done,
+    moving::{Pull, minute},
+    page::View,
+};
 use jiff::{
     SpanRelativeTo, Unit,
     civil::{Date, Time},
@@ -17,9 +21,9 @@ use crate::{
     layout::{self, Block},
     marks::marks,
     month::{event, room_for_faces},
-    page::{CalendarPage, Tints, View},
+    page::{CalendarPage, Tints},
     photos::{row, share, strip},
-    pull::{self, Pull},
+    pull,
     tasks::{circle, faces},
     words,
     world::WorldPlaces,
@@ -281,21 +285,22 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
     let alone = page.view == View::Day;
     let light = page.sky.on(day, &page.zone, cx);
     let (lit, unlit) = crate::tint::moon(&style);
-    let name = div()
-        .text_caption(&style)
-        .when(is_today, |this| this.text_color(c.text).font_weight(gpui_kit::FontWeight::SEMIBOLD))
-        .child(day.strftime(if alone { "%A" } else { "%a" }).to_string());
+    // Sat 26, in one line, and today with a circle around its number.
+    let name = div().text_color(c.text).child(day.strftime(if alone { "%A" } else { "%a" }).to_string());
     let number = div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(pt(32.))
+        .h(pt(26.))
         .rounded_full()
-        .text_subtitle(&style)
-        .text_as_large_as(pt(18.))
-        .when(is_today, |this| this.bg(c.today).text_color(c.on_today))
+        .map(|this| match is_today {
+            true => this.w(pt(26.)).bg(c.today).text_color(c.on_today).font_weight(gpui_kit::FontWeight::MEDIUM),
+            false => this.text_color(c.text),
+        })
         .child(day.day().to_string());
+    let date =
+        div().flex().flex_none().items_center().gap(px(5.)).letters(style.metrics.subtitle).child(name).child(number);
     let moon = light.moon.draw(px(13.), lit, unlit);
     let heading = div()
         .id(SharedString::from(format!("heading-{day}")))
@@ -304,8 +309,8 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         .flex()
         .items_center()
         .gap(px(9.))
-        .pt(px(9.))
-        .pb(px(5.));
+        .pt(px(4.))
+        .pb(px(6.));
     if alone {
         let mut facts = Vec::new();
         if let (Some(rise), Some(set)) = (light.rise, light.set) {
@@ -320,29 +325,23 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         let room = room - facts.as_ref().map_or(0., width);
         return heading
             .px(px(10.))
-            .child(number)
-            .child(name)
+            .child(date)
             .children(marks(page, day, 20., room, false, cx))
             .child(div().flex_1())
             .children(facts.map(|facts| div().text_caption(&style).child(facts)))
             .child(moon)
             .into_any_element();
     }
+    let room = page.room.get().0 / 7. - 13. - 9. - 12.;
+    let below = div().flex().flex_none().items_center().justify_center().h(high(20.)).gap(px(9.));
     heading
         .flex_col()
-        .gap(px(2.))
+        .gap(px(0.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
         .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx)))
-        .child(div().flex().items_center().gap(px(5.)).child(name).child(moon))
-        .child(div().flex().items_center().gap(px(9.)).child(number).children(marks(
-            page,
-            day,
-            18.,
-            page.room.get().0 / 7. - 56.,
-            false,
-            cx,
-        )))
+        .child(date)
+        .child(below.children(marks(page, day, 16., room, false, cx)).child(moon))
         .into_any_element()
 }
 
@@ -454,7 +453,8 @@ fn column(
             .h(relative(1. / 48.))
             .left_0()
             .right_0()
-            .when(half % 2 == 0 && half > 0, |this| this.border_t_1().border_color(c.divider))
+            // Much fainter than the lines between the days, as on a Mac.
+            .when(half % 2 == 0 && half > 0, |this| this.border_t_1().border_color(c.divider.opacity(0.5)))
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() == 2 {
@@ -502,7 +502,7 @@ fn column(
             this.child(div().absolute().top(px(now - 1.)).left_0().right_0().h(px(2.)).bg(c.today))
         })
         .child(div().absolute().top_0().bottom_0().left(px(2.)).right(px(8.)).children(blocks))
-        .children(page.pull.as_ref().and_then(|pull| pull.draw(day, cx)))
+        .children(page.pull.as_ref().and_then(|pull| pull::draw(pull, day, cx)))
         // When it is let go somewhere else, nobody says so.
         .children(page.landing.as_ref().filter(|_| cx.has_active_drag()).and_then(|landing| landing.draw(day, cx)))
         .when(day == page.today, |this| {
@@ -604,7 +604,7 @@ fn draw_block(
     };
     let title = title.letters(style.metrics.caption).font_weight(gpui_kit::FontWeight::SEMIBOLD);
     let start = page.zone.to_datetime(occurrence.starts_at);
-    let top = pull::minute(day, (block.top * 24. * 60.).round() as i64);
+    let top = minute(day, (block.top * 24. * 60.).round() as i64);
     let before = (top - start).total((Unit::Minute, SpanRelativeTo::days_are_24_hours())).unwrap_or_default() as i64;
     let grab = move |at: Point<Pixels>| before + (f32::from(at.y) / hour_high() * 60.) as i64;
     let drawn = event("block", page, occurrence, tint, grab, cx)

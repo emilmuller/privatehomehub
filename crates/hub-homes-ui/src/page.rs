@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, EventEmitter, Role as Aria, SharedString, Window, div, px, white,
 };
-use hub_app::{Account, HomePeople, Loaded, every_minute, failure, keep_in, online, words::until};
+use hub_app::{Account, AskHub, HomePeople, Loaded, every_minute, failure, keep_in, words::until};
 use hub_client::{
     Error, Session,
     protocol::homes::{HomeState, Homes, OtherHome},
@@ -66,15 +66,11 @@ impl HomesPage {
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
         self.trouble = None;
-        let call = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            if let Err(error) = answer {
+                this.trouble = Some(failure(&error, cx));
+                cx.notify();
+            }
         })
         .detach();
         cx.notify();

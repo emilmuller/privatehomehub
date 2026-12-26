@@ -44,7 +44,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fmt,
     sync::{
-        Arc, Mutex, PoisonError, RwLock,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -68,6 +68,7 @@ use hub_protocol::{
 use hub_tls::HubIdentity;
 use hub_vault::Vault;
 use jiff::{SignedDuration, Timestamp};
+use parking_lot::{Mutex, RwLock};
 use sqlx::PgPool;
 use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
@@ -299,8 +300,8 @@ impl Homes {
     /// What other homes can ask for, from [`between_homes`], and what they hear about this hub. Nobody is let in before
     /// this.
     pub fn opens(&self, router: Router, about: About) {
-        *self.0.about.write().unwrap_or_else(PoisonError::into_inner) = about;
-        *self.0.router.write().unwrap_or_else(PoisonError::into_inner) = Some(router);
+        *self.0.about.write() = about;
+        *self.0.router.write() = Some(router);
     }
 
     pub(crate) fn paces(&self) -> &Paces {
@@ -308,7 +309,7 @@ impl Homes {
     }
 
     pub(crate) fn about(&self) -> About {
-        self.0.about.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.0.about.read().clone()
     }
 
     pub(crate) fn vault(&self) -> &Vault {
@@ -316,7 +317,7 @@ impl Homes {
     }
 
     fn bridge(&self) -> Result<Bridge> {
-        let bridge = self.0.bridge.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let bridge = self.0.bridge.read().clone();
         bridge.ok_or(HomesError::Bridge(BridgeError::Away))
     }
 
@@ -336,37 +337,37 @@ impl Homes {
             let from = FromHome { id: home.id, key: home.key.0, name: home.name };
             (home.key.0, Known { home: from, about: home.hub.0 })
         });
-        *self.0.known.write().unwrap_or_else(PoisonError::into_inner) = known.collect();
+        *self.0.known.write() = known.collect();
         Ok(())
     }
 
     pub(crate) fn known(&self, hub: HubKey) -> Option<FromHome> {
-        self.0.known.read().unwrap_or_else(PoisonError::into_inner).get(&hub).map(|known| known.home.clone())
+        self.0.known.read().get(&hub).map(|known| known.home.clone())
     }
 
     /// All homes that are connected, also those that are away.
     pub fn connected(&self) -> Vec<FromHome> {
-        self.0.known.read().unwrap_or_else(PoisonError::into_inner).values().map(|known| known.home.clone()).collect()
+        self.0.known.read().values().map(|known| known.home.clone()).collect()
     }
 
     /// Whether the hub of this home says that it has a [`Feature`](hub_protocol::homes::Feature). If it does not, there is
     /// no use in asking it for anything of that, or in sending it. What it has can be more the next time it comes
     /// ([`HomeNews::Came`]).
     pub fn knows(&self, home: Uuid, feature: &str) -> bool {
-        let homes = self.0.known.read().unwrap_or_else(PoisonError::into_inner);
+        let homes = self.0.known.read();
         homes.values().any(|known| known.home.id == home && known.about.has(feature))
     }
 
     /// A word for how something was when it was copied from another home, to compare it with the next time. It is another
     /// one after an update of this hub too, because the new version may understand more of the same thing.
     pub fn as_read_here(&self, version: impl fmt::Display) -> String {
-        let about = self.0.about.read().unwrap_or_else(PoisonError::into_inner);
+        let about = self.0.about.read();
         let here = about.software.as_ref().map(|software| software.version.as_str()).unwrap_or_default();
         format!("{version} {here}")
     }
 
     fn key(&self, home: Uuid) -> Result<HubKey> {
-        let homes = self.0.known.read().unwrap_or_else(PoisonError::into_inner);
+        let homes = self.0.known.read();
         homes.values().find(|known| known.home.id == home).map(|known| known.home.key).ok_or(HomesError::NotFound)
     }
 
@@ -534,7 +535,8 @@ impl Homes {
         Ok(people.map(resident).collect())
     }
 
-    pub(crate) async fn picture(&self, person: Uuid) -> Result<Option<Vec<u8>>> {
+    /// The picture that somebody of another home has there.
+    pub async fn picture(&self, person: Uuid) -> Result<Option<Vec<u8>>> {
         self.0.store.picture(person).await
     }
 

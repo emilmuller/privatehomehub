@@ -9,6 +9,7 @@ use hub_protocol::{
     calendar::TaskRepeat,
     changes::{ChangedThing, Field, How, Said},
 };
+use hub_words::{capital, cut};
 use jiff::{
     Timestamp,
     civil::{Date, DateTime, Time},
@@ -247,7 +248,7 @@ fn thing(table: &str, about: &About, rows: &[&Row], names: &Names, zone: &TimeZo
     }
     // Without a name, nobody knows what it is, unless its kind says so.
     let is_unnamed = name.trim().is_empty() && kind.trim().is_empty();
-    (!is_unnamed).then(|| ChangedThing { id, kind, name: cut(name.trim()), how, fields })
+    (!is_unnamed).then(|| ChangedThing { id, kind, name: cut(name.trim(), LONGEST), how, fields })
 }
 
 fn is_occurrence(row: &Row) -> bool {
@@ -359,7 +360,7 @@ fn said(column: &str, value: &Value, names: &Names, zone: &TimeZone) -> Option<S
             }
         },
     };
-    (!text.is_empty()).then(|| Said::Text(cut(&text)))
+    (!text.is_empty()).then(|| Said::Text(cut(&text, LONGEST)))
 }
 
 /// The way the database writes a time, with or without a time zone.
@@ -376,9 +377,7 @@ fn label(column: &str) -> String {
     if let Some((_, label)) = FIELDS.iter().find(|(name, _)| *name == column) {
         return (*label).into();
     }
-    let words = column.trim_end_matches("_id").replace('_', " ");
-    let mut letters = words.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+    capital(&column.trim_end_matches("_id").replace('_', " "))
 }
 
 /// Such as `wine cellar` for `wine_cellars`.
@@ -387,13 +386,6 @@ fn singular(table: &str) -> String {
     match words.strip_suffix("ies") {
         Some(rest) => format!("{rest}y"),
         None => words.strip_suffix('s').filter(|rest| !rest.ends_with('s')).unwrap_or(&words).to_owned(),
-    }
-}
-
-fn cut(text: &str) -> String {
-    match text.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", text[..end].trim_end()),
-        None => text.to_owned(),
     }
 }
 

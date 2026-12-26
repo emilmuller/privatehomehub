@@ -17,6 +17,7 @@ use crate::{
     BrowserError, Result,
     cdp::{Connection, GONE},
     keys::{Held, Key},
+    way_in::Progress,
 };
 
 /// How large the window is that a page believes to be in.
@@ -45,6 +46,8 @@ pub enum Sight {
     Page { address: String, title: String },
     /// The page is laid out for another window now.
     Size(Size),
+    /// How far they are with signing in here.
+    SignIn(Progress),
     /// Nothing comes any more.
     Gone,
 }
@@ -66,9 +69,37 @@ pub(crate) struct Shown {
     pub is_private: AtomicBool,
     /// Whether questions that pop up are answered with OK.
     pub says_yes: AtomicBool,
+    /// How far somebody is with signing in here.
+    pub sign_in: watch::Sender<Progress>,
+    /// When somebody has pressed or written something with their own hands.
+    pub used: parking_lot::Mutex<Option<Instant>>,
 }
 
 impl Shown {
+    pub fn new(size: Size, says_yes: bool) -> Self {
+        Self {
+            is_private: AtomicBool::new(false),
+            says_yes: AtomicBool::new(says_yes),
+            front: watch::Sender::default(),
+            size: watch::Sender::new(size),
+            sights: broadcast::Sender::new(64),
+            fitted: Mutex::default(),
+            filming: Mutex::default(),
+            looks: watch::Sender::default(),
+            sign_in: watch::Sender::default(),
+            used: parking_lot::Mutex::default(),
+        }
+    }
+
+    fn is_used_now(&self) {
+        *self.used.lock() = Some(Instant::now());
+    }
+
+    /// Whether somebody has used the page themselves not longer ago than this.
+    pub fn is_used(&self, ago: Duration) -> bool {
+        self.used.lock().is_some_and(|used| used.elapsed() < ago)
+    }
+
     /// Lets the page have the size that is wanted now, and returns it.
     pub async fn fit(&self, connection: &Connection, session: &str) -> Result<Size> {
         let mut fitted = self.fitted.lock().await;
@@ -181,6 +212,7 @@ impl View {
         let mut events = self.connection.events();
         let now = self.shown.fit(&self.connection, session).await?;
         let _ = self.shown.sights.send(Sight::Size(now));
+        let _ = self.shown.sights.send(Sight::SignIn(*self.shown.sign_in.borrow()));
         self.tell_page(session).await?;
         let film = Film { connection: &self.connection, session };
         film.start(false).await?;
@@ -232,6 +264,11 @@ impl View {
         Ok(())
     }
 
+    /// How far somebody is with signing in here, from now on.
+    pub fn sign_in(&self) -> watch::Receiver<Progress> {
+        self.shown.sign_in.subscribe()
+    }
+
     /// The AI sees the page in this size too.
     pub fn set_size(&self, size: Size) {
         self.shown.size.send_if_modified(|now| {
@@ -279,6 +316,7 @@ impl View {
 
     /// Puts a text where the person writes.
     pub fn write(&self, text: &str) {
+        self.shown.is_used_now();
         self.tell("Input.insertText", json!({ "text": text }));
     }
 
@@ -288,6 +326,7 @@ impl View {
     }
 
     pub fn press_with(&self, button: MouseButton, press: Press, at: (f32, f32), times: usize) {
+        self.shown.is_used_now();
         let kind = if press == Press::Down { "mousePressed" } else { "mouseReleased" };
         let (button, held) = match button {
             MouseButton::Left => ("left", 1),
@@ -318,6 +357,7 @@ impl View {
     }
 
     pub fn press_key(&self, key: &Key, press: Press) {
+        self.shown.is_used_now();
         self.tell("Input.dispatchKeyEvent", key.event(press));
     }
 

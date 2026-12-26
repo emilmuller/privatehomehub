@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use hub_approval::ApprovalError;
 use hub_protocol::{Problem, ProblemCode};
 use hub_words::capital;
 
@@ -23,9 +24,19 @@ pub enum Error {
     /// The hub does not know this passkey, or it does not open what is encrypted for this person.
     #[error("the hub does not know this passkey")]
     NoPasskey,
+    /// It is from before there was a page to sign in on, so it does not say which hub it is for.
+    #[cfg(target_family = "wasm")]
+    #[error("the passkey does not say which hub it is for")]
+    OlderPasskey,
+    /// This device keeps none for the person who wants to come in, and they did not use one from another device.
+    #[error("there is no passkey for this person here")]
+    NoPasskeyHere,
     /// Whatever keeps the passkeys did not answer.
     #[error("{0}")]
     Passkey(#[from] hub_passkey::Error),
+    /// The two devices did not find each other.
+    #[error("{0}")]
+    Approval(Arc<ApprovalError>),
     #[error("{0}")]
     Refused(Problem),
     /// A file on this device could not be read or written.
@@ -35,8 +46,12 @@ pub enum Error {
     Protocol,
     /// The new version that the hub has for this app cannot be used.
     #[error("{0}")]
+    #[cfg(not(target_family = "wasm"))]
     NewVersion(Arc<hub_release::Error>),
 }
+
+/// The hub cannot say which of the two it is.
+const NO_PASSKEY: &str = "This passkey isn't for this home, or it was removed. Enter your password instead.";
 
 impl Error {
     /// What it means for people, and what they can do about it.
@@ -54,7 +69,16 @@ impl Error {
             Error::WrongCode { left: 0 } => "Enter your password. After that, you can use your PIN again.",
             Error::WrongCode { left: 1 } => "Wrong PIN. 1 try left.",
             Error::WrongCode { left } => return format!("Wrong PIN. {left} tries left."),
-            Error::NoPasskey => "This passkey no longer works with this hub. Sign in with your password.",
+            Error::NoPasskey => NO_PASSKEY,
+            #[cfg(target_family = "wasm")]
+            Error::OlderPasskey => {
+                "This passkey was created before browser access was available. Create a new one in the app, or approve on \
+                 another device."
+            }
+            Error::NoPasskeyHere => {
+                "There's no passkey for your account on this device. Enter your password, or use a passkey on your phone \
+                 or a security key."
+            }
             Error::Passkey(trouble) => match trouble {
                 hub_passkey::Error::Cancelled => "The passkey wasn't used. Try again.",
                 hub_passkey::Error::AlreadyThere => "This device already has a passkey for your account.",
@@ -65,13 +89,22 @@ impl Error {
                 hub_passkey::Error::NoSecret => "This passkey can't unlock your encrypted data. Use another device.",
                 hub_passkey::Error::Failed(_) => "Couldn't use the passkey. Try again.",
             },
+            Error::Approval(trouble) => match **trouble {
+                ApprovalError::Offline => "This device is offline. Connect it to the internet and try again.",
+                ApprovalError::WrongCode => {
+                    "No browser is waiting with this code. Check the code, or get a new one in the browser."
+                }
+                ApprovalError::Gone => "The other device disconnected. Get a new code and try again.",
+                ApprovalError::Setup(_) => "Couldn't connect to the other device. Try again.",
+            },
             Error::Disk(_) => "Couldn't read or save a file on this device. Check that there's enough free space.",
+            #[cfg(not(target_family = "wasm"))]
             Error::NewVersion(_) => "The app update was damaged and wasn't installed. Your hub will try again later.",
             Error::Protocol => "The app and the hub have incompatible versions. Update both and try again.",
             Error::Refused(problem) => match problem.code {
                 ProblemCode::WrongPassword => "Wrong username or password. Try again.",
                 ProblemCode::NoCode => "Enter your password.",
-                ProblemCode::NoPasskey => "This passkey no longer works with this hub. Sign in with your password.",
+                ProblemCode::NoPasskey => NO_PASSKEY,
                 ProblemCode::SlowDown => "Too many attempts. Wait a minute and try again.",
                 ProblemCode::LinkNotValid => "This link has expired or was already used. Ask for a new one.",
                 ProblemCode::UsernameTaken => "This username is taken. Choose another one.",
@@ -146,12 +179,19 @@ impl From<std::io::Error> for Error {
     }
 }
 
+impl From<ApprovalError> for Error {
+    fn from(error: ApprovalError) -> Self {
+        Self::Approval(Arc::new(error))
+    }
+}
+
 impl From<hub_messenger::pieces::Damaged> for Error {
     fn from(_: hub_messenger::pieces::Damaged) -> Self {
         Self::Protocol
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl From<hub_release::Error> for Error {
     fn from(error: hub_release::Error) -> Self {
         match error {

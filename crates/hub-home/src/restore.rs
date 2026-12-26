@@ -37,8 +37,8 @@ pub(crate) type Gate = Arc<RwLock<()>>;
 #[derive(Clone)]
 pub struct RestorePoints {
     admin: PgConnectOptions,
-    database: String,
-    role: String,
+    pub(crate) database: String,
+    pub(crate) role: String,
     live: Live,
     /// Who hears of its restore points.
     to: To,
@@ -73,7 +73,7 @@ impl RestorePoints {
     }
 
     /// Only one copy or restore can happen at a time, also across processes. The lock ends with the connection.
-    async fn connect(&self) -> Result<PgConnection> {
+    pub(crate) async fn connect(&self) -> Result<PgConnection> {
         let mut admin = PgConnection::connect_with(&self.admin).await?;
         sqlx::query("select pg_advisory_lock(hashtextextended($1, 0))")
             .bind(&self.database)
@@ -249,7 +249,7 @@ impl RestorePoints {
 
     /// Copies a database. The copy belongs to the administrator and accepts no connections, so the AI can neither
     /// change nor delete it.
-    async fn copy(&self, admin: &mut PgConnection, from: &str, to: &str) -> Result<()> {
+    pub(crate) async fn copy(&self, admin: &mut PgConnection, from: &str, to: &str) -> Result<()> {
         let is_live = from == self.database;
         let _quiet = if is_live { self.quiet().await } else { None };
         if is_live {
@@ -322,6 +322,6 @@ async fn disconnect_everyone(admin: &mut PgConnection, database: &str) -> Result
     Ok(())
 }
 
-async fn drop_database(admin: &mut PgConnection, database: &str) -> Result<()> {
+pub(crate) async fn drop_database(admin: &mut PgConnection, database: &str) -> Result<()> {
     run(admin, format!("drop database if exists {} with (force)", quote_name(database))).await
 }

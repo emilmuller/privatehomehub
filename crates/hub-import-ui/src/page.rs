@@ -2,19 +2,18 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ExternalPaths, Hsla, Pixels, Window, div, px, relative};
-use hub_app::{Loaded, go_to, keep, words};
-use hub_client::protocol::sources::{SOURCES, Source};
+use hub_app::{CONNECTIONS, go_to, go_to_and, keep, words};
 use hub_files_ui::show_only;
 use hub_import::{GUIDES, Guide, Outcome, Progress, State};
 use hub_ui::{
     ActiveStyle, AppIcon, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Appears, page, paper,
-    progress_ring, row, smooth,
+    progress_ring, row, section, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     BRING, connect, found, guide,
-    importer::{Importer, Now, ask, how_far, share, summary},
+    importer::{Importer, Now, ask},
 };
 
 /// The guide for whatever has no guide of its own. The place to drop things says all of it.
@@ -25,21 +24,13 @@ const GAP: Pixels = px(16.);
 
 pub struct Bring {
     importer: Entity<Importer>,
-    pub sources: Loaded<Vec<Source>>,
-    pub connections: connect::Connections,
 }
 
 impl Bring {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let importer = keep(cx, Importer::new);
         cx.observe(&importer, |_, _, cx| cx.notify()).detach();
-        Loaded::follow(
-            cx,
-            &[SOURCES],
-            |this: &mut Self| &mut this.sources,
-            |session| async move { session.sources().await },
-        );
-        Self { importer, sources: Loaded::Loading, connections: connect::Connections::default() }
+        Self { importer }
     }
 
     /// The one large place for everything that is a file.
@@ -105,20 +96,14 @@ impl Bring {
                 .on_click(move |_, window, cx| guide::show(guide, window, cx));
             (icon(guide.id), guide.name, guide.brings, open)
         });
-        let immich = Button::new("immich", "Connect").on_click(|_, window, cx| connect::ask(window, cx));
+        let immich = Button::new("immich", "Connect").on_click(|_, _, cx| go_to_and(CONNECTIONS, connect::ask, cx));
         let immich = (Icon::Server, "Immich", "Import your library and keep new photos in sync", immich);
         let rows = guides.chain([immich]).enumerate().map(|(index, (icon, name, brings, open))| {
-            let front = icon.size(px(24.)).text_color(style.colors.accent_text);
+            let front = icon.size(px(20.)).text_color(style.colors.accent_text);
             row(front, name, brings, vec![open.into_any_element()], index == 0, cx)
         });
         let rows: Vec<_> = rows.collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(div().pt(px(8.)).text_subtitle(&style).child("Import from"))
-            .child(Card::new().flush().children(rows))
-            .into_any_element()
+        section("Import from", "", cx).child(Card::new().flush().children(rows)).into_any_element()
     }
 
     fn going(&self, progress: &Progress, cx: &Context<Self>) -> AnyElement {
@@ -143,7 +128,7 @@ impl Bring {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_subtitle(&style).child(how_far(progress)))
+                            .child(div().text_subtitle(&style).child(progress.in_words()))
                             .child(div().text_caption(&style).truncate().child(match progress.now.is_empty() {
                                 true => " ".to_owned(),
                                 false => progress.now.clone(),
@@ -159,7 +144,7 @@ impl Bring {
                     .h(px(6.))
                     .rounded_full()
                     .bg(c.control_border)
-                    .child(bar.w(relative(share(progress).clamp(0.01, 1.)))),
+                    .child(bar.w(relative(progress.share().clamp(0.01, 1.)))),
             )
             .child(div().text_caption(&style).child(
                 "You can keep using your computer. If you turn it off, the import continues the next time you open \
@@ -217,7 +202,7 @@ impl Bring {
                                                 div()
                                                     .text_body(&style)
                                                     .text_color(c.text_secondary)
-                                                    .child(summary(outcome)),
+                                                    .child(outcome.in_words()),
                                             )
                                             .children(deleted),
                                     ),
@@ -281,7 +266,6 @@ impl Render for Bring {
         };
         let trouble =
             importer.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
-        let connections = self.connections(cx);
         let body = div()
             .flex()
             .flex_col()
@@ -289,7 +273,6 @@ impl Render for Bring {
             .text_color(style.colors.text)
             .child(smooth("trouble").in_gap(GAP).children(trouble))
             .child(smooth("files").child(files))
-            .child(smooth("connections").in_gap(GAP).children(connections))
             .child(smooth("services").in_gap(GAP).children(is_calm.then(|| self.services(cx))));
         page(
             "bring",

@@ -1,7 +1,11 @@
 //! What the AI is told when it works in a folder on somebody's computer: how to do that well, what lies there, and what
 //! it may do.
 
-use hub_protocol::ai::{Computer, Freedom, computer::Surroundings};
+use hub_protocol::ai::{
+    Computer, Freedom,
+    computer::{Rules, Surroundings},
+    computers::AboutComputer,
+};
 
 use crate::tools;
 
@@ -85,8 +89,8 @@ pub fn instructions(computer: &Computer, called: &str, person: &str) -> String {
 }
 
 /// What it should have in mind, by topic. Without `around`, the computer did not answer.
-pub fn topics(computer: &Computer, around: Option<&Surroundings>) -> Vec<(String, String)> {
-    let mut topics = vec![("What you may do here".to_owned(), may(computer.freedom).to_owned())];
+pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surroundings>) -> Vec<(String, String)> {
+    let mut topics = what_it_may(computer.freedom, about);
     let Some(around) = around else { return topics };
     let git = match &around.branch {
         Some(branch) => format!("The folder is in a git repository, on {branch}."),
@@ -94,20 +98,46 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>) -> Vec<(String
     };
     let computer = system_and_programs(&around.system, &around.programs);
     topics.push(("The computer".into(), format!("{computer}\n{git}")));
-    let files = if around.files.is_empty() { "Nothing yet.".into() } else { around.files.join("\n") };
-    topics.push((FILES.into(), files));
-    for rules in &around.rules {
-        topics.push((format!("Rules of the project, from {}", rules.path), tools::cut(&rules.text, 40_000)));
+    topics.push((FILES.into(), files_in(around)));
+    topics.extend(around.rules.iter().map(rules_of_a_project));
+    if !around.later.is_empty() {
+        let later = around.later.iter().map(|rules| format!("- {}: {}", rules.path, rules.files.join(", ")));
+        let later = later.collect::<Vec<_>>().join("\n");
+        topics.push((
+            "Rules for some files of the project".into(),
+            format!("You get them when you open such a file. Read them yourself before you make a new one.\n{later}"),
+        ));
     }
     if !around.skills.is_empty() {
-        let skills = around.skills.iter().map(|skill| format!("- {}: {} ({})", skill.name, skill.about, skill.path));
+        let skills = around.skills.iter().map(|skill| {
+            let when = if skill.is_only_on_request { ". Only when the person asks for it by name" } else { "" };
+            format!("- {}: {} ({}){when}", skill.name, skill.about, skill.path)
+        });
         let skills = skills.collect::<Vec<_>>().join("\n");
         topics.push((
             "Skills of the project".into(),
-            format!("Read the file of a skill before you do what it is about.\n{skills}"),
+            format!(
+                "Read the file of a skill before you do what it is about. With /name at the start of a message, the \
+                 person asks for the one with that name, and what follows is what it is for.\n{skills}"
+            ),
         ));
     }
     topics
+}
+
+pub fn files_in(around: &Surroundings) -> String {
+    if around.files.is_empty() { "Nothing yet.".into() } else { around.files.join("\n") }
+}
+
+/// The topic about what it may do without a question.
+pub const MAY: &str = "What you may do here";
+
+/// The topic about how commands run, which is the same on every computer that has it.
+pub const THE_SANDBOX: &str = "The sandbox";
+
+/// Rules that apply to everything in a folder, or to a file that the AI has opened.
+pub fn rules_of_a_project(rules: &Rules) -> (String, String) {
+    (format!("Rules of the project, from {}", rules.path), tools::cut(&rules.text, 40_000))
 }
 
 /// The topic that says what lies there.
@@ -120,8 +150,13 @@ pub fn system_and_programs(system: &str, programs: &[String]) -> String {
     }
 }
 
-pub fn may(freedom: Freedom) -> &'static str {
-    match freedom {
+const OTHER_FOLDERS: &str = "\
+For a file in another folder of this computer, give the tools for files its complete path. The hub asks the person about \
+that folder when you make the call. Only go there when the work needs it.";
+
+/// What it may do on a computer without asking, and what a command reaches there.
+pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, String)> {
+    let may = match freedom {
         Freedom::Look => {
             "Look at everything, and run commands that only read. The person wants to talk about it first. So change \
              nothing, find out what is needed, and tell them what you would do: what they will get, the parts of the \
@@ -131,13 +166,37 @@ pub fn may(freedom: Freedom) -> &'static str {
             "The person is asked before every change to a file, and before every command that does more than read. The \
              hub does that when you make the call, so do not ask in words as well."
         }
+        Freedom::Files if about.has_sandbox_for_commands => {
+            "Change files and run commands as you need to. The person is only asked before what needs more than the \
+             sandbox, or can't be undone. The hub does that when you make the call, so do not ask in words as well."
+        }
         Freedom::Files => {
             "Change files as you need to. The person is asked before commands that do more than read. The hub does that \
              when you make the call, so do not ask in words as well."
         }
         Freedom::Everything => {
-            "Change files and run commands as you need to. The hub only asks the person about commands that reach \
-             further than this folder, when you make the call."
+            "Change files and run commands as you need to. Commands run without a sandbox here, with all that the \
+             person can reach. The hub only asks them about commands that reach further than this folder, when you make \
+             the call."
         }
+    };
+    let mut topics = vec![(MAY.to_owned(), format!("{may}\n{OTHER_FOLDERS}"))];
+    if about.has_sandbox_for_commands && freedom != Freedom::Everything {
+        topics.push((THE_SANDBOX.into(), SANDBOX.into()));
     }
+    topics
 }
+
+const SANDBOX: &str = "\
+Commands run in a sandbox. In there they can change this folder and nothing else of the person, and use all programs that \
+are installed. `~` is a folder of its own that stays for this project, so caches and what `npm install -g` or `cargo \
+install` adds are there the next time.
+- Packages can be installed, and public code can be cloned. For any other host, name it in `hosts`. What the sandbox \
+blocks says so in the output.
+- Servers on this computer can be reached at localhost, whether they run in the sandbox or not. So a server that you \
+start there works in other commands, in use_page and in the browser of the person.
+- Temporary files belong into `$TMPDIR`, because `/tmp` isn't there on every computer.
+- Sign-ins and keys of the person aren't there. So `git push`, private repositories, `ssh`, Docker and apps with windows \
+don't work inside. The settings and hooks of the repository in .git can't be changed there.
+- What can't work inside runs with `outside`. The person is asked each time, so first look for a way that works inside, \
+and never use it only to be faster.";

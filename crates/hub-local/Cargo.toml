@@ -17,10 +17,13 @@ grep-matcher = "0.1.10"
 grep-regex = "0.1.15"
 grep-searcher = "0.1.18"
 http-body-util.workspace = true
+hub-agent-files.workspace = true
 hub-browser.workspace = true
 hub-client.workspace = true
 hub-python.workspace = true
 hub-sandbox.workspace = true
+hub-shell.workspace = true
+hub-words.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 ignore.workspace = true
@@ -28,21 +31,23 @@ image.workspace = true
 imara-diff.workspace = true
 jiff.workspace = true
 mime_guess.workspace = true
+parking_lot.workspace = true
 percent-encoding.workspace = true
-process-wrap.workspace = true
 redb.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-sysinfo = { workspace = true, features = ["system"] }
+sysinfo = { workspace = true, features = ["disk", "system"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
-which = "8.0.7"
 zstd.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-registry.workspace = true
 
 [lints]
 workspace = true

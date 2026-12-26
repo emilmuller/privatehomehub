@@ -1,9 +1,11 @@
-use std::{collections::HashSet, ops::Range};
+use std::ops::Range;
 
 use futures::StreamExt;
 use hub_blobs::{BlobId, ByteStream};
 use hub_index::Touch;
-use hub_protocol::{Audience, ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen};
+use hub_protocol::{
+    Audience, ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, free_name,
+};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{PgConnection, types::Json};
@@ -13,6 +15,7 @@ use uuid::Uuid;
 use crate::{
     Files, FilesError, Result, Viewer,
     enclosed::{Place, name_outside},
+    previews::TRIES,
 };
 
 /// How many files one reply holds at most.
@@ -253,6 +256,20 @@ impl Files {
              order by i.added_at desc, i.id desc limit $2"
         ))
         .bind(viewer.audiences())
+        .bind(PAGE)
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+    }
+
+    /// The files and folders with exactly this name, the newest first.
+    pub async fn called(&self, viewer: &Viewer, name: &str) -> Result<Vec<File>> {
+        let items: Vec<Item> = sqlx::query_as(items!(
+            "where i.audience = any($1) and i.name = $2 and i.trashed_at is null and i.kind not in ('part', 'enclosed')
+             order by i.added_at desc, i.id desc limit $3"
+        ))
+        .bind(viewer.audiences())
+        .bind(name)
         .bind(PAGE)
         .fetch_all(&self.0.pool)
         .await?;
@@ -608,7 +625,7 @@ impl Files {
         .bind(to.parent)
         .fetch_all(&self.0.pool)
         .await?;
-        let name = free_name(&name_outside(&item), item.kind == "folder", &taken.into_iter().collect());
+        let name = free_name(&name_outside(&item), item.kind == "folder", |name| taken.contains(&name.to_lowercase()));
         let copy = self.copy(viewer, id, to, &name).await?;
         viewer.touched(copy, viewer.audience(to.space)?, Touch::Added);
         self.file(viewer, copy).await
@@ -647,12 +664,16 @@ impl Files {
         .bind(blob)
         .execute(&mut *tx)
         .await?;
+        // Whoever shares a photo right after it came may be faster than its previews.
         sqlx::query(
-            "insert into preview_jobs (blob) select $1 where exists (select from previews where source = $2)
-                     on conflict do nothing",
+            "insert into preview_jobs (blob) select $1
+             where exists (select from previews where source = $2)
+                 or exists (select from preview_jobs where blob = $2 and tries < $3)
+             on conflict do nothing",
         )
         .bind(added.as_bytes())
         .bind(blob)
+        .bind(TRIES)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -834,24 +855,6 @@ pub(crate) fn preview_name(size: PreviewSize) -> &'static str {
     }
 }
 
-/// `Letter (2).pdf` if there is a `Letter.pdf`. `taken` is in small letters.
-fn free_name(name: &str, folder: bool, taken: &HashSet<String>) -> String {
-    let (stem, ending) = match name.rfind('.') {
-        Some(dot) if dot > 0 && !folder => name.split_at(dot),
-        _ => (name, ""),
-    };
-    let numbered = (2..).map(|n| {
-        let number = format!(" ({n})");
-        // Names have a longest length, so a very long one gives up its end for the number.
-        let room = 255usize.saturating_sub(number.len() + ending.len());
-        format!("{}{number}{ending}", stem[..stem.floor_char_boundary(room)].trim_end())
-    });
-    std::iter::once(name.to_owned())
-        .chain(numbered)
-        .find(|name| !taken.contains(&name.to_lowercase()))
-        .unwrap_or_else(|| name.to_owned())
-}
-
 /// A name every system can store, because apps save files under it.
 pub(crate) fn clean_file_name(name: &str) -> Result<String> {
     let name: String = name.chars().map(|c| if r#"/\:*?"<>|"#.contains(c) { '_' } else { c }).collect();
@@ -865,21 +868,4 @@ pub(crate) fn clean_file_name(name: &str) -> Result<String> {
         return Err(FilesError::BadRequest("The name needs at least one letter or number".into()));
     }
     Ok(name.into())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_copy_gets_a_number() {
-        let taken = ["letter.pdf", "letter (2).pdf", "v1.2", ".env"].map(String::from).into();
-        assert_eq!(free_name("Other.pdf", false, &taken), "Other.pdf");
-        assert_eq!(free_name("Letter.pdf", false, &taken), "Letter (3).pdf");
-        assert_eq!(free_name("v1.2", true, &taken), "v1.2 (2)");
-        assert_eq!(free_name(".env", false, &taken), ".env (2)");
-        let long = format!("{}.txt", "ä".repeat(125));
-        let copy = free_name(&long, false, &[long.clone()].into());
-        assert!(copy.len() <= 255 && copy.ends_with("ä (2).txt"));
-    }
 }

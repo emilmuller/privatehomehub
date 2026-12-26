@@ -1,20 +1,27 @@
-//! Other systems that the hub itself stays connected to.
+//! Other photo systems that the hub itself stays connected to.
+
+use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, failure, online, words};
+use hub_app::{AccessChip, Account, AskHub, Connected, Fact, IsFor, Loaded, ToConnect, failure, icon_on_plate};
 use hub_client::{
     Error, Session,
-    protocol::sources::{ChangeSource, NewSource, Service, Source, SourceState},
+    protocol::{
+        Audience,
+        sources::{ChangeSource, NewSource, SOURCES, Service, Source, SourceState},
+    },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, in_order, menu, open_dialog, progress_ring, row, smooth, switch,
+    ActiveStyle, Button, Card, Field, FormGroup, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, in_order, menu, open_dialog, progress_ring, region, row, section, smooth, switch,
 };
+use hub_views::sources::how_it_is;
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{guide::steps, page::Bring};
+use crate::guide::steps;
 
 const STEPS: [&str; 3] = [
     "In a browser, open Immich, click your picture, then \"Account settings\" and \"API keys\".",
@@ -22,41 +29,31 @@ const STEPS: [&str; 3] = [
     "Copy the key and paste it here. It's stored encrypted on your hub.",
 ];
 
-#[derive(Default)]
-pub struct Connections {
+pub struct PhotoSources {
+    sources: Loaded<Vec<Source>>,
     /// The one somebody wants to end, until they are sure.
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
 }
 
-impl Bring {
-    pub fn connections(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let sources = self.sources.ready().filter(|sources| !sources.is_empty())?.clone();
-        let rows: Vec<_> =
-            sources.iter().enumerate().map(|(index, one)| (one.id, self.connection(one, index == 0, cx))).collect();
-        let trouble = self.connections.trouble.clone();
-        let trouble = trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
-        let trouble = smooth("connection-trouble").in_gap(px(16.)).children(trouble);
-        let connections = div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(trouble)
-            .child(Card::new().flush().child(in_order("sources", px(0.), rows)));
-        Some(connections.into_any_element())
+impl PhotoSources {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Loaded::follow(
+            cx,
+            &[SOURCES],
+            |this: &mut Self| &mut this.sources,
+            |session| async move { session.sources().await },
+        );
+        Self { sources: Loaded::Loading, leaving: None, trouble: None }
     }
 
     fn call<F>(&mut self, call: impl FnOnce(Session) -> F, cx: &mut Context<Self>)
     where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.connections.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
     }
@@ -70,14 +67,14 @@ impl Bring {
         let c = &style.colors;
         let id = source.id;
         let name = source.service.name();
-        if self.connections.leaving == Some(id) {
+        if self.leaving == Some(id) {
             let end = Button::new("end", "Disconnect").primary().on_click(cx.listener(move |this, _, _, cx| {
-                this.connections.leaving = None;
+                this.leaving = None;
                 this.call(async move |session: Session| session.remove_source(id).await, cx);
                 cx.notify();
             }));
             let stay = Button::cancel("stay").on_click(cx.listener(|this, _, _, cx| {
-                this.connections.leaving = None;
+                this.leaving = None;
                 cx.notify();
             }));
             return row(
@@ -117,40 +114,60 @@ impl Bring {
                         1 => this.change(id, ChangeSource { paused: Some(!paused), ..Default::default() }, cx),
                         2 => this.change(id, ChangeSource { stay_connected: Some(!stay), ..Default::default() }, cx),
                         _ => {
-                            this.connections.leaving = Some(id);
+                            this.leaving = Some(id);
                             cx.notify();
                         }
                     }),
                 }
             });
         let title = format!("{name}, {}", source.account);
-        row(front, title, how_it_is(source), vec![more.into_any_element()], first, cx).into_any_element()
+        let facts = [
+            Fact::new(Icon::Photos, "Imported photos are private until you share them."),
+            Fact::new(Icon::Key, "The API key is stored encrypted on your hub and is read-only."),
+        ];
+        let who = AccessChip::for_all_of(("who", id.as_u128() as usize), Audience::Private, facts, cx).plain();
+        let ends = vec![who.into_any_element(), more.into_any_element()];
+        row(front, title, how_it_is(source, &ZonedDateTime::now(), region()), ends, first, cx).into_any_element()
     }
 }
 
-fn how_it_is(source: &Source) -> String {
-    let count = |count: u64| words::many(count as usize, "photo or video", "photos and videos");
-    let here = format!("{} imported", count(source.here));
-    let failed = match source.failed {
-        0 => String::new(),
-        failed => format!(". {} failed and will be retried", count(failed)),
-    };
-    match &source.state {
-        _ if source.paused => format!("Paused. {here}"),
-        SourceState::Trouble { why } => {
-            // Some of them are questions.
-            let why = words::capital(why);
-            let end = if why.ends_with(['.', '?', '!']) { "" } else { "." };
-            format!("{why}{end} The hub will try again. {here}")
+impl Connected for PhotoSources {
+    fn is_empty(&self) -> Option<bool> {
+        match &self.sources {
+            Loaded::Loading => None,
+            Loaded::Ready(sources) => Some(sources.is_empty()),
+            Loaded::Failed(_) => Some(false),
         }
-        SourceState::Working if source.waiting > 0 => {
-            format!("{here}, {} remaining", words::many(source.waiting as usize, "more", "more"))
-        }
-        SourceState::Working => format!("{here}. Checking for photos…"),
-        SourceState::Done => match source.looked_at.filter(|_| source.stay_connected) {
-            Some(then) => format!("{here}{failed}. Last checked {}", words::ago(then)),
-            None => format!("{here}{failed}"),
-        },
+    }
+
+    fn to_connect(&self, _: &App) -> Vec<ToConnect> {
+        vec![ToConnect {
+            key: "immich".into(),
+            name: "Immich".into(),
+            about: "Import your library and keep new photos in sync".into(),
+            kind: "Photos",
+            is_for: IsFor::Always(Audience::Private),
+            sign: icon_on_plate(Icon::Photos),
+            connect: Rc::new(ask),
+        }]
+    }
+}
+
+impl Render for PhotoSources {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = match self.sources.ready().cloned() {
+            Some(sources) => {
+                let rows = sources.iter().enumerate();
+                let rows: Vec<_> = rows.map(|(index, one)| (one.id, self.connection(one, index == 0, cx))).collect();
+                Card::new().flush().child(in_order("sources", px(0.), rows)).into_any_element()
+            }
+            None => self.sources.show(cx, |_| div().into_any_element()),
+        };
+        let trouble = self.trouble.clone();
+        let trouble = trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
+        section("Photos", "New photos are imported from here.", cx)
+            .child(smooth("connection-trouble").children(trouble))
+            .child(list)
     }
 }
 
@@ -214,23 +231,25 @@ impl Form {
         let session = Account::session(cx);
         let stay_connected = self.stay_connected;
         let again = self.again.as_ref().map(|again| again.id);
-        let answer = online(cx, async move {
-            match again {
-                Some(id) => session.change_source(id, &ChangeSource { key: Some(key), ..Default::default() }).await,
-                None => session.add_source(&NewSource { service: Service::Immich, address, key, stay_connected }).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
+        cx.ask_in(
+            window,
+            async move {
+                match again {
+                    Some(id) => session.change_source(id, &ChangeSource { key: Some(key), ..Default::default() }).await,
+                    None => {
+                        session.add_source(&NewSource { service: Service::Immich, address, key, stay_connected }).await
+                    }
+                }
+            },
+            |this, answer, window, cx| match answer {
                 Ok(_) => close_dialog(window, cx),
                 Err(error) => {
                     this.busy = false;
                     this.trouble = Some(failure(&error, cx));
                     cx.notify();
                 }
-            })
-        })
+            },
+        )
         .detach();
     }
 }
@@ -243,27 +262,14 @@ impl Render for Form {
         let address = Field::new(&self.address, "Address of Immich")
             .hint("The same address you use in a browser. Your hub must be able to reach it.")
             .disabled(self.busy);
-        let stay = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_strong(&style).child("Import new photos automatically"))
-                    .child(
-                        div()
-                            .text_caption(&style)
-                            .child("Checks every few minutes. If this is off, photos are imported once."),
-                    ),
-            )
-            .child(switch("stay", "", self.stay_connected, cx, move |on, _, cx| {
-                this.update(cx, |this, cx| {
-                    this.stay_connected = on;
-                    cx.notify();
-                });
-            }));
+        let stay = switch("stay", "Import new photos automatically", self.stay_connected, cx, move |on, _, cx| {
+            this.update(cx, |this, cx| {
+                this.stay_connected = on;
+                cx.notify();
+            });
+        });
+        let stay =
+            FormGroup::new().child(stay).note("Checks every few minutes. If this is off, photos are imported once.");
         let is_new = self.again.is_none();
         let where_it_is = self
             .again
@@ -274,9 +280,12 @@ impl Render for Form {
             .flex_col()
             .gap(px(16.))
             .children(where_it_is)
-            .when(is_new, |this| this.child(address))
             .child(steps(&STEPS, cx))
-            .child(Field::new(&self.key, "API key").password().disabled(self.busy))
+            .child(
+                FormGroup::new()
+                    .when(is_new, |this| this.child(address))
+                    .child(Field::new(&self.key, "API key").password().disabled(self.busy)),
+            )
             .when(is_new, |this| this.child(stay));
         div()
             .flex()

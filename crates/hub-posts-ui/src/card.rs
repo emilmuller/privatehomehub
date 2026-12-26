@@ -9,7 +9,7 @@ use gpui_kit::{
     relative,
 };
 use hub_app::{
-    AccessChip, Account, can_restore, did_not_work, failure, online,
+    AccessChip, Account, can_restore, did_not_work, failure, online, seen_by, seen_by_icon,
     tint::Tint,
     words::{ago, and, capital},
 };
@@ -41,6 +41,14 @@ use crate::{
 };
 
 type Run = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// What somebody can do with a post from its menu.
+#[derive(Clone, Copy)]
+enum Deed {
+    Edit,
+    AddToWall,
+    Delete,
+}
 
 pub struct PostCard {
     post: Post,
@@ -180,17 +188,25 @@ impl PostCard {
         if self.leaves.is_some() || post.author.home.is_some() || !(post.is_mine || is_in_charge) {
             return None;
         }
-        let mine = post
-            .is_mine
-            .then(|| [Picked::from("Edit").icon(Icon::Edit), Picked::from("Add to wall").icon(Icon::Named("pin"))]);
-        let others = if post.is_mine { 0 } else { 2 };
-        let options = mine.into_iter().flatten().chain([Picked::from("Delete").icon(Icon::Delete)]).collect();
+        let (mut options, mut deeds) = (Vec::new(), Vec::new());
+        let mut offer = |option: Picked, icon: Icon, deed| {
+            options.push(option.icon(icon));
+            deeds.push(deed);
+        };
+        if post.is_mine {
+            offer(Picked::from("Edit"), Icon::Edit, Deed::Edit);
+        }
+        // Everyone at home sees the wall, which is not what somebody chose for a group.
+        if post.is_mine && post.audience == Audience::Home {
+            offer(Picked::from("Add to wall"), Icon::Named("pin"), Deed::AddToWall);
+        }
+        offer(Picked::from("Delete"), Icon::Delete, Deed::Delete);
         let this = cx.weak_entity();
         let run = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| match index + others {
-                0 => Composer::change(this.post.clone(), window, cx),
-                1 => this.add_to_wall(window, cx),
-                _ => this.delete(cx),
+            let _ = this.update(cx, |this, cx| match deeds[index] {
+                Deed::Edit => Composer::change(this.post.clone(), window, cx),
+                Deed::AddToWall => this.add_to_wall(window, cx),
+                Deed::Delete => this.delete(cx),
             });
         };
         Some((options, Rc::new(run)))
@@ -297,7 +313,8 @@ impl PostCard {
             let icon = icon.size(px(13.)).flex_none().text_color(c.text_secondary);
             div().flex().min_w_0().items_center().gap(px(5.)).child(icon).child(div().min_w_0().truncate().child(words))
         };
-        let access = AccessChip::new("access", Named::post(post.id), Audience::Home);
+        let access = AccessChip::new("access", Named::post(post.id), post.audience);
+        let group = (post.audience != Audience::Home).then(|| seen_by(post.audience, cx));
         let whom = match &post.author.home {
             // From where it is says more than that everyone here sees it.
             Some(home) => {
@@ -306,9 +323,10 @@ impl PostCard {
             }
             None if self.leaves.is_none() => access.plain().into_any_element(),
             // The hub does not know it yet.
-            None if post.homes.is_empty() => sign(Icon::Home, homes_that_see(&[])).into_any_element(),
             None => {
-                sign(Icon::Named("homes"), homes_that_see(&self.friends.read(cx).names(&post.homes))).into_any_element()
+                let words = homes_that_see(group.as_deref(), &self.friends.read(cx).names(&post.homes));
+                let is_out = !post.homes.is_empty();
+                sign(if is_out { Icon::Named("homes") } else { seen_by_icon(post.audience) }, words).into_any_element()
             }
         };
         let more = self.deeds(cx).map(|(options, run)| {
@@ -368,11 +386,10 @@ impl PostCard {
             let words = div().text_title(&style).text_color(Tint::of(&note.color, &style).text).child(plain(&text));
             return Some(words.into_any_element());
         }
-        let ink = style.colors.text;
         let start = beginning(&text).filter(|_| !self.is_unfolded);
         let is_cut = start.is_some();
         let id = self.post.id.as_u64_pair().1;
-        let words = self.writings.draw(id, start.as_deref().unwrap_or(&text), ink, false, cx);
+        let words = self.writings.draw(id, start.as_deref().unwrap_or(&text), cx);
         let unfold = cx.listener(|this, _: &gpui_kit::ClickEvent, _, cx| {
             this.is_unfolded = true;
             cx.notify();

@@ -60,7 +60,7 @@
     };
     const item = thing => {
         if (!isPlain(thing)) return { title: thing };
-        const made = with_press(thing, 'press', 'check');
+        const made = with_press(thing, 'press', 'check', 'uncheck');
         if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? with_press(tag, 'press') : { text: tag });
         if (made.buttons) made.buttons = made.buttons.filter(Boolean);
         return made;
@@ -75,7 +75,8 @@
     const page_of = (what, { html = '', css = '' }) => {
         if (typeof what !== 'function') return String(what ?? '');
         const code = Function.prototype.toString.call(what).replace(/<\/(script)/gi, '<\\/$1').replaceAll('<!--', '<\\!--');
-        return `${css && `<style>${css}</style>`}${html}<script type="module">await (${code})(hub);</script>`;
+        // Runs once the page is there, wherever it is. Here, the lines of a mistake are those of the function.
+        return `<script type="module">await (${code})(hub);</script>${css && `<style>${css}</style>`}${html}`;
     };
     const on_device = (what, { data = null, files = [], acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => {
         const given = [files].flat().filter(Boolean);
@@ -100,12 +101,23 @@
     const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+    /// Whether somebody has pressed something, and the action of it runs.
+    let acts = false;
+    /// Looks something up in the app, or does something with it. While a page is drawn, that is what a press will do.
+    const use = (name, input = {}, more = {}) => {
+        const title = typeof more === 'string' ? more : more.title;
+        const said = call_hub('use', { now: acts, name, input, title });
+        if ('answer' in said) return said.answer;
+        return acts ? undefined : { run: { action: 'hub.use', with: { name, input, title }, confirm: more.confirm } };
+    };
+
     let zone = 'UTC';
     const dates = (repeat, first, more) => call_hub('dates', { repeat, first, zone, ...more });
 
     Object.assign(globalThis, {
         sql: query('own'),
         family_sql: query('family'),
+        use,
         use_device: (id, command, to = null) => call_hub('device', { id, do: command, to }),
 
         text: (text, more = {}) => ({ part: 'text', text, ...more }),
@@ -199,6 +211,18 @@
         },
         state: () => json(remembered),
         act({ action, with: given, values }, actions) {
+            acts = true;
+            try {
+                return this.does({ action, given, values }, actions);
+            } finally {
+                acts = false;
+            }
+        },
+        does({ action, given, values }, actions) {
+            if (action === 'hub.use') {
+                use(given.name, { ...given.input, ...values }, given.title);
+                return json({ said: null });
+            }
             if (typeof actions?.[action] !== 'function') throw new Error(`No action named ${action}`);
             try {
                 let repeats = action === 'plan' && values?.repeat;
@@ -231,6 +255,12 @@
             const all = (calendar(from, to) ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => with_press(item(thing), 'move')));
         },
+        /// Which widgets there are. Without a list of them there is one.
+        widgets(widgets) {
+            const all = widgets ? [widgets() ?? []].flat(Infinity).filter(Boolean) : [{}];
+            return json(all.map(({ id = '', open = {}, ...one }) => ({ ...one, id: String(id), open: open.set?.to ?? open })));
+        },
+        widget: (widget, id) => json({ parts: tidy(widget(id, remembered)), state: remembered }),
         notices(notices) {
             const all = (notices() ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => ({

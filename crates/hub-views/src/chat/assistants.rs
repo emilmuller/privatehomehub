@@ -1,7 +1,7 @@
 //! The assistants in a chat. Every home with people in it can have its own there, and all of these homes have to agree.
 
 use hub_messenger::{Address, Body, ChatView, HomeAi, HomeView, MemberRole};
-use hub_protocol::HubKey;
+use hub_protocol::{HubKey, chats::Contact};
 use hub_words::listed;
 
 use super::first_name;
@@ -13,6 +13,15 @@ const ASSISTANT: &str = "Assistant";
 pub const BETWEEN_HOMES: &str = "An assistant reads new messages on its home's hub, using the AI service that home has \
      chosen, and replies when it can help. With several homes in a chat, it only knows what's said here, not what's in \
      anyone's calendar, mail or files. Anyone can remove it.";
+
+const WITH_IT: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
+     for the people in it. Everyone can see and delete what it remembers. If someone has something to do, it goes on \
+     their own list in To-do, where only they can see it.";
+const WITH_IT_IN_A_GROUP: &str = "It can read this chat on your hub, and replies when it can help. It can use and add \
+     to the group's events, files and wiki pages, and remembers what's worth keeping. Everyone in the group can see and \
+     delete what it remembers. If someone has something to do, it goes on their own list in To-do, where only they can \
+     see it.";
+const WITHOUT_IT: &str = "Only the people in the chat can read the messages.";
 
 /// Whose assistant it is, for whoever looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +109,45 @@ pub fn all_called(chat: &ChatView) -> String {
 /// Everybody who can read a chat.
 pub fn readers(chat: &ChatView) -> String {
     listed(std::iter::once("the people in this chat".to_owned()).chain(each_called(chat)))
+}
+
+/// What it means that the assistant of the only home in a chat is there or not. `of_a_group` is for the chat of a group
+/// at home.
+pub fn about_assistant(is_there: bool, of_a_group: bool) -> &'static str {
+    match (is_there, of_a_group) {
+        (true, true) => WITH_IT_IN_A_GROUP,
+        (true, false) => WITH_IT,
+        (false, _) => WITHOUT_IT,
+    }
+}
+
+/// Whether the assistant of `home` takes part in a new chat unless somebody chose otherwise: only if everybody lives
+/// here. People of other homes did not choose it, and it runs on a computer that is not theirs, so somebody has to want
+/// it there.
+pub fn is_there_from_the_start(home: HubKey, me: Address, others: &[Address]) -> bool {
+    home == me.home && others.iter().all(|who| who.home == me.home)
+}
+
+/// The homes of the people in a new chat, without the one of whoever starts it. These have to be asked about their
+/// assistants.
+pub fn other_homes(me: Address, others: &[Address]) -> Vec<HubKey> {
+    let mut homes: Vec<HubKey> = others.iter().map(|who| who.home).filter(|home| *home != me.home).collect();
+    homes.sort_unstable();
+    homes.dedup();
+    homes
+}
+
+/// All homes in a new chat, for [`assistants_to_choose`].
+pub fn homes_of(contacts: &[Contact], me: Address, others: &[Address]) -> Vec<HomeView> {
+    let mut homes: Vec<HomeView> = Vec::new();
+    for who in std::iter::once(&me).chain(others) {
+        let contact = contacts.iter().find(|contact| contact.address == *who);
+        if let Some(contact) = contact.filter(|_| homes.iter().all(|home| home.key != who.home)) {
+            let (name, is_mine) = (contact.home.clone(), who.home == me.home);
+            homes.push(HomeView { key: who.home, name, is_mine, ai: HomeAi::Not });
+        }
+    }
+    homes
 }
 
 /// The assistant of each home. `ours` is what this home calls its own.
@@ -238,7 +286,10 @@ fn who_asked(chat: &ChatView, by: Address) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use super::*;
+    use crate::chat::tests::key;
 
     #[test]
     fn everybody_knows_which_assistant_is_meant() {
@@ -249,6 +300,16 @@ mod tests {
         assert_eq!(called("Hubert", Whose::Of("The Hansens")), "Hubert from The Hansens");
         assert_eq!(label("Hubert", None), "Hubert");
         assert_eq!(label("", Some("The Hansens")), "Assistant · The Hansens");
+    }
+
+    #[test]
+    fn an_assistant_is_only_there_from_the_start_if_everybody_lives_here() {
+        let at = |home: u8, account: u128| Address { home: key(home), account: Uuid::from_u128(account) };
+        let (me, alice, guest) = (at(0, 0), at(0, 1), at(1, 0));
+        assert!(is_there_from_the_start(key(0), me, &[alice]));
+        assert!(!is_there_from_the_start(key(0), me, &[alice, guest]));
+        assert!(!is_there_from_the_start(key(1), me, &[guest]));
+        assert_eq!(other_homes(me, &[guest, alice, at(1, 5)]), [key(1)]);
     }
 
     #[test]

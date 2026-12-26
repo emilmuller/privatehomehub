@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Pixels, Window, div, px};
 use hub_client::protocol::ai::Computer;
 use hub_ui::{Beside, Button, Icon};
+use hub_views::conversation::begin::{STARTERS_IN_EMPTY_FOLDER, STARTERS_IN_FOLDER};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
@@ -52,7 +53,7 @@ impl Page {
     }
 
     pub(crate) fn show_page(&mut self, address: String, cx: &mut Context<Self>) {
-        if let Some(id) = self.open_id(cx) {
+        if let Some(id) = self.open_id() {
             self.unwatched.remove(&id);
             self.previewed.insert(id, Some(address));
             cx.notify();
@@ -60,7 +61,7 @@ impl Page {
     }
 
     fn close_preview(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.open_id(cx) {
+        if let Some(id) = self.open_id() {
             self.previewed.remove(&id);
             self.unwatched.insert(id);
             cx.notify();
@@ -69,7 +70,7 @@ impl Page {
 
     /// Shows or closes the page, where there is one.
     pub(crate) fn preview_button(&self, cx: &mut Context<Self>) -> Option<Button> {
-        let id = self.open_id(cx)?;
+        let id = self.open_id()?;
         let computer = self.computer(cx).filter(|computer| hands::is_here(computer, cx))?;
         let is_shown = self.previewed.contains_key(&id);
         let is_open = Hands::of_the_ai(cx).read(cx).works.pages().view(id).is_some();
@@ -97,7 +98,7 @@ impl Page {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let id = self.open_id(cx);
+        let id = self.open_id();
         let shown = id.filter(|id| self.previewed.contains_key(id)).zip(self.computer(cx));
         if let Some((id, computer)) = &shown {
             let address = self.previewed.get_mut(id).and_then(Option::take);
@@ -115,7 +116,7 @@ impl Page {
                 }
             }
         }
-        let is_resting = self.open().is_some_and(|open| !open.read(cx).is_working());
+        let is_resting = self.shows().is_some_and(|chat| !chat.is_working);
         if let Some(preview) = self.preview.clone().filter(|_| is_resting) {
             preview.update(cx, Preview::is_theirs);
         }
@@ -137,37 +138,13 @@ impl Page {
 
     /// Something to begin with, which can be said with a click.
     pub(crate) fn things_to_make(&self, computer: &Computer, cx: &mut Context<Self>) -> AnyElement {
-        const NEW: [(Icon, &str, &str); 4] = [
-            (Icon::Globe, "Web page", "Make a beautiful web page. Ask me first what it's about and who it's for."),
-            (Icon::Play, "Game", "Make a small game that we can play here. Suggest three ideas first."),
-            (Icon::Settings, "Tool", "Make a small program that saves me time. Ask me which tasks I repeat often."),
-            (
-                Icon::Named("gift"),
-                "Surprise me",
-                "Make something small and fun that I wouldn't expect, and show it to me.",
-            ),
-        ];
-        const THERE: [(Icon, &str, &str); 4] = [
-            (Icon::Book, "Explain this project", "Explain what this project does, how it's built and how to run it."),
-            (Icon::Play, "Run it", "Run this project, and tell me how to open it."),
-            (
-                Icon::Search,
-                "Find bugs",
-                "Look for bugs in this project. Show me the most important ones before you change anything.",
-            ),
-            (
-                Icon::Idea,
-                "Suggest improvements",
-                "What would improve this project most? Suggest a few things, the best one first.",
-            ),
-        ];
         // Nothing was said about it, so whether there are files decides.
         let ideas = match Workplace::of(computer, cx).is_empty() {
-            Some(true) => &NEW[..],
-            Some(false) => &THERE[..],
+            Some(true) => &STARTERS_IN_EMPTY_FOLDER[..],
+            Some(false) => &STARTERS_IN_FOLDER[..],
             None => &[],
         };
-        let ideas = ideas.iter().map(|(icon, name, words)| self.idea(*icon, name, words, cx)).collect::<Vec<_>>();
+        let ideas = ideas.iter().map(|starter| self.idea(starter, cx)).collect::<Vec<_>>();
         div().flex().flex_wrap().gap(px(8.)).children(ideas).into_any_element()
     }
 }

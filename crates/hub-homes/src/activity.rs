@@ -6,7 +6,7 @@
 //! time is one line a day for each home, with everything that went there. Whoever cannot see a thing does not read about
 //! it here either: a line is written where the thing itself is.
 
-use std::{collections::HashMap, sync::PoisonError};
+use std::collections::HashMap;
 
 use hub_home::{Doer, Entry};
 use hub_protocol::{
@@ -67,6 +67,14 @@ pub enum Parcel {
     /// Somebody looks at a page of another home, or does something there.
     Visit {
         page: String,
+    },
+    /// A copy of a page, with nothing that was saved on it.
+    AddOn {
+        page: String,
+    },
+    /// Something that somebody here would like to have.
+    FeatureRequest {
+        title: String,
     },
 }
 
@@ -144,7 +152,7 @@ impl Homes {
             Gave::ItsState => (Uuid::nil(), now.hour()),
             Gave::File(file, _) => (file, 0),
         };
-        let mut today = self.0.today.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut today = self.0.today.lock();
         if today.day != now.date() {
             *today = Today { day: now.date(), ..Today::default() };
         }
@@ -311,6 +319,14 @@ fn parcel_to(home: &FromHome, parcel: &Parcel) -> Entry {
         Parcel::Visit { page } => {
             let what = format!("Your name, and what you select on the page {page}");
             said("visits", format!("Opened pages from {name}"), &what).routine()
+        }
+        Parcel::AddOn { page } => {
+            let what = format!("A copy of the page {page}, without what is saved on it");
+            said("add-ons", format!("Sent a page to {name}"), &what)
+        }
+        Parcel::FeatureRequest { title } => {
+            let what = format!("The feature request “{title}”, without who requested it");
+            said("add-ons", format!("Sent a feature request to {name}"), &what)
         }
     }
 }

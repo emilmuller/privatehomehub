@@ -1,20 +1,17 @@
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
 };
-use hub_app::{Account, Loaded, failure, online};
-use hub_client::{
-    Error,
-    protocol::accounts::{
-        ACCOUNTS, ConnectedAccount, FoundService, Helps, OpenedAccount, Part, PartProblem, PartState, Places, Service,
-    },
+use hub_app::{Account, Errand, HubForm, Loaded, failure};
+use hub_client::protocol::accounts::{
+    ACCOUNTS, ConnectedAccount, FoundService, Helps, OpenedAccount, Part, PartProblem, PartState, Places, Service,
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Appears, open_dialog, progress_ring,
+    ActiveStyle, Asked, Button, Field, FormGroup, FormOption, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
+    dialog_buttons, dialog_content, motion::Appears, open_dialog, progress_ring,
 };
 use uuid::Uuid;
 
@@ -81,10 +78,7 @@ pub struct Steps {
     accounts: Loaded<Vec<ConnectedAccount>>,
     name: Entity<InputState>,
     places: PlaceFields,
-    /// Somebody wants to turn off what they look at, until they are sure.
-    is_leaving: bool,
-    busy: bool,
-    trouble: Option<SharedString>,
+    errand: Errand,
     _listens: Vec<Subscription>,
 }
 
@@ -99,6 +93,17 @@ pub fn add_account(wants: Option<Part>, window: &mut Window, cx: &mut App) {
 pub fn add_account_at(service: Service, wants: Option<Part>, window: &mut Window, cx: &mut App) {
     let make = move |window: &mut Window, cx: &mut Context<Steps>| Steps::at(service, wants, window, cx);
     open(title(wants), make, false, window, cx);
+}
+
+/// The same with an email address or another name that somebody typed.
+pub fn add_account_called(name: String, window: &mut Window, cx: &mut App) {
+    let make = move |window: &mut Window, cx: &mut Context<Steps>| {
+        let mut this = Steps::new(None, window, cx);
+        this.name.update(cx, |field, cx| field.set_value(name, window, cx));
+        this.find(window, cx);
+        this
+    };
+    open(title(None), make, false, window, cx);
 }
 
 /// Goes on with an account that is here already.
@@ -131,21 +136,39 @@ fn open(
     open_dialog(title, px(480.), make, window, cx);
 }
 
+impl HubForm for Steps {
+    fn errand(&mut self) -> &mut Errand {
+        &mut self.errand
+    }
+
+    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.errand.is_busy() {
+            return;
+        }
+        match &self.step {
+            Step::Begin | Step::Wait { account: None, .. } => self.find(window, cx),
+            // It has buttons of its own.
+            Step::SignIn(_) => {}
+            Step::Wait { account: Some(account), look } => {
+                let (account, look) = (account.clone(), *look);
+                self.go_with(*account, look, window, cx);
+            }
+            Step::Place { account, part, .. } => {
+                let (account, part) = (account.clone(), *part);
+                let places = self.places.read(&[part], cx);
+                if places == Places::default() {
+                    self.errand.trouble = Some("Enter the server.".into());
+                    return cx.notify();
+                }
+                self.turn_on(*account, part, places, window, cx);
+            }
+            Step::Choose { .. } => self.save(|_, _, cx| cx.emit(Went::Done), window, cx),
+        }
+    }
+}
+
 impl Steps {
     fn new(wants: Option<Part>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = |example: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            let state = cx.new(|cx| InputState::new(window, cx).placeholder(example));
-            cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.go_on(window, cx),
-                InputEvent::Change => {
-                    this.trouble = None;
-                    cx.notify();
-                }
-                _ => {}
-            })
-            .detach();
-            state
-        };
         Loaded::follow(
             cx,
             &[ACCOUNTS],
@@ -166,11 +189,9 @@ impl Steps {
             is_inside: false,
             services: Loaded::Loading,
             accounts: Loaded::Loading,
-            name: field("you@example.com", window, cx),
-            places: PlaceFields::new(&mut |example| field(example, window, cx)),
-            is_leaving: false,
-            busy: false,
-            trouble: None,
+            name: Self::field("you@example.com", window, cx),
+            places: PlaceFields::new(&mut |example| Self::field(example, window, cx)),
+            errand: Errand::default(),
             _listens: vec![],
         }
     }
@@ -221,9 +242,7 @@ impl Steps {
 
     fn show(&mut self, step: Step, cx: &mut Context<Self>) {
         self.turn += 1;
-        self.busy = false;
-        self.trouble = None;
-        self.is_leaving = false;
+        self.errand = Errand::default();
         self.step = step;
         cx.notify();
     }
@@ -236,66 +255,11 @@ impl Steps {
         self.name.focus_handle(cx).focus(window, cx);
     }
 
-    fn run<T: Send + 'static>(
-        &mut self,
-        call: impl Future<Output = Result<T, Error>> + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.busy = true;
-        self.trouble = None;
-        let (call, turn) = (online(cx, call), self.turn);
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                // Somebody who went back does not want the answer any more.
-                if this.turn != turn {
-                    return;
-                }
-                this.busy = false;
-                match answer {
-                    Ok(value) => done(this, value, window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// What Enter and the main button do.
-    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        match &self.step {
-            Step::Begin | Step::Wait { account: None, .. } => self.find(window, cx),
-            // It has buttons of its own.
-            Step::SignIn(_) => {}
-            Step::Wait { account: Some(account), look } => {
-                let (account, look) = (account.clone(), *look);
-                self.go_with(*account, look, window, cx);
-            }
-            Step::Place { account, part, .. } => {
-                let (account, part) = (account.clone(), *part);
-                let places = self.places.read(&[part], cx);
-                if places == Places::default() {
-                    self.trouble = Some("Enter the server.".into());
-                    return cx.notify();
-                }
-                self.turn_on(*account, part, places, window, cx);
-            }
-            Step::Choose { .. } => self.save(|_, _, cx| cx.emit(Went::Done), window, cx),
-        }
-    }
-
     /// Finds out where the account of a name is, and whether it is here already.
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_owned();
         if name.is_empty() {
-            self.trouble = Some("Enter your email address.".into());
+            self.errand.trouble = Some("Enter your email address.".into());
             return cx.notify();
         }
         let session = Account::session(cx);
@@ -319,7 +283,7 @@ impl Steps {
                     this.go_with(account, Look::SignIn, window, cx);
                 }
                 (Some(account), None) => {
-                    this.trouble = Some(format!("You're already signed in to {}.", account.username).into());
+                    this.errand.trouble = Some(format!("You're already signed in to {}.", account.username).into());
                 }
             }
         };
@@ -382,9 +346,9 @@ impl Steps {
                         }
                         return;
                     }
-                    this.trouble = Some(reason.into());
+                    this.errand.trouble = Some(reason.into());
                 }
-                Helps::Later => this.trouble = Some(reason.into()),
+                Helps::Later => this.errand.trouble = Some(reason.into()),
             }
         };
         self.run(call, done, window, cx);
@@ -494,30 +458,37 @@ impl Steps {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy {
+        if self.errand.is_busy() {
             return;
         }
         let Step::Choose { parts, .. } = &self.step else { return };
         let saves: Vec<_> = parts.iter().map(|(_, settings)| settings.save.clone()).collect();
-        self.busy = true;
-        self.trouble = None;
-        cx.spawn_in(window, async move |this, cx| {
+        let going = cx.spawn_in(window, async move |this, cx| {
             let mut answer = Ok(());
             for save in saves {
-                let saved = cx.update(|_, cx| save(cx))?;
+                let Ok(saved) = cx.update(|_, cx| save(cx)) else { return };
                 answer = answer.and(saved.await);
             }
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
+            _ = this.update_in(cx, |this, window, cx| {
+                this.errand.ends();
                 match answer {
                     Ok(()) => then(this, window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                    Err(error) => this.errand.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
-        .detach();
+            });
+        });
+        self.errand.begins(going);
         cx.notify();
+    }
+
+    fn ask_to_leave(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Step::Choose { account, parts, .. } = &self.step else { return };
+        let Some((part, _)) = parts.first() else { return };
+        let about = about(*part);
+        let title = format!("Turn off {} for {}?", about.name, account.username);
+        let then = Sure::then(|this: &mut Self, window, cx| this.leave(window, cx), window, cx);
+        Sure::lose(title, about.leaving, "Turn off", then, window, cx);
     }
 
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -559,8 +530,8 @@ impl Steps {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
-                    .child(div().text_caption(&style).child("Or choose your provider"))
+                    .gap(px(7.))
+                    .child(div().text_strong(&style).child("Or choose your provider"))
                     .child(tiles),
             )
             .into_any_element()
@@ -581,21 +552,13 @@ impl Steps {
         });
         let rows: Vec<_> = rows.collect();
         let heading = "Use an account you're signed in to";
-        (!rows.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(div().text_caption(&cx.style()).child(heading))
-                .children(rows)
-                .into_any_element()
-        })
+        (!rows.is_empty()).then(|| FormGroup::new().title(heading).children(rows).into_any_element())
     }
 
     fn waiting(&self, account: Option<&ConnectedAccount>, cx: &App) -> AnyElement {
         let head = account
             .map(|account| service_head(&account.service, account.username.clone(), account.service.name.clone(), cx));
-        let ring = self.busy.then(|| {
+        let ring = self.errand.is_busy().then(|| {
             div().flex().items_center().justify_center().py(px(18.)).child(progress_ring("waiting", px(26.), cx))
         });
         div().flex().flex_col().gap(px(14.)).children(head).children(ring).into_any_element()
@@ -609,7 +572,7 @@ impl Steps {
             .gap(px(16.))
             .child(service_head(&account.service, account.username.clone(), title, cx))
             .child(div().text_body(&cx.style()).child(why))
-            .child(self.places.show(&[part], None, cx))
+            .child(self.places.show(&[part], None))
             .into_any_element()
     }
 
@@ -672,7 +635,7 @@ impl Steps {
         let main = |label: &'static str, cx: &mut Context<Self>| {
             Button::new("go-on", label)
                 .primary()
-                .busy(self.busy)
+                .busy(self.errand.is_busy())
                 .on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)))
         };
         let goes_back = if matches!(self.step, Step::Begin) { self.is_inside } else { self.goes_back() };
@@ -681,27 +644,15 @@ impl Steps {
         match &self.step {
             Step::Begin | Step::Place { .. } => dialog_buttons(main("Continue", cx), back, None, cx).into_any_element(),
             Step::SignIn(_) => div().into_any_element(),
-            Step::Wait { account: Some(_), .. } if !self.busy => {
+            Step::Wait { account: Some(_), .. } if !self.errand.is_busy() => {
                 dialog_buttons(main("Try again", cx), back, None, cx).into_any_element()
             }
             Step::Wait { .. } => div().flex().justify_end().child(back).into_any_element(),
-            Step::Choose { .. } if self.is_leaving => {
-                let yes = Button::new("leave", "Disconnect")
-                    .kind(Kind::Danger)
-                    .busy(self.busy)
-                    .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
-                let no = Button::cancel("stay").on_click(cx.listener(|this, _, _, cx| {
-                    this.is_leaving = false;
-                    cx.notify();
-                }));
-                dialog_buttons(yes, no, None, cx).into_any_element()
-            }
             Step::Choose { is_new: true, .. } => div().flex().justify_end().child(main("Done", cx)).into_any_element(),
             Step::Choose { .. } => {
-                let leave = Button::new("disconnect", "Disconnect").on_click(cx.listener(|this, _, _, cx| {
-                    this.is_leaving = true;
-                    cx.notify();
-                }));
+                let leave = Button::new("disconnect", "Turn off")
+                    .kind(Kind::Danger)
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_to_leave(window, cx)));
                 dialog_buttons(main("Save", cx), back, Some(leave.into_any_element()), cx).into_any_element()
             }
         }
@@ -713,30 +664,10 @@ fn is_locked_out(used: &hub_client::protocol::accounts::PartInUse) -> bool {
 }
 
 /// An account to click, with a line about it.
-pub fn account_row(
-    account: &ConnectedAccount,
-    caption: impl Into<SharedString>,
-    cx: &App,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let style = cx.style();
-    div()
-        .id(SharedString::from(account.id.to_string()))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .px(px(10.))
-        .py(px(8.))
-        .rounded(style.metrics.control_radius)
-        .hover(|this| this.bg(style.colors.subtle_hover))
-        .child(service_tile(&account.service, px(30.), cx))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_body(&style).truncate().child(account.username.clone()))
-                .child(div().text_caption(&style).child(caption.into())),
-        )
-        .child(Icon::ChevronRight.size(px(14.)).text_color(style.colors.text_tertiary))
+pub fn account_row(account: &ConnectedAccount, caption: impl Into<SharedString>, cx: &App) -> FormOption {
+    FormOption::new(SharedString::from(account.id.to_string()), account.username.clone())
+        .text(caption)
+        .picture(service_tile(&account.service, px(30.), cx))
 }
 
 impl Render for Steps {
@@ -752,17 +683,12 @@ impl Render for Steps {
             }
         };
         let content = div().child(content).appears(("step", self.turn));
-        let leaving = match &self.step {
-            Step::Choose { parts, .. } if self.is_leaving => parts.first().map(|(part, _)| about(*part).leaving),
-            _ => None,
-        };
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(dialog_content(content, window, cx))
-            .children(leaving.map(|words| Notice::new(Tone::Caution, words)))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .children(self.errand.notice())
             .child(self.buttons(cx))
     }
 }

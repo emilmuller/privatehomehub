@@ -164,6 +164,20 @@ pub fn on_change<V: 'static>(
     });
 }
 
+/// The same for a topic that is only known while the app runs, such as a table that the AI has made.
+pub fn on_change_of<V: 'static>(
+    cx: &mut Context<V>,
+    topics: Vec<String>,
+    mut then: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) {
+    on_news(cx, move |this, changed, cx| {
+        let topics: Vec<&str> = topics.iter().map(String::as_str).collect();
+        if changed.concerns(&topics) {
+            then(this, cx);
+        }
+    });
+}
+
 /// The same for a view that can show anything the hub knows, so that nobody can say which topics matter to it.
 ///
 /// There can be many such changes, and what has to be worked out again can take a while. So whatever changes before `then`
@@ -192,25 +206,25 @@ pub fn every_minute<V: 'static>(cx: &mut Context<V>) {
 }
 
 /// Does the same thing again and again, but never twice at the same time.
-pub(crate) struct Turns<F>(Rc<Turn<F>>);
+pub struct Turns<V>(Rc<Turn<V>>);
 
-struct Turn<F> {
-    work: RefCell<F>,
+struct Turn<V> {
+    work: RefCell<Work<V>>,
     is_busy: Cell<bool>,
     /// Somebody wanted it while it was being done.
     again: Cell<bool>,
 }
 
-impl<F> Turns<F> {
-    pub(crate) fn new(work: F) -> Self {
-        Self(Rc::new(Turn { work: RefCell::new(work), is_busy: Cell::default(), again: Cell::default() }))
+type Work<V> = Box<dyn FnMut(&mut V, &mut Context<V>) -> Task<()>>;
+
+impl<V: 'static> Turns<V> {
+    /// `work` is done when its task is, so a pause at the end of that keeps the next one away for as long.
+    pub fn new(work: impl FnMut(&mut V, &mut Context<V>) -> Task<()> + 'static) -> Self {
+        Self(Rc::new(Turn { work: RefCell::new(Box::new(work)), is_busy: Cell::default(), again: Cell::default() }))
     }
 
     /// Now, or as soon as the last one is done. Everybody who comes in between shares that one.
-    pub(crate) fn take<V: 'static>(&self, cx: &mut Context<V>)
-    where
-        F: FnMut(&mut V, &mut Context<V>) -> Task<()> + 'static,
-    {
+    pub fn take(&self, cx: &mut Context<V>) {
         if self.0.is_busy.replace(true) {
             return self.0.again.set(true);
         }

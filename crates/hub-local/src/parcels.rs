@@ -3,20 +3,23 @@
 
 use std::{ffi::OsStr, fs, io, path::Path};
 
-use hub_client::{Worker, protocol::ai::computers::FileKnown};
+use hub_client::protocol::ai::computers::FileKnown;
 use uuid::Uuid;
 
 use crate::{
     asks::{chosen, in_words, tame},
     folders::Folders,
+    line::Line,
     place::{free_name, inside},
+    room,
 };
 
-/// Puts a file from the hub into a folder. Returns what it is called there.
+/// Puts a file from the hub into a folder, or into one that is `within` it. Returns the way to it from there.
 pub async fn fetch(
-    worker: &Worker,
+    worker: &dyn Line,
     folders: &Folders,
     folder: &str,
+    within: &str,
     name: &str,
     parcel: Uuid,
 ) -> Result<String, String> {
@@ -24,15 +27,31 @@ pub async fn fetch(
     // Whatever is only half there must not look like a file that somebody can use.
     let coming = tempfile::Builder::new().prefix(".coming-").tempfile_in(&*folder).map_err(|error| in_words(&error))?;
     let mut file = tokio::fs::File::from_std(coming.reopen().map_err(|error| in_words(&error))?);
-    worker.fetch(parcel, &mut file).await.map_err(|error| error.to_string())?;
+    let fetched = worker.fetch(parcel, &mut file);
+    if folders.is_the_hub() {
+        tokio::select! {
+            fetched = fetched => fetched.map_err(|error| error.to_string())?,
+            () = room::is_gone(&folder) => return Err("The hub doesn't have enough storage for this".into()),
+        }
+    } else {
+        fetched.await.map_err(|error| error.to_string())?;
+    }
     drop(file);
-    let called = name_it(coming, &folder, name).map_err(|error| in_words(&error))?;
+    let steps: Vec<String> = within.split('/').map(tame).filter(|step| !step.is_empty()).collect();
+    let within = steps.join("/");
+    let place = if within.is_empty() { folder.to_path_buf() } else { inside(&folder, &within)? };
+    fs::create_dir_all(&place).map_err(|error| in_words(&error))?;
+    let called = name_it(coming, &place, name).map_err(|error| in_words(&error))?;
     folders.has_others(&folder);
-    Ok(called)
+    Ok(if within.is_empty() { called } else { format!("{within}/{called}") })
 }
 
 fn name_it(coming: tempfile::NamedTempFile, folder: &Path, name: &str) -> io::Result<String> {
     let name = Some(tame(name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "file".into());
+    // It can have come before. Then a second one would only be in the way.
+    if is_same(&folder.join(&name), coming.path()).unwrap_or(false) {
+        return Ok(name);
+    }
     let (called, _) = free_name(folder, OsStr::new(&name))?;
     let there = folder.join(&called);
     // Files that are only for a moment are for nobody else, and this one is an ordinary one from now on.
@@ -42,20 +61,28 @@ fn name_it(coming: tempfile::NamedTempFile, folder: &Path, name: &str) -> io::Re
     Ok(called)
 }
 
+fn is_same(one: &Path, other: &Path) -> io::Result<bool> {
+    if fs::metadata(one)?.len() != fs::metadata(other)?.len() {
+        return Ok(false);
+    }
+    Ok(content_of(one)?.1 == content_of(other)?.1)
+}
+
+/// How large a file is, and the hash of what is in it.
+fn content_of(place: &Path) -> io::Result<(u64, blake3::Hash)> {
+    let mut content = blake3::Hasher::new();
+    let size = io::copy(&mut fs::File::open(place)?, &mut content)?;
+    Ok((size, content.finalize()))
+}
+
 pub fn measure(folders: &Folders, folder: &str, path: &str) -> Result<FileKnown, String> {
     let place = inside(&chosen(folders, folder)?, path)?;
     let name = place.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let read = || {
-        let mut file = fs::File::open(&place)?;
-        let mut content = blake3::Hasher::new();
-        let size = io::copy(&mut file, &mut content)?;
-        Ok((size, content.finalize().as_bytes().to_vec().into()))
-    };
-    let (size, content) = read().map_err(|error: io::Error| format!("{path}: {}", in_words(&error)))?;
-    Ok(FileKnown { name, size, content })
+    let (size, content) = content_of(&place).map_err(|error| format!("{path}: {}", in_words(&error)))?;
+    Ok(FileKnown { name, size, content: content.as_bytes().to_vec().into() })
 }
 
-pub async fn send(worker: &Worker, folders: &Folders, folder: &str, path: &str, parcel: Uuid) -> Result<(), String> {
+pub async fn send(worker: &dyn Line, folders: &Folders, folder: &str, path: &str, parcel: Uuid) -> Result<(), String> {
     let place = inside(&chosen(folders, folder)?, path)?;
     worker.send(parcel, &place).await.map_err(|error| error.to_string())
 }

@@ -1,8 +1,6 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::{collections::HashMap, sync::Arc};
 
+use parking_lot::Mutex;
 use sqlx::{
     Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -10,7 +8,7 @@ use sqlx::{
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use crate::Database;
+use crate::{Database, provision::ensure_role};
 
 /// Creates and opens databases that belong to one account each, and can do nothing else.
 ///
@@ -26,6 +24,8 @@ type Password = dyn Fn(&str) -> sqlx::Result<String> + Send + Sync;
 
 /// A family is small, but everyone has several of these databases and they share PostgreSQL's connections.
 const CONNECTIONS: u32 = 12;
+/// A guest is one program.
+const CONNECTIONS_OF_A_GUEST: u32 = 8;
 
 impl AccountDatabases {
     /// `password` returns the lasting password of a role, making one up when it is new.
@@ -40,6 +40,18 @@ impl AccountDatabases {
     /// they know which ones are open.
     pub fn each<T>(&self, purpose: &'static str) -> PerAccount<T> {
         PerAccount { databases: self.clone(), purpose, places: Arc::default() }
+    }
+
+    /// Connections to a database with a role of its own that has nothing there, for a program that gets to less than the
+    /// people it works for. Whoever owns the database lets the role in and says what it can see. What a query names is
+    /// looked up in the schemas of `path`.
+    pub async fn guest(&self, role: &str, database: &str, path: &str) -> sqlx::Result<PgPool> {
+        let password = (self.password)(role)?;
+        let admin = PgPoolOptions::new().max_connections(1).connect_with(self.admin.clone()).await?;
+        ensure_role(&admin, role, &password, CONNECTIONS_OF_A_GUEST).await?;
+        admin.close().await;
+        let guest = Database { name: database, role, password: &password, max_connections: CONNECTIONS_OF_A_GUEST };
+        Ok(guest.pool(&self.admin.clone().options([("search_path", path)])))
     }
 
     async fn exists(&self, purpose: &str, user: Uuid) -> sqlx::Result<bool> {
@@ -180,12 +192,12 @@ impl<T: Clone> PerAccount<T> {
 
     /// The ones that were used since the hub started. The others cannot have changed.
     pub fn opened(&self) -> Vec<T> {
-        let places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+        let places = self.places.lock();
         places.values().filter_map(|place| place.try_read().ok()?.clone()).collect()
     }
 
     fn place(&self, user: Uuid) -> Place<T> {
-        self.places.lock().unwrap_or_else(PoisonError::into_inner).entry(user).or_default().clone()
+        self.places.lock().entry(user).or_default().clone()
     }
 }
 

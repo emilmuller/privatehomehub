@@ -3,13 +3,14 @@
 
 use hub_features::{Known, Noted, Wish};
 use hub_protocol::{Audience, features::FeatureState};
+use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{Failure, Job, Output, Place, Request, Work, sharing};
 use crate::{
     account::WorksFor,
-    chat::ask_small,
+    chat::ask_beside,
     knowledge::{name_of, who_said},
     secrecy::Secrecy,
 };
@@ -171,17 +172,17 @@ async fn same<'a>(work: &Work, known: &'a [Known], input: &RequestInput) -> Opti
     if known.is_empty() {
         return None;
     }
-    let list = (1..).zip(known).map(|(number, known): (usize, _)| {
-        format!("{number}. {}: {}", known.title, super::first_words(&known.missing, 200))
-    });
+    let list = (1..)
+        .zip(known)
+        .map(|(number, known): (usize, _)| format!("{number}. {}: {}", known.title, shortened(&known.missing, 200)));
     let question = format!(
         "<list>\n{}\n</list>\n\n<new>\n{}: {}\n</new>\n\nWhich one is the same?",
         list.collect::<Vec<_>>().join("\n"),
         input.title,
         input.missing
     );
-    let occasion = work.account.part_of(&work.talk.shown, "Compared feature requests");
-    let answer = ask_small(&work.account, "whether it was requested before", &occasion, SAME, question).await;
+    let (job, title) = ("whether it was requested before", "Compared feature requests");
+    let answer = ask_beside(&work.account, &work.talk.shown, job, title, SAME, question).await;
     let answer = answer.inspect_err(|error| tracing::debug!("Feature requests were not compared: {error:#}")).ok()?;
     let digits: String = answer.chars().skip_while(|c| !c.is_ascii_digit()).take_while(char::is_ascii_digit).collect();
     known.get(digits.parse::<usize>().ok()?.checked_sub(1)?)

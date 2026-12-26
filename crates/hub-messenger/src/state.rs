@@ -3,7 +3,11 @@
 
 use std::{collections::BTreeSet, fmt};
 
-use hub_protocol::{Bytes, HubKey, chats::PublicIdentity, known::More};
+use hub_protocol::{
+    Bytes, Circle, HubKey,
+    chats::{Contact, NewChat, PublicIdentity},
+    known::More,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -271,6 +275,25 @@ impl ChatState {
         self.members.iter().find(|member| is_orphan && member.role == MemberRole::Member).map(|member| member.address)
     }
 
+    /// Anybody can work out the id of the chat between two people or of a group. Whoever starts it first says who is in
+    /// it, so without this somebody else could have a place in it before the others have written a word.
+    pub(crate) fn is_what_its_id_says(&self, chat: Uuid, me: Address, contacts: &[Contact], groups: &[Circle]) -> bool {
+        let is_person = |member: &&Member| member.role != MemberRole::Ai;
+        let people: Vec<Address> = self.members.iter().filter(is_person).map(|member| member.address).collect();
+        match (self.kind, &self.group) {
+            (ChatKind::Direct, _) => match people[..] {
+                [one, other] => NewChat::id_of_two(one, other) == chat,
+                // The other one has left.
+                _ => people.len() < 2,
+            },
+            (ChatKind::Group, Some(group)) => Circle::chat(group.id, group.home) == chat,
+            (ChatKind::Group, None) => {
+                !contacts.iter().any(|contact| NewChat::id_of_two(me, contact.address) == chat)
+                    && !groups.iter().any(|group| Circle::chat(group.id, me.home) == chat)
+            }
+        }
+    }
+
     /// Whether this member may turn the chat into `next`. Every device decides this for itself, because the hub cannot
     /// and should not. `leaving` are members who said that they want to go.
     ///
@@ -455,6 +478,46 @@ mod tests {
         left.settle();
         assert!(left.ai_of(THEIRS).is_none() && left.ai_of(OURS).is_some());
         both.may_become(&left, bob.address, &[kari.address]).unwrap();
+    }
+
+    #[test]
+    fn nobody_takes_a_place_in_a_chat_that_others_have_not_begun() {
+        let [bob, alice, eve] = [OURS; 3].map(|home| member(home, MemberRole::Admin));
+        let ai = member(OURS, MemberRole::Ai);
+        let contacts = [&alice, &eve].map(|who| Contact {
+            address: who.address,
+            home: "Home".into(),
+            person: Some(Uuid::new_v4()),
+            name: "Someone".into(),
+            identity: None,
+        });
+        let family = Circle { id: Uuid::new_v4(), ..Circle::of(Vec::new()) };
+        let fits = |chat: Uuid, kind: ChatKind, members: &[&Member], of: Option<Uuid>| {
+            let of = of.map(|id| HomeGroup {
+                home: OURS,
+                id,
+                changed: Timestamp::UNIX_EPOCH,
+                waiting: Vec::new(),
+                newer: More::default(),
+            });
+            let state = ChatState { kind, group: of, ..group(members.iter().copied().cloned().collect()) };
+            state.is_what_its_id_says(chat, bob.address, &contacts, std::slice::from_ref(&family))
+        };
+
+        let with_alice = NewChat::id_of_two(alice.address, bob.address);
+        assert!(fits(with_alice, ChatKind::Direct, &[&bob, &alice], None));
+        assert!(fits(with_alice, ChatKind::Direct, &[&bob, &alice, &ai], None));
+        assert!(fits(with_alice, ChatKind::Direct, &[&bob], None));
+        assert!(!fits(with_alice, ChatKind::Direct, &[&bob, &alice, &eve], None));
+        assert!(!fits(with_alice, ChatKind::Direct, &[&bob, &eve], None));
+        assert!(!fits(with_alice, ChatKind::Group, &[&bob, &alice, &eve], None));
+        assert!(!fits(with_alice, ChatKind::Group, &[&bob, &eve], Some(family.id)));
+
+        let of_the_family = Circle::chat(family.id, OURS);
+        assert!(fits(of_the_family, ChatKind::Group, &[&bob, &alice], Some(family.id)));
+        assert!(!fits(of_the_family, ChatKind::Group, &[&bob, &alice], Some(Uuid::new_v4())));
+        assert!(!fits(of_the_family, ChatKind::Group, &[&bob, &eve], None));
+        assert!(fits(Uuid::new_v4(), ChatKind::Group, &[&bob, &eve], None));
     }
 
     #[test]

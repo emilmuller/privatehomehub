@@ -6,6 +6,7 @@ pub mod about;
 pub mod access;
 pub mod accounts;
 pub mod activity;
+pub mod add_ons;
 pub mod ai;
 pub mod apps;
 pub mod arrival;
@@ -17,6 +18,7 @@ pub mod calendar;
 pub mod changes;
 pub mod chats;
 pub mod colors;
+pub mod connectors;
 pub mod contacts;
 pub mod customize;
 pub mod data;
@@ -52,9 +54,11 @@ pub mod projects;
 pub mod screens;
 pub mod search;
 pub mod setup;
+pub mod skills;
 pub mod sky;
 pub mod sources;
 mod storage;
+pub mod tables;
 mod talk;
 pub mod to_dos;
 pub mod updates;
@@ -63,7 +67,7 @@ pub mod wiki;
 pub mod wiki_data;
 
 pub use audience::{Audience, Circle, DeletedCircle, EditCircle, KEEP_DELETED_CIRCLES, NewCircle, NoAudience};
-pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
+pub use away::{AWAY, FromAnywhere, NewWay, Place, RemoteAccess, WayHome};
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};
 pub use era::{Era, PastEra};
@@ -75,10 +79,13 @@ pub use known::{Extra, List};
 pub use link::{HubLink, LinkError};
 pub use live::Changed;
 pub use messages::*;
-pub use names::{NameError, clean_name, file_name, normalize_password, normalize_username};
+pub use names::{
+    NameError, clean_name, file_name, free_name, is_device, normalize_password, normalize_username, numbered,
+    safe_name, split_name,
+};
 pub use place::{
-    AllowWeather, ChangePlace, FindPlaces, Location, MapArea, MapPlace, NewHubName, NewPlace, Outside, PhotosThere,
-    SavePlace, SavedPlace, StartByItself, Weather,
+    AllowWeather, ChangePlace, FindPlaces, Location, MOST_CLOCKS, MapArea, MapPlace, NewHubName, NewPlace, Outside,
+    PhotosThere, PlaceShown, SavePlace, SavedPlace, ShowPlace, ShownIn, StartByItself, Weather,
 };
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};

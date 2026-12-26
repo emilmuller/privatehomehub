@@ -2,12 +2,12 @@
 //! view are drawn.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, div, px};
-use hub_client::protocol::Album;
+use gpui_kit::{AnyElement, Context, div, px};
 use hub_ui::{ActiveStyle, StyledText, pt};
-use jiff::Timestamp;
+use hub_views::photos::{Shelf, shelves};
+use jiff::ZonedDateTime;
 
-use super::{Card, EDGE, Photos, album_card, day};
+use super::{Card, EDGE, Photos, album_card};
 
 /// How high an album is.
 const HEIGHT: f32 = 168.;
@@ -15,37 +15,7 @@ const HEIGHT: f32 = 168.;
 const WIDTH: f32 = 230.;
 const GAP: f32 = 12.;
 const HEADING: f32 = 48.;
-/// So few are all in view, and need no headings.
-const FEW: usize = 12;
-
-struct Shelf<'a> {
-    /// A year, or the home that shares them.
-    heading: Option<SharedString>,
-    albums: Vec<&'a Album>,
-}
-
 impl Photos {
-    fn shelves(&self) -> Vec<Shelf<'_>> {
-        let albums = self.albums_by_home();
-        if albums.len() <= FEW {
-            return vec![Shelf { heading: None, albums }];
-        }
-        let mut shelves: Vec<Shelf> = Vec::new();
-        for album in albums {
-            let heading = match (&album.home, album.cover) {
-                (Some(home), _) => Some(format!("From {}", home.name).into()),
-                (None, Some(newest)) => self.photo(newest).map(|photo| day(photo.taken_at).year().to_string().into()),
-                // Somebody has just made it.
-                (None, None) => Some(day(Timestamp::now()).year().to_string().into()),
-            };
-            match shelves.last_mut() {
-                Some(last) if heading.is_none() || heading == last.heading => last.albums.push(album),
-                _ => shelves.push(Shelf { heading, albums: vec![album] }),
-            }
-        }
-        shelves
-    }
-
     pub(super) fn all_albums(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let columns = ((width - 2. * EDGE + GAP) / (WIDTH + GAP)).floor().max(1.) as usize;
@@ -54,7 +24,8 @@ impl Photos {
         // Half a window more on either side, so that pictures are there when they come into view.
         let is_near = |top: f32, height: f32| top + height >= scrolled - view / 2. && top <= scrolled + view * 1.5;
         let (mut elements, mut top, mut n) = (Vec::new(), 14., 0);
-        for Shelf { heading, albums } in self.shelves() {
+        let albums = self.albums.ready().map(Vec::as_slice).unwrap_or_default();
+        for Shelf { heading, albums } in shelves(albums, |id| self.photo(id), &ZonedDateTime::now()) {
             if let Some(heading) = heading {
                 if is_near(top, HEADING) {
                     let count = if albums.len() == 1 { "1 album".into() } else { format!("{} albums", albums.len()) };

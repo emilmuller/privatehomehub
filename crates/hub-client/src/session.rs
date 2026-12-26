@@ -11,9 +11,10 @@ use futures::{
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces,
-    FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson,
-    NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint,
-    Role, SavePlace, SavedPlace, SignedIn, StartByItself, WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
+    FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName, NewInvite,
+    NewPerson, NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown,
+    ProblemCode, RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself,
+    WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -245,7 +246,7 @@ impl Session {
         road.follow();
         inner.is_silent.send_replace(true);
         // It may be there after all, only not where it was the last time.
-        tokio::spawn(async move { road.look().await.map(drop) });
+        hub_tasks::spawn(async move { road.look().await.map(drop) });
         Some(Self(inner, Some(copies.into()), None))
     }
 
@@ -316,13 +317,14 @@ impl Session {
         })
     }
 
-    /// Whether devices find the hub when they are not at home. Only for administrators.
-    pub async fn is_open_from_anywhere(&self) -> Result<bool, Error> {
-        self.get("/hub/away").await.map(|FromAnywhere { on }| on)
+    /// Who gets to the hub when they are not at home.
+    pub async fn from_anywhere(&self) -> Result<RemoteAccess, Error> {
+        self.get("/hub/away").await
     }
 
-    pub async fn open_from_anywhere(&self, on: bool) -> Result<(), Error> {
-        self.send(Method::PUT, "/hub/away", |request| request.json(&FromAnywhere { on })).await.map(drop)
+    /// Only for administrators.
+    pub async fn set_from_anywhere(&self, who: FromAnywhere) -> Result<(), Error> {
+        self.send(Method::PUT, "/hub/away", |request| request.json(&who)).await.map(drop)
     }
 
     pub fn hub(&self) -> &Hub {
@@ -387,6 +389,12 @@ impl Session {
         self.get("/devices").await
     }
 
+    /// The name stays when that device signs in again.
+    pub async fn rename_device(&self, id: Uuid, name: &str) -> Result<(), Error> {
+        let name = NewDeviceName { name: name.into() };
+        self.send(Method::PUT, &format!("/devices/{id}/name"), |request| request.json(&name)).await.map(drop)
+    }
+
     pub async fn sign_out_device(&self, id: Uuid) -> Result<(), Error> {
         self.send(Method::DELETE, &format!("/devices/{id}"), |request| request).await.map(drop)
     }
@@ -411,7 +419,7 @@ impl Session {
     pub async fn map_town(&self, square: hub_map::Tile) -> Result<Option<hub_map::Town>, Error> {
         let path = format!("/map/towns/{}/{}", square.x, square.y);
         let packed = self.send(Method::GET, &path, |request| request).await?.bytes().await?;
-        Ok(tokio::task::spawn_blocking(move || hub_map::Town::unpack(&packed)).await.ok().flatten())
+        Ok(hub_tasks::spawn_blocking(move || hub_map::Town::unpack(&packed)).await.ok().flatten())
     }
 
     /// Addresses, businesses and towns, the best first. `latitude` and `longitude` are where somebody looks now.
@@ -440,6 +448,16 @@ impl Session {
 
     pub async fn save_place(&self, place: &SavePlace) -> Result<SavedPlace, Error> {
         read(self.send(Method::POST, "/places", |request| request.json(place)).await?).await
+    }
+
+    /// Shows somewhere on Earth in the world clock or in Weather. The hub saves it if it is not a saved place yet.
+    pub async fn show_location(&self, show: &ShowPlace) -> Result<PlaceShown, Error> {
+        read(self.send(Method::POST, "/places/shown", |request| request.json(show)).await?).await
+    }
+
+    /// Where this person sees a saved place besides the map.
+    pub async fn show_place(&self, id: Uuid, shown_in: ShownIn) -> Result<(), Error> {
+        self.send(Method::PUT, &format!("/places/{id}/shown"), |request| request.json(&shown_in)).await.map(drop)
     }
 
     pub async fn change_place(&self, id: Uuid, change: &ChangePlace) -> Result<(), Error> {

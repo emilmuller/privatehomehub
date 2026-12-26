@@ -8,9 +8,13 @@
 //!   somebody's own wiki, that is only this person. A letter, a file, a web page and a guest cannot be a source, whoever
 //!   asks for it. That is looked at when a line is written, and once more when the AI gets it.
 //! - **The AI notes what it finds out about its work.** Such a line has no source, and the AI hears apart from the rest that
-//!   nobody has asked for it. Pages about a [topic](Topic) have no such lines.
+//!   nobody has asked for it. Pages about somebody's mail and projects have no such lines, see
+//!   [`AppliesTo::is_only_by_people`].
+//!
+//! Some of it has to happen by itself, such as at a time. The AI finds out which lines those are ([`Wiki::orders_of`]) and
+//! makes a task for each. The line and its task are the same thing, so what changes one of them changes the other.
 
-use std::sync::PoisonError;
+use std::collections::{HashMap, HashSet};
 
 use futures::future::{BoxFuture, join_all};
 use hub_index::Audience;
@@ -22,8 +26,9 @@ use crate::{
     edit::{Draft, NewLine, Why},
     mind::in_one_text,
     page::{Cited, Cover, Line, PAGE, PageRow, Seen, Sight, Source, without_empty_headings},
+    person::again,
     refused, sources,
-    text::heading,
+    text::{heading, is_code, marker, plain},
 };
 
 /// Where a new page with instructions goes, if nobody says anything else.
@@ -44,21 +49,55 @@ pub trait Topics: Send + Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Told {
     pub card: WikiCard,
+    pub version: u32,
     /// What people want.
     pub asked: String,
     /// What the AI found out itself.
     pub noted: String,
 }
 
+/// How a line came to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct Ended {
+    /// The change in Activity. None if that has none, such as when somebody undoes another one.
+    pub change: Option<Uuid>,
+    pub is_assistant: bool,
+}
+
+/// A page on which somebody has written what they want.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Orders {
+    pub page: Uuid,
+    pub name: String,
+    pub applies_to: AppliesTo,
+    /// All of its lines, because one can mean something else without those above it.
+    pub lines: Vec<Order>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Order {
+    pub line: u32,
+    /// What it was called on the page before somebody changed its words, put it elsewhere, or deleted it for a while.
+    pub before: Vec<u32>,
+    /// In their words, without any signs.
+    pub text: String,
+    /// It only says what the lines below it are about.
+    pub is_heading: bool,
+    /// Whether it says what this person wants, and they wrote it themselves.
+    pub is_own: bool,
+    /// Whether only a private conversation may know it.
+    pub private: bool,
+}
+
 impl Wikis {
     /// From now on, people can give instructions for these as well.
     pub fn add_topics(&self, topics: std::sync::Arc<dyn Topics>) {
-        self.0.topics.write().unwrap_or_else(PoisonError::into_inner).push(topics);
+        self.0.topics.write().push(topics);
     }
 
     /// Everything that this person can give instructions for.
     pub async fn topics(&self, user: Uuid, person: Uuid) -> Vec<WikiTopic> {
-        let parts = self.0.topics.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let parts = self.0.topics.read().clone();
         let topics = join_all(parts.iter().map(|part| part.topics(user, person))).await;
         let there = topics.into_iter().filter_map(|topics| {
             topics.inspect_err(|error| tracing::error!("Some topics for instructions are missing: {error:#}")).ok()
@@ -81,6 +120,16 @@ impl Wiki {
 
     /// What the AI should do about any of these. The pages come in the order of `about`.
     pub async fn instructions(&self, about: &[AppliesTo], sight: Sight) -> Result<Vec<Told>> {
+        self.instructions_but(about, sight, &HashSet::new()).await
+    }
+
+    /// The same without some lines, such as those that a task takes care of.
+    pub async fn instructions_but(
+        &self,
+        about: &[AppliesTo],
+        sight: Sight,
+        but: &HashSet<Instruction>,
+    ) -> Result<Vec<Told>> {
         let words: Vec<String> = about.iter().map(AppliesTo::to_string).collect();
         let query = format!(
             "select {PAGE} from pages where gone_at is null and applies_to = any($1)
@@ -91,15 +140,85 @@ impl Wiki {
             return Ok(Vec::new());
         }
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-        let seen = self.seen(self.lines_on(&ids).await?, sight, false).await?;
+        let mut lines = self.lines_on(&ids).await?;
+        lines.retain(|line| !but.contains(&Instruction { page: line.page, line: line.number as u32 }));
+        let seen = self.seen(lines, sight, false).await?;
         let told = rows.iter().map(|row| self.told(row, &seen));
         Ok(told.filter(|told| !told.asked.is_empty() || !told.noted.is_empty()).collect())
+    }
+
+    /// The pages on which this person has written what they want, apart from how the AI does something when it does it.
+    pub async fn orders_of(&self, user: Uuid) -> Result<Vec<Orders>> {
+        if !self.is_one_of_its_people(user) {
+            return Ok(Vec::new());
+        }
+        let query = format!(
+            "select {PAGE} from pages where gone_at is null and applies_to <> 'when_it_fits'
+                 and exists (select from lines where page = pages.id and gone_in is null and by_person = $1)
+             order by id"
+        );
+        let rows: Vec<PageRow> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(user).fetch_all(&self.pool).await?;
+        let rows = rows.into_iter().filter_map(|row| Some((row.cover.applies_to()?, row)));
+        let rows: Vec<(AppliesTo, PageRow)> =
+            rows.filter(|(applies_to, _)| !matches!(applies_to, AppliesTo::Topic(topic) if topic.is_used())).collect();
+        let ids: Vec<Uuid> = rows.iter().map(|(_, row)| row.id).collect();
+        let seen = self.seen(self.lines_on(&ids).await?, Sight::All, false).await?;
+        let earlier: Vec<(Uuid, i32, Option<Uuid>)> =
+            sqlx::query_as("select id, number, instead_of from lines where page = any($1)")
+                .bind(&ids)
+                .fetch_all(&self.pool)
+                .await?;
+        let earlier: HashMap<Uuid, (u32, Option<Uuid>)> =
+            earlier.into_iter().map(|(id, number, before)| (id, (number as u32, before))).collect();
+        let before = |line: &Line| {
+            // A line is always newer than the one it stands for, so this ends.
+            let all = std::iter::successors(earlier.get(&line.id), |(_, before)| earlier.get(&(*before)?));
+            all.skip(1).map(|(number, _)| *number).collect()
+        };
+        let order = |line: &Line| Order {
+            line: line.number as u32,
+            before: before(line),
+            text: plain(&line.text),
+            is_heading: heading(&line.text).is_some(),
+            is_own: line.by_person == Some(user)
+                && heading(&line.text).is_none()
+                && !is_code(&line.text)
+                && line.text.contains(char::is_alphanumeric),
+            private: line.private,
+        };
+        let orders = rows.into_iter().map(|(applies_to, row)| Orders {
+            page: row.id,
+            applies_to,
+            lines: seen.lines.iter().filter(|line| line.page == row.id && !line.about).map(order).collect(),
+            name: row.cover.name,
+        });
+        Ok(orders.collect())
+    }
+
+    /// Who ended a line, and with which change in Activity. Nothing if it is still there.
+    pub async fn who_ended(&self, line: Instruction) -> Result<Option<Ended>> {
+        // Whoever does something again that was undone makes the same change once more.
+        let query = "select coalesce(e.change, again.change) as change, e.is_assistant
+            from lines l
+            join edits e on e.page = l.page and e.version = l.gone_in
+            left join edits again on again.page = e.page and again.redone_in = e.version
+            where l.page = $1 and l.number = $2 limit 1";
+        let ended = sqlx::query_as(query).bind(line.page).bind(line.line as i32);
+        Ok(ended.fetch_optional(&self.pool).await?)
     }
 
     /// The page about a topic, as somebody reads it.
     pub async fn page_about(&self, applies_to: &AppliesTo, sight: Sight) -> Result<WikiPage> {
         let row = self.row_about(applies_to).await?.ok_or(WikiError::NotFound)?;
         self.page(row.id, None, sight).await
+    }
+
+    /// Everything of this part that there is a page about, such as all websites that the AI knows its way around.
+    pub async fn topics_with_a_page(&self, part: &Topic) -> Result<Vec<Topic>> {
+        let query = "select distinct applies_to from pages where gone_at is null and starts_with(applies_to, $1)";
+        let words: Vec<String> =
+            sqlx::query_scalar(query).bind(format!("{}/", part.part)).fetch_all(&self.pool).await?;
+        Ok(words.into_iter().filter_map(|word| Topic::try_from(word).ok()).collect())
     }
 
     fn told(&self, row: &PageRow, seen: &Seen) -> Told {
@@ -125,7 +244,12 @@ impl Wiki {
             }
         }
         let in_one_text = |lines: Vec<Line>| in_one_text(&without_empty_headings(lines));
-        Told { card: WikiCard { about, ..self.empty_card(row) }, asked: in_one_text(asked), noted: in_one_text(noted) }
+        Told {
+            card: WikiCard { about, ..self.empty_card(row) },
+            version: row.version as u32,
+            asked: in_one_text(asked),
+            noted: in_one_text(noted),
+        }
     }
 
     /// Whether somebody wants this who can tell the AI what to do. A page can have said what is known before.
@@ -138,9 +262,10 @@ impl Wiki {
         }
     }
 
+    /// The page that new instructions go to. What somebody else has written stays as it came.
     async fn row_about(&self, applies_to: &AppliesTo) -> Result<Option<PageRow>> {
         let query = format!(
-            "select {PAGE} from pages where gone_at is null and applies_to = $1
+            "select {PAGE} from pages where gone_at is null and applies_to = $1 and origin is null
              order by known_as = $2 desc, made_at limit 1"
         );
         let row = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(applies_to.to_string()).bind(GENERAL.to_lowercase());
@@ -229,9 +354,34 @@ impl Wiki {
     }
 
     async fn name_of(&self, user: Uuid, topic: &Topic) -> Result<String> {
+        if let Some(name) = topic.name() {
+            return Ok(name);
+        }
         let topics = self.all.topics(user, self.person.unwrap_or_default()).await;
         let known = topics.into_iter().find(|known| known.applies_to == AppliesTo::Topic(topic.clone()));
         known.map(|known| known.name).ok_or(WikiError::NotFound)
+    }
+
+    /// Puts other words into a line that this person has written. Nothing if it is not there any more.
+    pub async fn reword(&self, who: &Person, instruction: Instruction, words: &str) -> Result<Option<Instruction>> {
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        if words.is_empty() {
+            return Err(refused("Enter an instruction"));
+        }
+        let mut draft = Draft::of(&self.pool, instruction.page).await?;
+        let is_it = |line: &&Line| line.number as u32 == instruction.line && !line.about;
+        let line = draft.lines.iter().find(is_it).filter(|line| line.by_person == Some(who.id)).cloned();
+        let Some(line) = line else { return Ok(None) };
+        let text = format!("{}{words}", marker(&line.text));
+        if text == line.text {
+            return Ok(Some(instruction));
+        }
+        let private = line.private;
+        draft.end(line.id).await?;
+        let number = draft.add(line.place.clone(), NewLine { text, ..again(&line) }).await?;
+        let why = Why { says: "Changed an instruction", private, ..Why::default() };
+        draft.finish(self, Some(who), why).await?;
+        Ok(Some(Instruction { line: number as u32, ..instruction }))
     }
 
     /// Takes back what this person has asked for. If nothing else is on the page, it goes as well.

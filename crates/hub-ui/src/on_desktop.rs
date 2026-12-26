@@ -9,12 +9,7 @@
 //! Only Windows has the place for them so far. Elsewhere they are windows without a frame, which stay where they opened,
 //! and they have glass only with `HUB_WALLPAPER`.
 
-use std::{
-    collections::HashSet,
-    rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashSet, rc::Rc, sync::Arc, time::Duration};
 
 use futures::{
     StreamExt,
@@ -22,12 +17,12 @@ use futures::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, Corners, Entity, Global, Pixels, PlatformDisplay, RenderImage,
-    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, canvas, div,
-    point, px, size,
+    AnyView, AnyWindowHandle, App, Bounds, Context, Corners, Entity, Global, MouseButton, Pixels, PlatformDisplay,
+    RenderImage, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions,
+    canvas, div, point, px, size,
 };
-use hub_wallpaper::Behind;
 use uuid::Uuid;
+use web_time::Instant;
 
 use crate::{
     ActiveStyle, OnGlass, Style, clear_glass, on_photo::beside_night, remove_system_shadow, see_through, window_options,
@@ -51,6 +46,7 @@ mod native {
         Ok(())
     }
     pub fn put(_: isize, _: Place) {}
+    pub fn lets_drag(_: isize) {}
     pub fn seen_place(_: isize) -> Option<Place> {
         None
     }
@@ -278,6 +274,8 @@ impl OnDesktop {
                 cx.default_global::<There>().0.insert(id);
                 remove_system_shadow(window);
                 see_through(window, cx);
+                // It has the keys while somebody writes in it. Alt+F4 is for the windows in front of it.
+                window.on_window_should_close(cx, |_, _| false);
                 if let Err(error) = native::stand(window, tell) {
                     tracing::warn!(%error, "a window doesn't lie on the desktop");
                 }
@@ -557,7 +555,19 @@ impl Surface {
         let behind = canvas(|_, _, _| {}, paint).size_full();
         let behind = div().absolute().inset_0().rounded(radius).overflow_hidden().child(behind);
         let inside = div().relative().size_full().rounded(radius).overflow_hidden().child(self.inside.clone());
-        div().size_full().relative().opacity(light).child(behind).child(div().size_full().on_glass(glass).child(inside))
+        let number = self.pane.read(cx).window.map(|(_, number)| number);
+        div()
+            .size_full()
+            .relative()
+            .opacity(light)
+            // Whatever needs the mouse for itself keeps this from getting here, such as a field or the bar of a list.
+            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                if let Some(number) = number {
+                    native::lets_drag(number);
+                }
+            })
+            .child(behind)
+            .child(div().size_full().on_glass(glass).child(inside))
     }
 }
 
@@ -600,32 +610,7 @@ struct Wallpapers {
 
 impl Global for Wallpapers {}
 
-/// Pictures of a wallpaper of our own, one for each screen. None while there is none. It may take a moment.
-pub type OurWallpaper = Arc<dyn Fn() -> Option<Vec<Behind>> + Send + Sync>;
-
-struct Ours(OurWallpaper);
-
-impl Global for Ours {}
-
-/// Says what to show behind the glass in place of the wallpaper of the system. Say when that looks different, see
-/// [`look_again`].
-pub fn set_wallpaper(ours: OurWallpaper, cx: &mut App) {
-    cx.set_global(Ours(ours));
-    look_again(cx);
-}
-
-/// What is behind the windows now.
-fn seen(screens: &[Place], ours: Option<OurWallpaper>) -> anyhow::Result<Vec<Wallpaper>> {
-    let Some(ours) = ours.and_then(|ours| ours()) else { return Ok(native::wallpapers(screens)?) };
-    let one = |Behind { left, top, picture }: Behind| {
-        let (width, height) = (picture.width() as i32, picture.height() as i32);
-        Wallpaper::new(Place { left, top, width, height }, &picture)
-    };
-    Ok(ours.into_iter().map(one).collect())
-}
-
-/// The wallpaper has changed.
-pub fn look_again(cx: &App) {
+fn look_again(cx: &App) {
     if let Some(all) = cx.try_global::<Wallpapers>() {
         let _ = all.look.unbounded_send(());
     }
@@ -645,11 +630,8 @@ fn watch(unit: f32, cx: &mut App) {
             // Windows says it a few times for each, and before the picture is there.
             cx.background_executor().timer(Duration::from_millis(150)).await;
             while looks.try_recv().is_ok() {}
-            let (screens, ours) = cx.update(|cx| {
-                let screens: Vec<_> = cx.displays().iter().map(|it| pixels(it.bounds(), unit)).collect();
-                (screens, cx.try_global::<Ours>().map(|ours| ours.0.clone()))
-            });
-            let found = cx.background_executor().spawn(async move { seen(&screens, ours) }).await;
+            let screens: Vec<_> = cx.update(|cx| cx.displays().iter().map(|it| pixels(it.bounds(), unit)).collect());
+            let found = cx.background_executor().spawn(async move { native::wallpapers(&screens) }).await;
             cx.update(|cx| {
                 let all = cx.global_mut::<Wallpapers>();
                 all.is_known = true;

@@ -2,7 +2,10 @@
 
 use std::collections::HashMap;
 
-use hub_protocol::wiki::{WikiChange, WikiEdit};
+use hub_protocol::{
+    Person as Known,
+    wiki::{WikiChange, WikiEdit},
+};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::FromRow;
@@ -23,7 +26,9 @@ pub(crate) struct Edit {
     /// What it is called now.
     pub name: String,
     pub version: i32,
-    by_person: Option<Uuid>,
+    /// The account of whoever wrote it. Nobody if the assistant did.
+    pub by_person: Option<Uuid>,
+    /// What they were called then.
     by_name: String,
     pub why: String,
     pub at: SqlTimestamp,
@@ -62,6 +67,13 @@ struct Kept {
     line: Line,
     gone_in: Option<i32>,
     instead_of: Option<Uuid>,
+}
+
+impl Edit {
+    /// Whoever did it as the page knows them. Edits from before Activity had them know nothing else.
+    pub fn signed(&self) -> Option<Known> {
+        self.by_person.map(|id| Known { id, name: self.by_name.clone() })
+    }
 }
 
 impl Wiki {

@@ -4,29 +4,29 @@ use hub_app::{Account, For, HomeBackground, Loaded, Part, Section, awaited, on_a
 use hub_client::{
     Session,
     protocol::{
-        HomePhotos,
+        HomePhotos, WallPhoto,
         background::{Background, Scene},
+        front::HomeKind,
     },
 };
+use hub_day_ui::Front;
 use hub_files_ui::{Pictures, choose_one_photo, photo_filling};
 use hub_ui::{
-    ActiveStyle, Card, Icon, KeyboardFocus, PAGE_WIDTH, ScenePreview, StyledText, heading, live::Trouble, page,
-    page_width, row, switch,
+    ActiveStyle, Button, CARD_EDGE, Icon, KeyboardFocus, PAGE_WIDTH, ScenePreview, StyledText, heading, live::Trouble,
+    page, page_width,
 };
 
-use crate::{desk, wallpaper::OnDesktop};
+use crate::desk;
 
 pub const BACKGROUND: Section = Section::new("background", "Background", Icon::Named("wallpaper"), |window, cx| {
     cx.new(|cx| BackgroundPage::new(window, cx)).into()
 })
 .setting()
-.parts(if cfg!(windows) { &[PHOTO, SCENE, WALLPAPER] } else { &[PHOTO, SCENE] });
+.parts(&[PHOTO, SCENE]);
 
 const PHOTO: Part = Part::of(OF_THE_DAY, Icon::Photos);
 const SCENE: Part = Part::of(SCENES, Icon::Named("wallpaper"));
-const WALLPAPER: Part = Part::of(ON_DESKTOP, Icon::Named("wallpaper"));
 
-const ON_DESKTOP: &str = "Desktop wallpaper";
 const OF_THE_DAY: &str = "Photo of the day";
 const SCENES: &str = "Scenes";
 
@@ -35,15 +35,15 @@ const GAP: f32 = 16.;
 /// How far the ring around the chosen picture goes beyond it. The pictures line up with the text of the page, not the ring.
 const RING: f32 = 6.;
 
-/// What is behind Home, the sign-in and the desktop: a photo of the hub, or one of the scenes, which move as soon as
-/// somebody points at them.
+/// What is behind Home and the sign-in: a photo of the hub, or one of the scenes, which move as soon as somebody points
+/// at them.
 struct BackgroundPage {
     scenes: Vec<(Scene, Entity<ScenePreview>)>,
     pictures: Entity<Pictures>,
     /// The best photos for today, and the one that this person chose.
     today: Loaded<HomePhotos>,
     chosen: Loaded<HomePhotos>,
-    on_desktop: Option<Entity<OnDesktop>>,
+    front: Entity<Front>,
 }
 
 /// Something to choose.
@@ -64,11 +64,10 @@ impl BackgroundPage {
         Loaded::follow(cx, &["home_photos", "files"], |this: &mut Self| &mut this.today, today);
         let pictures = Pictures::of(cx);
         let scenes = Scene::ALL.map(|scene| (scene, cx.new(|cx| ScenePreview::new(scene, cx)))).into();
-        let on_desktop = OnDesktop::of(cx);
-        if let Some(on_desktop) = &on_desktop {
-            cx.observe(on_desktop, |_, _, cx| cx.notify()).detach();
-        }
-        let mut page = Self { scenes, pictures, today: Loaded::Loading, chosen: Loaded::Loading, on_desktop };
+        let front = Front::of(cx);
+        cx.observe(&front, |_, _, cx| cx.notify()).detach();
+        let (today, chosen) = (Loaded::Loading, Loaded::Loading);
+        let mut page = Self { scenes, pictures, today, chosen, front };
         page.show_chosen(cx);
         page
     }
@@ -93,8 +92,23 @@ impl BackgroundPage {
         div().size_full().flex().items_center().justify_center().bg(c.subtle_hover).child(icon).into_any_element()
     }
 
-    fn photos(&self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 2] {
-        let background = HomeBackground::get(cx);
+    fn shown(&self, cx: &App) -> Option<Background> {
+        (!self.front.read(cx).has_no_background()).then(|| HomeBackground::get(cx))
+    }
+
+    /// What a tile does that chooses one, or none.
+    fn choose(&self, background: Option<Background>) -> impl Fn(&mut Window, &mut App) + use<> {
+        let front = self.front.clone();
+        move |_, cx| {
+            front.update(cx, |front, cx| match background {
+                Some(background) => front.choose_background(background, cx),
+                None => front.hide(HomeKind::Background.into(), cx),
+            });
+        }
+    }
+
+    fn photos(&self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 3] {
+        let shown = self.shown(cx);
         let has_none = self.today.ready().is_some_and(|today| today.photos.is_empty());
         let of_the_day = Choice {
             name: OF_THE_DAY,
@@ -103,58 +117,69 @@ impl BackgroundPage {
                 false => "A different photo every day".into(),
             },
             picture: self.photo(&self.today, window, cx),
-            is_chosen: background == Background::PhotoOfTheDay,
+            is_chosen: shown == Some(Background::PhotoOfTheDay),
         };
-        let is_own = matches!(background, Background::Photo(_));
+        let is_own = matches!(shown, Some(Background::Photo(_)));
         let own = Choice {
             name: "Your photo",
             about: if is_own { "Choose another photo" } else { "Choose a photo" }.into(),
             picture: self.photo(if is_own { &self.chosen } else { &Loaded::Loading }, window, cx),
             is_chosen: is_own,
         };
-        let choose_own = |window: &mut Window, cx: &mut App| {
-            choose_one_photo("Choose a background", |photo, cx| choose(Background::Photo(photo.id), cx), window, cx);
+        let c = &cx.style().colors;
+        let icon = Icon::Named("eye-off").size(px(32.)).text_color(c.text_tertiary);
+        let picture = div().size_full().flex().items_center().justify_center().bg(c.subtle_hover).child(icon);
+        let none = Choice {
+            name: "None",
+            about: "No picture".into(),
+            picture: picture.into_any_element(),
+            is_chosen: shown.is_none(),
+        };
+        let front = self.front.clone();
+        let choose_own = move |window: &mut Window, cx: &mut App| {
+            let front = front.clone();
+            let take = move |photo: WallPhoto, cx: &mut App| {
+                front.update(cx, |front, cx| front.choose_background(Background::Photo(photo.id), cx));
+            };
+            choose_one_photo("Choose a background", take, window, cx);
         };
         [
-            tile("photo-of-the-day", of_the_day, |_, cx| choose(Background::PhotoOfTheDay, cx), window, cx),
+            tile("photo-of-the-day", of_the_day, self.choose(Some(Background::PhotoOfTheDay)), window, cx),
             tile("own-photo", own, choose_own, window, cx),
+            tile("none", none, self.choose(None), window, cx),
         ]
     }
 
     fn scenes(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let background = HomeBackground::get(cx);
+        let shown = self.shown(cx);
         let tiles = self.scenes.iter().map(|(scene, preview)| {
             let scene = *scene;
             let scene_of = Choice {
                 name: scene.name(),
                 about: awaited(For::Background(scene), cx).map_or(scene.about().into(), |awaited| awaited.short),
                 picture: preview.clone().into_any_element(),
-                is_chosen: background == Background::Scene(scene),
+                is_chosen: shown == Some(Background::Scene(scene)),
             };
-            tile(scene.id(), scene_of, move |_, cx| choose(Background::Scene(scene), cx), window, cx)
+            tile(scene.id(), scene_of, self.choose(Some(Background::Scene(scene))), window, cx)
         });
         tiles.collect()
     }
 
-    /// The same on the desktop of this computer.
-    fn on_desktop(&self, cx: &App) -> Option<Card> {
-        let on_desktop = self.on_desktop.clone()?;
-        let (on, words) = (on_desktop.read(cx).is_on(), on_desktop.read(cx).words(cx));
-        let turn = move |on, _: &mut Window, cx: &mut App| on_desktop.update(cx, |it, cx| it.turn(on, cx));
-        let icon = Icon::Named("wallpaper").size(px(24.)).text_color(cx.style().colors.text_secondary);
-        let switch = switch("wallpaper", if on { "On" } else { "Off" }, on, cx, turn).into_any_element();
-        Some(Card::new().flush().child(row(icon, ON_DESKTOP, words, vec![switch], true, cx)))
-    }
-
-    /// Who else sees it.
-    fn who_sees_it(cx: &App) -> &'static str {
-        match HomeBackground::get(cx) {
+    /// What others see of it. The sign-in shows it even if they want none anywhere else.
+    fn who_sees_it(&self, cx: &App) -> SharedString {
+        let has_none = self.shown(cx).is_none();
+        let words = match HomeBackground::get(cx) {
+            Background::PhotoOfTheDay if has_none => "The sign-in screen shows the Earth.",
+            Background::Scene(scene) if has_none => {
+                return format!("The sign-in screen still shows “{}”.", scene.name()).into();
+            }
             Background::PhotoOfTheDay => "The sign-in screen shows the Earth instead, so your photos stay private.",
             Background::Photo(_) => {
                 "The sign-in screen shows this photo too. Anyone who uses this computer can see it."
             }
             Background::Scene(_) => "The sign-in screen shows the same scene.",
-        }
+        };
+        words.into()
     }
 
     /// How to see the scenes move, or why they don't. The page says both in the same place, because whatever comes in
@@ -166,10 +191,6 @@ impl BackgroundPage {
         }
         Trouble::now(cx).map_or("Point at one to see it move.".into(), |trouble| trouble.text)
     }
-}
-
-fn choose(background: Background, cx: &mut App) {
-    HomeBackground::choose(background, cx);
 }
 
 /// A picture with its name below it. The chosen one has a frame.
@@ -187,7 +208,7 @@ fn tile(
     let Choice { name, about, picture, is_chosen } = choice;
     let check = is_chosen.then(|| {
         let icon = Icon::Check.size(px(13.)).text_color(c.on_accent);
-        let round = div().size(px(22.)).flex().items_center().justify_center().rounded_full().bg(c.accent);
+        let round = div().size(px(22.)).flex().items_center().justify_center().rounded_full().bg(c.accent_ground);
         div().absolute().top(px(10.)).right(px(10.)).child(round.child(icon))
     });
     let picture = div()
@@ -238,11 +259,16 @@ impl Render for BackgroundPage {
         let grid = |tiles: Vec<AnyElement>| div().mx(px(-RING)).grid().grid_cols(columns).gap(px(GAP)).children(tiles);
         let photos = grid(self.photos(window, cx).into());
         let scenes = grid(self.scenes(window, cx));
-        let who = div().text_note(&cx.style()).child(Self::who_sees_it(cx));
         let words = match desk::has_home(cx) {
             true => "What you see behind Home and when you sign in, on all your devices.",
-            false => "What you see when you sign in, on all your devices.",
+            false => {
+                "What you see behind the start window, the one with your apps, and when you sign in, on all your devices."
+            }
         };
+        let name = if desk::has_home(cx) { "Open Home" } else { "Open start window" };
+        let show = Button::new("show", name).on_click(|_, _, cx| desk::open_hub(cx));
+        let who = div().flex_1().min_w_0().text_note(&cx.style()).child(self.who_sees_it(cx));
+        let who = div().flex().items_center().gap(px(16.)).px(CARD_EDGE).child(who).child(show);
         page(
             "background",
             "Background",
@@ -251,7 +277,6 @@ impl Render for BackgroundPage {
                 .flex()
                 .flex_col()
                 .gap(px(26.))
-                .children(self.on_desktop(cx))
                 .child(div().flex().flex_col().gap(px(10.)).child(photos).child(who))
                 .child(
                     div()

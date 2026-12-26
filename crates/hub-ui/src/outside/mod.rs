@@ -3,20 +3,18 @@ pub(crate) mod scene;
 mod sky;
 mod weather;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, Context, Entity, Global, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription,
-    Task, Window, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Animation, AnimationExt, App, Bounds, BoxShadow, Context, Corners, Entity, Global, Hsla, ObjectFit, Pixels,
+    RenderImage, Size, Subscription, Task, Window, black, canvas, div, ease_in_out, img, linear_color_stop,
+    linear_gradient, px,
 };
 use hub_protocol::background::Scene;
 use hub_scenes::Stage;
-use image::{RgbaImage, imageops};
 use uuid::Uuid;
+use web_time::Instant;
 
 pub use scene::expect_scene;
 pub use sky::{Place, Sky};
@@ -28,7 +26,7 @@ use crate::{
     style::Outside,
     watch::mark,
 };
-use cover::{Cover, Lie, TITLE_BAR, shade};
+use cover::{Cover, Lie, TITLE_BAR, shade, shade_title};
 use scene::{Down, show};
 
 /// The scene behind a window that has no photo, wherever there is a [`Backdrop`].
@@ -55,25 +53,6 @@ pub struct BackdropPhoto {
     pub picture: Arc<RenderImage>,
     /// How far down in it the people are, from 0 to 1. They stay in view, whatever shape the window has.
     pub people: Option<f32>,
-}
-
-impl BackdropPhoto {
-    /// The part of it that fills a screen of this size, with blue first. It takes a moment.
-    pub fn fill(&self, (width, height): (u32, u32)) -> RgbaImage {
-        let size = self.picture.size(0);
-        let (wide, high) = (size.width.0.unsigned_abs(), size.height.0.unsigned_abs());
-        let whole = self.picture.as_bytes(0).and_then(|bytes| RgbaImage::from_raw(wide, high, bytes.to_vec()));
-        let Some(whole) = whole else { return RgbaImage::new(width, height) };
-        let lie = Lie { width: width as f32, height: height as f32, people: self.people };
-        let Cover { zoom, left, top } = lie.cover((wide as f32, high as f32));
-        let part = |start: f32, length: u32, all: u32| {
-            let start = (start / zoom).round().max(0.) as u32;
-            (start.min(all - 1), ((length as f32 / zoom).round() as u32).clamp(1, all - start.min(all - 1)))
-        };
-        let ((left, wide), (top, high)) = (part(left, width, wide), part(top, height, high));
-        let part = imageops::crop_imm(&whole, left, top, wide, high);
-        imageops::resize(&*part, width, height, imageops::FilterType::CatmullRom)
-    }
 }
 
 /// The picture that a window is about: a photo, or as long as there is none, a [scene](set_scene). It can also be
@@ -348,19 +327,24 @@ impl Backdrop {
         Lie { width: self.size.width.as_f32().max(1.), height: self.size.height.as_f32().max(1.), people }
     }
 
+    /// What there is to see, and how it lies in the window.
+    fn picture(&self, cx: &App) -> Option<(Arc<RenderImage>, Lie)> {
+        let photo = self.photo.as_ref().map(|photo| (photo.picture.clone(), photo.people));
+        let still = || Some((self.scene.as_ref()?.live.read(cx).still()?, None));
+        let (picture, people) = photo.or_else(still)?;
+        Some((picture, self.lie(people)))
+    }
+
     /// Finds out what the title bar needs on what there is to see.
     fn shade_title(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
         self.shading = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let asked = this.update_in(cx, |this, window, cx| {
                 this.size = window.viewport_size();
-                let scene = this.photo.as_ref().map(|scene| (scene.picture.clone(), scene.people));
-                let still = || Some((this.scene.as_ref()?.live.read(cx).still()?, None));
-                let (picture, people) = scene.or_else(still)?;
-                Some((picture, this.lie(people)))
+                this.picture(cx)
             });
             let Ok(Some((picture, lie))) = asked else { return };
-            let shade = cx.background_executor().spawn(async move { shade(&picture, lie) }).await;
+            let shade = cx.background_executor().spawn(async move { shade_title(&picture, lie) }).await;
             this.update(cx, |this, cx| {
                 this.shade = shade;
                 cx.notify();
@@ -368,6 +352,24 @@ impl Backdrop {
             .ok();
         });
     }
+}
+
+/// Goes behind a few words that lie right on the picture, and fills what they are in. It is as dark as they need in that
+/// place, so nobody sees it over a forest at night, and over snow it is a soft shade.
+pub fn shade_behind(backdrop: &Entity<Backdrop>) -> impl IntoElement + use<> {
+    /// How far it reaches beyond the words, and how softly it ends there.
+    const BEYOND: Pixels = px(4.);
+    let backdrop = backdrop.clone();
+    let measure = move |words: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
+        let (picture, lie) = backdrop.read(cx).picture(cx)?;
+        Some(shade(&picture, lie, words))
+    };
+    let paint = |words: Bounds<Pixels>, color: Option<Hsla>, window: &mut Window, _: &mut App| {
+        let Some(color) = color else { return };
+        let soft = BoxShadow::new(px(0.), px(0.), color).blur_radius(BEYOND).spread_radius(BEYOND);
+        window.paint_drop_shadows(words, Corners::all(words.size.height / 2. + BEYOND), &[soft]);
+    };
+    canvas(measure, paint).absolute().inset_0()
 }
 
 impl Render for Backdrop {

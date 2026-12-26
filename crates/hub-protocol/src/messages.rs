@@ -255,18 +255,34 @@ pub struct InviteCreated {
     pub expires_at: Timestamp,
 }
 
+/// What somebody is signed in with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    #[default]
+    App,
+    /// It only works for the assistant on its computer, and may not ask for anything else.
+    Helper,
+    /// A page, on a computer that may be somebody else's. It is signed out a few minutes after it is closed.
+    Browser,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     pub id: Uuid,
     pub name: String,
     pub platform: String,
-    /// It only works for the assistant on its computer.
     #[serde(default)]
-    pub is_helper: bool,
+    pub kind: DeviceKind,
     pub signed_in_at: Timestamp,
     pub last_seen_at: Timestamp,
     /// True for the device asking.
     pub current: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewDeviceName {
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

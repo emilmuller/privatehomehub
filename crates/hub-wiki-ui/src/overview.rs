@@ -4,28 +4,28 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
 use hub_activity_ui::Activity;
-use hub_app::{Account, Loaded, every_minute, failure, online, seen_by};
+use hub_app::{Account, AskHub, Loaded, every_minute, failure, seen_by};
 use hub_client::protocol::{
     Audience,
     activity::Area,
     wiki::{NewWikiMemo, WikiQuestion},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, page_column,
-    row, screen, smooth,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, Tone, Toolbar, empty_page, intro,
+    page_column, row, screen, section, smooth,
 };
+use hub_views::wiki::subjects::Subject;
 use uuid::Uuid;
 
-use crate::{
-    reading::Leads,
-    subject::{Pages, Subject},
-};
+use crate::{pages::Pages, reading::Leads};
 
 pub struct Overview {
     pages: Entity<Pages>,
     /// What was done to the pages lately.
     activity: Entity<Activity>,
     questions: Loaded<Vec<WikiQuestion>>,
+    /// The suggested instruction that is on its way to the hub.
+    adding: Option<Uuid>,
     answering: Option<Answering>,
     trouble: Option<SharedString>,
 }
@@ -55,6 +55,7 @@ impl Overview {
             pages: pages.clone(),
             activity: cx.new(|cx| Activity::of(Area::Wiki, cx)),
             questions: Loaded::Loading,
+            adding: None,
             answering: None,
             trouble: None,
         }
@@ -87,15 +88,14 @@ impl Overview {
     fn settle(&mut self, of: Audience, id: Uuid, memo: Option<NewWikiMemo>, cx: &mut Context<Self>) {
         self.trouble = None;
         let session = Account::session(cx);
-        let answer = online(cx, async move {
-            if let Some(memo) = memo {
-                session.add_wiki_memo(&memo).await?;
-            }
-            session.settle_wiki_question(of, id).await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                if let Some(memo) = memo {
+                    session.add_wiki_memo(&memo).await?;
+                }
+                session.settle_wiki_question(of, id).await
+            },
+            move |this, answer, cx| {
                 match answer {
                     Ok(()) => {
                         this.answering = None;
@@ -111,7 +111,30 @@ impl Overview {
                     }
                 }
                 cx.notify();
-            })
+            },
+        )
+        .detach();
+        cx.notify();
+    }
+
+    /// Makes the instruction that the hub suggests one of theirs.
+    fn accept(&mut self, of: Audience, id: Uuid, cx: &mut Context<Self>) {
+        if self.adding.replace(id).is_some() {
+            return;
+        }
+        self.trouble = None;
+        let session = Account::session(cx);
+        cx.ask(async move { session.accept_wiki_suggestion(of, id).await }, move |this, answer, cx| {
+            this.adding = None;
+            match answer {
+                Ok(_) => {
+                    if let Loaded::Ready(questions) = &mut this.questions {
+                        questions.retain(|question| question.id != id);
+                    }
+                }
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -123,7 +146,11 @@ impl Overview {
         if rows.is_empty() {
             return None;
         }
-        Some(part("Needs review", Some("Your answers are added to the wiki."), Card::new().flush().children(rows), cx))
+        Some(
+            section("Needs review", "Your answers are added to the wiki.", cx)
+                .child(Card::new().flush().children(rows))
+                .into_any_element(),
+        )
     }
 
     fn conflicts(&self, subjects: &[Subject], cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -154,9 +181,13 @@ impl Overview {
                 .on_click(cx.listener(move |this, _, _, cx| this.settle(of, id, None, cx)));
             let answer = Button::new(("answer", at), "Answer")
                 .on_click(cx.listener(move |this, _, window, cx| this.begin_to_answer(id, window, cx)));
-            let actions = match answering {
-                Some(_) => vec![],
-                None => vec![dismiss.into_any_element(), answer.into_any_element()],
+            let add = Button::new(("add-instruction", at), "Add instruction")
+                .busy(self.adding == Some(id))
+                .on_click(cx.listener(move |this, _, _, cx| this.accept(of, id, cx)));
+            let actions = match (answering, &question.instruction) {
+                (Some(_), _) => vec![],
+                (None, Some(_)) => vec![dismiss.into_any_element(), add.into_any_element()],
+                (None, None) => vec![dismiss.into_any_element(), answer.into_any_element()],
             };
             let field = answering.map(|answering| {
                 div()
@@ -181,7 +212,10 @@ impl Overview {
                     )
             });
             let front = Icon::Named("help").size(px(18.)).text_color(style.colors.accent_text);
-            let about = place(of, question.page.as_deref(), cx);
+            let about = match &question.instruction {
+                Some(instruction) => instruction.text.clone().into(),
+                None => place(of, question.page.as_deref(), cx),
+            };
             div()
                 .child(row(front, question.question.clone(), about, actions, is_first && at == 0, cx))
                 .child(smooth(("answer-to", at)).children(field))
@@ -199,36 +233,10 @@ fn place(of: Audience, page: Option<&str>, cx: &App) -> SharedString {
     }
 }
 
-fn part(title: &'static str, about: Option<&'static str>, content: impl IntoElement, cx: &App) -> AnyElement {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .child(
-            div()
-                .child(div().text_subtitle(&style).child(title))
-                .children(about.map(|about| div().text_caption(&style).child(about))),
-        )
-        .child(content)
-        .into_any_element()
-}
-
 fn empty(cx: &App) -> AnyElement {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(8.))
-        .py(px(70.))
-        .child(Icon::Book.size(px(44.)).text_color(style.colors.accent_text))
-        .child(div().pt(px(6.)).text_title(&style).child("No pages yet"))
-        .child(div().max_w(px(420.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(
-            "Your assistant writes pages about what comes up in chats, mail and files, and links every fact to its \
-                 source. You can also write pages yourself.",
-        ))
-        .into_any_element()
+    let words = "Your assistant writes pages about what comes up in chats, mail and files, and links every fact to its \
+                 source. You can also write pages yourself.";
+    empty_page(Icon::Book, "No pages yet", words, cx).into_any_element()
 }
 
 impl Render for Overview {
@@ -237,29 +245,27 @@ impl Render for Overview {
         let subjects = self.pages.read(cx).subjects();
         let is_there = self.pages.read(cx).loaded().ready().is_some();
         let body = if is_there {
-            let mut parts = Vec::new();
-            parts.extend(self.review(&subjects, cx));
-            if subjects.is_empty() {
-                parts.push(empty(cx));
+            let mut parts: Vec<_> = self.review(&subjects, cx).into_iter().collect();
+            if subjects.is_empty() && parts.is_empty() && trouble.is_none() {
+                return screen(Toolbar::new("Overview").inner(), empty(cx), cx).into_any_element();
             }
             if !subjects.is_empty() {
-                parts.push(part("Activity", None, self.activity.clone(), cx));
+                parts.push(section("Activity", "", cx).child(self.activity.clone()).into_any_element());
             }
-            div().flex().flex_col().gap(px(30.)).children(parts).into_any_element()
+            div().flex().flex_col().gap(px(16.)).children(parts).into_any_element()
         } else {
             self.pages.read(cx).loaded().show(cx, |_| div().into_any_element())
         };
-        let style = cx.style();
-        let about = (!subjects.is_empty()).then(|| {
-            div().text_body(&style).text_color(style.colors.text_secondary).child(
-                "Facts about your family and home that your assistant collects from chats, mail and files. What comes from \
-                 your own chats and files stays private until you share it.",
-            )
-        });
-        let content =
-            div().id("wiki-overview").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
-                page_column().gap(px(20.)).children(about).child(smooth("trouble").children(trouble)).child(body),
-            );
-        screen(Toolbar::new("Overview").inner(), content, cx)
+        let about = "Facts about your family and home that your assistant collects from chats, mail and files. What \
+                     comes from your own chats and files stays private until you share it.";
+        let about = (!subjects.is_empty()).then(|| intro(about, cx));
+        let content = div().id("wiki-overview").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
+            page_column()
+                .gap(px(20.))
+                .children(about)
+                .child(smooth("trouble").in_gap(px(20.)).children(trouble))
+                .child(body),
+        );
+        screen(Toolbar::new("Overview").inner(), content, cx).into_any_element()
     }
 }

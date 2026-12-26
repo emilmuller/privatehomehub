@@ -5,16 +5,16 @@ use std::{fs, io, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, SharedString};
 use hub_app::{
-    About, Account, HomeAssistant, Line, Nudge, Says, failure, line, nudge, nudge_all, online, open_thing_from_afar,
-    own_folder, shown_in, take_back,
+    About, Account, AskHub, HomeAssistant, Line, Nudge, Says, failure, line, nudge, nudge_all, online,
+    open_thing_from_afar, own_folder, shown_in, take_back,
 };
 use hub_client::protocol::{
-    ai::{ConversationState, Notification, handling::CameFrom},
+    ai::{Notification, handling::CameFrom},
     mail::MAIL,
     notices::{Thing, ThingKind},
 };
 use hub_views::notices::{beginning, missed, newest};
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
@@ -22,8 +22,6 @@ use crate::{
     page,
 };
 
-/// Somebody who has read something may want to see it once more for so long.
-const LATELY: SignedDuration = SignedDuration::from_hours(12);
 /// Whoever opens the app to look at something has it in front of them by then, and needs no notification about it.
 const CATCH_UP: Duration = Duration::from_secs(3);
 
@@ -71,18 +69,14 @@ fn file(cx: &App) -> Option<PathBuf> {
 impl Assistant {
     pub(crate) fn load_news(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.notifications().await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| match answer {
-                Ok(all) => {
-                    let old = *this.old_news.get_or_insert_with(|| newest(&all));
-                    let missed = missed(&this.news, &all, old);
-                    this.set_news(all, cx);
-                    this.tell_missed(missed, cx);
-                }
-                Err(error) => drop(failure(&error, cx)),
-            })
+        cx.ask(async move { ai.notifications().await }, |this, answer, cx| match answer {
+            Ok(all) => {
+                let old = *this.old_news.get_or_insert_with(|| newest(&all));
+                let missed = missed(&this.news, &all, old);
+                this.set_news(all, cx);
+                this.tell_missed(missed, cx);
+            }
+            Err(error) => drop(failure(&error, cx)),
         })
         .detach();
     }
@@ -157,7 +151,8 @@ impl Assistant {
     /// Somebody has closed this chat so recently that the hub thinks they still see it, and says nothing.
     pub(crate) fn nudge_about_chat(&self, chat: Uuid, cx: &mut Context<Self>) {
         let title = self.title_of(chat).unwrap_or_else(|| HomeAssistant::name(cx));
-        let shown = self.nudge_with(chat_card(chat), Some(chat), line(title, self.what_is_new_in(Some(chat))), cx);
+        let shown =
+            self.nudge_with(chat_card(chat), Some(chat), line(title, self.lists().what_is_new_in(Some(chat))), cx);
         cx.defer(move |cx| nudge(shown, cx));
     }
 
@@ -165,7 +160,7 @@ impl Assistant {
         Nudge {
             id,
             about: About::Assistant,
-            says: Says { everything, ..Says::from(HomeAssistant::name(cx), "", self.what_is_new_in(about)) },
+            says: Says { everything, ..Says::from(HomeAssistant::name(cx), "", self.lists().what_is_new_in(about)) },
             open: Rc::new(move |cx| match about {
                 Some(about) => page::show(about, cx),
                 None => page::begin(None, cx),
@@ -173,13 +168,6 @@ impl Assistant {
             or: None,
             thing: about.map(|about| Thing::new(ThingKind::Chat, about)),
         }
-    }
-
-    /// Whoever reads nothing else should still know that the AI cannot go on without them.
-    fn what_is_new_in(&self, chat: Option<Uuid>) -> &'static str {
-        let chat = chat.and_then(|id| self.conversation(id));
-        let asks = chat.is_some_and(|chat| chat.state == ConversationState::Waiting);
-        if asks { "New question" } else { "New message" }
     }
 
     fn is_news_seen(&self, news: &Notification, cx: &App) -> bool {
@@ -233,12 +221,5 @@ impl Assistant {
         let is_seen = |news: &&Notification| ids.contains(&news.id) || news.conversation.is_none();
         let new = self.news.iter().filter(|news| !news.read).filter(is_seen);
         self.read(new.map(|news| news.id).collect(), cx);
-    }
-
-    /// What it said by itself lately, for whoever begins something new.
-    pub(crate) fn latest_news(&self) -> impl Iterator<Item = &Notification> {
-        const MOST: usize = 5;
-        let since = Timestamp::now() - LATELY;
-        self.news.iter().filter(move |news| !news.repeats && (!news.read || news.created_at > since)).take(MOST)
     }
 }

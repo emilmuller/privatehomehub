@@ -5,7 +5,6 @@ use std::{
     collections::{BTreeMap, HashSet},
     io,
     path::PathBuf,
-    sync::{Mutex, PoisonError},
 };
 
 use gpui_kit::{App, Global, Task, Window};
@@ -13,6 +12,7 @@ use hub_ui::{
     Coming, Going, Icon, IconFile, IconLook, IconPainter, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask,
     icon_file_changed, keep_icon_file, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
 };
+use parking_lot::Mutex;
 
 use crate::{
     Badges, all_doing,
@@ -62,7 +62,7 @@ pub(crate) fn join(key: &str, window: &mut Window, cx: &mut App) {
     }
     let Some(whole) = thing(key, cx) else { return };
     let Sign::Icon(icon) = whole.sign else { return };
-    let (path, command) = match (icon_path(icon), std::env::current_exe()) {
+    let (path, command) = match (icon_path(icon), hub_ui::program()) {
         (Ok(path), Ok(program)) => (path, format!("\"{}\" {OPEN} {key}", program.display())),
         (Err(error), _) | (_, Err(error)) => {
             return tracing::warn!(%error, "a window has no place of its own on the taskbar");
@@ -142,7 +142,7 @@ static KEPT: Mutex<BTreeMap<&str, (Icon, IconLook)>> = Mutex::new(BTreeMap::new(
 pub fn keep_icons(icons: &[Icon], painter: &IconPainter) {
     let keep = |icon: Icon| -> io::Result<()> {
         // One after the other, so that nobody reads what somebody else is still writing.
-        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = KEPT.lock();
         if kept.get(icon.name()).is_some_and(|(_, look)| *look == painter.look()) {
             return Ok(());
         }
@@ -174,8 +174,7 @@ pub(crate) fn follow_style(cx: &mut App) {
     }
     cx.set_global(FilesLook(painter.look()));
     let painting = async move {
-        let kept: Vec<Icon> =
-            KEPT.lock().unwrap_or_else(PoisonError::into_inner).values().map(|(icon, _)| *icon).collect();
+        let kept: Vec<Icon> = KEPT.lock().values().map(|(icon, _)| *icon).collect();
         keep_icons(&kept, &painter);
     };
     cx.background_executor().spawn(painting).detach();

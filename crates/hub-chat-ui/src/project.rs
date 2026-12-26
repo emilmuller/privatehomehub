@@ -15,9 +15,10 @@ use hub_client::protocol::{
     projects::{NewProject, Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, Icon, IconChoice, LongField, Notice, Picked,
-    Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, high, in_order,
-    menu, open_dialog, open_menu, smooth,
+    ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, FormGroup, Icon, IconChoice, Labeled,
+    LongField, Notice, PAGE_EDGE, Picked, Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog,
+    dialog_buttons, dialog_content, form_name, form_row, form_words, high, in_order, menu, open_dialog, open_menu,
+    smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -27,7 +28,7 @@ use crate::{
     assistant::{Assistant, Trouble},
     composer::WIDEST,
     details::Details,
-    hands::{self, Where, places_to_work},
+    hands::{self, Where},
     list::title,
     page::{Page, Shown},
 };
@@ -81,7 +82,9 @@ impl Page {
 
     pub(crate) fn new_project_menu(&self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let new = Picked::from("New project").icon(Icon::Add);
-        let places = places_to_work(false, cx).into_iter().map(|(option, place)| (option, Some(place)));
+        let places = hands::folders_to_pick("New project from a folder", &[], cx)
+            .into_iter()
+            .map(|(option, place)| (option, Some(place)));
         let (options, picks): (Vec<_>, Vec<_>) = std::iter::once((new, None)).chain(places).unzip();
         let this = cx.weak_entity();
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
@@ -274,7 +277,7 @@ impl Page {
             .flex_col()
             .justify_end()
             .items_center()
-            .px(px(24.))
+            .px(PAGE_EDGE)
             .pb(px(18.))
             .child(
                 div()
@@ -324,7 +327,7 @@ impl Page {
             .flex()
             .flex_col()
             .items_center()
-            .px(px(24.))
+            .px(PAGE_EDGE)
             .pt(px(18.))
             .pb(px(20.))
             .child(div().w_full().max_w(px(WIDEST)).flex().flex_col().children(choice).child(content))
@@ -332,7 +335,7 @@ impl Page {
     }
 
     fn chats_of_project(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
-        let chats: Vec<Conversation> = self.assistant.read(cx).chats_of(project.id).cloned().collect();
+        let chats: Vec<Conversation> = self.assistant.read(cx).lists().of_project(project.id).cloned().collect();
         let style = cx.style();
         let c = &style.colors;
         if chats.is_empty() {
@@ -367,7 +370,7 @@ impl Page {
         let c = &style.colors;
         let id = chat.id;
         let number = id.as_u64_pair().1;
-        let is_new = self.assistant.read(cx).is_new(chat);
+        let is_new = self.assistant.read(cx).lists().is_new(chat);
         let icon = if chat.kind == ConversationKind::Task { Icon::Clock } else { Icon::Comment };
         let icon = icon.size(px(16.)).text_color(c.text_tertiary).into_any_element();
         let time = || short_time(chat.updated_at, &ZonedDateTime::now()).into();
@@ -482,9 +485,7 @@ impl NewProjectForm {
             icon.set_name(&name, &[], cx);
             icon
         });
-        let name = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Trip to Italy, New kitchen, Emma's birthday").default_value(name)
-        });
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Add name").default_value(name));
         cx.subscribe_in(&name, window, |this, name, event: &InputEvent, _, cx| match event {
             InputEvent::Change => {
                 let name = name.read(cx).value();
@@ -607,7 +608,6 @@ impl NewProjectForm {
     }
 
     fn who(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
         let this = cx.weak_entity();
         let choice = visible_to("who", self.audience, cx, move |audience, _, cx| {
             let _ = this.update(cx, |this, cx| {
@@ -615,19 +615,12 @@ impl NewProjectForm {
                 cx.notify();
             });
         });
-        let means = seen_by_means(self.audience, cx);
-        let note = (self.audience != Audience::Private).then(|| div().text_caption(&style).child(SHARED));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(choice)
-            .child(div().text_caption(&style).child(means))
-            .child(smooth("who-note").children(note))
+        let means = form_words(seen_by_means(self.audience, cx), cx);
+        let note = (self.audience != Audience::Private).then(|| form_words(SHARED, cx));
+        div().w_full().child(choice).child(means).child(smooth("who-note").children(note))
     }
 
     fn where_it_is(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
         let this = cx.weak_entity();
         let selected = match self.folder {
             Folder::None => 0,
@@ -651,12 +644,12 @@ impl NewProjectForm {
             Folder::Existing(_, folder) => folder.clone().into(),
         };
         let computer = (self.folder != Folder::None).then(|| self.which_computer(cx));
+        let computer = computer.map(|computer| form_row("Computer", computer, cx));
         div()
-            .flex()
-            .flex_col()
-            .child(div().pb(px(5.)).text_label(&style).child("Folder"))
-            .child(div().flex().flex_wrap().gap(px(8.)).child(choice).children(computer))
-            .child(div().pt(px(6.)).text_caption(&style).child(note))
+            .w_full()
+            .child(Labeled::new("Folder", choice))
+            .child(form_words(note, cx))
+            .child(smooth("folder-computer").children(computer))
     }
 
     /// The computer that the folder is on, with a menu of all others.
@@ -684,23 +677,18 @@ impl NewProjectForm {
 impl Render for NewProjectForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_empty = self.name.read(cx).value().trim().is_empty();
-        // Both are as high, so the icon stands beside the field and not beside its label.
-        let name = div()
-            .flex()
-            .items_end()
-            .gap(px(10.))
-            .child(self.icon.clone())
-            .child(div().flex_1().min_w_0().child(Field::new(&self.name, "Name")));
         let trouble =
             self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Couldn't create the project").text(words));
         let content = div()
             .flex()
             .flex_col()
-            .gap(px(18.))
-            .child(name)
-            .child(LongField::new(&self.about, "Instructions (optional)"))
-            .child(self.who(cx))
-            .child(self.where_it_is(cx));
+            .gap(px(16.))
+            .child(
+                FormGroup::new()
+                    .child(form_name(self.icon.clone(), Field::new(&self.name, "Name")))
+                    .child(LongField::new(&self.about, "Instructions (optional)")),
+            )
+            .child(FormGroup::new().child(self.who(cx)).child(self.where_it_is(cx)));
         let content = dialog_content(content, window, cx);
         let create = Button::new("create", "Create")
             .primary()
@@ -713,7 +701,7 @@ impl Render for NewProjectForm {
             .flex_col()
             .gap(px(14.))
             .child(content)
-            .child(smooth("trouble").children(trouble))
+            .child(smooth("trouble").in_gap(px(14.)).children(trouble))
             .child(dialog_buttons(create, cancel, None, cx))
     }
 }

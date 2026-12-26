@@ -5,7 +5,8 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Circles, Loaded, can_undo, did_not_work, failure, gone, online, seen_by_means, visible_to,
+    AccessChip, Account, AskHub, Circles, Loaded, can_undo, did_not_work, failure, gone, online, seen_by_means,
+    visible_to,
 };
 use hub_client::{
     Session,
@@ -16,8 +17,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Kind, LongField, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    open_one_beside, smooth,
+    ActiveStyle, Button, Field, FormGroup, Icon, Kind, Link, LongField, Notice, StyledText, Tone, close_dialog,
+    dialog_buttons, form_block, form_clickable, form_words, open_one_beside, smooth,
 };
 use uuid::Uuid;
 
@@ -28,37 +29,29 @@ pub fn follow<V: 'static>(person: Uuid, cx: &mut Context<V>, into: fn(&mut V) ->
 
 /// All of them by what they belong to, and a button for another one.
 pub fn list(person: &PersonSummary, facts: &[Fact], cx: &App) -> AnyElement {
-    let style = cx.style();
     let mut categories: Vec<&str> = Vec::new();
     for fact in facts {
         if !categories.contains(&fact.category.as_str()) {
             categories.push(&fact.category);
         }
     }
-    // Those without one need no words above them, so they stand first.
+    // Those without one are just details, so they stand first.
     categories.sort_by_key(|category| !category.is_empty());
-    let parts = categories.into_iter().map(|category| {
-        let lines = facts.iter().filter(|fact| fact.category == category).map(|fact| line(fact, cx));
-        let title = (!category.is_empty()).then(|| {
-            let title = div().text_caption(&style).text_color(style.colors.text_tertiary);
-            title.px(px(8.)).pt(px(6.)).pb(px(2.)).child(category.to_owned())
-        });
-        div().flex().flex_col().gap(px(2.)).children(title).children(lines.collect::<Vec<_>>())
-    });
-    let mut parts: Vec<_> = parts.collect();
-    if parts.is_empty() {
-        let words = "Such as a clothing size, an allergy or a personal number. You choose who can see each one.";
-        parts.push(div().px(px(8.)).text_body(&style).text_color(style.colors.text_secondary).child(words));
-    }
     let about = person.clone();
-    let add =
-        Button::new("add-fact", "Add detail").icon(Icon::Add).on_click(move |_, window, cx| add(&about, window, cx));
-    div()
-        .flex()
-        .flex_col()
-        .child(smooth("facts").child(div().flex().flex_col().gap(px(4.)).mx(px(-8.)).children(parts)))
-        .child(div().flex().pt(px(6.)).child(add))
-        .into_any_element()
+    let mut add = Some(Link::new("add-fact", "Add detail", move |_, window, cx| add(&about, window, cx)));
+    let groups = categories.into_iter().map(|category| {
+        let lines = facts.iter().filter(|fact| fact.category == category).map(|fact| form_clickable(line(fact, cx)));
+        let title = if category.is_empty() { "Details".to_owned() } else { category.to_owned() };
+        let group = FormGroup::new().title(title).children(lines.collect::<Vec<_>>());
+        if let Some(add) = add.take() { group.aside(add) } else { group }
+    });
+    let mut groups: Vec<_> = groups.collect();
+    if let Some(add) = add {
+        let words = "Such as a clothing size, an allergy or a personal number. You choose who can see each one.";
+        let words = form_block().text_body(&cx.style()).text_color(cx.style().colors.text_secondary).child(words);
+        groups.push(FormGroup::new().title("Details").aside(add).child(words));
+    }
+    smooth("facts").child(div().flex().flex_col().gap(px(20.)).children(groups)).into_any_element()
 }
 
 fn line(fact: &Fact, cx: &App) -> Div {
@@ -73,7 +66,7 @@ fn line(fact: &Fact, cx: &App) -> Div {
         .gap(px(6.))
         .text_caption(&style)
         .text_color(c.text_secondary)
-        .child(fact.name.clone())
+        .child(div().min_w_0().truncate().child(fact.name.clone()))
         .child(AccessChip::new(("fact-access", id.as_u64_pair().1), Named::thing(id), fact.audience).plain());
     div()
         .flex()
@@ -89,7 +82,7 @@ fn line(fact: &Fact, cx: &App) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .px(px(8.))
+                .px(px(10.))
                 .py(px(5.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
@@ -145,7 +138,7 @@ struct Form {
 impl Form {
     fn new(fact: Fact, is_new: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let [name, category] =
-            [("Personal number", &fact.name), ("Such as Health", &fact.category)].map(|(example, text)| {
+            [("Such as Shoe size", &fact.name), ("Such as Health", &fact.category)].map(|(example, text)| {
                 let text = text.clone();
                 let field = cx.new(|cx| InputState::new(window, cx).placeholder(example).default_value(text));
                 cx.subscribe_in(&field, window, |this, _, event: &InputEvent, window, cx| match event {
@@ -156,7 +149,8 @@ impl Form {
                 .detach();
                 field
             });
-        let value = cx.new(|cx| TextareaState::new(window, cx).default_value(fact.value.clone()));
+        let value =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("Add details").default_value(fact.value.clone()));
         cx.observe(&value, |_, _, cx| cx.notify()).detach();
         if is_new {
             let first = name.clone();
@@ -214,24 +208,20 @@ impl Form {
         }
         (self.busy, self.trouble) = (true, None);
         let (session, before, id) = (Account::session(cx), self.before.clone(), fact.id);
-        let answer = online(cx, async move { session.save_fact(&fact).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(_) => {
-                        let back = async move |session: Session| match before {
-                            Some(before) => session.save_fact(&before).await.map(drop),
-                            None => session.remove_fact(id).await,
-                        };
-                        can_undo(back, cx);
-                        close_dialog(window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.save_fact(&fact).await }, move |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(_) => {
+                    let back = async move |session: Session| match before {
+                        Some(before) => session.save_fact(&before).await.map(drop),
+                        None => session.remove_fact(id).await,
+                    };
+                    can_undo(back, cx);
+                    close_dialog(window, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -259,7 +249,6 @@ impl Form {
 
 impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let written = self.written(cx);
         let this = cx.weak_entity();
         let audience = visible_to("audience", self.fact.audience, cx, move |audience, _, cx| {
@@ -268,11 +257,8 @@ impl Render for Form {
                 cx.notify();
             });
         });
-        let means = div()
-            .text_caption(&style)
-            .text_color(style.colors.text_secondary)
-            .child(seen_by_means(self.fact.audience, cx));
-        let save = Button::new("save", "Save")
+        let means = form_words(seen_by_means(self.fact.audience, cx), cx);
+        let save = Button::new("save", if self.before.is_some() { "Save" } else { "Add" })
             .kind(Kind::Primary)
             .needs((written.name.is_empty() || written.value.is_empty()).then_some("Fill in both fields"))
             .busy(self.busy)
@@ -280,6 +266,7 @@ impl Render for Form {
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let delete = self.before.is_some().then(|| {
             Button::new("delete", "Delete")
+                .kind(Kind::Danger)
                 .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx)))
                 .into_any_element()
         });
@@ -287,10 +274,13 @@ impl Render for Form {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(Field::new(&self.name, "Label"))
-            .child(LongField::new(&self.value, "Details").height(px(64.)))
-            .child(Field::new(&self.category, "Category (optional)"))
-            .child(div().flex().flex_col().gap(px(6.)).child(audience).child(means))
+            .child(
+                FormGroup::new()
+                    .child(Field::new(&self.name, "Label"))
+                    .child(LongField::new(&self.value, "Details").height(px(64.)))
+                    .child(Field::new(&self.category, "Category (optional)")),
+            )
+            .child(FormGroup::new().child(div().w_full().child(audience).child(means)))
             .child(
                 smooth("trouble")
                     .in_gap(px(16.))

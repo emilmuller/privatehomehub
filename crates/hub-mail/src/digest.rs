@@ -6,12 +6,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use hub_ai::{Message, Stop, ToolDefinition};
+use hub_ai::ToolDefinition;
 use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
     Audience,
     calendar::{AgendaRequest, Calendar, CalendarContent, EventDetails, EventStatus, Occurrence, When},
-    mail::{Author, DayPlan, MailAccess, Overview, OverviewLine, ReplyIdea, Thread},
+    mail::{Author, DayPlan, Overview, OverviewLine, ReplyIdea, Thread},
 };
 use jiff::{
     Timestamp, ToSpan,
@@ -26,7 +26,7 @@ use crate::{
     Mail, MailError, Purpose, Reader, Result,
     awaiting::follow_up,
     history::By,
-    store::{LONG, MailboxRow, Store},
+    store::{LONG, Store},
     text,
 };
 
@@ -266,8 +266,9 @@ fn tool() -> ToolDefinition {
 impl Mail {
     /// Has the AI read all the conversations that it should.
     pub(crate) async fn read_whole(&self, user: Uuid, store: &Store) -> anyhow::Result<()> {
+        let mailboxes = self.reads_by_itself(user, store).await?;
         loop {
-            let threads = store.undigested(TOGETHER as i64).await?;
+            let threads = store.undigested(&mailboxes, TOGETHER as i64).await?;
             if threads.is_empty() {
                 return Ok(());
             }
@@ -299,10 +300,8 @@ impl Mail {
             None => "It seemed to ask you to do something",
         };
         let purpose = Purpose { title: "Summarized an email conversation", reason: Some(reason) };
-        let answered = (self.0.setup.sorter)(user, purpose, READER, &[tool()], &[Message::user(facts)]).await?;
-        let reply = &answered.reply;
-        let form = reply.calls().find(|call| call.name == "note_down").filter(|_| reply.stop != Stop::Refused);
-        let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok()).unwrap_or_default();
+        let (form, answered): (Form, _) =
+            self.fill_in(user, purpose, (READER, tool()), facts, |_| None).await?;
         let by = wanted.unwrap_or_else(|| By::new(Author::Sorter).because(reason)).asked(&answered);
         store.digested(thread, &Digest::new(form, looked_at, &zone), looked_at, is_asked, &by).await?;
         Ok(())
@@ -312,9 +311,8 @@ impl Mail {
     pub async fn summarize(&self, reader: Reader, thread: Uuid) -> Result<Thread> {
         let store = self.open(reader).await?;
         let line = store.thread(thread).await?.line;
-        self.allow(reader, &store, &[line.mailbox], MailAccess::Organize).await?;
         // Whoever presses the button, the AI reads it.
-        store.mailbox(line.mailbox).await?.allow(MailAccess::Read)?;
+        store.mailbox(line.mailbox).await?.allow()?;
         self.digest(reader.user, &store, line.id, Some(By::sorter_for(reader))).await.map_err(|error| {
             tracing::warn!("The AI could not summarize a conversation: {error:#}");
             MailError::Service("The AI isn't available right now".into())
@@ -336,12 +334,15 @@ impl Mail {
         let mut replies = self.ideas(reader, &store, &ids).await?;
         let mut invitations = self.waiting_invitations(reader, &store, &ids).await?;
         let mailboxes = store.mailboxes().await?;
+        let has_ai = (self.0.setup.has_ai)();
         let to_do = to_do.into_iter().map(|line| {
             let invitation = invitations.remove(&line.id).map(|(mail, invitation)| (mail, Box::new(invitation)));
             // One question at a time.
             let mut replies = replies.remove(&line.id).filter(|_| invitation.is_none()).unwrap_or_default();
-            let access = mailboxes.iter().find(|mailbox| mailbox.id == line.mailbox).map(MailboxRow::access);
-            replies.extend(follow_up(&line, access.unwrap_or(MailAccess::Off)));
+            let is_open = mailboxes.iter().any(|mailbox| mailbox.id == line.mailbox && mailbox.assistant);
+            replies.extend(follow_up(&line, is_open));
+            // Nothing is offered that no one could write.
+            replies.retain(|_| has_ai);
             OverviewLine { replies, invitation, line }
         });
         Ok(Overview { to_do: to_do.collect(), news, newsletters })

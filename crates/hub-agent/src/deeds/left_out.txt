@@ -4,7 +4,6 @@ feature decides here how the AI can use it: with a deed, with a tool, or not at 
 # With the tool agenda
 POST /calendar/agenda
 GET /calendar/events/{id}
-POST /calendar/preview
 GET /calendar/search
 GET /day
 
@@ -31,6 +30,7 @@ GET,POST /ai/conversations/{id}/browser
 
 # With the tool change_data
 POST /calendars/{id}/touch
+POST /wiki/{of}/table
 
 # With the tool change_files
 DELETE /files/{id}
@@ -78,7 +78,6 @@ GET /ai/conversations/{id}
 GET /ai/projects
 GET /ai/projects/{id}/things
 GET /ai/schedules
-GET /ai/skills
 GET /albums
 GET /albums/{id}
 GET /chats
@@ -126,7 +125,12 @@ GET /wiki/memos
 GET /wiki/questions
 GET /wiki/topics
 GET /wiki/{of}/pages/{id}
+GET /wiki/{of}/pages/{id}/file
 GET /wiki/{of}/pages/{id}/history
+
+# With the tool query
+GET /wiki/tables
+GET /wiki/{of}/table
 
 # With the tool read_letter
 POST /papers
@@ -134,9 +138,6 @@ GET /papers/at
 GET /papers/{id}
 POST /papers/{id}/accept
 GET /papers/{id}/pages
-
-# With the tool remove_skill
-POST /ai/skills/remove
 
 # With the tool request_feature
 POST /features
@@ -169,10 +170,6 @@ DELETE /ai/projects/{id}/things/{thing}
 
 # With the tool save_screen
 POST,DELETE /screens/{id}
-
-# With the tool save_skill
-POST /ai/skills/go-back
-POST /ai/skills/history
 
 # With the tool search
 GET,POST /search
@@ -253,7 +250,7 @@ POST /wiki/{of}/pages/{id}/versions/{version}
 DELETE /wiki/{of}/questions/{id}
 POST /wiki/{of}/sources
 
-# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public, and answers to the questions of the AI itself
+# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public or runs code from another home, skills from elsewhere, and answers to the questions of the AI itself
 POST /accounts
 POST /accounts/begin
 POST /accounts/find
@@ -261,6 +258,13 @@ POST /accounts/finish
 GET /accounts/services
 PUT,DELETE /accounts/services/{id}
 POST /accounts/{id}/parts/{part}
+POST /add-ons/requests
+PUT /add-ons/requests/{id}
+POST /add-ons/send
+GET /add-ons/send/{screen}
+DELETE /add-ons/{id}
+POST /add-ons/{id}/add
+POST,DELETE /add-ons/{id}/try
 POST /ai/calls/{id}/answer
 GET /ai/calls/{id}/preview
 POST /ai/ideas/{id}/answer
@@ -271,11 +275,13 @@ GET /ai/own/troubles
 GET,PUT /ai/sees
 GET,DELETE /ai/troubles
 POST /ai/websites
+PATCH /ai/websites/{id}
 POST /ai/websites/{id}/cancel
 POST /ai/websites/{id}/done
 POST /apps
 POST /apps/request
 POST /apps/request/answer
+POST /auth/browser
 DELETE /auth/code
 POST /auth/code/finish
 POST /auth/code/start
@@ -294,6 +300,7 @@ PUT,DELETE /backups/home
 GET /backups/offers
 GET /backups/recovery-key
 POST /backups/{id}/bring-back
+POST /browser/passkey
 POST /computers/arrive
 POST /computers/arrive/{id}
 POST /computers/arrive/{id}/number
@@ -301,12 +308,23 @@ GET /computers/arriving
 DELETE /computers/arriving/{id}
 POST /computers/arriving/{id}/allow
 POST /computers/arriving/{id}/choose
+POST /connectors
+POST /connectors/finish
+POST /connectors/look
+GET,POST,DELETE /connectors/{id}
+POST /connectors/{id}/begin
+POST /connectors/{id}/sign-out
 GET /emergency-access
 PUT,DELETE /emergency-access/contacts/{person}
 POST /emergency-access/contacts/{person}/deny
 POST,DELETE /emergency-access/to/{person}
 GET,POST,PUT /features/{id}/issue
 GET /features/{id}/similar
+POST /packages/look
+POST /packages/open
+POST /packages/{id}/add
+GET /packages/{id}
+GET /packages/{id}/file
 GET,POST /passkeys
 POST /passkeys/finish
 PATCH,DELETE /passkeys/{id}
@@ -318,12 +336,15 @@ GET /people/{id}/devices
 DELETE /people/{id}/devices/{device}
 POST /people/{id}/password-link
 GET,PUT,DELETE /people/{id}/picture
+GET,PUT /contacts/{id}/picture
+PUT /contacts/{id}/picture/person/{person}
 PUT /people/{id}/role
 POST /photos/order/waiting/{space}
 PUT /search/models
 POST /setup/backups
 POST /setup/restore
 POST /sources
+POST /wiki/{of}/questions/{id}
 
 # Only the apps: the chats are end-to-end encrypted, and the keys are on the devices of the people
 POST /chats
@@ -355,7 +376,6 @@ POST,PUT,DELETE /old-chats/{id}
 GET,PUT /old-chats/{id}/pages/{page}
 
 # Nothing to do there: how the apps show things, keep up to date and move files
-POST /access
 POST /access/now
 GET /ai/at-home
 POST /ai/computer/asked/{id}
@@ -421,6 +441,7 @@ GET /live
 GET /mail/counts
 GET /mail/drafts/{id}/original
 GET /mail/drafts/{id}/original/pictures/{number}
+GET /mail/logos/{id}
 GET /mail/mails/{id}/page
 GET /mail/mails/{id}/pictures/{number}
 POST /mail/news
@@ -434,12 +455,14 @@ PUT /posts/looked
 GET /posts/said
 GET /screens/glances
 GET /screens/showing/{thing}
+GET /screens/widgets
 POST /uploads
 GET,PATCH,DELETE /uploads/{id}
 POST /uploads/{id}/finish
 POST /wiki/{of}/pages/{id}/lines/{line}
 
 # Other homes and other programs ask for these
+POST /add-ons
 ANY /.well-known/caldav
 GET /.well-known/oauth-authorization-server
 GET /.well-known/oauth-protected-resource

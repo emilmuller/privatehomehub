@@ -2,14 +2,22 @@
 //!
 //! Every line keeps its own place, because people change, move and settle single lines.
 
+pub mod subjects;
+pub mod tree;
+pub mod writing;
+
 use std::collections::BTreeSet;
 
 use hub_protocol::{
     Audience,
-    wiki::{LinePart, WikiLine, WikiPage, WikiValueNow},
+    wiki::{LinePart, WikiLine, WikiMemo, WikiPage, WikiValueNow},
     wiki_data::{LiveBlock, fence},
 };
+use hub_words::{Region, capital};
+use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
+
+use crate::wiki_sources::{details, short, title};
 
 /// Where a click in the text leads. The text has only the place of it in a list, see [`target`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,14 +70,19 @@ pub fn target<'a>(url: &str, targets: &'a [Target]) -> Option<&'a Target> {
 /// A page while it is taken apart.
 struct Work<'a> {
     page: &'a WikiPage,
-    /// What each of its sources is called for whoever reads it.
-    numbers: &'a [u32],
+    /// What each of its sources is called for whoever reads it. Nothing if one person wrote the whole page, because then a
+    /// number at every line would say nothing.
+    numbers: Option<&'a [u32]>,
     targets: Vec<Target>,
 }
 
 /// `numbers` are those of [`crate::wiki_sources::numbers`].
 pub fn pieces(page: &WikiPage, numbers: &[u32]) -> (Vec<Piece>, Vec<Target>) {
-    let mut work = Work { page, numbers, targets: Vec::new() };
+    let is_by_one = page
+        .sources
+        .first()
+        .is_some_and(|first| page.sources.iter().all(|source| source.kind == "hand" && source.by == first.by));
+    let mut work = Work { page, numbers: (!is_by_one).then_some(numbers), targets: Vec::new() };
     let conflicts = conflicts(&page.lines);
     let mut told: BTreeSet<u32> = BTreeSet::new();
     let mut pieces = Vec::new();
@@ -215,11 +228,16 @@ impl Work<'_> {
 
     /// The numbers of the sources, small and raised.
     fn notes(&mut self, line: &WikiLine) -> String {
+        let Some(numbers) = self.numbers else { return String::new() };
+        // Such as the rule of a table, which would be none any more.
+        if !line.text.contains(char::is_alphanumeric) {
+            return String::new();
+        }
         let mut shown = Vec::new();
         let mut marks = Vec::new();
         for cite in &line.sources {
             let at = (cite.source as usize).checked_sub(1);
-            let number = at.and_then(|at| self.numbers.get(at)).copied().unwrap_or(cite.source);
+            let number = at.and_then(|at| numbers.get(at)).copied().unwrap_or(cite.source);
             if shown.contains(&number) {
                 continue;
             }
@@ -308,14 +326,68 @@ pub enum Change {
     Add { after: Option<u32>, text: String },
 }
 
+/// Who changed something, and when. Nobody means that the assistant did.
+pub fn edited(by: Option<&str>, at: Timestamp, now: &ZonedDateTime, region: &Region) -> String {
+    match by {
+        Some(by) => format!("Edited by {by} {}", region.ago(at, now)),
+        None => format!("Updated automatically {}", region.ago(at, now)),
+    }
+}
+
+/// What a line rests on, in short. That is what tells somebody which of two is right.
+pub fn known_from(page: &WikiPage, line: &WikiLine, now: &ZonedDateTime, region: &Region) -> String {
+    match line.sources.first().and_then(|cite| writing::source(page, cite.source)) {
+        Some(source) => format!("{} · {}", title(source), details(source, now.time_zone())),
+        None => edited(line.by.as_deref(), line.at, now, region),
+    }
+}
+
+/// Who said what the assistant remembers, when, and what became of it.
+pub fn memory(memo: &WikiMemo, now: &ZonedDateTime, region: &Region) -> String {
+    let mut about: Vec<String> = memo.by.iter().cloned().collect();
+    about.push(region.ago(memo.at, now));
+    if memo.outside {
+        about.push("From outside your home".into());
+    }
+    if memo.private {
+        about.push("Not used in shared chats".into());
+    }
+    if !memo.pages.is_empty() {
+        about.push(format!("Used in {}", memo.pages.join(", ")));
+    }
+    capital(&about.join(" · "))
+}
+
+/// The words that it was taken from, if they are others.
+pub fn quote(memo: &WikiMemo) -> Option<String> {
+    (!memo.quote.is_empty() && memo.quote != memo.text).then(|| format!("“{}”", short(&memo.quote)))
+}
+
+/// `[[name]]` and `[[name|words]]` as emphasised words.
+pub fn plain_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("[[") {
+        out.push_str(before);
+        let Some((link, more)) = after.split_once("]]") else {
+            out.push_str("[[");
+            rest = after;
+            continue;
+        };
+        out.push_str(&format!("**{}**", link.rsplit('|').next().unwrap_or(link).trim()));
+        rest = more;
+    }
+    out + rest
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hub_protocol::wiki::{WikiCard, WikiCite, WikiLink, WikiMention, WikiValue};
     use jiff::Timestamp;
 
     use super::*;
 
-    fn page(lines: &[(&str, &[u32], Option<u32>)]) -> WikiPage {
+    pub fn page(lines: &[(&str, &[u32], Option<u32>)]) -> WikiPage {
         let mut gap = false;
         let mut all = Vec::new();
         for (text, sources, against) in lines {
@@ -357,6 +429,8 @@ mod tests {
             text: String::new(),
             links: vec![WikiLink { name: "Football".into(), of: Audience::Private, page: Uuid::max() }],
             linked_from: vec![],
+            files: vec![],
+            origin: None,
             values: vec![],
         }
     }
@@ -448,6 +522,25 @@ mod tests {
     }
 
     #[test]
+    fn a_page_by_one_person_has_no_numbers() {
+        let mut page = page(&[("One", &[1], None), ("", &[], None), ("Two", &[2], None)]);
+        let hand = |by: &str| crate::wiki::writing::tests::by_hand(1, by);
+        page.sources = vec![hand("Emma"), hand("Emma")];
+        assert_eq!(texts(&pieces(&page, &[1, 2]).0), ["One\n", "Two\n"]);
+        page.sources[1] = hand("Leo");
+        assert!(texts(&pieces(&page, &[1, 2]).0).iter().all(|text| text.contains("<sup>")));
+    }
+
+    #[test]
+    fn the_rule_of_a_table_has_no_numbers() {
+        let page =
+            page(&[("| Day | What |", &[1], None), ("|---|:--|", &[1], None), ("| Monday | Football |", &[1], None)]);
+        let text = texts(&pieces(&page, &[1]).0).concat();
+        assert!(text.contains("\n|---|:--|\n"), "{text}");
+        assert!(text.contains("wiki:0"));
+    }
+
+    #[test]
     fn what_contradicts_each_other_stands_together() {
         let page = page(&[
             ("The oven is from 2019", &[], None),
@@ -502,5 +595,10 @@ mod tests {
             [next(Some(1)), next(Some(2)), next(Some(3)), next(Some(4)), next(None)],
             ["* [ ] ", "* [ ] ", "- ", "", ""]
         );
+    }
+
+    #[test]
+    fn links_become_words() {
+        assert_eq!(plain_links("The [[garden]] and [[Anna|her]] plants [["), "The **garden** and **her** plants [[");
     }
 }

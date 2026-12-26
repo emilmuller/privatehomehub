@@ -4,13 +4,15 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, failure, online, open_address};
-use hub_client::protocol::features::{FeatureRequest, KnownIssue, NewIssue, PrivateKind, PrivateWord, private_in};
+use hub_app::{Account, AskHub, failure, online, open_address};
+use hub_client::protocol::features::{FeatureRequest, KnownIssue, NewIssue, PrivateWord, private_in};
 use hub_ui::{
-    ActiveStyle, Button, Field, Kind, Link, LongField, Notice, Style, StyledText, Tone, close_dialog, dialog_buttons,
-    open_dialog, progress_ring, smooth,
+    ActiveStyle, Button, Field, FormGroup, Kind, Link, LongField, Notice, Style, StyledText, Tone, close_dialog,
+    dialog_buttons, intro, open_dialog, progress_ring, smooth,
 };
 use uuid::Uuid;
+
+use crate::has_private;
 
 pub fn create(request: &FeatureRequest, repository: String, window: &mut Window, cx: &mut App) {
     let id = request.id;
@@ -38,20 +40,16 @@ impl Issue {
         let body = cx.new(|cx| TextareaState::new(window, cx));
         cx.observe(&body, |_, _, cx| cx.notify()).detach();
         let session = Account::session(cx);
-        let draft = online(cx, async move { session.issue_draft(id).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let draft = draft.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                match draft {
-                    Ok(draft) => {
-                        this.title.update(cx, |field, cx| field.set_value(draft.title, window, cx));
-                        this.body.update(cx, |field, cx| field.set_value(draft.body, window, cx));
-                        (this.private, this.is_there) = (draft.private, true);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.issue_draft(id).await }, |this, draft, window, cx| {
+            match draft {
+                Ok(draft) => {
+                    this.title.update(cx, |field, cx| field.set_value(draft.title, window, cx));
+                    this.body.update(cx, |field, cx| field.set_value(draft.body, window, cx));
+                    (this.private, this.is_there) = (draft.private, true);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         let session = Account::session(cx);
@@ -88,20 +86,16 @@ impl Issue {
         };
         (self.busy, self.trouble) = (true, None);
         let (session, id) = (Account::session(cx), self.id);
-        let answer = online(cx, async move { session.issue_page(id, &issue).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(page) => {
-                        open_address(&page.url, cx);
-                        close_dialog(window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, async move { session.issue_page(id, &issue).await }, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(page) => {
+                    open_address(&page.url, cx);
+                    close_dialog(window, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -109,16 +103,12 @@ impl Issue {
 
     fn follow(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
         let (session, id) = (Account::session(cx), self.id);
-        let answer = online(cx, async move { session.follow_issue(id, Some(number)).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                match answer {
-                    Ok(_) => close_dialog(window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask_in(window, async move { session.follow_issue(id, Some(number)).await }, |this, answer, window, cx| {
+            match answer {
+                Ok(_) => close_dialog(window, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -126,15 +116,7 @@ impl Issue {
     /// What somebody may not want everyone to know.
     fn warning(&self, cx: &App) -> Option<Notice> {
         let text = format!("{}\n{}", self.title.read(cx).value(), self.body.read(cx).value());
-        let found = private_in(&text, &self.private);
-        let what = |private: &PrivateWord| match private.is {
-            PrivateKind::Name => format!("{}, the name of someone at home", private.word),
-            PrivateKind::Address => format!("{}, a part of your address", private.word),
-            PrivateKind::Email => format!("{}, an email address", private.word),
-            PrivateKind::Phone => format!("{}, a phone number", private.word),
-        };
-        let list: Vec<String> = found.iter().map(what).collect();
-        (!list.is_empty()).then(|| Notice::new(Tone::Caution, "This text has private details").text(list.join("\n")))
+        has_private(&private_in(&text, &self.private))
     }
 
     fn similar(&self, style: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -190,9 +172,12 @@ impl Render for Issue {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(div().text_note(&style).text_color(style.colors.text_secondary).child(about))
-            .child(Field::new(&self.title, "Title"))
-            .child(LongField::new(&self.body, "Description").height(px(220.)))
+            .child(intro(about, cx))
+            .child(
+                FormGroup::new()
+                    .child(Field::new(&self.title, "Title"))
+                    .child(LongField::new(&self.body, "Description").height(px(220.))),
+            )
             .child(smooth("warning").in_gap(px(16.)).children(self.warning(cx)))
             .child(smooth("similar").in_gap(px(16.)).children(similar))
             .child(

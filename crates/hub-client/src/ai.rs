@@ -4,12 +4,12 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEffort, AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
-        AutonomySettings, BeginSignIn, Begun, ChatStep, ChooseEffort, ChooseForUse, ChooseModel, Content, Conversation,
-        ConversationChange, ConversationDetails, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee,
-        LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
-        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
+        Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort, ChooseForUse,
+        ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails, FirstWords, Helper,
+        HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask,
+        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
-        handling::{Handled, Handling, SetHandling},
+        handling::{Handled, Handling},
     },
     changes::DeletedBy,
     data::ChatCopy,
@@ -180,12 +180,13 @@ impl Ai {
         let path = format!("/ai/conversations/{conversation}/browser");
         // A copy for later would wait for the end.
         let bytes = self.0.send_large(Method::GET, &path, |request| request).await?.bytes_stream();
-        let begin = (Box::pin(bytes), Unpack::default());
-        Ok(futures::stream::unfold(begin, |(mut bytes, mut unpack)| async move {
+        let begin = Some((Box::pin(bytes), Unpack::default()));
+        Ok(futures::stream::unfold(begin, |rest| async move {
+            let (mut bytes, mut unpack) = rest?;
             loop {
                 match unpack.take() {
-                    Some(Glimpse::News(BrowserNews::Gone)) => return None,
-                    Some(glimpse) => return Some((glimpse, (bytes, unpack))),
+                    Some(gone @ Glimpse::News(BrowserNews::Gone)) => return Some((gone, None)),
+                    Some(glimpse) => return Some((glimpse, Some((bytes, unpack)))),
                     None => unpack.push(&bytes.next().await?.ok()?),
                 }
             }
@@ -247,7 +248,7 @@ impl Ai {
 
     pub async fn say(&self, conversation: Uuid, text: &str) -> Result<Queued, Error> {
         let content = vec![Content::Text { text: text.into() }];
-        let time_zone = jiff::tz::TimeZone::system().iana_name().map(str::to_owned);
+        let time_zone = Some(time_zone());
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
     }
 
@@ -336,7 +337,7 @@ impl Ai {
         self.with(Method::PATCH, &format!("/schedules/{id}"), change).await
     }
 
-    pub async fn remove_schedule(&self, id: Uuid) -> Result<(), Error> {
+    pub async fn remove_schedule(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/schedules/{id}"), &()).await
     }
 
@@ -345,10 +346,6 @@ impl Ai {
         let session = &self.0;
         let topic = [("topic", topic.to_string())];
         read(session.send(Method::GET, "/ai/handling", |request| request.query(&topic)).await?).await
-    }
-
-    pub async fn turn_handling(&self, topic: &Topic, is_on: bool) -> Result<Handling, Error> {
-        self.with(Method::PUT, "/handling", &SetHandling { topic: topic.clone(), is_on }).await
     }
 
     /// What the AI did about one thing that came in, such as a conversation by mail.
@@ -365,6 +362,11 @@ impl Ai {
     /// How much the AI does without being asked in this person's own things.
     pub async fn choose_autonomy(&self, settings: &AutonomySettings) -> Result<(), Error> {
         self.with(Method::PUT, "/autonomy", settings).await
+    }
+
+    /// The same in one place, such as a mailbox. With no level it is as in everything.
+    pub async fn choose_level(&self, topic: Topic, level: Option<Autonomy>) -> Result<(), Error> {
+        self.with(Method::PUT, "/autonomy/area", &ChooseLevel { topic, level }).await
     }
 
     /// What the owner decides about that for everyone.
@@ -401,24 +403,6 @@ impl Ai {
         self.with(Method::PUT, "/in-view", &InView { conversation }).await
     }
 
-    /// How the AI does things, and how it behaves.
-    pub async fn skills(&self) -> Result<Vec<Skill>, Error> {
-        self.get("/skills").await
-    }
-
-    /// Every version there ever was, newest first.
-    pub async fn skill_history(&self, skill: &SkillName) -> Result<Vec<SkillVersion>, Error> {
-        self.post("/skills/history", skill).await
-    }
-
-    pub async fn skill_go_back(&self, to: &SkillGoBack) -> Result<(), Error> {
-        self.post("/skills/go-back", to).await
-    }
-
-    pub async fn remove_skill(&self, skill: &SkillName) -> Result<(), Error> {
-        self.post("/skills/remove", skill).await
-    }
-
     /// Lets the AI put the wikis in order now, the one of this person and the one of the family, instead of waiting until it
     /// does that by itself.
     pub async fn tidy(&self) -> Result<(), Error> {
@@ -439,9 +423,15 @@ impl Ai {
         self.get("/websites").await
     }
 
-    /// Opens a page to sign in on. It is used like the one of a conversation, under the id of the website.
-    pub async fn begin_sign_in(&self, address: &str) -> Result<Website, Error> {
-        self.post("/websites", &BeginSignIn { address: address.into() }).await
+    /// Opens a page to sign in on, for a call that waits for it if there is one. It is used like the page of a
+    /// conversation, under the id of the website.
+    pub async fn begin_sign_in(&self, address: &str, call: Option<Uuid>) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call, by_hand: false }).await
+    }
+
+    /// The same for somebody who wants to look at the website, or to do it all themselves.
+    pub async fn open_website(&self, address: &str) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into(), call: None, by_hand: true }).await
     }
 
     /// The person is done, so the AI can use the website as them from now on.
@@ -452,6 +442,11 @@ impl Ai {
     /// Closes the page. Everything stays as it was before.
     pub async fn cancel_sign_in(&self, website: Uuid) -> Result<(), Error> {
         self.post(&format!("/websites/{website}/cancel"), &()).await
+    }
+
+    /// What the AI may do there, and which one reads it.
+    pub async fn change_website(&self, website: Uuid, change: &ChangeWebsite) -> Result<Website, Error> {
+        self.with(Method::PATCH, &format!("/websites/{website}"), change).await
     }
 
     /// Signs out of a website and removes everything that is left of it on the hub.
