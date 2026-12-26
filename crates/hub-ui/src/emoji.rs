@@ -21,6 +21,7 @@ pub struct Picture {
     emoji: Option<&'static Emoji>,
     ours: Option<Icon>,
     size: Pixels,
+    is_grey: bool,
     style: StyleRefinement,
 }
 
@@ -31,12 +32,18 @@ impl Picture {
 
     /// Exactly as others see it, for where people choose what to send.
     pub fn as_sent(emoji: &str) -> Self {
-        Self { emoji: hub_emoji::find(emoji), ours: None, size: px(16.), style: StyleRefinement::default() }
+        Self { emoji: hub_emoji::find(emoji), ours: None, size: px(16.), is_grey: false, style: StyleRefinement::default() }
     }
 
     /// It is drawn for exactly this size. Below 12, nobody can tell what it is.
     pub fn size(mut self, size: Pixels) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Without its colors, for where everything is white, such as a pane on Home over a photo.
+    pub fn grey(mut self, is_grey: bool) -> Self {
+        self.is_grey = is_grey;
         self
     }
 }
@@ -49,15 +56,16 @@ impl Styled for Picture {
 
 impl RenderOnce for Picture {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { emoji, ours, size, style } = self;
+        let Self { emoji, ours, size, is_grey, style } = self;
         let scale = window.scale_factor();
         let pixels = (f32::from(size) * scale).round() as u32;
         let content = emoji.filter(|_| pixels > 0).map(|emoji| {
             if let Some(ours) = ours {
-                return ours.size(size).into_any_element();
+                let ink = window.text_style().color;
+                return ours.size(size).when(is_grey, |this| this.text_color(ink)).into_any_element();
             }
             match painted(emoji.as_str(), pixels, Lead::default(), || hub_emoji::svg(emoji, pixels), cx) {
-                Some(image) => img(image).size(px(pixels as f32 / scale)).into_any_element(),
+                Some(image) => img(image).size(px(pixels as f32 / scale)).grayscale(is_grey).into_any_element(),
                 // Newer than our pictures, so the system draws it.
                 None => div().text_emoji(size).text_as_sign(0.84, size).child(emoji.as_str()).into_any(),
             }

@@ -1,20 +1,24 @@
-//! What a tile on Home is made of. Each part of the app draws its own, in as much room as there is, and all of them have
-//! the same edges, names and large numbers.
+//! What a pane on Home is made of, like a widget on a Mac. Each part of the app draws its own, and all of them have the same
+//! edges, names, rows and large numbers. On a photo everything on them is white, as on clear glass there.
 
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, Role, SharedString, Size, Window, div, px, size};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Pixels, Role, SharedString, Size, Window, div, px, size,
+};
 
-use crate::{ActiveStyle, Icon, StyledText, button::OnClick, focus::KeyboardFocus, high};
+use crate::{ActiveStyle, Icon, StyledText, button::OnClick, focus::KeyboardFocus, high, icon::SizedIcon};
 
-/// The corners of a tile.
+/// The corners of a pane.
 pub const TILE_RADIUS: Pixels = px(22.);
 /// From its edges to what is in it.
-const ASIDE: Pixels = px(16.);
-const ABOVE: Pixels = px(13.);
+const ASIDE: Pixels = px(18.);
+const ABOVE: Pixels = px(16.);
+/// Below its name.
+const UNDER_NAME: Pixels = px(8.);
 
-/// All of a tile leads somewhere, and lights up under the pointer. What is in it can still have buttons of its own.
+/// All of a pane leads somewhere. What is in it can still have rows and buttons of its own.
 #[derive(IntoElement)]
 pub struct HomeTile {
     id: ElementId,
@@ -33,14 +37,19 @@ impl HomeTile {
         Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click) }
     }
 
-    /// How much of a tile is for what it shows.
+    /// How much of a pane is for what it shows below its name.
     pub fn inside(room: Size<Pixels>) -> Size<Pixels> {
-        size(room.width - ASIDE * 2., room.height - ABOVE * 2.)
+        size(room.width - ASIDE * 2., room.height - ABOVE * 2. - high(TILE_NAME) - UNDER_NAME)
     }
 
-    /// Whether it is as high as two tiles or more, with room for a name above what it shows.
-    pub fn is_tall(room: Size<Pixels>) -> bool {
-        room.height >= high(170.)
+    /// How many rows fit below its name that are this high.
+    pub fn rows(room: Size<Pixels>, row: Pixels) -> usize {
+        ((Self::inside(room).height + px(1.)) / row).floor().max(1.) as usize
+    }
+
+    /// The same for one without a name, because what it shows says enough.
+    pub fn rows_alone(room: Size<Pixels>, row: Pixels) -> usize {
+        ((room.height - ABOVE * 2. + px(1.)) / row).floor().max(1.) as usize
     }
 }
 
@@ -53,7 +62,6 @@ impl ParentElement for HomeTile {
 impl RenderOnce for HomeTile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let on_click = self.on_click;
         div()
@@ -67,8 +75,7 @@ impl RenderOnce for HomeTile {
             .px(ASIDE)
             .py(ABOVE)
             .rounded(TILE_RADIUS)
-            .hover(|this| this.bg(c.subtle_hover))
-            .active(|this| this.bg(c.subtle_pressed))
+            .active(|this| this.bg(style.colors.subtle_pressed))
             .track_focus(&focus.handle)
             .on_click(move |event, window, cx| on_click(event, window, cx))
             .children(self.children)
@@ -76,59 +83,73 @@ impl RenderOnce for HomeTile {
     }
 }
 
-/// The name of a tall tile, above what it shows. `more` stands at the end of the line.
-pub fn tile_name(icon: Icon, name: impl Into<SharedString>, more: Option<AnyElement>, cx: &App) -> Div {
-    let style = cx.style();
-    let name = div().text_strong(&style).text_color(style.colors.text_secondary).truncate().child(name.into());
+/// How high the name of a pane is, for [`high`].
+const TILE_NAME: f32 = 18.;
+
+/// The name of a pane, above what it shows. `more` stands at the end of the line.
+pub fn tile_name(name: impl Into<SharedString>, more: Option<AnyElement>, cx: &App) -> Div {
+    let name = div().flex_1().min_w_0().truncate().child(name.into());
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(8.))
-        .h(TILE_NAME)
-        .mb(px(8.))
-        .child(icon.size(px(18.)).painted())
-        .child(div().flex_1().min_w_0().child(name))
+        .h(high(TILE_NAME))
+        .mb(UNDER_NAME)
+        .text_caption(&cx.style())
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(name)
         .children(more)
 }
 
-/// How high [`tile_name`] is. There are 8 pixels below it.
-pub const TILE_NAME: Pixels = px(20.);
-
-/// A large number with a line of words below it, and a picture at the end. In the middle of a low tile.
+/// A large number with a line or two of words below it, at the bottom of a pane, and its picture above.
 pub fn tile_figure(
+    picture: impl IntoElement,
     figure: impl Into<SharedString>,
     words: impl Into<SharedString>,
-    picture: impl IntoElement,
     cx: &App,
 ) -> Div {
-    let style = cx.style();
-    let words = div().text_caption(&style).line_clamp(2).text_ellipsis().child(words.into());
-    let said = div().flex_1().min_w_0().child(large_number(figure, px(30.), cx)).child(words);
-    div().size_full().flex().items_center().gap(px(12.)).child(said).child(picture)
+    let words = div().text_caption(&cx.style()).line_clamp(2).text_ellipsis().child(words.into());
+    let picture = div().flex().flex_1().min_h_0().child(picture);
+    div().flex().flex_col().flex_1().min_h_0().child(picture).child(large_number(figure, px(36.), cx)).child(words)
 }
 
-/// A number that is what a tile is about, such as how warm it is.
+/// A number that is what a pane is about, such as how warm it is.
 pub fn large_number(figure: impl Into<SharedString>, letters: Pixels, cx: &App) -> Div {
-    div().flex_none().heading(&cx.style(), letters).child(figure.into())
+    // Its first digit begins where the words below it do.
+    div().flex_none().ml(letters * -0.04).heading(&cx.style(), letters).child(figure.into())
 }
 
-/// What is the matter, with a picture before it and a sentence below it. In the middle of a tile with this much `room`.
-pub fn tile_message(
+/// One of several things in a pane: a picture, what is the matter, a line about it, and what somebody can do.
+pub fn tile_row(
     picture: impl IntoElement,
     title: impl Into<SharedString>,
     words: impl Into<SharedString>,
-    room: Size<Pixels>,
+    color: Hsla,
+    end: Option<AnyElement>,
     cx: &App,
 ) -> Div {
+    let (style, words) = (cx.style(), words.into());
+    let title = div().truncate().text_strong(&style).child(title.into());
+    let words = (!words.is_empty()).then(|| div().truncate().text_caption(&style).text_color(color).child(words));
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(12.))
+        .child(tile_picture(picture))
+        .child(div().flex_1().min_w_0().child(title).children(words))
+        .children(end)
+}
+
+/// The picture of something in a pane. On a photo it is white, so that the glass stays calm, and in its own colors
+/// elsewhere.
+pub fn tile_icon(icon: Icon, size: Pixels, cx: &App) -> SizedIcon {
     let style = cx.style();
-    let words = words.into();
-    let title = div().text_strong(&style).line_clamp(2).text_ellipsis().child(title.into());
-    let words = (!words.is_empty()).then(|| {
-        let words = div().line_clamp(2).text_ellipsis().child(words);
-        // In a small tile there is room for two lines of each then.
-        if room.width < px(320.) { words.text_caption(&style) } else { words.text_note(&style) }
-    });
-    let said = div().flex_1().min_w_0().child(title).children(words);
-    div().size_full().flex().items_center().gap(px(12.)).child(picture).child(said)
+    if style.on_photo { icon.size(size).text_color(style.colors.text) } else { icon.size(size).painted() }
+}
+
+/// Room for a picture, so that everything beside pictures of any shape begins at the same place.
+pub fn tile_picture(picture: impl IntoElement) -> Div {
+    div().flex().flex_none().size(px(28.)).items_center().justify_center().child(picture)
 }

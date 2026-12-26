@@ -56,7 +56,7 @@ async fn everybody_decides_what_is_on_their_own_home() {
     assert!(plain.things.iter().any(|placed| placed.thing == location), "{plain:#?}");
     assert!(find(&page(&anna).await, HomeKind::SetUp).is_none());
 
-    let never = wish(HomeKind::Day, Wish { show: Some(false), ..Wish::default() });
+    let never = wish(HomeKind::Day, Wish { show: Some(false) });
     let before = emil.want_on_home(&never).await.unwrap();
     assert_eq!(before.wish, Wish::default());
     let without = page(&emil).await;
@@ -84,7 +84,7 @@ async fn everybody_decides_what_is_on_their_own_home() {
     let choice = Choice { theme: "northern-lights".into(), ..Choice::default() };
     emil.choose_theme(&choice).await.unwrap();
     assert_eq!(behind(&page(&emil).await), Some(Some(true)));
-    emil.want_on_home(&wish(HomeKind::Theme, Wish { show: Some(false), ..Wish::default() })).await.unwrap();
+    emil.want_on_home(&wish(HomeKind::Theme, Wish { show: Some(false) })).await.unwrap();
     assert_eq!(behind(&page(&emil).await), None);
     emil.choose_theme(&Choice { without: vec!["christmas".into()], ..choice }).await.unwrap();
     assert_eq!(behind(&page(&emil).await), None);
@@ -178,9 +178,9 @@ async fn the_assistant_chooses_once_for_each_situation() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(heard.lock().await.len(), 1, "it is asked once");
 
-    // What is decided by hand counts at once, and nothing else moves.
-    emil.want_on_home(&wish(HomeKind::Day, Wish { show: Some(true), place: Some(0), size: None })).await.unwrap();
-    let by_hand = page(&emil).await;
-    let by_hand: Vec<_> = cards(&by_hand).into_iter().map(|placed| (placed.thing.kind, placed.by)).collect();
-    assert_eq!(by_hand, [(HomeKind::Day, ChosenBy::Person), (HomeKind::Upcoming, ChosenBy::Assistant)]);
+    // What somebody asks for is there at once, and nothing else moves.
+    emil.want_on_home(&wish(HomeKind::Day, Wish { show: Some(true) })).await.unwrap();
+    let asked = page(&emil).await;
+    let asked: Vec<_> = cards(&asked).into_iter().map(|placed| (placed.thing.kind, placed.by)).collect();
+    assert_eq!(asked, [(HomeKind::Upcoming, ChosenBy::Assistant), (HomeKind::Day, ChosenBy::Person)]);
 }

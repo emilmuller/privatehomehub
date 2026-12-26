@@ -1,16 +1,14 @@
-//! The day as a line: how light it is, what is on, and where it is now. Home has one for whoever looks, and one for each
-//! of the family.
+//! The day of each of the family as a line on Home: how light it is, what is on, and where it is now.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, Hsla, Pixels, Size, Window, div, point, px, relative};
-use hub_app::Account;
 use hub_calendar_ui::{
-    LINE, Plan, Tint,
+    Plan, Tint,
     board::{about, span},
     day, open_event, show_family,
 };
 use hub_client::protocol::{Person, calendar::Look};
-use hub_ui::{ActiveStyle, Avatar, HomeTile, Icon, StyledText, TILE_NAME, region, tile_name};
+use hub_ui::{ActiveStyle, Avatar, HomeTile, StyledText, region, tile_name};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -71,16 +69,6 @@ fn plans(today: &Today, cx: &App) -> Vec<(Plan, (f32, f32))> {
     plans.filter(|(_, (from, until))| until - from < 24.).collect()
 }
 
-/// The day of whoever looks, with the hours below it. It is [`LINE`] high.
-pub fn my_day(today: &Today, cx: &App) -> AnyElement {
-    let me = cx.global::<Account>().me.person.id;
-    let plans = plans(today, cx);
-    let hours = Hours::around(plans.iter().map(|(_, when)| *when));
-    let now = now(today, hours).map(|at| mark(at, cx));
-    let line = line(today, &plans, me, hours, cx).children(now);
-    div().h(LINE).child(line).child(below(hours, cx)).into_any_element()
-}
-
 /// Everybody's day, each on a line of their own. None as long as nobody is known.
 pub fn schedule(today: &Today, room: Size<Pixels>, cx: &App) -> Option<AnyElement> {
     let people = today.people(cx);
@@ -88,9 +76,7 @@ pub fn schedule(today: &Today, room: Size<Pixels>, cx: &App) -> Option<AnyElemen
         return None;
     }
     let date = today.date();
-    let inside = HomeTile::inside(room);
-    let is_tall = HomeTile::is_tall(room);
-    let height = inside.height - HOURS - if is_tall { TILE_NAME + px(8.) } else { px(0.) };
+    let height = HomeTile::inside(room).height - HOURS;
     let most = (height / ROW).floor().max(1.) as usize;
     let row = (height / people.len().min(most) as f32).floor().clamp(ROW, ROOMY);
     let plans = plans(today, cx);
@@ -113,16 +99,10 @@ pub fn schedule(today: &Today, room: Size<Pixels>, cx: &App) -> Option<AnyElemen
     let rows = div().relative().flex_none().child(rows).children(now);
     let go = move |_: &ClickEvent, _: &mut Window, cx: &mut App| show_family(date, cx);
     let tile = HomeTile::new("family-schedule", "Family schedule", go);
-    if !is_tall {
-        return Some(tile.child(div().size_full().flex().flex_col().justify_center().child(rows)).into_any_element());
-    }
     // In the evening it is about the next day already.
     let now = ZonedDateTime::now().date();
-    let other = (date != now).then(|| {
-        let name = div().flex_none().text_caption(&cx.style()).child(day(date, now));
-        name.into_any_element()
-    });
-    Some(tile.child(tile_name(Icon::People, "Family schedule", other, cx)).child(rows).into_any_element())
+    let other = (date != now).then(|| div().flex_none().child(day(date, now)).into_any_element());
+    Some(tile.child(tile_name("Family schedule", other, cx)).child(rows).into_any_element())
 }
 
 /// The day of one person. A click on something that is on opens that.

@@ -24,29 +24,19 @@ impl Offers for Notices {
     }
 }
 
-/// They are in order already.
+/// They are in order already. What is private is only in the list of notifications, which counts it.
 pub fn all(notices: &[Notice]) -> Vec<Offer> {
     let (matter, note): (Vec<_>, Vec<_>) =
         notices.iter().filter(|notice| !notice.private).partition(|notice| notice.weight > Weight::Note);
-    let mut offers: Vec<Offer> = matter.into_iter().take(MOST).chain(note.into_iter().take(1)).map(offer).collect();
-    let private = notices.iter().filter(|notice| notice.private && notice.weight > Weight::Note).count();
-    if private > 0 {
-        let why = match private {
-            1 => "1 private item needs attention".to_owned(),
-            many => format!("{many} private items need attention"),
-        };
-        let offer = Offer::new(HomeKind::Private, "Private items", &[HomeSize::Small]);
-        offers.push(offer.facts(why.clone()).worth(Worth::Matters, why));
-    }
-    offers
+    matter.into_iter().take(MOST).chain(note.into_iter().take(1)).map(offer).collect()
 }
 
 fn offer(notice: &Notice) -> Offer {
     let (worth, sizes, why): (_, &'static [HomeSize], _) = match notice.weight {
         Weight::Danger => (Worth::Danger, &[HomeSize::Large], "Warnings about danger always come first"),
         Weight::Urgent => (Worth::Urgent, &[HomeSize::Medium], "Urgent items are always shown"),
-        Weight::Matters => (Worth::Matters, &[HomeSize::Medium, HomeSize::Small], "This needs attention"),
-        Weight::Note => (Worth::Usual, &[HomeSize::Small, HomeSize::Medium], "This is good to know today"),
+        Weight::Matters => (Worth::Matters, &[HomeSize::Medium], "This needs attention"),
+        Weight::Note => (Worth::Usual, &[HomeSize::Medium], "This is good to know today"),
     };
     let says = if notice.text.is_empty() { notice.title.clone() } else { format!("{}. {}", notice.title, notice.text) };
     Offer::new(HomeThing::new(HomeKind::Notice, &notice.id), notice.title.clone(), sizes)

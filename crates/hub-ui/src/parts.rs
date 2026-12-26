@@ -2,8 +2,9 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
-    SharedString, Size, SpringAnimation, TimedTransformation, Transformation, Window, div, percentage, px, svg,
+    AnimationExt, AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
+    SharedString, Size, SpringAnimation, TimedTransformation, Transformation, Window, black, div, linear_color_stop,
+    linear_gradient, percentage, px, rgb, svg, white,
 };
 
 use crate::{
@@ -11,7 +12,6 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
-    icon::moving_icon,
     motion::{GLIDE, Late, Warm, blend, hovered, moves_in_lists},
     pt,
 };
@@ -187,14 +187,6 @@ pub fn front(picture: impl IntoElement) -> gpui_kit::Div {
 /// The same with a colour behind it, for what has no shape of its own beside faces.
 pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
     front(picture).rounded(FRONT * 0.26).bg(color)
-}
-
-/// The picture of a line on Home. All of them are on the same plate, so that they line up whatever they show.
-pub fn sign(picture: impl IntoElement, cx: &App) -> gpui_kit::Div {
-    let style = cx.style();
-    // Black on white is stronger than white on black.
-    let much = if style.dark || style.on_photo { 0.13 } else { 0.07 };
-    plate(picture, style.colors.text.opacity(much))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,23 +367,19 @@ impl RenderOnce for Door {
 }
 
 type OnMenu = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
-type OnPress = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// How large a [`Launcher`] is, and where its icon is right now. Whoever draws it lets the icon move.
+/// How a [`Launcher`] is drawn right now. Whoever draws it can let it hop.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
+    /// All of what somebody can click.
     pub size: Size<Pixels>,
-    /// How large the icon is while it rests.
-    pub icon: Pixels,
-    /// 1 while it rests. It grows upward.
-    pub scale: f32,
+    /// How large the plate with the icon is, which stands in the middle of that.
+    pub plate: Pixels,
     /// How far above its place it is.
     pub lift: Pixels,
-    /// Whether there is room for the name below it.
-    pub is_named: bool,
 }
 
-/// Something to open: an icon with its name under it, and how many new things wait there.
+/// Something to open: an icon on its plate, and how many new things wait there.
 #[derive(IntoElement)]
 pub struct Launcher {
     id: ElementId,
@@ -402,10 +390,12 @@ pub struct Launcher {
     is_open: bool,
     on_click: OnClick,
     on_menu: Option<OnMenu>,
-    on_press: Option<OnPress>,
 }
 
 impl Launcher {
+    /// How round the corners of a plate are, compared with how large it is.
+    pub const ROUND: f32 = 0.235;
+
     pub fn new(
         id: impl Into<ElementId>,
         icon: Icon,
@@ -422,7 +412,6 @@ impl Launcher {
             is_open: false,
             on_click: Rc::new(on_click),
             on_menu: None,
-            on_press: None,
         }
     }
 
@@ -431,7 +420,7 @@ impl Launcher {
         self
     }
 
-    /// With a line under it, like on the taskbar.
+    /// With a dot under it.
     pub fn open(mut self, is_open: bool) -> Self {
         self.is_open = is_open;
         self
@@ -443,17 +432,34 @@ impl Launcher {
         self
     }
 
-    /// Called when the button of the mouse goes down on it, and when it is let go wherever that is.
-    pub fn on_press(mut self, on_press: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
-        self.on_press = Some(Rc::new(on_press));
-        self
+    /// The icon on its plate. All plates are the same, so that a row of them is calm whatever the icons are.
+    pub fn plate(icon: Icon, size: Pixels, cx: &App) -> gpui_kit::Div {
+        let style = cx.style();
+        let is_dark = style.dark || style.on_photo;
+        let (above, below, edge) = match is_dark {
+            true => (rgb(0x4b4d56), rgb(0x27282e), white().opacity(0.1)),
+            false => (rgb(0xffffff), rgb(0xf1f1f4), black().opacity(0.07)),
+        };
+        let shadow = BoxShadow::new(px(0.), px(1.), black().opacity(if is_dark { 0.3 } else { 0.14 }));
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .size(size)
+            .items_center()
+            .justify_center()
+            .rounded(size * Self::ROUND)
+            .bg(linear_gradient(180., linear_color_stop(above, 0.), linear_color_stop(below, 1.)))
+            .border_1()
+            .border_color(edge)
+            .shadow(vec![shadow.blur_radius(px(3.))])
+            .child(icon.size((size * 0.64).round()).painted())
     }
 }
 
 impl RenderOnce for Launcher {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        /// Below the icon, and below the name.
-        const FOOT: Pixels = px(8.);
+        const DOT: Pixels = px(4.);
         let style = cx.style();
         let c = &style.colors;
         let focus = KeyboardFocus::of(&self.id, window, cx);
@@ -462,17 +468,30 @@ impl RenderOnce for Launcher {
             0 => self.name.clone(),
             count => format!("{}, {count} new", self.name).into(),
         };
-        let Pose { size, icon, scale, lift, is_named } = self.pose;
-        let radius = style.metrics.card_radius;
-        let below = if is_named { FOOT + style.metrics.fine.line + px(5.) } else { (size.height - icon) / 2. };
-        let now = icon * scale;
-        let (left, bottom) = ((size.width - now) / 2., below + lift);
+        let Pose { size, plate, lift } = self.pose;
+        let (aside, under) = ((size.width - plate) / 2., (size.height - plate) / 2.);
+        let round = plate * Self::ROUND;
         let badge = (self.waiting > 0).then(|| {
-            let right = (size.width + now) / 2.;
-            div().absolute().left(right - px(10.)).bottom(bottom + now - px(11.)).child(badge(self.waiting, &style))
+            div().absolute().top(px(-5.)).left(plate - px(13.)).child(badge(self.waiting, &style))
         });
+        // It gives way at once.
+        let pressed = div()
+            .id("pressed")
+            .absolute()
+            .inset_0()
+            .rounded(round)
+            .group_active(self.name.clone(), |this| this.bg(black().opacity(0.4)));
+        let plate = div()
+            .absolute()
+            .left(aside)
+            .bottom(under + lift)
+            .child(Self::plate(self.icon, plate, cx))
+            .child(pressed)
+            .children(focus.ring(round, &style))
+            .children(badge);
         div()
             .id(self.id)
+            .group(self.name)
             .role(Role::Button)
             .aria_label(label)
             .track_focus(&focus.handle)
@@ -487,23 +506,12 @@ impl RenderOnce for Launcher {
                     on_menu(event.position, window, cx);
                 })
             })
-            .when_some(self.on_press, |this, on_press| {
-                let (up, out) = (on_press.clone(), on_press.clone());
-                this.on_mouse_down(MouseButton::Left, move |_, window, cx| on_press(true, window, cx))
-                    .on_mouse_up(MouseButton::Left, move |_, window, cx| up(false, window, cx))
-                    .on_mouse_up_out(MouseButton::Left, move |_, window, cx| out(false, window, cx))
-            })
-            .child(div().absolute().left(left).bottom(bottom).child(moving_icon(self.icon, icon, scale, window, cx)))
-            .when(is_named, |this| {
-                let name = div().max_w_full().truncate().text_fine(&style).text_color(c.text).child(self.name);
-                this.child(div().absolute().left_0().right_0().bottom(FOOT).flex().justify_center().child(name))
-            })
             .when(self.is_open, |this| {
-                let line = div().w(px(14.)).h(px(3.)).rounded_full().bg(c.accent);
-                this.child(div().absolute().left_0().right_0().bottom(px(2.)).flex().justify_center().child(line))
+                let dot = div().size(DOT).rounded_full().bg(c.text.opacity(0.75));
+                let below = ((under - DOT) / 2.).floor();
+                this.child(div().absolute().left_0().right_0().bottom(below).flex().justify_center().child(dot))
             })
-            .children(badge)
-            .children(focus.ring(radius, &style))
+            .child(plate)
     }
 }
 

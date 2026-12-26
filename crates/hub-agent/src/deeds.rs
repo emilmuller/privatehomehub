@@ -696,19 +696,18 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "",
         "What is on the person's Home page now, the most important first, with why it is there, and in `others` what else \
-         could be there. You choose it for them ahead of time. What they decided by hand is in `wish`. Anyone in the \
-         room can see it, so there is nothing private on it.",
+         could be there. You choose it for them ahead of time, where each thing stands and how large it is too. What they \
+         always or never want to see is in `wish`. Anyone in the room can see it, so there is nothing private on it.",
     ),
     deed(
         "home.wish",
         "PUT",
         "/home/page/wish",
         Mine,
-        "{ thing: { kind: string, id?: string } /* from home.page */, show?: boolean, size?: \"small\" | \"medium\" | \
-         \"large\" | \"background\", place?: number }",
-        "What the person wants of one thing on Home, in the place of what they wanted of it before: always there with show \
-         true, never with false, a size it can have, and how many things are before it. Whatever you leave out is \
-         chosen automatically. The answer is what they wanted before, which undoes it.",
+        "{ thing: { kind: string, id?: string } /* from home.page */, show?: boolean }",
+        "Whether one thing is on the person's Home, in the place of what they wanted of it before: always when there is \
+         something to show with show true, never with false, and chosen automatically if you leave it out. The answer is \
+         what they wanted before, which undoes it.",
     ),
     deed(
         "home.automatic",
