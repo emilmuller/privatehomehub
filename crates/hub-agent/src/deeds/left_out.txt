@@ -319,6 +319,7 @@ POST /emergency-access/contacts/{person}/deny
 POST,DELETE /emergency-access/to/{person}
 GET,POST,PUT /features/{id}/issue
 GET /features/{id}/similar
+GET,PUT /hub/relay
 POST /packages/look
 POST /packages/open
 POST /packages/{id}/add
