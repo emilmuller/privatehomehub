@@ -452,7 +452,7 @@ mod tests {
     fn around(scheme: &Scheme) -> Around<'_> {
         // Both live as long as the theme.
         let on = Box::leak(Box::new(Surface::theme(scheme.card)));
-        Around { scheme, on, ink: scheme.text, font: "Onest", pointed: None }
+        Around { scheme, on, ink: scheme.text, font: "Inter", pointed: None }
     }
 
     #[test]

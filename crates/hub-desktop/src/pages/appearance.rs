@@ -263,13 +263,13 @@ impl AppearancePage {
     fn reading_font(&self, chosen: &ReadingFont, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let set = |name: Option<SharedString>, cx: &mut App| {
-            // Whoever goes back to the font of the system starts over.
+            // Whoever goes back to the font of the app starts over.
             let everywhere = name.is_some() && cx.global::<ReadingFont>().everywhere;
             look::set_reading_font(ReadingFont { name, everywhere }, cx);
         };
         // Its longer name takes two lines, and the samples would no longer be equally high.
         let own = ReadingFont::OWN.map(|(name, _)| (SharedString::from(name), name.trim_end_matches(" Next")));
-        let samples = [(style.system_font.clone(), "System")].into_iter().chain(own).map(|(font, name)| {
+        let samples = [(style.own_font.clone(), "Default")].into_iter().chain(own).map(|(font, name)| {
             let sample = div()
                 .flex_1()
                 .flex()
@@ -289,7 +289,7 @@ impl AppearancePage {
         let tiles = Pictured::new("reading-font", "Reading font", samples.collect(), selected, move |index, _, cx| {
             set(index.checked_sub(1).map(|place| ReadingFont::OWN[place].0.into()), cx);
         })
-        .notes(["Same as your other apps"].into_iter().chain(ReadingFont::OWN.map(|(_, about)| about)));
+        .notes(["Used in the whole app"].into_iter().chain(ReadingFont::OWN.map(|(_, about)| about)));
         let others = (!self.fonts.is_empty()).then(|| {
             let fonts = self.fonts.clone();
             let place = chosen.name.as_ref().and_then(|name| fonts.iter().position(|font| font == name));

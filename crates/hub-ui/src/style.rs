@@ -91,7 +91,7 @@ impl TextSize {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReadingFont {
-    /// Any font of this computer. Nothing for the one of the system.
+    /// Any font of this computer. Nothing for the one of the app.
     pub name: Option<SharedString>,
     /// Also for names, buttons and everything else, for people who read all text easier in it.
     pub everywhere: bool,
@@ -334,8 +334,8 @@ pub struct Style {
     pub lead: Lead,
     pub metrics: Metrics,
     pub text_font: SharedString,
-    /// The one that the system uses itself, also when somebody has chosen another one for all text.
-    pub system_font: SharedString,
+    /// The one that the app starts with, also when somebody has chosen another one for all text.
+    pub own_font: SharedString,
     pub display_font: SharedString,
     /// What people write is in this one, see [`ReadingFont`].
     pub reading_font: SharedString,
@@ -373,11 +373,17 @@ pub(crate) fn lend<C: Borrow<App>, T>(style: &Arc<Style>, cx: &mut C, draw: impl
     drawn
 }
 
-/// Onest, where the system has no font of its own.
-const FONTS: [&[u8]; 3] = [
-    include_bytes!("../fonts/Onest-Regular.ttf"),
-    include_bytes!("../fonts/Onest-Medium.ttf"),
-    include_bytes!("../fonts/Onest-SemiBold.ttf"),
+/// Inter, which the app is written in everywhere but on a Mac. It comes closest to the font of macOS, which nobody may
+/// use on another system. The last three are drawn for large sizes.
+const FONTS: [&[u8]; 8] = [
+    include_bytes!("../fonts/Inter-Regular.ttf"),
+    include_bytes!("../fonts/Inter-Medium.ttf"),
+    include_bytes!("../fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../fonts/Inter-Bold.ttf"),
+    include_bytes!("../fonts/Inter-Italic.ttf"),
+    include_bytes!("../fonts/InterDisplay-Regular.ttf"),
+    include_bytes!("../fonts/InterDisplay-Medium.ttf"),
+    include_bytes!("../fonts/InterDisplay-SemiBold.ttf"),
 ];
 
 /// Those of [`ReadingFont::OWN`], also for whoever draws text without the framework.
@@ -478,19 +484,12 @@ impl Style {
         fonts: &[String],
     ) -> Self {
         let installed = |names: &[&'static str]| names.iter().copied().find(|name| fonts.iter().any(|f| f == name));
-        // What the rest of the desktop is written in. An app in another font looks like a page from somewhere else.
-        let text = match platform {
-            Platform::Windows => ["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"].as_slice(),
-            Platform::MacOs => &["SF Pro Text", ".AppleSystemUIFont"],
-            Platform::Gnome => &["Adwaita Sans", "Cantarell"],
-        };
+        let is_mac = platform == Platform::MacOs;
+        let own =
+            |system: &[&'static str], own| SharedString::from(installed(system).filter(|_| is_mac).unwrap_or(own));
+        let text_font = own(&["SF Pro Text", ".AppleSystemUIFont"], "Inter");
         // The same letters, drawn for large sizes.
-        let display = match platform {
-            Platform::Windows => ["Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI"].as_slice(),
-            Platform::MacOs => &["SF Pro Display", ".AppleSystemUIFont"],
-            Platform::Gnome => &["Adwaita Sans", "Cantarell"],
-        };
-        let text_font = SharedString::from(installed(text).unwrap_or("Onest"));
+        let display_font = own(&["SF Pro Display", ".AppleSystemUIFont"], "Inter Display");
         let mono = ["Cascadia Mono", "SF Mono", "Adwaita Mono", "Consolas", "Menlo", "DejaVu Sans Mono"];
         Self {
             platform,
@@ -502,9 +501,9 @@ impl Style {
             theme,
             metrics: Metrics::of(platform, 1.),
             reading_font: text_font.clone(),
-            system_font: text_font.clone(),
+            own_font: text_font.clone(),
             text_font,
-            display_font: installed(display).unwrap_or("Onest").into(),
+            display_font,
             mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
             window_font: (platform == Platform::Windows)
                 .then(|| installed(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]))

@@ -12,7 +12,7 @@ fn look() -> Look {
     let (dark, light) = (text("#202020"), text("#f0f0f0"));
     Look {
         is_dark: true,
-        fonts: vec![text("Onest")],
+        fonts: vec![text("Inter")],
         mono_font: text("Lilex"),
         size: 14,
         ground: dark.clone(),

@@ -11,7 +11,7 @@ These rules decide how text looks in the app: messages, emails, the assistant, d
 5. **Nothing is smaller than 12 px,** and `text_fine` is only for a number or a word in little room, such as a badge. Leave something out before you make it smaller.
 6. **Grey text has a contrast of at least 7:1, and details at least 5:1.** `colors.rs` makes a grey darker, or lighter in dark mode, until that holds in every theme, and a test checks it.
 7. **Everything follows the text size** that someone chose in Settings or in Windows. Use `letters` for text, `pt` for icons beside it, and `high` and `wide` for rows and lists with text in them. A fixed height cuts off larger text. A limit such as "with less room there is only one column" is `wide` too, because large text needs that room sooner.
-8. **The reading font is a choice.** It is the font of the system until someone picks another one in Settings, Appearance.
+8. **The reading font is a choice.** It is the font of the app until someone picks another one in Settings, Appearance.
 
 ## The type ramp
 
@@ -34,7 +34,7 @@ Size and line height belong together, so `letters` sets both. Headings in an ans
 
 **Line height matters less.** Only very tight and very loose lines are worse [3]. Ours are 1.5 times the size, so that the eyes find the next line.
 
-**No font is the best one for everyone.** In a study with 352 people and 16 fonts, each person read about 35 % faster in their fastest font than in their slowest one, but it was a different font for each of them. Part of that is chance, because each font was read only a few times. The font people liked best was their fastest one no more often than by chance [5]. Another study found next to no difference between fonts [6]. So we start with the font of the system, which has open letters and is drawn for the screen, and let everyone choose.
+**No font is the best one for everyone.** In a study with 352 people and 16 fonts, each person read about 35 % faster in their fastest font than in their slowest one, but it was a different font for each of them. Part of that is chance, because each font was read only a few times. The font people liked best was their fastest one no more often than by chance [5]. Another study found next to no difference between fonts [6]. So we start with a font that has open letters and is drawn for the screen, and let everyone choose. On a Mac that is the font of the system. Everywhere else it is Inter, which comes closest to it, because Apple allows its own only on its systems.
 
 **Fonts made for dyslexia don't help on average.** A review of 15 studies found no effect [7]. We say so by not offering them as a remedy. Someone who likes one can install it and choose it. Atkinson Hyperlegible Next is there because its letters are hard to mistake for each other, such as I, l and 1, and Literata because it was made for long texts.
 
