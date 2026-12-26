@@ -3,17 +3,18 @@
 //! and what it costs before anything is.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Context, Entity, SharedString, Window, div, px};
 use hub_client::{
     Session,
     protocol::ai::{AiMaySee, AiSees, LetAiSee},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, offer, on_off, row, smooth};
-use hub_views::ai_sees::{MaySee, about, asked, names, place, question};
-
-use crate::{
-    AI_MODELS, Account, Loaded, MODELS_BY_TASK, OWN_MODELS_BY_TASK, did_not_work, go_to_part, online, seen_by_icon,
+use hub_ui::{ActiveStyle, Button, Card, Icon, offer, on_off, row, smooth};
+use hub_views::{
+    ai_sees::{MaySee, about, asked, names, place, question},
+    models::picker::Place,
 };
+
+use crate::{Account, Loaded, ModelPicker, did_not_work, online, seen_by_icon};
 
 /// What the AI may look at, as the hub says.
 struct Answers {
@@ -124,36 +125,35 @@ impl Render for AskAiSees {
 
 /// The same with switches, for a page of settings: a row for what everybody at home sees, for groups and for what is
 /// private.
-pub struct AiSeesRows(Answers);
+pub struct AiSeesRows {
+    answers: Answers,
+    /// The model that looks, for each row.
+    models: [Entity<ModelPicker>; 3],
+}
 
 impl AiSeesRows {
     pub fn new(what: AiSees, cx: &mut Context<Self>) -> Self {
-        Self(Answers::follow(what, cx, |this: &mut Self| &mut this.0))
+        let work = what.is_for();
+        // Whose model it is decides who can choose another one.
+        let places = [Place::Home(work), Place::Home(work), Place::Mine(work)];
+        let models = places.map(|place| cx.new(|cx| ModelPicker::new(place, cx).in_row()));
+        Self { answers: Answers::follow(what, cx, |this: &mut Self| &mut this.answers), models }
     }
 
     /// What it does and what is sent. None as long as there is no AI.
     pub fn about(&self) -> Option<SharedString> {
-        about(self.0.what, self.0.all()).map(Into::into)
+        about(self.answers.what, self.answers.all()).map(Into::into)
     }
 
     fn row(&self, at: usize, is_first: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let these: Vec<&AiMaySee> = self.0.all().filter(|one| place(one.space) == at).collect();
-        let MaySee { one, on, words } = MaySee::of(self.0.what, at, &these)?;
+        let these: Vec<&AiMaySee> = self.answers.all().filter(|one| place(one.space) == at).collect();
+        let MaySee { one, on, words } = MaySee::of(self.answers.what, at, &these)?;
         let icon = seen_by_icon(one.space).size(px(20.)).text_color(cx.style().colors.accent_text);
-        let title = names(self.0.what)[at];
-        let mut actions = Vec::new();
-        // Whose model it is decides who can choose another one.
-        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
-        if at == 2 || is_in_charge {
-            let part = if at == 2 { OWN_MODELS_BY_TASK } else { MODELS_BY_TASK };
-            let model = Button::new(("ai-sees-model", at), "Change model")
-                .kind(Kind::Subtle)
-                .on_click(move |_, _, cx| go_to_part(AI_MODELS, part, cx));
-            actions.push(model.into_any_element());
-        }
+        let title = names(self.answers.what)[at];
+        let mut actions = vec![self.models[at].clone().into_any_element()];
         if one.yours {
             let turn = cx.listener(move |this: &mut Self, on: &bool, _, cx| {
-                this.0.set(*on, |one| place(one.space) == at, cx, |this| &mut this.0);
+                this.answers.set(*on, |one| place(one.space) == at, cx, |this| &mut this.answers);
             });
             let id = ["ai-sees-shared", "ai-sees-groups", "ai-sees-private"][at];
             let turn = on_off(id, title, on, cx, move |on, window, cx| turn(&on, window, cx));

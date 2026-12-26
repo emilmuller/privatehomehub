@@ -8,23 +8,26 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, ElementId, Entity, Focusable, FontWeight, SharedString,
     Subscription, Window, div, px,
 };
-use hub_app::{HomeAssistant, invite};
+use hub_app::{HomeAssistant, invite, model_of_home};
 use hub_client::{
     messenger::{Address, ChatView, Wish},
-    protocol::{HubKey, chats::Contact},
+    protocol::{HubKey, ai::AiUse, chats::Contact},
 };
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, FORM_PICTURE, Field, FormGroup, FormOption, Icon, Link, StyledText,
     close_dialog, dialog_buttons, dialog_content, form_block, form_item, form_row, intro, on_off, open_dialog, pt,
     smooth,
 };
-use hub_views::chat::{
-    about_assistant, assistants_to_choose, first_name, homes_of, is_there_from_the_start, names_in, other_homes,
+use hub_views::{
+    chat::{
+        about_assistant, assistants_to_choose, first_name, homes_of, is_there_from_the_start, names_in, other_homes,
+    },
+    models::picker::about_new_chat,
 };
 use uuid::Uuid;
 
 use crate::{
-    assistants,
+    assistants::{self, Model},
     chats::Chats,
     emblem::{EmblemChoice, choose_emblem, save_emblem},
     group::new_group,
@@ -63,15 +66,20 @@ impl WhichAis {
         me: Address,
         others: &[Address],
         of: impl Fn(&mut V) -> &mut Self + Copy + 'static,
-        cx: &Context<V>,
+        cx: &mut Context<V>,
     ) -> AnyElement {
         let homes = homes_of(contacts, me, others);
+        let model = model_of_home(AiUse::Messages, cx).and_then(|now| now.model);
+        let model = model
+            .filter(|_| self.is_wanted(me.home, me, others))
+            .map(|model| about_new_chat(&model, if homes.len() < 2 { "It" } else { "Your assistant" }));
         if homes.len() < 2 {
             let choose = move |this: &mut V, on, cx: &mut Context<V>| {
                 of(this).chosen.insert(me.home, on);
                 cx.notify();
             };
-            return ai_switch(self.is_wanted(me.home, me, others), self.of_a_group, cx, choose).into_any_element();
+            let is_wanted = self.is_wanted(me.home, me, others);
+            return ai_switch(is_wanted, self.of_a_group, Model::named(model), cx, choose).into_any_element();
         }
         let all = assistants_to_choose(&homes, &HomeAssistant::name(cx), |home| self.is_wanted(home, me, others));
         let rows = all.into_iter().enumerate().map(|(index, assistant)| {
@@ -83,9 +91,9 @@ impl WhichAis {
                     cx.notify();
                 });
             });
-            assistants::row(index, &assistant, cx).child(choice)
+            assistants::row(index, &assistant, cx).child(choice).into_any_element()
         });
-        assistants::card(rows.collect(), None)
+        assistants::card(rows.collect(), model.as_deref())
     }
 }
 
@@ -266,22 +274,24 @@ impl Render for NewMeeting {
     }
 }
 
-/// Lets the AI into a chat or sends it away, with what that means.
+/// Lets the AI into a chat or sends it away, with what that means and which model it uses.
 pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
     on: bool,
     of_a_group: bool,
+    model: Model,
     cx: &Context<V>,
     change: F,
 ) -> impl IntoElement + use<V, F> {
     let this = cx.weak_entity();
-    let words = about_assistant(on, of_a_group);
+    let words = [about_assistant(on, of_a_group).to_owned()].into_iter().chain(model.about);
+    let words = words.collect::<Vec<_>>().join("\n\n");
     let name = format!("Include {}", HomeAssistant::called(cx));
     let face = assistants::ai_face(0, None, FORM_PICTURE, Default::default(), cx);
     let face = div().flex_none().when(!on, |this| this.opacity(0.45)).child(face);
     let choice = on_off("with-ai", name.clone(), on, cx, move |on, _, cx| {
         let _ = this.update(cx, |this, cx| change(this, on, cx));
     });
-    FormGroup::new().child(form_item(face, name, "", cx).child(choice)).note(words)
+    FormGroup::new().child(form_item(face, name, "", cx).child(choice)).children(model.row).note(words)
 }
 
 pub fn toggle<T: PartialEq>(chosen: &mut Vec<T>, one: T) {

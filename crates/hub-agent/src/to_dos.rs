@@ -311,6 +311,7 @@ mod tests {
     use jiff::civil::date;
 
     use super::*;
+    use crate::chat::RoomWish;
 
     fn member(name: &str, lives_here: bool) -> Member {
         let id = || lives_here.then(Uuid::now_v7);
@@ -327,6 +328,7 @@ mod tests {
             others: vec![],
             is_whole_home: true,
             group: None,
+            wish: RoomWish::default(),
         }
     }
 

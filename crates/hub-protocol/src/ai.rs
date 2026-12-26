@@ -32,6 +32,9 @@ use crate::{
     wiki::Topic,
 };
 
+/// The topic of the models: somebody chose another one, or can choose from others.
+pub const MODELS: &str = "models";
+
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiStatus {
@@ -362,10 +365,38 @@ pub struct AiUses {
     pub home: Vec<AiUseNow>,
     /// About how many dollars a hundred messages cost, by the name of the model. Not there for models that are free.
     pub hundred: BTreeMap<String, f64>,
+    /// What this person can choose from. Those that they brought themselves come last.
+    #[serde(default)]
+    pub models: Vec<AiChoice>,
+    /// How hard it thinks about what they say.
+    #[serde(default)]
+    pub effort: AiEffort,
+}
+
+/// Which models the AI of this home uses in a chat between people. Whoever lives here and is in the chat can choose. The
+/// home pays, so they choose from what it has set up.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AiInChat {
+    /// Who writes what it says there. [`ChosenBy::Person`] stands for the people in the chat.
+    pub now: AiUseNow,
+    /// Who would, if nobody had chosen one in the chat.
+    pub usual: AiUseNow,
+    /// Who reads every new message first, to find out whether there is something to say.
+    pub listens: Option<AiChoice>,
+    pub effort: AiEffort,
+    /// What there is to choose from.
+    pub models: Vec<AiChoice>,
+    /// As in [`AiUses::hundred`].
+    pub hundred: BTreeMap<String, f64>,
+    /// Who runs the models that may read something there. Empty if all of them run at home.
+    pub sends_to: Vec<String>,
+    /// The model that was chosen there, if the home does not have it any more.
+    #[serde(default)]
+    pub gone: Option<String>,
 }
 
 /// Which model does this kind of work for somebody, and who chose it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiUseNow {
     pub what: AiUse,
     /// None if there is no model.
@@ -870,6 +901,21 @@ impl Computer {
             Some(at) => places[at] = self,
             None if self.folder.is_empty() => {}
             None => places.push(self),
+        }
+    }
+}
+
+impl Conversation {
+    /// What kind of work this is, unless it is the one in which the AI follows a chat between people.
+    pub fn work(&self) -> AiUse {
+        match self.kind {
+            // In a folder of its own it makes whatever somebody asks for.
+            _ if self.computer.as_ref().is_some_and(|computer| !computer.is_own) => AiUse::Coding,
+            ConversationKind::Chat | ConversationKind::Helper => AiUse::Assistant,
+            ConversationKind::Task => AiUse::Tasks,
+            ConversationKind::Tidying => AiUse::Wiki,
+            // Nobody has asked for it. Once somebody wants what was suggested, it is a task.
+            ConversationKind::Idea => AiUse::Suggestions,
         }
     }
 }
@@ -1706,7 +1752,7 @@ pub enum Passing {
     Leaves,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScheduleChange {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1722,6 +1768,9 @@ pub struct ScheduleChange {
     pub enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asks_first: Option<bool>,
+    /// The name of a model for this task. Empty for the one that does all tasks without their own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

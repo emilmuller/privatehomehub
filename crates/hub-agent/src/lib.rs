@@ -70,7 +70,7 @@ mod work;
 mod workspace;
 mod writing;
 
-pub use chat::{Kind, Member, OtherAi, Room, Said, Spoken, TouchError, calls};
+pub use chat::{Kind, Member, OtherAi, Room, RoomWish, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use handling::Arrival;
 pub use happenings::Happening;
@@ -570,13 +570,7 @@ impl Agents {
     /// nothing leaves the home on the way to them.
     pub async fn sends_to(&self, user: Uuid, person: Uuid) -> anyhow::Result<Vec<String>> {
         let wishes = self.account(user, person).await?.wishes().await?;
-        let mut all: Vec<String> = Vec::new();
-        for one in AiUse::ALL.into_iter().flat_map(|what| self.0.shared.settings.line(what, &wishes)) {
-            if !one.choice.at_home && !all.contains(&one.choice.provider) {
-                all.push(one.choice.provider);
-            }
-        }
-        Ok(all)
+        Ok(self.0.shared.settings.sends_to(&AiUse::ALL, &wishes))
     }
 
     /// What all parts of the hub noticed for somebody, the AI among them.

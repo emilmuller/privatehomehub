@@ -4,17 +4,18 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
 use hub_activity_ui::Activity;
-use hub_app::{Account, Loaded, every_minute, failure, online, seen_by};
+use hub_app::{Account, Loaded, ModelPicker, every_minute, failure, online, seen_by};
 use hub_client::protocol::{
     Audience,
     activity::Area,
+    ai::AiUse,
     wiki::{NewWikiMemo, WikiQuestion},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, Tone, Toolbar, empty_page, intro,
     page_column, row, screen, section, smooth,
 };
-use hub_views::wiki::subjects::Subject;
+use hub_views::{models::picker::Place, wiki::subjects::Subject};
 use uuid::Uuid;
 
 use crate::{pages::Pages, reading::Leads};
@@ -28,6 +29,8 @@ pub struct Overview {
     adding: Option<Uuid>,
     answering: Option<Answering>,
     trouble: Option<SharedString>,
+    /// Which models write the pages that people share and the private ones.
+    models: [Entity<ModelPicker>; 2],
 }
 
 /// Somebody answers a question.
@@ -58,6 +61,8 @@ impl Overview {
             adding: None,
             answering: None,
             trouble: None,
+            models: [Place::Home(AiUse::Wiki), Place::Mine(AiUse::Wiki)]
+                .map(|place| cx.new(|cx| ModelPicker::new(place, cx).in_row())),
         }
     }
 
@@ -230,6 +235,23 @@ impl Overview {
     }
 }
 
+impl Overview {
+    /// Which model writes the pages that people share, and which one the private ones.
+    fn models(&self, cx: &App) -> AnyElement {
+        let color = cx.style().colors.accent_text;
+        let whose = [
+            (Icon::Home, "Shared pages", "For everyone at home and for groups"),
+            (Icon::Lock, "Your private pages", "Only you can see them"),
+        ];
+        let rows = whose.into_iter().zip(&self.models).enumerate().map(|(index, ((icon, title, words), model))| {
+            let icon = icon.size(px(20.)).text_color(color);
+            row(icon, title, words, vec![model.clone().into_any_element()], index == 0, cx)
+        });
+        let words = "The AI models that collect the facts and write the pages.";
+        section("Models", words, cx).child(Card::new().flush().children(rows.collect::<Vec<_>>())).into_any_element()
+    }
+}
+
 /// Who can see something, and the page that it is on.
 fn place(of: Audience, page: Option<&str>, cx: &App) -> SharedString {
     match page {
@@ -255,6 +277,7 @@ impl Render for Overview {
                 return screen(Toolbar::new("Overview").inner(), empty(cx), cx).into_any_element();
             }
             if !subjects.is_empty() {
+                parts.push(self.models(cx));
                 parts.push(section("Activity", "", cx).child(self.activity.clone()).into_any_element());
             }
             div().flex().flex_col().gap(px(16.)).children(parts).into_any_element()

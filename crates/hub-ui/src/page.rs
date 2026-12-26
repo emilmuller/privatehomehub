@@ -80,6 +80,18 @@ pub fn section(title: impl Into<SharedString>, words: impl Into<SharedString>, c
     div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(heading(title, words, cx))
 }
 
+/// The same with something at the other end of the heading, such as what can be chosen for all of it.
+pub fn section_with(
+    title: impl Into<SharedString>,
+    words: impl Into<SharedString>,
+    aside: impl IntoElement,
+    cx: &App,
+) -> Div {
+    let words = heading(title, words, cx).flex_1().min_w_0();
+    let head = div().flex().items_center().gap(px(12.)).child(words).child(div().flex_none().child(aside));
+    div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(head)
+}
+
 /// What a page shows while it has nothing, in the middle of its room: a large quiet symbol, what is missing and how
 /// something gets there. Buttons that add the first one go below, with `.child(..)`.
 pub fn empty_page(icon: Icon, title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {

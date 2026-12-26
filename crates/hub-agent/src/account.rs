@@ -11,7 +11,7 @@ use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
+        AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, MODELS, Queued,
         computer::{CommandState, RunningCommand},
         computers::Step,
         handling::CameFrom,
@@ -315,8 +315,16 @@ impl Account {
 
     /// There are other models now, or this person has chosen another one.
     pub fn models_changed(&self, event: AiEvent) {
-        self.emit(event);
         self.hub.files.judge_changed();
+        self.show_models(event);
+    }
+
+    /// Lets the apps show which models they use now, and how.
+    pub fn show_models(&self, event: AiEvent) {
+        self.emit(event);
+        if let WorksFor::Person { user, .. } = self.works_for {
+            self.hub.live.tell(To::User(user), MODELS);
+        }
     }
 
     pub fn listen(&self) -> broadcast::Receiver<AiEvent> {
@@ -466,16 +474,7 @@ impl Account {
     }
 
     pub fn work_of(&self, talk: &Conversation) -> AiUse {
-        match talk.kind {
-            _ if self.chat().is_some() => AiUse::Messages,
-            // In a folder of its own it makes whatever somebody asks for.
-            _ if talk.computer.as_ref().is_some_and(|computer| !computer.is_own) => AiUse::Coding,
-            ConversationKind::Chat | ConversationKind::Helper => AiUse::Assistant,
-            ConversationKind::Task => AiUse::Tasks,
-            ConversationKind::Tidying => AiUse::Wiki,
-            // Nobody has asked for it. Once somebody wants what was suggested, it is a task.
-            ConversationKind::Idea => AiUse::Suggestions,
-        }
+        if self.chat().is_some() { AiUse::Messages } else { talk.work() }
     }
 
     /// What somebody chose. A conversation can have a model of its own, which goes before everything else, except for the
@@ -491,6 +490,10 @@ impl Account {
     }
 
     pub async fn wishes(&self) -> sqlx::Result<Wishes> {
+        // The books of a chat are new whenever somebody joins, and what people chose for it stays.
+        if let Some(chat) = self.chat() {
+            return Ok(chat.room().wish.into());
+        }
         let (model, uses, effort) = self.books.wishes().await?;
         Ok(Wishes { model, uses, effort, ..self.without_wishes() })
     }
@@ -501,12 +504,17 @@ impl Account {
             WorksFor::Person { person, .. } => Some(*person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        Wishes { person, own: self.own.clone(), ..Wishes::default() }
+        // Also when the AI wants another model for a part of the work there.
+        let stays = self.chat().is_some_and(|chat| chat.room().wish.at_home);
+        Wishes { person, stays, own: self.own.clone(), ..Wishes::default() }
     }
 
     /// All models that somebody can choose from here.
     pub fn models(&self) -> Vec<Candidate> {
-        self.hub.settings.all_for(&self.without_wishes())
+        let wishes = self.without_wishes();
+        let mut all = self.hub.settings.all_for(&wishes);
+        all.retain(|one| one.choice.at_home || !wishes.stays);
+        all
     }
 
     /// Whether whoever chose this model wants what they say to stay at home.

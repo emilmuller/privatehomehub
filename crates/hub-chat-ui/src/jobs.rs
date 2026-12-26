@@ -3,7 +3,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Window, div, px};
-use hub_ui::{PAGE_EDGE, Scrolls, section};
+use hub_app::ModelPicker;
+use hub_client::protocol::ai::AiUse;
+use hub_ui::{PAGE_EDGE, Scrolls, section_with};
+use hub_views::models::picker::Place;
 use uuid::Uuid;
 
 use crate::{
@@ -20,6 +23,9 @@ const EXAMPLES: [&str; 3] =
 pub struct Jobs {
     tasks: Entity<Tasks>,
     noticed: Entity<Noticed>,
+    /// Which models do all tasks, and come up with the suggestions.
+    model: Entity<ModelPicker>,
+    model_of_suggestions: Entity<ModelPicker>,
 }
 
 impl EventEmitter<ShowChat> for Jobs {}
@@ -31,7 +37,9 @@ impl Jobs {
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
         let noticed = cx.new(Noticed::new);
         cx.subscribe(&noticed, |_, _, ShowChat(chat), cx| cx.emit(ShowChat(*chat))).detach();
-        Self { tasks, noticed }
+        let mut model = |what| cx.new(|cx| ModelPicker::new(Place::Mine(what), cx).in_row());
+        let (model, model_of_suggestions) = (model(AiUse::Tasks), model(AiUse::Suggestions));
+        Self { tasks, noticed, model, model_of_suggestions }
     }
 
     /// Somebody comes back to the page.
@@ -62,8 +70,13 @@ impl Render for Jobs {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .child(section("Scheduled tasks", asked, cx).pt_0().child(self.tasks.clone()))
-                    .child(section("Suggestions", words, cx).child(self.noticed.clone())),
+                    .child(
+                        section_with("Scheduled tasks", asked, self.model.clone(), cx).pt_0().child(self.tasks.clone()),
+                    )
+                    .child(
+                        section_with("Suggestions", words, self.model_of_suggestions.clone(), cx)
+                            .child(self.noticed.clone()),
+                    ),
             ),
         )
     }

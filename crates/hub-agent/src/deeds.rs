@@ -437,6 +437,15 @@ pub static DEEDS: &[Deed] = &[
         "Another model for one kind of work, only for this person. Undo it with the old one.",
     ),
     deed(
+        "assistant.choose_home_model",
+        "PUT",
+        "/ai/uses/home",
+        Final,
+        "{ what: a kind of work from assistant.models, model: string | null /* null for the usual one */ }",
+        "The same for everyone who has not chosen another one, and for what people share. Undo it with the old one. Only for \
+         administrators.",
+    ),
+    deed(
         "assistant.model",
         "PUT",
         "/ai/model",
@@ -628,6 +637,32 @@ pub static DEEDS: &[Deed] = &[
         "{ id: id of a chat, pinned: boolean, mute?: \"always\" | { until: \"2026-01-31T08:00:00Z\" } }",
         "Keeps a chat at the top for the person, and says nothing about new messages in it for a while or for good. What \
          is left out is off.",
+    ),
+    deed(
+        "chats.assistant_models",
+        "GET",
+        "/chats/{id}/ai/model",
+        Looks,
+        "{ id: id of a chat }",
+        "Which model the assistant uses in a chat between people, who chose that, which providers get to read the messages, \
+         and what else there is. The home pays for all of them.",
+    ),
+    deed(
+        "chats.choose_assistant_model",
+        "PUT",
+        "/chats/{id}/ai/model",
+        Final,
+        "{ id: id of a chat, model: string | null /* null for the choice of the home */ }",
+        "Another model for the assistant in one chat between people. Everyone in the chat sees who changed it. Undo it with \
+         the old one.",
+    ),
+    deed(
+        "chats.assistant_effort",
+        "PUT",
+        "/chats/{id}/ai/effort",
+        Shared,
+        "{ id: id of a chat, effort: \"low\" | \"medium\" | \"high\" | \"highest\" | null /* null for the usual effort of the model */ }",
+        "How hard the assistant thinks in one chat between people.",
     ),
     // The app itself
     deed(

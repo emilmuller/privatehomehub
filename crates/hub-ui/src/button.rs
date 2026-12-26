@@ -61,6 +61,7 @@ pub struct Button {
     is_open: Option<bool>,
     cancels: bool,
     hint: Option<SharedString>,
+    explained: Option<SharedString>,
     count: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -106,6 +107,7 @@ impl Button {
             is_open: None,
             cancels: false,
             hint: None,
+            explained: None,
             count: None,
             on_click: None,
         }
@@ -203,6 +205,12 @@ impl Button {
         self
     }
 
+    /// What there is to know about the label, for whoever points at it. It takes no room, unlike a [`hint`](Self::hint).
+    pub fn explained(mut self, words: impl Into<SharedString>) -> Self {
+        self.explained = Some(words.into());
+        self
+    }
+
     /// How much there is, next to an icon, such as how many people like something. Nothing if there is none.
     pub fn count(mut self, count: usize) -> Self {
         self.count = (count > 0).then(|| count.to_string().into());
@@ -268,6 +276,8 @@ impl RenderOnce for Button {
             hears_escape(&self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
         }
         let name = self.name.clone().or_else(|| self.label.clone()).unwrap_or_default();
+        // An icon alone does not say to everybody what it does.
+        let tip = self.explained.or(self.name.filter(|_| only_icon));
         let text = match self.kind {
             _ if self.disabled => c.text_disabled,
             Kind::Primary => c.on_accent,
@@ -359,9 +369,9 @@ impl RenderOnce for Button {
             .child(words)
             .children(ring)
             .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
-            // An icon alone does not say to everybody what it does. While its menu is open, that says it.
-            .when_some(self.name.filter(|_| only_icon && !self.held), |this, name| {
-                this.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            // While its menu is open, that says it.
+            .when_some(tip.filter(|_| !self.held), |this, tip| {
+                this.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .into_any_element()
     }

@@ -15,8 +15,8 @@ use common::{
 use hub_client::{
     Error, Hub as FoundHub, Prepared, Session, Source,
     messenger::{
-        Body, CallEnd, ChatKind, ChatView, Content, Delivery, Emblem, Event, Heard, Kept, MemberRole, Position,
-        Sharing, Text, View, Wish,
+        AiModels, Body, CallEnd, ChatKind, ChatView, Content, Delivery, Emblem, Event, Heard, Kept, MemberRole,
+        Position, Sharing, Text, View, Wish,
     },
     protocol::{
         Audience, Bytes, HubLink, ProblemCode,
@@ -480,6 +480,139 @@ async fn the_ai_is_a_member_like_any_other() {
     let requests = seen.lock().unwrap().iter().rev().take(4).cloned().collect::<Vec<_>>().join("\n\n");
     assert_eq!(answers.iter().filter(|text| text.contains("Friday")).count(), 1, "{answers:?} after\n{requests}");
     assert!(asked("Thank you") > 0);
+    drop((emil, anna, leo));
+    hub.running.stop().await.unwrap();
+}
+
+/// What the chat says about which model the AI uses there, and who switched it.
+fn switched(chat: &ChatView) -> Vec<(String, Vec<String>, Option<String>)> {
+    let lines = chat.messages.iter().filter_map(|message| match &message.body {
+        Body::AiModels { models, by } => Some((models.model.name.clone(), models.sends_to.clone(), by.clone())),
+        _ => None,
+    });
+    lines.collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn everybody_in_a_chat_can_choose_its_model() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
+    let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") => "speak",
+        () => "On Friday.",
+    })
+    .await;
+    let requests = |model: &str| {
+        let model = format!("\"model\":\"{model}\"");
+        seen.lock().unwrap().iter().filter(|seen| seen.contains(&model)).count()
+    };
+    // The same service has a second model, and there is one that nobody can reach.
+    let mut settings = emil.ai().settings().await.unwrap();
+    let other = |name: &str, provider: &str| AiModel {
+        name: name.into(),
+        provider: provider.into(),
+        model: name.to_lowercase(),
+        ..settings.models[0].clone()
+    };
+    let more = [other("Second", "Test"), other("Cloudy", "Far")];
+    settings.models.extend(more);
+    let far = AiProvider {
+        name: "Far".into(),
+        address: Some("https://models.example/v1".into()),
+        key: Some("another key".into()),
+        ..settings.providers[0].clone()
+    };
+    settings.providers.push(far);
+    emil.ai().change_settings(&settings).await.unwrap();
+
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    let leo = Person::open(&leo, folder.path()).await;
+    emil.knows(3).await;
+    emil.sees("the AI", |view| view.contacts.iter().find(|it| it.is_ai() && it.identity.is_some()).map(drop)).await;
+    let chat = emil.chats.start(ChatKind::Group, "Dinner", "", &[anna.address], true).unwrap();
+    anna.sees("the group", |view| view.chat(chat).map(drop)).await;
+
+    // Whoever is in the chat sees and changes it, and nobody else.
+    let now = anna.session.ai().in_chat(chat).await.unwrap();
+    assert_eq!((now.now.model.unwrap().name.as_str(), now.now.chosen_by), ("Fake", ChosenBy::Hub));
+    assert_eq!(now.models.len(), 3);
+    assert_eq!(now.sends_to, Vec::<String>::new());
+    let refused = |answer: Result<AiInChat, Error>| common::refusal(answer.map(drop).unwrap_err());
+    let second = || Some("Second".to_owned());
+    let outside = leo.session.ai();
+    assert_eq!(refused(outside.in_chat(chat).await), ProblemCode::NotFound);
+    assert_eq!(refused(outside.choose_model_in_chat(chat, second()).await), ProblemCode::NotFound);
+    assert_eq!(refused(outside.choose_effort_in_chat(chat, Some(AiEffort::Low)).await), ProblemCode::NotFound);
+    assert_eq!(
+        refused(anna.session.ai().choose_model_in_chat(chat, Some("Third".into())).await),
+        ProblemCode::BadRequest
+    );
+
+    // It counts from the next answer on, for this chat alone, and everybody sees who did it.
+    let mut news = Box::pin(emil.session.changes());
+    let now = anna.session.ai().choose_model_in_chat(chat, second()).await.unwrap();
+    assert_eq!((now.now.model.unwrap().name.as_str(), now.now.chosen_by), ("Second", ChosenBy::Person));
+    assert!(common::hears(&mut news, MODELS).await);
+    let by_anna = |name: &str, sends_to: &[&str]| {
+        (name.to_owned(), sends_to.iter().map(ToString::to_string).collect::<Vec<_>>(), Some("Anna".to_owned()))
+    };
+    let lines = emil.sees("who switched", |view| Some(switched(view.chat(chat)?)).filter(|all| !all.is_empty())).await;
+    assert_eq!(lines, [by_anna("Second", &[])]);
+    emil.chats.say(chat, "When is the dentist?").unwrap();
+    anna.reads(chat, "On Friday.").await;
+    let who_answered = |view: &View| {
+        let last = view.chat(chat)?.messages.iter().rfind(|message| message.is_ai)?.body.clone();
+        let Body::Text { answer: Some(answer), .. } = last else { return None };
+        Some(answer.made?.by.name)
+    };
+    assert_eq!(anna.sees("who answered", who_answered).await, "Second");
+    let of_home = emil.session.ai().uses().await.unwrap().home;
+    let of_home = of_home.iter().find(|now| now.what == AiUse::Messages).unwrap();
+    assert_eq!(of_home.model.as_ref().unwrap().name, "Fake");
+
+    // The choice stays when somebody comes in, and it is told again before anything is read, without another line.
+    emil.chats.change(chat, Wish::Add(vec![leo.address])).unwrap();
+    leo.sees("the group", |view| view.chat(chat).map(drop)).await;
+    emil.chats.say(chat, "And when is the dentist again?").unwrap();
+    let told = leo.sees("what the AI uses", |view| view.chat(chat)?.ai_models.values().next().cloned()).await;
+    assert_eq!((told.model.name.as_str(), told.by), ("Second", None));
+    assert_eq!(switched(leo.chats.view().borrow().chat(chat).unwrap()), []);
+    assert_eq!(leo.session.ai().in_chat(chat).await.unwrap().now.model.unwrap().name, "Second");
+
+    // One that runs elsewhere is said to do so. Nobody can put that into the mouth of the AI.
+    let now = leo.session.ai().choose_model_in_chat(chat, Some("Cloudy".into())).await.unwrap();
+    assert_eq!(now.sends_to, ["Far"]);
+    let lie = AiModels { by: None, sends_to: vec![], ..told };
+    leo.chats.say(chat, Content::AiModels(lie)).unwrap();
+    leo.chats.say(chat, "after it").unwrap();
+    anna.reads(chat, "after it").await;
+    let view = anna.chats.view().borrow().clone();
+    let in_chat = view.chat(chat).unwrap();
+    let by_leo = ("Cloudy".to_owned(), vec!["Far".to_owned()], Some("Leo".to_owned()));
+    assert_eq!(switched(in_chat), [by_anna("Second", &[]), by_leo]);
+    assert_eq!(in_chat.ai_models.values().next().unwrap().sends_to, ["Far"]);
+
+    // A model at home that is gone does not make anybody elsewhere read along.
+    leo.session.ai().choose_model_in_chat(chat, second()).await.unwrap();
+    settings.models.retain(|model| model.name == "Cloudy");
+    emil.session.ai().change_settings(&settings).await.unwrap();
+    let now = anna.session.ai().in_chat(chat).await.unwrap();
+    assert_eq!((now.now.model, now.gone.as_deref()), (None, Some("Second")));
+    assert_eq!(now.sends_to, Vec::<String>::new());
+
+    // It is gone with the AI.
+    emil.chats.change(chat, Wish::Ai { home: emil.address.home, on: false }).unwrap();
+    emil.sees("that it left", |view| (!view.chat(chat)?.has_ai()).then_some(())).await;
+    emil.chats.change(chat, Wish::Ai { home: emil.address.home, on: true }).unwrap();
+    emil.sees("that it is back", |view| view.chat(chat)?.has_ai().then_some(())).await;
+    let now = anna.session.ai().in_chat(chat).await.unwrap();
+    assert_eq!((now.now.model.unwrap().name.as_str(), now.gone), ("Cloudy", None));
+    assert!(requests("second") > 1);
     drop((emil, anna, leo));
     hub.running.stop().await.unwrap();
 }
