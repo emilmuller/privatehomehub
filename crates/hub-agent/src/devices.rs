@@ -25,7 +25,7 @@ use crate::{
 pub const DEVICES: &str = "Devices of this person";
 
 const WHERE_THEY_WRITE: &str = "\
-Each message says which device it was written on. Say where something is when it's on another one.";
+Each message says which device it was written on. Say so when something is on another one.";
 
 const CHOOSING: &str = "\
 Name one in `computer` to do a part of the work there. Where you have no folder yet, you get one the first time. Stay where \

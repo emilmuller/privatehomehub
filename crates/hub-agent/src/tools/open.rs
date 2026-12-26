@@ -48,7 +48,7 @@ pub struct OpenInput {
     /// Begin at this page, sheet or slide. Page 1 of a conversation is the newest.
     #[serde(default)]
     page: Option<u32>,
-    /// How many pages of a document, 1 if left out.
+    /// How many pages, 1 if left out.
     #[serde(default)]
     pages: Option<u32>,
     /// Begin at this line of the page.
