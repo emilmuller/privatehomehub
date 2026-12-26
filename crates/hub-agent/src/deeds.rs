@@ -509,10 +509,11 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/circles",
         Mine,
-        "{ name?: string, people: ids of the others, from people.list }",
+        "{ name?: string, people: ids of the others, from people.list, groups?: ids of groups, from groups.list, only without a name }",
         "With a name, a new group: it gets its own chat, files, photos, calendars and wiki, and everyone in it is told. \
-         Without a name, only the space for exactly these people, for sharing something with them once. Nobody sees \
-         anything because of that until something is put into it. Undo a new group with groups.delete.",
+         Without a name, only the space for exactly these people and groups, for sharing something with them once. \
+         Whoever joins one of these groups later sees it, too. Nobody sees anything because of that until something is \
+         put into it. Undo a new group with groups.delete.",
     ),
     deed(
         "groups.change",
@@ -521,7 +522,8 @@ pub static DEEDS: &[Deed] = &[
         Final,
         "{ id, name: string, people: ids of everyone in it from then on }",
         "Renames a group, or changes who is in it. Whoever comes in sees all files, photos, events and pages that are \
-         there already, and only new messages in its chat. Its chat follows automatically.",
+         there already, also what is shared with the group and others together, and only new messages in its chat. Its \
+         chat follows automatically.",
     ),
     deed(
         "groups.delete",

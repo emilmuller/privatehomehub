@@ -7246,6 +7246,42 @@ async fn a_project_can_belong_to_a_group() {
 }
 
 #[tokio::test]
+async fn it_shares_with_a_group_and_somebody_else_at_once() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let [anna_id, leo_id] = [anna.me().await.unwrap().person.id, leo.me().await.unwrap().person.id];
+    let football = emil.choose_people(Some("Football".into()), vec![leo_id]).await.unwrap().id;
+    let model = model(&emil, 100_000, |seen| {
+        let project = json!({ "name": "Cup in May", "about": "By bus.", "visible_to": "Football and Anna" });
+        match seen.last().as_str() {
+            _ if seen.last_is_result() => say("Done."),
+            last if last.contains("Plan the cup") => call("save_project", project),
+            last if last.contains("Which groups") => call("describe_data", json!({ "database": "groups" })),
+            _ => say("OK"),
+        }
+    })
+    .await;
+    let id = new_chat(&emil.ai()).await;
+    emil.ai().say(id, "Plan the cup").await.unwrap();
+    until_idle(&emil.ai(), id).await;
+
+    let cup = emil.ai().projects().await.unwrap().remove(0);
+    let circle = emil.circles().await.unwrap().into_iter().find(|circle| Audience::Circle(circle.id) == cup.audience);
+    let circle = circle.unwrap();
+    assert_eq!((circle.groups, circle.besides), (vec![football], vec![anna_id]));
+    for others in [&anna, &leo] {
+        assert_eq!(others.ai().projects().await.unwrap().remove(0).id, cup.id);
+    }
+
+    // It says it the same way that it writes it.
+    emil.ai().say(id, "Which groups are there?").await.unwrap();
+    until_idle(&emil.ai(), id).await;
+    let told: String = model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect();
+    assert!(told.contains("“Football, Anna") && told.contains("“Football” (Leo)"), "{told}");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn it_keeps_a_project_itself_and_what_is_private_in_it_stays_private() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;

@@ -4,14 +4,9 @@
 //! when they have no room, such as a long menu in a small window.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Context, Deferred, ElementId, Pixels, Point, Pose, Size, Window, anchored, black, deferred, div, posed, px,
-};
+use gpui_kit::{Deferred, Pixels, Size, Window, deferred, px};
 
-use crate::{
-    motion::{Appears, Opener, PHOTO_CLOSES, PHOTO_OPENS},
-    on_photo::{keeps_style, over_photo},
-};
+use crate::on_photo::keeps_style;
 
 /// How much room there has to be between something and the edge of its window.
 pub(crate) const MARGIN: Pixels = px(8.);
@@ -32,23 +27,4 @@ pub fn in_front(content: impl IntoElement, needs: Size<Pixels>, window: &Window)
 pub(crate) fn leaves(content: impl IntoElement, has_to: bool) -> Deferred {
     let front = foremost(content, 2);
     if has_to { front.beyond_window() } else { front }
-}
-
-/// Something as large as the window, above everything else in it, such as a photo that somebody looks at. It comes out of
-/// what was clicked and goes back there, while the window behind it gets almost black, also by day.
-pub fn over_window<V, E: IntoElement>(
-    id: impl Into<ElementId>,
-    opener: Opener,
-    window: &mut Window,
-    cx: &mut Context<V>,
-    draw: impl FnOnce(&mut Window, &mut Context<V>) -> E,
-) -> Deferred {
-    let id = id.into();
-    let content = over_photo(cx, |cx| draw(window, cx));
-    let Size { width, height } = window.viewport_size();
-    let ground = posed((id.clone(), "ground"), div().absolute().inset_0().bg(black().opacity(0.94)));
-    let ground = ground.comes(Pose::AWAY, PHOTO_OPENS).goes(Pose::AWAY, PHOTO_CLOSES);
-    let content = div().relative().size_full().child(content).zooms_out_of(opener, id, window);
-    let whole = div().relative().occlude().w(width).h(height).child(ground).child(content);
-    foremost(anchored().position(Point::default()).child(whole), 3)
 }

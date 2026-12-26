@@ -3,7 +3,7 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, BorrowAppContext, Global, Hsla, Pixels, SharedString, div, px};
-use hub_client::protocol::{Audience, Circle};
+use hub_client::protocol::{Audience, Chosen, Circle};
 use hub_ui::{ActiveStyle, Avatar, Icon, StyledText};
 use hub_views::audience::{Everyone, icon};
 use uuid::Uuid;
@@ -81,15 +81,33 @@ pub fn things_for(audience: Audience, things: &str, cx: &App) -> SharedString {
     everyone(cx).things_for(audience, things).into()
 }
 
+/// What groups and people are called together that share nothing yet: “Football and Leo”, or “You and Kari”.
+pub fn name_of_chosen(chosen: &Chosen, cx: &App) -> SharedString {
+    everyone(cx).name_of_chosen(chosen).into()
+}
+
 /// Who is in a group, as faces next to its name. Each lies a little over the one before, with a line around it in the
 /// color of what is `behind`. There are none for everyone, or for only one person.
 pub fn faces(audience: Audience, size: f32, behind: Hsla, cx: &App) -> Option<impl IntoElement + use<>> {
-    const MOST: usize = 4;
     let Audience::Circle(id) = audience else { return None };
     let circle = Circles::get(id, cx)?;
+    let who = SharedString::from(everyone(cx).members(circle));
+    let faces = faces_of(&|id| circle.people.contains(&id), circle.people.len(), size, behind, cx);
+    let faces = div().id(("faces", id.as_u64_pair().1)).flex().flex_none().items_center().children(faces);
+    Some(faces.tooltip(move |window, cx| Tooltip::new(who.clone()).build(window, cx)))
+}
+
+/// The same for any people at home, of whom there are `count`.
+pub(crate) fn faces_of(
+    is_one: &dyn Fn(Uuid) -> bool,
+    count: usize,
+    size: f32,
+    behind: Hsla,
+    cx: &App,
+) -> Vec<AnyElement> {
+    const MOST: usize = 4;
     let style = cx.style();
-    let all = HomePeople::with_account(cx).iter().filter(|(id, _)| circle.people.contains(id));
-    let more = circle.people.len().saturating_sub(MOST);
+    let all = HomePeople::with_account(cx).iter().filter(|(id, _)| is_one(*id));
     let line = (size / 14.).clamp(1., 2.);
     let faces = all.take(MOST).enumerate().map(|(index, (id, name))| {
         div()
@@ -99,15 +117,13 @@ pub fn faces(audience: Audience, size: f32, behind: Hsla, cx: &App) -> Option<im
             .rounded_full()
             .bg(behind)
             .child(Avatar::new(name.clone()).of(*id).size(px(size)))
+            .into_any_element()
     });
-    let faces: Vec<_> = faces.collect();
-    let more = (more > 0).then(|| {
-        div().pl(px(4.)).text_caption(&style).text_color(style.colors.text_tertiary).child(format!("+{more}"))
+    let more = count.checked_sub(MOST).filter(|count| *count > 0).map(|count| {
+        let more = div().pl(px(4.)).text_caption(&style).text_color(style.colors.text_tertiary);
+        more.child(format!("+{count}")).into_any_element()
     });
-    let who = SharedString::from(everyone(cx).members(circle));
-    let faces =
-        div().id(("faces", id.as_u64_pair().1)).flex().flex_none().items_center().children(faces).children(more);
-    Some(faces.tooltip(move |window, cx| Tooltip::new(who.clone()).build(window, cx)))
+    faces.chain(more).collect()
 }
 
 pub fn seen_by_icon(audience: Audience) -> Icon {
@@ -116,9 +132,9 @@ pub fn seen_by_icon(audience: Audience) -> Icon {
 
 /// The same in a list, where people look for a group by its picture.
 pub fn seen_by_picture(audience: Audience, size: Pixels, cx: &App) -> AnyElement {
-    match named_group(audience, cx) {
-        Some(group) => group_face(group, size, cx),
-        None => seen_by_icon(audience).size(size).flex_none().into_any_element(),
+    match audience {
+        Audience::Circle(id) if let Some(circle) = Circles::get(id, cx) => group_face(circle, size, cx),
+        _ => seen_by_icon(audience).size(size).flex_none().into_any_element(),
     }
 }
 

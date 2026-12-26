@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     pictures::{PictureEvent, Pictures},
-    viewer::Viewer,
+    viewer::apart,
 };
 
 /// One photo at a time, of those that the hub finds best for whoever is signed in. Every day it is another one, unless they
@@ -215,7 +215,7 @@ impl PhotoOfTheDay {
     /// Opens it in a window of its own.
     fn open_apart(&self, cx: &mut App) {
         let Some(chosen) = &self.chosen else { return };
-        if let Some(thing) = Viewer::apart(Arc::new(vec![chosen.photo.clone()]), 0) {
+        if let Some(thing) = apart(Arc::new(vec![chosen.photo.clone()]), 0) {
             show(thing, cx);
         }
     }

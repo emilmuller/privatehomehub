@@ -56,8 +56,9 @@ use uuid::Uuid;
 use crate::{
     bring::{open_by_id, save},
     pictures::{Pictures, open_file},
+    roll::{Roll, Turned},
     uploads::Uploads,
-    viewer::{Viewer, ViewerEvent},
+    viewer::one_of,
 };
 use bar::Typing;
 use habits::{Habits, View};
@@ -173,7 +174,8 @@ pub struct Explorer {
     all_enclosed: bool,
     /// What people have to do because of the file that is shown at the side.
     tasks: Option<Entity<TasksOf>>,
-    viewer: Option<Entity<Viewer>>,
+    /// What the window with one of these pictures goes through, once there is one.
+    roll: Option<Entity<Roll>>,
     /// The file that is shown large above the others.
     preview: Option<Preview>,
     search: Entity<InputState>,
@@ -244,7 +246,7 @@ impl Explorer {
             enclosed: None,
             all_enclosed: false,
             tasks: None,
-            viewer: None,
+            roll: None,
             preview: None,
             search,
             searching: None,
@@ -334,6 +336,9 @@ impl Explorer {
             self.seen.clear();
         }
         self.seen.insert(self.here.clone(), files.clone());
+        if let Some(roll) = &self.roll {
+            roll.update(cx, |roll, cx| roll.change(photos_of(&files), cx));
+        }
         self.shown = Loaded::Ready(files);
         self.look_aside(cx);
     }
@@ -432,6 +437,7 @@ impl Explorer {
             self.search.update(cx, |search, cx| search.set_value(word, window, cx));
         }
         self.here = step.place;
+        self.roll = None;
         self.going = None;
         self.trouble = None;
         self.said = None;
@@ -493,27 +499,32 @@ impl Explorer {
                 self.folders.update(cx, |folders, _| folders.learn(file));
                 self.go(Where::Folder(file.id), window, cx);
             }
-            _ if file.is_picture() && file.has_preview => self.look_at(self.files().to_vec(), file.id, window, cx),
+            _ if file.is_picture() && file.has_preview => self.look_at(file.id, cx),
             _ if !open::can_open(&file.name) => self.save(vec![file.clone()], window, cx),
             _ => self.open(file, cx),
         }
     }
 
-    /// Shows one picture of these large. The others are next to it.
-    fn look_at(&mut self, files: Vec<File>, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let photos: Vec<WallPhoto> = files.iter().filter_map(as_photo).collect();
-        let Some(index) = photos.iter().position(|photo| photo.id == id) else { return };
-        let viewer = cx.new(|cx| Viewer::new(Arc::new(photos), index, None, window, cx));
-        cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
-            if matches!(event, ViewerEvent::Closed) {
-                this.viewer = None;
-                window.focus(&this.focus, cx);
-                cx.notify();
-            }
-        })
-        .detach();
-        self.viewer = Some(viewer);
-        cx.notify();
+    /// Shows a picture large, in a window of its own. The others from here are next to it.
+    fn look_at(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let roll = self.roll.get_or_insert_with(|| {
+            let roll = cx.new(|_| Roll::new(photos_of(self.shown.ready().map_or(&[], |files| files))));
+            cx.subscribe(&roll, |this, roll, Turned(photo), cx| {
+                // Whoever has gone somewhere else since then stays there.
+                let is_here = this.roll.as_ref() == Some(&roll);
+                if let Some(index) = this.files().iter().position(|file| file.id == *photo).filter(|_| is_here) {
+                    this.chosen.only(*photo);
+                    this.bring_into_view(index);
+                    this.look_aside(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            roll
+        });
+        if let Some(thing) = one_of(roll, id, cx) {
+            show(thing, cx);
+        }
     }
 
     fn open(&mut self, file: &File, cx: &mut Context<Self>) {
@@ -578,6 +589,10 @@ impl Explorer {
     }
 }
 
+fn photos_of(files: &[File]) -> Arc<Vec<WallPhoto>> {
+    Arc::new(files.iter().filter_map(as_photo).collect())
+}
+
 pub fn as_photo(file: &File) -> Option<WallPhoto> {
     WallPhoto::of(file)
 }
@@ -604,7 +619,7 @@ pub fn about(file: Uuid) -> notices::Thing {
 /// Opens a file from anywhere in the app.
 pub fn open_from_anywhere(file: &File, cx: &mut App) {
     if file.is_picture() && file.has_preview {
-        return crate::viewer::reopen(&file.id.to_string(), cx);
+        return crate::viewer::open_one(file.id, cx);
     }
     if file.kind == FileKind::Folder {
         return show(thing_at(Where::Folder(file.id), cx), cx);
@@ -787,6 +802,5 @@ impl Render for Explorer {
             )
             .child(whole)
             .children(preview)
-            .children(self.viewer.clone())
     }
 }
