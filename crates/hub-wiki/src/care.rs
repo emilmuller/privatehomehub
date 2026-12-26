@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use crate::{
     Result, Wiki,
-    page::{Line, Sight, known_as},
+    mentions::Names,
+    page::{self, Line, Sight, known_as},
     text::links,
 };
 
@@ -35,13 +36,14 @@ impl Wiki {
         for line in &seen.lines {
             lines.entry(line.page).or_default().push(line);
         }
-        let linked: HashSet<Uuid> = seen
-            .lines
-            .iter()
-            .flat_map(|line| links(&line.text).into_iter().map(|name| (line.page, name)))
-            .filter_map(|(from, name)| rows.iter().find(|page| page.id != from && page.is_called(&name)))
-            .map(|page| page.id)
-            .collect();
+        let names = Names::new(rows.iter().map(|row| (row, row.id)));
+        let mut linked: HashSet<Uuid> = HashSet::new();
+        for lines in seen.lines.chunk_by(|one, next| one.page == next.page) {
+            let named = names.in_lines(lines.iter().map(|line| &line.text[..])).into_iter().flatten().map(|to| to.to);
+            let links: BTreeSet<String> = lines.iter().flat_map(|line| links(&line.text)).collect();
+            let written = links.iter().filter_map(|name| page::named(&rows, name)).map(|page| page.id);
+            linked.extend(named.chain(written).filter(|page| *page != lines[0].page));
+        }
 
         let mut faults = Vec::new();
         for page in &rows {

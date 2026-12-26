@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use hub_client::protocol::{
     Audience,
-    wiki::{WikiLine, WikiPage},
+    wiki::{LinePart, WikiLine, WikiPage},
 };
 use uuid::Uuid;
 
@@ -174,7 +174,7 @@ impl Work<'_> {
                 markdown += &line.text;
                 later += &notes;
             } else {
-                let text = self.with_links(&line.text);
+                let text = self.with_links(line);
                 // The last bar of a table stays the last.
                 match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|') && !notes.is_empty()) {
                     Some(row) => markdown += &format!("{}{notes} |", row.trim_end()),
@@ -225,30 +225,21 @@ impl Work<'_> {
         if marks.is_empty() { String::new() } else { format!("<sup>\u{a0}{}</sup>", marks.join("\u{a0}")) }
     }
 
-    /// `[[name]]` and `[[name|other words]]` as links.
-    fn with_links(&mut self, text: &str) -> String {
+    /// The line with everything that leads to another page as a link.
+    fn with_links(&mut self, line: &WikiLine) -> String {
         let mut done = String::new();
-        let mut rest = text;
-        while let Some((before, after)) = rest.split_once("[[") {
-            done += before;
-            let Some((inside, after)) = after.split_once("]]") else {
-                done += "[[";
-                rest = after;
-                continue;
-            };
-            let (name, words) = inside.split_once('|').unwrap_or((inside, inside));
-            let (name, words) = (name.trim(), words.trim());
-            rest = after;
-            if name.is_empty() {
-                continue;
+        for part in self.page.parts(line) {
+            match part {
+                LinePart::Text(text) => done += text,
+                LinePart::Link { name, words, to } => {
+                    let words = words.replace('[', "\\[").replace(']', "\\]");
+                    done += &format!("[{words}]({SCHEME}{})", self.targets.len());
+                    self.targets
+                        .push(to.map_or_else(|| Target::NewPage(name.into()), |(of, page)| Target::Page(of, page)));
+                }
             }
-            let link = self.page.links.iter().find(|link| link.name == name);
-            let target = link.map_or_else(|| Target::NewPage(name.into()), |link| Target::Page(link.of, link.page));
-            self.targets.push(target);
-            let words = words.replace('[', "\\[").replace(']', "\\]");
-            done += &format!("[{words}]({SCHEME}{})", self.targets.len() - 1);
         }
-        done + rest
+        done
     }
 }
 
@@ -292,7 +283,7 @@ pub enum Change {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::wiki::{WikiCard, WikiCite, WikiLink};
+    use hub_client::protocol::wiki::{WikiCard, WikiCite, WikiLink, WikiMention};
     use jiff::Timestamp;
 
     use super::*;
@@ -309,6 +300,7 @@ mod tests {
             all.push(WikiLine {
                 number: all.len() as u32 + 1,
                 text: (*text).into(),
+                mentions: vec![],
                 gap: std::mem::take(&mut gap),
                 by: None,
                 at: Timestamp::UNIX_EPOCH,
@@ -383,6 +375,17 @@ mod tests {
         assert_eq!(target("https://example.com", &targets), None);
         let Piece::Block(table) = &pieces[4] else { panic!() };
         assert!(table.gap && table.lines == [6, 7, 8]);
+    }
+
+    #[test]
+    fn names_of_other_pages_are_links_too() {
+        let mut page = page(&[("Emma takes the bus to [[Football]] with Leo", &[], None)]);
+        let mention = |at| WikiMention { at, of: Audience::Home, page: Uuid::nil() };
+        page.lines[0].mentions = vec![mention(0..4), mention(40..43)];
+        let (pieces, targets) = pieces(&page, &[]);
+        assert_eq!(texts(&pieces), ["[Emma](wiki:0) takes the bus to [Football](wiki:1) with [Leo](wiki:2)\n"]);
+        let (home, club) = (Target::Page(Audience::Home, Uuid::nil()), Target::Page(Audience::Private, Uuid::max()));
+        assert_eq!(targets, [home.clone(), club, home]);
     }
 
     #[test]
