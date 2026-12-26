@@ -68,6 +68,7 @@ mod on_desktop;
 mod online;
 pub mod open;
 mod own;
+pub mod passkeys;
 mod place_search;
 mod reference;
 mod relation;

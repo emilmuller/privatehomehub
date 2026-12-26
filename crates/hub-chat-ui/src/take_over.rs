@@ -4,7 +4,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, Pixels, SharedString, Window, div, px};
-use hub_app::{Account, AskHub, failure, online};
+use hub_app::{Account, AskHub, failure, online, passkeys};
 use hub_client::protocol::ai::{
     Answer, Website,
     browser::{Hand, SignInState},
@@ -41,7 +41,18 @@ struct TakeOver {
     page: Option<Entity<OwnHands>>,
     is_busy: bool,
     trouble: Option<SharedString>,
+    /// The page that it is about.
+    trouble_at: SharedString,
+    /// They want to know what to do when a website doesn't let them in.
+    wants_help: bool,
 }
+
+/// What to do when a website doesn't let them in. Some stop every browser that runs on a server, and nobody should try to
+/// hide from them that this is one.
+const HELP: &str = "Some websites, such as Google, may not accept your hub's browser. Try another way to sign in on the \
+                    page, such as a password, a code or a passkey. If an email contains a link, copy it and select Open \
+                    copied link above the page. You can add Google, Microsoft and other accounts in Settings > \
+                    Connections instead.";
 
 /// Opens a page to sign in on, for a call that waits for that if there is one.
 pub fn sign_in(address: &str, call: Option<Uuid>, window: &mut Window, cx: &mut App) {
@@ -142,15 +153,24 @@ pub fn take_over(conversation: Uuid, call: Uuid, window: &mut Window, cx: &mut A
 
 impl TakeOver {
     fn new(whose: Whose, call: Option<Uuid>) -> Self {
-        Self { whose, call, looks: false, page: None, is_busy: false, trouble: None }
+        Self {
+            whose,
+            call,
+            looks: false,
+            page: None,
+            is_busy: false,
+            trouble: None,
+            trouble_at: "".into(),
+            wants_help: false,
+        }
     }
 
     fn begin(address: String, why: Why, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ai = Account::session(cx).ai();
         let opened = online(cx, async move {
             match why {
-                Why::SignIn(call) => ai.begin_sign_in(&address, call).await,
-                Why::Look => ai.open_website(&address).await,
+                Why::SignIn(call) => ai.begin_sign_in(&address, call, passkeys::are_possible()).await,
+                Why::Look => ai.open_website(&address, passkeys::are_possible()).await,
             }
         });
         let ai = Account::session(cx).ai();
@@ -181,7 +201,15 @@ impl TakeOver {
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let page = cx.new(|cx| OwnHands::new(id, window, cx));
-        cx.observe(&page, |_, _, cx| cx.notify()).detach();
+        cx.observe(&page, |this, page, cx| {
+            // What went wrong on one page doesn't matter on the next.
+            let address = page.read(cx).page(cx).address();
+            if this.trouble_at != address {
+                (this.trouble, this.trouble_at) = (None, address);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(&page, window, |this, page, trouble: &Trouble, window, cx| {
             if this.is_busy {
                 return;
@@ -200,6 +228,20 @@ impl TakeOver {
         })
         .detach();
         self.page = Some(page);
+    }
+
+    /// A website that sends a link by email signs in whoever opens it, so it has to be opened in this browser.
+    fn open_copied(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = &self.page else { return };
+        match copied_link(cx) {
+            Some(address) => {
+                self.trouble = None;
+                page.read(cx).does(Hand::Open { address });
+                window.focus(&page.focus_handle(cx), cx);
+            }
+            None => self.trouble = Some("There is no link on the clipboard. Copy the link and try again.".into()),
+        }
+        cx.notify();
     }
 
     /// The window was closed. Without “Done”, everything stays as it was.
@@ -252,8 +294,16 @@ impl TakeOver {
     }
 }
 
-/// Where they are, as in every browser, because they are about to enter a password there.
-fn address_bar(page: &Entity<OwnHands>, cx: &App) -> impl IntoElement + use<> {
+/// The address that somebody has copied, such as the link that a website has sent them to sign in with.
+fn copied_link(cx: &App) -> Option<String> {
+    let text = cx.read_from_clipboard()?.text()?;
+    let link = text.trim();
+    let is_link = link.starts_with("https://") || link.starts_with("http://");
+    (is_link && !link.contains(char::is_whitespace)).then(|| link.to_owned())
+}
+
+/// Where they are, as in every browser, because they are about to enter a password there. `more` stands at its end.
+fn address_bar(page: &Entity<OwnHands>, more: Option<Button>, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     let c = &style.colors;
     let address = page.read(cx).page(cx).address();
@@ -293,6 +343,7 @@ fn address_bar(page: &Entity<OwnHands>, cx: &App) -> impl IntoElement + use<> {
                     div().min_w_0().truncate().text_color(c.text_tertiary).child(SharedString::from(path.to_owned())),
                 ),
         )
+        .children(more)
 }
 
 impl Render for TakeOver {
@@ -301,19 +352,20 @@ impl Render for TakeOver {
         let c = &style.colors;
         let sign_in = self.sign_in(cx);
         let is_there = self.page.as_ref().is_some_and(|page| page.read(cx).page(cx).is_there());
-        let title = if matches!(self.whose, Whose::Chat) { "Couldn't continue" } else { "Couldn't open the website" };
+        let is_open = is_there || matches!(self.whose, Whose::Chat);
+        let title = if is_open { "Couldn't continue" } else { "Couldn't open the website" };
         let about = match (&self.whose, sign_in) {
             (Whose::Chat, _) => "Your assistant can't see this page or what you type until you're done.",
             (_, SignInState::Goes) => {
                 "Your hub is repeating the steps from last time. You can take over at any point. No AI sees this page."
             }
             (_, SignInState::Theirs) => {
-                "Your turn. Continue on the page, for example with your password. It isn't saved, and your assistant \
-                 can't see it."
+                "Your turn. Continue on the page, for example with your password or a code. Neither is saved, and your \
+                 assistant can't see this page."
             }
             (_, SignInState::Waits) => {
-                "Waiting for the website. If you get a request on your phone, approve it there. This window closes \
-                 automatically when you're signed in."
+                "The website is waiting for you. Approve the request in your app, scan the code or open the link that you \
+                 got. If this window stays open when you're signed in, select Done."
             }
             (_, SignInState::Done) => "You're signed in. Your assistant can use this website as you now.",
             // Whether the hub knows the way in only turns out there.
@@ -331,7 +383,7 @@ impl Render for TakeOver {
             SignInState::ByHand => Icon::Lock,
             SignInState::Goes => Icon::Repeat,
             SignInState::Theirs => Icon::Edit,
-            SignInState::Waits => Icon::Phone,
+            SignInState::Waits => Icon::Clock,
             SignInState::Done => Icon::Success,
         };
         // “Done” can always be seen, also on a small screen.
@@ -341,6 +393,41 @@ impl Render for TakeOver {
             let light = AssistantIcon::new("opens", px(22.)).working(self.trouble.is_none());
             div().absolute().inset_0().flex().items_center().justify_center().child(light)
         };
+        // On the page, so that the buttons stay where they are.
+        let on_page = |id: &'static str, notice: Notice, shuts: fn(&mut Self), cx: &Context<Self>| {
+            let shut =
+                Button::icon_only(id, Icon::Close, "Close").small().on_click(cx.listener(move |this, _, _, cx| {
+                    shuts(this);
+                    cx.notify();
+                }));
+            div()
+                .relative()
+                .occlude()
+                .rounded(style.metrics.card_radius)
+                .bg(c.flyout)
+                .border_1()
+                .border_color(c.flyout_border)
+                .shadow_lg()
+                .child(notice)
+                .child(div().absolute().top(px(6.)).right(px(6.)).child(shut))
+        };
+        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, title).text(words));
+        let trouble = trouble.map(|notice| on_page("shut-trouble", notice, |this| this.trouble = None, cx));
+        let help = self.wants_help.then(|| Notice::new(Tone::Info, "If you can't sign in").text(HELP));
+        let help = help.map(|notice| on_page("shut-help", notice, |this| this.wants_help = false, cx));
+        let notices = div()
+            .absolute()
+            .bottom(px(12.))
+            .left(px(12.))
+            .right(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(trouble)
+            .children(help);
+        let signs_in = matches!(self.whose, Whose::Website(_)) && !self.looks;
+        let link = Button::icon_only("copied-link", Icon::Link, "Open copied link").small();
+        let link = signs_in.then(|| link.on_click(cx.listener(|this, _, window, cx| this.open_copied(window, cx))));
         let page = div()
             .flex()
             .flex_col()
@@ -349,7 +436,7 @@ impl Render for TakeOver {
             .rounded(style.metrics.card_radius)
             .border_1()
             .border_color(if is_used { c.accent } else { c.edge })
-            .children(self.page.as_ref().map(|page| address_bar(page, cx)))
+            .children(self.page.as_ref().map(|page| address_bar(page, link, cx)))
             .child(
                 div()
                     .relative()
@@ -357,13 +444,19 @@ impl Render for TakeOver {
                     .w_full()
                     .bg(c.subtle_hover)
                     .children(self.page.clone())
-                    .when(!is_there, |this| this.child(waits())),
+                    .when(!is_there, |this| this.child(waits()))
+                    .child(notices),
             );
         let done = Button::new("done", "Done")
             .kind(Kind::Primary)
             .disabled(!is_there || self.is_busy)
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let help = Button::new("help", "Can't sign in?").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
+            this.wants_help = !this.wants_help;
+            cx.notify();
+        }));
+        let help = signs_in.then(|| help.into_any_element());
         div()
             .flex()
             .flex_col()
@@ -376,7 +469,6 @@ impl Render for TakeOver {
                     .child(div().flex_1().min_w_0().text_note(&style).text_color(c.text_secondary).child(about)),
             )
             .child(page)
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, title).text(words)))
-            .child(dialog_buttons(done, cancel, None, cx))
+            .child(dialog_buttons(done, cancel, help, cx))
     }
 }

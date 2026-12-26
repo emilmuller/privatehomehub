@@ -3,11 +3,12 @@
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::{App, Task, Window};
-use hub_app::online;
 use hub_client::{
     Error, Session,
     passkey::{self, Authenticator},
 };
+
+use crate::online;
 
 #[cfg(all(feature = "pretend-passkeys", not(debug_assertions)))]
 compile_error!("Passkeys without a person are only for trying things out.");
@@ -44,7 +45,8 @@ fn of_window(handle: isize) -> Option<Arc<dyn Authenticator>> {
 /// Some that agree to everything, to try the pages where there is no Windows Hello.
 #[cfg(feature = "pretend-passkeys")]
 fn of_window(_: isize) -> Option<Arc<dyn Authenticator>> {
-    static PRETEND: LazyLock<passkey::pretend::Pretend> = LazyLock::new(Default::default);
+    use passkey::pretend::Pretend;
+    static PRETEND: LazyLock<Pretend> = LazyLock::new(|| Pretend { has_all: true, ..Pretend::default() });
     Some(Arc::new(PRETEND.clone()))
 }
 

@@ -1420,8 +1420,10 @@ pub enum TheirPart {
     /// Nobody knows yet how they sign in there.
     #[default]
     All,
-    /// The hub does the steps from the last time. They enter what only they know, such as a password.
+    /// The hub does the steps from the last time. They do what only they can, such as entering a password.
     Secrets,
+    /// The hub does all of it, except for their passkey.
+    Passkey,
     /// The hub does all of it, except for what they approve somewhere else, such as on their phone.
     Approval,
 }
@@ -1507,7 +1509,7 @@ pub struct ChangeWebsite {
 
 /// Opens a page on which the person signs in. It can be seen and used under the id of the [`Website`], in the place of a
 /// conversation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BeginSignIn {
     /// People can leave out `https://`.
     pub address: String,
@@ -1517,6 +1519,9 @@ pub struct BeginSignIn {
     /// They want to look at the website or do it all themselves, so the hub does no steps for them.
     #[serde(default)]
     pub by_hand: bool,
+    /// The device in front of them can ask for their passkeys, see [`browser::BrowserNews::Passkey`].
+    #[serde(default)]
+    pub has_passkeys: bool,
 }
 
 /// What a change would do that nobody has made yet.
