@@ -11,8 +11,8 @@ use std::{
 use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::component::{Theme, highlighter::HighlightTheme};
 use gpui_kit::{
-    App, Background, ColorSpace, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription,
-    TextSystem, Window, WindowAppearance, font, linear_color_stop, linear_gradient, px,
+    App, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, TextSystem, Window,
+    WindowAppearance, font, px,
 };
 use hub_icons::Lead;
 use hub_themes::{Scene, Theme as Look, Tones};
@@ -21,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     code_colors::code_colors,
     colors::Colors,
-    motion::blend,
     outside::{Place, Sky, Weather},
     scroll::bars,
     system::{self, Accent, System},
@@ -547,18 +546,6 @@ impl Style {
         let accent = cx.global::<System>().accent;
         let colors = Colors::new(self.platform, dark, accent, theme.tones.as_ref(), self.through);
         Self { dark, colors, lead: lead(theme.tones.as_ref()), theme, ..self.clone() }
-    }
-
-    /// What the frame of a window is painted with, where nothing of the desktop comes through. A theme has a breath of its
-    /// color in there, as if some light came from above.
-    pub fn ground(&self) -> Background {
-        let c = &self.colors;
-        if self.theme.tones.is_none() {
-            return c.window.into();
-        }
-        let light = blend(c.window, c.accent, if self.dark { 0.13 } else { 0.10 });
-        linear_gradient(165., linear_color_stop(light, 0.), linear_color_stop(c.window, 0.75))
-            .color_space(ColorSpace::Oklab)
     }
 }
 

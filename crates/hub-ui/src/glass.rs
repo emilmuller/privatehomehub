@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 
-use crate::{ActiveStyle, Style, ground, has_scene, motion::blend, system::lets_through, window::mark};
+use crate::{ActiveStyle, Style, has_scene, motion::blend, system::lets_through, window::mark};
 
 /// A pane of glass, as large as what it is put in. That has to be `relative`, with the glass as its first child, or
 /// [`OnGlass::on_glass`] does both.
@@ -179,7 +179,7 @@ impl Glass {
         // is what glass this thick would show anyway.
         let is_beyond = window.beyond_window_area().is_some();
         if is_beyond && !self.is_clear {
-            ground::paint(bounds, self.corners, window, cx);
+            window.paint_quad(fill(bounds, style.colors.window).corner_radii(self.corners));
         }
         let mut material = self.material(window.scale_factor(), style);
         if is_beyond {
