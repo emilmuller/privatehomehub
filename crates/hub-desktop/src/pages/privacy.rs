@@ -8,12 +8,18 @@ use hub_client::protocol::{Audience, PersonSummary, Role};
 use hub_ui::{ActiveStyle, Card, Icon, StyledText, heading, page, row};
 
 const OWNER: &str = "What the owner can see";
+const OTHERS: &str = "Who else can get access";
 const STOPS: &str = "When you stop sharing";
 
 pub const PRIVACY: Section = Section::new("privacy", "Privacy", Icon::Lock, |_, cx| cx.new(Privacy::new).into())
     .setting()
     .about("Who can see what you save, what the owner of the hub can see, and what happens when you stop sharing")
-    .parts(&[Part::of("Visible to", Icon::Lock), Part::of(OWNER, Icon::Eye), Part::of(STOPS, Icon::Undo)]);
+    .parts(&[
+        Part::of("Visible to", Icon::Lock),
+        Part::of(OWNER, Icon::Eye),
+        Part::of(OTHERS, Icon::Key),
+        Part::of(STOPS, Icon::Undo),
+    ]);
 
 struct Privacy {
     people: Loaded<Vec<PersonSummary>>,
@@ -85,8 +91,8 @@ impl Privacy {
                 Icon::Comment,
                 "Messages and calls",
                 Sees::Nothing,
-                "End-to-end encrypted between the members' devices. In chats that the assistant is a member of, your \
-                 hub can read them too."
+                "End-to-end encrypted between the members' devices. The hub only knows who is in a chat and when someone \
+                 writes. If the assistant is a member, the hub can read the chat too."
                     .into(),
             ),
             Line(
@@ -108,12 +114,34 @@ impl Privacy {
             ),
             Line(
                 Icon::Person,
-                "Your account",
+                "Account details",
                 Sees::Everything,
-                "Your name, picture, username and role, and what your use of the shared AI models costs.".into(),
+                "Name, picture, username and role, and what each person's use of the shared AI models costs.".into(),
             ),
         ];
         part(OWNER, words, answers(lines, cx), cx)
+    }
+
+    fn others(&self, cx: &App) -> Div {
+        let lines = [
+            (
+                Icon::Key,
+                "Emergency contacts",
+                "Someone you add as an emergency contact can request access. If you don't deny it during the waiting \
+                 time, they can export your private data.",
+            ),
+            (
+                Icon::Person,
+                "A child's parents",
+                "Whoever looks after a child can see where the child is signed in and reset the child's password.",
+            ),
+            (
+                Icon::Named("plug"),
+                "Connected apps",
+                "An app you connect can read what you allow, until you disconnect it.",
+            ),
+        ];
+        part(OTHERS, "People and apps besides the owner.", facts(lines, cx), cx)
     }
 
     fn stops(&self, cx: &App) -> Div {
@@ -136,13 +164,16 @@ impl Privacy {
                  run at home send nothing.",
             ),
         ];
-        let c = cx.style().colors.clone();
-        let rows = lines.into_iter().enumerate().map(|(at, (icon, title, words))| {
-            row(icon.size(px(22.)).text_color(c.text_secondary), title, words, vec![], at == 0, cx)
-        });
-        let body = Card::new().flush().children(rows.collect::<Vec<_>>());
-        part(STOPS, "What happens to something when you make it private again.", body, cx)
+        part(STOPS, "What happens to something when you make it private again.", facts(lines, cx), cx)
     }
+}
+
+fn facts<const N: usize>(all: [(Icon, &'static str, &'static str); N], cx: &App) -> Card {
+    let c = cx.style().colors.clone();
+    let rows = all.into_iter().enumerate().map(|(at, (icon, title, words))| {
+        row(icon.size(px(22.)).text_color(c.text_secondary), title, words, vec![], at == 0, cx)
+    });
+    Card::new().flush().children(rows.collect::<Vec<_>>())
 }
 
 fn answers(all: Vec<Line>, cx: &App) -> Card {
@@ -180,7 +211,8 @@ impl Render for Privacy {
             self.signs(cx),
             cx,
         );
-        let body = div().flex().flex_col().gap(px(28.)).child(signs).child(self.owner(cx)).child(self.stops(cx));
+        let body =
+            div().flex().flex_col().gap(px(28.)).children([signs, self.owner(cx), self.others(cx), self.stops(cx)]);
         page("privacy", "Privacy", "Who can see what you save.", body, cx)
     }
 }

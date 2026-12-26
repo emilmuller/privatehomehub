@@ -12,24 +12,25 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::Path,
-    sync::OnceLock,
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
+use axum::extract::Request;
 use common::{
-    TestHub, form,
-    friends::{until, upload},
+    TestHub, finished, form,
+    friends::{Friends, friends, until, upload},
     model::model,
     owner,
     people::Person,
-    ways::{Way, ways},
+    ways::{Way, ways, ways_for_homes},
 };
 use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, SentFile, Session,
     messenger::ChatKind,
     protocol::{
-        Audience, HubLink,
+        Audience, Folder, HubLink, NewBackup, PlaceConfig,
         accounts::NewAccount,
         apps::{Access, Allowed},
     },
@@ -100,8 +101,21 @@ fn photo(seed: u8) -> Vec<u8> {
 
 const ZONE: &str = "Europe/Oslo";
 
+/// What other homes can be let into, by its area in `/shares`.
+struct Shareable {
+    calendar: String,
+    album: String,
+    folder: String,
+}
+
+impl Shareable {
+    fn all(&self) -> [(&str, &str); 3] {
+        [("calendars", &self.calendar), ("photos", &self.album), ("files", &self.folder)]
+    }
+}
+
 /// Somebody keeps one of everything that can be for `of`, each with `word` in it.
-async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) {
+async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
     let today = Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap());
     let soon = |hours: i64| (&today + hours.hours()).strftime("%Y-%m-%dT%H:%M:%S").to_string();
     let calendar = json!({ "audience": of, "name": format!("Calendar {word}"), "color": "#3F7AE0" });
@@ -129,7 +143,10 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) {
 
     let space: Audience = of.parse().unwrap();
     let folder = json!({ "space": of, "parent": null, "name": format!("Folder {word}") });
-    who.does("POST", "/folders", folder).await;
+    let folder = id(&who.does("POST", "/folders", folder).await);
+    let inside = upload(&who.session, space, &format!("Inside {word}.txt"), format!("In it: {word}").as_bytes()).await;
+    let there = json!({ "move_to": { "space": of, "parent": folder } });
+    who.does("PATCH", &format!("/files/{}", inside.id), there).await;
     let diary = format!("The diary says {word}.");
     let diary = upload(&who.session, space, &format!("Diary {word}.txt"), diary.as_bytes()).await;
     let seed = word.bytes().fold(7, |sum: u8, letter| sum.wrapping_mul(31).wrapping_add(letter));
@@ -147,6 +164,7 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) {
     });
     who.does("POST", "/wiki/pages", page).await;
     who.does("POST", "/papers", json!({ "files": [diary.id] })).await;
+    Shareable { calendar, album, folder }
 }
 
 /// What nobody can share with a group from the start, such as their mail.
@@ -222,7 +240,7 @@ impl Talks {
         leo.session.send_chat_bytes(with_leo, "a dinosaur".into()).await.unwrap();
         let mut without_leo = Vec::new();
         for chat in [theirs, assisted] {
-            emil.chats.say(chat, format!("About {SHARED}")).unwrap();
+            emil.chats.say(chat, format!("About {SHARED}").as_str()).unwrap();
             anna.reads(chat, &format!("About {SHARED}")).await;
             let file = emil.session.send_chat_bytes(chat, format!("A file about {SHARED}").into()).await.unwrap();
             without_leo.push((chat, file));
@@ -627,8 +645,8 @@ async fn tries_everything(
             } else {
                 let opens = theirs.opens(way).into_iter().filter(|id| !known.contains(id)).collect::<Vec<_>>();
                 let pairs = opens.iter().flat_map(|first| {
-                    let goes = everything.iter().filter(|second| *second != first && theirs.goes_with(first, second));
-                    goes.map(|second| (first.clone(), second.clone()))
+                    let goes = move |second: &&String| *second != first && theirs.goes_with(first, second);
+                    everything.iter().filter(goes).map(move |second| (first.clone(), second.clone()))
                 });
                 fills.push((vec!["$id".into(), "$2".into()], pairs.collect()));
                 // Something of theirs in something of one's own, and the other way round.
@@ -862,16 +880,32 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
     let mail = PretendMail::start(Skills::ALL).await.unwrap();
     let service = mail.address().to_owned();
     let hub = TestHub::start_with(|config| config.mail_service = Some(service)).await;
-    let people = household(&hub).await;
+    let mut people = household(&hub).await;
+    // They share a computer, and it keeps copies of whatever each of them looks at.
+    let devices = tempfile::tempdir().unwrap();
+    for who in &mut people {
+        who.session = who.session.with_copies(devices.path().join("copies").join(who.name));
+    }
     let [emil, anna, leo] = &people;
     let asked = model(&emil.session, |_| "Done.").await;
     let child = leo.session.me().await.unwrap().person.id.to_string();
     for who in &people {
+        // The others do not even hear that there is something new.
+        let others = people.iter().filter(|other| other.name != who.name);
+        let heard: Vec<_> = others.map(|other| (other.name, listens(&other.session))).collect();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        for (_, (topics, _)) in &heard {
+            topics.lock().unwrap().clear();
+        }
         keeps(who, "private", who.words[0], &child).await;
         keeps_for_themselves(who, who.words[0], &mail).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        for (name, (topics, listening)) in heard {
+            println!("{name} hears of {:?} while {} saves private things", topics.lock().unwrap(), who.name);
+            listening.abort();
+        }
     }
     keeps(anna, &anna.audiences[2], SHARED, &child).await;
-    let devices = tempfile::tempdir().unwrap();
     let talks = Talks::begin(&people, devices.path()).await;
     println!("kept after {:?}", started().elapsed());
     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -968,7 +1002,13 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         println!("{} asked the databases after {:?}", app.who.name, started().elapsed());
     }
     println!("{}", found.join("\n"));
+    // Whoever finds the disk with the backup cannot read it either.
+    let disk = tempfile::tempdir().unwrap();
+    let place = PlaceConfig::Folder(Folder { path: disk.path().into() });
+    emil.session.add_backup(&NewBackup { name: "Second disk".into(), place }).await.unwrap();
+    assert!(finished(&emil.session).await.backups[0].state.databases_at.is_some());
     for word in WORDS {
+        println!("in the backup, {word}: {:#?}", plain_in(disk.path(), word, ""));
         println!("in files of the hub, {word}: {:#?}", plain_in(hub.folder.path(), word, "postgres"));
         println!("in files of the apps, {word}: {:#?}", plain_in(devices.path(), word, ""));
     }
@@ -981,6 +1021,21 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         }
     }
     hub.running.stop().await.unwrap();
+}
+
+/// The names of everything that somebody's app hears about from now on.
+fn listens(session: &Session) -> (Arc<Mutex<BTreeSet<String>>>, tokio::task::JoinHandle<()>) {
+    let topics = Arc::new(Mutex::new(BTreeSet::new()));
+    let mut changes = Box::pin(session.changes());
+    let listening = tokio::spawn({
+        let topics = topics.clone();
+        async move {
+            while let Some(changed) = changes.next().await {
+                topics.lock().unwrap().extend(changed.topics.unwrap_or_else(|| vec!["everything".into()]));
+            }
+        }
+    });
+    (topics, listening)
 }
 
 fn started() -> std::time::Instant {
@@ -1041,4 +1096,133 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
         println!("{}", asks_the_databases(&app, &[WORD], &[]).await.join("\n"));
     }
     hub.running.stop().await.unwrap();
+}
+
+/// Whoever runs another home could change what their hub asks this one, so it goes through everything that it can ask
+/// with every id from here, whoever keeps it. These are the answers that say more than there is about nothing.
+async fn another_hub_asks(hub: &TestHub, home: Uuid, seen: &[&Seen]) -> Vec<(String, String)> {
+    let ids: BTreeSet<&String> = seen.iter().flat_map(|seen| seen.ids.values().flatten()).collect();
+    let ask = async |method: &str, path: &str| {
+        let request = Request::builder().method(method).uri(path).header("content-type", "application/json");
+        let request = request.header("depth", "1").body(axum::body::Body::from("{}")).unwrap();
+        match hub.running.homes().ask(home, request).await {
+            Ok(answer) => {
+                let status = answer.status();
+                let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap_or_default();
+                format!("{status} {}", String::from_utf8_lossy(&body))
+            }
+            Err(error) => format!("{error:?}"),
+        }
+    };
+    let mut asks = BTreeSet::new();
+    for way in ways_for_homes() {
+        // They introduce themselves with these, or say goodbye.
+        if ["/meet", "/ready", "/goodbye"].contains(&way.path.as_str()) {
+            continue;
+        }
+        let blanks: Vec<&str> = way.blanks().into_iter().filter(|blank| *blank != "size").collect();
+        let path = way.path.replace("{size}", "small");
+        let with = |blank: &str, path: &str, id: &str| path.replace(&format!("{{{blank}}}"), id);
+        match blanks[..] {
+            [] => _ = asks.insert((way.method, path.clone(), path)),
+            [one] => {
+                let nothing = with(one, &path, NOTHING);
+                asks.extend(ids.iter().map(|id| (way.method, with(one, &path, id), nothing.clone())));
+            }
+            [one, two] => {
+                let nothing = with(two, &with(one, &path, NOTHING), NOTHING);
+                for (first, seen) in ids.iter().flat_map(|id| seen.iter().map(move |seen| (id, seen))) {
+                    let goes = ids.iter().filter(|second| *second != first && seen.goes_with(first, second));
+                    let all = goes.map(|second| with(two, &with(one, &path, first), second));
+                    asks.extend(all.map(|path| (way.method, path, nothing.clone())));
+                }
+            }
+            _ => panic!("nobody goes through {}", way.path),
+        }
+    }
+    asks.insert(("PROPFIND", "/calendars/".into(), format!("/calendars/{NOTHING}/")));
+    for id in &ids {
+        asks.insert(("PROPFIND", format!("/calendars/{id}/"), format!("/calendars/{NOTHING}/")));
+    }
+    let answers = futures::stream::iter(asks)
+        .map(async |(method, path, nothing)| {
+            let (answer, nothing) = (ask(method, &path).await, ask(method, &nothing).await);
+            let is_same = nothing.replace(NOTHING, "ID")
+                == path.split('/').fold(answer.clone(), |answer, part| match part.len() {
+                    36 => answer.replace(part, "ID"),
+                    _ => answer,
+                });
+            (path, answer, is_same)
+        })
+        .buffer_unordered(AT_ONCE)
+        .collect::<Vec<_>>()
+        .await;
+    println!("the other hub asked {} times", answers.len());
+    answers
+        .into_iter()
+        .filter(|(path, answer, is_same)| {
+            !is_same || !path.contains('-') && WORDS_ELSEWHERE.iter().any(|word| says(answer, word))
+        })
+        .map(|(path, answer, _)| (path, answer))
+        .collect()
+}
+
+/// The id of nothing at all.
+const NOTHING: &str = "00000000-0000-4000-8000-000000000000";
+const WORDS_ELSEWHERE: [&str; 3] = ["quokkaprivate", "quokkahome", "quokkalent"];
+
+/// Another home sees what somebody shared with it for as long as they do, and nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_home_sees_nothing_but_what_is_shared_with_it() {
+    started();
+    let [private, at_home, lent] = WORDS_ELSEWHERE;
+    let Friends { hub, other, emil, anna, kari, kari_home, our_home } = friends().await;
+    let everyone = || ["private", "home"].map(str::to_owned).to_vec();
+    let anna = Somebody { name: "Anna", session: anna, words: WORDS_ELSEWHERE.to_vec(), audiences: everyone() };
+    let kari = Somebody { name: "Kari", session: kari, words: vec![lent], audiences: everyone() };
+    let person = emil.me().await.unwrap().person.id.to_string();
+    keeps(&anna, "private", private, &person).await;
+    keeps(&anna, "home", at_home, &person).await;
+    let shared = keeps(&anna, "home", lent, &person).await;
+    let devices = tempfile::tempdir().unwrap();
+    let (emil, hers) = (Person::open(&emil, devices.path()).await, Person::open(&anna.session, devices.path()).await);
+    emil.knows(1).await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[hers.address], false).unwrap();
+    emil.chats.say(chat, format!("About {private}").as_str()).unwrap();
+    hers.reads(chat, &format!("About {private}")).await;
+    let file = emil.session.send_chat_bytes(chat, format!("A file about {private}").into()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    let ways = ways();
+    let mut here = looks_at_everything(&anna, &ways, &person).await;
+    here.answers.insert(format!("/chats/{chat}/files/{}", file.id), format!("{chat} {}", file.id).into());
+    here.ids.entry("chats".into()).or_default().extend([chat.to_string(), file.id.to_string()]);
+    println!("looked after {:?}", started().elapsed());
+    let look = async |when: &str| {
+        let mut found: Vec<(String, String)> = another_hub_asks(&other, our_home, &[&here]).await;
+        let there = looks_at_everything(&kari, &ways, &person).await;
+        let answers = there.answers.iter().map(|(path, answer)| (path, String::from_utf8_lossy(answer)));
+        let says_so = answers.filter(|(_, answer)| WORDS_ELSEWHERE.iter().any(|word| says(answer, word)));
+        found.extend(says_so.map(|(path, answer)| (format!("Kari's {path}"), answer.into_owned())));
+        println!("{when}, after {:?}:", started().elapsed());
+        for (path, answer) in &found {
+            println!("   {path}: {answer:.300}");
+        }
+        found
+    };
+    look("before anything is shared").await;
+    for (area, item) in shared.all() {
+        let path = format!("/shares/{area}/{item}/homes/{kari_home}");
+        anna.does("PUT", &path, json!({ "access": "read" })).await;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    look("while it is shared").await;
+    for (area, item) in shared.all() {
+        anna.ask("DELETE", &format!("/shares/{area}/{item}/homes/{kari_home}"), None).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    look("once it is not shared any more").await;
+    println!("in files of the other home: {:#?}", plain_in(other.folder.path(), lent, ""));
+    hub.running.stop().await.unwrap();
+    other.running.stop().await.unwrap();
 }

@@ -38,6 +38,15 @@ impl Way {
 
 /// What people and their apps can ask. Some of these are only for other homes, and the hub does not know them here.
 pub fn ways() -> Vec<Way> {
+    ways_in(|_| true)
+}
+
+/// What other homes can ask, and what people can that is written next to it.
+pub fn ways_for_homes() -> Vec<Way> {
+    ways_in(|source| source.contains("FromHome"))
+}
+
+fn ways_in(is_part: impl Fn(&str) -> bool) -> Vec<Way> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut sources = Vec::new();
     for part in fs::read_dir(crates).unwrap().flatten() {
@@ -53,7 +62,7 @@ pub fn ways() -> Vec<Way> {
         .map(|(things, _)| things)
         .collect();
     let mut ways = BTreeSet::new();
-    for source in &sources {
+    for source in sources.iter().filter(|source| is_part(source)) {
         // Such as `.nest("/ai", routes)`, in the same file.
         let within = source.split(".nest(\"").skip(1).filter_map(|rest| Some(rest.split_once('"')?.0)).last();
         let within = within.filter(|within| *within != "/v1").unwrap_or_default();
