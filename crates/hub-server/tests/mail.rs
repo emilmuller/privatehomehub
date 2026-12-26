@@ -60,7 +60,11 @@ async fn within<T>(what: &str, mut look: impl FnMut() -> BoxFuture<'static, Opti
 }
 
 /// Waits until the conversations at a place are like this.
-async fn threads(session: &Session, place: Place, fits: impl Fn(&[ThreadLine]) -> bool) -> Vec<ThreadLine> {
+async fn threads(
+    session: &Session,
+    place: Place,
+    fits: impl Fn(&[ThreadLine]) -> bool + Copy + Send + 'static,
+) -> Vec<ThreadLine> {
     let session = session.clone();
     within("what should be in the list", move || {
         let session = session.clone();
@@ -381,12 +385,12 @@ async fn the_history_says_who_did_what() {
     assert!(anna.undo_change(change.id).await.is_err());
 
     emil.undo_change(change.id).await.unwrap();
-    let back = threads(&emil, INBOX, |found| found.iter().any(|one| one.id == sale_id)).await;
-    assert_eq!(back.iter().find(|one| one.id == sale_id).unwrap().labels, []);
+    let back = threads(&emil, INBOX, move |found| found.iter().any(|one| one.id == sale_id)).await;
+    assert!(back.iter().find(|one| one.id == sale_id).unwrap().labels.is_empty());
     assert!(emil.change(change.id).await.unwrap().undone.is_some());
     assert!(emil.undo_change(change.id).await.is_err(), "It is undone already.");
     emil.redo_change(change.id).await.unwrap();
-    let again = threads(&emil, Place::Trash, |found| found.iter().any(|one| one.id == sale_id)).await;
+    let again = threads(&emil, Place::Trash, move |found| found.iter().any(|one| one.id == sale_id)).await;
     assert_eq!(again.iter().find(|one| one.id == sale_id).unwrap().labels, [label.id]);
     assert!(emil.change(change.id).await.unwrap().undone.is_none());
 
