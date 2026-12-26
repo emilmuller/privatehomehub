@@ -20,11 +20,11 @@ use hub_service::State;
 use hub_setup::{Computer, Done, Place, Stage};
 use jiff::Timestamp;
 
-/// The first two were built for this.
-const OLD: &str = "0.0.1";
-const NEW: &str = "0.0.2";
+/// The first two were built for this. They have to be higher than what is built from source.
+const OLD: &str = "0.1.1";
+const NEW: &str = "0.1.2";
 /// No hub at all.
-const BROKEN: &str = "0.0.3";
+const BROKEN: &str = "0.1.3";
 
 /// The first start of a hub downloads its database, and an update copies and checks everything.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
@@ -69,7 +69,9 @@ async fn the_installed_hub_belongs_to_nobody_and_takes_care_of_itself() {
             let error = fs::metadata(&inside).and_then(|_| fs::read_dir(&inside).map(drop)).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{}", inside.display());
         }
-        fs::write(programs.join("bad.dll"), "").expect_err("only the hub changes its programs");
+        for folder in [&*programs, &programs.join("update-hub"), programs.parent().unwrap()] {
+            fs::write(folder.join("bad.dll"), "").expect_err("only the hub changes its programs");
+        }
         let key = fs::read_to_string(programs.join("public").join("hub-key.txt")).unwrap();
         assert!(!key.trim().is_empty());
     });

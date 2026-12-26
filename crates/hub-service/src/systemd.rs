@@ -21,7 +21,7 @@ pub(crate) const USER: &str = "homehub";
 /// Lets the hub use disks that somebody plugs in, see `disks.rs`. For those that belong to the computer, udisks asks for
 /// other rights.
 const RULE: &str = "/etc/polkit-1/rules.d/60-private-home-hub.rules";
-const RULE_TEXT: &str = r#"// Lets Private Home Hub use disks that somebody plugs in.
+const RULE_TEXT: &str = r#"// Lets Private Home Hub use disks that are plugged in.
 polkit.addRule(function(action, subject) {
     var may = ["filesystem-mount", "filesystem-mount-other-seat", "filesystem-unmount-others", "filesystem-take-ownership"];
     var what = action.id.replace("org.freedesktop.udisks2.", "");
@@ -131,6 +131,9 @@ fn quoted(word: &str) -> String {
 
 /// The hub may replace its programs, and everybody may read them.
 pub fn give_programs(folder: &Path) -> anyhow::Result<()> {
+    if let Some(around) = folder.parent() {
+        set_mode(around, 0o755)?;
+    }
     own(folder, 0o755)?;
     // Where SELinux is on, it wants to know that these are programs.
     let _ = Command::new("restorecon").args(["-R", "-F"]).arg(folder).output();
@@ -149,6 +152,14 @@ fn own(folder: &Path, mode: u32) -> anyhow::Result<()> {
     fs::create_dir_all(folder).with_context(|| format!("Couldn't create {}", folder.display()))?;
     // Never follows a link that leads out of there.
     run(Command::new("chown").args(["--recursive", "--no-dereference", &format!("{USER}:{USER}")]).arg(folder))?;
+    set_mode(folder, mode)
+}
+
+/// Says who may do what with a folder. On some systems, the folder around it says something else for everything new.
+fn set_mode(folder: &Path, mode: u32) -> anyhow::Result<()> {
+    for list in ["system.posix_acl_default", "system.posix_acl_access"] {
+        let _ = rustix::fs::removexattr(folder, list);
+    }
     fs::set_permissions(folder, fs::Permissions::from_mode(mode))?;
     Ok(())
 }
