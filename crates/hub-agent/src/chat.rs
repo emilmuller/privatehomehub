@@ -201,6 +201,11 @@ impl Chat {
         self.room().people.iter().map(|member| member.person.filter(|_| !member.is_guest)).collect()
     }
 
+    /// The person behind an account of this home that is in it.
+    pub fn person_of(&self, account: Uuid) -> Option<Uuid> {
+        self.room().people.iter().find(|member| member.account == Some(account))?.person
+    }
+
     pub fn has_guests(&self) -> bool {
         self.has_guests
     }

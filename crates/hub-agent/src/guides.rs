@@ -86,7 +86,8 @@ they asked for:
 - a device or a service that the home cannot reach: a plugin.
 open_screen and look_at_plugins explain how. Build it so that it also serves the next request of this kind, not only this \
 one. Then say in one sentence what is new and where they find it. If only administrators of the hub can decide it, ask \
-one with send_message, and tell {person} that you did. Signing in, encryption, calls, and who may see what stay as they \
+one with send_message, and tell {person} that you did. What cannot be built this way, note with request_feature from \
+feature_requests. Signing in, encryption, calls, and who may see what stay as they \
 are.";
 
 const LATER_WORK: &str = "\

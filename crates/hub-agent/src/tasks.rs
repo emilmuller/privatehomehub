@@ -9,15 +9,17 @@
 //! time does not get into another, and a task that runs for years does not get more expensive. What it changes can be
 //! undone, see [`crate::backs`].
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use anyhow::{Context, ensure};
-use hub_protocol::ai::{
-    AiEvent, ConversationKind, ConversationState, NewTask, Schedule, TaskRun, Undone, WaitsFor, When,
+use hub_protocol::{
+    access::Saved,
+    ai::{AiEvent, ConversationKind, ConversationState, NewTask, Schedule, TaskRun, Undone, WaitsFor, When},
+    notices::Thing,
 };
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
-use sqlx::{FromRow, PgConnection, types::Json};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
@@ -27,7 +29,7 @@ use crate::{
     books::{Books, NewLetter, Origin, Talk, from_word, word},
     clock,
     finds::TASKS,
-    saved,
+    handling, saved,
     secrecy::Secrecy,
     show, timer, tools,
 };
@@ -86,6 +88,9 @@ them what you want to do and waits. Never ask with notify.
 - If several things came at once, give away with hand_over what has to wait for their yes or their answer, and do the rest \
 yourself. What belongs to one person or one thing never goes to another.
 - notify is for what they wanted to hear about, or would be sorry to find out later. They see the rest in their list.
+- If you cannot finish it, do what you can. Then tell them once, with notify: what you wanted to do, how far you came, what \
+stopped you and what they can do now. If this app is missing something for it, note that with feature_requests first, and say in the \
+message that you did. A page that is down or someone who has not answered yet is nothing that is missing.
 - End with one sentence for that list, about what you did and for whom, in the language of their task and not longer than 15 words. If \
 there was nothing to do, answer only with the word none.
 When {person} writes here, they want something about this time changed. If it should be so from now on, put it into the instructions \
@@ -99,6 +104,9 @@ ask_person only if you could not even guess.";
 
 /// What the AI has to know in a conversation of a task.
 pub fn instructions(talk: &Talk, person: &str) -> String {
+    if let Some(topic) = &talk.source {
+        return handling::instructions(topic, person);
+    }
     let mut text = if talk.is_run() { ONE_TIME.to_owned() } else { SETTING_UP.into() };
     if talk.is_run() && talk.asks_first {
         text.push_str(SEEN_FIRST);
@@ -202,6 +210,8 @@ pub struct Brief<'a> {
     pub instructions: &'a str,
     pub model: Option<&'a str>,
     pub secrecy: Secrecy,
+    /// What came in that it is about this time, see [`handling`].
+    pub thing: Option<&'a Thing>,
 }
 
 /// The task does its work, in a conversation of its own that is called `title`. `call` is what started it, if another one of
@@ -213,15 +223,16 @@ pub async fn begin(
     news: &str,
     call: Option<&str>,
 ) -> sqlx::Result<Uuid> {
-    let (earlier, theirs) = earlier(&mut *tx, brief.task).await?;
+    let (earlier, theirs) = earlier(&mut *tx, brief).await?;
     let secrecy = brief.secrecy.clone().and(theirs);
     let talk: Uuid = sqlx::query_scalar(
-        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups, used)
+        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups, used,
+             from_outside)
          select 'task', id, $2, $3, $4, project_id, $5, $6, $7, array(
              select distinct body->>'name' from entries where kind = 'result' and conversation_id in (
                  select id from conversations where schedule_id = $2 order by id desc limit 3
              )
-         ) from conversations where id = $1 returning id",
+         ), exists (select from schedules where id = $2 and (from_outside or source is not null)) from conversations where id = $1 returning id",
     )
     .bind(brief.talk)
     .bind(brief.task)
@@ -243,7 +254,10 @@ pub async fn begin(
     if !earlier.is_empty() {
         text += &format!("\n\nEarlier times, the latest first:\n{}", earlier.join("\n"));
     }
-    let text = show::due(brief.title, &text);
+    let text = match brief.thing {
+        Some(_) => show::arrived(brief.title, &text),
+        None => show::due(brief.title, &text),
+    };
     let notice = NewLetter::notice(Origin::Schedule, text, secrecy == Secrecy::Own);
     let letter = NewLetter { schedule: Some(brief.task), ..notice };
     Books::post(&mut *tx, talk, &letter).await?;
@@ -258,15 +272,19 @@ pub async fn begun(account: &Arc<Account>, talk: Uuid) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// What it did the last times, and who may know that.
-async fn earlier(tx: &mut PgConnection, task: Uuid) -> sqlx::Result<(Vec<String>, Secrecy)> {
+/// What it did the last times, and who may know that. When it is about something that came in, only what belongs to the
+/// same thing matters, and what the person did not want.
+async fn earlier(tx: &mut PgConnection, brief: &Brief<'_>) -> sqlx::Result<(Vec<String>, Secrecy)> {
     let earlier: Vec<EarlierRow> = sqlx::query_as(
         "select c.created_at, c.summary, c.undone, s.time_zone, c.private, c.groups
          from conversations c join schedules s on s.id = c.schedule_id
-         where c.schedule_id = $1 and c.summary <> '' order by c.created_at desc limit $2",
+         where c.schedule_id = $1 and c.summary <> '' and ($3::jsonb is null or c.undone
+             or exists (select from arrivals a where a.conversation_id = c.id and a.thing = $3))
+         order by c.created_at desc limit $2",
     )
-    .bind(task)
+    .bind(brief.task)
     .bind(REMEMBERED)
+    .bind(brief.thing.map(Json))
     .fetch_all(tx)
     .await?;
     let mut secrecy = Secrecy::Open;
@@ -302,8 +320,9 @@ pub async fn is_too_often(account: &Account, task: Uuid) -> sqlx::Result<bool> {
     .await
 }
 
-/// The AI has stopped working, on one of the times of a task or on setting it up.
-pub async fn finished(account: &Account, talk: &Talk, last_words: &str) -> anyhow::Result<()> {
+/// Writes down what came of the work on one of the times of a task, or on setting it up. This comes before the work counts
+/// as over, so that nobody reads that there was nothing to do.
+pub async fn sum_up(account: &Account, talk: &Talk, last_words: &str) -> anyhow::Result<()> {
     let is_nothing = last_words.trim().trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case("none");
     let words = if is_nothing { String::new() } else { tools::first_words(last_words, 400) };
     // Whatever it says, what it changed is worth knowing.
@@ -323,12 +342,21 @@ pub async fn finished(account: &Account, talk: &Talk, last_words: &str) -> anyho
         .execute(&account.books.pool)
         .await?;
     }
+    Ok(())
+}
+
+/// That work is over.
+pub async fn finished(account: &Account, talk: &Talk) -> anyhow::Result<()> {
+    if talk.source.is_some() {
+        handling::finished(account, talk.shown.id, None).await?;
+    }
     account.emit(AiEvent::SchedulesChanged);
     Ok(())
 }
 
 #[derive(FromRow)]
 struct RunRow {
+    #[sqlx(default)]
     task: Uuid,
     id: Uuid,
     created_at: SqlTimestamp,
@@ -340,22 +368,40 @@ struct RunRow {
     waits_for: Option<Json<WaitsFor>>,
 }
 
+const RUN: &str = "select c.id, c.created_at, c.state, coalesce(c.summary, '') as summary, c.did, c.undone,
+        not c.undone and exists (select from backs b where b.conversation_id = c.id and b.undone_at is null) as can_undo,
+        (select q.waits_for from calls q where q.conversation_id = c.id and q.state = 'waiting'
+            and q.answer is null and q.waits_for is not null order by q.position limit 1) as waits_for
+    from conversations c";
+
 /// The latest times that each task did something or wants to know something, with the id of the task.
 pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
-    let rows: Vec<RunRow> = sqlx::query_as(
+    let query = format!(
         "select s.id as task, run.* from schedules s cross join lateral (
-             select c.id, c.created_at, c.state, coalesce(c.summary, '') as summary, c.did, c.undone,
-                 not c.undone and exists (select from backs b where b.conversation_id = c.id and b.undone_at is null) as can_undo,
-                 (select q.waits_for from calls q where q.conversation_id = c.id and q.state = 'waiting'
-                     and q.answer is null and q.waits_for is not null order by q.position limit 1) as waits_for
-             from conversations c
-             where s.own and (c.schedule_id = s.id or c.id = s.conversation_id) and (c.summary <> '' or c.state <> 'idle')
+             {RUN}
+             where s.own and s.source is null and (c.schedule_id = s.id or c.id = s.conversation_id) and (c.summary <> '' or c.state <> 'idle')
              order by c.state = 'waiting' desc, c.created_at desc limit $1
-         ) run",
-    )
-    .bind(SHOWN)
-    .fetch_all(&books.pool)
-    .await?;
+         ) run"
+    );
+    let rows: Vec<RunRow> = sqlx::query_as(AssertSqlSafe(query)).bind(SHOWN).fetch_all(&books.pool).await?;
+    all(books, rows).await
+}
+
+/// The same for some of them, by their conversations.
+pub async fn runs_in(books: &Books, talks: &[Uuid]) -> sqlx::Result<HashMap<Uuid, TaskRun>> {
+    let query = format!("{RUN} where c.id = any($1)");
+    let rows: Vec<RunRow> = sqlx::query_as(AssertSqlSafe(query)).bind(talks).fetch_all(&books.pool).await?;
+    Ok(all(books, rows).await?.into_iter().map(|(_, run)| (run.conversation, run)).collect())
+}
+
+/// For people, with the task that each of them belongs to.
+async fn all(books: &Books, rows: Vec<RunRow>) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
+    let mut saved = saved::in_all(books, &rows.iter().map(|row| row.id).collect::<Vec<_>>()).await?;
+    let run = |row: RunRow| (row.task, run(saved.remove(&row.id).unwrap_or_default(), row));
+    Ok(rows.into_iter().map(run).collect())
+}
+
+fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
     let question = |waits_for: WaitsFor| match waits_for {
         WaitsFor::Approval { question, .. }
         | WaitsFor::Question { question, .. }
@@ -365,9 +411,8 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
         WaitsFor::TakeOver { what, .. } => Some(what),
         WaitsFor::Computer { .. } => None,
     };
-    let mut saved = saved::in_all(books, &rows.iter().map(|row| row.id).collect::<Vec<_>>()).await?;
-    let mut run = |row: RunRow| TaskRun {
-        saved: saved.remove(&row.id).unwrap_or_default(),
+    TaskRun {
+        saved,
         conversation: row.id,
         at: row.created_at.to_jiff(),
         state: from_word(&row.state).unwrap_or(ConversationState::Idle),
@@ -376,8 +421,7 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
         can_undo: row.can_undo,
         undone: row.undone,
         question: row.waits_for.and_then(|waits_for| question(waits_for.0)),
-    };
-    Ok(rows.into_iter().map(|row| (row.task, run(row))).collect())
+    }
 }
 
 /// Undoes what a task did in one of its times. None if it did nothing there that can be undone.
@@ -394,6 +438,7 @@ pub async fn undo(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<Option<U
     }
     let undone = backs::undo_and_say(account, talk).await?;
     account.emit(AiEvent::SchedulesChanged);
+    account.emit(AiEvent::HandlingChanged);
     Ok(Some(undone))
 }
 

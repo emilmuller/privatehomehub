@@ -24,7 +24,7 @@ use crate::{
     account::{Account, WorksFor},
     backs,
     books::{Books, NewLetter, Origin, from_word},
-    chat, clock, ideas, knowledge, tasks, timer, tools,
+    chat, clock, handling, ideas, knowledge, tasks, timer, tools,
 };
 
 /// How often it is asked whether the moment is right, which only takes a look into the books.
@@ -199,6 +199,7 @@ pub async fn run(account: Arc<Account>) {
             ideas::forget_old_ones(&account).await?;
             backs::forget_old_ones(&account).await?;
             tasks::forget_old_ones(&account).await?;
+            handling::forget_old_ones(&account).await?;
             let moment = Moment::now(&account).await?;
             if moment.is_day() {
                 ideas::say_what_waited(&account).await?;
@@ -250,8 +251,10 @@ impl Moment {
         let pool = &account.books.pool;
         let autonomy = account.autonomy();
         let (looked_at, has_news): (Option<SqlTimestamp>, bool) = sqlx::query_as(
-            "select looked_at, exists (select from happenings where looked_at is null or at > looked_at)
-             from settings",
+            "select looked_at, exists (
+                 select from happenings where (looked_at is null or at > looked_at)
+                     and not exists (select from arrivals a where a.id = happenings.thing)
+             ) from settings",
         )
         .fetch_one(pool)
         .await?;
@@ -383,15 +386,16 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     let today = zone.to_datetime(now).date();
     let people = account.home.home.people().await?;
     let whom = match account.works_for {
-        WorksFor::Person { person, .. } => {
-            people.iter().find(|one| one.id == person).map(|one| one.name.clone()).unwrap_or_default()
-        }
+        WorksFor::Person { .. } => account.whom().await?,
         _ => "everyone at home".into(),
     };
 
     let mut news: Vec<(SqlTimestamp, String)> = sqlx::query_as(
+        // What came in and is handled needs no second look.
         "select at, text from happenings, settings
-         where looked_at is null or at > looked_at order by happenings.id desc limit $1",
+         where (looked_at is null or at > looked_at)
+             and not exists (select from arrivals a where a.id = happenings.thing)
+         order by happenings.id desc limit $1",
     )
     .bind(MOST_NEWS)
     .fetch_all(pool)

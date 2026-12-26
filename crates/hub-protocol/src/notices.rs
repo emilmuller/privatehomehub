@@ -95,6 +95,8 @@ pub enum ThingKind {
     Chat,
     /// A conversation between people.
     Conversation,
+    /// A post, or a note on the wall.
+    Post,
     Weather,
     /// The devices of the house. The id is the one of a device.
     House,
@@ -108,6 +110,8 @@ pub enum ThingKind {
     ///
     /// [`ConnectedAccount`]: crate::accounts::ConnectedAccount
     Account,
+    /// Something that is missing in the hub. The id is the one of a [`FeatureRequest`](crate::features::FeatureRequest).
+    FeatureRequest,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,

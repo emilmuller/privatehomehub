@@ -15,7 +15,7 @@ use crate::{
     knob::{Holds as _, held, knob},
     motion::{Appears, Opener, TINT},
     on_desktop::is_on_desktop,
-    on_photo::off_photo,
+    on_photo::{as_made, off_photo},
     page_width, region,
     style::{high, wide},
 };
@@ -696,7 +696,7 @@ fn list_at(
         Stage::Picked => list,
     };
     // Each one leaves by itself, also when another one opens right after it.
-    let list = list.fades_out(("menu", turn));
+    let list = as_made(list.fades_out(("menu", turn)), cx);
     let at = match *place {
         Place::At(place) => anchored().position(place),
         Place::By { target, anchor, .. } => {

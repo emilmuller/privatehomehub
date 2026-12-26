@@ -728,7 +728,7 @@ impl Render for Runner {
         }
         let is_used = self.focus.is_focused(window) && self.sealed.is_some();
         // Whoever presses keys has to know who hears them.
-        let edge = if is_used { c.accent } else { c.card_border };
+        let edge = if is_used { c.accent } else { c.edge };
         let edge = div().absolute().inset_0().rounded(radius).border_1().border_color(edge);
         let has_tools = self.is_near && self.sealed.is_some() && self.held.is_none();
         let tools = has_tools.then(|| self.tools(cx));
