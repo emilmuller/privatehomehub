@@ -4,7 +4,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, FontWeight, Role, SharedString, Window, div, px, relative};
 use hub_app::{HomePeople, words::capital};
-use hub_calendar_ui::Birthday;
+use hub_client::Birthday;
 use hub_ui::{ActiveStyle, Avatar, Card, StyledText};
 use jiff::civil::{Date, date};
 use uuid::Uuid;
