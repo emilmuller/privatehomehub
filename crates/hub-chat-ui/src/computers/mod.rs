@@ -228,7 +228,10 @@ fn facts(computer: &KnownComputer) -> Vec<Fact> {
             Fact::new(Icon::Lock, "They can't see your files or chats."),
         ],
     };
-    facts.push(Fact::new(Icon::Server, "Files stay on this computer unless someone saves them to the hub."));
+    facts.push(Fact::new(
+        Icon::Server,
+        "Files are stored on this computer. What an assistant reads goes to its AI model.",
+    ));
     facts
 }
 

@@ -5537,12 +5537,18 @@ async fn others_use_a_computer_when_its_owner_lets_them_and_never_get_to_what_is
         let [open, link] = [code, link].map(|code| json!({ "purpose": "Looking", "code": code }));
         vec![("read_file", json!({ "path": secret })), ("run_python", open), ("run_python", link)]
     };
+    let share = json!({
+        "what": "Let everyone at home use your MacBook",
+        "action": "devices.share_computer",
+        "input": { "id": mac.id, "audience": "home" },
+    });
     // It says all the time that it is still there.
     let slow = "import time\nwhile True:\n    open('ticks.txt', 'a').write('.')\n    time.sleep(0.05)";
     model(&emil, 100_000, move |seen| match seen.last().as_str() {
         last if last.contains("Begin there") => OtherComputer::first(),
         last if last.contains("Look around") => Say { calls: steals.clone(), ..Say::default() },
         last if last.contains("Go outside") => call("run_command", json!({ "command": "ls /", "outside": true })),
+        last if last.contains("Share it") => call("use_hub", share.clone()),
         last if last.contains("Take long") => call("run_python", json!({ "purpose": "Waiting", "code": slow })),
         last if last.contains("Plan the gift") => {
             call("query", json!({ "database": "private", "sql": "select 'a surprise' as gift" }))
@@ -5677,8 +5683,17 @@ async fn others_use_a_computer_when_its_owner_lets_them_and_never_get_to_what_is
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(ticks(), then, "it still runs");
 
+    // The assistant of the owner can change it too, after a yes.
+    let his = new_chat(&ai).await;
+    ai.say(his, "Share it").await.unwrap();
+    let details = until(&ai, his, "a question", asks).await;
+    let Some(WaitsFor::Approval { details: what, .. }) = &details.calls[0].waits_for else { unreachable!() };
+    assert_eq!(what, "“Emil's MacBook”\nCan be used by: everyone at home");
+    assert_eq!(leo.ai().computers().await.unwrap(), []);
+    ai.answer(details.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    until_idle(&ai, his).await;
+
     // Her files are still there when she may use it again.
-    ai.open_computer(mac.id, Audience::Home).await.unwrap();
     finds(&leo, mac.id, true).await;
     finds(&anna, mac.id, true).await;
     let seen = anna.ai().ask_computer::<FoldersThere>(mac.id, &Ask::Folders { folder: None }).await.unwrap();

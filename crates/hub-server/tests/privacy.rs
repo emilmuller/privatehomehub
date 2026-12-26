@@ -762,7 +762,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/ai/computer/news/{conversation}", &["ai/conversations"], r#"{"text":"mine","now":true}"#),
     ("POST", "/ai/computers/{id}/ask", &[], r#"{"for":"names","folder":"/"}"#),
     ("POST", "/ai/computers/{id}/keep", &[], r#"{"folder":"/","path":"mine.txt"}"#),
-    ("PUT", "/ai/computers/{id}/open-to", &[], r#"{"to":"home"}"#),
+    ("PUT", "/ai/computers/{id}/open-to", &[], r#"{"audience":"home"}"#),
     (
         "POST",
         "/ai/sharing/check",

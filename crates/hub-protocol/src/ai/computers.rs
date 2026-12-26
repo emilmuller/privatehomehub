@@ -204,7 +204,7 @@ fn nobody_else() -> Audience {
 /// Who may use a computer from now on besides its owner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenComputer {
-    pub to: Audience,
+    pub audience: Audience,
 }
 
 impl KnownComputer {

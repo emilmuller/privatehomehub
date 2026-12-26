@@ -279,7 +279,7 @@ impl Ai {
 
     /// Chooses who else at home may use a computer of this person.
     pub async fn open_computer(&self, computer: Uuid, to: Audience) -> Result<(), Error> {
-        self.with(Method::PUT, &format!("/computers/{computer}/open-to"), &OpenComputer { to }).await
+        self.with(Method::PUT, &format!("/computers/{computer}/open-to"), &OpenComputer { audience: to }).await
     }
 
     /// Puts a file that the AI has made on a computer of this person among their own files on the hub.

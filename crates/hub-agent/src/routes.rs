@@ -1087,7 +1087,7 @@ async fn computers(mine: Mine) -> Reply<Vec<KnownComputer>> {
 /// Says who else may use a computer.
 async fn open_computer(mine: Mine, Path(id): Path<Uuid>, open: Sent<OpenComputer>) -> Reply<()> {
     in_person(&mine)?;
-    let OpenComputer { to } = open?.0;
+    let OpenComputer { audience: to } = open?.0;
     if let Audience::Circle(id) = to {
         let circles = mine.agents.0.private_homes.circles();
         circles.for_person(id, mine.who.person_id).ok_or_else(ApiError::not_found)?;

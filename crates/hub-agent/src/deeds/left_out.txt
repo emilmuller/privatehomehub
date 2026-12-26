@@ -142,9 +142,6 @@ GET /papers/{id}/pages
 # With the tool request_feature
 POST /features
 
-# With the tool run_command
-GET /ai/computers
-
 # With the tool save_event
 POST /calendar/bring
 POST /calendar/events
