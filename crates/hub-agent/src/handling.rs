@@ -135,11 +135,13 @@ what you want to do and waits. Never ask with notify.
 - Mark the {noun} as read once it is dealt with: what it is about is done or they know it from your notify, and nothing is left \
 that they should read, answer or do themselves. Leave it unread if someone wrote something personal to them, if you could not \
 handle it, or if you are not sure. Otherwise leave the {noun} as it is, unless their instructions say what to do with such ones.
-- Use notify at most once, at the end, and only if they would want to hear of it now: you have done something that matters to them, \
-there is something that only they can do or decide, or you could not handle it. If this app is missing something for it, note that \
-with feature_requests first. Say what is new for them and what you have done, not \
-that a {noun} came. If there is more in it that they should read themselves, say that as well. If they do not want to hear about such \
-things, or if it can wait until they look, leave it out. They see everything in their list.
+- They get no notification of the {noun} itself, because you are there. So your notify takes its place: use it once, at the end, if \
+they would have wanted to know that this came. What they wrote in their instructions about that wins over all of the following. That is so when somebody they know wrote to them, when it changes their plans or \
+their calendar, when there is something that only they can do or decide, and when you could not handle it. Say what is new for them \
+and what you have done, not that a {noun} came, so that they do not have to open it. If there is more in it that they should read \
+themselves, say that as well. If this app is missing something for it, note that with feature_requests first. Leave notify out for \
+what they would only have swiped away, such as a receipt that you have filed, and for what they do not want to hear about. They see \
+everything in their list.
 - When the hub asks them for a yes, they hear of that anyway, so do not notify them as well.
 - Their instructions are in their wiki. You cannot change them here. If they should say something else, tell {person} in notify, but \
 only if it comes up again and again.
@@ -556,17 +558,38 @@ fn decision(row: &Row, entry: Option<Entry>) -> Decision {
     Decision { outcome, why: shortened(&entry.why, 160), told, urgent: entry.urgent, mark_read }
 }
 
-/// The hub's own words, because everything else in it could be a part of the trick.
+/// The hub's own words, because everything in it could be a part of the trick. What it is called and who sent it come after
+/// them, so that people know which one this is about.
 fn suspicious(row: &Row) -> Decision {
     let noun = noun(&row.source.0);
+    let which = whose(&shortened(&without_links(&row.title), 80), &shortened(&row.sender, 60), &row.address);
     let told = Told {
         title: format!("Suspicious {noun}"),
-        text: "Check who sent it before you open anything in it or reply. The assistant has left it alone.".into(),
+        text: format!(
+            "Check who sent it before you open anything in it or reply. The assistant has left it alone. It is {which}."
+        ),
     };
     let why = "It may not be from who it says it is".to_owned();
     match row.is_news {
         true => Decision { outcome: Outcome::Told, why, told: Some(told), urgent: false, mark_read: false },
         false => Decision { outcome: Outcome::Nothing, why, told: None, urgent: false, mark_read: false },
+    }
+}
+
+/// In one line and without anything that somebody could open.
+fn without_links(title: &str) -> String {
+    let is_a_place = |word: &str| {
+        let ending = word.trim_end_matches(|c: char| !c.is_alphanumeric()).split('/').next().and_then(|host| host.rsplit_once('.'));
+        word.contains("://") || ending.is_some_and(|(_, last)| last.len() > 1 && last.chars().all(char::is_alphabetic))
+    };
+    title.split_whitespace().filter(|word| !is_a_place(word)).collect::<Vec<_>>().join(" ")
+}
+
+/// Which one it is and whom it is from. A name alone proves nothing, so the address is there as well.
+fn whose(title: &str, from: &str, address: &str) -> String {
+    match address.is_empty() || address == from {
+        true => format!("“{title}” from {from}"),
+        false => format!("“{title}” from {from} ({address})"),
     }
 }
 
@@ -844,14 +867,9 @@ pub struct Reason {
 }
 
 impl Reason {
-    /// What it is and whom it is from, for whoever is asked because of it. A name alone proves nothing, so the address is
-    /// there as well.
+    /// What it is and whom it is from, for whoever is asked because of it.
     pub fn in_words(&self) -> String {
-        let (title, from, address) = (&self.title, &self.came.from, &self.address);
-        match address.is_empty() || address == from {
-            true => format!("“{title}” from {from}"),
-            false => format!("“{title}” from {from} ({address})"),
-        }
+        whose(&self.title, &self.came.from, &self.address)
     }
 }
 
@@ -979,4 +997,16 @@ pub async fn forget_old_ones(account: &Account) -> sqlx::Result<()> {
 pub fn thing(kind: &str, id: String) -> Option<Thing> {
     let kind: ThingKind = from_word(kind)?;
     Some(Thing { kind, id })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_leads_nowhere() {
+        let title = "Your account\r\nis closed: https://bank.example/in or bank-login.example, see www.bank.example";
+        assert_eq!(without_links(title), "Your account is closed: or see");
+        assert_eq!(without_links("Rent for 1.5 months, due 3.1."), "Rent for 1.5 months, due 3.1.");
+    }
 }
