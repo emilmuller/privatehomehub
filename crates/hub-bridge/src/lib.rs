@@ -15,7 +15,7 @@ mod hello;
 mod http;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -28,7 +28,10 @@ use hub_reach::{Flows, ReachError};
 use hub_tls::HubIdentity;
 use iroh::{
     Endpoint, TransportAddr, Watcher,
-    endpoint::{Connection, Incoming, QuicTransportConfig, VarInt},
+    endpoint::{
+        ConnectError, ConnectingError, Connection, ConnectionError, Incoming, QuicTransportConfig, TransportErrorCode,
+        VarInt,
+    },
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -41,6 +44,8 @@ pub use http::Caller;
 pub use hub_protocol::Place;
 pub use hub_reach::{Flow, FlowSender, Reach, Relays};
 
+/// How a connection begins and what a request is. Everything else can grow without another number, see
+/// `docs/between-homes.md`. A hub that knows two of them offers both, for as long as there are homes that only know one.
 const PROTOCOL: &[u8] = b"homehub/home/1";
 
 /// How often to try to reach a home that does not answer. It calls as well when it is back, so this may be rare.
@@ -67,6 +72,9 @@ pub enum BridgeError {
     Lost(String),
     #[error("{0}")]
     Hello(&'static str),
+    /// One of the two hubs is too old for the other one.
+    #[error("the other home has a version that this one can't connect to")]
+    OtherVersion,
     #[error("the other home doesn't recognize this one")]
     TurnedAway,
     #[error("this is not an internet address")]
@@ -89,7 +97,8 @@ impl BridgeError {
 
 pub type Result<T, E = BridgeError> = std::result::Result<T, E>;
 
-/// How another hub is received here.
+/// How another hub is received here. One that hears something else than this does not take it for a goodbye: it tries
+/// again later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Welcome {
@@ -116,6 +125,8 @@ pub enum News {
     TurnedAway(HubKey),
     /// What is sent to this home takes another way now, see [`Bridge::way`].
     Rerouted(HubKey),
+    /// Its hub answers, but the two have no version in common, see [`Bridge::is_other_version`].
+    OtherVersion(HubKey),
     /// This hub can be found somewhere else now, see [`Bridge::place`].
     Moved,
 }
@@ -134,6 +145,8 @@ struct Inner {
     router: Mutex<Router>,
     lines: Mutex<HashMap<HubKey, Vec<Line>>>,
     kept: Mutex<HashMap<HubKey, Kept>>,
+    /// Hubs that answered the last time, with a version that this one cannot talk to.
+    other_versions: Mutex<HashSet<HubKey>>,
     flows: Flows,
     news: broadcast::Sender<News>,
     knocking: Semaphore,
@@ -160,6 +173,24 @@ impl Drop for Kept {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether the other end is there and does not know [`PROTOCOL`].
+fn is_unheard_of(error: &ConnectError) -> bool {
+    /// What TLS says when two programs have no protocol in common (RFC 7301).
+    const NO_APPLICATION_PROTOCOL: u8 = 120;
+    let (ConnectError::Connecting { source: ConnectingError::ConnectionError { source, .. }, .. }
+    | ConnectError::Connection { source, .. }) = error
+    else {
+        return false;
+    };
+    let is_alert = |code| code == TransportErrorCode::crypto(NO_APPLICATION_PROTOCOL);
+    match source {
+        ConnectionError::VersionMismatch => true,
+        ConnectionError::ConnectionClosed(close) => is_alert(close.error_code),
+        ConnectionError::TransportError(error) => is_alert(error.code),
+        _ => false,
+    }
 }
 
 fn way_of(connection: &Connection) -> Option<Way> {
@@ -196,6 +227,7 @@ impl Bridge {
             router: Mutex::new(router),
             lines: Mutex::default(),
             kept: Mutex::default(),
+            other_versions: Mutex::default(),
             flows: Flows::default(),
             news: broadcast::channel(256).0,
             knocking: Semaphore::new(KNOCKING),
@@ -262,6 +294,11 @@ impl Bridge {
         self.connection(hub).is_some()
     }
 
+    /// Whether this hub answers but one of the two needs an update before they can talk.
+    pub fn is_other_version(&self, hub: HubKey) -> bool {
+        lock(&self.0.other_versions).contains(&hub)
+    }
+
     /// Whether packets go straight to this hub, or through a relay. Nothing if there is no connection.
     pub fn way(&self, hub: HubKey) -> Option<Way> {
         way_of(&self.connection(hub)?)
@@ -324,6 +361,12 @@ impl Bridge {
                     _ = self.0.news.send(News::TurnedAway(hub));
                     return;
                 }
+                Err(BridgeError::OtherVersion) => {
+                    if lock(&self.0.other_versions).insert(hub) {
+                        tracing::warn!("the hub of another home has a version that this one can't connect to");
+                        _ = self.0.news.send(News::OtherVersion(hub));
+                    }
+                }
                 Err(error) => tracing::debug!(%error, "another home isn't responding"),
             }
             let arrives = async { while !matches!(news.recv().await, Ok(News::Came(who)) if who == hub) {} };
@@ -337,7 +380,11 @@ impl Bridge {
 
     async fn call(&self, hub: HubKey, place: &Place) -> Result<(Welcome, Line)> {
         let address = hub_reach::address(place).ok_or(BridgeError::Place)?;
-        let connection = self.0.endpoint.connect(address, PROTOCOL).await.map_err(BridgeError::lost)?;
+        let connection =
+            self.0.endpoint.connect(address, PROTOCOL).await.map_err(|error| match is_unheard_of(&error) {
+                true => BridgeError::OtherVersion,
+                false => BridgeError::lost(error),
+            })?;
         let welcome = hello::call(&connection, &self.0.identity, self.0.run, hub).await;
         match welcome {
             Ok((_, Welcome::Nobody)) => {
@@ -394,6 +441,7 @@ impl Bridge {
     /// From now on this line leads to that hub.
     fn came(&self, hub: HubKey, line: Line) {
         let connection = line.connection.clone();
+        lock(&self.0.other_versions).remove(&hub);
         let is_first = {
             let mut lines = lock(&self.0.lines);
             let lines = lines.entry(hub).or_default();

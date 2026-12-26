@@ -64,6 +64,9 @@ pub struct Colors {
     /// The ground of a button that deletes something, and the words on it.
     pub critical_control: Hsla,
     pub on_critical_control: Hsla,
+    /// What day and what time it is, in a calendar. It is red on a Mac, whatever the accent color is.
+    pub today: Hsla,
+    pub on_today: Hsla,
     /// Behind a warning that somebody may get hurt, solid and the same everywhere. White words read well on it.
     pub danger: Hsla,
     /// What is new in a text that was changed. What is gone has the critical color.
@@ -224,7 +227,7 @@ impl Colors {
             on_accent,
             accent_text: legible(text, ground, 4.5),
             // By night the accent itself is too dark for thin lines.
-            accent_sign: if dark { legible(text, ground, 4.5) } else { legible(plain, greys.window, 3.) },
+            accent_sign: if dark { legible(text, ground, 4.5) } else { legible(plain, ground, 3.) },
             selected: plain.opacity(either_f(dark, 0.1, 0.18)),
             selected_border: plain.opacity(either_f(dark, 0.32, 0.42)),
             selected_text: plain.opacity(either_f(dark, 0.3, 0.45)),
@@ -240,6 +243,8 @@ impl Colors {
             critical_background: color(Hue::Red).opacity(either_f(dark, 0.09, 0.16)),
             critical_control,
             on_critical_control: legible(sign(Hue::Red), over(critical_control, ground), 4.55),
+            today: either(rgb(Hue::Red.ink(false)), color(Hue::Red)),
+            on_today: rgb(if dark { BLACK } else { WHITE }),
             added: sign(Hue::Green),
             added_line: color(Hue::Green),
             removed_line: color(Hue::Red),
@@ -275,12 +280,21 @@ impl Colors {
     /// For what lies on the accent color, such as the selected row of a list.
     pub fn on_selected(&self) -> Self {
         let ink = |opacity| self.on_accent.opacity(opacity);
+        // Gray and orange leave little room for words that stand back.
+        let quiet = |opacity: f32| {
+            let reads = |opacity| contrast(over(ink(opacity), self.accent_ground), self.accent_ground) >= 4.5;
+            ink((0..)
+                .map(|step| opacity + 0.02 * step as f32)
+                .find(|opacity| *opacity >= 1. || reads(*opacity))
+                .unwrap_or(1.)
+                .min(1.))
+        };
         // Away from the ink, so that words on it are easier to read than those beside it.
         let shade = clear(if self.on_accent.l > 0.5 { BLACK } else { WHITE }, 0.2);
         Self {
             text: ink(1.),
-            text_secondary: ink(0.86),
-            text_tertiary: ink(0.78),
+            text_secondary: quiet(0.86),
+            text_tertiary: quiet(0.78),
             text_disabled: ink(0.5),
             accent_text: ink(1.),
             accent_sign: ink(1.),
@@ -438,6 +452,7 @@ mod tests {
             (c.on_waiting, c.waiting, 7.),
             (c.critical, ground, 4.5),
             (c.on_critical_control, over(c.critical_control, ground), 4.5),
+            (c.on_today, c.today, 4.5),
             (c.waiting_text, ground, 4.5),
             (c.of_name("Kari"), ground, 4.95),
             (c.of_name("The Bergs"), ground, 4.95),
@@ -445,6 +460,8 @@ mod tests {
         let selected = c.on_selected();
         let tags = [
             (selected.text, c.accent_ground, 4.4),
+            (over(selected.text_secondary, c.accent_ground), c.accent_ground, 4.4),
+            (over(selected.text_tertiary, c.accent_ground), c.accent_ground, 4.4),
             (selected.waiting_text, over(selected.waiting_background, c.accent_ground), 4.4),
             (selected.critical, over(selected.critical_background, c.accent_ground), 4.4),
         ];

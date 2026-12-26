@@ -3,11 +3,11 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
-        BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation, ConversationChange,
-        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LookedAround, MyAiSpending, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
-        SkillName, SkillVersion, Undone, Website,
+        AiEffort, AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
+        AutonomySettings, BeginSignIn, Begun, ChatStep, ChooseEffort, ChooseForUse, ChooseModel, Content, Conversation,
+        ConversationChange, ConversationDetails, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee,
+        LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
+        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling, SetHandling},
     },
@@ -45,9 +45,23 @@ impl Ai {
         self.with(Method::PUT, "/uses", choice).await
     }
 
+    /// What the AI may look at by itself.
+    pub async fn may_see(&self) -> Result<Vec<AiMaySee>, Error> {
+        self.get("/sees").await
+    }
+
+    pub async fn let_see(&self, choice: LetAiSee) -> Result<Vec<AiMaySee>, Error> {
+        self.with(Method::PUT, "/sees", &choice).await
+    }
+
     /// Chooses the model for everything the AI does for this person. The default one when there is no name.
     pub async fn choose_model(&self, model: Option<String>) -> Result<(), Error> {
         self.with(Method::PUT, "/model", &ChooseModel { model }).await
+    }
+
+    /// Chooses how hard the AI thinks about what this person says. The usual effort of each model when there is none.
+    pub async fn choose_effort(&self, effort: Option<AiEffort>) -> Result<(), Error> {
+        self.with(Method::PUT, "/effort", &ChooseEffort { effort }).await
     }
 
     pub async fn status(&self) -> Result<AiStatus, Error> {
@@ -264,6 +278,11 @@ impl Ai {
     /// Returns the messages the AI had not seen yet.
     pub async fn stop(&self, conversation: Uuid) -> Result<Vec<Queued>, Error> {
         self.post(&format!("/conversations/{conversation}/stop"), &()).await
+    }
+
+    /// The helpers of a conversation, the first one first.
+    pub async fn helpers(&self, conversation: Uuid) -> Result<Vec<Helper>, Error> {
+        self.get(&format!("/conversations/{conversation}/helpers")).await
     }
 
     /// Lets the AI go on after a problem or after it was stopped.

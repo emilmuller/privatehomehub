@@ -10,19 +10,14 @@ use gpui_kit::{
 };
 use hub_client::protocol::ai::{
     Computer,
-    computer::{ChangeKind, FileChange},
+    computer::ChangeKind,
     computers::{Ask, Step, StepsThere, Undone},
 };
 use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, fold_arrow, high, paper, smooth};
+use hub_views::conversation::{Changed, ChangedFile};
 use uuid::Uuid;
 
-use crate::{
-    assistant::Assistant,
-    exactly, hands,
-    talk::{Changed, ChangedFile, Shot},
-    transcript::WIDTH,
-    workplace::Workplace,
-};
+use crate::{assistant::Assistant, exactly, hands, signs::picture, transcript::WIDTH, workplace::Workplace};
 
 /// How many times as high as its letters a line of a diff is.
 const LINE: f32 = 1.6;
@@ -321,8 +316,9 @@ impl Card {
             _ => ((WIDTH - 3. * ROOM) / 2., 300.),
         };
         let has_names = shots.len() > 1;
-        let shots = shots.into_iter().map(|(place, Shot { picture, shape, width })| {
-            let width = width.max(SMALLEST).min(widest).min(highest * shape);
+        let shots = shots.into_iter().map(|(place, shot)| {
+            let shape = shot.shape;
+            let width = shot.width.max(SMALLEST).min(widest).min(highest * shape);
             let name = self.changed.files[place].path.clone();
             let opens = self.workplace(cx).map(|workplace| {
                 let path = name.clone();
@@ -338,9 +334,10 @@ impl Card {
                 .rounded(px(9.))
                 .overflow_hidden()
                 .aria_label(name.clone())
-                .child(img(picture).size_full().object_fit(ObjectFit::Contain).rounded(px(9.)))
+                .children(picture(&shot).map(|it| img(it).size_full().object_fit(ObjectFit::Contain).rounded(px(9.))))
                 .when_some(opens, |this, opens| this.role(Role::Button).cursor_pointer().on_click(opens));
-            let name = has_names.then(|| div().px(px(4.)).text_caption(&style).truncate().child(name));
+            let name =
+                has_names.then(|| div().px(px(4.)).text_caption(&style).truncate().child(SharedString::from(name)));
             div().flex().flex_col().gap(px(4.)).max_w_full().child(picture).children(name)
         });
         Some(div().flex().flex_wrap().justify_center().gap(px(ROOM)).p(px(ROOM)).pb(px(0.)).children(shots))
@@ -356,7 +353,7 @@ impl Card {
         };
         let words: SharedString = match (&files[..], is_undone) {
             (_, true) => "Undone".into(),
-            ([one], false) if one.shot.is_some() => one.path.clone(),
+            ([one], false) if one.shot.is_some() => one.path.clone().into(),
             ([_], false) => format!("{verb} 1 file").into(),
             (files, false) => format!("{verb} {} files", files.len()).into(),
         };
@@ -498,14 +495,6 @@ impl Card {
                 this.resizes(cx);
             })));
         Some(div().flex().flex_col().gap(px(10.)).pb(px(12.)).child(words(text.into())).child(buttons))
-    }
-}
-
-impl From<FileChange> for ChangedFile {
-    fn from(change: FileChange) -> Self {
-        let FileChange { path, kind, added, removed, diff } = change;
-        let diffs = if diff.is_empty() { vec![] } else { vec![diff.into()] };
-        Self { path: path.into(), kind, added, removed, diffs, shot: None }
     }
 }
 

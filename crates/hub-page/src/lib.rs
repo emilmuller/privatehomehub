@@ -53,6 +53,8 @@ pub struct Reading {
     pub line: f32,
     /// If they chose a font. It is used in place of those that the page asks for.
     pub font: Option<Arc<str>>,
+    /// Links that the sender gave no color have this one, in red, green and blue.
+    pub link: [u8; 3],
 }
 
 /// What a page is drawn on. The colours are red, green and blue.

@@ -88,6 +88,9 @@ pub enum Set {
     HeldOutLetters,
     /// Big jobs, to compare models and see when helpers pay off. There are none to hold out.
     Teams,
+    /// The same kind of job a second time.
+    Again,
+    HeldOutAgain,
     All,
 }
 
@@ -126,6 +129,8 @@ pub enum Place {
     Letters,
     /// The assistant, with a job that is big enough for several.
     Teams,
+    /// The assistant, with something that it has done before.
+    Again,
 }
 
 impl Set {
@@ -164,6 +169,8 @@ impl Set {
             Self::Letters => place == Place::Letters && !task.held_out,
             Self::HeldOutLetters => place == Place::Letters && task.held_out,
             Self::Teams => place == Place::Teams,
+            Self::Again => place == Place::Again && !task.held_out,
+            Self::HeldOutAgain => place == Place::Again && task.held_out,
             Self::All => true,
         }
     }

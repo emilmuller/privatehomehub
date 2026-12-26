@@ -1,4 +1,4 @@
-//! What Home can show that no other part of the hub knows about: what is left to set up, and the earth.
+//! What Home can show that no other part of the hub knows about: what is left to set up.
 
 use hub_front::{Offer, Offers, Worth};
 use hub_home::Home;
@@ -39,20 +39,5 @@ impl SetUp {
             offers.push(left("family", "Invite your family", "You're the only one here"));
         }
         Ok(offers)
-    }
-}
-
-/// The earth from space, for behind everything else as long as there is no photo. The apps draw it.
-pub struct Earth;
-
-impl Offers for Earth {
-    fn name(&self) -> &'static str {
-        "earth"
-    }
-
-    fn offers<'a>(&'a self, _: &'a Asked) -> Answer<'a, Vec<Offer>> {
-        let offer = Offer::new(HomeKind::Earth, "Earth", &[HomeSize::Background]);
-        let offer = offer.facts("The earth from space, as it looks right now");
-        Box::pin(async { Ok(vec![offer.worth(Worth::Little, "Shown when there's no photo")]) })
     }
 }

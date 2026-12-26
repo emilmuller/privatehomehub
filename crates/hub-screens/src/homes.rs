@@ -33,6 +33,7 @@ use hub_protocol::{
 use hub_web::{ApiError, Body};
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
@@ -56,13 +57,14 @@ pub(crate) fn for_sharer(sharer: Sharer) -> Asking {
     Asking { user: sharer.account, person: sharer.person }
 }
 
-/// Why somebody cannot change who sees something.
-pub(crate) fn refused(error: ScreenError) -> HomesError {
-    match error {
-        ScreenError::NotFound => HomesError::NotFound,
-        ScreenError::Refused(why) | ScreenError::Forbidden(why) => HomesError::Refused(why),
-        ScreenError::Homes(error) => error,
-        other => HomesError::Thing(other.into()),
+impl From<ScreenError> for HomesError {
+    fn from(error: ScreenError) -> Self {
+        match error {
+            ScreenError::NotFound => Self::NotFound,
+            ScreenError::Refused(why) | ScreenError::Forbidden(why) => Self::Refused(why),
+            ScreenError::Homes(error) => error,
+            other => Self::Thing(other.into()),
+        }
     }
 }
 
@@ -95,7 +97,7 @@ impl Shareable for Screens {
     ) -> BoxFuture<'a, hub_homes::Result<()>> {
         Box::pin(async move {
             let id = item.parse().map_err(|_| HomesError::NotFound)?;
-            self.move_to(for_sharer(sharer), id, audience).await.map_err(refused)
+            self.move_to(for_sharer(sharer), id, audience).await.map_err(HomesError::from)
         })
     }
 }
@@ -244,7 +246,7 @@ impl Screens {
         }
         let name = self.family.person(asking.person).await?.map(|person| person.name).unwrap_or_default();
         let answer = self.homes.post(got.home, &format!("/screens/{}", got.item), &Visit { touch, name }).await;
-        let look: Look = answer.map_err(|error| match error {
+        let look: Value = answer.map_err(|error| match error {
             // Why it could not be done, such as that something is on the list already, is a part of the page.
             HomesError::Answered(problem) if problem.code == ProblemCode::Refused => {
                 ScreenError::Refused(problem.title.chars().take(LONGEST_REFUSAL).collect())
@@ -252,6 +254,7 @@ impl Screens {
             other => other.into(),
         })?;
         self.homes.sent(asking.user, [got.home], &Parcel::Visit { page: got.name.clone() });
+        let look = Look::from_elsewhere(look).map_err(|_| HomesError::Nonsense)?;
         self.take_libraries(got.home, &look).await;
         Ok(outward(look, got.access() == Access::Edit))
     }

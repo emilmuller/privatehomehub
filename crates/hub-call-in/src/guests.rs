@@ -145,7 +145,7 @@ impl Guests {
         let until = (!planned).then(|| now + WORKS);
         self.tell_hub(&view, &link, title, until).await?;
         let text = link.write(page.as_deref().unwrap_or(PAGE));
-        let link = MeetingLink { link: text.clone(), until };
+        let link = MeetingLink { link: text.clone(), until, newer: Default::default() };
         self.0.client.change(chat, Wish::Link(Some(link))).map_err(|error| {
             tracing::error!(%error, "a chat does not take its meeting link");
             Error::Protocol

@@ -1,7 +1,7 @@
 //! How to reach people and businesses: those outside the home, such as a doctor, and those who live here.
 
 use jiff::civil::Date;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{Audience, mail::is_address};
@@ -146,17 +146,12 @@ pub struct EditContact {
     pub name: Option<String>,
     pub about: Option<String>,
     /// `Some(None)` if they have none any more.
-    #[serde(deserialize_with = "given")]
+    #[serde(deserialize_with = "crate::given")]
     pub birthday: Option<Option<Date>>,
     pub phones: Option<Vec<Way>>,
     pub emails: Option<Vec<Way>>,
     pub addresses: Option<Vec<Way>>,
     pub links: Option<Vec<Way>>,
-}
-
-/// Tells null from nothing at all.
-fn given<'a, D: Deserializer<'a>, T: Deserialize<'a>>(from: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(from).map(Some)
 }
 
 impl EditContact {

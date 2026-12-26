@@ -11,6 +11,7 @@
 mod allowed;
 mod arrange;
 mod brings;
+mod cells;
 mod check;
 mod dates;
 mod elements;
@@ -22,6 +23,7 @@ mod libraries;
 mod moving;
 mod noticing;
 mod on_calendar;
+mod on_page;
 mod outline;
 mod routes;
 mod rules;
@@ -36,10 +38,11 @@ pub use allowed::{
 };
 pub use brings::{Brings, Every, Rules};
 pub use elements::{Acting, Element, acting_in, is_element, is_tag, sharing, uses};
-pub use heal::Watch;
+pub use heal::{Broken, OnPage, Watch};
 pub use homes::{SeenPage, between_homes};
 pub use hub_design::{is_icon, no_icon};
 pub use libraries::bring_libraries;
+pub use on_page::{Asked, PageFor};
 pub use outline::outline;
 pub use routes::router;
 use run::On;

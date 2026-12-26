@@ -22,6 +22,7 @@ use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
     days::between,
+    mood,
     motion::{Held, appear},
     written::Writings,
 };
@@ -37,20 +38,21 @@ use hub_ui::{
     motion::{Appears, Moves as _, USUAL, pop},
     pt, region, smooth,
 };
+use hub_views::chat::{
+    self, QUICK, Row, Said, Writer, call_in_words, cut_off, first_name, in_short, is_only_emoji, others, readers, rows,
+    same_memos, silence, writer_of,
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    assistants::{ai_face, readers, requests},
+    assistants::{ai_face, requests},
     chats::Chats,
     composer::{About, Composer, Sent},
-    faces::{cut_off, face, others, silence},
+    faces::face,
     group::not_there,
     how_long::HowLong,
     places::Places,
-    rows::{
-        self, QUICK, Row, Said, Writer, call_in_words, first_name, in_short, is_only_emoji, rows, same_memos, writer_of,
-    },
     sent::{Files, number},
 };
 
@@ -281,7 +283,7 @@ impl Conversation {
 
     /// The list measures a message once, so it has to hear when one has another height.
     fn measure(&self, message: Uuid, cx: &mut Context<Self>) {
-        if let Some(place) = rows::find(&self.rows, message) {
+        if let Some(place) = chat::find(&self.rows, message) {
             self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(place..place + 1, cx));
         }
     }
@@ -299,7 +301,7 @@ impl Conversation {
     }
 
     pub fn lead_to(&mut self, message: Uuid, cx: &mut Context<Self>) {
-        if let Some(place) = rows::find(&self.rows, message) {
+        if let Some(place) = chat::find(&self.rows, message) {
             // A little above it, so that it does not stick to the edge.
             self.scroller.update(cx, |scroller, cx| scroller.scroll_to_item(place.saturating_sub(2), cx));
             self.shining = Some((message, Instant::now()));
@@ -420,9 +422,9 @@ impl Conversation {
         let born = key(&row).and_then(|key| self.born.get(&key).copied());
         let content = match row {
             Row::Beginning => self.beginning(cx),
-            Row::Day(day) => between(day, cx),
+            Row::Day(day) => between(day.into(), cx),
             Row::New => new_line(cx),
-            Row::Happened(words) => aside(words, cx),
+            Row::Happened(words) => aside(words.into(), cx),
             Row::Said(said) if answer_in(&said.message).is_some() => {
                 let next = self.rows[index + 1..].iter().find_map(|row| match &row.message()?.body {
                     Body::Text { text, answer: None, .. } => Some(SharedString::from(text.clone())),
@@ -530,7 +532,7 @@ impl Conversation {
                 .child(writer_of(message))
         });
         // It thinks and speaks while its answer grows.
-        let doing = transcript.read(cx).doing();
+        let doing = mood(transcript.read(cx).doing());
         // At the beginning, so that it stays where it is while the answer grows.
         let face = div()
             .flex_none()
@@ -716,7 +718,7 @@ impl Conversation {
         };
         let frame =
             div().id(("bubble", id)).max_w(bubble::widest(&style)).min_w_0().on_mouse_down(MouseButton::Right, open);
-        let (text, edited, answers, files) = match &message.body {
+        let (text, edited, answers, files, unknown) = match &message.body {
             Body::Location { sharing, .. } => {
                 let card = self.location(message, sharing, side, cx);
                 let is_on_its_way = message.number.is_none();
@@ -727,7 +729,7 @@ impl Conversation {
                     .child(div().relative().text_color(ink).child(card))
                     .into_any_element();
             }
-            Body::Text { text, edited, answers, files, .. } => (text, *edited, answers, files),
+            Body::Text { text, edited, answers, files, unknown, .. } => (text, *edited, answers, files, unknown),
             Body::Call { .. } => {
                 let (video, words) = call_in_words(message).unwrap_or_default();
                 let icon = Icon::Named(if video { "video-call" } else { "call" }).size(px(20.)).plain();
@@ -753,7 +755,8 @@ impl Conversation {
                 let words = match body {
                     Body::TakenBack if message.is_mine => "You deleted this message",
                     Body::TakenBack => "This message was deleted",
-                    _ => "Update the app to read this message",
+                    Body::Unknown => "This message isn't supported by this version of the app",
+                    _ => "This message can't be read on this device",
                 };
                 let radius = px(18.);
                 return frame
@@ -785,18 +788,39 @@ impl Conversation {
         let quote = answers.as_ref().map(|quote| self.quote(quote, id, side, cx));
         self.writings.hug(bubble::room_for_words(room, &style));
         let words = has_words.then(|| self.writings.draw(id, text, ink, side == Side::Mine, cx));
+        // Somebody has an app that can do more. What it is stands there in words.
+        let unknown = unknown.iter().map(|words| {
+            let why = "Not supported by this version of the app";
+            div()
+                .m(px(6.))
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(14.))
+                .bg(ink.opacity(0.08))
+                .child(div().text_body(&style).child(words.clone()))
+                .child(div().text_caption(&style).text_color(ink.opacity(bubble::QUIET)).child(why))
+        });
         frame
             .relative()
             .on_click(love)
             .child(bubble::background(side, corners, lit, cx))
             .when(is_on_its_way, |this| this.opacity(0.7))
-            .child(div().relative().flex().flex_col().text_color(ink).children(quote).children(files).children(
-                words.map(|words| {
-                    div().px(bubble::BESIDE).py(px(8.)).child(words).when(edited, |this| {
-                        this.child(div().text_caption(&style).text_color(ink.opacity(bubble::QUIET)).child("edited"))
-                    })
-                }),
-            ))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .text_color(ink)
+                    .children(quote)
+                    .children(files)
+                    .children(words.map(|words| {
+                        div().px(bubble::BESIDE).py(px(8.)).child(words).when(edited, |this| {
+                            let edited = div().text_caption(&style).text_color(ink.opacity(bubble::QUIET));
+                            this.child(edited.child("edited"))
+                        })
+                    }))
+                    .children(unknown),
+            )
             .into_any_element()
     }
 

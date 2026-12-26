@@ -14,6 +14,7 @@
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers. While it does not, pages go on with what this computer kept of its answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
+//! - [`HomeBackground`] is the picture or the scene that somebody chose for behind it all.
 //! - [`OtherHomes`] are the homes of friends, and what each of them sees.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`share`] asks who can see something, whatever it is, and [`before_sharing`] lets the assistant have a look at it
@@ -35,9 +36,11 @@
 //! - [`words`] says things the way the whole app says them.
 
 mod access;
+mod ai_sees;
 mod arranged;
 mod ask_files;
 mod audience;
+mod background;
 mod before_sharing;
 mod changed;
 mod doing;
@@ -76,12 +79,14 @@ mod windows;
 pub mod words;
 
 pub use access::{AccessChip, Fact, stands, you_and};
+pub use ai_sees::{AiSeesRows, AskAiSees, with_provider};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
     Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
     seen_by_whom, things_for, who_can_see,
 };
+pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
 pub use changed::{change_details, changed_things, told, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
@@ -107,15 +112,13 @@ pub use live::{
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
 pub use nudge::{
-    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, is_screen_locked, line, nudge,
-    nudge_all, nudges, others_watch, reveals, take_back, tell_about, tells_about,
+    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, is_screen_locked, is_watched, line,
+    nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about, tells_about,
 };
 pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
-pub use own::{copies_of, forget_account, own_folder};
+pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use reference::{
-    Go, Opens, Reference, Ways, icon_of_kind, kind_in_words, open_thing, open_thing_from_afar, places_in_words,
-};
+pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use section::{

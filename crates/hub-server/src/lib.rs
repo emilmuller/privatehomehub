@@ -33,6 +33,7 @@ mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
+mod wiki_data;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -87,7 +88,9 @@ use uuid::Uuid;
 
 pub use config::Config;
 pub use control::stop;
-pub use install::{Installed, install, stop_kept};
+#[cfg(windows)]
+pub use install::wake;
+pub use install::{Installed, Wishes, ensure_administrator, install, stop_kept, uninstall};
 pub use program::{LOG, program};
 pub use restore::restore_here;
 pub use run::{End, run};
@@ -186,7 +189,9 @@ impl Hub {
             setup_link_file: data.join(SETUP_LINK_FILE),
         });
         let setup_link = prepare_setup(&databases, &about).await?;
-        tokio::fs::write(data.join(KEY_FILE), about.key.to_string()).await?;
+        let key = about.key.to_string();
+        tokio::fs::write(data.join(KEY_FILE), &key).await?;
+        hub_service::tell_all(KEY_FILE, &key)?;
 
         let era = hub_backup::era(&data)?;
         let store = hub_backup::open_store(&data).await?;
@@ -422,6 +427,7 @@ impl Hub {
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
+        wikis.show_data(Arc::new(wiki_data::OnPages(screens.clone())));
         let posts = Posts::open(hub_posts::Setup {
             pool: databases.posts.clone(),
             home: databases.home.clone(),
@@ -566,7 +572,6 @@ impl Hub {
         fronts.add(screens.clone());
         fronts.add(files.clone());
         fronts.add(posts.clone());
-        fronts.add(for_home::Earth);
         fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
@@ -639,7 +644,11 @@ impl Hub {
             passkeys: Arc::new(passkeys),
             about,
         };
-        let between_homes = app::between_homes(&app);
+        let (between_homes, about_this_hub) = app::between_homes(&app);
+        let between_homes = match config.between_homes {
+            Some(put_in_front) => put_in_front(between_homes),
+            None => between_homes,
+        };
         let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
@@ -657,7 +666,7 @@ impl Hub {
         }
         restore::is_proven(&data)?;
         index.take_away_others(&audiences).await;
-        homes.opens(between_homes);
+        homes.opens(between_homes, about_this_hub);
         homes.offers(vec![
             Arc::new(calendars.clone()),
             Arc::new(SharedAlbums(files.clone())),
@@ -918,6 +927,13 @@ impl hub_mail::Handler for MailHandler {
                 is_news: mail.is_news,
             });
             self.agents.arrived(user, person, &Topic::mail_account(mailbox), arrivals.collect()).await
+        })
+    }
+
+    fn marked(&self, user: Uuid, mails: Vec<Uuid>, is_read: bool) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            self.agents.marked(user, person, &mails, is_read).await
         })
     }
 

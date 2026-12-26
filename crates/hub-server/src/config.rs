@@ -4,11 +4,15 @@ use std::{
 };
 
 use anyhow::Context;
+use axum::Router;
 use hub_homes::{HowFar, Relays};
 use hub_messages::{ForGuests, RELAYS, SERVERS};
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
 use hub_release::{RELEASES, Source};
 use sqlx::postgres::PgConnectOptions;
+
+const LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), DEFAULT_PORT);
+const APPS_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), APPS_PORT);
 
 /// Settings that apply to every command.
 #[derive(Debug, Clone, clap::Args)]
@@ -18,7 +22,7 @@ pub struct Config {
     pub data: Option<PathBuf>,
 
     /// Address and port to listen on.
-    #[arg(long, env = "HOMEHUB_LISTEN", global = true, default_value_t = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), DEFAULT_PORT))]
+    #[arg(long, env = "HOMEHUB_LISTEN", global = true, default_value_t = LISTEN)]
     pub listen: SocketAddr,
 
     /// An address the hub can be reached at from elsewhere, such as hub.example.com:443. Can be given several times.
@@ -52,7 +56,7 @@ pub struct Config {
 
     /// Address and port for apps that somebody else made, such as calendar programs. This is not encrypted, so leave it
     /// on this computer and let something with a certificate, such as Tailscale Serve, lead there from elsewhere.
-    #[arg(long, env = "HOMEHUB_APPS_LISTEN", global = true, default_value_t = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), APPS_PORT))]
+    #[arg(long, env = "HOMEHUB_APPS_LISTEN", global = true, default_value_t = APPS_LISTEN)]
     pub apps_listen: SocketAddr,
 
     /// The address that leads there from elsewhere, such as https://hub.example.com. Can be given several times.
@@ -130,6 +134,10 @@ pub struct Config {
     /// layers, on a web server that can send parts of it.
     #[arg(long, env = "HOMEHUB_MAP", global = true, hide = true, value_name = "URL")]
     pub map: Option<String>,
+
+    /// Goes in front of everything that other homes ask for. Tests let the two homes sound like newer versions with it.
+    #[arg(skip)]
+    pub between_homes: Option<fn(Router) -> Router>,
 }
 
 impl Config {
@@ -161,8 +169,16 @@ impl Config {
     pub fn data(&self) -> anyhow::Result<PathBuf> {
         match &self.data {
             Some(folder) => std::path::absolute(folder).context("the data folder is not valid"),
+            None if hub_service::is_this() => Ok(hub_service::data_folder()?),
             None => Ok(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("server")),
         }
+    }
+
+    /// Whether somebody wants something else than what a hub does anyway, apart from where its data is.
+    pub(crate) fn has_wishes(&self) -> anyhow::Result<bool> {
+        let usual = LISTEN == self.listen && APPS_LISTEN == self.apps_listen;
+        let arguments = Self { data: None, ..self.clone() }.arguments()?;
+        Ok(!usual || arguments.is_none_or(|all| all.len() > 2))
     }
 
     /// What to start a hub with so that it gets the same settings. `None` with a database of its own, because the
@@ -193,6 +209,7 @@ impl Config {
             issue_service,
             mail_service,
             map,
+            between_homes: _,
         } = self;
         if database_url.is_some() {
             return Ok(None);

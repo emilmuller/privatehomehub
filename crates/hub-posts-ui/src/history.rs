@@ -54,7 +54,14 @@ impl History {
             };
             let _ = this.update(cx, delete);
         };
-        Sure::lose("Delete this note?", "This deletes the note and its comments for everyone.", "Delete", act, window, cx);
+        Sure::lose(
+            "Delete this note?",
+            "This deletes the note and its comments for everyone.",
+            "Delete",
+            act,
+            window,
+            cx,
+        );
     }
 
     fn row(&self, note: &Post, cx: &mut Context<Self>) -> AnyElement {
