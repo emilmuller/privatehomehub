@@ -29,6 +29,8 @@ struct Around {
     ink: Ink,
     words: Words,
     in_row: bool,
+    /// Whether there is something behind it already, so that a ready-made part needs no card of its own.
+    on_card: bool,
 }
 
 /// How words look that say nothing about it themselves.
@@ -109,6 +111,7 @@ pub fn write(
         ink: Ink::role(Role::Text),
         words: Words { size: BODY, weight: 400, even: false },
         in_row: false,
+        on_card: false,
     };
     parts.iter().for_each(|part| writer.part(part, &around));
     writer.html.push_str("</div></body></html>");
@@ -136,7 +139,7 @@ impl Writer<'_> {
                 self.html.push_str("</div>");
             }
             // The app decides how those look, and what they do when there is little room.
-            _ if let Some(node) = ready_made::drawn(part, self.scheme.dark) => {
+            _ if let Some(node) = ready_made::drawn(part, self.scheme.dark, around.on_card) => {
                 self.html.push_str("<div data-apart style=\"display:flex;flex-direction:column;width:100%\">");
                 self.node(&node, &Around { in_row: false, ..*around });
                 self.html.push_str("</div>");
@@ -163,6 +166,7 @@ impl Writer<'_> {
             ink: inked(around.ink, paint.color),
             words: around.words.inside(node),
             in_row: matches!(node.place.order, Order::Right | Order::Left),
+            on_card: true,
         };
         let mut look = String::new();
         self.placed(&mut look, node, around);

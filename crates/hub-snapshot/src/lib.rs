@@ -7,6 +7,7 @@
 //!
 //! One picture shows both ends of what a design has to stand: on a computer by day, and next to it on a phone by night.
 
+mod chart;
 mod page;
 mod ready_made;
 
