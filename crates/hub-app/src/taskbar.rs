@@ -158,15 +158,30 @@ pub fn keep_icons(icons: &[Icon], painter: &IconPainter) {
     }
 }
 
-/// Paints all files again after people have chosen another style for icons.
-pub(crate) fn follow_style(cx: &App) {
+/// The style that the files of icons have.
+struct FilesLook(IconLook);
+
+impl Global for FilesLook {}
+
+/// Paints all files again if people have chosen another style for icons.
+pub(crate) fn follow_style(cx: &mut App) {
     let painter = IconPainter::of(cx);
+    let before = cx.try_global::<FilesLook>().map(|look| look.0);
+    if before == Some(painter.look()) {
+        return;
+    }
+    cx.set_global(FilesLook(painter.look()));
     let painting = async move {
         let kept: Vec<Icon> =
             KEPT.lock().unwrap_or_else(PoisonError::into_inner).values().map(|(icon, _)| *icon).collect();
         keep_icons(&kept, &painter);
     };
     cx.background_executor().spawn(painting).detach();
+}
+
+/// Calls `then` when the files of icons get another style, for whoever has given them to the system.
+pub fn when_icon_style(then: fn(&mut App), cx: &mut App) {
+    cx.observe_global::<FilesLook>(then).detach();
 }
 
 /// Says on every window what is new there and how far something is. A chat with a window of its own speaks for itself, the

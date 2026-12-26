@@ -330,6 +330,8 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
     heading
         .flex_col()
         .gap(px(2.))
+        .rounded(style.metrics.control_radius)
+        .hover(|this| this.bg(c.subtle_hover))
         .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx)))
         .child(div().flex().items_center().gap(px(5.)).child(name).child(moon))
         .child(div().flex().items_center().gap(px(9.)).child(number).children(marks(

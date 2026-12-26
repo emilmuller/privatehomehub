@@ -295,7 +295,7 @@ pub fn label(words: SharedString, cx: &App) -> AnyElement {
         .px(px(9.))
         .py(px(2.))
         .rounded_full()
-        .on_glass(glass(px(99.)).thick(0.4).high(0.3))
+        .on_glass(glass(px(99.)).thick(0.8).high(0.3))
         .text_caption(&style)
         .text_color(style.colors.text)
         .font_weight(FontWeight::SEMIBOLD)

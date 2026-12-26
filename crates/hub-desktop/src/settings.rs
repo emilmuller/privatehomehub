@@ -245,6 +245,7 @@ impl Render for Settings {
                                 .flex()
                                 .flex_none()
                                 .items_center()
+                                .gap(px(6.))
                                 .h(style.metrics.title_bar_height)
                                 .pl(left_of_window(cx).max(px(17.)) - px(4.))
                                 .child(hub_ui::drag_area())

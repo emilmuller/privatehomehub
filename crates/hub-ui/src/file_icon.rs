@@ -30,9 +30,18 @@ enum Kind {
     File(SharedString),
 }
 
-/// All that were asked for, by how many pixels they are wide. `None` is on its way, or not to be had.
+/// What the system said when it was asked for an icon.
+#[derive(Clone)]
+enum Answer {
+    /// It takes a few milliseconds.
+    Waiting,
+    Nothing,
+    Picture(Arc<RenderImage>),
+}
+
+/// All that were asked for, by how many pixels they are wide.
 #[derive(Default)]
-struct Known(HashMap<(Kind, u16), Option<Arc<RenderImage>>>);
+struct Known(HashMap<(Kind, u16), Answer>);
 
 impl Global for Known {}
 
@@ -40,7 +49,10 @@ impl Known {
     /// The picture that is closest in size, for the moment until the right one is there.
     fn like(&self, kind: &Kind, pixels: u16) -> Option<Arc<RenderImage>> {
         let of_kind = self.0.iter().filter(|((known, _), _)| known == kind);
-        let there = of_kind.filter_map(|((_, size), picture)| Some((size.abs_diff(pixels), picture.clone()?)));
+        let there = of_kind.filter_map(|((_, size), answer)| match answer {
+            Answer::Picture(picture) => Some((size.abs_diff(pixels), picture.clone())),
+            _ => None,
+        });
         there.min_by_key(|(off, _)| *off).map(|(_, picture)| picture)
     }
 }
@@ -75,26 +87,31 @@ impl RenderOnce for FileIcon {
         let pixels = (self.size.as_f32() * window.scale_factor()).round().clamp(8., 1024.) as u16;
         let key = (self.kind.clone(), pixels);
         let known = cx.default_global::<Known>().0.get(&key).cloned();
-        let picture = known.unwrap_or_else(|| {
-            cx.default_global::<Known>().0.insert(key.clone(), None);
+        let answer = known.unwrap_or_else(|| {
+            cx.default_global::<Known>().0.insert(key.clone(), Answer::Waiting);
             let kind = key.0.clone();
             let asked = cx.background_spawn(async move { ask(&kind, pixels) });
             cx.spawn(async move |cx| {
-                let Some(picture) = asked.await else { return };
+                let answer = asked.await.map_or(Answer::Nothing, Answer::Picture);
                 cx.update(|cx| {
-                    cx.default_global::<Known>().0.insert(key, Some(picture));
+                    cx.default_global::<Known>().0.insert(key, answer);
                     cx.refresh_windows();
                 });
             })
             .detach();
-            None
+            Answer::Waiting
         });
-        let picture = picture.or_else(|| cx.default_global::<Known>().like(&self.kind, pixels));
+        let like = |cx: &mut App| cx.default_global::<Known>().like(&self.kind, pixels);
+        let answer = match answer {
+            Answer::Picture(picture) => Answer::Picture(picture),
+            other => like(cx).map_or(other, Answer::Picture),
+        };
         let place = div().flex_none().size(self.size);
-        match picture {
-            Some(picture) => place.child(img(picture).size(self.size)),
-            // For a moment, or on a system that has none.
-            None => {
+        match answer {
+            Answer::Picture(picture) => place.child(img(picture).size(self.size)),
+            // Something else for these few milliseconds would only flash.
+            Answer::Waiting => place,
+            Answer::Nothing => {
                 let c = &cx.style().colors;
                 let icon = if self.kind == Kind::Folder { Icon::Folder } else { Icon::File };
                 place.child(icon.size(self.size).text_color(c.text_tertiary.opacity(0.4)))

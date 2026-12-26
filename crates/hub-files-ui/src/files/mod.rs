@@ -151,8 +151,6 @@ pub struct Explorer {
     unnamed: Option<Uuid>,
     renaming: Option<Renaming>,
     lasso: Option<Lasso<Uuid>>,
-    /// Whether the last press was on something.
-    on_item: bool,
     /// The letters somebody types to get to a file.
     letters: (String, Instant),
     /// The path while somebody types it.
@@ -230,7 +228,6 @@ impl Explorer {
             unnamed: None,
             renaming: None,
             lasso: None,
-            on_item: false,
             letters: (String::new(), Instant::now()),
             typing: None,
             opening: None,
@@ -723,7 +720,7 @@ impl Render for Explorer {
             .id("files")
             .relative()
             .size_full()
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
+            .on_background_mouse_down(cx.listener(Self::press_on_nothing))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {

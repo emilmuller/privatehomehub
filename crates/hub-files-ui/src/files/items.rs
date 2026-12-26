@@ -12,7 +12,7 @@ use hub_app::{
     DraggedFiles, Loaded, OtherHomes, could_not_load, faces, group_face, is_anything_done, named_group, open_group,
     things_for, undo, who_can_see, words,
 };
-use hub_client::protocol::{Audience, File, FileKind, homes::FILES};
+use hub_client::protocol::{File, FileKind, homes::FILES};
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText as _, begin_lasso,
     behind_lines, choose_button, high, home_sign, lasso, main_row, open_menu, progress_ring, pull_edge, pulled,
@@ -205,7 +205,6 @@ impl Explorer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.on_item = true;
                     // What is dragged should be what is chosen, so this does not wait for the click.
                     if !event.modifiers.modified() && !this.chosen.contains(&for_press.id) {
                         this.chosen.only(for_press.id);
@@ -683,9 +682,6 @@ impl Explorer {
 
     /// Between the files. A frame begins here.
     pub fn press_on_nothing(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.on_item) {
-            return;
-        }
         self.finish_renaming(true, cx);
         window.focus(&self.focus, cx);
         let more = event.modifiers.secondary(cx) || event.modifiers.shift;

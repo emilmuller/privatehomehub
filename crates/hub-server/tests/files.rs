@@ -58,7 +58,7 @@ async fn photos_from_upload_to_trash() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     // Copies would stand behind each other.
-    emil.set_keeps_order(KeepsOrder { space: Audience::Home, on: false }).await.unwrap();
+    emil.set_keeps_order(KeepsOrder { space: Audience::Home, on: false, waits: None }).await.unwrap();
     let device = tempfile::tempdir().unwrap();
     let original = photo(1);
     let path = write(device.path(), "beach.jpg", &original);
@@ -734,7 +734,7 @@ async fn only_what_changed_comes_to_the_wall() {
 /// Lets the hub look at the photos again, and waits until it did something like that.
 async fn put_in_order(session: &Session, space: Audience, what: DeedKind) -> Option<Deed> {
     for on in [false, true] {
-        session.set_keeps_order(KeepsOrder { space, on }).await.unwrap();
+        session.set_keeps_order(KeepsOrder { space, on, waits: None }).await.unwrap();
     }
     for _ in 0..30 {
         let deeds = session.deeds().await.unwrap();

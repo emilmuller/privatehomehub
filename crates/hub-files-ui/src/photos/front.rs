@@ -4,7 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, ElementId, Entity, Hsla, MouseButton, Pixels, Role, SharedString, Size, Window, div, px,
-    relative, size, white,
+    relative, white,
 };
 use hub_client::protocol::{Face, FaceIn, WallPhoto};
 use hub_ui::{
@@ -32,7 +32,7 @@ const OF_VIEW: f32 = 0.44;
 /// How much slower than everything else the photo on a cover scrolls.
 const SLOWER: f32 = 0.3;
 /// Somebody among the others, and at the top of their photos.
-pub(super) const RING: f32 = 112.;
+const RING: f32 = 112.;
 const HEAD: f32 = 160.;
 
 impl Showing {

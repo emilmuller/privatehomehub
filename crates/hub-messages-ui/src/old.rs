@@ -296,6 +296,7 @@ impl OldTalk {
         } else {
             let room = self.room;
             let files = self.files.update(cx, |files, cx| files.of(&message.files, id, side, room, window, cx));
+            self.writings.hug(bubble::room_for_words(room, &style));
             let words = (!message.text.trim().is_empty())
                 .then(|| self.writings.draw(id, &message.text, ink, side == Side::Mine, cx))
                 .map(|words| div().px(bubble::BESIDE).py(px(8.)).child(words));
