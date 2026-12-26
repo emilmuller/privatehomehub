@@ -35,7 +35,6 @@ use windows::{
             Direct3D::D3D_DRIVER_TYPE_HARDWARE,
             Direct3D11::{D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice},
             DirectComposition::IDCompositionDesktopDevice,
-            Dwm::DwmExtendFrameIntoClientArea,
             Dxgi::IDXGIDevice,
             Gdi::ClientToScreen,
         },
@@ -46,7 +45,6 @@ use windows::{
         },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
-            Controls::MARGINS,
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GW_HWNDNEXT, GetClientRect, GetDesktopWindow, GetPropW,
@@ -96,9 +94,6 @@ impl ScreenGlass {
         // SAFETY: the pane lives until the window forgets about it, which happens in `drop`.
         unsafe { SetWindowSubclass(window, Some(listen), SUBCLASS, Rc::as_ptr(&pane) as usize).ok()? };
         PANES.with_borrow_mut(|panes| panes.push(Rc::downgrade(&pane)));
-        // Windows draws one row of its title bar at the top. Where it rounds the corners, that would be seen through ours.
-        // With a frame below all of the window it leaves out the title bar.
-        frame_below(window, -1)?;
         Ok(Self(pane))
     }
 
@@ -128,8 +123,6 @@ impl Drop for ScreenGlass {
     fn drop(&mut self) {
         let window = self.0.borrow().window;
         crate::set_radius(window.0 as isize, 0.);
-        // The window may be gone already.
-        let _ = frame_below(window, 0);
         // SAFETY: takes away what `new` has added. It may have gone with the window already.
         let _ = unsafe { RemoveWindowSubclass(window, Some(listen), SUBCLASS) };
         // SAFETY: the same.
@@ -138,13 +131,6 @@ impl Drop for ScreenGlass {
             panes.retain(|pane| pane.upgrade().is_some_and(|pane| !Rc::ptr_eq(&pane, &self.0)))
         });
     }
-}
-
-/// How far the frame that Windows draws goes below what the window draws, where -1 is everywhere.
-fn frame_below(window: HWND, far: i32) -> Result<()> {
-    let sides = MARGINS { cxLeftWidth: far, cxRightWidth: far, cyTopHeight: far, cyBottomHeight: far };
-    // SAFETY: only reads the numbers.
-    unsafe { DwmExtendFrameIntoClientArea(window, &sides) }
 }
 
 /// What all windows on this thread share.
