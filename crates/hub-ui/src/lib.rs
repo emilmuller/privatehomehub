@@ -227,9 +227,9 @@ pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, buttons_without_maximize, come_back_to_front,
-    hide_from_captures, is_screen_taken, keep_on_top, left_of_window, let_others_come_to_front, mark_windows,
-    never_take_keys, number_of, remove_system_shadow, screen_in_use, see_through, set_title, take_clicks_in,
-    unused_for, window_buttons, window_options,
+    floating_options, hide_from_captures, is_screen_taken, keep_on_top, left_of_window, let_others_come_to_front,
+    mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use, see_through, set_title,
+    take_clicks_in, unused_for, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
 pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_emoji, set_window_face, set_window_icon};
