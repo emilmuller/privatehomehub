@@ -15,12 +15,21 @@ pub fn listed_in_short(names: &[impl AsRef<str>]) -> String {
 
 /// The same for where nobody is said in another way.
 pub fn and(names: impl IntoIterator<Item: AsRef<str>>) -> Option<String> {
+    joined(names, "and")
+}
+
+/// Such as `camera, microphone or speakers`, for what isn't there.
+pub fn or(names: impl IntoIterator<Item: AsRef<str>>) -> Option<String> {
+    joined(names, "or")
+}
+
+fn joined(names: impl IntoIterator<Item: AsRef<str>>, word: &str) -> Option<String> {
     let names: Vec<_> = names.into_iter().collect();
     let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
     match names[..] {
         [] => None,
         [one] => Some(one.to_owned()),
-        [ref others @ .., last] => Some(format!("{} and {last}", others.join(", "))),
+        [ref others @ .., last] => Some(format!("{} {word} {last}", others.join(", "))),
     }
 }
 
@@ -58,6 +67,7 @@ mod tests {
         assert_eq!(listed(&["Alice".to_owned(), "Bob".to_owned()]), "Alice and Bob");
         assert_eq!(listed(["Alice"].iter()), "Alice");
         assert_eq!(listed([""; 0]), "");
+        assert_eq!(or(["camera", "microphone", "speakers"]).as_deref(), Some("camera, microphone or speakers"));
         let names = ["Alice", "Bob", "Leo", "Emma", "Rose"];
         assert_eq!(listed_in_short(&names[..2]), "Alice and Bob");
         assert_eq!(listed_in_short(&names[..4]), "Alice, Bob, Leo and Emma");

@@ -15,8 +15,6 @@ use hub_words::playback_time;
 
 use crate::{
     Files, FilesError, Result,
-    items::blob_id,
-    previews::BlobReader,
     texts::{Job, TRIES, jobs},
 };
 
@@ -131,8 +129,7 @@ impl Files {
 
     pub(crate) async fn listen_to_job(&self, job: &Job) -> Result<Reading> {
         let Some(hearing) = self.hearing().await? else { return Ok(Reading::default()) };
-        let reader =
-            BlobReader::new(self.clone(), blob_id(&job.source)?, self.key(job.audience).await?, job.len as u64);
+        let reader = self.reader_of(&job.source, job.audience, job.len).await?;
         let (whole, name) = (Whole(reader, job.len as u64), job.name.clone());
         let sound = tokio::task::spawn_blocking(move || Sound::open(whole, &name)).await?;
         let Some(sound) = sound else { return Ok(Reading::default()) };

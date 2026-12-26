@@ -22,8 +22,7 @@ use uuid::Uuid;
 use crate::{
     Files, FilesError, Result, Viewer,
     elsewhere::{Lent, LentPhoto},
-    items::{Item, PAGE, blob_id, is_shown, items},
-    previews::BlobReader,
+    items::{Item, PAGE, is_shown, items},
 };
 
 pub(crate) const MAY_SAY_WHERE: &str =
@@ -580,7 +579,7 @@ impl Files {
         }
         let (audience, len): (Uuid, i64) =
             sqlx::query_as("select audience, len from blobs where id = $1").bind(blob).fetch_one(&self.0.pool).await?;
-        let reader = BlobReader::new(self.clone(), blob_id(blob)?, self.key(audience).await?, len as u64);
+        let reader = self.reader_of(blob, audience, len).await?;
         let found = match tokio::task::spawn_blocking(move || hub_media::blots(reader)).await {
             Ok(Ok(found)) => found,
             // It may work the next time.
