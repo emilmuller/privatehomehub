@@ -404,9 +404,12 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
     let mut body = json!({
         "model": model.name,
         "max_tokens": request.longest(model),
-        "system": [system],
         "messages": messages(model, request.messages, &later),
     });
+    // Claude refuses to remember a text without words.
+    if !request.system.is_empty() {
+        body["system"] = json!([system]);
+    }
     if features.original && request.shared > 0 {
         // Tasks begin many conversations, and most of what is said before each of them is the same.
         let shared = messages(model, &request.messages[..request.shared], &later);
@@ -750,6 +753,7 @@ mod tests {
         assert_eq!(sent["tools"][0].get("cache_control"), None);
         assert_eq!(sent["tools"][1]["cache_control"]["type"], "ephemeral");
         assert_eq!(sent["system"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(body(&model, &Request { system: "", ..request }, features).get("system"), None);
         let said = &sent["messages"][0]["content"];
         assert_eq!(said[0]["cache_control"]["type"], "ephemeral");
         assert_eq!((said[1]["text"].as_str(), said[1].get("cache_control")), (Some("Hello"), None));

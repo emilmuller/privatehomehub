@@ -3,7 +3,7 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, FontWeight, Pixels, SharedString, Size, Window, div, px};
-use hub_app::{Account, go_to, go_to_screen};
+use hub_app::{Account, go_to, go_to_screen, invite};
 use hub_client::protocol::{
     front::{HomeKind, HomePlaced, HomeSize, HomeThing},
     notices::{Notice, Weight},
@@ -20,7 +20,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use super::{Home, NARROW};
-use crate::{locate, pages::PEOPLE};
+use crate::locate;
 
 /// In a window as wide as this, the greeting is larger.
 const WIDE: Pixels = px(1500.);
@@ -252,7 +252,7 @@ impl SetUp {
                 icon: Icon::People,
                 title: "Invite your family",
                 words: "You're the only one here",
-                go: |_, cx| go_to(PEOPLE.id, cx),
+                go: |_, cx| invite(cx),
             },
             _ => return None,
         })

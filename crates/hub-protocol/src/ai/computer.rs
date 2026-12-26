@@ -85,7 +85,7 @@ pub struct Edit {
 }
 
 /// `run_command`
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct Program {
     pub command: String,
     /// What it does, in a few words for somebody who does not know commands, such as “Running the tests”.
@@ -97,6 +97,34 @@ pub struct Program {
     /// For what keeps running, such as a server. You get what it prints in the first seconds, and its number.
     #[serde(default)]
     pub background: bool,
+    /// Only for a sandbox: what else on the internet it has to reach, such as `api.example.com`. The person is asked about
+    /// each new one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+    /// Runs it without the sandbox, where it reaches what the person does. They are asked, so only use it for what cannot
+    /// work in the sandbox.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
+}
+
+impl Program {
+    /// What it reaches from a sandbox besides packages and code, in one way of writing it for whoever asks about it and
+    /// whoever lets it through: `api.example.com`, or `*.example.com` for all below it.
+    pub fn reaches(&self) -> Vec<String> {
+        let tidy = |host: &String| {
+            let host = host.trim().to_lowercase();
+            let host = host.split_once("://").map_or(&*host, |(_, rest)| rest);
+            let host = host.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+            let host = host.split_once(':').map_or(host, |(host, _)| host).trim_end_matches('.');
+            let name = host.strip_prefix("*.").unwrap_or(host);
+            let is_name = name.contains('.') && name.chars().all(|it| it.is_alphanumeric() || "-._".contains(it));
+            is_name.then(|| host.to_owned())
+        };
+        let mut hosts: Vec<_> = self.hosts.iter().filter_map(tidy).collect();
+        hosts.sort();
+        hosts.dedup();
+        hosts
+    }
 }
 
 /// `look_at_command`
@@ -247,4 +275,27 @@ pub struct ComputerNews {
     pub text: String,
     /// Whether the AI should look at it now, instead of when it works the next time.
     pub now: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Program;
+
+    #[test]
+    fn everybody_writes_hosts_the_same_way() {
+        let hosts = [
+            "https://API.example.com/v1?x=1",
+            "api.example.com:443",
+            "*.example.com",
+            "[::1]:80",
+            "github.com@evil.example",
+            "*",
+            "*.com",
+            "localhost:5432",
+            "a b.com",
+            "",
+        ];
+        let program = Program { hosts: hosts.map(Into::into).into(), ..Program::default() };
+        assert_eq!(program.reaches(), ["*.example.com", "api.example.com", "evil.example"]);
+    }
 }

@@ -12,10 +12,10 @@ use hub_ui::{
     motion::{Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
     on_photo, page_bounds,
 };
-use hub_views::file_order;
+use hub_views::files::{deeds::Deed, order, places::Where, things};
 use uuid::Uuid;
 
-use super::{Explorer, as_photo, deeds::Deed, habits::View, pages::Pages, places::Where, things};
+use super::{Explorer, as_photo, habits::View, pages::Pages};
 use crate::{
     cover::{between, whole},
     text::Reader,
@@ -80,7 +80,7 @@ impl Explorer {
     }
 
     fn text_of(&self, file: &File, cx: &mut Context<Self>) -> Option<Entity<Reader>> {
-        let is_shown = file_order::is_text(file) && file.trashed_at.is_none();
+        let is_shown = order::is_text(file) && file.trashed_at.is_none();
         is_shown.then(|| cx.new(|cx| Reader::glance(file, cx)))
     }
 
@@ -251,7 +251,7 @@ impl Explorer {
         let icon = if file.kind == FileKind::Folder { FileIcon::folder() } else { FileIcon::of(&file.name) };
         let much: SharedString = match file.kind {
             FileKind::Folder => things(file.inside.unwrap_or_default() as usize).into(),
-            _ => format!("{}, {}", file_order::kind(file), words::size(file.size as i64)).into(),
+            _ => format!("{}, {}", order::kind(file), words::size(file.size as i64)).into(),
         };
         let when = format!("Edited {}", words::ago(file.taken_at));
         div()

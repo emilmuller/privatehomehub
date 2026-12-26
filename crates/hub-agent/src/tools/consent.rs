@@ -123,8 +123,8 @@ async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result
             (true, true) => format!("{KNOWS_WHAT_CAME}\n\n"),
         },
     );
-    let occasion = account.part_of(&work.talk.shown, "Checked whether sharing was requested");
-    let answer = chat::ask_small(account, "whether they want to share it", &occasion, HAVE_THEY_ASKED, question).await;
+    let (job, title) = ("whether they want to share it", "Checked whether sharing was requested");
+    let answer = chat::ask_beside(account, &work.talk.shown, job, title, HAVE_THEY_ASKED, question).await;
     let answer = match answer {
         Ok(answer) => answer,
         Err(error) => {
@@ -223,7 +223,7 @@ async fn said_alone(work: &Work) -> Result<Vec<String>, Failure> {
                 }
                 from.extend(asked_in.filter(|id| !from.contains(id)));
             }
-            parts.extend(in_a_talk(&account.books.path(talk.head).await?));
+            parts.extend(in_a_talk(&account.books.path(talk.head).await?, talk.from_outside));
             from.extend(talk.shown.parent.filter(|id| !from.contains(id)));
         }
         talks.push(parts);
@@ -238,8 +238,9 @@ async fn said_alone(work: &Work) -> Result<Vec<String>, Failure> {
     Ok(earlier.chain(talks.into_iter().rev().flatten()).collect())
 }
 
-/// Their messages and answers, each with what the assistant had said to them right before, and what they allowed.
-fn in_a_talk(path: &[Entry]) -> Vec<String> {
+/// Their messages and answers, each with what the assistant had said to them right before, and what they allowed. Where a
+/// stranger is the reason, a yes to one step says nothing about another one, so only their own words are left.
+fn in_a_talk(path: &[Entry], from_outside: bool) -> Vec<String> {
     let mut parts = Vec::new();
     let mut offer = String::new();
     let mut calls = Vec::new();
@@ -276,12 +277,14 @@ fn in_a_talk(path: &[Entry]) -> Vec<String> {
                         parts.push(format!("(The assistant had asked them: {})", cut(question, LONGEST_OFFER)));
                         parts.push(cut(output, LONGEST_MESSAGE));
                     }
+                    _ if from_outside => {}
                     Some(asked) if *failed && output.starts_with(SAID_NO) => {
                         parts.push(format!("They did not allow this: {}", title(name, &asked.input)));
                     }
                     _ => {}
                 }
-                parts.extend(extras.allowed.as_ref().map(|what| format!("They allowed this: {what}")));
+                let allowed = extras.allowed.as_ref().filter(|_| !from_outside);
+                parts.extend(allowed.map(|what| format!("They allowed this: {what}")));
             }
             _ => {}
         }

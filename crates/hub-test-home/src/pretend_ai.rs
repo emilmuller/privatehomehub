@@ -26,7 +26,9 @@ use hub_client::{
 use jiff::ToSpan;
 use serde_json::{Value, json};
 
-use crate::{access, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki};
+use crate::{
+    access, clinic, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki,
+};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -64,7 +66,8 @@ pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/v1/chat/completions", post(answer))
         .route("/v1/models", get(models))
-        .merge(pretend_web::router(address(hub)));
+        .merge(pretend_web::router(address(hub)))
+        .merge(clinic::router(address(hub)));
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
 }
@@ -309,6 +312,8 @@ fn decide(messages: &[Value]) -> Say {
     let since = messages.iter().rposition(|message| is_person(&message)).unwrap_or_default();
     let turn = messages[since..].iter().filter(|message| message["role"] == "assistant").count();
     let about = |word: &str| question.contains(word);
+    // The hub may add a note after the result.
+    let result = || messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
 
     let is_told =
         |words: &str| messages.iter().any(|message| message["role"] != "user" && text(message).contains(words));
@@ -328,7 +333,12 @@ fn decide(messages: &[Value]) -> Say {
         return Say { text: if is_for_all { "yes" } else { "no" }, ..Say::default() };
     }
     if is_told("Decide whether that needs a yes") {
-        return Say { text: if about("order") { "yes" } else { "no" }, ..Say::default() };
+        let text = match () {
+            () if about("order") => "yes",
+            () if about("change appointment") => "book",
+            () => "no",
+        };
+        return Say { text, ..Say::default() };
     }
     if is_told("Someone who lives here is about to share something") {
         return access::second_look(&question);
@@ -416,6 +426,9 @@ fn decide(messages: &[Value]) -> Say {
         return Say { calls: vec![("decide", mail::arrivals::decided(&question))], ..Say::default() };
     }
     if is_told("Something came in for") {
+        if about("title: new letter from fjord clinic") {
+            return clinic::visit(result().as_deref());
+        }
         return mail::arrivals::work(&question, turn);
     }
     if is_told("You sort the new mail of one person") {
@@ -433,6 +446,7 @@ fn decide(messages: &[Value]) -> Say {
     if about("write its title") {
         let text = match () {
             () if about("order the stroller") => "Order the stroller",
+            () if about("clinic") => "Letter from the clinic",
             () if about("stroller") => "Price of a travel stroller",
             () if about("engineer-visit") => "Engineer visit from FibreNet",
             () if about("football-season") => "Football in spring",
@@ -495,10 +509,14 @@ fn decide(messages: &[Value]) -> Say {
     if about("game night") {
         return game_nights().turn(turn);
     }
+    if about("plants alive") {
+        return plants().turn(turn);
+    }
+    if about("lend out") {
+        return loans().turn(turn);
+    }
     if about("personal number") {
-        // The hub may add a note after the result.
-        let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
-        return access::personal_number(turn, &result.unwrap_or_default());
+        return access::personal_number(turn, &result().unwrap_or_default());
     }
     if about("shopping") {
         return shopping(turn);
@@ -513,9 +531,10 @@ fn decide(messages: &[Value]) -> Say {
         return piece("This is best shown as a chart.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
     }
     if about("order the stroller") {
-        // The hub may add a note after the result.
-        let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
-        return pretend_web::order(result.as_deref());
+        return pretend_web::order(result().as_deref());
+    }
+    if about("clinic") {
+        return clinic::visit(result().as_deref());
     }
     if about("in the shop") {
         return pretend_web::in_the_shop(turn);
@@ -690,6 +709,52 @@ impl Build {
             2 => Say { calls: vec![("save_screen", self.screen)], ..Say::default() },
             _ => Say { text: self.last, ..Say::default() },
         }
+    }
+}
+
+/// What the friends ask for.
+pub const PLANTS: &str = "Can you help us keep our plants alive?";
+
+fn plants() -> Build {
+    Build {
+        thinking: "They forget to water them. I create a table for the plants and a page that says which ones need water.",
+        first: "I'll create a page that shows which plants need water today.",
+        tables: &[
+            "create table if not exists plants (id uuid primary key references entities on delete cascade, spot text, \
+             every integer not null default 7, watered date not null default current_date, \
+             who uuid references people on delete set null)",
+            "comment on table plants is 'Plants at home, how many days they can go without water, and who waters them.'",
+            "with new as (insert into entities (kind, name) values ('plant', 'Basil'), ('plant', 'Monstera') returning id) \
+             insert into plants (id, spot, watered) select id, 'Kitchen', current_date - 7 from new",
+        ],
+        screen: json!({
+            "name": "Plants", "place": "home", "icon": "plant", "why": "Water the plants on time",
+            "about": "Which plants need water today, and who waters them",
+            "code": include_str!("screens/plants.js"),
+        }),
+        last: "The page Plants is ready. It shows which plants need water today.",
+    }
+}
+
+/// What the friends would like to have.
+fn loans() -> Build {
+    Build {
+        thinking: "No page here does that. I create a table for what is lent out, and a page that says who has it.",
+        first: "There's nothing like it yet, so I'll create a page.",
+        tables: &[
+            "create table if not exists loans (id uuid primary key references entities on delete cascade, \
+             borrower text not null, since date not null default current_date, back date)",
+            "comment on table loans is 'What we have lent out, to whom, and when it came back.'",
+            "with new as (insert into entities (kind, name) values ('loan', 'Drill'), ('loan', 'Tent') returning id, name) \
+             insert into loans (id, borrower, since) select id, case name when 'Tent' then 'Kari' else 'Erik' end, \
+             current_date - case name when 'Tent' then 41 else 5 end from new",
+        ],
+        screen: json!({
+            "name": "Lent out", "place": "home", "icon": "handshake", "why": "Know who has our things",
+            "about": "What you lent out, to whom and since when",
+            "code": include_str!("screens/loans.js"),
+        }),
+        last: "The page Lent out is ready. To send it to the other home, open it and select **Send a copy** in its menu.",
     }
 }
 

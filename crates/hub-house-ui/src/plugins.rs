@@ -11,7 +11,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tone,
-    close_dialog, dialog_buttons, in_order, menu, open_dialog, page, progress_ring, row, smooth,
+    close_dialog, dialog_buttons, in_order, menu, open_dialog, page, progress_ring, row, section, smooth,
 };
 use uuid::Uuid;
 
@@ -156,7 +156,7 @@ impl PluginsPage {
                 .flex_1()
                 .min_w_0()
                 .child(div().text_strong(&style).child("Create a plugin with AI"))
-                .child(div().text_caption(&style).child(
+                .child(div().text_note(&style).child(
                 "Describe what you want to connect. The AI writes the plugin, and you can see what it has access to.",
             ));
         let button = Button::new("build", "Create").needs(is_empty.then_some("Describe what you want to connect"));
@@ -198,7 +198,7 @@ fn remove(plugin: &Plugin, page: &Entity<PluginsPage>, window: &mut Window, cx: 
             page.call(async move |session: Session| session.remove_plugin(id).await, cx);
         });
     };
-    Sure::ask(format!("Remove {}?", plugin.about.name), words, "Remove", "Cancel", act, window, cx);
+    Sure::lose(format!("Remove {}?", plugin.about.name), words, "Remove", act, window, cx);
 }
 
 /// For people who want to know exactly.
@@ -288,23 +288,18 @@ impl Render for PluginsPage {
                     added.iter().enumerate().map(|(index, one)| (one.id, self.added(one, index == 0, cx))).collect();
                 let offers: Vec<_> =
                     offers.iter().enumerate().map(|(index, offer)| offered(offer, index == 0, cx)).collect();
-                let style = cx.style();
-                let heading = |words: &'static str| div().pt(px(6.)).text_subtitle(&style).child(words);
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(14.))
                     .child(smooth("trouble").in_gap(px(14.)).children(trouble))
                     .when(count > 0, |this| {
-                        this.child(heading("Connected")).child(Card::new().flush().child(in_order(
-                            "added",
-                            px(0.),
-                            rows,
-                        )))
+                        let rows = Card::new().flush().child(in_order("added", px(0.), rows));
+                        this.child(section("Connected", "", cx).child(rows))
                     })
                     .when(!offers.is_empty(), |this| {
-                        this.when(count > 0, |this| this.child(heading("More plugins")))
-                            .child(Card::new().flush().children(offers))
+                        let part = if count > 0 { section("More plugins", "", cx) } else { div() };
+                        this.child(part.child(Card::new().flush().children(offers)))
                     })
                     .child(self.wish(cx))
                     .into_any_element()

@@ -14,8 +14,8 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, Loaded, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change, on_change,
-    online, own_folder,
+    Account, Loaded, PLACE_TOPICS, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change,
+    on_change, online, own_folder,
 };
 use hub_client::protocol::{
     Audience, Person,
@@ -30,6 +30,10 @@ use hub_ui::{
     daylight::Days, list_folds, list_room, menu, open_menu, page_width, region, screen, smooth, status_bar, wide,
     with_list,
 };
+use hub_views::calendar::{
+    ahead::{self, done},
+    changes::{empty, moved_when, place},
+};
 use jiff::{
     ToSpan, ZonedDateTime,
     civil::{Date, DateTime},
@@ -39,15 +43,13 @@ use uuid::Uuid;
 
 use crate::{
     CALENDAR, TOPICS,
-    details::{self, Details, source_of},
+    details::{self, Details, Which, source_of},
     drag::Landing,
     editor::Editor,
     inviting, layout,
     manage::CalendarEditor,
-    next,
     pull::Pull,
     quick::{Quick, QuickEvent},
-    tasks::{self, done},
     ticks::Ticks,
     tint::Tint,
     words,
@@ -280,7 +282,7 @@ pub fn new_event_for(audience: Audience, name: String, cx: &mut App) {
                 let start = now.date().at((now.hour() + 1).min(23), 0, 0, 0);
                 let end = start.saturating_add(1.hour());
                 let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
-                fill_in(crate::editor::empty(calendar, when), cx);
+                fill_in(empty(calendar, when), cx);
             }
             Err(error) => did_not_work("Couldn't add an event.", &error, cx),
         });
@@ -400,7 +402,7 @@ impl CalendarPage {
             |this: &mut Self| &mut this.forecast,
             |session| async move { session.forecast(None).await },
         );
-        on_change(cx, &["world_places"], |this, cx| this.load_elsewhere(cx));
+        on_change(cx, PLACE_TOPICS, |this, cx| this.load_elsewhere(cx));
         on_change(cx, TOPICS, |this, cx| {
             this.load(cx);
             this.load_calendars(cx);
@@ -429,7 +431,7 @@ impl CalendarPage {
     }
 
     fn shows_what_ai_made(&self) -> bool {
-        tasks::shows_what_ai_made(&self.calendars)
+        ahead::shows_what_ai_made(&self.calendars)
     }
 
     /// The first day that is shown, and the first one that is not.
@@ -651,7 +653,7 @@ impl CalendarPage {
             let end = at.saturating_add(1.hour());
             When::Times { start: at, end, time_zone: hub_client::time_zone(), end_time_zone: None }
         };
-        self.edit_new(crate::editor::empty(calendar, when), window, cx);
+        self.edit_new(empty(calendar, when), window, cx);
     }
 
     /// Opens an empty event for somebody, or for everyone.
@@ -659,7 +661,7 @@ impl CalendarPage {
         let Some(calendar) = self.default_calendar() else { return };
         let end = at.saturating_add(1.hour());
         let when = When::Times { start: at, end, time_zone: hub_client::time_zone(), end_time_zone: None };
-        let mut details = crate::editor::empty(calendar, when);
+        let mut details = empty(calendar, when);
         details.people = person.map(|person| Participant { person, reply: Reply::Waiting }).into_iter().collect();
         self.edit_new(details, window, cx);
     }
@@ -668,7 +670,7 @@ impl CalendarPage {
     pub fn new_event_until(&mut self, start: DateTime, end: DateTime, window: &mut Window, cx: &mut Context<Self>) {
         let Some(calendar) = self.default_calendar() else { return };
         let when = When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None };
-        self.edit_new(crate::editor::empty(calendar, when), window, cx);
+        self.edit_new(empty(calendar, when), window, cx);
     }
 
     pub fn add_calendar(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -732,9 +734,13 @@ impl CalendarPage {
                 Do::ShowDay => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
                 Do::AddToDo(source) => add_to_do(source.clone(), occurrence.title.clone(), window, cx),
                 Do::Delete if occurrence.original.is_some() => {
-                    Details::open_to_delete(occurrence.clone(), this.known(), window, cx);
+                    let gone = occurrence.clone();
+                    let then = move |this: &mut Self, scope, _: &mut Window, cx: &mut Context<Self>| {
+                        this.delete(&gone, scope, cx);
+                    };
+                    details::ask_which(&occurrence.title, Which::Delete, then, window, cx);
                 }
-                Do::Delete => this.delete(&occurrence, cx),
+                Do::Delete => this.delete(&occurrence, Scope::All, cx),
             });
         };
         open_menu(at, options, pick, window, cx);
@@ -760,7 +766,7 @@ impl CalendarPage {
         open_menu(at, options, pick, window, cx);
     }
 
-    fn delete(&mut self, occurrence: &Occurrence, cx: &mut Context<Self>) {
+    fn delete(&mut self, occurrence: &Occurrence, scope: Scope, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let done = move |answer: Result<(), SharedString>, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -768,7 +774,7 @@ impl CalendarPage {
                 cx.notify();
             });
         };
-        delete(occurrence, Scope::All, done, cx);
+        delete(occurrence, scope, done, cx);
     }
 
     /// Moves an event to another day or time, as if it had been edited.
@@ -784,7 +790,12 @@ impl CalendarPage {
         if moved.to_move.is_some() {
             self.move_task(moved, when, cx);
         } else if moved.original.is_some() {
-            details::ask_which_to_move(moved.clone(), when, cx.weak_entity(), window, cx);
+            let (moved, to) = (moved.clone(), when.clone());
+            let title = moved.title.clone();
+            let then = move |this: &mut Self, scope, _: &mut Window, cx: &mut Context<Self>| {
+                this.save_move(moved.clone(), to.clone(), scope, cx);
+            };
+            details::ask_which(&title, Which::Move(when), then, window, cx);
         } else {
             self.save_move(moved.clone(), when, Scope::All, cx);
         }
@@ -949,7 +960,7 @@ impl CalendarPage {
         let now = self.zone.to_timestamp(self.now).ok()?;
         let mut visible = self.visible();
         visible.retain(|occurrence| occurrence.look.is_event());
-        let next = next::next(&visible, now)?;
+        let next = ahead::next(&visible, now)?;
         // The agenda of another month may be here instead of what is really next.
         if self.range().0 > self.today
             || layout::is_bar(next)
@@ -958,7 +969,7 @@ impl CalendarPage {
             return None;
         }
         let label = if next.starts_at <= now { "Now" } else { "Next" };
-        let words = format!("{label}: {}, {}", next.title, next::when(next, now, &self.zone));
+        let words = format!("{label}: {}, {}", next.title, ahead::when(next, now, &self.zone, region()));
         Some((self.tints(cx).of(next, cx).plain, words))
     }
 
@@ -1088,44 +1099,4 @@ impl Tints {
             None => self.calendars.get(&occurrence.calendar).copied().unwrap_or(self.other),
         }
     }
-}
-
-/// When it is after it was moved so that it starts at `start`, as clocks show it here.
-fn moved_when(moved: &Occurrence, start: DateTime, zone: &TimeZone) -> When {
-    match &moved.when {
-        When::Days { first, last } => {
-            When::Days { first: start.date(), last: start.date().saturating_add(*last - *first) }
-        }
-        When::Times { start: before, end, time_zone, end_time_zone } => {
-            let there = TimeZone::get(time_zone).unwrap_or_else(|_| zone.clone());
-            let start = match zone.to_timestamp(start) {
-                Ok(moment) => there.to_datetime(moment),
-                Err(_) => start,
-            };
-            When::Times {
-                start,
-                end: end.saturating_add(start - *before),
-                time_zone: time_zone.clone(),
-                end_time_zone: end_time_zone.clone(),
-            }
-        }
-    }
-}
-
-pub fn place(occurrence: &mut Occurrence, when: &When, zone: &TimeZone) {
-    let moment = |clock: DateTime, there: &TimeZone, otherwise| there.to_timestamp(clock).unwrap_or(otherwise);
-    let (starts_at, ends_at) = (occurrence.starts_at, occurrence.ends_at);
-    (occurrence.starts_at, occurrence.ends_at) = match when {
-        When::Days { first, last } => {
-            let after = words::days_after(*last, 1);
-            let midnight = |day: Date| day.to_datetime(jiff::civil::Time::midnight());
-            (moment(midnight(*first), zone, starts_at), moment(midnight(after), zone, ends_at))
-        }
-        When::Times { start, end, time_zone, end_time_zone } => {
-            let named = |name: &str| TimeZone::get(name).unwrap_or_else(|_| zone.clone());
-            let there = named(end_time_zone.as_ref().unwrap_or(time_zone));
-            (moment(*start, &named(time_zone), starts_at), moment(*end, &there, ends_at))
-        }
-    };
-    occurrence.when = when.clone();
 }

@@ -7,8 +7,9 @@ use std::sync::Arc;
 use hub_protocol::ai::{
     Computer, Freedom,
     computer::Surroundings,
-    computers::{Ask, KnownComputer},
+    computers::{AboutComputer, Ask, KnownComputer},
 };
+use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{account::Account, books::Talk, computers::NotDone, finds::CONVERSATIONS, folder};
@@ -114,19 +115,19 @@ impl Account {
         );
         let about = &computer.about;
         let system = format!("{}. Commands run in {}.", about.system, about.shell);
-        let topics = vec![
-            (PLACE.to_owned(), place),
-            ("What you may do here".to_owned(), folder::may(Freedom::Files).to_owned()),
-            ("The computer".to_owned(), folder::system_and_programs(&system, &about.programs)),
-        ];
-        Ok(topics.into_iter().chain(others(computer.id, &known)).collect())
+        let mut topics = vec![(PLACE.to_owned(), place)];
+        topics.extend(folder::what_it_may(Freedom::Files, about));
+        topics.push(("The computer".to_owned(), folder::system_and_programs(&system, &about.programs)));
+        topics.extend(others(computer.id, &known));
+        Ok(topics)
     }
 
-    /// Whether Python can run on a computer in a way that it only reaches the folder it works in.
-    pub async fn has_sandbox(&self, computer: Uuid) -> sqlx::Result<bool> {
-        let query = "select coalesce((about->>'has_sandbox')::boolean, false) from computers where device_id = $1";
-        let has: Option<bool> = sqlx::query_scalar(query).bind(computer).fetch_optional(&self.books.pool).await?;
-        Ok(has.unwrap_or(false))
+    /// What a computer has said about itself the last time.
+    pub async fn about_computer(&self, computer: Uuid) -> sqlx::Result<AboutComputer> {
+        let query = "select about from computers where device_id = $1";
+        let about: Option<Json<AboutComputer>> =
+            sqlx::query_scalar(query).bind(computer).fetch_optional(&self.books.pool).await?;
+        Ok(about.unwrap_or_default().0)
     }
 }
 
@@ -177,7 +178,8 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>, known: &[Known
         place += " That computer doesn't answer at the moment. What you ask it for is done when it is back.";
     }
     let mut topics = vec![(PLACE.to_owned(), place)];
-    topics.extend(folder::topics(computer, around));
+    let about = known.iter().find(|known| known.id == computer.device_id).map(|known| &known.about);
+    topics.extend(folder::topics(computer, about.unwrap_or(&AboutComputer::default()), around));
     topics.extend(others(computer.device_id, known));
     topics
 }

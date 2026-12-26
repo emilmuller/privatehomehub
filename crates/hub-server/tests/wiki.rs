@@ -8,7 +8,9 @@ use hub_client::{
     Session,
     protocol::{
         Audience, Changed,
+        activity::{Area, Filter},
         calendar::{EventDetails, NewCalendar, When},
+        changes::{Change, How},
         homes::WIKI,
         search::{Find, Found},
         wiki::*,
@@ -57,6 +59,12 @@ async fn finds(session: &Session, text: &str) -> Vec<String> {
     session.find(&find).await.unwrap().finds.into_iter().map(|found| found.title).collect()
 }
 
+/// The wiki's part of Activity, the last change first.
+async fn done(session: &Session) -> Vec<Change> {
+    let activity = session.activity_in(Some(Area::Wiki), None, Filter::Everything).await.unwrap();
+    activity.items.into_iter().flat_map(|item| item.changes).collect()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_family_writes_together() {
     let hub = TestHub::start().await;
@@ -96,7 +104,69 @@ async fn the_family_writes_together() {
     assert_eq!(names(&emil).await, ["Diary"]);
     let back = emil.go_back_in_wiki(Audience::Home, boiler.card.id, 1).await.unwrap();
     assert_eq!(back.lines[0].text, "Serviced in May");
-    assert_eq!(anna.wiki_history().await.unwrap().len(), 5);
+    assert_eq!(done(&anna).await.len(), 5);
+    assert_eq!(done(&emil).await.len(), 6, "Only Emil knows of the diary");
+    hub.running.stop().await.unwrap();
+}
+
+/// What was done in the wiki is in Activity, and somebody can undo each of it there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_in_the_wiki_can_be_undone() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = new_page(Audience::Home, "Boiler", "Serviced in May\nThe valve is behind the panel");
+    let page = emil.save_wiki_page(&page).await.unwrap().page;
+    let id = page.card.id;
+    let texts = async || {
+        let page = emil.wiki_page(Audience::Home, id).await.unwrap();
+        (page.card.name, page.lines.into_iter().map(|line| line.text).collect::<Vec<_>>())
+    };
+    let renamed = SaveWikiPage { name: "Heating".into(), ..changed(&page, "May", "June") };
+    anna.save_wiki_page(&renamed).await.unwrap();
+    let hers = done(&emil).await.remove(0);
+    assert_eq!(hers.by.as_ref().map(|by| by.name.as_str()), Some("Anna"));
+    let thing = &hers.things[0];
+    assert_eq!((thing.name.as_str(), thing.how, thing.source()), ("Heating", How::Changed, WIKI));
+    let fields: Vec<&str> = thing.fields.iter().map(|field| field.name.as_str()).collect();
+    assert_eq!(fields, ["Name", "Text"]);
+
+    // As often as somebody wants, and it stays one line in Activity.
+    let (before, after) = (("Boiler", "Serviced in May"), ("Heating", "Serviced in June"));
+    for _ in 0..2 {
+        assert_eq!(emil.undo_change(hers.id).await.unwrap().stayed, 0);
+        let (name, lines) = texts().await;
+        assert_eq!((name.as_str(), lines[0].as_str(), lines.len()), (before.0, before.1, 2));
+        assert!(emil.undo_change(hers.id).await.is_err());
+        let undone = emil.change(hers.id).await.unwrap().undone.unwrap();
+        assert_eq!(undone.by.unwrap().id, emil.me().await.unwrap().person.id);
+        emil.redo_change(hers.id).await.unwrap();
+        let (name, lines) = texts().await;
+        assert_eq!((name.as_str(), lines[0].as_str(), lines.len()), (after.0, after.1, 2));
+    }
+    assert_eq!(done(&emil).await.len(), 2);
+
+    // What somebody has changed since stays.
+    let now = emil.wiki_page(Audience::Home, id).await.unwrap();
+    emil.save_wiki_page(&changed(&now, "June", "July")).await.unwrap();
+    assert_eq!(anna.undo_change(hers.id).await.unwrap().stayed, 1);
+    assert_eq!(
+        texts().await,
+        ("Boiler".into(), vec!["Serviced in July".into(), "The valve is behind the panel".into()])
+    );
+
+    // A deleted page comes back as it was, and undoing a new one deletes it.
+    anna.remove_wiki_page(Audience::Home, id).await.unwrap();
+    let gone = done(&emil).await.remove(0);
+    assert_eq!(gone.things[0].how, How::Deleted);
+    emil.undo_change(gone.id).await.unwrap();
+    assert_eq!(texts().await.1[0], "Serviced in July");
+    let new = emil.save_wiki_page(&new_page(Audience::Home, "Attic", "Cold in winter")).await.unwrap().page;
+    let added = done(&emil).await.remove(0);
+    assert_eq!((added.things[0].how, added.things[0].id), (How::Added, Some(new.card.id)));
+    emil.undo_change(added.id).await.unwrap();
+    assert_eq!(names(&anna).await, ["Boiler"]);
+    emil.redo_change(added.id).await.unwrap();
+    assert_eq!(names(&anna).await, ["Attic", "Boiler"]);
     hub.running.stop().await.unwrap();
 }
 
@@ -148,7 +218,7 @@ async fn people_choose_who_sees_a_page_or_a_memory() {
         emil.show_to(WIKI, &item.to_string(), Audience::Private).await.unwrap();
     }
     assert!(names(&anna).await.is_empty() && anna.wiki_memos(None, None).await.unwrap().is_empty());
-    assert!(anna.wiki_history().await.unwrap().is_empty());
+    assert!(done(&anna).await.iter().all(|change| change.things.iter().all(|thing| thing.kind != WIKI)));
     until("nobody finds them any more", async || {
         (finds(&anna, "nordlys signed").await.is_empty() && finds(&anna, "oolong").await.is_empty()).then_some(())
     })

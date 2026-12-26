@@ -8,16 +8,18 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight, Role,
     SharedString, Stateful, Subscription, Toggled, Window, div, px,
 };
-use hub_app::HomeAssistant;
+use hub_app::{HomeAssistant, invite};
 use hub_client::{
-    messenger::{Address, ChatView, HomeAi, HomeView, Wish},
+    messenger::{Address, ChatView, Wish},
     protocol::{HubKey, chats::Contact},
 };
 use hub_ui::{
-    ActiveStyle, Asked, AssistantIcon, Avatar, Button, Field, Icon, Kind, StyledText, close_dialog, dialog_buttons,
-    dialog_content, on_off, open_dialog, pt, smooth, switch,
+    ActiveStyle, Asked, AssistantIcon, Avatar, Button, Field, Icon, Kind, Link, StyledText, close_dialog,
+    dialog_buttons, dialog_content, on_off, open_dialog, pt, smooth, switch,
 };
-use hub_views::chat::{assistants_to_choose, first_name, names_in};
+use hub_views::chat::{
+    about_assistant, assistants_to_choose, first_name, homes_of, is_there_from_the_start, names_in, other_homes,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -26,16 +28,6 @@ use crate::{
     emblem::{EmblemChoice, choose_emblem, save_emblem},
     group::new_group,
 };
-
-/// What the AI does in a chat, in words everybody understands.
-const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
-     for the people in it. Everyone can see and delete what it remembers. If someone has something to do, it goes on \
-     their own list in To-do, where only they can see it.";
-const WITH_AI_IN_A_GROUP: &str = "It can read this chat on your hub, and replies when it can help. It can use and add \
-     to the group's events, files and wiki pages, and remembers what's worth keeping. Everyone in the group can see and \
-     delete what it remembers. If someone has something to do, it goes on their own list in To-do, where only they can \
-     see it.";
-const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
 
 const MEETING: &str = "Meeting";
 
@@ -52,19 +44,13 @@ impl WhichAis {
         Self { of_a_group: true, ..Self::default() }
     }
 
-    /// The AI takes part from the beginning if everybody lives here. People of other homes did not choose it, and it runs
-    /// on a computer that is not theirs, so somebody has to want it there.
     pub fn is_wanted(&self, home: HubKey, me: Address, others: &[Address]) -> bool {
-        let is_at_home = || home == me.home && others.iter().all(|who| who.home == me.home);
-        self.chosen.get(&home).copied().unwrap_or_else(is_at_home)
+        self.chosen.get(&home).copied().unwrap_or_else(|| is_there_from_the_start(home, me, others))
     }
 
     /// Asks the other homes for their AIs that somebody wants in a new chat. The one of this home is there already.
     pub fn ask_for_others(&self, chat: Uuid, me: Address, others: &[Address], chats: &Chats) {
-        let mut homes: Vec<HubKey> = others.iter().map(|who| who.home).filter(|home| *home != me.home).collect();
-        homes.sort_unstable();
-        homes.dedup();
-        for home in homes.into_iter().filter(|home| self.is_wanted(*home, me, others)) {
+        for home in other_homes(me, others).into_iter().filter(|home| self.is_wanted(*home, me, others)) {
             chats.change(chat, Wish::Ai { home, on: true });
         }
     }
@@ -78,14 +64,7 @@ impl WhichAis {
         of: impl Fn(&mut V) -> &mut Self + Copy + 'static,
         cx: &Context<V>,
     ) -> AnyElement {
-        let mut homes: Vec<HomeView> = Vec::new();
-        for who in std::iter::once(&me).chain(others) {
-            let contact = contacts.iter().find(|contact| contact.address == *who);
-            if let Some(contact) = contact.filter(|_| homes.iter().all(|home| home.key != who.home)) {
-                let (name, is_mine) = (contact.home.clone(), who.home == me.home);
-                homes.push(HomeView { key: who.home, name, is_mine, ai: HomeAi::Not });
-            }
-        }
+        let homes = homes_of(contacts, me, others);
         if homes.len() < 2 {
             let choose = move |this: &mut V, on, cx: &mut Context<V>| {
                 of(this).chosen.insert(me.home, on);
@@ -189,8 +168,14 @@ impl Render for NewChat {
         let group = choice_row("new-group", "New group", "With its own chat, files, photos and calendars", cx)
             .on_click(cx.listener(|this, _, window, cx| this.to_group(window, cx)));
         let nobody = people.is_empty().then(|| {
-            let words = "There's no one else at home yet. Invite people under People.";
-            div().text_body(&style).text_color(c.text_secondary).child(words)
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_body(&style)
+                .text_color(c.text_secondary)
+                .child("There's no one else at home yet.")
+                .child(Link::new("invite", "Invite someone", |_, _, cx| invite(cx)))
         });
         let ais = me.filter(|_| has_ai && self.chosen.is_some());
         let ais = ais.map(|me| {
@@ -293,11 +278,7 @@ pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
     let style = cx.style();
     let c = &style.colors;
     let this = cx.weak_entity();
-    let words = match (on, of_a_group) {
-        (true, true) => WITH_AI_IN_A_GROUP,
-        (true, false) => WITH_AI,
-        (false, _) => WITHOUT_AI,
-    };
+    let words = about_assistant(on, of_a_group);
     div()
         .flex()
         .gap(px(14.))

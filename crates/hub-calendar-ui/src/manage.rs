@@ -2,10 +2,10 @@ use std::path::PathBuf;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, Role, SharedString, Toggled, Window, div, px};
 use hub_app::{
     Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, can_restore, failure, online, share,
-    visible_to, who,
+    visible_to, who, words,
 };
 use hub_client::{
     Session,
@@ -13,8 +13,8 @@ use hub_client::{
 };
 use hub_repeat_ui::special;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, Scrolls, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, high, open_dialog, region, smooth,
+    ActiveStyle, Asked, Button, Choice, Field, FormGroup, Icon, IconChoice, Kind, Notice, StyledText, Sure, Tone,
+    close_dialog, dialog_buttons, dialog_content, form_block, form_name, open_dialog, region, smooth,
 };
 use jiff::civil::Date;
 use serde_json::Value;
@@ -25,19 +25,23 @@ use crate::{
     elsewhere::Elsewhere,
     holidays::{HolidayPicker, HolidaysPicked, Picked, home_country},
     page::Known,
-    person::set_birthday,
     provided::{Choices, Chosen},
+    side::check,
     ticks::Ticks,
     tint::{Tint, color_dots},
 };
 
-const KINDS: [(&str, &str, Icon); 5] = [
-    ("Calendar", "For your own events", Icon::Calendar),
-    ("From another service", "iCloud, Google or a school", Icon::Link),
-    ("Combined", "Several calendars in one", Icon::Eye),
-    ("Holidays", "For any country", Icon::Globe),
-    ("Special days", "Moon phases, religious holidays and seasons", Icon::Moon),
+const KINDS: [(&str, &str); 5] = [
+    ("Calendar", "For your own events"),
+    ("From another service", "iCloud, Google or a school"),
+    ("Combined", "Several calendars in one"),
+    ("Holidays", "For any country"),
+    ("Special days", "Moon phases, religious holidays and seasons"),
 ];
+
+/// Under the first of them, which is chosen already.
+const FIRST_KIND: &str =
+    "For your own events. Choose another type to add one from iCloud or Google, or holidays, the weather and more.";
 
 /// The form for a calendar, new or not.
 pub struct CalendarEditor {
@@ -66,7 +70,6 @@ pub struct CalendarEditor {
     /// For the calendar with birthdays: whose, and when.
     person: Option<usize>,
     birthday: Entity<InputState>,
-    deleting: bool,
     busy: bool,
     good: Option<SharedString>,
     trouble: Option<SharedString>,
@@ -109,7 +112,7 @@ impl CalendarEditor {
     fn new(existing: Option<Calendar>, known: Known, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let details = existing.as_ref().map(|calendar| calendar.details.clone());
         let name = details.as_ref().map(|details| details.name.clone()).unwrap_or_default();
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Kids, Work, Football").default_value(name));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Add name").default_value(name));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let address = match details.as_ref().map(|details| &details.content) {
@@ -160,7 +163,7 @@ impl CalendarEditor {
         let free = colors::free(known.calendars.iter().map(|calendar| calendar.details.color.as_str()));
         Self {
             name_is_ours: existing.is_none(),
-            audience: existing.as_ref().map_or(Audience::Home, |calendar| calendar.audience),
+            audience: existing.as_ref().map_or(Audience::OF_NEW, |calendar| calendar.audience),
             color: details.as_ref().map_or(free.to_owned(), |details| details.color.clone()),
             icon,
             people: details.as_ref().map(|details| details.people.clone()).unwrap_or_default(),
@@ -177,7 +180,6 @@ impl CalendarEditor {
             elsewhere: None,
             person: None,
             birthday: cx.new(|cx| InputState::new(window, cx).placeholder("3 May 2014")),
-            deleting: false,
             busy: false,
             good: None,
             trouble: None,
@@ -213,25 +215,29 @@ impl CalendarEditor {
         cx.notify();
     }
 
+    /// What somebody still has to do before it can be saved.
+    fn missing(&self, cx: &App) -> Option<&'static str> {
+        match &self.content {
+            CalendarContent::Followed { address } if address.is_empty() => Some("Enter the calendar's address."),
+            // It has a name there.
+            CalendarContent::Followed { .. } => None,
+            CalendarContent::Combined { calendars } if calendars.is_empty() => Some("Choose the calendars to combine."),
+            CalendarContent::SpecialDays { days } if days.is_empty() => Some("Choose at least one day."),
+            _ if self.name.read(cx).value().trim().is_empty() => Some("Enter a name."),
+            _ => None,
+        }
+    }
+
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let name = self.name.read(cx).value().trim().to_owned();
-        let missing = match &self.content {
-            CalendarContent::Followed { address } if address.is_empty() => Some("Enter the calendar's address."),
-            // It has a name there.
-            CalendarContent::Followed { .. } => None,
-            _ if name.is_empty() => Some("Enter a name."),
-            CalendarContent::Combined { calendars } if calendars.is_empty() => Some("Choose the calendars to combine."),
-            CalendarContent::SpecialDays { days } if days.is_empty() => Some("Choose at least one day."),
-            _ => None,
-        };
-        if let Some(missing) = missing {
+        if let Some(missing) = self.missing(cx) {
             self.trouble = Some(missing.into());
             cx.notify();
             return;
         }
+        let name = self.name.read(cx).value().trim().to_owned();
         let description = self.existing.as_ref().map(|c| c.details.description.clone()).unwrap_or_default();
         let details = CalendarDetails {
             name,
@@ -348,7 +354,8 @@ impl CalendarEditor {
             cx.notify();
             return;
         };
-        let call = set_birthday(Account::session(cx), person.id, text);
+        let (session, person) = (Account::session(cx), person.id);
+        let call = async move { session.write_birthday(person, text).await };
         let done = |this: &mut Self, day: Option<Date>, window: &mut Window, cx: &mut Context<Self>| {
             if day.is_none() {
                 this.trouble = Some("Enter the full date, such as 3 May 2014.".into());
@@ -360,89 +367,90 @@ impl CalendarEditor {
         self.run(call, done, window, cx);
     }
 
+    /// What can still be added. Something that the hub fills and that has nothing to choose is there only once.
+    fn offered(&self) -> Vec<ProviderAbout> {
+        let is_there = |id: &str| {
+            self.known
+                .calendars
+                .iter()
+                .any(|calendar| matches!(&calendar.details.content, CalendarContent::Provided { by, .. } if by == id))
+        };
+        let all = self.providers.ready().into_iter().flatten();
+        all.filter(|provider| !provider.options.is_empty() || !is_there(&provider.id)).cloned().collect()
+    }
+
+    fn become_own(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.content = match index {
+            0 => CalendarContent::Events,
+            1 => CalendarContent::Followed { address: self.address.read(cx).value().trim().to_owned() },
+            2 => CalendarContent::Combined { calendars: vec![] },
+            // The family is most likely to want the ones where it lives, unless it did not say where.
+            3 => CalendarContent::Holidays {
+                country: if home_country(cx).is_some() { None } else { region().country.clone() },
+                region: None,
+                kind: None,
+            },
+            _ => CalendarContent::SpecialDays { days: vec![] },
+        };
+        self.suggest_name(["", "", "", "Holidays", "Special days"][index].into(), window, cx);
+        self.suggest_icon(["", "", "", "🎉", "🌙"][index], cx);
+        self.holidays = None;
+        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        if index == 1 {
+            self.look_elsewhere(window, cx);
+        }
+    }
+
+    fn become_provided(&mut self, provider: &ProviderAbout, window: &mut Window, cx: &mut Context<Self>) {
+        self.content = CalendarContent::Provided { by: provider.id.clone(), options: Value::Null };
+        self.choices = None;
+        self.suggest_name(provider.name.clone(), window, cx);
+        self.suggest_icon(&provider.icon, cx);
+    }
+
+    /// Which kind of calendar it becomes, with a few words about the chosen one.
     fn kinds(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let current = match self.content {
-            CalendarContent::Events | CalendarContent::Live { .. } => 0,
-            CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => 1,
-            CalendarContent::Combined { .. } => 2,
-            CalendarContent::Holidays { .. } => 3,
-            CalendarContent::SpecialDays { .. } => 4,
-            CalendarContent::Provided { .. } | CalendarContent::Shared { .. } => usize::MAX,
+        let offered = self.offered();
+        let current = match &self.content {
+            CalendarContent::Events | CalendarContent::Live { .. } => Some(0),
+            CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => Some(1),
+            CalendarContent::Combined { .. } => Some(2),
+            CalendarContent::Holidays { .. } => Some(3),
+            CalendarContent::SpecialDays { .. } => Some(4),
+            CalendarContent::Provided { by, .. } => {
+                offered.iter().position(|provider| provider.id == *by).map(|index| KINDS.len() + index)
+            }
+            CalendarContent::Shared { .. } => None,
         };
-        let card = |name: SharedString, about: SharedString, picked: bool, sign: AnyElement| {
-            div()
-                .id(name.clone())
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .p(px(10.))
-                .rounded(style.metrics.card_radius)
-                .border_1()
-                .border_color(if picked { c.accent } else { c.control_border })
-                .bg(if picked { c.selected } else { c.control })
-                .hover(|this| this.bg(if picked { c.selected } else { c.control_hover }))
-                .child(sign)
-                .child(div().text_strong(&style).child(name))
-                .child(div().text_caption(&style).child(about))
+        let about = match current {
+            Some(0) => FIRST_KIND.into(),
+            Some(index) if index < KINDS.len() => KINDS[index].1.to_owned(),
+            Some(index) => offered[index - KINDS.len()].about.clone(),
+            None => String::new(),
         };
-        let own = KINDS.iter().enumerate().map(|(index, (name, about, icon))| {
-            let picked = index == current;
-            let sign = icon.size(px(16.)).text_color(if picked { c.accent_text } else { c.text_secondary });
-            card((*name).into(), (*about).into(), picked, sign.into_any_element())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.content = match index {
-                        0 => CalendarContent::Events,
-                        1 => CalendarContent::Followed { address: this.address.read(cx).value().trim().to_owned() },
-                        2 => CalendarContent::Combined { calendars: vec![] },
-                        // The family is most likely to want the ones where it lives, unless it did not say where.
-                        3 => CalendarContent::Holidays {
-                            country: if home_country(cx).is_some() { None } else { region().country.clone() },
-                            region: None,
-                            kind: None,
-                        },
-                        _ => CalendarContent::SpecialDays { days: vec![] },
-                    };
-                    let names = ["", "", "Combined", "Holidays", "Special days"];
-                    this.suggest_name(names[index].into(), window, cx);
-                    this.suggest_icon(["", "", "", "🎉", "🌙"][index], cx);
-                    this.holidays = None;
-                    this.search.update(cx, |search, cx| search.set_value("", window, cx));
-                    this.trouble = None;
-                    this.elsewhere = None;
-                    if index == 1 {
-                        this.look_elsewhere(window, cx);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element()
+        let own = KINDS.iter().map(|(name, about)| hub_ui::Picked::from(*name).note(*about));
+        let filled = offered.iter().enumerate().map(|(index, provider)| {
+            let option = hub_ui::Picked::from(provider.name.clone()).note(provider.about.clone());
+            if index == 0 { option.divided() } else { option }
         });
-        let provided = self.providers.ready().into_iter().flatten().map(|provider| {
-            let picked = matches!(&self.content, CalendarContent::Provided { by, .. } if *by == provider.id);
-            let sign = Picture::new(&provider.icon).size(px(16.)).into_any_element();
-            let chosen = provider.clone();
-            card(provider.name.clone().into(), provider.about.clone().into(), picked, sign)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.content = CalendarContent::Provided { by: chosen.id.clone(), options: Value::Null };
-                    this.choices = None;
-                    this.elsewhere = None;
-                    this.suggest_name(chosen.name.clone(), window, cx);
-                    this.suggest_icon(&chosen.icon, cx);
-                    this.trouble = None;
-                    cx.notify();
-                }))
-                .into_any_element()
+        let options = own.chain(filled).collect();
+        let pick = cx.listener(move |this, index: &usize, window, cx| {
+            this.trouble = None;
+            this.elsewhere = None;
+            match index.checked_sub(KINDS.len()) {
+                None => this.become_own(*index, window, cx),
+                Some(index) => this.become_provided(&offered[index], window, cx),
+            }
+            cx.notify();
         });
-        let cards: Vec<_> = own.chain(provided).collect();
-        // So that no row is left nearly empty.
-        let columns = match cards.len() {
-            5 => 5,
-            6 | 9 => 3,
-            _ => 4,
-        };
-        div().grid().grid_cols(columns).gap(px(8.)).children(cards).into_any_element()
+        FormGroup::new()
+            .child(
+                Choice::new("kind", options, current)
+                    .label("Type")
+                    .on_pick(move |index, window, cx| pick(&index, window, cx)),
+            )
+            .note(about)
+            .into_any_element()
     }
 
     fn colors(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -475,37 +483,21 @@ impl CalendarEditor {
                 let rows = self.known.calendars.iter().filter(|calendar| Some(calendar.id) != own).map(|calendar| {
                     let (id, picked) = (calendar.id, calendars.contains(&calendar.id));
                     let tint = Tint::of(&calendar.details.color, &style);
-                    div()
+                    form_block()
                         .id(SharedString::from(format!("with-{id}")))
+                        .role(Role::CheckBox)
+                        .aria_label(calendar.details.name.clone())
+                        .aria_toggled(if picked { Toggled::True } else { Toggled::False })
                         .flex()
                         .items_center()
-                        .gap(px(12.))
-                        .h(high(38.))
-                        .px(px(10.))
-                        .rounded(style.metrics.control_radius)
+                        .gap(px(10.))
                         .hover(|this| this.bg(c.subtle_hover))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle(id);
-                            cx.notify();
-                        }))
-                        .child(div().size(px(10.)).rounded_full().bg(tint.plain))
+                        .on_click(cx.listener(move |this, _, window, cx| this.toggle(id, window, cx)))
+                        .child(check(picked, false, tint))
                         .child(div().flex_1().text_body(&style).child(name_in_list(calendar, cx)))
-                        .when(picked, |this| this.child(Icon::Check.size(px(16.)).text_color(c.accent_text)))
-                        .into_any_element()
                 });
                 let rows: Vec<_> = rows.collect();
-                Some(
-                    div()
-                        .id("combine")
-                        .max_h(px(260.))
-                        .scrolls()
-                        .p(px(4.))
-                        .rounded(style.metrics.control_radius)
-                        .border_1()
-                        .border_color(c.control_border)
-                        .children(rows)
-                        .into_any_element(),
-                )
+                Some(FormGroup::new().title("Calendars").children(rows).into_any_element())
             }
             CalendarContent::SpecialDays { days: picked } => {
                 let toggle = cx.listener(|this, day: &SpecialDay, _, cx| {
@@ -521,20 +513,13 @@ impl CalendarEditor {
                     let is_picked = |day: &SpecialDay| picked.contains(&day.id);
                     special::list(days, &search, is_picked, move |day, window, cx| toggle(day, window, cx), cx)
                 });
-                let label = match picked.len() {
-                    0 => "Which days?".to_owned(),
+                let title = match picked.len() {
+                    0 => "Days".to_owned(),
                     1 => "1 day selected".to_owned(),
                     count => format!("{count} days selected"),
                 };
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .child(Field::new(&self.search, label).icon(Icon::Search))
-                        .child(list)
-                        .into_any_element(),
-                )
+                let search = Field::new(&self.search, "Search").icon(Icon::Search).bare();
+                Some(FormGroup::new().title(title).child(search).child(list).into_any_element())
             }
             CalendarContent::Holidays { .. } => self.holidays.clone().map(IntoElement::into_any_element),
         }
@@ -606,25 +591,21 @@ impl CalendarEditor {
                     .child("Shows the birthdays of everyone in People."),
             )
             .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(12.))
+                FormGroup::new()
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Choice::new("person", names, self.person)
-                                .label("Person")
-                                .placeholder("Choose a person")
-                                .on_pick(move |index, window, cx| pick(&index, window, cx)),
-                        ),
+                        Choice::new("person", names, self.person)
+                            .label("Person")
+                            .placeholder("Choose a person")
+                            .on_pick(move |index, window, cx| pick(&index, window, cx)),
                     )
-                    .child(div().flex_1().min_w_0().child(Field::new(&self.birthday, "Birthday")))
-                    .child(
-                        Button::new("save-birthday", "Add")
-                            .large()
-                            .busy(self.busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.save_birthday(window, cx))),
-                    ),
+                    .child(Field::new(&self.birthday, "Birthday")),
+            )
+            .child(
+                div().flex().justify_end().child(
+                    Button::new("save-birthday", "Add birthday")
+                        .busy(self.busy)
+                        .on_click(cx.listener(|this, _, window, cx| this.save_birthday(window, cx))),
+                ),
             )
             .into_any_element()
     }
@@ -635,7 +616,7 @@ impl CalendarEditor {
             && self.holidays.is_none()
         {
             let picked = Picked { country: country.clone(), region: region.clone(), kind: kind.clone() };
-            let picker = cx.new(|cx| HolidayPicker::new(picked, window, cx));
+            let picker = cx.new(|cx| HolidayPicker::new(picked, cx));
             cx.subscribe_in(&picker, window, |this, _, event: &HolidaysPicked, window, cx| {
                 let Picked { country, region, kind } = event.picked.clone();
                 this.content = CalendarContent::Holidays { country, region, kind };
@@ -669,55 +650,48 @@ impl CalendarEditor {
         self.choices = Some(choices);
     }
 
-    fn toggle(&mut self, calendar: Uuid) {
-        if let CalendarContent::Combined { calendars } = &mut self.content {
-            match calendars.iter().position(|id| *id == calendar) {
-                Some(index) => _ = calendars.remove(index),
-                None => calendars.push(calendar),
-            }
+    /// Adds a calendar to a combined one or takes it out again. It is called what is in it until somebody says otherwise.
+    fn toggle(&mut self, calendar: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let CalendarContent::Combined { calendars } = &mut self.content else { return };
+        match calendars.iter().position(|id| *id == calendar) {
+            Some(index) => _ = calendars.remove(index),
+            None => calendars.push(calendar),
         }
+        let all = &self.known.calendars;
+        let name = |id: &Uuid| Some(all.iter().find(|calendar| calendar.id == *id)?.details.name.as_str());
+        let names: Vec<_> = calendars.iter().filter_map(name).collect();
+        self.suggest_name(words::and(&names).unwrap_or_default(), window, cx);
+        cx.notify();
+    }
+
+    /// Only for what the hub can't restore.
+    fn ask_to_delete(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(calendar) = &self.existing else { return };
+        let (what, words) = match self.content {
+            CalendarContent::Shared { .. } => {
+                ("Hide", "This hides the calendar for everyone at home. The original isn't affected.")
+            }
+            _ => ("Delete", "This removes the calendar from the hub. The original isn't affected."),
+        };
+        let then = Sure::then(|this: &mut Self, window, cx| this.delete(window, cx), window, cx);
+        Sure::lose(format!("{what} “{}”?", calendar.details.name), words, what, then, window, cx);
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let is_theirs = matches!(self.content, CalendarContent::Shared { .. });
-        if self.deleting {
-            let words = match is_theirs {
-                true => "This hides the calendar for everyone at home. The original isn't affected.",
-                false => "This removes the calendar from the hub. The original isn't affected.",
-            };
-            let yes = Button::new("really", if is_theirs { "Hide" } else { "Delete" })
-                .kind(Kind::Danger)
-                .busy(self.busy)
-                .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx)));
-            let no = Button::cancel("keep").on_click(cx.listener(|this, _, _, cx| {
-                this.deleting = false;
-                cx.notify();
-            }));
-            return div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(div().text_body(&style).child(words))
-                .child(dialog_buttons(yes, no, None, cx))
-                .into_any_element();
-        }
         let delete = self.existing.is_some().then(|| {
             Button::new("delete", if is_theirs { "Hide" } else { "Delete" })
                 .kind(Kind::Danger)
                 .busy(self.busy)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if this.is_from_elsewhere() {
-                        this.deleting = true;
-                        cx.notify();
-                    } else {
-                        this.delete(window, cx);
-                    }
+                .on_click(cx.listener(|this, _, window, cx| match this.is_from_elsewhere() {
+                    true => this.ask_to_delete(window, cx),
+                    false => this.delete(window, cx),
                 }))
                 .into_any_element()
         });
-        let save = Button::new("save", "Save")
+        let save = Button::new("save", if self.existing.is_some() { "Save" } else { "Add" })
             .primary()
+            .needs(self.missing(cx))
             .busy(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
@@ -749,33 +723,29 @@ impl Render for CalendarEditor {
             .gap(px(16.))
             .when(is_new, |this| this.child(self.kinds(cx)))
             .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(8.))
-                    .child(self.icon.clone())
-                    .child(div().flex_1().min_w_0().child(Field::new(&self.name, "Name")))
+                FormGroup::new()
+                    .child(form_name(self.icon.clone(), Field::new(&self.name, "Name")))
+                    .child(self.colors(cx))
                     .when(has_audience, |this| {
                         let pick = cx.listener(|this, audience: &Audience, _, cx| {
                             this.audience = *audience;
                             cx.notify();
                         });
                         let pick = move |audience, window: &mut Window, cx: &mut App| pick(&audience, window, cx);
-                        this.child(visible_to("audience", self.audience, cx, pick).width(px(190.)))
+                        this.child(visible_to("audience", self.audience, cx, pick))
+                    })
+                    .when(self.content.has_events() && self.audience != Audience::Private, |this| {
+                        let pick = cx.listener(|this, id: &Uuid, _, cx| {
+                            match this.people.iter().position(|person| person == id) {
+                                Some(index) => _ = this.people.remove(index),
+                                None => this.people.push(*id),
+                            }
+                            cx.notify();
+                        });
+                        let label = "People in new events";
+                        this.child(who(label, &self.known.people, &self.people, pick, cx))
                     }),
             )
-            .child(self.colors(cx))
-            .when(self.content.has_events() && self.audience != Audience::Private, |this| {
-                let pick = cx.listener(|this, id: &Uuid, _, cx| {
-                    match this.people.iter().position(|person| person == id) {
-                        Some(index) => _ = this.people.remove(index),
-                        None => this.people.push(*id),
-                    }
-                    cx.notify();
-                });
-                let label = "People in new events";
-                this.child(who(label, &self.known.people, &self.people, pick, cx))
-            })
             .children(content)
             .when(!is_new && !is_theirs, |this| {
                 this.child(
@@ -818,20 +788,5 @@ impl Render for CalendarEditor {
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(self.buttons(cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use jiff::civil::date;
-
-    use crate::person::born;
-
-    #[test]
-    fn nobody_was_born_in_the_future() {
-        let today = date(2026, 12, 23);
-        assert_eq!(born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
-        assert_eq!(born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
-        assert_eq!(born(date(2027, 5, 3), today), None);
     }
 }

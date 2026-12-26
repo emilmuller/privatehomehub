@@ -18,13 +18,20 @@ use hub_ui::{
 
 /// Asks for a new one.
 pub fn add(window: &mut Window, cx: &mut App) {
-    let make = |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(None, window, cx));
-    open_one_beside("new-feature", "New feature request", px(500.), make, window, cx);
+    add_with("new-feature".into(), EditFeature { audience: Audience::OF_NEW, ..EditFeature::default() }, window, cx);
+}
+
+/// The same with a text to begin with.
+pub(crate) fn add_with(key: SharedString, text: EditFeature, window: &mut Window, cx: &mut App) {
+    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(None, text, window, cx));
+    open_one_beside(key, "New feature request", px(500.), make, window, cx);
 }
 
 pub(crate) fn edit(request: &FeatureRequest, window: &mut Window, cx: &mut App) {
     let (key, request) = (format!("edit-feature:{}", request.id), request.clone());
-    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(Some(request), window, cx));
+    let FeatureRequest { title, missing, idea, audience, .. } = request.clone();
+    let text = EditFeature { title, missing, idea, audience };
+    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(Some(request), text, window, cx));
     open_one_beside(key, "Edit feature request", px(500.), make, window, cx);
 }
 
@@ -39,10 +46,8 @@ struct Form {
 }
 
 impl Form {
-    fn new(before: Option<FeatureRequest>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let now = before.as_ref().map(|request| (&request.title, &request.missing, &request.idea));
-        let [title, missing, idea] =
-            now.map_or_else(Default::default, |(title, missing, idea)| [title, missing, idea].map(Clone::clone));
+    fn new(before: Option<FeatureRequest>, text: EditFeature, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let EditFeature { title, missing, idea, audience } = text;
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Start the robot vacuum").default_value(title));
         cx.subscribe_in(&title, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.save(window, cx),
@@ -59,7 +64,6 @@ impl Form {
             let first = title.clone();
             window.defer(cx, move |window, cx| first.update(cx, |field, cx| field.focus(window, cx)));
         }
-        let audience = before.as_ref().map_or(Audience::Private, |request| request.audience);
         Self { before, title, missing, idea, audience, busy: false, trouble: None }
     }
 

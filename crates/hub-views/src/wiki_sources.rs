@@ -1,6 +1,7 @@
 //! Where something on a page of the wiki is known from: what it is called, and what number it has.
 
 use hub_protocol::wiki::{NewWikiSource, WikiSource};
+use hub_words::shortened;
 use jiff::tz::TimeZone;
 
 use crate::kinds::kind_in_words;
@@ -84,14 +85,6 @@ fn host(address: &str) -> &str {
 /// For a glance.
 pub fn short(text: &str) -> String {
     shortened(text, LONGEST)
-}
-
-pub fn shortened(text: &str, longest: usize) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match text.char_indices().nth(longest) {
-        Some((at, _)) => format!("{}…", text[..at].trim_end()),
-        None => text,
-    }
 }
 
 #[cfg(test)]

@@ -206,7 +206,6 @@ impl Mail {
                 for rule in entry.rules.iter().filter_map(|number| rules.get(number.checked_sub(1)?)) {
                     if asked.contains(&rule.id) {
                         store.apply(rule, &[thread], &By::rule(rule).asked(&answered)).await?;
-                        self.has_applied(user, rule);
                     }
                 }
             }

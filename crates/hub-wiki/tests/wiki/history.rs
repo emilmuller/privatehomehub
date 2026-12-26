@@ -22,7 +22,7 @@ async fn it_says_what_is_different_and_nothing_that_is_hidden() {
         add("- The dentist cost **900 kroner**", from(Evidence::Thing(bill.clone()), "Dentist: 900 kroner")),
     ];
     let id = wiki.write(new_page("Emma", steps)).await.unwrap().page;
-    let last = async || wiki.history(Some(id), 1, Sight::All).await.unwrap().remove(0);
+    let last = async || wiki.history(id, 1, Sight::All).await.unwrap().remove(0);
     let first = last().await;
     assert_eq!((first.version, changes(&first)), (1, vec![" > The dentist cost 900 kroner".to_owned()]));
 
@@ -50,7 +50,7 @@ async fn it_says_what_is_different_and_nothing_that_is_hidden() {
 
     // Nobody learns from here what a document said that they may not see any more.
     kit.drawer.take(Audience::Home, &bill);
-    let edits = wiki.history(Some(id), 10, Sight::All).await.unwrap();
+    let edits = wiki.history(id, 10, Sight::All).await.unwrap();
     assert_eq!(edits.len(), 4);
     assert!(edits.iter().all(|edit| !format!("{edit:?}").contains("900")), "{edits:?}");
     kit.end().await;

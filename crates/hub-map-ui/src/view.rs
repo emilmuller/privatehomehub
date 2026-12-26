@@ -14,17 +14,18 @@ use gpui_kit::{
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
 use hub_ui::{
-    ActiveStyle, Icon, OnGlass, StyledText, capsule,
+    ActiveStyle, Button, Icon, Kind, OnGlass, StyledText, capsule,
     motion::{Appears, Opener},
-    progress_ring, raised, takes_steps,
+    progress_ring, raised, takes_steps, tools_height,
 };
+use hub_views::map::{self, Tag, Wanted};
 use uuid::Uuid;
 
 use crate::{
     Pieces,
     camera::{FARTHEST, Flight, Look},
     cells::{Cell, Cells, HasCells, Naming, palette, place},
-    marker::{self, Looks, Marker, Moving, Tag, Wanted},
+    marker::{self, Looks, Marker, Moving},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +61,8 @@ pub struct MapView {
     is_card_open: bool,
     /// How high the card was when it was drawn last.
     card_height: Rc<Shared<f32>>,
+    /// Where the map begins in its window, as of the last time that it was drawn.
+    origin: Rc<Shared<Point<Pixels>>>,
     /// It keeps everybody in view, until somebody moves it.
     follows: bool,
     /// Only one of them, instead of everybody.
@@ -69,6 +72,8 @@ pub struct MapView {
     covered: (f32, f32),
     /// Without one it goes up to the edges of a window.
     radius: Option<Pixels>,
+    /// See [`Self::with_options`].
+    options: Option<DrawsOptions>,
     /// How near it goes for a single marker.
     closest: f64,
     grabbed: Option<Point<Pixels>>,
@@ -86,6 +91,9 @@ pub struct MapView {
     last_frame: Instant,
     _changes: Subscription,
 }
+
+/// Draws the button that opens what can be on the map.
+type DrawsOptions = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// A picture of a part of the map.
 type Piece = (Tile, Arc<RenderImage>);
@@ -110,6 +118,8 @@ fn letters(cx: &mut App) -> Lettering {
     letters
 }
 
+/// How large the buttons on the map are.
+const BUTTON: Pixels = px(36.);
 /// How long it takes until a map that was let go of has come to a stop.
 const SLIDE: f32 = 5.;
 /// A wheel with steps moves this much of a level with each of them.
@@ -120,8 +130,8 @@ const DOUBLE: Duration = Duration::from_millis(230);
 const VISIT: f64 = 16.6;
 /// How wide the card at a marker is, how far from the marker, and how far from the edge of the map.
 const CARD: f32 = 300.;
-const CARD_RADIUS: Pixels = px(12.);
-const GAP: f32 = 8.;
+const CARD_RADIUS: Pixels = px(20.);
+const GAP: f32 = 12.;
 const EDGE: f32 = 8.;
 /// After this much of the time that a journey takes, the card of the place where it goes opens.
 const NEARLY: f64 = 0.55;
@@ -144,11 +154,13 @@ impl MapView {
             card: None,
             is_card_open: false,
             card_height: Rc::default(),
+            origin: Rc::default(),
             follows: true,
             leading: None,
             is_still: false,
             covered: (0., 0.),
             radius: Some(px(0.)),
+            options: None,
             closest: 15.4,
             is_moved: false,
             click: Task::ready(()),
@@ -176,6 +188,12 @@ impl MapView {
     /// It goes up to the edges of the window, and its corners are those of the window.
     pub fn whole_page(mut self) -> Self {
         self.radius = None;
+        self
+    }
+
+    /// A button above those for a closer look, for what can be on the map. See [`map_button`].
+    pub fn with_options(mut self, button: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Self {
+        self.options = Some(Rc::new(button));
         self
     }
 
@@ -549,7 +567,7 @@ impl MapView {
             let (x, y) = frame.place(place_of(moving));
             // A place does not move for anybody.
             let is_free = moving.marker.is_place();
-            let x = if is_free { x } else { marker::beside(&taken, (x, y, radius)) };
+            let x = if is_free { x } else { map::beside(&taken, (x, y, radius)) };
             if !is_free {
                 taken.push((x, y, radius));
             }
@@ -564,13 +582,13 @@ impl MapView {
         let people = self.markers.iter().filter(|moving| moving.marker.is_somebody()).count();
         let wanted = self.markers.iter().zip(circles).map(|(moving, circle)| {
             let name = match &moving.marker.looks {
-                Looks::Person { words, .. } if !is_small || people > 1 => Some(words.clone()),
-                Looks::Place { name, has_name: true, .. } => Some(name.clone()),
+                Looks::Person { words, .. } if !is_small || people > 1 => Some(&**words),
+                Looks::Place { name, has_name: true, .. } => Some(&**name),
                 _ => None,
             };
             Wanted { circle: *circle, name, must: moving.marker.is_somebody() }
         });
-        marker::tags(&wanted.collect::<Vec<_>>())
+        map::tags(&wanted.collect::<Vec<_>>())
     }
 
     /// Writes the names on the map around everything that lies on it.
@@ -578,7 +596,7 @@ impl MapView {
         // Whoever is on their way gets there before the names do.
         let circles = self.circles(look, Moving::goal);
         let tags = self.tags(&circles);
-        let taken = circles.into_iter().map(marker::room_of).chain(tags.iter().map(Tag::room)).collect();
+        let taken = circles.into_iter().map(map::room_of).chain(tags.iter().map(Tag::room)).collect();
         let (map, arrived) = (self.pieces.read(cx).map(), self.pieces.read(cx).arrived());
         let (letters, size) = (letters(cx), self.size.get());
         let naming = Naming { look, size, scale, map: &map, arrived, letters: &letters, taken };
@@ -640,7 +658,7 @@ impl MapView {
                 .w(px(360.))
                 .flex()
                 .justify_center()
-                .child(marker::label(words, cx));
+                .child(marker::label(words.into(), cx));
             drawn.push(label.into_any_element());
         }
         drawn
@@ -695,56 +713,49 @@ impl MapView {
             |_, (), _, _| {},
         );
         let inside = div().relative().child(card).child(measure.absolute().inset_0());
-        let whole = div().min_h_0().flex().flex_col().child(raised(CARD_RADIUS)).child(sheet.child(inside));
+        let pin =
+            Bounds::new(self.origin.get() + point(px(x), px(y - radius)), size(px(0.), px(under - GAP - y + radius)));
+        let glass = raised(CARD_RADIUS).points_at(pin);
+        let whole = div().min_h_0().flex().flex_col().child(glass).child(sheet.child(inside));
         let marker = Opener::beside(point((x - left) / width, if has_room { 1. } else { 0. }));
         Some(place.child(whole.pops_out_of(marker, ("map-card", id.as_u128() as u64))))
     }
 
-    fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let sheet = || div().flex().flex_col().rounded(px(18.)).overflow_hidden().on_glass(capsule(px(18.)));
+    /// Below the tools of the page, one above the other as in Maps on a Mac.
+    fn buttons(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let radius = BUTTON / 2.;
+        let sheet = || div().flex().flex_col().rounded(radius).overflow_hidden().on_glass(capsule(radius));
         let button = |id: &'static str, icon: Icon, name: &'static str| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(name)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(36.))
-                .hover(|this| this.bg(c.subtle_hover))
-                .active(|this| this.bg(c.subtle_pressed))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(icon.size(px(16.)).text_color(c.text))
+            Button::icon_only(id, icon, name).kind(Kind::Subtle).large()
         };
+        let place = |button: AnyElement| div().flex().items_center().justify_center().size(BUTTON).child(button);
         let step = |by: f64| {
             cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, window: &mut Window, cx| {
                 this.zoom(by, None, window.scale_factor(), cx);
             })
         };
         let has_people = self.markers.iter().any(|moving| moving.marker.is_somebody());
+        let everyone = ((!self.follows || self.leading.is_some()) && has_people).then(|| {
+            let show = cx.listener(|this, _: &gpui_kit::ClickEvent, _, cx| this.show_all(cx));
+            button("all", Icon::Named("target"), "Show everyone").on_click(show).into_any_element()
+        });
+        let closer = button("closer", Icon::Add, "Zoom in").on_click(step(1.));
+        let further = button("further", Icon::Named("minus"), "Zoom out").on_click(step(-1.));
+        let options = self.options.clone().map(|draw| draw(window, cx));
         div()
             .absolute()
-            .right(px(14.))
-            .bottom(px(14.))
+            .right(px(8.))
+            .top(tools_height(window, cx) + px(4.))
             .flex()
             .flex_col()
             .gap(px(8.))
-            .when((!self.follows || self.leading.is_some()) && has_people, |this| {
-                this.child(
-                    sheet().child(
-                        button("all", Icon::Named("target"), "Show everyone")
-                            .on_click(cx.listener(|this, _, _, cx| this.show_all(cx))),
-                    ),
-                )
+            // Not on the map, which can be dragged.
+            .cursor_default()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(options.is_some() || everyone.is_some(), |this| {
+                this.child(sheet().children(options.map(place)).children(everyone.map(place)))
             })
-            .child(
-                sheet()
-                    .child(button("closer", Icon::Add, "Zoom in").on_click(step(1.)))
-                    .child(div().h(px(1.)).bg(c.divider))
-                    .child(button("further", Icon::Named("minus"), "Zoom out").on_click(step(-1.))),
-            )
+            .child(sheet().child(place(closer.into_any_element())).child(place(further.into_any_element())))
             .into_any_element()
     }
 
@@ -955,7 +966,7 @@ impl Render for MapView {
             },
         );
 
-        let origin = Rc::new(Shared::new(Point::<Pixels>::default()));
+        let origin = self.origin.clone();
         let is_grabbed = self.grabbed.is_some();
         let is_on_sight = self.is_on_sight;
         let (at_wheel, at_grab, at_drag) = (origin.clone(), origin.clone(), origin.clone());
@@ -1009,7 +1020,7 @@ impl Render for MapView {
                         }),
                     )
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)))
-                    .child(self.buttons(cx)),
+                    .child(self.buttons(window, cx)),
             })
     }
 }

@@ -3,6 +3,13 @@
 //!
 //! Texts are [`Arc<str>`], because the rows are made anew with every word that comes.
 
+pub mod acts;
+pub mod code;
+pub mod json;
+pub mod made;
+pub mod mention;
+pub mod places;
+
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
@@ -14,8 +21,8 @@ use hub_protocol::{
     activity::Sent,
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Computer, Content, Conversation,
-        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, SAID_NO,
-        STOPPED, WaitsFor,
+        ConversationDetails, ConversationKind, ConversationState, Draft, Effects, Entry, EntryBody, Made, Queued,
+        SAID_NO, STOPPED, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
         record::{Did, Record, WebPage},
     },
@@ -57,8 +64,6 @@ pub enum Row {
     Saved {
         number: usize,
         saved: Arc<[Saved]>,
-        /// What can be undone of it.
-        deeds: Arc<[Uuid]>,
     },
     /// The end of everything the AI did and said without anybody in between.
     Foot {
@@ -92,7 +97,7 @@ pub struct Turn {
     pub last: Option<Uuid>,
     /// What left the home, besides what the models read.
     pub sent: Vec<Sent>,
-    /// What it may have changed.
+    /// What it may have changed, which can be undone.
     pub deeds: Vec<Uuid>,
     /// The web pages that the answer is based on.
     pub sources: Vec<WebPage>,
@@ -509,8 +514,8 @@ enum Piece {
         built: Option<Built>,
         shown: Option<Shown>,
     },
-    /// With what a helper has to say.
-    Notice(Arc<str>, Option<Arc<str>>),
+    /// With what a helper has to say, and what it did.
+    Notice(Arc<str>, Option<Arc<str>>, Effects),
     Interrupted,
     Shortened,
     /// With what the model wrote.
@@ -743,7 +748,12 @@ impl Talk {
     }
 
     pub fn is_working(&self) -> bool {
-        self.conversation.state == ConversationState::Working || !self.sending.is_empty()
+        self.conversation.state == ConversationState::Working || !self.sending.is_empty() || self.begins()
+    }
+
+    /// Whether the hub has a message that the AI starts with now, and has not said yet that it is at work.
+    fn begins(&self) -> bool {
+        self.queued.iter().any(|queued| self.next == Some(queued.id))
     }
 
     /// What it does right now, and how many letters of its answer there are.
@@ -752,6 +762,7 @@ impl Talk {
         // After its last word, the hub says in a moment that it is done.
         let has_spoken = self.draft == Draft::default()
             && self.sending.is_empty()
+            && !self.begins()
             && matches!(self.pieces.iter().rfind(|piece| !matches!(piece, Piece::Made(..))), Some(Piece::Text(_)));
         let doing = match self.is_working() {
             true if has_spoken || !self.draft.text.trim().is_empty() => Doing::Speaking,
@@ -841,8 +852,8 @@ impl Talk {
                 self.queued.retain(|queued| queued.content != content);
                 self.pieces.push(Piece::Person(said(&content, None)));
             }
-            EntryBody::Notice { text, report } => {
-                self.pieces.push(Piece::Notice(text.into(), report.map(Into::into)));
+            EntryBody::Notice { text, report, effects } => {
+                self.pieces.push(Piece::Notice(text.into(), report.map(Into::into), effects));
             }
             EntryBody::Ai { parts, interrupted, made } => {
                 self.pieces.extend(parts.into_iter().filter_map(piece));
@@ -965,7 +976,7 @@ impl Talk {
                     rows.turn.took += made.milliseconds;
                     rows.turn.last = *wrote;
                 }
-                Piece::Notice(text, Some(report)) => {
+                Piece::Notice(text, Some(report), Effects { sent, deed, saved }) => {
                     rows.finish();
                     // The rest of what happens by itself are commands on somebody's computer.
                     let kind = match () {
@@ -974,11 +985,22 @@ impl Talk {
                         () if text.starts_with("New email from ") => StepKind::Mail,
                         () => StepKind::Computer,
                     };
-                    rows.step(Step { kind, title: text.clone(), output: report.clone(), ..Step::default() });
+                    // What a helper did belongs to the answer that is based on its report.
+                    rows.turn.sent.extend(sent.iter().cloned());
+                    rows.turn.deeds.extend(deed);
+                    saved.iter().cloned().for_each(|one| one.add_to(&mut rows.saved));
+                    rows.step(Step {
+                        kind,
+                        title: text.clone(),
+                        output: report.clone(),
+                        sent: sent.clone().into(),
+                        saved: saved.clone().into(),
+                        ..Step::default()
+                    });
                     // Why it does something is not a part of what it does.
                     rows.has_begun = matches!(kind, StepKind::Time | StepKind::Mail);
                 }
-                Piece::Notice(text, None) => {
+                Piece::Notice(text, None, _) => {
                     rows.finish();
                     rows.push(Row::Notice(text.clone()));
                 }
@@ -1003,8 +1025,7 @@ impl Talk {
             rows.at = last;
         }
         // With a message that begins something new, what was before is done, even if the hub is already at work on it.
-        let begins = self.queued.iter().any(|queued| self.next == Some(queued.id));
-        if begins || !self.is_working() && self.conversation.state != ConversationState::Waiting {
+        if self.begins() || !self.is_working() && self.conversation.state != ConversationState::Waiting {
             rows.finish();
         }
         // Nobody should have to wait for the end to see what is saved already. A question or what they say next is below it.
@@ -1031,7 +1052,7 @@ impl Talk {
             rows.date();
         }
         // There is always a sign that something goes on, and always in the same line.
-        if (self.is_working() || begins) && self.draft.text.trim().is_empty() && !rows.shows_work() {
+        if self.is_working() && self.draft.text.trim().is_empty() && !rows.shows_work() {
             match rows.all.last() {
                 Some(Row::Work { .. }) => {
                     rows.step(Step { began: since, ..thought(Arc::default(), StepState::Running) });
@@ -1069,7 +1090,8 @@ impl Talk {
             | WaitsFor::WhoSees { .. }
             | WaitsFor::Folder { .. }
             | WaitsFor::Preview { .. }
-            | WaitsFor::TakeOver { .. } => true,
+            | WaitsFor::TakeOver { .. }
+            | WaitsFor::SignIn(_) => true,
             WaitsFor::Computer { .. } => false,
         };
         self.calls.iter().filter(move |call| call.waits_for.as_ref().is_some_and(is_for_people))
@@ -1163,8 +1185,7 @@ impl Rows {
     /// What it saved so far. It may still be at work.
     fn show_saved(&mut self) {
         if !self.saved.is_empty() {
-            let (saved, deeds) = (self.saved.clone().into(), self.turn.deeds.clone().into());
-            self.push(Row::Saved { number: self.turns, saved, deeds });
+            self.push(Row::Saved { number: self.turns, saved: self.saved.clone().into() });
         }
     }
 
@@ -1302,7 +1323,7 @@ impl StepKind {
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" => Self::Web,
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
-            | "browser_sites" => Self::Browser,
+            | "browser_sites" | "visit_site" => Self::Browser,
             "search" => Self::Search,
             "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember" | "forget"
             | "use_people" | "use_history" => Self::Knowledge,
@@ -1347,4 +1368,48 @@ impl StepKind {
     pub fn output_name(self) -> &'static str {
         if self == Self::Data { "Result" } else { "Output" }
     }
+}
+
+/// Whether the AI uses its browser right now, or thinks about what to do there next.
+pub fn is_browsing(steps: &[Step]) -> bool {
+    let last = steps.iter().rev().find(|step| step.kind != StepKind::Thinking);
+    last.is_some_and(|step| step.kind == StepKind::Browser) && steps.iter().any(|step| step.state == StepState::Running)
+}
+
+/// The command that the AI waits for right now.
+pub fn awaited(steps: &[Step]) -> Option<Arc<RunningCommand>> {
+    let is_live = |command: &&Arc<RunningCommand>| command.state == CommandState::Running && !command.in_background;
+    let steps = steps.iter().rev().filter(|step| step.state == StepState::Running);
+    steps.filter_map(|step| step.command.as_ref()).find(is_live).cloned()
+}
+
+/// The conversation that an event is about, if it is about what goes on in one.
+pub fn conversation_of(event: &AiEvent) -> Option<Uuid> {
+    match event {
+        AiEvent::Conversation { conversation } => Some(conversation.id),
+        AiEvent::Queued { conversation, .. }
+        | AiEvent::Entry { conversation, .. }
+        | AiEvent::Thinking { conversation, .. }
+        | AiEvent::Text { conversation, .. }
+        | AiEvent::DraftDropped { conversation }
+        | AiEvent::CallDone { conversation, .. } => Some(*conversation),
+        AiEvent::Call { call } => Some(call.conversation),
+        AiEvent::Command { command } => Some(command.conversation),
+        _ => None,
+    }
+}
+
+/// Something to look at, which people want to open, unlike the code of a program.
+pub fn is_result(path: &str) -> bool {
+    const RESULTS: [&str; 11] = ["html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "svg", "mp3", "wav"];
+    is_for_photos(path) || ends_with(path, &RESULTS)
+}
+
+/// What the hub shows in Photos.
+pub fn is_for_photos(path: &str) -> bool {
+    ends_with(path, &["png", "jpg", "jpeg", "gif", "webp", "mp4", "mov"])
+}
+
+fn ends_with(path: &str, endings: &[&str]) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ending)| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
 }

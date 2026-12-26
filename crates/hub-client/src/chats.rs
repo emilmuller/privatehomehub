@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use futures::StreamExt;
 use hub_messenger::{Address, Messenger, Post, PostError};
@@ -55,6 +55,23 @@ impl Session {
             tracing::error!("The chats on this device cannot be opened: {error}");
             Error::Protocol
         })
+    }
+
+    /// The same for an app that has just started, which waits until the hub answers. Working without the hub needs to
+    /// know who this is, so it has to answer once.
+    pub async fn open_chats(&self, folder: &Path) -> Result<Chats, Error> {
+        let mut tries = 0;
+        loop {
+            match self.chats(folder).await {
+                // Whoever was signed in a moment ago may still be closing the file.
+                Err(Error::Protocol) if tries < 5 => {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                Err(Error::Unreachable) => tokio::time::sleep(Duration::from_secs(2)).await,
+                other => return other,
+            }
+        }
     }
 
     /// Keeps chats up to date until this device is signed out.

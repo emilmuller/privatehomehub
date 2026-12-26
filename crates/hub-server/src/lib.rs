@@ -43,6 +43,7 @@ use axum_server::{Handle, tls_rustls::RustlsConfig};
 use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
+use hub_add_ons::AddOns;
 use hub_agent::{Agents, Arrival, AskError, Heard, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
@@ -331,7 +332,7 @@ impl Hub {
             plugins: plugins.clone(),
             homes: homes.clone(),
             screens: screens.clone(),
-            libraries,
+            libraries: libraries.clone(),
             index: index.clone(),
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),
@@ -435,6 +436,7 @@ impl Hub {
         let posts = Posts::open(hub_posts::Setup {
             pool: databases.posts.clone(),
             home: databases.home.clone(),
+            private_homes: databases.private_homes.clone(),
             homes: homes.clone(),
             files: files.clone(),
             index: index.clone(),
@@ -553,6 +555,10 @@ impl Hub {
                 _ => None,
             },
             version: this_version(&updates),
+            friends: Box::new({
+                let homes = homes.clone();
+                move || homes.connected().into_iter().map(|home| home.name).collect()
+            }),
             accounts: Box::new({
                 let vault = databases.vault.clone();
                 move || {
@@ -572,6 +578,28 @@ impl Hub {
             }),
         });
         notices.add(features.clone());
+        let add_ons = AddOns::open(hub_add_ons::Setup {
+            pool: databases.add_ons.clone(),
+            home: databases.home.clone(),
+            restore_points: databases.restore_points.clone(),
+            private: databases.private_homes.clone(),
+            homes: homes.clone(),
+            screens: screens.clone(),
+            features: features.clone(),
+            libraries: libraries.clone(),
+            live: live.clone(),
+            is_owner: Box::new({
+                let vault = databases.vault.clone();
+                move |user| {
+                    let vault = vault.clone();
+                    Box::pin(async move {
+                        vault.owners().await.is_ok_and(|owners| owners.iter().any(|(owner, _)| *owner == user))
+                    })
+                }
+            }),
+        })
+        .await?;
+        notices.add(add_ons.clone());
         fronts.add(days.clone());
         fronts.add(notices.clone());
         fronts.add(weather.clone());
@@ -615,11 +643,15 @@ impl Hub {
             contacts: contacts.clone(),
             facts,
             features: features.clone(),
+            add_ons: add_ons.clone(),
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
                 vec![
                     Arc::new(agents.clone()),
+                    Arc::new(mail.clone()),
+                    Arc::new(files.clone()),
+                    Arc::new(hub_wiki::Edited { wikis: wikis.clone(), family: databases.home.clone() }),
                     Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
                     Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
                     Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
@@ -743,6 +775,7 @@ impl Hub {
         jobs.keep("Photos", sources, Sources::work);
         jobs.keep("Updates", updates.clone(), Updates::work);
         jobs.keep("Customize", features, Features::work);
+        jobs.keep("Customize", add_ons, AddOns::work);
         jobs.keep("Other homes", homes.clone(), Homes::work);
         jobs.keep("Search", (index.clone(), audiences, live.clone()), |(index, audiences, live)| {
             index.work(audiences, live)
@@ -873,7 +906,7 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
         Box::pin(async move {
             let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
             let owner = owner.context("there is no such account")?;
-            let occasion = Occasion::new(Some(user), purpose.title, purpose.title);
+            let occasion = Occasion::new(Some(user), purpose.key(), purpose.title);
             let occasion = match purpose.reason {
                 Some(reason) => occasion.because(reason),
                 None => occasion,
@@ -882,7 +915,7 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => {
                     let hub_agent::Answered { reply, by, request, .. } = other?;
-                    Ok(hub_mail::Answered { reply, by, request })
+                    Ok(hub_mail::Answered { reply, purpose: purpose.title, by, request })
                 }
             }
         })
@@ -929,6 +962,8 @@ impl hub_mail::Handler for MailHandler {
                 id: mail.mail,
                 thing: Thing { kind: ThingKind::Mail, id: mail.thread.to_string() },
                 from: mail.from,
+                address: mail.address,
+                written_by: mail.written_by,
                 title: mail.subject,
                 text: mail.text,
                 facts: mail.facts,

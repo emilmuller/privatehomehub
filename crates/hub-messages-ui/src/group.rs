@@ -13,16 +13,17 @@ use gpui_kit::{
     px,
 };
 use hub_app::{
-    Account, Circles, GroupPicture, GroupPictures, GroupWays, HomePeople, OnMade, add_group_with, failure, online,
-    words::{ago, listed},
+    Account, Circles, GroupPicture, GroupPictures, GroupWays, HomePeople, OnMade, add_group_with, failure, invite,
+    online,
+    words::{ago, listed_in_short},
 };
 use hub_client::{
     messenger::{Address, ChatView, Emblem, MemberRole, View, Wish},
     protocol::{Circle, chats::Contact},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Tile, Tone, close_dialog, dialog_buttons,
-    dialog_content, open_dialog, smooth,
+    ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Link, Notice, StyledText, Tile, Tone, close_dialog,
+    dialog_buttons, dialog_content, open_dialog, smooth,
 };
 use hub_views::chat::{first_name, in_short};
 use uuid::Uuid;
@@ -209,7 +210,7 @@ pub fn not_there(chat: &ChatView, cx: &App) -> Option<AnyElement> {
     let named = |people: &[Uuid]| {
         let names = people.iter().filter_map(|person| HomePeople::name(*person, cx));
         let names: Vec<String> = names.map(|name| first_name(name).to_owned()).collect();
-        (!names.is_empty()).then(|| short(&names))
+        (!names.is_empty()).then(|| listed_in_short(&names))
     };
     let missing = named(&group.missing).map(|names| {
         let is = if group.missing.len() == 1 { "is" } else { "are" };
@@ -347,7 +348,7 @@ impl GroupDialog {
         let contacts = &self.chats.read(cx).view().contacts;
         let guests = contacts.iter().filter(|contact| self.guests.contains(&contact.address));
         names.extend(guests.map(|contact| first_name(&contact.name).to_owned()));
-        self.suggested = if names.len() > 1 { short(&names).into() } else { SharedString::default() };
+        self.suggested = if names.len() > 1 { listed_in_short(&names).into() } else { SharedString::default() };
         let shown =
             if self.suggested.is_empty() { "Such as Parents or Football".into() } else { self.suggested.clone() };
         self.name.update(cx, |name, cx| name.set_placeholder(shown, window, cx));
@@ -482,14 +483,6 @@ impl GroupDialog {
     }
 }
 
-/// Such as “Emil, Anna and Leo”, or “Emil, Anna and 4 others”.
-fn short(names: &[String]) -> String {
-    match names {
-        [first, second, others @ ..] if names.len() > 4 => format!("{first}, {second} and {} others", others.len()),
-        _ => listed(names),
-    }
-}
-
 impl Render for GroupDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -522,7 +515,13 @@ impl Render for GroupDialog {
         let has_ai = contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some());
         let ais = me.filter(|_| is_new && has_ai);
         let ais = ais.map(|me| self.with_ai.draw(&contacts, me, &self.guests, |this: &mut Self| &mut this.with_ai, cx));
-        let nobody = people.is_empty().then(|| quiet("There's no one else at home yet. Invite people under People."));
+        let nobody = people.is_empty().then(|| {
+            quiet("There's no one else at home yet.").flex().items_center().gap(px(8.)).child(Link::new(
+                "invite",
+                "Invite someone",
+                |_, _, cx| invite(cx),
+            ))
+        });
         let content = div()
             .flex()
             .flex_col()
@@ -547,18 +546,5 @@ impl Render for GroupDialog {
             .child(dialog_content(content, window, cx))
             .child(smooth("trouble").in_gap(px(18.)).children(trouble))
             .child(dialog_buttons(save, cancel, None, cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_group_is_called_after_those_in_it() {
-        let names: Vec<String> = ["Emil", "Anna", "Leo", "Emma", "Rose"].map(str::to_owned).into();
-        assert_eq!(short(&names[..2]), "Emil and Anna");
-        assert_eq!(short(&names[..4]), "Emil, Anna, Leo and Emma");
-        assert_eq!(short(&names), "Emil, Anna and 3 others");
     }
 }

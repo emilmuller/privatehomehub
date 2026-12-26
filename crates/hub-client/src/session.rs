@@ -12,8 +12,9 @@ use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces,
     FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson,
-    NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint,
-    Role, SavePlace, SavedPlace, SignedIn, StartByItself, WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
+    NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode,
+    RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -440,6 +441,16 @@ impl Session {
 
     pub async fn save_place(&self, place: &SavePlace) -> Result<SavedPlace, Error> {
         read(self.send(Method::POST, "/places", |request| request.json(place)).await?).await
+    }
+
+    /// Shows somewhere on Earth in the world clock or in Weather. The hub saves it if it is not a saved place yet.
+    pub async fn show_location(&self, show: &ShowPlace) -> Result<PlaceShown, Error> {
+        read(self.send(Method::POST, "/places/shown", |request| request.json(show)).await?).await
+    }
+
+    /// Where this person sees a saved place besides the map.
+    pub async fn show_place(&self, id: Uuid, shown_in: ShownIn) -> Result<(), Error> {
+        self.send(Method::PUT, &format!("/places/{id}/shown"), |request| request.json(&shown_in)).await.map(drop)
     }
 
     pub async fn change_place(&self, id: Uuid, change: &ChangePlace) -> Result<(), Error> {

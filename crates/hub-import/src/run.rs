@@ -16,7 +16,7 @@ use hub_client::{
     messenger::Attachment,
     protocol::{
         Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, TreeItem,
-        UploadState,
+        UploadState, safe_name,
         data::{ChatCopy, DataCopy},
         wiki::{SaveWikiPage, WikiPage},
     },
@@ -654,7 +654,8 @@ impl Import {
                     patiently!(self, self.session.write_note(&new).await)
                 }
                 None => {
-                    let new = NewPost { id, text, photos, homes: vec![], at };
+                    // If its group is not here, nobody else gets to see it instead.
+                    let new = NewPost { id, text, audience: post.audience, photos, homes: vec![], at };
                     patiently!(self, self.session.write_post(&new).await)
                 }
             };
@@ -675,7 +676,7 @@ impl Import {
                 return Ok(Ready { path: path.into(), content, _folder: None });
             }
             let folder = TempDir::new_in(temporary)?;
-            let path = folder.path().join(safe_name(entry.name()));
+            let path = folder.path().join(short_name(&safe_name(entry.name())));
             let content = found.bundle.copy(id, &mut std::fs::File::create(&path)?)?;
             Ok(Ready { path, content: Some(content), _folder: Some(folder) })
         });
@@ -769,13 +770,7 @@ fn named_after(name: &str) -> Option<Timestamp> {
     (at <= Timestamp::now()).then_some(at)
 }
 
-/// A name every system can store. The ending stays, because it says what kind of file it is.
-fn safe_name(name: &str) -> String {
-    let name = short_name(&hub_client::protocol::file_name(name));
-    if name.is_empty() { "file".into() } else { name }
-}
-
-/// At most as long as the hub and most systems allow.
+/// At most as long as the hub and most systems allow. The ending stays, because it says what kind of file it is.
 fn short_name(name: &str) -> String {
     const LONGEST: usize = 200;
     if name.len() <= LONGEST {
@@ -829,8 +824,6 @@ mod tests {
 
     #[test]
     fn names_fit_everywhere() {
-        assert_eq!(safe_name("a/b:c?.jpg"), "a_b_c_.jpg");
-        assert_eq!(safe_name(" .. "), "file");
         let long = short_name(&format!("{}.jpg", "\u{e6}".repeat(150)));
         assert!(long.len() <= 200 && long.ends_with("\u{e6}.jpg"));
     }

@@ -159,15 +159,15 @@ pub fn choose_effects(choice: EffectsChoice, cx: &mut App) {
 }
 
 /// Calls this whenever there may be something else to see, for what isn't drawn with the window.
-pub fn observe_effects<T: 'static>(
+pub(crate) fn observe_effects<T: 'static>(
     cx: &mut Context<T>,
     then: impl FnMut(&mut T, &mut Context<T>) + 'static,
 ) -> Subscription {
     cx.observe_global::<Now>(then)
 }
 
-/// Whether something may move that is in no window of the app, such as a wallpaper.
-pub fn may_move(cx: &App) -> bool {
+/// Whether anything may move at all.
+pub(crate) fn may_move(cx: &App) -> bool {
     wants_motion() && effects_choice(cx) != EffectsChoice::Always(Effects::Off)
 }
 
