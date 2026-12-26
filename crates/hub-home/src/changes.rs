@@ -368,6 +368,10 @@ pub(crate) async fn forget(pool: PgPool, in_use: Gate) {
                 Ok(_) => {}
             }
         }
+        let origins = sqlx::query("select hub.forget_origins($1)").bind(KEPT as i32).execute(&pool).await;
+        if let Err(error) = origins.as_ref().map_err(|error| error.to_string()) {
+            tracing::warn!("Where old rows were from cannot be forgotten yet: {error}");
+        }
         drop(using);
         tokio::time::sleep(EVERY).await;
     }

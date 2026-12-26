@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, sharing};
+use super::{Failure, Job, Output, Place, Request, Spot, Work, sharing};
 use crate::{
     account::WorksFor,
     instructions,
@@ -25,10 +25,24 @@ pub struct RememberInput {
     /// The id of the open question that this answers, if there is one.
     #[serde(default)]
     answers: Option<Uuid>,
-    /// Only for what you should do from now on, as an order to you: “everything”, or what it is about, such as “mail” or
-    /// the address of one mail account.
+    /// Only for what you should do from now on, as an order to you: “everything”, or what it is about, such as “mail”, the
+    /// address of one mail account, or “project/” and the id of a project.
     #[serde(default)]
     applies_to: Option<String>,
+}
+
+/// Who can see it: whoever has what it applies to, such as a group with its project, and otherwise those that the AI
+/// chose. Nothing if that is only who is there.
+async fn spot(work: &Work, input: &RememberInput) -> Result<Option<Spot>, Failure> {
+    if let Some(words) = &input.applies_to
+        && let Some(topic) = instructions::topic_of(&work.account, words).await
+    {
+        return Ok(Some(topic.audience.into()));
+    }
+    match &input.visible_to {
+        Some(place) if !work.is_tidying() => Ok(Some(place.find(&work.account).await?)),
+        _ => Ok(None),
+    }
 }
 
 pub struct Remember;
@@ -47,9 +61,8 @@ impl Job for Remember {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let spot = match &input.visible_to {
-            Some(place) if !work.account.is_the_whole_home() => place.find(&work.account).await?,
-            _ => return Ok(None),
+        let Some(spot) = spot(work, input).await?.filter(|_| !work.account.is_the_whole_home()) else {
+            return Ok(None);
         };
         sharing(work, &[spot], |who| format!("Share this with {who}?"), input.text.clone()).await
     }
@@ -57,6 +70,10 @@ impl Job for Remember {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let is_private = work.is_private();
+        let place = match spot(work, &input).await? {
+            Some(spot) => Some(spot.made(account).await?),
+            None => None,
+        };
         let said = if work.is_elsewhere() {
             // What was said in the app of somebody else is not written down here. That app says so for the person.
             let WorksFor::Person { user, person } = account.works_for else { return Err(Failure("Not here".into())) };
@@ -79,10 +96,6 @@ impl Job for Remember {
                         .into(),
                 )
             })?
-        };
-        let place = match &input.visible_to {
-            Some(place) if !work.is_tidying() => Some(place.find(account).await?.made(account).await?),
-            _ => None,
         };
         let whose = match place {
             Some(Audience::Home) if account.shelf_of_the_home().is_some() => vec![FOR_THE_HOME],

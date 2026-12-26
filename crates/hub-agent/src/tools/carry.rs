@@ -43,7 +43,7 @@ pub struct BringFilesInput {
     /// Also the pictures that the person added to the conversation last. They have no ids.
     #[serde(default)]
     pictures: bool,
-    /// The name of a page of the wiki, such as a skill, to copy the files that belong to it.
+    /// A page of the wiki, such as a skill, whose files you need.
     #[serde(default)]
     of_page: Option<String>,
 }

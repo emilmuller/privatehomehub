@@ -1,7 +1,8 @@
 //! The tables of the databases, which belong to the wiki like its pages. [`AllTables`] lists them. [`table`] shows one of
-//! them and lets people change it, in a [`grid`] or in the form of a [`row`].
+//! them and lets people change it, in a [`grid`] or in the form of a [`row`], which also shows its [`origins`].
 
 mod grid;
+mod origins;
 mod row;
 mod table;
 

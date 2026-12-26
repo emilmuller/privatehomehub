@@ -126,6 +126,7 @@ hub-messages = { path = "crates/hub-messages" }
 hub-import = { path = "crates/hub-import" }
 hub-import-ui = { path = "crates/hub-import-ui" }
 hub-index = { path = "crates/hub-index" }
+hub-instructions-ui = { path = "crates/hub-instructions-ui" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-repeat-ui = { path = "crates/hub-repeat-ui" }
