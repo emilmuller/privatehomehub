@@ -40,6 +40,8 @@ hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
 hub-tables = { path = "crates/hub-tables" }
 hub-talk = { path = "crates/hub-talk" }
+hub-tasks = { path = "crates/hub-tasks" }
+hub-http = { path = "crates/hub-http" }
 hub-to-dos = { path = "crates/hub-to-dos" }
 hub-talk-ui = { path = "crates/hub-talk-ui" }
 hub-posts = { path = "crates/hub-posts" }
@@ -47,6 +49,7 @@ hub-posts-ui = { path = "crates/hub-posts-ui" }
 hub-places = { path = "crates/hub-places" }
 hub-projects = { path = "crates/hub-projects" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-primitives = { path = "crates/hub-primitives" }
 hub-colors = { path = "crates/hub-colors" }
 hub-conformance = { path = "crates/hub-conformance" }
 hub-connectors = { path = "crates/hub-connectors" }
@@ -165,6 +168,7 @@ hub-keeper = { path = "crates/hub-keeper" }
 hub-plugins = { path = "crates/hub-plugins" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
+hub-approval = { path = "crates/hub-approval" }
 hub-files-ui = { path = "crates/hub-files-ui" }
 hub-find-ui = { path = "crates/hub-find-ui" }
 
@@ -176,6 +180,7 @@ ashpd = { version = "0.14.3", default-features = false, features = ["async-io", 
 async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 async-stream = "0.3.6"
 async-trait = "0.1.92"
+aes-gcm-siv = "0.11.1"
 aws-lc-rs = "1"
 auto-launch = "0.6.1"
 axum = { version = "0.8.9", features = ["macros"] }
@@ -210,6 +215,7 @@ emojis = "0.9.1"
 encoding_rs = "0.8.44"
 file_icon_provider = "1.0.3"
 futures = "0.3.34"
+http-body = "1.1"
 http-body-util = "0.1.5"
 eventsource-stream = "0.2.3"
 gethostname = "1.1.0"
@@ -241,6 +247,8 @@ iroh = { version = "1.7.0", default-features = false, features = ["platform-veri
 # Where guests in a browser meet the hub. Also part of iroh, so the version has to be the same.
 iroh-relay = { version = "1.7.0", default-features = false, features = ["platform-verifier", "tls-aws-lc-rs"] }
 # Only to ask how a connection of iroh is sealed. The version has to be the one that iroh uses.
+# Time and tasks, from tokio or from the browser.
+n0-future = "0.3.2"
 nodejs-semver = "8.0.1"
 nucleo-matcher = "0.3.1"
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
@@ -252,7 +260,8 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 # The shortcut that works in every program. By the makers of `tray-icon`.
 global-hotkey = "0.11.0"
 tray-icon = "0.29.0"
-jiff = { version = "1.1.1", features = ["serde"] }
+jiff = { version = "1.1.1", features = ["js", "serde"] }
+js-sys = "0.3.108"
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 spm_precompiled = "0.1.4"
 strsim = "0.11.1"
@@ -276,6 +285,8 @@ occur-icu = "0.2.1"
 opaque-ke = { version = "4.0.1", features = ["argon2", "std"] }
 opendal = { version = "0.60.0", default-features = false, features = ["executors-tokio", "http-transport-reqwest-rustls", "layers-retry", "layers-timeout", "reqsign-rustcrypto", "services-s3", "services-webdav"] }
 # Group chats by RFC 9420. The feature brings the post-quantum ciphersuites, whose numbers are still a draft.
+libcrux-ml-dsa = { version = "0.0.13", default-features = false, features = ["mldsa65"] }
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
 openmls = { version = "0.10.0", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_memory_storage = "0.7.0"
@@ -307,15 +318,21 @@ rten-tensor = "0.28.0"
 rubato = "5.1.1"
 russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"] }
 rustix = { version = "1.1.7", features = ["fs", "process"] }
+ring = "0.17.14"
+rustls-pki-types = "1.16.0"
 rustls-platform-verifier = "0.7.1"
+rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "logging"] }
 say-when = "0.1.3"
 seccompiler = "0.5.0"
 self-replace = "1.5.1"
 semver = { version = "1.0.28", features = ["serde"] }
+# For what only one thread can have, in a browser that has only one.
+send_wrapper = { version = "0.6.0", features = ["futures"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 serde-saphyr = "3.2.0"
+serde_urlencoded = "0.7.1"
 sha2 = "0.11.3"
 shlex = "2.0.1"
 sonora = "0.3.0"
@@ -352,10 +369,17 @@ url = "2.5.8"
 passkey-authenticator = { version = "0.6.1", default-features = false }
 passkey-crypto = { version = "0.1.2", default-features = false, features = ["aws-lc-rs"] }
 passkey-types = { version = "0.6.1", default-features = false }
-webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
-uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
+# What it was asked never leaves the hub, which is what the dangerous feature would be dangerous for.
+webauthn-rs = { version = "0.6.3", default-features = false, features = [
+    "conditional-ui", "danger-allow-state-serialisation",
+] }
+uuid = { version = "1.29.3", features = ["js", "v4", "v7", "v8", "serde"] }
+wasm-bindgen = "0.2.131"
+wasm-bindgen-futures = "0.4.81"
+web-sys = "0.3.108"
+web-time = "1.1.0"
 # Draws the earth behind the first page. The same version as the one that gpui brings along.
-wgpu = "31.0.1"
+wgpu = { version = "31.0.1", features = ["fragile-send-sync-non-atomic-wasm"] }
 windows = { version = "0.62.2", features = [
     "Foundation_Collections", "Globalization", "System_UserProfile", "UI_ViewManagement", "Win32_Foundation",
     "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging",
@@ -572,3 +596,12 @@ strip = "none"
 # It may still sign in to a test home automatically, and never starts with the computer.
 hub-app = { debug-assertions = true }
 hub-desktop = { debug-assertions = true }
+
+# For the page in a browser, which people load again and again.
+[profile.web]
+inherits = "app"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

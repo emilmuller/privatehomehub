@@ -62,7 +62,7 @@ pub use routes::router;
 use sign_in::{Keeper, NoVisit, PATIENCE, Visit, Wish};
 use store::{Added, Allowed, Mine, Store};
 
-/// Describes the hub to services where people sign in, see `page/client.json`. `.github/workflows/meet.yml` publishes it.
+/// Describes the hub to services where people sign in, see `page/client.json`. `.github/workflows/pages.yml` publishes it.
 pub const PAGE: &str = "https://emilmuller.github.io/privatehomehub/connectors/client.json";
 
 /// A connection that nobody uses is closed after this.

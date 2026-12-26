@@ -172,7 +172,7 @@ impl Render for GroupTalk {
                 .flex_none()
                 .px(px(8.))
                 .rounded_full()
-                .bg(c.accent)
+                .bg(c.accent_ground)
                 .text_caption(&style)
                 .text_color(c.on_accent)
                 .child(chat.unread.to_string())

@@ -1,7 +1,7 @@
 //! The computers that the AI can work on, from both sides: what such a computer needs from the hub, and what an app asks
 //! the other computers of the same person for.
 
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
 use futures::Stream;
 use hub_crypto::{
@@ -17,7 +17,7 @@ use hub_protocol::{
     },
     arrival::{Arrival, Arrive, Arrived, ArrivingComputer, ChooseComputer, ChosenComputer, ShowNumber, WaitToArrive},
 };
-use reqwest::{Method, RequestBuilder};
+use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use uuid::Uuid;
@@ -27,7 +27,7 @@ use crate::{Ai, Error, Hub, Session, hub::this_device, line::Line, road::Whereab
 /// A computer that does what the AI wants there. The app has one, and it is all that the helper has: the hub lets that one
 /// do nothing else.
 #[derive(Clone)]
-pub struct Worker(Line);
+pub struct Worker(pub(crate) Line);
 
 impl Session {
     /// Lets the AI work on the computer that this runs on.
@@ -75,19 +75,6 @@ impl Worker {
             into.write_all(&bytes).await?;
         }
         Ok(into.flush().await?)
-    }
-
-    /// Sends the file that the hub has asked for.
-    pub async fn send(&self, parcel: Uuid, file: &Path) -> Result<(), Error> {
-        let path = format!("/ai/computer/parcels/{parcel}");
-        // It may have to be sent a second time, from the beginning.
-        let open = || std::fs::File::open(file).map(tokio::fs::File::from_std);
-        open()?;
-        let build = |request: RequestBuilder| match open() {
-            Ok(file) => request.body(file),
-            Err(_) => request,
-        };
-        self.0.send(true, Method::PUT, &path, build).await.map(drop)
     }
 
     async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
@@ -199,7 +186,7 @@ impl Arriving {
                 Ok(Arrival::Chosen { .. }) if is_chosen => failures = 0,
                 Err(Error::Unreachable) if failures < 5 => {
                     failures += 1;
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    hub_tasks::sleep(Duration::from_secs(2)).await;
                 }
                 other => return other,
             }

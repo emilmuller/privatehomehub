@@ -328,7 +328,6 @@ impl Conversation {
 
     fn comment(&mut self, comment: &Comment, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let c = style.colors.clone();
         let Comment { id, author, text, at, removable, waits } = comment;
         let id = *id;
         let when = if *waits { "will be sent when their home is online".to_owned() } else { ago(*at) };
@@ -336,7 +335,7 @@ impl Conversation {
             Some(home) => format!("{home} · {when}"),
             None => when,
         };
-        let words = self.writings.draw(id.as_u64_pair().1, text, c.text, false, cx);
+        let words = self.writings.draw(id.as_u64_pair().1, text, cx);
         div()
             .id(id)
             .group("comment")

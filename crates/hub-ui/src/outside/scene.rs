@@ -1,11 +1,6 @@
 //! A scene in a view: the one behind the sign-in and Home, and small ones to choose from.
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, rc::Rc, thread, time::Duration};
 
 use futures::{FutureExt, channel::oneshot, future::BoxFuture};
 use gpui_kit::{App, AppContext, Entity, Window};
@@ -14,6 +9,7 @@ use hub_protocol::background::Scene;
 use hub_scenes::{Pace, Shot, Spot, Stage, pace};
 use jiff::Timestamp;
 use parking_lot::Mutex;
+use web_time::Instant;
 
 use crate::{
     home_place,

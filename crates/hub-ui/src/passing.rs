@@ -1,9 +1,10 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnimationExt, AnyElement, App, ElementId, Pixels, SharedString, SpringAnimation, deferred, div, px};
+use gpui_kit::{AnimationExt, AnyElement, App, ElementId, Pixels, SharedString, SpringAnimation, div, px};
 
 use crate::{
     ActiveStyle, Button, StyledText,
     glass::{OnGlass, glass},
+    in_front::foremost,
     motion::{Appears, USUAL_SPRING},
 };
 
@@ -40,6 +41,6 @@ pub fn passing(
     // It makes room for what opens below it.
     let glide = SpringAnimation::new(USUAL_SPRING).to(above);
     let line = line.with_spring(place, glide, |this, above| this.bottom(above));
-    // A photo that fills the window is deferred, too.
-    deferred(line).with_priority(2).into_any_element()
+    // A photo that fills the window lies above all else, too.
+    foremost(line, 2).into_any_element()
 }

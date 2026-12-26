@@ -27,7 +27,7 @@ use hub_client::{
     Ai, Arriving, Chats, Error, Hub as FoundHub, Session, Worker,
     messenger::{ChatKind, Position},
     protocol::{
-        Audience, Bytes, ChangeFile, Destination, KeepsOrder, Location, NewFolder, NewNote, ProblemCode,
+        Audience, Bytes, ChangeFile, Destination, DeviceKind, KeepsOrder, Location, NewFolder, NewNote, ProblemCode,
         about::Fact,
         accounts::{NewAccount, Part as MailPart},
         activity::{By, Filter, ModelRequest, State as Happened},
@@ -5302,7 +5302,7 @@ impl OtherComputer {
     async fn new(hub: &TestHub, owner: &Session) -> Self {
         let worker = connect(hub, owner).await;
         let devices = owner.devices().await.unwrap();
-        let id = devices.iter().find(|device| device.is_helper).unwrap().id;
+        let id = devices.iter().find(|device| device.kind == DeviceKind::Helper).unwrap().id;
         owner.rename_device(id, Self::NAME).await.unwrap();
         Self { place: tempfile::tempdir().unwrap(), worker, id }
     }

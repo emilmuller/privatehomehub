@@ -10,7 +10,7 @@ use hub_client::protocol::{File, FileKind};
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Kind, Platform, StyledText, floats,
     motion::{Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
-    on_photo, page_bounds,
+    over_photo, page_bounds,
 };
 use hub_views::files::{deeds::Deed, order, places::Where, things};
 use uuid::Uuid;
@@ -242,7 +242,7 @@ impl Explorer {
                 this.act(Deed::Open, std::slice::from_ref(&file), window, cx);
             }));
         let middle = div().absolute().inset_0().flex().items_center().justify_center();
-        middle.child(on_photo(play)).into_any_element()
+        middle.child(over_photo(cx, |_| play)).into_any_element()
     }
 
     fn facts(&self, file: &File, cx: &mut Context<Self>) -> AnyElement {
