@@ -47,6 +47,7 @@ use hub_client::protocol::{
 };
 use hub_ui::Icon;
 pub use hub_views::mail::Email;
+pub use settings::MAIL_SETTINGS;
 use uuid::Uuid;
 
 const ENVELOPE: Icon = Icon::Named("mail");

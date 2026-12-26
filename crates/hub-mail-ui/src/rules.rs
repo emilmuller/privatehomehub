@@ -105,7 +105,7 @@ impl Rules {
         let mailboxes = post.mailboxes.ready().map(Vec::as_slice).unwrap_or_default();
         let does: Vec<String> =
             rule.details.changes.iter().map(|change| mail::does(*change, mailboxes, &post.labels)).collect();
-        let title = capital(&mail::fitting(&rule.details.fits));
+        let title = capital(&rule.details.fits.in_words());
         let icon = if rule.details.fits.about.is_empty() { Icon::Named("filter") } else { Icon::Assistant };
         let c = cx.style().colors.clone();
         let front = icon.size(px(20.)).text_color(if rule.details.is_on { c.accent_text } else { c.text_disabled });

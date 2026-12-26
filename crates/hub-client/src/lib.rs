@@ -61,7 +61,7 @@ mod wiki;
 
 pub use ai::Ai;
 pub use attach::{Prepared, Source, open_picture};
-pub use calendar::time_zone;
+pub use calendar::{Birthday, time_zone};
 pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
 pub use computers::{Arriving, Choosing, SavedWorker, Wanted, Worker};

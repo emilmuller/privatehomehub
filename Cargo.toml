@@ -14,6 +14,7 @@ publish = false
 hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
 hub-accounts-ui = { path = "crates/hub-accounts-ui" }
+hub-activity-ui = { path = "crates/hub-activity-ui" }
 hub-agent-files = { path = "crates/hub-agent-files" }
 hub-calls-ui = { path = "crates/hub-calls-ui" }
 hub-calls = { path = "crates/hub-calls" }

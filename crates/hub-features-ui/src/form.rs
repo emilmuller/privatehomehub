@@ -59,7 +59,7 @@ impl Form {
             let first = title.clone();
             window.defer(cx, move |window, cx| first.update(cx, |field, cx| field.focus(window, cx)));
         }
-        let audience = before.as_ref().map_or(Audience::Private, |request| request.audience);
+        let audience = before.as_ref().map_or(Audience::OF_NEW, |request| request.audience);
         Self { before, title, missing, idea, audience, busy: false, trouble: None }
     }
 

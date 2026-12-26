@@ -11,6 +11,7 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, StyledText, capsule, fitting_icon, glass, high, in_front,
     motion::Appears, progress_ring, region,
 };
+use hub_views::calendar::{changes::empty, guests::in_short};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -218,7 +219,7 @@ impl Quick {
         let draft = self.draft.clone()?;
         let calendar = self.target()?;
         let people: Vec<&str> = self.people.iter().map(|person| person.name.as_str()).collect();
-        let mut details = crate::editor::empty(calendar.id, draft.when);
+        let mut details = empty(calendar.id, draft.when);
         details.icon = fitting_icon(&draft.title, &people, calendar.details.icon.as_deref());
         details.title = draft.title;
         details.repeat = draft.repeat;
@@ -318,7 +319,7 @@ impl Quick {
         if is_event && !(draft.people.is_empty() && draft.guests.is_empty()) {
             let at_home = self.people.iter().filter(|person| draft.people.contains(&person.id));
             let at_home = at_home.map(|person| person.name.split_whitespace().next().unwrap_or(&person.name));
-            let names = guests::in_short(at_home.chain(draft.guests.iter().map(|guest| guest.name.as_str())));
+            let names = in_short(at_home.chain(draft.guests.iter().map(|guest| guest.name.as_str())));
             parts.push(part(Icon::Person, names).into_any_element());
         }
         let target = self.target();

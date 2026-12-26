@@ -11,6 +11,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Icon, Notice, Place, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
     open_dialog, region,
 };
+use hub_views::calendar::around::difference;
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
@@ -43,17 +44,6 @@ impl Elsewhere {
     }
 }
 
-fn difference(minutes: i32) -> String {
-    let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
-    let long = match (hours, rest) {
-        (0, 0) => return "same time as here".into(),
-        (0, rest) => format!("{rest} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, rest) => format!("{hours} h {rest} min"),
-    };
-    format!("{long} {}", if minutes > 0 { "ahead" } else { "behind" })
-}
-
 impl CalendarPage {
     pub fn load_elsewhere(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
@@ -81,32 +71,36 @@ impl CalendarPage {
     }
 }
 
+pub const WHAT_FOR: &str = "Shown next to your own time in the day and week views. Only you see these.";
+
 /// Where somebody chooses them.
 pub struct WorldPlaces {
     known: Loaded<Vec<WorldPlace>>,
     suggested: Vec<Location>,
     search: Entity<PlaceSearch>,
     trouble: Option<SharedString>,
+    /// Whether it is a dialog, and not a part of a page.
+    is_dialog: bool,
 }
 
 impl WorldPlaces {
     pub fn open(suggested: Vec<Location>, window: &mut Window, cx: &mut App) {
         let make = move |window: &mut Window, cx: &mut App| {
-            let view = cx.new(|cx| Self::new(suggested, window, cx));
+            let view = cx.new(|cx| Self { is_dialog: true, ..Self::new(suggested, window, cx) });
             let focus = view.read(cx).search.focus_handle(cx);
             Asked::focused(view, focus)
         };
         open_dialog("World clock", px(440.), make, window, cx);
     }
 
-    fn new(suggested: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(suggested: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
             &["world_places"],
             |this: &mut Self| &mut this.known,
             |session| async move { session.world_places().await },
         );
-        Self { known: Loaded::Loading, suggested, search: Self::field(window, cx), trouble: None }
+        Self { known: Loaded::Loading, suggested, search: Self::field(window, cx), trouble: None, is_dialog: false }
     }
 
     fn field(window: &mut Window, cx: &mut Context<Self>) -> Entity<PlaceSearch> {
@@ -187,33 +181,21 @@ impl Render for WorldPlaces {
                     .on_click(cx.listener(move |this, _, _, cx| this.add(added.clone(), cx)))
             });
         let suggested: Vec<_> = suggested.collect();
-        let close = Button::new("close", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
         let content = div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .child(
-                div()
-                    .text_body(&style)
-                    .text_color(style.colors.text_secondary)
-                    .child("Shown next to your own time in the day and week views. Only you see these."),
-            )
+            .when(self.is_dialog, |this| {
+                this.child(div().text_body(&style).text_color(style.colors.text_secondary).child(WHAT_FOR))
+            })
             .when(!rows.is_empty(), |this| this.child(div().flex().flex_col().children(rows)))
             .child(self.search.clone())
             .when(!suggested.is_empty(), |this| this.child(div().flex().flex_wrap().gap(px(8.)).children(suggested)))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)));
+        if !self.is_dialog {
+            return content;
+        }
+        let close = Button::new("close", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
         div().flex().flex_col().child(dialog_content(content, window, cx)).child(dialog_buttons(close, div(), None, cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::difference;
-
-    #[test]
-    fn says_how_far_ahead_it_is() {
-        assert_eq!(difference(270), "4 h 30 min ahead");
-        assert_eq!(difference(-540), "9 h behind");
-        assert_eq!(difference(0), "same time as here");
     }
 }

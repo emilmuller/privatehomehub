@@ -81,7 +81,7 @@ impl MailPage {
                     .map_or("Folder".into(), |folder| folder.name.clone().into())
             }
             Here::In(place) => mail::place_name(place).into(),
-            Here::Assistant | Here::Settings(_) => return div().into_any_element(),
+            Here::Assistant => return div().into_any_element(),
         };
         let is_of_writing = self.lists_drafts(cx);
         let filter = (!is_of_writing).then(|| {
@@ -106,12 +106,8 @@ impl MailPage {
         let chips: Vec<_> = chips.collect();
         let chips = (!chips.is_empty()).then(|| div().flex().flex_wrap().gap(px(6.)).children(chips));
         let subscriptions = (place == Place::Inbox(Some(Kind::News)) && words.is_empty()).then(|| {
-            let mailbox = self.mailbox;
-            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.go_to(Here::Settings(Topic::Subscriptions), mailbox, window, cx);
-                },
-            ))
+            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions")
+                .on_click(|_, _, cx| Topic::Subscriptions.open(cx))
         });
         let head = match is_alone {
             true => {
