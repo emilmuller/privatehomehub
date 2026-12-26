@@ -183,12 +183,16 @@ fn is_question(words: &str) -> bool {
     words.ends_with(['?', '？', '؟']) || BEGIN.contains(&first.to_lowercase().as_str())
 }
 
+/// Whether somebody said when it is. `draft` is what the hub understood, which always has some time.
+pub fn says_when(draft: &EventDraft) -> bool {
+    draft.words.iter().any(|part| matches!(part.meaning, Meaning::When | Meaning::Repeat))
+}
+
 /// Whether somebody more likely wants to add what they typed than to find it: it says when, and that is still to come.
 /// `draft` is what the hub understood of it.
 pub fn is_to_add(words: &str, draft: &EventDraft, today: Date) -> bool {
-    let says_when = draft.words.iter().any(|part| matches!(part.meaning, Meaning::When | Meaning::Repeat));
     let is_to_come = draft.repeat.is_some() || draft.when.start().date() >= today;
-    says_when && is_to_come && !draft.title.is_empty() && !is_question(words) && !names_photos(words)
+    says_when(draft) && is_to_come && !draft.title.is_empty() && !is_question(words) && !names_photos(words)
 }
 
 /// Whether this is a question or something to do, and not a few words to look for. It goes by the form alone, so that it

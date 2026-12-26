@@ -1,6 +1,5 @@
-//! What the field adds: an event, or something for the part of the hub that fills a calendar, such as a task. If it says
-//! when that is, all that was understood stands first, and Enter saves it. Otherwise it is one line, and whoever chooses it
-//! sees the rest before anything is saved.
+//! What the field adds: an event or a task. If it says when that is, all that was understood stands first, and Enter saves
+//! it. Otherwise it is one line, and whoever chooses it sees the rest before anything is saved.
 
 use std::time::Duration;
 
@@ -36,20 +35,21 @@ impl Finder {
 
     pub(super) fn hear(&mut self, _: &Entity<ToAdd>, added: &Added, window: &mut Window, cx: &mut Context<Self>) {
         keep_half_written(SEARCH, "", cx);
-        let (calendar, day) = match added {
-            Added::Event(event) => (event.details.calendar, event.details.when.start().date()),
-            Added::Planned { calendar, day } => (*calendar, *day),
+        let (place, day) = match added {
+            Added::Event(event) => (event.details.calendar, Some(event.details.when.start().date())),
+            Added::Planned { calendar, day } => (*calendar, Some(*day)),
+            Added::Task { list, .. } => (*list, None),
             Added::Edit(details) => {
                 let details = *details.clone();
                 self.leave()(window, cx);
                 return fill_in(details, cx);
             }
         };
-        let name = self.to_add.read(cx).name_of(calendar).unwrap_or_default();
+        let name = self.to_add.read(cx).name_of(place).unwrap_or_default();
         self.said = Some(format!("Added to {name}").into());
         // Whoever looks at the calendar sees it there.
         let from = self.from.filter(|from| shown_in(from.window_id(), cx).is_some_and(|key| key == CALENDAR.id));
-        if let Some(from) = from {
+        if let Some((from, day)) = from.zip(day) {
             cx.defer(move |cx| drop(from.update(cx, |_, window, cx| turn_to(day, window, cx))));
         }
         let stays = self.stays;
@@ -72,10 +72,10 @@ impl Finder {
     /// The line for it, or all that was understood. Says whether it goes first.
     pub(super) fn to_add(&self, cx: &App) -> Option<(Group, bool)> {
         let to_add = self.to_add.read(cx);
-        let short = to_add.in_short()?;
+        let short = to_add.in_short(cx)?;
         let is_likely = to_add.is_likely();
-        let title = format!("Add to {}: {}", short.calendar, short.title);
-        let hit = Hit::new(Icon::Add, title, short.when, |_, _| {});
+        let title = format!("Add to {}: {}", short.place, short.title);
+        let hit = Hit::new(Icon::Add, title, short.detail, |_, _| {});
         Some((Group { look: Look::Add, ..Group::new("", vec![hit]) }, is_likely))
     }
 
@@ -84,7 +84,7 @@ impl Finder {
         self.opens_to_add || self.to_add.read(cx).is_likely()
     }
 
-    /// Whether Enter saves it, and Tab goes through the calendars.
+    /// Whether Enter saves it, and Tab goes through the places it can go to.
     pub(super) fn is_at_add(&self, cx: &App) -> bool {
         let chosen = self.marked().and_then(|marked| self.group_at(marked, cx));
         chosen.is_some_and(|(group, _)| group.look == Look::Add) && self.shows_all_to_add(cx)
@@ -98,7 +98,7 @@ impl Finder {
         self.choose(index, cx);
     }
 
-    /// All that was understood, with the calendars it can go to.
+    /// All that was understood, with the places it can go to.
     pub(super) fn card_to_add(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let is_marked = self.marked() == Some(index);
         let preview = self.to_add.update(cx, |to_add, cx| to_add.preview(cx));
