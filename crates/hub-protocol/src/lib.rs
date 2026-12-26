@@ -100,3 +100,8 @@ pub const APPS_PORT: u16 = 7480;
 
 /// Shortest password a hub accepts. The hub never sees the password, so apps enforce this.
 pub const MIN_PASSWORD_CHARS: usize = 10;
+
+/// Tells null from nothing at all, for changes in which what is missing stays as it is.
+fn given<'a, D: serde::Deserializer<'a>, T: serde::Deserialize<'a>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
+}

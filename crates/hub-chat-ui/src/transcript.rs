@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
     Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online};
+use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online, show};
 use hub_client::{
     Session,
     protocol::{
@@ -35,9 +35,9 @@ use hub_client::{
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, dialog_content, high,
+    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, high,
     motion::{Moves as _, ROOM},
-    open_beside, paper, smooth,
+    paper, smooth,
 };
 use hub_views::conversation::{Built, Changed, Doing, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn};
 use jiff::Timestamp;
@@ -55,6 +55,7 @@ use crate::{
     made::{in_full, in_short, read_elsewhere, sent_in_full},
     model_input::Of,
     motion::{FOLDING, appear},
+    page::thing_of,
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     saved::{self, SavedCard},
@@ -230,11 +231,12 @@ impl Transcript {
             title: String::new(),
             kind: ConversationKind::Chat,
             parent: None,
-            call: None,
+            calls: Vec::new(),
             state: ConversationState::Idle,
             problem: None,
             asks: None,
             model: None,
+            effort: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
             task: None,
@@ -1388,26 +1390,15 @@ impl Transcript {
             .into_any_element()
     }
 
-    /// The work of a helper, in a window beside this one.
-    fn show_helper(&self, call: Arc<str>, title: Arc<str>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(parent) = self.id else { return };
-        let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.conversations().await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                let found = answer.map(|all| {
-                    let is_it = |one: &Conversation| one.parent == Some(parent) && one.call.as_deref() == Some(&*call);
-                    all.into_iter().find(is_it)
-                });
-                match found {
-                    Ok(Some(helper)) => Beside::open(helper.id, title.into(), window, cx),
-                    Ok(None) => this.show_trouble("These steps are no longer available.".into(), cx),
-                    Err(error) => this.show_trouble(failure(&error, cx), cx),
-                }
-            })
-        })
-        .detach();
+    /// The chat of a helper, in a window of its own.
+    fn show_helper(&mut self, call: &str, cx: &mut Context<Self>) {
+        let is_it = |one: &&Conversation| one.parent == self.id && one.calls.iter().any(|one| one == call);
+        let listening = Assistant::listening(cx);
+        let found = listening.read(cx).conversations().iter().find(is_it);
+        match found.map(|helper| (helper.id, helper.title.clone())) {
+            Some((id, title)) => show(thing_of(id, title.into()), cx),
+            None => self.show_trouble("This helper is no longer available.".into(), cx),
+        }
     }
 
     fn is_copied(&self, what: &Copied) -> bool {
@@ -1484,10 +1475,10 @@ impl Transcript {
             Some(all)
         };
         let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
-            let (call, title) = (step.call.clone(), step.title.clone());
-            Button::new(("helper", place), "Show helper steps").kind(Kind::Subtle).on_click(
-                cx.listener(move |this, _, window, cx| this.show_helper(call.clone(), title.clone(), window, cx)),
-            )
+            let call = step.call.clone();
+            Button::new(("helper", place), "Show helper")
+                .kind(Kind::Subtle)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_helper(&call, cx)))
         });
         let mut parts: Vec<AnyElement> = Vec::new();
         if !step.record.acts.is_empty() {
@@ -2240,37 +2231,4 @@ fn shortened(cx: &App) -> impl IntoElement + use<> {
         .child(line())
         .child("Earlier messages were summarized")
         .child(line())
-}
-
-/// A conversation to look at in a window of its own.
-struct Beside {
-    transcript: Entity<Transcript>,
-}
-
-impl Beside {
-    fn open(id: Uuid, title: SharedString, window: &mut Window, cx: &mut App) {
-        let make = move |_: &mut Window, cx: &mut App| {
-            let transcript = Assistant::listening(cx).update(cx, |all, cx| all.beside(id, cx));
-            cx.new(|cx| {
-                cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
-                Beside { transcript }
-            })
-        };
-        open_beside(title, px(720.), make, window, cx);
-    }
-}
-
-impl Render for Beside {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.transcript.read(cx).rows().len();
-        let rows: Vec<_> = (0..count)
-            .map(|index| {
-                self.transcript.update(cx, |this, cx| {
-                    this.row(index, Shape { opens: true, closes: true, ends: true, is_past: false }, window, cx)
-                })
-            })
-            .collect();
-        let rows = div().flex().flex_col().gap(px(14.)).pb(px(8.)).children(rows);
-        dialog_content(rows, window, cx)
-    }
 }

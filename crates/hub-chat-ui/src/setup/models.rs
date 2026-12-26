@@ -3,20 +3,14 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
-use hub_client::protocol::ai::{Absence, AiEffort, AiModel, AiPrice, AiSettings, AiTrouble};
+use hub_client::protocol::ai::{Absence, AiModel, AiPrice, AiSettings, AiTrouble};
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, Choice, Field, Icon, Picked, StyledText, in_order, menu, row, smooth,
 };
 use hub_views::models;
 
 use super::{Place, Setup, adding::short, heading, services::runs_at_home};
-
-const EFFORTS: [(AiEffort, &str, &str); 4] = [
-    (AiEffort::Low, "Low", "Fastest and cheapest"),
-    (AiEffort::Medium, "Medium", "Good for most things"),
-    (AiEffort::High, "High", "Better at hard tasks, but slower"),
-    (AiEffort::Highest, "Max", "Slowest and most expensive"),
-];
+use crate::made::EFFORTS;
 
 /// How many tokens a model may get to read at once.
 const ROOMS: [u32; 7] = [16_000, 32_000, 64_000, 128_000, 200_000, 300_000, 1_000_000];

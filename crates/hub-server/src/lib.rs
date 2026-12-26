@@ -87,7 +87,9 @@ use uuid::Uuid;
 
 pub use config::Config;
 pub use control::stop;
-pub use install::{Installed, install, stop_kept};
+#[cfg(windows)]
+pub use install::wake;
+pub use install::{Installed, Wishes, ensure_administrator, install, stop_kept, uninstall};
 pub use program::{LOG, program};
 pub use restore::restore_here;
 pub use run::{End, run};
@@ -186,7 +188,9 @@ impl Hub {
             setup_link_file: data.join(SETUP_LINK_FILE),
         });
         let setup_link = prepare_setup(&databases, &about).await?;
-        tokio::fs::write(data.join(KEY_FILE), about.key.to_string()).await?;
+        let key = about.key.to_string();
+        tokio::fs::write(data.join(KEY_FILE), &key).await?;
+        hub_service::tell_all(KEY_FILE, &key)?;
 
         let era = hub_backup::era(&data)?;
         let store = hub_backup::open_store(&data).await?;

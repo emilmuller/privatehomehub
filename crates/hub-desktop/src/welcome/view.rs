@@ -293,6 +293,10 @@ impl Welcome {
             } else if self.left_new_hub().is_some_and(|new| new.key() == hub.key()) {
                 let go_back = cx.listener(|this, _, window, cx| this.go_back(window, cx));
                 Door::new(("door", index), "New hub", "On this computer").on_click(go_back)
+            } else if hub_client::local_hub() == Some(hub.key()) && Self::can_make_hub() {
+                // Installing it again brings its link, and only an administrator can do that.
+                let take = cx.listener(|this, _, window, cx| this.go_to(Step::Here, window, cx));
+                Door::new(("door", index), "New hub", "On this computer").on_click(take)
             } else if let Some(address) = hub.address().filter(|_| Self::can_make_hub()) {
                 // Whoever can sign in to its computer owns it, so that works as well as the link.
                 let take = cx.listener(move |this, _, window, cx| this.take_over(&address, window, cx));
