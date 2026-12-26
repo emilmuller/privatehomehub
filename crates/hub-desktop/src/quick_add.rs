@@ -13,7 +13,11 @@ use hub_app::{Account, half_written, keep_half_written};
 use hub_calendar_ui::{Quick, QuickEvent, fill_in};
 use hub_ui::{ActiveStyle, Button, Follows, Icon, Style, StyledText, high, progress_ring, region, smooth};
 
-use crate::{assistant_panel, desk, floating, single::Ask};
+use crate::{
+    assistant_panel, desk,
+    floating::{self, Stand},
+    single::Ask,
+};
 
 actions!(quick_add, [Take, Leave, NextCalendar, LastCalendar]);
 
@@ -112,7 +116,7 @@ impl QuickAdd {
         match self.question(cx) {
             Some(question) => {
                 keep_half_written(KIND, "", cx);
-                assistant_panel::answer(question, KIND, cx);
+                assistant_panel::answer(question, Stand::InPlaceOf(KIND), cx);
             }
             None => self.quick.update(cx, |quick, cx| quick.add(window, cx)),
         }

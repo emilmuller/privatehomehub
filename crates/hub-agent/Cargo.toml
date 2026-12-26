@@ -45,6 +45,7 @@ hub-screens.workspace = true
 hub-sealed.workspace = true
 hub-sites.workspace = true
 hub-snapshot.workspace = true
+hub-to-dos.workspace = true
 hub-web.workspace = true
 hub-wiki.workspace = true
 hub-words.workspace = true
