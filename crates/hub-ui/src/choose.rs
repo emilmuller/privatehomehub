@@ -789,10 +789,11 @@ fn pick(index: usize, window: &mut Window, cx: &mut App) {
     menu.stand.at = Some(index);
     let turn = menu.turn;
     if !is_still {
-        menus.picked.insert(id, (menu, Instant::now()));
+        let since = Instant::now();
+        menus.picked.insert(id, (menu, since));
         let blinks = window.spawn(cx, async move |cx| {
-            for wait in [GOES_OUT, COMES_ON - GOES_OUT, GOES - COMES_ON] {
-                cx.background_executor().timer(wait).await;
+            for at in [GOES_OUT, COMES_ON, GOES] {
+                cx.background_executor().timer(at.saturating_sub(since.elapsed())).await;
                 let _ = cx.update(|window, cx| {
                     // What is seen of it goes by the time.
                     cx.default_global::<OpenMenus>();
