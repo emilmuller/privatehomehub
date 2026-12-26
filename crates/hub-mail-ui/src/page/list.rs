@@ -109,10 +109,15 @@ impl MailPage {
                 },
             ))
         });
-        let right = div().flex().items_center().gap(px(4.)).children(subscriptions).children(filter);
         let head = match is_alone {
-            true => Toolbar::new(title).inner().bare().right(right).into_any_element(),
-            false => list_title(title, right, cx).into_any_element(),
+            true => {
+                let bar = subscriptions.into_iter().fold(Toolbar::new(title).inner(), Toolbar::right);
+                filter.into_iter().fold(bar, Toolbar::right).into_any_element()
+            }
+            false => {
+                let tools = subscriptions.into_iter().fold(Tools::new(), Tools::tool);
+                list_title(title, filter.into_iter().fold(tools, Tools::tool), cx).into_any_element()
+            }
         };
         let kinds = match place {
             Place::Inbox(kind) => Some(self.kinds(kind, cx)),
@@ -137,7 +142,6 @@ impl MailPage {
             .size_full()
             .flex()
             .flex_col()
-            .child(head)
             .child(
                 div()
                     .flex()
@@ -145,6 +149,7 @@ impl MailPage {
                     .flex_none()
                     .gap(px(10.))
                     .px(px(12.))
+                    .pt(px(12.))
                     .pb(px(8.))
                     .child(Field::new(&self.search, "Search mail").bare().icon(Icon::Search))
                     .child(smooth("filter-chips").in_gap(px(10.)).children(chips))
@@ -153,6 +158,9 @@ impl MailPage {
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
             .child(div().flex_1().min_h_0().child(content));
+        let content = div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().child(content));
+        // Beside another page, the list lies on one of its own already.
+        let content = if is_alone { on_page(content) } else { content };
         let on_key = cx.listener(|this, key: &ListKey, window, cx| this.on_key(*key, window, cx));
         self.keys
             .around(div(), self.rows(cx), move |key, window, cx| on_key(&key, window, cx))
@@ -296,7 +304,9 @@ impl MailPage {
                 let labels = labels.iter().filter(|label| line.labels.contains(&label.id) && Some(label.id) != here);
                 let labels: Vec<&Label> = labels.collect();
                 let look = lines::Look { mine: &mine, labels: &labels, is_chosen, says_to_answer };
-                this.placed(line.id, this.row(line, &look, is_open || is_chosen, &now, cx))
+                let is_here = is_open || is_chosen;
+                let row = main_row(is_here, cx, |cx| this.row(line, &look, is_here, &now, cx));
+                this.placed(line.id, row)
             });
             rows.collect::<Vec<_>>()
         });

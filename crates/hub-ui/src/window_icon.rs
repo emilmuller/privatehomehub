@@ -211,7 +211,7 @@ fn initials(name: &str, pixels: u32) -> String {
     // Two letters only fit in a small circle if they are large in it.
     let size = pixels as f32 * if pixels < 30 { 0.5 } else { 0.42 };
     format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}"><defs><linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs><circle cx="{middle}" cy="{middle}" r="{middle}" fill="url(#c)"/><text x="{middle}" y="{}" text-anchor="middle" font-family="Segoe UI, Onest, sans-serif" font-weight="600" font-size="{size}" fill="white">{words}</text></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}"><defs><linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop stop-color="{}"/><stop offset="1" stop-color="{}"/></linearGradient></defs><circle cx="{middle}" cy="{middle}" r="{middle}" fill="url(#c)"/><text x="{middle}" y="{}" text-anchor="middle" font-family="Segoe UI, Inter, sans-serif" font-weight="600" font-size="{size}" fill="white">{words}</text></svg>"#,
         hex(light),
         hex(deep),
         middle + size * 0.355,

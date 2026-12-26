@@ -120,7 +120,8 @@ impl Diary for HomeDiary {
 
     fn name(&self, user: Option<Uuid>, facts: String) -> BoxFuture<'_, Option<String>> {
         Box::pin(async move {
-            let occasion = Occasion::new(user, "albums", "Named a photo album");
+            let occasion =
+                Occasion::new(user, "albums", "Named a photo album").because("The album was created automatically");
             self.agents.ask_briefly(&occasion, NAMING, facts).await
         })
     }

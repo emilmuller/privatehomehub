@@ -491,7 +491,7 @@ fn column(
         .h_full()
         .border_l_1()
         .border_color(c.divider)
-        .when(weekend, |this| this.bg(c.subtle_pressed.opacity(0.6)))
+        .when(weekend, |this| this.bg(c.subtle_hover.opacity(0.4)))
         .child(page.sky.on(day, &page.zone, cx).shade(night))
         .children(slots)
         // Behind the events, so that it does not cross out their names.

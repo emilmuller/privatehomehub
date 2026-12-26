@@ -813,6 +813,16 @@ async fn people_can_see_what_it_did_and_why() {
     assert!(request.input[3].text.contains("Now look it up") && request.input[3].text.contains("Buy a gift"));
     assert_eq!((request.output.as_str(), request.made.by.name.as_str()), ("Done.", "Away"));
 
+    // Activity has all of them of that day, the newest first.
+    let (since, until) = (item.began.unwrap(), Some(item.at));
+    let all = ai.model_requests(id, since, until).await.unwrap();
+    let answers = details.entries.iter().filter(|entry| matches!(entry.body, EntryBody::Ai { .. })).count();
+    assert_eq!((all.len(), &all[0]), (answers, &request));
+    let requests = item.models.iter().map(|made| made.requests.unwrap()).sum::<u32>();
+    assert_eq!(requests, answers as u32 + item.requests, "{item:#?}");
+    assert!(ai.model_requests(id, item.at, None).await.unwrap().is_empty());
+    assert!(anna.ai().model_requests(id, since, None).await.is_err());
+
     // Whoever deletes the chat deletes what is written about it.
     ai.delete(id).await.unwrap();
     assert!(list(&emil, Filter::Assistant).await.iter().all(|item| item.conversation != Some(id)));

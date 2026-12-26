@@ -6,7 +6,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Hsla, Role, Window, div, px, white};
 use uuid::Uuid;
 
-use crate::{ActiveStyle, Button, Icon, StyledText, high, motion::spring};
+use crate::{
+    ActiveStyle, Button, Icon, StyledText,
+    glass::{OnGlass, glass},
+    high,
+    motion::spring,
+};
 
 #[derive(Default)]
 pub struct Chosen {
@@ -115,11 +120,8 @@ pub fn chosen_bar(
         .h(high(44.))
         .pl(px(16.))
         .pr(px(8.))
-        .rounded(px(12.))
-        .border_1()
-        .border_color(style.colors.flyout_border)
-        .bg(style.colors.flyout)
-        .shadow_xl()
+        .rounded(px(22.))
+        .on_glass(glass(px(22.)).high(1.4))
         .child(div().text_strong(&style).pr(px(10.)).child(format!("{count} selected")))
         .children(actions)
         .child(Button::icon_only("chosen-none", Icon::Close, "Clear selection").on_click(on_none));

@@ -3,13 +3,14 @@ use std::{rc::Rc, time::Duration};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, Context, ElementId, KeystrokeEvent, MouseDownEvent, Pixels, Role, SharedString,
-    Subscription, Task, WeakEntity, Window, anchored, canvas, deferred, div, point, px,
+    Subscription, Task, WeakEntity, Window, anchored, canvas, div, point, px, size,
 };
 
 use crate::{
     ActiveStyle,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
+    in_front::in_front,
     motion::Opens,
 };
 
@@ -171,7 +172,7 @@ impl RenderOnce for Peek {
                     peeking.close(cx);
                 }
             });
-            let card = floats(cx)
+            let card = floats()
                 .id("card")
                 .occlude()
                 .on_hover(over_card)
@@ -185,7 +186,7 @@ impl RenderOnce for Peek {
                 .anchor(Anchor::TopLeft)
                 .offset(point(px(0.), px(GAP)))
                 .snap_to_window_with_margin(px(8.));
-            deferred(place.child(card)).beyond_window().with_priority(2)
+            in_front(place.child(card), size(px(380.), px(420.)), window)
         });
         div()
             .id(self.id)

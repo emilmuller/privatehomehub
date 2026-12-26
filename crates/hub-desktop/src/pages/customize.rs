@@ -18,8 +18,8 @@ use hub_client::{
 };
 use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{
-    ActiveStyle, AskName, Button, Card, Field, Icon, Notice, ON_OFF, Picked, Segmented, StyledText, Tone, high, menu,
-    on_off, page, row,
+    ActiveStyle, AskName, Button, Card, Field, Icon, Notice, ON_OFF, OnGlass, Picked, Segmented, StyledText, Tone,
+    glass, high, menu, on_off, page, row,
 };
 use uuid::Uuid;
 
@@ -509,10 +509,7 @@ impl Render for Dragged {
             .h(high(38.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
+            .on_glass(glass(style.metrics.control_radius).high(1.6))
             .font_family(style.text_font.clone())
             .text_strong(&style)
             .text_color(c.text)

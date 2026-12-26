@@ -28,8 +28,8 @@ use hub_client::{
 };
 use hub_talk_ui::Conversation;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Scrolls, Style, StyledText, TitleBar, details_row,
-    floats, high, menu_at,
+    ActiveStyle, Avatar, Button, Icon, Kind, OnGlass, Picked, Scrolls, Style, StyledText, TitleBar, details_row,
+    floats, glass, high, menu_at,
     motion::{Glide, Ramp, mix, spring},
     on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
@@ -426,7 +426,7 @@ impl Viewer {
     }
 
     /// What can be said about the face somebody clicked.
-    fn face_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn face_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (Spot { face, tag }, place) = self.asked.clone()?;
         let Some(tag) = tag else {
             let close = cx.listener(|this, _: &gpui_kit::MouseDownEvent, window, cx| {
@@ -434,7 +434,7 @@ impl Viewer {
                 window.focus(&this.focus, cx);
                 cx.notify();
             });
-            let find = floats(cx).p(px(14.)).occlude().on_mouse_down_out(close).child(self.find_who.clone());
+            let find = floats().p(px(14.)).occlude().on_mouse_down_out(close).child(self.find_who.clone());
             let find = anchored().position(place).snap_to_window_with_margin(px(8.)).child(find);
             return Some(deferred(find).with_priority(2).into_any_element());
         };
@@ -465,6 +465,7 @@ impl Viewer {
                     cx.notify();
                 });
             },
+            window,
             cx,
         ))
     }
@@ -1234,7 +1235,6 @@ impl Viewer {
                 Icon::Heart.size(px(16.)).plain().text_color(white())
             })
             .when(hearts > 0, |this| this.child(div().text_body(&style).text_color(white()).child(hearts.to_string())));
-        let mac = style.platform == Platform::MacOs;
         let corner = window_menu_button(window, cx).filter(|_| self.alone && self.origin.y <= px(0.));
         let (title, detail) = match &photo.within {
             // When it was made nobody knows.
@@ -1253,7 +1253,7 @@ impl Viewer {
             .size_full()
             .items_center()
             .gap(px(8.))
-            .pl(px(if mac && self.origin.y <= px(0.) { 84. } else { 10. }))
+            .pl(px(0.))
             .pr(px(8.))
             .children(corner.map(|corner| tools(div()).child(corner)))
             .when(!self.alone, |this| {
@@ -1955,7 +1955,7 @@ impl Render for Viewer {
         }
 
         let rings = (there == 1.).then(|| self.rings(place, window, cx)).flatten();
-        let face_menu = self.face_menu(cx);
+        let face_menu = self.face_menu(window, cx);
         let grabbing = self.grabbed.is_some();
         let center = room.center();
         let width = (whole.width - side).as_f32() + 20. * sheet;
@@ -2141,7 +2141,7 @@ impl Render for Viewer {
                     })
                     // Otherwise it stands in the sheet.
                     .children(self.trouble.clone().filter(|_| sheet < 0.5).or(absent).map(|words| {
-                        let words = div().px(px(14.)).py(px(8.)).rounded(px(8.)).bg(style.colors.flyout).child(words);
+                        let words = div().px(px(14.)).py(px(8.)).rounded(px(12.)).on_glass(glass(px(12.))).child(words);
                         let color = if self.trouble.is_some() { style.colors.critical } else { style.colors.text };
                         let words = words.text_body(&style).text_color(color);
                         div().absolute().bottom(px(STRIP + 14.)).left_0().right_0().flex().justify_center().child(words)

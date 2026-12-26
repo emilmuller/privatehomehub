@@ -1,11 +1,11 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, App, Context, Entity, Subscription, Task, Window, div};
 use hub_app::{
-    Account, HomeLocation, HubIs, StaysOn, connection_line, follow_window, keep_screen_on, online, plain_frame,
+    Account, HomeLocation, HubIs, StaysOn, connection_line, follow_window, frame_on, keep_screen_on, online,
     remember_window,
 };
 use hub_ui::{
-    Backdrop, Style,
+    Backdrop, Style, ground_for,
     motion::{ARRIVE, PAGE, Rise, settle},
     over_photo, set_night, set_title, show_window_menu,
 };
@@ -199,6 +199,7 @@ impl Render for Desktop {
             true => over_photo(cx, |cx| connection_line(cx)).into_any_element(),
             false => connection_line(cx).into_any_element(),
         };
-        plain_frame(content, window, cx).child(connection)
+        // The words on it are white by day as well.
+        frame_on(ground_for(move |_| is_on_picture), content, window, cx).child(connection)
     }
 }

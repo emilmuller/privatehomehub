@@ -6,8 +6,8 @@ use gpui_kit::{App, BorrowAppContext, Global};
 use hub_app::{Account, HomeThemes, own_folder};
 use hub_themes::{Scene, Year};
 use hub_ui::{
-    Appearance, EffectsChoice, Place, ReadingFont, TextSize, choose_effects, effects_choice, home_place, init_effects,
-    set_place,
+    Appearance, EffectsChoice, Place, ReadingFont, TextSize, Transparency, choose_effects, effects_choice, home_place,
+    init_effects, remember_glass_in, set_place,
 };
 use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -22,6 +22,7 @@ const FONT: &str = "reading-font.json";
 #[serde(default)]
 struct Look {
     appearance: Appearance,
+    transparency: Transparency,
     effects: EffectsChoice,
     /// For whoever used the app last. Everybody has their own once they are in.
     text: TextSize,
@@ -48,6 +49,10 @@ impl Global for Noted {}
 pub fn init(cx: &mut App) {
     let look = load();
     cx.set_global(look.appearance);
+    cx.set_global(look.transparency);
+    if let Some(folder) = folder() {
+        remember_glass_in(folder.join("trying-glass"));
+    }
     init_effects(look.effects, folder().map(|folder| folder.join("effects.json")), cx);
     cx.set_global(look.text);
     cx.set_global(look.font);
@@ -74,6 +79,10 @@ pub fn first_scene() -> Scene {
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {
     cx.update_global::<Appearance, _>(|current, _| *current = appearance);
     save(cx);
+}
+
+pub fn set_transparency(transparency: Transparency, cx: &mut App) {
+    cx.set_global(transparency);
 }
 
 pub fn set_effects(choice: EffectsChoice, cx: &mut App) {
@@ -144,9 +153,9 @@ pub fn save(cx: &App) {
     let Noted { said_it_stays, no_scene_on_home } = *cx.global::<Noted>();
     let themes = HomeThemes::get(cx).clone();
     let (appearance, text) = (*cx.global::<Appearance>(), *cx.global::<TextSize>());
-    let font = cx.global::<ReadingFont>().clone();
+    let (font, transparency) = (cx.global::<ReadingFont>().clone(), *cx.global::<Transparency>());
     let effects = effects_choice(cx);
-    let look = Look { appearance, effects, text, font, sky, said_it_stays, no_scene_on_home, themes };
+    let look = Look { appearance, transparency, effects, text, font, sky, said_it_stays, no_scene_on_home, themes };
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
         fs::create_dir_all(file.parent().unwrap_or(&file))?;

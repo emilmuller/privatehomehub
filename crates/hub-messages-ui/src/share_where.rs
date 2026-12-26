@@ -83,7 +83,8 @@ impl ShareWhere {
 impl Render for ShareWhere {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
-        let button = Button::new("share-my-location", "Share location").icon(Icon::Named("place")).folds().opens_menu();
+        let button = Button::new("share-my-location", "Share location").icon(Icon::Named("place"));
+        let button = button.folds().opens_menu().in_toolbar();
         flyout(
             "share-my-location-flyout",
             button,

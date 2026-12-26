@@ -213,7 +213,7 @@ impl MapPage {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let keys = ListKeys::new(cx);
         keys.focus(window, cx);
-        let (map, sharers) = (cx.new(MapView::new), cx.new(|cx| Sharers::new(keys.clone(), cx)));
+        let (map, sharers) = (cx.new(|cx| MapView::new(cx).whole_page()), cx.new(|cx| Sharers::new(keys.clone(), cx)));
         let page = cx.entity().downgrade();
         let card = cx.new(|cx| Card::new(page, cx));
         let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search for a place or address"));

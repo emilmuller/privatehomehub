@@ -1073,7 +1073,7 @@ impl Render for Reading {
         let room = hub_ui::page_width(window, cx) - px(hub_ui::list_room(crate::LIST.0, crate::LIST.1, window, cx));
         let beside = Beside::new("wiki-history", self.history.is_some(), HISTORY_WIDTH, LEAST, room, window, cx);
         let versions = beside.is_there().then(|| self.versions(cx));
-        let body = beside.lay(self.body(cx), versions, cx);
+        let body = beside.lay(self.body(cx), versions);
         screen(self.toolbar(cx), body, cx)
     }
 }

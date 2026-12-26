@@ -22,8 +22,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Picked, Scrolls, Side, StyledText, Sure,
-    fold_arrow, high, in_order, name_and_time, open_menu, side, side_heading, side_item, side_title, smooth,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, OnGlass, Picked, Scrolls, Side,
+    StyledText, Sure, Tools, fold_arrow, glass, high, in_order, main_row, name_and_time, open_menu, side, side_heading,
+    side_item, side_title, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -120,10 +121,7 @@ impl Render for DraggedChat {
             .max_w(px(240.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.control_border)
-            .shadow_md()
+            .on_glass(glass(style.metrics.control_radius).high(1.6))
             .font_family(style.text_font.clone())
             .text_body(&style)
             .child(Icon::Comment.size(px(16.)).flex_none().text_color(c.text_secondary))
@@ -210,7 +208,7 @@ impl Page {
             .size_full()
             .flex()
             .flex_col()
-            .child(side_title(ASSISTANT.name, div(), window, cx))
+            .child(side_title(ASSISTANT.name, Tools::new(), window, cx))
             .child(div().flex_none().px(px(10.)).pb(px(8.)).child(new))
             .child(field.flex_none().px(px(10.)).pb(px(4.)))
             .child(
@@ -466,7 +464,11 @@ impl Page {
         cx.notify();
     }
 
-    pub(crate) fn line(&self, chat: &Conversation, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn line(&self, chat: &Conversation, cx: &mut Context<Self>) -> AnyElement {
+        main_row(self.open_id(cx) == Some(chat.id), cx, |cx| self.draw_line(chat, cx))
+    }
+
+    fn draw_line(&self, chat: &Conversation, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = chat.id;

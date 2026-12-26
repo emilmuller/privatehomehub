@@ -10,6 +10,7 @@ pub mod habits;
 mod items;
 mod keys;
 mod order;
+mod pages;
 mod places;
 mod preview;
 mod tree;
@@ -36,8 +37,8 @@ use hub_client::{
     protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Platform, Tone, is_text,
-    list_room, motion::Ramp, page_width, side_width, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Tone, is_text, list_room,
+    motion::Ramp, on_page, page_width, side_width, smooth, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -60,7 +61,6 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 })
 .about("Documents and folders on your hub")
 .size(SIZE.0, SIZE.1)
-.tabbed()
 .things(thing)
 .takes(|_, _| {
     vec![Taker::new(Icon::Folder, "Files", "Upload to your private files", |paths, cx| save(paths, None, cx))]
@@ -86,7 +86,7 @@ fn thing_at(place: Where, cx: &mut App) -> Thing {
             keep_in(window, cx, |window, cx| Explorer::at(place.clone(), window, cx))
         }
     };
-    Thing::new(key_of(&place), name, place.icon(), SIZE, make).tabbed()
+    Thing::new(key_of(&place), name, place.icon(), SIZE, make)
 }
 
 /// The household is where the section begins, and nobody comes back to a search.
@@ -179,12 +179,6 @@ pub struct Explorer {
     /// done when somebody comes back from another program.
     has_held: bool,
     focus: FocusHandle,
-}
-
-/// Whether how to get somewhere and what to do goes across the whole window, over the list at the side, as in Windows.
-/// The others have their list next to all of that.
-fn spans(cx: &App) -> bool {
-    cx.style().platform == Platform::Windows
 }
 
 impl Explorer {
@@ -594,6 +588,11 @@ pub fn as_photo(file: &File) -> Option<WallPhoto> {
     WallPhoto::of(file)
 }
 
+/// What stands for a file among others: the photo itself, or the first page of a document.
+fn picture_of(file: &File) -> Option<WallPhoto> {
+    file.has_preview.then(|| WallPhoto::first_page(file))
+}
+
 /// Opens a file of which only the id is known.
 fn open_by_id(file: Uuid, cx: &mut App) {
     let session = Account::session(cx);
@@ -758,19 +757,19 @@ impl Render for Explorer {
                 div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
             })))
             .child(div().flex_1().min_h_0().child(files));
-        let top = div().flex().flex_col().flex_none().child(self.toolbar(window, cx)).child(self.commands(window, cx));
-        let (status, uploads) = (self.status(cx), self.uploads.clone());
+        let top = self.toolbar(window, cx);
+        let (status, uploads) = (self.status(window, cx), self.uploads.clone());
         let tree = self.tree(window, cx);
-        // One below the other, on the ground of a page.
-        let stack = || div().relative().size_full().flex().flex_col().bg(c.pane);
-        let rest = |of: gpui_kit::Div| div().flex_1().min_h_0().w_full().child(of);
-        let whole = if spans(cx) {
-            let below = with_list(tree, page, AfterClick::Goes, window, cx);
-            stack().child(top).child(rest(below)).child(status).child(uploads)
-        } else {
-            let page = stack().child(top).child(rest(div().size_full().child(page))).child(status).child(uploads);
-            with_list(tree, page, AfterClick::Goes, window, cx)
-        };
+        let page = div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(div().flex_1().min_h_0().w_full().child(page))
+            .child(status)
+            .child(uploads);
+        let whole = with_list(tree, on_page(page), AfterClick::Goes, window, cx);
         div()
             .id("explorer")
             .key_context(keys::CONTEXT)

@@ -1,11 +1,11 @@
 //! What the app takes over from the system it runs on, so that it looks at home there: the accent colour that somebody
-//! chose, the material behind windows, and whether things move.
+//! chose, whether one may see through things, and whether they move.
 
 use gpui_kit::{App, BorrowAppContext, Global, Hsla, Window};
 
 use crate::{
     colors::{legible, rgb},
-    style::{Platform, worn},
+    style::Platform,
 };
 
 /// The two shades of an accent that an app needs.
@@ -28,8 +28,9 @@ impl Accent {
         // A bright yellow gets black letters. Everything else gets white ones, if it takes little to get there.
         let deep = legible(color, white, 4.5);
         let fill = if color.l - deep.l < 0.2 { deep } else { color };
-        let bright = legible(color, night, 5.);
-        Self { light: Shades { fill, text: deep }, dark: Shades { fill: bright, text: legible(color, night, 7.) } }
+        // The same at night, as in macOS, unless it would be lost on a dark page.
+        let by_night = legible(fill, night, 3.);
+        Self { light: Shades { fill, text: deep }, dark: Shades { fill: by_night, text: legible(color, night, 7.) } }
     }
 }
 
@@ -37,22 +38,24 @@ impl Accent {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct System {
     pub accent: Accent,
-    /// Whether windows get the material of the system behind them.
-    pub material: bool,
+    /// Whether things may be seen through. People can turn that off.
+    pub transparency: bool,
     /// How many times as large as usual text should be.
     pub text: f32,
 }
 
 impl Global for System {}
 
+/// The blue of macOS.
+const BLUE: u32 = 0x0070f5;
+
 impl System {
     fn usual(platform: Platform) -> Self {
         let accent = match platform {
-            Platform::Windows => 0x0078d4,
-            Platform::MacOs => 0x007aff,
+            Platform::Windows | Platform::MacOs => BLUE,
             Platform::Gnome => 0x3584e4,
         };
-        Self { accent: Accent::from_one(rgb(accent)), material: false, text: 1. }
+        Self { accent: Accent::from_one(rgb(accent)), transparency: true, text: 1. }
     }
 }
 
@@ -74,30 +77,23 @@ fn learn(system: System, cx: &mut App) {
     }
 }
 
-/// Whether the system shows its material wherever a window draws nothing. A theme with colours of its own does without,
-/// because the material has those of the desktop.
-pub fn has_material(cx: &App) -> bool {
-    cx.global::<System>().material && worn(cx).tones.is_none()
+/// Whether things may be seen through. People can turn that off for their whole system.
+pub fn lets_through(cx: &App) -> bool {
+    cx.global::<System>().transparency
 }
 
-/// Puts the material of the system behind a window, and tells the system whether the window is dark. Its shadow, its
-/// edge and its material depend on that.
+/// Tells the system how a window should look around what it draws: whether it is dark, on which its shadow depends, and
+/// what one sees through it.
 pub(crate) fn dress(dark: bool, window: &mut Window, cx: &mut App) {
-    #[cfg(target_os = "windows")]
-    {
-        use gpui_kit::WindowBackgroundAppearance::{MicaAltBackdrop, Opaque};
-
-        // Something that floats on the screen without a frame stays as it is.
-        if crate::window::floats(window, cx) {
-            return;
-        }
-        let material = has_material(cx);
-        window.set_background_appearance(if material { MicaAltBackdrop } else { Opaque });
-        crate::window::paint_root(!material, window, cx);
-        windows_11::darken(dark, window);
+    // Something that floats on the screen without a frame stays as it is.
+    if crate::window::floats(window, cx) {
+        return;
     }
+    #[cfg(target_os = "windows")]
+    windows_11::darken(dark, window);
     #[cfg(not(target_os = "windows"))]
-    let _ = (dark, window, cx);
+    let _ = dark;
+    crate::window_glass::fit(window, cx);
 }
 
 /// Whether the system is set to show animations.
@@ -115,14 +111,14 @@ pub(crate) fn wants_motion() -> bool {
 #[cfg(target_os = "windows")]
 mod windows_11 {
     use futures::{StreamExt, channel::mpsc};
-    use gpui_kit::{App, Global, Hsla, Rgba, Window};
+    use gpui_kit::{App, Global, Window};
     use windows::{
-        Foundation::{Metadata::ApiInformation, TypedEventHandler},
+        Foundation::TypedEventHandler,
         UI::ViewManagement::{UIColorType, UISettings},
-        core::HSTRING,
     };
 
-    use super::{Accent, Shades, System, learn};
+    use super::{Accent, BLUE, System, learn};
+    use crate::colors::rgb;
 
     /// Windows stops telling once this is gone.
     struct Settings(#[expect(dead_code, reason = "kept alive")] UISettings);
@@ -166,21 +162,17 @@ mod windows_11 {
         .detach();
     }
 
-    /// The same shades that the controls of Windows 11 use.
     fn ask() -> windows::core::Result<System> {
         let settings = UISettings::new()?;
-        let color = |kind| {
-            let color = settings.GetColorValue(kind)?;
-            let part = |value: u8| f32::from(value) / 255.;
-            windows::core::Result::Ok(Hsla::from(Rgba { r: part(color.R), g: part(color.G), b: part(color.B), a: 1. }))
+        let color = settings.GetColorValue(UIColorType::Accent)?;
+        // Whoever never chose one gets our blue and not that of Windows.
+        let accent = match (color.R, color.G, color.B) {
+            (0x00, 0x78, 0xd4 | 0xd7) => rgb(BLUE),
+            (r, g, b) => rgb(u32::from_be_bytes([0, r, g, b])),
         };
-        let light = Shades { fill: color(UIColorType::AccentDark1)?, text: color(UIColorType::AccentDark2)? };
-        let dark = Shades { fill: color(UIColorType::AccentLight2)?, text: color(UIColorType::AccentLight3)? };
-        // The material came with version 22H2 of Windows 11, and people can turn it off.
-        let is_new =
-            ApiInformation::IsApiContractPresentByMajor(&HSTRING::from("Windows.Foundation.UniversalApiContract"), 15)?;
-        let material = is_new && settings.AdvancedEffectsEnabled()?;
-        Ok(System { accent: Accent { light, dark }, material, text: settings.TextScaleFactor()? as f32 })
+        let transparency = settings.AdvancedEffectsEnabled()?;
+        let text = settings.TextScaleFactor()? as f32;
+        Ok(System { accent: Accent::from_one(accent), transparency, text })
     }
 
     pub fn wants_motion() -> bool {
@@ -224,7 +216,7 @@ mod macos {
         cx.spawn(async move |cx| {
             loop {
                 let color = cx.background_executor().spawn(async { ask() }).await;
-                cx.update(|cx| learn(System { accent: Accent::from_one(rgb(color)), material: false, text: 1. }, cx));
+                cx.update(|cx| learn(System { accent: Accent::from_one(rgb(color)), ..*cx.global::<System>() }, cx));
                 cx.background_executor().timer(AGAIN).await;
             }
         })

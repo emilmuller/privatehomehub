@@ -277,9 +277,10 @@ const SPIN: Duration = Duration::from_millis(1000);
 /// From this size on, an icon stands for itself. Smaller ones are next to words.
 const LARGE: Pixels = px(28.);
 
-/// Next to words, and wherever it is given a color, an icon is lines in the color of the text with a detail in the accent
-/// color. A large one of a thing, which stands for a part of the app, is painted in its own colors. That is how Windows
-/// does it, and it keeps a page calm: color is only where somebody goes, or where it says something.
+/// Next to words, and wherever it is given a color, an icon is lines in the color of the text. In the accent color, as in
+/// the list at the side, it has a lighter shade of it inside. A large one of a thing, which stands for a part of the app,
+/// is painted in its own colors. That is how macOS does it, and it keeps a page calm: color is only where somebody goes,
+/// or where it says something.
 #[derive(IntoElement)]
 pub struct SizedIcon {
     icon: Icon,
@@ -350,7 +351,7 @@ impl Styled for SizedIcon {
 /// How the lines of an icon are colored.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Lines {
-    /// In the color of the text, with details in this one.
+    /// In the color of the text, with a shade of this one inside.
     Two(Hsla),
     One,
 }
@@ -358,12 +359,8 @@ enum Lines {
 impl Lines {
     /// `ink` is the color of the text there, which tells what kind of place it is.
     fn of(ink: Hsla, style: &Style) -> Self {
-        let c = &style.colors;
-        // Text on the ground of the window is dark by day and light by night. Any other is on something with a color.
-        let is_on_ground = if style.dark { ink.l > 0.4 } else { ink.l < 0.8 };
-        let is_enabled = ink != c.text_disabled && ink.a > 0.3;
-        let is_quiet = ink.s < 0.3 || ink == c.accent_text;
-        if is_on_ground && is_enabled && is_quiet { Self::Two(c.accent_text) } else { Self::One }
+        let accent = style.colors.accent_text;
+        if ink == accent { Self::Two(accent) } else { Self::One }
     }
 }
 
@@ -511,26 +508,23 @@ pub fn logo(size: Pixels) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{rgb, white};
+    use gpui_kit::rgb;
     use hub_themes::themes;
 
     use super::*;
     use crate::{Platform, system::Accent};
 
     #[test]
-    fn colors_go_by_the_ground() {
+    fn only_the_accent_color_has_a_shade() {
         for dark in [false, true] {
-            let style = Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], &[]);
+            let style =
+                Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], None, &[]);
             let c = &style.colors;
-            for ink in [c.text, c.text_secondary, c.text_tertiary, c.accent_text] {
-                assert_eq!(Lines::of(ink, &style), Lines::Two(c.accent_text), "{ink:?}, dark: {dark}");
-            }
-            for ink in [c.on_accent, c.text_disabled, c.critical, c.waiting_text] {
+            assert_eq!(Lines::of(c.accent_text, &style), Lines::Two(c.accent_text), "dark: {dark}");
+            for ink in [c.text, c.text_secondary, c.text_tertiary, c.on_accent, c.text_disabled, c.critical] {
                 assert_eq!(Lines::of(ink, &style), Lines::One, "{ink:?}, dark: {dark}");
             }
         }
-        let day = Style::new(Platform::Windows, false, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], &[]);
-        assert_eq!(Lines::of(white(), &day), Lines::One);
     }
 
     #[test]

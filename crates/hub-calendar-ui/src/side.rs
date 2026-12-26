@@ -9,7 +9,7 @@ use hub_client::protocol::{
     homes::CALENDARS,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, high, in_order,
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, Tools, high, in_order,
     list_folds, open_menu, pt, region, side, side_item, side_title, side_width,
 };
 use jiff::{ToSpan, civil::Date};
@@ -43,7 +43,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     for audience in audiences(cx) {
         let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
         let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
-        let faces = faces(audience, 14., style.colors.side, cx).map(IntoElement::into_any_element);
+        let faces = faces(audience, 14., style.colors.window, cx).map(IntoElement::into_any_element);
         kinds.push((seen_by(audience, cx), seen_by_icon(audience), faces, seen));
     }
     let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
@@ -93,7 +93,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
         .size_full()
         .flex()
         .flex_col()
-        .child(side_title("Calendar", div(), window, cx))
+        .child(side_title("Calendar", Tools::new(), window, cx))
         .child(div().flex_none().px(px(10.)).pb(px(10.)).child(page.quick.clone()))
         .child(
             div()

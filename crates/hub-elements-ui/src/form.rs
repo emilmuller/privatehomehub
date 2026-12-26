@@ -461,7 +461,7 @@ impl FormView {
                 let choice = Choice::new(("choice", index), options.collect(), picked)
                     .placeholder(hint)
                     .on_pick(move |index, window, cx| pick(&index, window, cx));
-                if label.is_empty() { choice } else { choice.label(label.clone()) }.into_any_element()
+                if label.is_empty() { choice.in_form() } else { choice.label(label.clone()) }.into_any_element()
             }
             Entry::Switch(on) => {
                 let change = cx.listener(move |this, on: &bool, window, cx| {

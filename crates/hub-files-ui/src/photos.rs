@@ -33,7 +33,7 @@ use hub_client::{
 use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
-    Notice, Picked, Scrolls, Side, StyledText, Tone, Toolbar, begin_lasso, chosen_bar, give_up_lasso, high,
+    Notice, Picked, Scrolls, Side, StyledText, Tone, Toolbar, Tools, begin_lasso, chosen_bar, give_up_lasso, high,
     is_searching, lasso, list_room, motion::Rise, on_scrolled, open_menu, page_width, progress_ring, pt, screen, side,
     side_icon, side_item, side_title, smooth, switch, with_list,
 };
@@ -936,7 +936,7 @@ impl Photos {
                 rows.push((to.clone(), name.clone()));
                 let is_here = here.as_ref() == Some(&to);
                 let count = count.map(|count| words::count(count).into());
-                let item = self.keys.item_with(id, side_icon(icon, is_here, cx), name, count, is_here, cx);
+                let item = self.keys.item_with(id, side_icon(icon, cx), name, count, is_here, cx);
                 item.on_click(cx.listener(move |this, _, window, cx| {
                     if this.showing != to {
                         this.lead_to(to.clone(), window, cx);
@@ -993,7 +993,7 @@ impl Photos {
         }
         items.push(item(Showing::Order, "order".into(), Icon::Assistant, "Auto-organize".into(), None, cx));
         let on_key = cx.listener(Self::on_list_key);
-        let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
+        let content = div().size_full().flex().flex_col().child(side_title("Photos", Tools::new(), window, cx)).child(
             self.keys
                 .over(div(), rows, here.as_ref(), move |key, window, cx| on_key(&key, window, cx), cx)
                 .id("photo-places")
@@ -1092,8 +1092,8 @@ impl Photos {
         }
         let width = if is_narrow { room - px(270.) } else { (room - px(650.)).clamp(px(150.), px(260.)) };
         let search = if searches {
-            let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
-            div().w(width).px(px(4.)).child(search)
+            let search = Field::new(&self.search, "Search").in_toolbar().icon(Icon::Search);
+            div().w(width).child(search)
         } else {
             let search = Button::icon_only("search", Icon::Search, "Search all photos").on_click(cx.listener(
                 |this, _, window, cx| {
