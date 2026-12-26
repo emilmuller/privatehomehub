@@ -1,0 +1,105 @@
+press Slideshow at 490 270
+--- the slideshow is on the whole screen
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6704 1920x1080 at 0,0 [Progman] Program Manager
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ESC}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\5-slideshow.ps1:3 char:1
++ Type '{ESC}'; Wait 1.5; Names 'it is over'
++ ~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\{ESC}:String) [Get-Content], ItemNot 
+   FoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+--- it is over
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6704 1920x1080 at 0,0 [Progman] Program Manager
+--- a photo is where photos were
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6704 1920x1080 at 0,0 [Progman] Program Manager
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\f' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\5-slideshow.ps1:5 char:1
++ Type 'f'; Wait 1.5; Names 'full screen'; Shot 5-full; Type '{ESC}'; W ...
++ ~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\f:String) [Get-Content], ItemNotFoun 
+   dException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+--- full screen
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6704 1920x1080 at 0,0 [Progman] Program Manager
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ESC}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\5-slideshow.ps1:5 char:55
++ ... 'f'; Wait 1.5; Names 'full screen'; Shot 5-full; Type '{ESC}'; Wait 1 ...
++                                                      ~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\{ESC}:String) [Get-Content], ItemNot 
+   FoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+--- as before
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6704 1920x1080 at 0,0 [Progman] Program Manager
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ESC}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\5-slideshow.ps1:5 char:96
++ ... 5-full; Type '{ESC}'; Wait 1; Names 'as before'; Type '{ESC}'; Wait 1 ...
++                                                      ~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\{ESC}:String) [Get-Content], ItemNot 
+   FoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+--- closed
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6704 1920x1080 at 0,0 [Progman] Program Manager
