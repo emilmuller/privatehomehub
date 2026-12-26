@@ -482,10 +482,8 @@ impl Store {
     pub async fn give_away_calendar(&self, id: Uuid) -> Result<()> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
-        let mut gone: Vec<Uuid> = sqlx::query_scalar("select id from events where calendar_id = $1")
-            .bind(id)
-            .fetch_all(&mut *tx)
-            .await?;
+        let mut gone: Vec<Uuid> =
+            sqlx::query_scalar("select id from events where calendar_id = $1").bind(id).fetch_all(&mut *tx).await?;
         gone.push(id);
         sqlx::query("delete from calendars where id = $1").bind(id).execute(&mut *tx).await?;
         hub_home::forget_about(&mut tx, &gone).await?;

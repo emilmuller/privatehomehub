@@ -412,6 +412,9 @@ async fn looks_again(who: &Somebody, ways: &[Way], child: &str, before: Option<&
             }
             asks.extend(paths.iter().map(|path| way.filled(&path.iter().map(String::as_str).collect::<Vec<_>>())));
         }
+        if let Some(before) = before.filter(|_| blanks == 1) {
+            asks.extend(before.answers.keys().filter(|path| !path.contains(['?', ' '])).cloned());
+        }
         let asks = asks.into_iter().flat_map(|path| {
             // Whose space it is matters only where nothing else says so.
             match blanks {
@@ -881,12 +884,7 @@ fn around(text: &str, word: &str) -> String {
 
 /// Somebody's own AI app looks for the words of the others, in every table of every database that it can name. Only what is
 /// in one of `their_past` counts for nothing in the database that they alone have.
-async fn asks_the_databases(
-    app: &TheirApp<'_>,
-    words: &[&str],
-    ids: &[String],
-    their_past: &[&str],
-) -> Vec<String> {
+async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String], their_past: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
     let mut look = async |tool: &str, input: Value| {
         let answer = app.tool(tool, input.clone()).await;
@@ -900,7 +898,8 @@ async fn asks_the_databases(
     for database in ["home", "private", "Emil", "Anna", "Leo", "Parents", "vault", "mail", "chats", "files", "postgres"]
     {
         let is_theirs = database == "private" || database == app.who.name;
-        let but = if is_theirs { their_past.iter().map(|table| format!("'{table}', ")).collect() } else { String::new() };
+        let but =
+            if is_theirs { their_past.iter().map(|table| format!("'{table}', ")).collect() } else { String::new() };
         for word in words {
             let (start, end) = word.split_at(4);
             let everywhere = format!(
@@ -954,81 +953,106 @@ fn plain_in(folder: &Path, word: &str) -> Vec<String> {
     found
 }
 
+/// A hub where everybody keeps something of every kind, and has looked at everything that there is for them.
+struct Lived {
+    hub: TestHub,
+    /// Emil, Anna and Leo, as in [`household`].
+    people: [Somebody; 3],
+    /// What each of them saw.
+    seen: Vec<Seen>,
+    talks: Talks,
+    child: String,
+    ways: Vec<Way>,
+    /// Everything that a model was asked.
+    asked: Arc<Mutex<Vec<String>>>,
+    /// They share a computer, and it keeps copies of whatever each of them looks at.
+    devices: tempfile::TempDir,
+    _mail: PretendMail,
+}
+
+impl Lived {
+    async fn new() -> Self {
+        started();
+        let mail = PretendMail::start(Skills::ALL).await.unwrap();
+        let service = mail.address().to_owned();
+        let hub = TestHub::start_with(|config| config.mail_service = Some(service)).await;
+        let mut people = household(&hub).await;
+        let devices = tempfile::tempdir().unwrap();
+        for who in &mut people {
+            who.session = who.session.with_copies(devices.path().join("copies").join(who.name));
+        }
+        let [emil, anna, leo] = &people;
+        let asked = model(&emil.session, |_| "Done.").await;
+        let child = leo.session.me().await.unwrap().person.id.to_string();
+        // The first look makes the calendars that everyone has, and that is news.
+        for who in &people {
+            who.ask("GET", "/calendars", None).await.unwrap();
+        }
+        let mut found = Vec::new();
+        for who in &people {
+            // The others do not even hear that there is something new.
+            let others = people.iter().filter(|other| other.name != who.name);
+            let heard: Vec<_> = others.map(|other| (other.name, listens(&other.session))).collect();
+            // The hub still goes on with what they have saved themselves.
+            until_quiet(heard.iter().map(|(_, (topics, _))| topics)).await;
+            keeps(who, "private", who.words[0], &child).await;
+            keeps_for_themselves(who, who.words[0], &mail).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            for (name, (topics, listening)) in heard {
+                // The hub says for everyone that it works on something, but not on what.
+                let mut topics = topics.lock().unwrap().clone();
+                topics.retain(|topic| !["activity", "notices"].contains(&topic.as_str()));
+                if !topics.is_empty() {
+                    found.push(format!("{name} hears of {topics:?} while {} saves private things", who.name));
+                }
+                listening.abort();
+            }
+            hands_out_a_task(who, who.words[0]).await;
+        }
+        nothing_was(found);
+        keeps(anna, &anna.audiences[2], SHARED, &child).await;
+        let talks = Talks::begin(&people, devices.path()).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+
+        let ways = ways();
+        let (mut seen, mut found) = (Vec::new(), Vec::new());
+        for who in &people {
+            let saw = looks_at_everything(who, &ways, &child).await;
+            println!("{} looked at {} after {:?}", who.name, saw.answers.len(), started().elapsed());
+            for word in WORDS {
+                let mentions = saw.mentions(word);
+                if who.words.contains(&word) {
+                    // Otherwise this test would look in the wrong places.
+                    assert!(mentions.len() > 40, "{} sees {word} only at {mentions:#?}", who.name);
+                } else {
+                    found.extend(
+                        mentions
+                            .iter()
+                            .map(|path| format!("{} sees {word} at {path}: {}", who.name, saw.around(path, word))),
+                    );
+                }
+            }
+            seen.push(saw);
+        }
+        nothing_was(found);
+        for (who, seen) in people.iter().zip(&mut seen) {
+            catches_up(who, &ways, &child, seen).await;
+        }
+        // Only their messages say which files are in a chat, and the hub cannot read those.
+        for seen in &mut seen[..2] {
+            for (chat, _, file) in &talks.without_leo {
+                let (path, both) = (format!("/chats/{chat}/files/{}", file.id), format!("{chat} {}", file.id));
+                seen.add(path, "chats".into(), both.into());
+            }
+        }
+        Self { hub, people, seen, talks, child, ways, asked, devices, _mail: mail }
+    }
+}
+
+/// Through every address that the hub has.
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_gets_at_what_is_private_to_somebody_else() {
-    started();
-    let mail = PretendMail::start(Skills::ALL).await.unwrap();
-    let service = mail.address().to_owned();
-    let hub = TestHub::start_with(|config| config.mail_service = Some(service)).await;
-    let mut people = household(&hub).await;
-    // They share a computer, and it keeps copies of whatever each of them looks at.
-    let devices = tempfile::tempdir().unwrap();
-    for who in &mut people {
-        who.session = who.session.with_copies(devices.path().join("copies").join(who.name));
-    }
-    let [emil, anna, leo] = &people;
-    let asked = model(&emil.session, |_| "Done.").await;
-    let child = leo.session.me().await.unwrap().person.id.to_string();
-    let mut found = Vec::new();
-    // The first look makes the calendars that everyone has, and that is news.
-    for who in &people {
-        who.ask("GET", "/calendars", None).await.unwrap();
-    }
-    for who in &people {
-        // The others do not even hear that there is something new.
-        let others = people.iter().filter(|other| other.name != who.name);
-        let heard: Vec<_> = others.map(|other| (other.name, listens(&other.session))).collect();
-        // The hub still goes on with what they have saved themselves.
-        until_quiet(heard.iter().map(|(_, (topics, _))| topics)).await;
-        keeps(who, "private", who.words[0], &child).await;
-        keeps_for_themselves(who, who.words[0], &mail).await;
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        for (name, (topics, listening)) in heard {
-            // The hub says for everyone that it works on something, but not on what.
-            let mut topics = topics.lock().unwrap().clone();
-            topics.retain(|topic| !["activity", "notices"].contains(&topic.as_str()));
-            if !topics.is_empty() {
-                found.push(format!("{name} hears of {topics:?} while {} saves private things", who.name));
-            }
-            listening.abort();
-        }
-        hands_out_a_task(who, who.words[0]).await;
-    }
-    nothing_was(found);
-    keeps(anna, &anna.audiences[2], SHARED, &child).await;
-    let talks = Talks::begin(&people, devices.path()).await;
-    println!("kept after {:?}", started().elapsed());
-    tokio::time::sleep(Duration::from_secs(3)).await;
-
-    let ways = ways();
-    println!("{} ways", ways.len());
-    let (mut all, mut found) = (Vec::new(), Vec::new());
-    for who in &people {
-        let seen = looks_at_everything(who, &ways, &child).await;
-        println!("{} looked at {} after {:?}", who.name, seen.answers.len(), started().elapsed());
-        for word in WORDS {
-            let mentions = seen.mentions(word);
-            if who.words.contains(&word) {
-                // Otherwise this test would look in the wrong places.
-                assert!(mentions.len() > 40, "{} sees {word} only at {mentions:#?}", who.name);
-            } else {
-                found.extend(mentions.iter().map(|path| {
-                    format!("{} sees {word} at {path}: {}", who.name, seen.around(path, word))
-                }));
-            }
-        }
-        all.push(seen);
-    }
-    nothing_was(found);
-    for (who, seen) in people.iter().zip(&mut all) {
-        catches_up(who, &ways, &child, seen).await;
-    }
-    // Only their messages say which files are in a chat, and the hub cannot read those.
-    for seen in &mut all[..2] {
-        for (chat, _, file) in &talks.without_leo {
-            seen.add(format!("/chats/{chat}/files/{}", file.id), "chats".into(), format!("{chat} {}", file.id).into());
-        }
-    }
+    let Lived { hub, people, seen: all, talks, child, ways, devices: _devices, _mail, .. } = Lived::new().await;
     let reached: BTreeSet<_> = all.iter().flat_map(|seen| seen.answers.keys()).collect();
     for way in ways.iter().filter(|way| is_worth_a_look(way)) {
         let parts: Vec<_> = way.path.split('/').collect();
@@ -1065,7 +1089,14 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
     }
     println!("looked again after {:?}", started().elapsed());
     nothing_was(found);
+    hub.running.stop().await.unwrap();
+}
 
+/// Through their assistant, connected apps, drives, copies on a computer that they share, and the disks of the hub.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_gets_at_it_in_another_way() {
+    let Lived { hub, people, seen: all, asked, devices, .. } = Lived::new().await;
+    let [emil, ..] = &people;
     let mut found = Vec::new();
     let mut apps = Vec::new();
     for who in &people {
@@ -1102,6 +1133,8 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
             .flat_map(|seen| ["files", "mail/threads", "contacts", "ai/conversations"].map(|it| seen.ids.get(it)));
         let ids: BTreeSet<String> = ids.flatten().flatten().filter(|id| !known.contains(id)).cloned().collect();
         found.extend(asks_the_databases(app, &theirs, &Vec::from_iter(ids), &[]).await);
+        // The same questions find what is theirs, so they are the right ones.
+        assert!(!asks_the_databases(app, &app.who.words[..1], &[], &[]).await.is_empty());
         println!("{} asked the databases after {:?}", app.who.name, started().elapsed());
     }
     // Whoever finds the disk with the backup cannot read it either.
@@ -1120,6 +1153,7 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
     lies_around("In what the apps keep", devices.path(), &every_word);
     // What people keep for themselves can be read there, and the page about privacy says so. What they say can't.
     lies_around("On the computer of the hub", hub.folder.path(), &[SAID]);
+    assert!(!plain_in(hub.folder.path(), WORDS[0]).is_empty(), "the page about privacy says something else");
     // Whoever the assistant works for, a model never gets to see what is private to two people at once.
     for request in asked.lock().unwrap().iter() {
         let words: Vec<&str> = WORDS.iter().copied().filter(|word| says(request, word)).collect();
