@@ -1,0 +1,205 @@
+press Review at 876 873
+--- review
+8172 1920x48 at 0,1032 [Shell_TrayWnd] 
+12800 576x554 at 892,304 [GpuiFast::Window] Add-on   <- in front
+12800 996x708 at 0,324 [GpuiFast::Window] Settings
+12800 656x748 at 632,117 [GpuiFast::Window] Private Home Hub
+8172 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7632 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+12800 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+12800 362x172 at 1548,200 [GpuiFast::Window] Weather
+12800 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+12800 362x172 at 1548,564 [GpuiFast::Window] For you
+8172 1920x1080 at 0,0 [Progman] Program Manager
+--- what it says
+[Add-on]
+TitleBar "Add-on" at 900,312 560x23
+MenuBar "System Menu Bar" at 900,312 22x22
+MenuItem "System" at 900,312 22x22
+Window "Add-on" at 900,304 560x546
+Button "Close" at 1414,304 46x42
+Button "Build your own" at 1331,630 107x24
+Button "Code" at 908,740 544x40
+Button "Decline" at 922,800 79x30
+Button "Try" at 1323,800 51x30
+Button "Add" at 1382,800 56x30
+[Settings]
+TitleBar "Settings" at 8,332 980x23
+MenuBar "System Menu Bar" at 8,332 22x22
+MenuItem "System" at 8,332 22x22
+Button "Menu" at 21,335 30x30
+Edit "Search settings" at 51,377 166x28
+Button "Your profile" at 16,416 186x54
+Button "Switch user or sign out" at 204,431 24x24
+ListItem "Appearance" at 16,507 212x32
+ListItem "Background" at 16,540 212x32
+ListItem "Widgets" at 16,573 212x32
+ListItem "Customize" at 16,606 212x32
+ListItem "Sign-in and security" at 16,639 212x32
+ListItem "Privacy" at 16,672 212x32
+ListItem "Accounts" at 16,705 212x32
+ListItem "Connected apps" at 16,738 212x32
+ListItem "Import" at 16,771 212x32
+ListItem "Export" at 16,804 212x32
+ListItem "Mail" at 16,873 212x32
+ListItem "Calendar" at 16,906 212x32
+ListItem "Map" at 16,939 212x32
+ListItem "Calls" at 16,972 212x32
+ListItem "Notifications" at 16,1041 212x32
+ListItem "Quick access" at 16,1074 212x32
+ListItem "File Explorer" at 16,1107 212x32
+ListItem "Default apps" at 16,1140 212x32
+ListItem "Assistant" at 16,1209 212x32
+ListItem "Connectors" at 16,1242 212x32
+ListItem "AI models" at 16,1275 212x32
+ListItem "Computers" at 16,1308 212x32
+ListItem "Your home" at 16,1377 212x32
+ListItem "Activity" at 16,1410 212x32
+ListItem "Plugins" at 16,1443 212x32
+ListItem "Storage and backup" at 16,1476 212x32
+ListItem "Updates" at 16,1509 212x32
+Edit "Ask your assistant to add or change something" at 302,472 562x28
+Button "Ask" at 887,469 70x34
+Button "New request" at 832,541 136x30
+Button "Keep track of what we lend out" at 256,583 712x54
+Button "Options for Keep track of what we lend out" at 922,595 30x30
+Button "Print the week as a page for the fridge" at 256,637 712x55
+Button "Options for Print the week as a page for the fridge" at 922,650 30x30
+Button "Start the robot vacuum" at 256,692 712x55
+Button "Options for Start the robot vacuum" at 922,705 30x30
+Button "Show 1 closed" at 560,756 104x24
+Button "Plants" at 256,846 712x54
+Button "Review" at 844,861 64x24
+Button "Options for Plants" at 922,858 30x30
+TabItem "Private" at 570,930 145x30
+TabItem "Everyone at home" at 715,930 145x30
+Button "Reset" at 868,930 89x30
+Button "Show Messages" at 866,986 50x22
+Button "Options for Messages" at 928,982 30x30
+Button "Show Calendar" at 866,1032 50x22
+Button "Options for Calendar" at 928,1028 30x30
+Button "Show Photos" at 866,1078 50x22
+Button "Options for Photos" at 928,1074 30x30
+Button "Show Files" at 866,1124 50x22
+Button "Options for Files" at 928,1120 30x30
+Button "Show Posts" at 866,1170 50x22
+Button "Options for Posts" at 928,1166 30x30
+Button "Show Mail" at 866,1216 50x22
+Button "Options for Mail" at 928,1212 30x30
+Button "Show Game nights" at 866,1262 50x22
+Button "Options for Game nights" at 928,1258 30x30
+Button "Show To-do" at 866,1308 50x22
+Button "Options for To-do" at 928,1304 30x30
+Button "Show People" at 866,1354 50x22
+Button "Options for People" at 928,1350 30x30
+Button "Show Map" at 866,1400 50x22
+Button "Options for Map" at 928,1396 30x30
+Button "Show Weather" at 866,1446 50x22
+Button "Options for Weather" at 928,1442 30x30
+Button "Show Wiki" at 866,1492 50x22
+Button "Options for Wiki" at 928,1488 30x30
+Button "Show Smart home" at 866,1538 50x22
+Button "Options for Smart home" at 928,1534 30x30
+Button "Show Assistant" at 866,1584 50x22
+Button "Options for Assistant" at 928,1580 30x30
+Button "Options for Settings" at 928,1626 30x30
+Button "Options for Boarding pass" at 922,1741 30x30
+Button "Options for Habit" at 922,2209 30x30
+Button "Mon, not done" at 412,2376 50x68
+Button "Tue, not done" at 470,2376 51x68
+Button "Wed, not done" at 529,2376 50x68
+Button "Thu, not done" at 587,2376 50x68
+Button "Fri, not done" at 645,2376 50x68
+Button "Sat, not done" at 703,2376 51x68
+TabItem "Everything" at 256,2562 97x30
+TabItem "People" at 353,2562 70x30
+TabItem "Assistant" at 423,2562 86x30
+TabItem "Hub" at 509,2562 52x30
+TabItem "Sent outside" at 561,2562 108x30
+Button "Minimize" at 850,324 46x52
+Button "Maximize" at 896,324 46x52
+Button "Close" at 942,324 46x52
+[Private Home Hub]
+TitleBar "Private Home Hub" at 640,125 640x23
+MenuBar "System Menu Bar" at 640,125 22x22
+MenuItem "System" at 640,125 22x22
+Edit "Search" at 686,131 462x22
+Button "Minimize" at 1188,117 46x51
+Button "Close" at 1234,117 46x51
+ListItem "Needs attention" at 646,175 628x54
+Button "Messages, 22 new" at 646,261 104x91
+Button "Calendar" at 750,261 104x91
+Button "Photos" at 854,261 104x91
+Button "Files" at 958,261 104x91
+Button "Posts, 6 new" at 1062,261 104x91
+Button "Mail, 11 new" at 1166,261 104x91
+Button "Game nights" at 646,352 104x91
+Button "To-do" at 750,352 104x91
+Button "People" at 854,352 104x91
+Button "Map" at 958,352 104x91
+Button "Weather" at 1062,352 104x91
+Button "Wiki" at 1166,352 104x91
+Button "Smart home" at 646,443 104x91
+Button "Assistant, 42 new" at 750,443 104x91
+Button "Settings" at 854,443 104x91
+Button "Hide" at 1223,546 49x24
+Button "Alice: I'm at the store, back soon. until 9:09 pm" at 668,584 164x164
+Button "New note" at 794,714 24x24
+Button "Wall. Add" at 668,584 164x164
+Button "Add" at 786,756 46x24
+Button "Open photo" at 876,584 164x164
+Button "Photos. Add" at 876,584 164x164
+Button "Add" at 994,756 46x24
+Hyperlink "Smart home. 69.3° inside. Kitchen window is open. Hall lock battery is low" at 1084,584 164x164
+Button "Smart home. Add" at 1084,584 164x164
+Button "Add" at 1202,756 46x24
+ListItem "Quick add" at 646,822 628x38
+ListItem "New chat" at 646,860 628x38
+ListItem "New meeting" at 646,898 628x38
+ListItem "New group" at 646,936 628x38
+ListItem "New post" at 646,974 628x38
+ListItem "New note" at 646,1012 628x38
+ListItem "New chat" at 646,1050 628x38
+ListItem "New project" at 646,1088 628x38
+ListItem "New event" at 646,1126 628x38
+ListItem "Add calendar" at 646,1164 628x38
+ListItem "New email" at 646,1202 628x38
+ListItem "New page" at 646,1240 628x38
+ListItem "Upload photos" at 646,1278 628x38
+ListItem "New album" at 646,1316 628x38
+ListItem "New folder" at 646,1354 628x38
+ListItem "Other homes" at 646,1424 628x38
+ListItem "Needs attention" at 646,1462 628x38
+ListItem "Widgets" at 646,1500 628x38
+ListItem "Reopen closed tab" at 646,1538 628x38
+ListItem "Keyboard shortcuts" at 646,1576 628x38
+ListItem "Sign out" at 646,1614 628x38
+Button "Bob Berg" at 646,815 108x36
+Button "Edit widgets" at 1141,818 133x30
+[Upcoming events]
+TitleBar "Upcoming events" at 1556,26 346x23
+Hyperlink "Upcoming events" at 1556,18 346x164
+Hyperlink "Movie night. Now. Until 10 pm" at 1662,34 230x43
+Hyperlink "Playdate with Leo. 2 pm. Tomorrow" at 1662,77 230x43
+Hyperlink "Call with Boston. 4:30 pm. Tomorrow" at 1662,120 230x43
+[Weather]
+TitleBar "Weather" at 1556,208 346x23
+Hyperlink "Weather. 22°. Snow starts in 9 min" at 1556,200 346x164
+[Needs attention]
+TitleBar "Needs attention" at 1556,390 346x23
+Hyperlink "Needs attention" at 1556,382 346x164
+Hyperlink "Nobody can pick up Leo from a playdate. Tomorrow at 5 pm. You have a private event, and Al" at 1566,424 326x43
+Button "Dismiss" at 1778,433 24x24
+Button "Ask Rose" at 1808,433 76x24
+Hyperlink "Nobody can take Leo to judo. Tomorrow at 5 pm. You have a private event, and Alice has Cal" at 1566,477 326x43
+Button "Dismiss" at 1778,486 24x24
+Button "Ask Rose" at 1808,486 76x24
+[For you]
+TitleBar "For you" at 1556,572 346x23
+Hyperlink "Family schedule" at 1556,564 346x164
+Button "Private event" at 1784,606 19x16
+Button "Call with Boston" at 1779,623 29x16
+Button "Playdate with Leo" at 1731,657 58x16
+Button "Judo with Leo" at 1789,657 19x16
+
+press Code at 1180 760
