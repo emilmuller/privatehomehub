@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::{date_picker::DatePickerState, input::InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Focusable, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, Window};
 use hub_app::{TaskEntered, TaskForm, seen_by};
 use hub_calendar_ui::Tint;
 use hub_client::protocol::{
@@ -12,7 +12,7 @@ use hub_client::protocol::{
     calendar::{Calendar, CalendarContent, EventDetails, When},
     papers::{Proposal, Suggested},
 };
-use hub_ui::{ActiveStyle, Choice, DateField, Field, Picked, date_state};
+use hub_ui::{ActiveStyle, Choice, DateField, Field, FormGroup, Picked, date_state};
 use jiff::civil::DateTime;
 use uuid::Uuid;
 
@@ -99,10 +99,7 @@ impl EventForm {
             cx.notify();
         });
         let choice = Choice::new("edit-calendar", options, selected).label("Calendar");
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
+        FormGroup::new()
             .child(Field::new(&self.title, "Title"))
             // Below each other, because a day with a time needs the room.
             .child(DateField::new(&self.from, "Starts"))

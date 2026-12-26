@@ -2,20 +2,16 @@
 //! assistant decides if there is one, see `hub-front`. What has a widget of its own on the desktop is left out, so nothing
 //! is there twice. Whoever wants to see the rest turns the mouse wheel over it.
 
-use std::{
-    collections::HashMap,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, ScrollEvent, Window, div, px};
+use gpui_kit::{App, Context, Entity, ScrollEvent, Window, div};
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeThing};
 use hub_day_ui::{Front, Today};
 use hub_files_ui::PhotoOfTheDay;
 use hub_posts_ui::WallWidget;
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Icon, Picked, Turn};
+use hub_ui::{Icon, Leaf, Picked, Turn};
 use hub_views::home::why_and_who;
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -26,9 +22,6 @@ use crate::{
     widgets::Widgets,
 };
 
-/// One turn of the wheel says that it turned many times.
-const NEXT_TURN: Duration = Duration::from_millis(280);
-
 pub(crate) struct ForYou {
     front: Entity<Front>,
     today: Entity<Today>,
@@ -36,8 +29,7 @@ pub(crate) struct ForYou {
     /// What there is, the most important first, with what the hub says about it.
     all: Vec<(Kind, Option<HomePlaced>)>,
     /// How far somebody went through it. Something new begins with the first again.
-    at: usize,
-    turned: Instant,
+    leaf: Leaf,
 }
 
 impl ForYou {
@@ -46,43 +38,42 @@ impl ForYou {
         cx.observe(&front, |_, _, cx| cx.notify()).detach();
         let today = Today::of(cx);
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
-        Self { front, today, faces: HashMap::new(), all: Vec::new(), at: 0, turned: Instant::now() }
+        Self { front, today, faces: HashMap::new(), all: Vec::new(), leaf: Leaf::default() }
     }
 
     /// Everything that the hub has chosen and that has something to show. The day in a sentence, which it always has, only
     /// stands in for the others.
     fn look(&mut self, cx: &mut Context<Self>) {
         let widgets = Widgets::kept(cx);
-        let is_there = |kind: Kind, cx: &App| widgets.as_ref().is_some_and(|all| all.read(cx).shows(kind));
+        let is_there = |kind: &Kind, cx: &App| widgets.as_ref().is_some_and(|all| all.read(cx).shows(kind));
         let things = self.front.read(cx).things();
         let mut all: Vec<(Kind, Option<HomePlaced>)> = Vec::new();
         for placed in things {
             let Some(kind) = kind_of(&placed.thing) else { continue };
             let is_new = all.iter().all(|(there, _)| *there != kind);
-            if is_new && !is_there(kind, cx) && self.has(kind, cx) {
+            if is_new && !is_there(&kind, cx) && self.has(&kind, cx) {
                 all.push((kind, Some(placed)));
             }
         }
         if all.is_empty() {
             all.push((Kind::Today, None));
         }
-        let first = |all: &[(Kind, Option<HomePlaced>)]| all.first().map(|(kind, _)| *kind);
+        let first = |all: &[(Kind, Option<HomePlaced>)]| all.first().map(|(kind, _)| kind.clone());
         if first(&all) != first(&self.all) {
-            self.at = 0;
+            self.leaf.begin();
         }
-        self.at = self.at.min(all.len() - 1);
         self.faces.retain(|kind, _| all.iter().any(|(there, _)| there == kind));
         self.all = all;
     }
 
-    fn has(&self, kind: Kind, cx: &mut Context<Self>) -> bool {
-        if kind == Kind::House {
+    fn has(&self, kind: &Kind, cx: &mut Context<Self>) -> bool {
+        if *kind == Kind::House {
             return hub_house_ui::has_devices(cx);
         }
-        if kind == Kind::Wall {
+        if *kind == Kind::Wall {
             return WallWidget::has_notes(cx);
         }
-        let photo = (kind == Kind::Photo).then(|| hub_app::keep(cx, PhotoOfTheDay::new));
+        let photo = (*kind == Kind::Photo).then(|| hub_app::keep(cx, PhotoOfTheDay::new));
         let screens = Screens::all(cx);
         let today = self.today.read(cx);
         match kind {
@@ -91,17 +82,14 @@ impl ForYou {
             Kind::Attention => !today.for_all_eyes().is_empty(),
             Kind::Schedule => !today.people(cx).is_empty(),
             Kind::Photo => photo.is_some_and(|photo| photo.read(cx).words().is_some()),
-            Kind::Screen(id) => screens.read(cx).glances().iter().any(|(screen, _)| screen.id == id),
+            Kind::Screen(id) => screens.read(cx).glances().iter().any(|(screen, _)| screen.id == *id),
             Kind::Today => true,
-            Kind::House | Kind::Wall | Kind::ForYou => false,
+            Kind::House | Kind::Wall | Kind::ForYou | Kind::Brought { .. } => false,
         }
     }
 
-    fn turn(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let count = self.all.len();
-        if count > 1 {
-            self.at = (self.at + if forward { 1 } else { count - 1 }) % count;
-            self.turned = Instant::now();
+    fn next(&mut self, cx: &mut Context<Self>) {
+        if self.leaf.turn(true, self.all.len()) {
             cx.notify();
         }
     }
@@ -109,7 +97,9 @@ impl ForYou {
     /// Why it shows what it shows, and what somebody can do about that.
     pub fn offers(this: &Entity<Self>, cx: &App) -> (Vec<Picked>, Rc<dyn Fn(usize, &mut App)>) {
         let me = this.read(cx);
-        let Some((kind, placed)) = me.all.get(me.at) else { return (Vec::new(), Rc::new(|_, _| {})) };
+        let Some((kind, placed)) = me.all.get(me.leaf.at(me.all.len())) else {
+            return (Vec::new(), Rc::new(|_, _| {}));
+        };
         let mut options = Vec::new();
         let mut runs: Vec<Rc<dyn Fn(&mut App)>> = Vec::new();
         if let Some(face) = me.faces.get(kind) {
@@ -124,7 +114,7 @@ impl ForYou {
         if me.all.len() > 1 {
             let this = this.clone();
             options.push(Picked::from("Show next").icon(Icon::Refresh));
-            runs.push(Rc::new(move |cx| this.update(cx, |this, cx| this.turn(true, cx))));
+            runs.push(Rc::new(move |cx| this.update(cx, |this, cx| this.next(cx))));
         }
         if let Some(placed) = placed {
             let (front, thing) = (me.front.clone(), placed.thing.clone());
@@ -143,7 +133,7 @@ impl ForYou {
 
 /// Whether somebody has this widget.
 pub fn is_there(cx: &App) -> bool {
-    Widgets::kept(cx).is_some_and(|all| all.read(cx).shows(Kind::ForYou))
+    Widgets::kept(cx).is_some_and(|all| all.read(cx).shows(&Kind::ForYou))
 }
 
 /// Whether it can be in this widget at all.
@@ -169,38 +159,21 @@ fn kind_of(thing: &HomeThing) -> Option<Kind> {
 impl Render for ForYou {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.look(cx);
-        let kind = self.all[self.at].0;
+        let kind = self.all[self.leaf.at(self.all.len())].0.clone();
         let turn = Turn::to("for-you", kind, window, cx);
         let shown = turn.draw(|kind| {
-            let face = self.faces.entry(*kind).or_insert_with(|| cx.new(|cx| Face::new(*kind, Extent::Medium, cx)));
+            let make = || cx.new(|cx| Face::new(kind.clone(), Extent::Medium, cx));
+            let face = self.faces.entry(kind.clone()).or_insert_with(make);
             face.clone().into_any_element()
         });
-        let c = &cx.style().colors;
-        let (here, elsewhere) = (c.text, c.text.opacity(0.35));
-        let dots = (self.all.len() > 1).then(|| {
-            let dot =
-                |index: usize| div().size(px(5.)).rounded_full().bg(if index == self.at { here } else { elsewhere });
-            div()
-                .absolute()
-                .right(px(6.))
-                .top_0()
-                .bottom_0()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(px(5.))
-                .invisible()
-                .group_hover("for-you", |this| this.visible())
-                .children((0..self.all.len()).map(dot))
-        });
+        let dots = self.leaf.dots("for-you", self.all.len(), cx);
         div()
             .group("for-you")
             .relative()
             .size_full()
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                let far = event.delta.pixel_delta(px(20.)).y;
-                if far != px(0.) && this.turned.elapsed() > NEXT_TURN {
-                    this.turn(far < px(0.), cx);
+                if this.leaf.wheel(event, this.all.len()) {
+                    cx.notify();
                 }
             }))
             .child(shown)

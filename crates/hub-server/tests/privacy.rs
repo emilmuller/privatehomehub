@@ -1732,6 +1732,10 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
             anna.does(method, &format!("/{area}/{}", id(&one)), one).await;
         }
     }
+    let connectors: Vec<Value> = serde_json::from_slice(&anna.ask("GET", "/connectors", None).await.unwrap()).unwrap();
+    for one in connectors.iter().filter(|one| one["is_mine"] == true) {
+        anna.does("POST", &format!("/connectors/{}", id(one)), json!({ "audience": "private" })).await;
+    }
     for id in hers.ids.values().flatten().collect::<BTreeSet<_>>() {
         for source in ["home", "files", "wiki", "memos"] {
             let Ok(access) = anna.ask("POST", "/access", Some(&json!({ "source": source, "id": id }))).await else {

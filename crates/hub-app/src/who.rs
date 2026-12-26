@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, SharedString, Window, div, px};
+use gpui_kit::{App, Role, SharedString, Toggled, Window, div, px};
 use hub_client::protocol::Person;
 use hub_ui::{ActiveStyle, Avatar, Labeled, StyledText, high};
 use uuid::Uuid;
@@ -38,18 +38,23 @@ pub fn names<'a>(
             .id(("person", index))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .h(high(32.))
-            .pl(px(4.))
-            .pr(px(12.))
+            .role(Role::CheckBox)
+            .aria_label(name.to_owned())
+            .aria_toggled(if picked { Toggled::True } else { Toggled::False })
+            .gap(px(7.))
+            .h(high(28.))
+            .pl(px(3.))
+            .pr(px(11.))
             .rounded_full()
-            .border_1()
-            .border_color(if picked { c.accent } else { c.control_border })
-            .when(picked, |this| this.bg(c.selected))
-            .when(!picked, |this| this.hover(|this| this.bg(c.subtle_hover)))
             .text_body(&style)
+            .map(|this| match picked {
+                true => this.bg(c.accent_ground).text_color(c.on_accent).active(|this| this.opacity(0.85)),
+                false => {
+                    this.bg(c.control).hover(|this| this.bg(c.control_hover)).active(|this| this.bg(c.control_pressed))
+                }
+            })
             .on_click(move |_, window, cx| on_pick(index, window, cx))
-            .child(Avatar::new(name.to_owned()).of(person).size(px(24.)))
+            .child(Avatar::new(name.to_owned()).of(person).size(px(22.)))
             .child(name.split_whitespace().next().unwrap_or_default().to_owned())
     });
     let chips = div().flex().flex_wrap().gap(px(8.)).children(chips.collect::<Vec<_>>());

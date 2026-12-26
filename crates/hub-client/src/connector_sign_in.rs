@@ -18,6 +18,8 @@ pub enum ConnectorPage {
         site: String,
         /// The address to enter there.
         go_back_to: String,
+        /// Where somebody does that, if the hub knows the page.
+        page: Option<String>,
     },
 }
 
@@ -31,7 +33,9 @@ impl Session {
         let begin = BeginConnectorSignIn { port: listener.local_addr()?.port(), client };
         Ok(match self.post(&format!("/connectors/{id}/begin"), &begin).await? {
             ConnectorSignInStep::Page(page) => ConnectorPage::Open(PageSignIn { listener, page }),
-            ConnectorSignInStep::Register { site, go_back_to } => ConnectorPage::Register { site, go_back_to },
+            ConnectorSignInStep::Register { site, go_back_to, page } => {
+                ConnectorPage::Register { site, go_back_to, page }
+            }
         })
     }
 }

@@ -31,11 +31,21 @@ function glance() {
     const [{ n }] = sql`select count(*)::int as n from shopping where not bought`;
     return n ? { big: `${n} to buy`, small: "Shopping" } : null;
 }
+function widget() {
+    const open = sql`select id, name from shopping where not bought order by created_at`;
+    return [
+        open.length
+            ? list(open.map(i => ({ title: i.name, checked: false, check: act("tick", { id: i.id, done: true }), uncheck: act("tick", { id: i.id, done: false }) })))
+            : empty("Nothing to buy", { icon: "basket" }),
+        form([field("name", "", { placeholder: "Add something" })], "add", { button: "Add" }),
+    ];
+}
 ```
 
 - `view(state)` returns what is to be seen. It can only read. Return an array; `null` and `false` in it are left out, and plain text is fine.
 - `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and `throw new Error("This is already on the list")` undoes it and shows the message. Return a text only for something that cannot be seen on the screen, such as that someone was told, or for what the button lets people undo, such as “Milk deleted”. Never return one that only says it worked.
 - `glance()` is optional: the one thing worth knowing on the Home page, or `null` when there is nothing to say.
+- `widget(id, state)` is optional, for what people want to see and do many times a day without opening anything: they can put it on the desktop of their PC. It returns parts like `view`, for a card about as large as three to eight lines of text, so return only what is open and nothing that is done. Everyone who walks by can see it. A list has one line for each item, with its title, tags, `end` and the person, and can be checked off right there. An item that somebody checked off stays for a moment, and `uncheck` is what clicking it again does. One form at most: it opens with a plus at the top, so give it one field, or two if they matter. What needs more room, such as a `dialog`, opens the page instead. If there is one for each of several things, such as each list, `widgets()` says which: it returns `[{ id, name, icon, about, open: set({ list: id }) }]`, and `widget` gets the `id`. `about` says in a sentence what people can do with it. `open` is the state that the page opens with from there. Whoever looks at a list or a number every day wants a widget, and hardly anybody wants one for settings.
 - `calendar(from, to)` is optional, for a screen whose things have a day: whoever wants to can then see them in the calendar. It returns items like those of a list with `day: "2026-12-24"`, and if they have one `time: "17:00"` and `minutes`. `check` is what ticking there does, and `move: act("move", { id })` is what dragging to another day does: the action gets the new `day`, and `time` if it has one. With an action named `plan({ title, day, repeat })`, people can also add something there. `repeat` is only there if it repeats. If you leave it out, people can only add what happens once. Return only what is between the two days, both included.
 - `notices()` is optional, for what `me` should do something about: something is late, nobody has taken it on, a warranty ends soon. It appears in the overview of their day among what the rest of the hub noticed, so return only what really needs them and never what is merely new or going well. Usually that is nothing. Return objects with an `id` that stays the same while it is about the same, a `kind` such as "late", `title` and `text` in a few words, `weight` ("note" for most, such as a chore that is late, "matters" when something goes wrong if nobody does anything, "urgent" when that is today), and `day`, `time` and `person` if they apply. It opens this screen, or what it is about with `press: open_thing("mail", id)`. Up to two `buttons` take care of it with one press: `button("Done", act("tick", { id, done: true }), { undo: act("tick", { id, done: false }) })`. Say many of the same as one.
 - `adds`, `replaces` and `rules` are optional as well, see “Changing the rest of the app”.
