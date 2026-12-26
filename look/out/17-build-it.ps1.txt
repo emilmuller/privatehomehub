@@ -1,0 +1,33 @@
+press Build it at 1065 625
+--- build it
+8172 1920x48 at 0,1032 [Shell_TrayWnd] 
+12800 1256x828 at 664,8 [GpuiFast::Window] Look whether we have a page that does what the feature… - Assistant   <- in front
+12800 996x708 at 0,324 [GpuiFast::Window] Settings
+12800 656x748 at 632,117 [GpuiFast::Window] Private Home Hub
+8172 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7632 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+12800 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+12800 362x172 at 1548,200 [GpuiFast::Window] Weather
+12800 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+12800 362x172 at 1548,564 [GpuiFast::Window] For you
+8172 1920x1080 at 0,0 [Progman] Program Manager
+--- what it says
+[Look whether we have a page that does what the feature… - Assistant]
+Button "Allow" at 1064,413 65x30
+Button "Allow in this chat" at 1137,413 142x30
+Button "Don't allow" at 1669,413 103x30
+[Settings]
+[Private Home Hub]
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
+[Look whether we have a page that does what the feature… - Assistant]
+[Settings]
+[Private Home Hub]
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
