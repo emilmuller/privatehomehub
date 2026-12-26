@@ -79,6 +79,11 @@ pub(crate) fn called_here(title: SharedString, window: &Window, cx: &App) -> Sha
     }
 }
 
+/// Whether a title only says which page this is, and nothing about what is on it.
+pub(crate) fn is_its_name(title: &SharedString, window: &Window, cx: &App) -> bool {
+    here(window, cx).is_some_and(|page| page.read(cx).name == *title)
+}
+
 fn beside(window: &Window, cx: &App) -> Option<AnyView> {
     here(window, cx)?.read(cx).beside.clone()
 }

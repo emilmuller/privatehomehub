@@ -268,6 +268,10 @@ impl Overview {
             .flex()
             .flex_col()
             .gap(px(1.))
+            .px(px(6.))
+            .mx(px(-6.))
+            .rounded(style.metrics.control_radius)
+            .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Go::Open(id))))
             .child(
                 div()

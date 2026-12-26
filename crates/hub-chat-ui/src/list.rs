@@ -22,9 +22,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, OnGlass, Picked, Scrolls, Side,
-    StyledText, Sure, Tools, fold_arrow, glass, high, in_order, main_row, name_and_time, open_menu, side, side_heading,
-    side_item, side_title, smooth,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Scrolls, Side,
+    StyledText, Sure, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading, side_item,
+    side_title, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -436,8 +436,7 @@ impl Page {
             .child(div().min_w_0().truncate().text_body(&style).child(project.name.clone()))
             .children(whose)
             .child(div().flex_1())
-            .children(mark.map(|mark| at_rest(group.clone(), mark)))
-            .child(tools(group, [begin, more], is_here, cx));
+            .child(Nearby::new(("project-tools", number), group).instead_of(mark).child(begin).child(more));
         let all = self.list.shows_all_of.contains(&id);
         let most = if all { chats.len() } else { IN_A_PROJECT };
         let lines = is_unfolded.then(|| {
@@ -549,9 +548,8 @@ impl Page {
                 }),
             )
             .children(task)
-            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time)), &style).flex_1())
-            .children(mark.map(|mark| at_rest(group.clone(), mark)))
-            .child(tools(group, [more], is_here, cx))
+            .child(name.flex_1().min_w_0().truncate())
+            .child(Nearby::new(("tools", number), group).instead_of(mark.or(time)).child(more))
             .into_any_element()
     }
 
@@ -845,28 +843,6 @@ enum Deed {
     TakeOut,
     Archive(bool),
     Delete,
-}
-
-/// What the end of a row shows until the pointer is over it and its buttons take the place.
-fn at_rest(group: SharedString, mark: AnyElement) -> Div {
-    div().flex_none().group_hover(group, |this| this.opacity(0.)).child(mark)
-}
-
-/// Buttons at the end of a row, which are there while the pointer is over it.
-fn tools<const N: usize>(group: SharedString, buttons: [Button; N], is_here: bool, cx: &App) -> Div {
-    let c = &cx.style().colors;
-    // They cover the end of a long name, on the ground that the row has.
-    let ground = if is_here { c.here } else { c.flyout };
-    div()
-        .absolute()
-        .right(px(3.))
-        .top_0()
-        .bottom_0()
-        .flex()
-        .items_center()
-        .opacity(0.)
-        .group_hover(group, |this| this.opacity(1.))
-        .child(div().flex().rounded(px(6.)).bg(ground).children(buttons))
 }
 
 /// Those whose name has all of the words, also when they were put away.

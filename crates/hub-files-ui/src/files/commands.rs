@@ -8,7 +8,9 @@ use super::{Explorer, deeds::Deed, habits::View, keys::keys, order::Column, plac
 use crate::pick::{self, Wanted};
 
 /// With less room than this, the menus have what is not needed all the time.
-const ROOM_FOR_ALL: f32 = 520.;
+const ROOM_FOR_ALL: f32 = 640.;
+/// With less than this, the last one has the views as well.
+const ROOM_FOR_VIEWS: f32 = 520.;
 
 const VIEWS: [(&str, &str, Icon); 4] = [
     ("Extra large icons", "Ctrl+Shift+1", Icon::Named("large-icons")),
@@ -22,8 +24,11 @@ const SORTS: [(&str, Column); 4] =
 impl Explorer {
     pub fn with_tools(&self, toolbar: Toolbar, room: f32, cx: &mut Context<Self>) -> Toolbar {
         let has_room = room >= wide(ROOM_FOR_ALL).as_f32();
-        let views = Tools::new().tool(self.view_menu(cx));
-        let toolbar = toolbar.right(if has_room { views.tool(self.sort_menu(cx)) } else { views });
+        // Otherwise the name of the folder needs the room.
+        let shows_views = self.here == Where::Trash || room >= wide(ROOM_FOR_VIEWS).as_f32();
+        let views = shows_views.then(|| Tools::new().tool(self.view_menu(cx)));
+        let views = views.map(|views| if has_room { views.tool(self.sort_menu(cx)) } else { views });
+        let toolbar = views.into_iter().fold(toolbar, Toolbar::right);
         // While a frame is drawn, they would only flicker.
         let files = if self.lasso.is_some() { Vec::new() } else { self.all_chosen() };
         let able = if files.is_empty() { Vec::new() } else { self.deeds(&files, cx) };
@@ -45,7 +50,7 @@ impl Explorer {
         }
         let tools = Tools::new().tool(self.new_menu(cx));
         let tools = if has_room { tools.tool(button(Deed::Share, cx)).tool(button(Deed::Trash, cx)) } else { tools };
-        toolbar.right(tools.tool(self.more_menu(cx)))
+        toolbar.right(tools.tool(self.more_menu(!shows_views, cx)))
     }
 
     fn new_menu(&self, cx: &mut Context<Self>) -> Menu {
@@ -90,6 +95,13 @@ impl Explorer {
 
     /// How the files are shown, and whether there are details of the chosen one beside them.
     fn view_menu(&self, cx: &mut Context<Self>) -> Menu {
+        let (now, views, pick) = self.views(cx);
+        let button = Button::icon_only("view", VIEWS[now].2, "View");
+        menu("view-menu", button, Anchor::TopLeft, views, pick)
+    }
+
+    /// Which view it is now, all of them, and what happens when somebody selects one.
+    fn views(&self, cx: &mut Context<Self>) -> (usize, Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + use<>) {
         let look = self.look(cx);
         let now = View::ALL.iter().position(|view| *view == look.view).unwrap_or(1);
         let views = VIEWS.into_iter().enumerate().map(|(index, (name, shortcut, icon))| {
@@ -107,15 +119,24 @@ impl Explorer {
                 None => page.turn_aside(cx),
             });
         };
-        let button = Button::icon_only("view", VIEWS[now].2, "View");
-        menu("view-menu", button, Anchor::TopLeft, views.chain([aside]).collect(), pick)
+        (now, views.chain([aside]).collect(), pick)
     }
 
-    fn more_menu(&self, cx: &mut Context<Self>) -> Menu {
-        let (options, pick) = match self.chosen.is_empty() {
+    fn more_menu(&self, with_views: bool, cx: &mut Context<Self>) -> Menu {
+        let (mut options, pick) = match self.chosen.is_empty() {
             true => self.offers_of_nothing(cx),
             false => self.offers_of_chosen(cx),
         };
-        menu("more-menu", Button::icon_only("more", Icon::More, "More"), Anchor::TopRight, options, pick)
+        let before = options.len();
+        let (_, mut views, look_as) = self.views(cx);
+        if with_views {
+            views[0] = views[0].clone().heading("View");
+            options.extend(views);
+        }
+        let button = Button::icon_only("more", Icon::More, "More");
+        menu("more-menu", button, Anchor::TopRight, options, move |index, window, cx| match index.checked_sub(before) {
+            Some(view) => look_as(view, window, cx),
+            None => pick(index, window, cx),
+        })
     }
 }

@@ -16,8 +16,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar,
-    page_column, screen, smooth, switch,
+    ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
+    Toolbar, page_column, screen, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -450,7 +450,7 @@ impl Render for Editor {
                 });
             })
         });
-        let content = div().id("wiki-editor").size_full().scrolls().px(px(28.)).pt(px(20.)).pb(px(48.)).child(
+        let content = div().id("wiki-editor").size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(48.)).child(
             page_column()
                 .gap(px(16.))
                 .child(smooth("trouble").children(trouble))

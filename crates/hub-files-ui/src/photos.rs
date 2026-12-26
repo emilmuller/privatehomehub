@@ -35,7 +35,7 @@ use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
     Notice, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, give_up_lasso, high,
     is_searching, lasso, list_room, motion::Rise, on_scrolled, open_menu, page_width, progress_ring, pt, screen, side,
-    side_icon, side_item, side_title, smooth, switch, with_list,
+    side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -111,6 +111,8 @@ type Does = Box<dyn Fn(&mut Photos, &mut Window, &mut Context<Photos>)>;
 const EDGE: f32 = 16.;
 /// Room for the years on the right.
 const RAIL: f32 = 56.;
+/// How high the thumb between them is.
+const THUMB: f32 = 32.;
 /// A narrower window has none for them.
 const ROOM_FOR_YEARS: f32 = 640.;
 /// A photo of earlier years is at least this wide, or its words do not fit.
@@ -194,7 +196,8 @@ pub struct Photos {
     rail: f32,
     /// How high that is what is above the wall and scrolls with it.
     lead: f32,
-    dragging_rail: bool,
+    /// How far below the middle of the thumb somebody holds it.
+    dragging_rail: Option<Pixels>,
     chosen: Chosen,
     /// Says who is in all that are chosen.
     add_who: Entity<AddWho>,
@@ -272,7 +275,7 @@ impl Photos {
             rail: RAIL,
             lead: 0.,
             visit: 0,
-            dragging_rail: false,
+            dragging_rail: None,
             chosen: Chosen::default(),
             add_who,
             lasso: None,
@@ -660,12 +663,10 @@ impl Photos {
     }
 
     /// Between the photos, next to a month or below the last one, somebody can begin to draw a frame around many.
-    /// With Shift, anywhere.
-    fn press_on_nothing(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// With Shift, on a photo as well: there is little room between them.
+    fn begin_frame(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let at = on_scrolled(&self.scroll, event.position);
-        let on_wall = self.is_wall() && self.shown.is_some() && at.y.as_f32() > self.lead;
-        let spot = Bounds::new(at, size(px(0.), px(0.)));
-        if on_wall && (event.modifiers.shift || self.within(spot, window, cx).is_empty()) {
+        if self.is_wall() && self.shown.is_some() && at.y.as_f32() > self.lead {
             let chosen: Vec<Uuid> = self.chosen.iter().copied().collect();
             begin_lasso(self, &self.scroll.clone(), chosen, event, cx);
         }
@@ -1111,10 +1112,9 @@ impl Photos {
                 ));
             }
         }
-        let width = if is_narrow { room - px(270.) } else { (room - px(650.)).clamp(px(150.), px(260.)) };
-        let search = if searches {
-            let search = Field::new(&self.search, "Search").in_toolbar().icon(Icon::Search);
-            div().w(width).child(search)
+        toolbar = if searches {
+            let width = if is_narrow { room } else { wide(240.) };
+            toolbar.search(Field::new(&self.search, "Search").in_toolbar().icon(Icon::Search), width)
         } else {
             let search = Button::icon_only("search", Icon::Search, "Search all photos").on_click(cx.listener(
                 |this, _, window, cx| {
@@ -1122,9 +1122,9 @@ impl Photos {
                     this.search.update(cx, |search, cx| search.focus(window, cx));
                 },
             ));
-            div().child(search)
+            toolbar.right(search)
         };
-        toolbar.right(search).right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone(), cx)))
+        toolbar.right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone(), cx)))
     }
 
     /// Our own first, and then those of each home that shares some.
@@ -1307,11 +1307,12 @@ impl Photos {
                         });
                         let tile = tile(photo, place, being, &self.pictures, on_click, window, cx)
                             .on_mouse_down(MouseButton::Right, on_menu)
-                            // With Shift, a frame begins on a photo too: there is little room between them.
-                            .when(!window.modifiers().shift && !photo.away, |tile| {
-                                tile.on_drag(self.dragged(id, &all_chosen), |files, held, _, cx| {
+                            .map(|tile| match window.modifiers().shift {
+                                true => tile.on_mouse_down(MouseButton::Left, cx.listener(Self::begin_frame)),
+                                false if photo.away => tile,
+                                false => tile.on_drag(self.dragged(id, &all_chosen), |files, held, _, cx| {
                                     cx.new(|_| files.held(held))
-                                })
+                                }),
                             });
                         elements.push(tile.into_any_element());
                     }
@@ -1354,44 +1355,49 @@ impl Photos {
         let thumb = (offset / most).clamp(0., 1.) * track;
         let month = self.layout.month_at(offset - lead + 100.);
         let origin = self.scroll.bounds().origin.y.as_f32() + 24.;
-        let jump = move |this: &mut Self, y: Pixels, cx: &mut Context<Self>| {
-            this.scroll_to((y.as_f32() - origin) / track * most);
-            cx.notify();
-        };
+        let is_dragged = self.dragging_rail.is_some();
+        let color = if is_dragged { style.colors.accent } else { style.colors.text_disabled };
+        let lit = if is_dragged { color } else { style.colors.text_tertiary };
         Some(
             div()
                 .id("years")
                 .group("years")
                 .absolute()
-                .top(px(24.))
+                // Half of the thumb goes beyond both ends.
+                .top(px(24. - THUMB / 2.))
                 .right_0()
                 .w(px(self.rail + 8.))
-                .h(px(track))
+                .h(px(track + THUMB))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, event: &gpui_kit::MouseDownEvent, _, cx| {
-                        this.dragging_rail = true;
-                        jump(this, event.position.y, cx);
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        let from_middle = event.position.y - px(origin + thumb);
+                        // The thumb stays where somebody takes it. Anywhere else it comes to the pointer.
+                        let is_on_thumb = from_middle.abs() <= px(THUMB / 2.);
+                        this.dragging_rail = Some(if is_on_thumb { from_middle } else { px(0.) });
+                        this.drag_rail(event.position.y);
+                        cx.notify();
                     }),
                 )
                 .children(years.into_iter().filter(|_| self.rail > EDGE).map(|(year, y)| {
-                    div().absolute().right(px(16.)).top(px(y)).text_caption(&style).child(year.to_string())
+                    div().absolute().right(px(16.)).top(px(y + THUMB / 2.)).text_caption(&style).child(year.to_string())
                 }))
                 .child(
                     div()
                         .absolute()
-                        .right(px(6.))
-                        .top(px(thumb - 16.))
-                        .w(px(4.))
-                        .h(px(32.))
+                        .right(px(4.))
+                        .top(px(thumb))
+                        .w(px(6.))
+                        .h(px(THUMB))
                         .rounded_full()
-                        .bg(if self.dragging_rail { style.colors.accent } else { style.colors.text_disabled }),
+                        .bg(color)
+                        .group_hover("years", move |this| this.bg(lit)),
                 )
-                .children(month.filter(|_| self.dragging_rail).map(|month| {
+                .children(month.filter(|_| is_dragged).map(|month| {
                     div()
                         .absolute()
                         .right(px(22.))
-                        .top(px(thumb - 18.))
+                        .top(px(thumb + THUMB / 2. - 18.))
                         .px(px(14.))
                         .h(high(36.))
                         .flex()
@@ -1405,6 +1411,14 @@ impl Photos {
                         .child(month.strftime("%B %Y").to_string())
                 })),
         )
+    }
+
+    /// Goes to where the rail is held.
+    fn drag_rail(&mut self, y: Pixels) {
+        let Some(from_middle) = self.dragging_rail else { return };
+        let view = self.scroll.bounds();
+        let share = (y - from_middle - view.origin.y - px(24.)) / (view.size.height - px(48.));
+        self.scroll_to(share * self.scroll.max_offset().y.as_f32());
     }
 
     /// What can be done with the chosen photos.
@@ -1543,7 +1557,7 @@ impl Photos {
                     cx.stop_propagation();
                 }
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
+            .on_background_mouse_down(cx.listener(Self::begin_frame))
             .child(content);
         let over = div().relative().flex_1().min_h_0().child(wall);
         over.children(lasso(self.lasso.as_ref(), cx)).children(self.rail(cx))
@@ -1983,13 +1997,10 @@ impl Render for Photos {
             .on_key_down(cx.listener(Self::on_key))
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .on_mouse_move(cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
-                if this.dragging_rail {
-                    if event.pressed_button != Some(MouseButton::Left) {
-                        this.dragging_rail = false;
-                    } else {
-                        let view = this.scroll.bounds();
-                        let share = (event.position.y - view.origin.y - px(24.)) / (view.size.height - px(48.));
-                        this.scroll_to(share * this.scroll.max_offset().y.as_f32());
+                if this.dragging_rail.is_some() {
+                    match event.pressed_button {
+                        Some(MouseButton::Left) => this.drag_rail(event.position.y),
+                        _ => this.dragging_rail = None,
                     }
                     cx.notify();
                 }
@@ -1997,7 +2008,7 @@ impl Render for Photos {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.dragging_rail = false;
+                    this.dragging_rail = None;
                     cx.notify();
                 }),
             )
