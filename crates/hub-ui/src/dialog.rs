@@ -23,7 +23,7 @@ use crate::{
     glide::glides,
     ground::ground,
     motion::DIMS,
-    smooth::take_to_come,
+    smooth::{limit_to_come, take_to_come},
     style::Follows,
     style::wide,
     taskbar::share_taskbar_group,
@@ -343,9 +343,13 @@ impl DialogWindow {
     }
 }
 
-/// The most that fits on the screen.
+/// How high it can get. It stays where it is, so it only grows as far as the screen goes below it. Somebody who has moved it
+/// further down keeps what they saw.
 fn most(window: &Window, cx: &App) -> Pixels {
-    window.display(cx).map_or(px(720.), |display| display.visible_bounds().size.height - px(80.))
+    let Some(display) = window.display(cx) else { return px(720.) };
+    let screen = display.visible_bounds();
+    let below = screen.bottom() - px(8.) - window.bounds().top();
+    below.max(window.viewport_size().height).min(screen.size.height - px(80.))
 }
 
 impl Render for DialogWindow {
@@ -448,8 +452,11 @@ pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
 /// What a dialog asks. Scrolls if the screen is too small for it, so that the buttons under it always stay in view.
 pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
     let most = dialog_room(window, cx).height;
+    // What still opens in there makes the window no higher than this.
+    let limit = canvas(move |bounds, _, _| limit_to_come(most - bounds.size.height), |_, (), _, _| ());
     // Rings around whatever has the focus need a little room at the sides.
-    div().id("dialog-content").max_h(most).mx(px(-6.)).px(px(6.)).scrolls().child(content)
+    let content = div().id("dialog-content").max_h(most).px(px(6.)).scrolls().child(content);
+    div().relative().mx(px(-6.)).child(content).child(limit.absolute().inset_0())
 }
 
 /// The buttons at the end of a dialog: `main` does it and is the last one, `other` leaves it. `aside` stands on the

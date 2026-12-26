@@ -5,12 +5,14 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, failure, online, open_address};
-use hub_client::protocol::features::{FeatureRequest, KnownIssue, NewIssue, PrivateKind, PrivateWord, private_in};
+use hub_client::protocol::features::{FeatureRequest, KnownIssue, NewIssue, PrivateWord, private_in};
 use hub_ui::{
     ActiveStyle, Button, Field, Kind, Link, LongField, Notice, Style, StyledText, Tone, close_dialog, dialog_buttons,
     open_dialog, progress_ring, smooth,
 };
 use uuid::Uuid;
+
+use crate::has_private;
 
 pub fn create(request: &FeatureRequest, repository: String, window: &mut Window, cx: &mut App) {
     let id = request.id;
@@ -126,15 +128,7 @@ impl Issue {
     /// What somebody may not want everyone to know.
     fn warning(&self, cx: &App) -> Option<Notice> {
         let text = format!("{}\n{}", self.title.read(cx).value(), self.body.read(cx).value());
-        let found = private_in(&text, &self.private);
-        let what = |private: &PrivateWord| match private.is {
-            PrivateKind::Name => format!("{}, the name of someone at home", private.word),
-            PrivateKind::Address => format!("{}, a part of your address", private.word),
-            PrivateKind::Email => format!("{}, an email address", private.word),
-            PrivateKind::Phone => format!("{}, a phone number", private.word),
-        };
-        let list: Vec<String> = found.iter().map(what).collect();
-        (!list.is_empty()).then(|| Notice::new(Tone::Caution, "This text has private details").text(list.join("\n")))
+        has_private(&private_in(&text, &self.private))
     }
 
     fn similar(&self, style: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {

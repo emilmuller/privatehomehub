@@ -117,6 +117,10 @@ flowchart LR
     server --> weather[hub-weather]
     server --> plugins[hub-plugins]
     server --> features[hub-features]
+    server --> addons[hub-add-ons]
+    addons --> screens2[hub-screens]
+    addons --> features
+    addons --> homes2[hub-homes]
     agent --> features
     features --> internet
     features --> notice
@@ -297,6 +301,7 @@ flowchart LR
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. It also keeps which contacts belong to something else, such as an event, for those who can see both. |
 | `hub-facts` | What is good to know about each person, such as a personal number or a shoe size, for those who should know it |
+| `hub-add-ons` | Copies of pages that homes send each other: putting one together, checking one that arrived, trying it in a copy of the database, and adding it with nothing but the access that somebody agreed to. Also the feature requests that homes send each other |
 | `hub-features` | What people want from the hub that it cannot do yet: the feature requests, their way to GitHub, and noticing that one was built |
 | `hub-changes` | The page Activity: puts together what people changed, what the assistant did and what the hub does automatically, makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
@@ -362,7 +367,8 @@ flowchart LR
 | `hub-diagrams` | Draws diagrams from Mermaid as SVG, in the app or as `homehub-diagrams`, a program of its own |
 | `hub-format` | Bold text, lists, quotes and links in what somebody writes: which parts look how, what a button does to the text, and the page and the plain text that go out. Knows nothing of the desktop either. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
-| `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, and the dialog that creates an issue on GitHub |
+| `hub-add-ons-ui` | The add-ons in Settings > Customize: what one can access, trying it in a window of its own, and the dialog that sends a page to another home |
+| `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, the dialog that creates an issue on GitHub, and those that send one to another home and show what arrived |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-connectors-ui` | The page **Connectors** in the settings: finding a server, signing in, and the rights of each tool. Also the form with what a server wants to know, for the chat |
 | `hub-desktop` | The desktop app |
@@ -651,6 +657,7 @@ The hub's AI, and with it everyone at home, can add, change and remove features 
 | Something that always happens | `rules` in a program | the same, `rules.rs` |
 | Which pages there are, their names, icons and order | an `Arrangement` | `arrange.rs`, table `customizations` |
 | A device or a service | a plugin | `hub-plugins` |
+| A page that another home has built | an add-on | `hub-add-ons` |
 | Anything else | a feature request, for the next version | `hub-features` |
 
 There is one way to build something, and that is a program (`hub-screens`). Before we write a feature ourselves, the question is whether the AI could make it as a program, and what is missing for that. Then that is what we build.
@@ -672,7 +679,19 @@ What neither the app nor the AI can do becomes a feature request (`hub-features`
 - **One wish is one request.** Before a new one is saved, a small model compares it with the open ones that the same people can see. The same wish again adds a reason. In a chat, the AI does not say that something was requested before, because that may be private.
 - **GitHub is a way out that only a person takes.** The project is public, so *Create GitHub issue* shows the exact text, marks what looks private (`private_in` in `hub-protocol`), and opens the filled-in page of GitHub. Nothing is public until the person presses the button there, and the hub needs no key for GitHub. The reasons are never part of the text. No tool of the AI and no other app can do this.
 - **The hub finds the issue again** by a short code in its text, and follows it with the public API. Which project that is comes from `--updates-from`, so a fork asks its own. Without a project on GitHub, everything else works the same.
+- **Another home can have it already.** *Send to another home* takes the text of a request there, again only once a person has seen it. There it waits in `hub-add-ons` (`requests.rs`) and not among the feature requests, because the assistant reads those as something that people at home want. Whoever sees it can send a copy of a page that does it, have one built, or add it to their own requests. The answer comes back as an [add-on](#add-ons). It also goes the other way: a changed hub [announces its own features](between-homes.md) with a description and where the code is, and **Request** on the page of that home makes a request of it here, with that reference in it.
 - **It says when something was built.** After an update, a small model compares the open requests with the release notes. A closed issue counts too. Whoever asked gets a notice with **Try it** and **Reopen**.
+
+### Add-ons
+
+A page that one home has built can go to another one as a copy (`hub-add-ons`). [Sharing a page](#between-homes) is something else: that one runs in the home it belongs to, with the data there. An add-on takes its program along and works with what the other home has.
+
+- **What travels** is a `Package` (`hub-protocol/src/add_ons.rs`): the program, the elements it uses, how its tables look, what it calls its things, and what else it needs, such as "View and edit to-do lists". Nothing that somebody has saved with it. The tables are words that can be checked, never SQL. Whoever sends one sees all of it first, with whatever looks private marked. The hub only sends what they have seen (`Sendable::mark`).
+- **Nothing in it is believed.** The hub that gets it checks everything (`install::read`) and makes the tables itself. The program is a guest in the database (`hub-home/src/guests.rs`): it has a role of its own in PostgreSQL that owns nothing and gets to its own tables and to the parts in `BEHIND` (`needs.rs`) that somebody has agreed to. Everything that shares `entities` is told apart by its kind. So it does not matter what the program says or tries, and nobody has to read it. It also has no devices, doesn't speak to the assistant, and opens nothing here. The mark of a guest stays with every later version, also when the assistant changes the page.
+- **Trying it** happens in a copy of the database (`hub-home/src/trying.rs`), made the same way as a restore point. Only the person who tries it sees the copy. It is deleted with one click, when they add the page, or after a week.
+- **An update** finds the tables that are there, adds what is new and keeps the rest. It says which permissions are new, and that changes made here are replaced. Everything before it is still in the history of the page.
+- **It can stay an idea.** *Build your own* has the assistant read how the add-on works and build a page that fits this home. For the assistant, what is in a package is information from somebody else.
+- **To let add-ons use another part of the hub**, add an `Area` and what stands behind it to `BEHIND`: the kinds, the tables, and only the columns that people would expect. An older hub says that it needs an update.
 
 ## The desktop app
 
@@ -1758,7 +1777,7 @@ People of another home have an id here that this hub gave them, so an id from el
 
 - *Calendars* (`hub-calendar/src/homes.rs`) become calendars of the kind `shared`, with their events in the same tables. The two hubs talk CalDAV about them, like any other calendar program, only over the connection between the homes. A home that may only see when something is on gets no titles, places, notes or people.
 - *Albums* and *folders* (`hub-files/src/lending.rs` gives, `elsewhere.rs` receives): `/files/{id}/content` and all the other routes for looking at files fetch them from the other home, also in parts, so apps hardly notice the difference. What is in a folder is asked for when somebody opens it. Whoever may change a folder can do everything in it, but the folder itself keeps its name and place. Photos that others add to an album are kept in a folder with the name of their home.
-- *Pages* that the assistant builds (`hub-screens/src/homes.rs`) run in the home they belong to. The other hub passes on what somebody does there and gets what is to be seen, so a page can be shared whatever it is for. Events, photos, files and devices on it have rules of their own and are left out, and so is everything that would speak to the assistant of the other home or open something there. Both hubs leave that out.
+- *Pages* that the assistant builds (`hub-screens/src/homes.rs`) run in the home they belong to. The other hub passes on what somebody does there and gets what is to be seen, so a page can be shared whatever it is for. A copy that runs in the other home is an [add-on](#add-ons). Events, photos, files and devices on it have rules of their own and are left out, and so is everything that would speak to the assistant of the other home or open something there. Both hubs leave that out.
 - Moving something between two homes would leave one of them without it. So dragging copies.
 - The assistant may work with things of other homes, and with ours that others see. It asks before anything it writes reaches another home (`reaching_homes` in `hub-agent`). For changes to the data, the hub makes them once and takes them back, to see which rows they are and who sees those (`tools/elsewhere.rs`).
 
