@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use hub_protocol::{Audience, Location, calendar::*, changes::DeletedBy};
+use hub_protocol::{Audience, calendar::*, changes::DeletedBy};
 use jiff::{ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -162,19 +162,6 @@ impl Session {
     pub async fn touch_provided(&self, calendar: Uuid, touch: &TouchProvided) -> Result<(), Error> {
         let path = format!("/calendars/{calendar}/touch");
         self.send(Method::POST, &path, |request| request.json(touch)).await.map(drop)
-    }
-
-    /// The places elsewhere that this person sees next to their own hours.
-    pub async fn world_places(&self) -> Result<Vec<WorldPlace>, Error> {
-        self.get("/calendar/places").await
-    }
-
-    pub async fn add_world_place(&self, location: &Location) -> Result<(), Error> {
-        self.send(Method::POST, "/calendar/places", |request| request.json(location)).await.map(drop)
-    }
-
-    pub async fn remove_world_place(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/calendar/places/{id}"), |request| request).await.map(drop)
     }
 
     /// The countries whose public holidays the hub knows.

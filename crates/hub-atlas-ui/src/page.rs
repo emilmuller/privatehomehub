@@ -10,14 +10,15 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EntityId, Hsla, Pixels, SharedString, Subscription, Task, Window, div, px, rgb};
 use hub_app::{
-    Account, Hit, HomeLocation, Loaded, can_undo, failure, gone, icon_of, keep_in, on_change, online, says_nothing,
+    Account, Hit, HomeLocation, Loaded, PLACE_TOPICS, can_undo, failure, gone, icon_of, keep_in, on_change, online,
+    says_nothing,
 };
 use hub_calendar_ui::Tint;
 use hub_client::{
     Error, Session,
     protocol::{
         Audience, ChangePlace, FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace,
-        SavedPlace,
+        SavedPlace, ShownIn,
         calendar::{AgendaRequest, Occurrence},
         colors::BLUE,
     },
@@ -45,8 +46,6 @@ const AHEAD: i32 = 30;
 /// In pixels. Photos closer to each other than this are one group.
 const APART: f64 = 74.;
 
-/// What the hub says when saved places changed.
-const PLACES: &[&str] = &["places", "entities"];
 const EVENTS: &[&str] = &["events", "entities", "calendars", "places"];
 
 /// A place that somebody looks at more closely.
@@ -277,7 +276,7 @@ impl MapPage {
             }),
             on_wish(cx, |this, wish, cx| this.fulfil(wish, cx)),
         ];
-        on_change(cx, PLACES, |this, cx| this.fetch_saved(cx));
+        on_change(cx, PLACE_TOPICS, |this, cx| this.fetch_saved(cx));
         on_change(cx, EVENTS, |this, cx| this.fetch_events(cx));
         on_change(cx, &["photos", "files"], |this, cx| this.count_photos(cx));
         let share = cx.new(ShareWhere::new);
@@ -890,7 +889,8 @@ impl MapPage {
 
     pub(crate) fn save(&mut self, place: MapPlace, audience: Audience, cx: &mut Context<Self>) {
         let MapPlace { name, address, latitude, longitude, .. } = place;
-        let new = SavePlace { audience, place: NewPlace { name, address, latitude, longitude, icon: None } };
+        let new =
+            SavePlace { audience, place: NewPlace { name, address, latitude, longitude, icon: None, country: None } };
         let session = Account::session(cx);
         let call = online(cx, async move { session.save_place(&new).await });
         cx.spawn(async move |this, cx| {
@@ -933,6 +933,17 @@ impl MapPage {
         self.arrange(cx);
         let session = Account::session(cx);
         let call = online(cx, async move { session.change_place(id, &ChangePlace { name, icon }).await });
+        self.after(call, cx);
+    }
+
+    pub(crate) fn saved_place(&self, id: Uuid) -> Option<&SavedPlace> {
+        self.saved.ready().and_then(|all| all.iter().find(|saved| saved.id == id))
+    }
+
+    /// Where whoever is signed in sees a saved place besides the map.
+    pub(crate) fn show_in(&mut self, id: Uuid, shown_in: ShownIn, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let call = online(cx, async move { session.show_place(id, shown_in).await });
         self.after(call, cx);
     }
 
@@ -982,13 +993,17 @@ impl MapPage {
             Ok(())
         });
         let words = format!("Removed {}", saved.place.name);
-        let again = SavePlace { audience: saved.audience, place: saved.place };
+        let (again, shown_in) = (SavePlace { audience: saved.audience, place: saved.place }, saved.shown_in);
+        let back = move |session: Session| async move {
+            let saved = session.save_place(&again).await?;
+            session.show_place(saved.id, shown_in).await
+        };
         cx.spawn(async move |this, cx| {
             let answer = call.await;
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(()) => {
                     this.fetch_saved(cx);
-                    gone(words, move |session: Session| async move { session.save_place(&again).await.map(drop) }, cx);
+                    gone(words, back, cx);
                 }
                 Err(error) => {
                     this.trouble = Some(failure(&error, cx));

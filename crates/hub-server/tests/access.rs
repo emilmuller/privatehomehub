@@ -239,7 +239,14 @@ async fn everything_says_who_can_see_it() {
         category: String::new(),
     };
     let fact = emil.save_fact(&fact).await.unwrap().id;
-    let place = NewPlace { name: "School".into(), address: String::new(), latitude: 59.9, longitude: 10.7, icon: None };
+    let place = NewPlace {
+        name: "School".into(),
+        address: String::new(),
+        latitude: 59.9,
+        longitude: 10.7,
+        icon: None,
+        country: None,
+    };
     let place = emil.save_place(&SavePlace { audience: home, place }).await.unwrap().id;
     all.extend([
         ("person", Named::thing(leo), home),

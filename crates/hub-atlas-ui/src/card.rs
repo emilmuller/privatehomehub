@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use hub_app::{ask_for_whom, for_whom};
 use hub_calendar_ui::{open_event, when};
-use hub_client::protocol::Audience;
+use hub_client::protocol::{Audience, SavedPlace, ShownIn};
 use hub_map::Spot;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Picked, StyledText, menu, open_menu, progress_ring, region, side_heading,
@@ -30,6 +30,8 @@ pub enum Act {
     Save,
     Rename(Uuid),
     ChangeIcon(Uuid),
+    /// Everywhere besides the map.
+    ShowIn(Uuid, ShownIn),
     Remove(Uuid),
     Copy,
 }
@@ -81,10 +83,19 @@ impl Render for Card {
     }
 }
 
-fn changes(id: Uuid) -> Vec<(Picked, Act)> {
+fn changes(id: Uuid, saved: Option<&SavedPlace>) -> Vec<(Picked, Act)> {
+    let now = saved.map(|saved| saved.shown_in).unwrap_or_default();
+    // Another click takes it back.
+    let shown_in = |name: &'static str, icon: Icon, what: ShownIn| {
+        let is_there = now.has(what);
+        let then = if is_there { now.without(what) } else { now.and(what) };
+        (Picked::from(name).icon(icon).chosen(is_there), Act::ShowIn(id, then))
+    };
     vec![
         (Picked::from("Rename").icon(Icon::Named("rename")), Act::Rename(id)),
         (Picked::from("Change icon").icon(Icon::Smile), Act::ChangeIcon(id)),
+        shown_in("Show in Weather", Icon::Named("weather"), ShownIn::WEATHER),
+        shown_in("Show in world clock", Icon::Clock, ShownIn::CLOCK),
         (Picked::from("Remove").icon(Icon::Delete), Act::Remove(id)),
     ]
 }
@@ -96,7 +107,7 @@ impl MapPage {
             About::Place(shown) => {
                 let copy = if shown.place.address.is_empty() { "Copy coordinates" } else { "Copy address" };
                 let save = || vec![(Picked::from("Save…").icon(Icon::Named("bookmark")), Act::Save)];
-                let more = shown.saved.map_or_else(save, changes);
+                let more = shown.saved.map_or_else(save, |id| changes(id, self.saved_place(id)));
                 let copy = (Picked::from(copy).icon(Icon::Copy).divided(), Act::Copy);
                 [directions].into_iter().chain(more).chain([copy]).collect()
             }
@@ -130,6 +141,7 @@ impl MapPage {
             }
             (Act::Rename(id), _) => self.rename(id, window, cx),
             (Act::ChangeIcon(id), _) => self.ask_for_icon(id, window, cx),
+            (Act::ShowIn(id, shown_in), _) => self.show_in(id, shown_in, cx),
             (Act::Remove(id), _) => self.remove(id, cx),
             (Act::Copy, About::Place(shown)) => {
                 let place = &shown.place;

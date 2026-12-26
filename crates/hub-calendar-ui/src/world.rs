@@ -2,11 +2,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, PlacePicked, PlaceSearch, failure, online};
-use hub_client::protocol::{
-    Location,
-    calendar::{CalendarContent, WorldPlace},
-};
+use hub_app::{Account, Loaded, PLACE_TOPICS, PlacePicked, PlaceSearch, failure, online, places_in, show_in};
+use hub_client::protocol::{Location, SavedPlace, ShownIn, calendar::CalendarContent};
 use hub_ui::{
     ActiveStyle, Asked, Button, Icon, Notice, Place, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
     open_dialog, region,
@@ -26,13 +23,12 @@ pub struct Elsewhere {
 }
 
 impl Elsewhere {
-    fn new(known: &WorldPlace) -> Option<Self> {
-        let Location { latitude, longitude, .. } = known.location;
+    fn new(saved: &SavedPlace) -> Option<Self> {
         Some(Self {
-            id: known.id,
-            name: known.name.clone().into(),
-            place: Place { latitude, longitude },
-            zone: TimeZone::get(&known.time_zone).ok()?,
+            id: saved.id,
+            name: saved.place.name.clone().into(),
+            place: Place { latitude: saved.place.latitude, longitude: saved.place.longitude },
+            zone: TimeZone::get(saved.time_zone.as_ref()?).ok()?,
         })
     }
 
@@ -57,7 +53,7 @@ fn difference(minutes: i32) -> String {
 impl CalendarPage {
     pub fn load_elsewhere(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let call = online(cx, async move { session.world_places().await });
+        let call = online(cx, places_in(session, ShownIn::CLOCK));
         cx.spawn(async move |this, cx| {
             // Without an answer, the hours here are all there is.
             let Ok(places) = call.await else { return };
@@ -81,11 +77,12 @@ impl CalendarPage {
     }
 }
 
-pub const WHAT_FOR: &str = "Shown next to your own time in the day and week views. Only you see these.";
+pub const WHAT_FOR: &str =
+    "Shown next to your own time in the day and week views. Only you see these. They are also saved places on the map.";
 
 /// Where somebody chooses them.
 pub struct WorldPlaces {
-    known: Loaded<Vec<WorldPlace>>,
+    known: Loaded<Vec<SavedPlace>>,
     suggested: Vec<Location>,
     search: Entity<PlaceSearch>,
     trouble: Option<SharedString>,
@@ -106,9 +103,9 @@ impl WorldPlaces {
     pub fn new(suggested: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
-            &["world_places"],
+            PLACE_TOPICS,
             |this: &mut Self| &mut this.known,
-            |session| async move { session.world_places().await },
+            |session| places_in(session, ShownIn::CLOCK),
         );
         Self { known: Loaded::Loading, suggested, search: Self::field(window, cx), trouble: None, is_dialog: false }
     }
@@ -128,12 +125,13 @@ impl WorldPlaces {
 
     fn add(&mut self, place: Location, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        self.change(online(cx, async move { session.add_world_place(&place).await }), cx);
+        self.change(online(cx, async move { show_in(session, place, ShownIn::CLOCK).await.map(drop) }), cx);
     }
 
-    fn remove(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    /// It stays a saved place.
+    fn remove(&mut self, id: Uuid, shown_in: ShownIn, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        self.change(online(cx, async move { session.remove_world_place(id).await }), cx);
+        self.change(online(cx, async move { session.show_place(id, shown_in).await }), cx);
     }
 
     fn change(&mut self, call: impl Future<Output = Result<(), hub_client::Error>> + 'static, cx: &mut Context<Self>) {
@@ -149,13 +147,13 @@ impl WorldPlaces {
         cx.notify();
     }
 
-    fn row(&self, known: &WorldPlace, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn row(&self, known: &SavedPlace, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let style = cx.style();
         let place = Elsewhere::new(known)?;
-        let (now, id) = (Timestamp::now(), known.id);
+        let (now, id, other) = (Timestamp::now(), known.id, known.shown_in.without(ShownIn::CLOCK));
         let time = region().time(place.zone.to_datetime(now).time());
         let remove = Button::icon_only(SharedString::from(format!("remove-{id}")), Icon::Close, "Remove")
-            .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.remove(id, other, cx)));
         Some(
             div()
                 .flex()
@@ -182,7 +180,7 @@ impl Render for WorldPlaces {
         let style = cx.style();
         let known = self.known.ready().cloned().unwrap_or_default();
         let rows: Vec<_> = known.iter().filter_map(|known| self.row(known, cx)).collect();
-        let is_known = |place: &Location| known.iter().any(|known| known.location.address == place.address);
+        let is_known = |place: &Location| known.iter().any(|known| known.place.is_at(place));
         let suggested =
             self.suggested.iter().enumerate().filter(|(_, place)| !is_known(place)).map(|(index, place)| {
                 let (name, added) = (place.address.split(',').next().unwrap_or_default().to_owned(), place.clone());

@@ -4,12 +4,12 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, EventEmitter, SharedString, Window, div, px};
-use hub_app::{HomeLocation, Loaded};
+use hub_app::{HomeLocation, Loaded, PLACE_TOPICS};
 use hub_client::{
     Session,
     protocol::{
-        Location,
-        calendar::{Country, ReadyMade, WorldPlace},
+        Location, SavedPlace,
+        calendar::{Country, ReadyMade},
     },
 };
 use hub_ui::{ActiveStyle, Choice, Field, Icon, Picture, Scrolls, StyledText, high, search_key};
@@ -26,7 +26,7 @@ pub struct Picked {
 pub struct HolidayPicker {
     countries: Loaded<Vec<Country>>,
     /// Where this person has something to do with, so those are offered first.
-    places: Loaded<Vec<WorldPlace>>,
+    places: Loaded<Vec<SavedPlace>>,
     search: Entity<InputState>,
     pub picked: Picked,
 }
@@ -46,8 +46,8 @@ impl HolidayPicker {
         cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let countries = |session: Session| async move { session.holiday_countries().await };
         Loaded::follow(cx, &[], |this: &mut Self| &mut this.countries, countries);
-        let places = |session: Session| async move { session.world_places().await };
-        Loaded::follow(cx, &[], |this: &mut Self| &mut this.places, places);
+        let places = |session: Session| async move { session.saved_places().await };
+        Loaded::follow(cx, PLACE_TOPICS, |this: &mut Self| &mut this.places, places);
         Self { countries: Loaded::Loading, places: Loaded::Loading, search, picked }
     }
 
@@ -98,9 +98,15 @@ impl HolidayPicker {
         };
         let mut rows = vec![(pick(None, None), home, String::new())];
         for place in self.places.ready().into_iter().flatten() {
-            if let Some((country, region)) = around(countries, &place.location) {
+            if let Some((country, region)) = around(countries, &place.place.location()) {
                 let name = region.map_or(country.name.clone(), |region| format!("{}, {}", region.1, country.name));
-                rows.push((pick(Some(country), region.map(|region| region.0)), name, format!("Near {}", place.name)));
+                let there = pick(Some(country), region.map(|region| region.0));
+                // Many saved places are around home, and one of them is enough.
+                let is_listed = rows.iter().any(|(other, ..)| *other == there);
+                let is_home = country.code == lives_in.map_or("", |home| home.code.as_str()) && region.is_none();
+                if !is_listed && !is_home {
+                    rows.push((there, name, format!("Near {}", place.place.name)));
+                }
             }
         }
         let near = rows.len();
