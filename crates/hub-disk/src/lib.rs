@@ -6,22 +6,14 @@
 
 #[cfg(target_family = "wasm")]
 mod browser;
+#[cfg(not(target_family = "wasm"))]
+mod elsewhere;
 
 #[cfg(target_family = "wasm")]
-pub use browser::{for_now, pick, read, size, to_downloads, write};
+pub use browser::{Passing, create_dir_all, for_now, forget, pick, read, size, to_downloads, write};
 #[cfg(not(target_family = "wasm"))]
-pub use elsewhere::{for_now, size};
+pub use elsewhere::{Passing, forget, size};
 #[cfg(not(target_family = "wasm"))]
-pub use tokio::fs::{read, write};
-
+pub use std::env::temp_dir as for_now;
 #[cfg(not(target_family = "wasm"))]
-mod elsewhere {
-    use std::{io, path::Path};
-
-    /// Where files are that nobody needs for long.
-    pub use std::env::temp_dir as for_now;
-
-    pub async fn size(path: impl AsRef<Path>) -> io::Result<u64> {
-        Ok(tokio::fs::metadata(path).await?.len())
-    }
-}
+pub use tokio::fs::{create_dir_all, read, write};

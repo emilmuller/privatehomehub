@@ -1,13 +1,13 @@
 //! All programs that run on this device. Each one takes memory and time, and a long chat can have many.
 
-
 use gpui_kit::{App, Context, Entity, WeakEntity};
-use hub_app::{keep, online_at_quit, own_folder};
-use hub_browser::{Browsers, Reach};
+use hub_app::{keep, online_at_quit};
 use hub_tasks::Instant;
-use hub_ui::region;
 
-use crate::Runner;
+use crate::{
+    Runner,
+    engine::{self, Browsers},
+};
 
 /// No more than this many run at once. What others show stays, and they begin anew when somebody comes back to them.
 const MOST: usize = 5;
@@ -24,16 +24,13 @@ impl Running {
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
-        let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("programs");
         // The browser would go on without the app.
         cx.on_app_quit(|this: &mut Self, cx| {
             let browsers = this.browsers.clone();
             online_at_quit(cx, async move { browsers.stop().await })
         })
         .detach();
-        // The app speaks English everywhere, with the clock of the country.
-        let language = if region().clock_24 { "en-GB" } else { "en-US" };
-        Self { browsers: Browsers::new(folder, Reach::PUBLIC).speaking(language).loud(), all: Vec::new() }
+        Self { browsers: engine::browsers(cx), all: Vec::new() }
     }
 
     /// Somebody looks at this one now.

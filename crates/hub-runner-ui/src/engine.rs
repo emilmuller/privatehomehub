@@ -6,10 +6,12 @@ use std::{
 };
 
 use futures::future::BoxFuture;
-use gpui_kit::RenderImage;
-use hub_browser::{BrowserError, Browsers, Files, Sealed, Sight, Size, View};
+use gpui_kit::{App, RenderImage};
+use hub_app::own_folder;
+use hub_browser::{Files, Reach, Sight, View};
+pub(crate) use hub_browser::{BrowserError, Browsers, Held, MouseButton, Press, Sealed, Size, in_browsers};
 use hub_sealed::{Begin, FILES, FONTS, LETTERS, LIBRARIES, Said};
-use hub_ui::{TEXT_FONTS, blue_first};
+use hub_ui::{TEXT_FONTS, blue_first, region};
 use image::ImageReader;
 use tokio::sync::{
     broadcast::{self, error::RecvError},
@@ -36,6 +38,13 @@ pub enum Wanted {
 
 /// Brings something from the hub, if the program may have it.
 pub type Bring = Arc<dyn Fn(Wanted) -> BoxFuture<'static, Option<Vec<u8>>> + Send + Sync>;
+
+pub(crate) fn browsers(cx: &App) -> Browsers {
+    let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("programs");
+    // The app speaks English everywhere, with the clock of the country.
+    let language = if region().clock_24 { "en-GB" } else { "en-US" };
+    Browsers::new(folder, Reach::PUBLIC).speaking(language).loud()
+}
 
 pub(crate) async fn start(
     browsers: Browsers,

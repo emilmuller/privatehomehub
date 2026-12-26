@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use crate::lock;
+use crate::player::lock;
 
 const CHUNK: u64 = 512 << 10;
 /// How many chunks are read ahead, and how many are kept that were played already.

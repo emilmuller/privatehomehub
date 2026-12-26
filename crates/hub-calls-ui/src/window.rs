@@ -1,6 +1,6 @@
 //! The window of a call. Whoever is at the other end fills it, and everything else gets out of the way after a moment.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -12,7 +12,6 @@ use hub_app::{For, app_id, awaited, go_to, on_awaited, plain_frame};
 use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
 use hub_colors::Hue;
-use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, OnGlass, Picked, Sign, Style,
     StyledText, TitleBar, app_window_options, by_night, colors_of, glass, high, keep_on_top, motion::Appears,

@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare, WhoPicked, add_to_do,
-    add_to_do_button, can_have_widgets, failure, on_change, online, share, show, words,
+    add_to_do_button, ask_where_to, can_have_widgets, failure, on_change, online, share, show, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -817,14 +817,13 @@ impl Viewer {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(details) = self.details.ready().filter(|_| !self.stale) else { return };
-        let folder = std::env::home_dir().unwrap_or_default();
-        let asked = cx.prompt_for_new_path(&folder, Some(&details.file.name));
+        let asked = ask_where_to(&details.file.name, cx);
         let session = Account::session(cx);
         let id = self.current();
         // An iPhone photo that moves is only whole with its video beside it, by the same name.
         let video = details.file.motion;
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = asked.await else { return };
+            let Some(path) = asked.await else { return };
             let save = async move {
                 if let Some(video) = video {
                     save_beside(&session, video, &path).await?;
@@ -2088,8 +2087,8 @@ async fn save_beside(session: &Session, video: Uuid, photo: &Path) -> Result<(),
     let video = session.file(video).await?;
     let ending = Path::new(&video.name).extension().unwrap_or("mov".as_ref()).to_owned();
     let mut to = photo.with_extension(&ending);
-    match tokio::fs::metadata(&to).await {
-        Ok(there) if there.len() == video.size => return Ok(()),
+    match hub_disk::size(&to).await {
+        Ok(there) if there == video.size => return Ok(()),
         Ok(_) => {
             let name = photo.file_stem().unwrap_or_default().to_string_lossy();
             to = photo.with_file_name(format!("{name} (movement)")).with_extension(&ending);

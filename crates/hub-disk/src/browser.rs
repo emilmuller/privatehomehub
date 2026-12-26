@@ -63,9 +63,12 @@ fn document() -> Result<Document, JsValue> {
     web_sys::window().and_then(|window| window.document()).ok_or(JsValue::NULL)
 }
 
+fn next() -> u32 {
+    NEXT.replace(NEXT.get() + 1)
+}
+
 fn keep(file: File) -> PathBuf {
-    let number = NEXT.replace(NEXT.get() + 1);
-    let path = Path::new("/picked").join(number.to_string()).join(file.name());
+    let path = Path::new("/picked").join(next().to_string()).join(file.name());
     HERE.with_borrow_mut(|here| here.insert(path.clone(), file.into()));
     path
 }
@@ -86,6 +89,36 @@ fn at(path: &Path) -> io::Result<Blob> {
 /// Where files are that nobody needs for long.
 pub fn for_now() -> PathBuf {
     "/for-now".into()
+}
+
+/// Folders are only the beginnings of paths.
+pub async fn create_dir_all(_: impl AsRef<Path>) -> io::Result<()> {
+    Ok(())
+}
+
+/// Removes a folder with everything in it.
+pub fn forget(folder: impl AsRef<Path>) {
+    HERE.with_borrow_mut(|here| here.retain(|path, _| !path.starts_with(&folder)));
+}
+
+/// A folder for as long as this is there.
+pub struct Passing(PathBuf);
+
+impl Passing {
+    pub fn new() -> io::Result<Self> {
+        Ok(Self(for_now().join(next().to_string())))
+    }
+
+    /// Where a file of this name goes.
+    pub fn join(&self, name: impl AsRef<Path>) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Passing {
+    fn drop(&mut self) {
+        forget(&self.0);
+    }
 }
 
 pub async fn size(path: impl AsRef<Path>) -> io::Result<u64> {

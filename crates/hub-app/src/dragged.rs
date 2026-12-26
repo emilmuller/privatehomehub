@@ -48,8 +48,7 @@ impl DraggedFiles {
                     continue;
                 }
                 let folder = for_a_moment().join(id.to_string());
-                #[cfg(not(target_family = "wasm"))]
-                tokio::fs::create_dir_all(&folder).await.map_err(|_| Error::Protocol)?;
+                hub_disk::create_dir_all(&folder).await.map_err(|_| Error::Protocol)?;
                 let path = folder.join(crate::open::safe_name(&file.name));
                 session.download(id, &path).await?;
                 paths.push(path);
@@ -67,7 +66,7 @@ pub fn for_a_moment() -> PathBuf {
 
 /// What was brought to this computer is of no use any more once somebody leaves, and nobody else should find it.
 pub(crate) fn clean() {
-    let _ = std::fs::remove_dir_all(for_a_moment());
+    hub_disk::forget(for_a_moment());
 }
 
 impl Render for DraggedFiles {

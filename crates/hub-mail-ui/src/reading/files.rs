@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, ObjectFit, Role, SharedString, Window, div, img, px};
-use hub_app::{Account, ask_folder, open, words::size};
+use hub_app::{Account, ask_folder, ask_where_to, open, words::size};
 use hub_client::{
     Error,
     protocol::{
@@ -109,12 +109,10 @@ impl Reading {
 
     /// Asks where on this computer they should go.
     fn download(&mut self, mail: Uuid, files: Vec<MailFile>, window: &Window, cx: &mut Context<Self>) {
-        let home = std::env::home_dir().unwrap_or_default();
-        let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
         let paths = match files.as_slice() {
             [file] => {
-                let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&file.name)));
-                cx.spawn(async move |_, _| Some(vec![asked.await.ok()?.ok()??]))
+                let asked = ask_where_to(&file.name, cx);
+                cx.spawn(async move |_, _| Some(vec![asked.await?]))
             }
             files => {
                 let names: Vec<_> = files.iter().map(|file| file.name.clone()).collect();

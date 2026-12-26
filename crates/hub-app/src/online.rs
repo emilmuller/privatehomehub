@@ -91,10 +91,11 @@ fn run<T: Send + 'static>(coming: Option<Coming>, cx: &App, call: impl Future<Ou
         drop(coming);
         match answer {
             Ok(answer) => answer,
-            // The app is about to be gone.
-            Err(error) if error.is_cancelled() => pending().await,
             // A bug inside of the call.
-            Err(error) => std::panic::resume_unwind(error.into_panic()),
+            #[cfg(not(target_family = "wasm"))]
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            // The app is about to be gone.
+            Err(_) => pending().await,
         }
     })
 }

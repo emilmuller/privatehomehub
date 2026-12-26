@@ -10,17 +10,22 @@ publish.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
-hub-browser.workspace = true
 hub-client.workspace = true
 hub-sealed.workspace = true
+hub-tasks.workspace = true
 hub-ui.workspace = true
 image.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-hub-tasks.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+hub-browser.workspace = true
 hub-disk.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+thiserror.workspace = true
 
 [lints]
 workspace = true

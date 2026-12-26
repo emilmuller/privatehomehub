@@ -10,7 +10,7 @@ use std::{
 use hub_media::{Film, Shot};
 use hub_sound::Frame;
 
-use crate::{Status, lines::Lines, lock};
+use crate::{Status, lines::Lines, player::lock};
 
 /// How much memory pictures may take that wait to be shown.
 const ROOM: usize = 200 << 20;

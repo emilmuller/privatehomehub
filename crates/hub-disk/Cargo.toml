@@ -8,6 +8,7 @@ publish.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { workspace = true, features = ["fs"] }
+uuid.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 futures.workspace = true

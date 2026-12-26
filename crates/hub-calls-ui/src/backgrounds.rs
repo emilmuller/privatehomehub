@@ -4,11 +4,11 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use gpui_kit::App;
 use hub_media::MediaError;
-use hub_tasks::SystemTime;
 use image::imageops::FilterType;
 use uuid::Uuid;
 
