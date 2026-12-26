@@ -29,7 +29,7 @@ impl SetUp {
             return Ok(vec![]);
         }
         let left = |id: &str, name: &str, why: &str| {
-            let offer = Offer::new(HomeThing::new(HomeKind::SetUp, id), name, &[HomeSize::Small]);
+            let offer = Offer::new(HomeThing::new(HomeKind::SetUp, id), name, &[HomeSize::Medium]);
             offer.facts(why).worth(Worth::Useful, why)
         };
         let mut offers = Vec::new();

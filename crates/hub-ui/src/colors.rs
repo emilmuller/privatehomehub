@@ -315,7 +315,7 @@ impl Colors {
             control: white(0.14),
             control_hover: white(0.22),
             control_pressed: white(0.3),
-            control_border: white(0.12),
+            control_border: white(0.),
             field: white(0.1),
             field_focused: clear(BLACK, 0.4),
             field_edge: white(0.22),
@@ -323,6 +323,9 @@ impl Colors {
             subtle_pressed: white(0.18),
             here: white(0.18),
             divider: white(0.12),
+            // What lies there is a part of the picture that got lighter. It has no edge.
+            card: white(0.12),
+            card_border: white(0.),
             focus_outer: white(0.95),
             focus_inner: clear(BLACK, 0.6),
             ..self.clone()

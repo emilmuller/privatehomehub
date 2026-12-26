@@ -2,7 +2,7 @@
 //!
 //! Every part of the hub offers what it has: the weather, the next events, a photo. The assistant chooses what of it
 //! somebody sees at a moment, in which order and how large, and without one a few plain rules do. Nothing has a place of
-//! its own. What somebody decides by hand always counts more, see [`HomeWish`].
+//! its own. People say what they always or never want to see there, see [`HomeWish`], and leave the rest to the hub.
 //!
 //! Anybody in the room can look at it, so nothing private is ever offered.
 
@@ -64,8 +64,6 @@ pub enum HomeKind {
     Day,
     /// What somebody should do something about. The id is the one of the notice.
     Notice,
-    /// That there is something private to look at, but not what.
-    Private,
     /// The next events.
     Upcoming,
     /// Everyone's day as a line.
@@ -90,11 +88,11 @@ pub enum HomeKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HomeSize {
-    /// One tile: a number, or a picture and two lines.
+    /// One tile: a number, or a picture and a few words.
     Small,
-    /// Two tiles or more, with more to read.
+    /// Two tiles side by side, with more to read.
     Medium,
-    /// Half of the page.
+    /// Four tiles or more.
     Large,
     /// Behind everything else.
     Background,
@@ -110,7 +108,7 @@ impl HomeSize {
 pub struct HomePage {
     /// The most important first.
     pub things: Vec<HomePlaced>,
-    /// What else there is, for whoever wants to choose by hand.
+    /// What else there is, for whoever wants to say something about it.
     pub others: Vec<HomeOther>,
     /// Whether it follows what is going on. Otherwise it stays as it is, except for what is urgent.
     pub automatic: bool,
@@ -122,15 +120,13 @@ pub struct HomePlaced {
     /// What people call it, such as `Weather`.
     pub name: String,
     pub size: HomeSize,
-    /// The sizes it can have.
-    pub sizes: Vec<HomeSize>,
     /// Why it is there, in one sentence for people.
     pub why: String,
     pub by: ChosenBy,
     /// It cannot wait until somebody comes back to Home.
     #[serde(default)]
     pub urgent: bool,
-    /// What somebody said about it by hand.
+    /// What somebody said about it.
     #[serde(default)]
     pub wish: Wish,
 }
@@ -158,18 +154,13 @@ pub enum ChosenBy {
     Rules,
 }
 
-/// What somebody wants of one thing. Whatever is left out is chosen for them.
+/// What somebody wants of one thing. Whatever they leave out is chosen for them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Wish {
     /// Always when there is something to show, or never.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub show: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<HomeSize>,
-    /// How many are before it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub place: Option<u32>,
 }
 
 impl Wish {
@@ -211,7 +202,7 @@ mod tests {
     #[test]
     fn a_wish_says_only_what_somebody_decided() {
         let thing = HomeThing::from(HomeKind::Weather);
-        let wish = HomeWish { thing, wish: Wish { show: Some(true), ..Default::default() } };
+        let wish = HomeWish { thing, wish: Wish { show: Some(true) } };
         let said = serde_json::to_string(&wish).unwrap();
         assert_eq!(said, r#"{"thing":{"kind":"weather"},"show":true}"#);
         assert_eq!(serde_json::from_str::<HomeWish>(&said).unwrap(), wish);

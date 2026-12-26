@@ -2,8 +2,8 @@
 //!
 //! No part of the hub has a place there. Each one [offers](Offers) what it has right now, and says how much that is worth
 //! a look. From everything there is, the assistant chooses what somebody sees, in which order and how large
-//! ([`ask`]). Without an assistant, and until it has answered, plain rules choose ([`choose`]). What somebody decided by
-//! hand always counts more, and what is urgent is always there.
+//! ([`ask`]). Without an assistant, and until it has answered, plain rules choose ([`choose`]). What somebody always
+//! or never wants to see counts more, and what is urgent is always there.
 //!
 //! A choice is made once for each [situation](Fronts::situation): the time of the day, and what there was to show. So Home
 //! looks the same as the last time unless something is different, opens at once, and costs little. The choice for the next
@@ -182,8 +182,8 @@ impl Fronts {
         let is_free = matches!(now.weekday(), Weekday::Saturday | Weekday::Sunday);
         let mut offers: Vec<_> = table.offers.iter().map(|offer| (offer.key(), offer.worth, offer.sizes)).collect();
         offers.sort_unstable();
-        let wishes: BTreeMap<&String, (Option<bool>, _, Option<u32>)> =
-            table.wishes.iter().map(|(name, wish)| (name, (wish.show, wish.size, wish.place))).collect();
+        let wishes: BTreeMap<&String, Option<bool>> =
+            table.wishes.iter().map(|(name, wish)| (name, wish.show)).collect();
         let mut hasher = DefaultHasher::new();
         (offers, wishes, is_free).hash(&mut hasher);
         format!("{}-{:016x}", Part::of(now.time()).words(), hasher.finish())
@@ -263,7 +263,7 @@ impl Fronts {
         self.0.asked.lock().unwrap_or_else(PoisonError::into_inner).remove(turn);
     }
 
-    /// Takes over what somebody decided by hand about one thing. Answers with what they wanted before.
+    /// Takes over whether somebody always or never wants to see something. Answers with what they wanted before.
     pub async fn want(&self, user: Uuid, new: &HomeWish) -> Result<Wish> {
         self.store(user).await?.want(new).await
     }

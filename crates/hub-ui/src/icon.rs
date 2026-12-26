@@ -1,7 +1,7 @@
 use std::{borrow::Cow, collections::HashMap, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
+    App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
     StyleRefinement, Styled, TimedTransformation, Transformation, Window, div, img, prelude::*, px, radians, svg,
 };
 use hub_icons::{Layer, Lead};
@@ -323,23 +323,6 @@ impl SizedIcon {
         self.spins = true;
         self
     }
-}
-
-/// How large an icon gets at most while it moves.
-const GROWN: f32 = 1.6;
-
-/// An icon in its own colors that changes its size, such as one that grows under the pointer. It is painted once for all
-/// sizes, and exactly as large as it is while it rests.
-pub(crate) fn moving_icon(icon: Icon, size: Pixels, scale: f32, window: &Window, cx: &mut App) -> AnyElement {
-    let now = size * scale;
-    let name = icon.name();
-    if scale == 1. || !hub_icons::is_thing(name) {
-        return icon.size(now).painted().into_any_element();
-    }
-    let lead = cx.style().lead;
-    let pixels = (f32::from(size) * GROWN * window.scale_factor()).round() as u32;
-    let image = painted(name, pixels, lead, || hub_icons::svg(name, pixels, Layer::Colors(lead)), cx);
-    div().flex_none().size(now).children(image.map(|image| img(image).size(now))).into_any_element()
 }
 
 impl Styled for SizedIcon {
