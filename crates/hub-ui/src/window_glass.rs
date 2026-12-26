@@ -63,7 +63,7 @@ impl Transparency {
 pub(crate) const RADIUS: f32 = 20.;
 /// The edge of a window. The glass is thick and only a little round, so what is behind the edge looks larger there, as
 /// through a lens, and nothing is turned over.
-const EDGE: Edge = Edge { width: 26., height: 10., base: 50., apart: 0.06, shine: 0.85, sky: 0.55 };
+const EDGE: Edge = Edge { width: 26., height: 10., base: 40., apart: 0.06, shine: 0.85, sky: 0.55 };
 
 /// How much comes through windows now, or `None` if nothing does.
 pub(crate) fn seen_through(cx: &App) -> Option<Transparency> {
@@ -88,14 +88,20 @@ fn behind_windows() -> Option<Arc<RenderImage>> {
     PICTURE.clone()
 }
 
-/// Paints the pane that a window is.
+/// Paints the pane that a window is. It is dark `by_night`, whatever the time.
 pub(crate) fn paint_window(
     much: Transparency,
+    by_night: bool,
     bounds: Bounds<Pixels>,
-    style: &Style,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let pane = cx.default_global::<Panes>().0.entry(window.window_handle().window_id()).or_default();
+    if std::mem::replace(&mut pane.by_night, by_night) != by_night {
+        // The system has the other half of it.
+        window.defer(cx, fit);
+    }
+    let style = &style_of(by_night, cx);
     let is_active = window.is_window_active();
     // A window that nobody uses steps back: there is less light on it, and a little less comes through.
     let (tone, through) = clear_tone(style.colors.window, style.dark, much);
@@ -110,6 +116,12 @@ pub(crate) fn paint_window(
     }
     let behind = if behind.is_some() { Behind::Drawn } else { Behind::Screen };
     paint_material(material(behind, tone, through, style.dark, window), bounds, window);
+}
+
+/// The style that decides what a window is made of.
+fn style_of(by_night: bool, cx: &App) -> Arc<Style> {
+    let own = cx.style();
+    if by_night && !own.dark { Arc::new(own.by_night(cx)) } else { own }
 }
 
 /// What a whole window is made of.
@@ -196,6 +208,7 @@ impl Global for Panes {}
 
 #[derive(Default)]
 struct Pane {
+    by_night: bool,
     much: Option<Transparency>,
     #[cfg(target_os = "windows")]
     glass: Option<hub_glass::screen::ScreenGlass>,
@@ -217,7 +230,7 @@ pub(crate) fn fit(window: &mut Window, cx: &mut App) {
     let is_new = pane.much != much;
     pane.much = much;
     #[cfg(target_os = "windows")]
-    windows_11::fit(&mut pane, is_new, &cx.style(), window);
+    windows_11::fit(&mut pane, is_new, &style_of(pane.by_night, cx), window);
     #[cfg(target_os = "macos")]
     if is_new {
         use gpui_kit::WindowBackgroundAppearance::{Blurred, Opaque};

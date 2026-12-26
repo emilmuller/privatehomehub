@@ -126,7 +126,7 @@ pub use glass::{
     FLOATING_SHADOW, Glass, OnGlass, Touch, floating_sheet, glass, is_glass, pane, paper, raised, sheet, well,
 };
 pub use glide::{glides, takes_steps};
-pub use ground::ground;
+pub use ground::{ground, ground_for};
 pub use home_tile::{HomeTile, TILE_NAME, TILE_RADIUS, large_number, tile_figure, tile_message, tile_name};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};

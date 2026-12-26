@@ -1660,6 +1660,11 @@ pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
 
 /// The same for a window that says itself how the connection is.
 pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
+    frame_on(ground(), content, window, cx)
+}
+
+/// The same on something else than the [`ground`] of all others.
+pub fn frame_on(ground: impl IntoElement, content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
     let style = cx.style();
     div()
         .relative()
@@ -1668,7 +1673,7 @@ pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui
         .size_full()
         .font_family(style.text_font.clone())
         .text_body(&style)
-        .child(ground())
+        .child(ground)
         .child(div().relative().flex_1().min_h_0().w_full().child(content))
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))

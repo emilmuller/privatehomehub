@@ -115,8 +115,8 @@ pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, 
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
-    follow_window, forget_window_set, frame, gather, is_on_top, is_test_copy, keep_windows_for_later, new_tab,
-    next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame,
+    follow_window, forget_window_set, frame, frame_on, gather, is_on_top, is_test_copy, keep_windows_for_later,
+    new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame,
     remember_window, reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in,
     stay_on_top, tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets,
     window_used_last,

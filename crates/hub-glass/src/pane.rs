@@ -268,7 +268,7 @@ mod tests {
     /// The edge of a window in the app, with 1.5 pixels for each unit.
     #[test]
     fn a_thick_edge_is_a_lens_and_turns_nothing_over() {
-        let edge = Edge { width: 39., height: 15., base: 75., ..Edge::default() };
+        let edge = Edge { width: 39., height: 15., base: 60., ..Edge::default() };
         for index in [INDEX - 0.03, INDEX, INDEX + 0.03] {
             let shows = |far: f32| far + edge.bend(far, index);
             assert!(shows(0.) > 10. && (shows(39.) - 39.).abs() < 0.01);
