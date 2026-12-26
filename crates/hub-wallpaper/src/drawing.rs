@@ -26,6 +26,8 @@ use crate::{
 
 /// How often it looks at what else happens on the screens.
 const LOOK: Duration = Duration::from_millis(500);
+/// For so long, orders can wait.
+const NAP: Duration = Duration::from_millis(150);
 /// With less of the desktop than this in view nothing moves. Somebody works in front of it.
 const LEAST: f32 = 0.2;
 /// How long it takes to slow down, and to get going.
@@ -153,15 +155,14 @@ struct Drawing<'a> {
 impl Drawing<'_> {
     fn go_on(&mut self, orders: &Receiver<Order>) -> Result<()> {
         loop {
-            let due = self.due();
-            let now = Instant::now();
-            // Windows is late by up to 16 ms when it wakes somebody who waits, but not after a short sleep.
-            let first = match due {
-                Some(due) if self.speed > 0. => {
-                    thread::sleep(due.saturating_duration_since(now));
+            let wait = self.due().map(|due| due.saturating_duration_since(Instant::now()));
+            let first = match wait {
+                // Windows is late by up to 16 ms when it wakes somebody who waits for something, but not after a sleep.
+                Some(wait) if wait < NAP => {
+                    thread::sleep(wait);
                     orders.try_recv().ok()
                 }
-                Some(due) => match orders.recv_timeout(due.saturating_duration_since(now)) {
+                Some(wait) => match orders.recv_timeout(wait) {
                     Ok(order) => Some(order),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -220,7 +221,7 @@ impl Drawing<'_> {
             Order::Show(shows) => {
                 self.view = View::new(&shows)?;
                 self.rate = Rate::new(shows.pace());
-                self.shows = shows;
+                (self.shows, self.speed) = (shows, 0.);
                 self.open();
             }
             Order::MayMove(may_move) => {

@@ -77,9 +77,7 @@ pub fn in_step(last: Instant, every: Duration, beat: Option<(Instant, Duration)>
     let pictures = (every.as_secs_f64() / length.as_secs_f64()).round().max(1.);
     let due = last + length.mul_f64(pictures);
     let since = due.saturating_duration_since(began).as_secs_f64() / length.as_secs_f64();
-    let began = began + length.mul_f64((since - AFTER).round().max(0.) + AFTER);
-    // What is long ago says nothing about where the pictures of the screen are now.
-    if since > 0. { began } else { due }
+    began + length.mul_f64((since - AFTER).round().max(0.) + AFTER)
 }
 
 #[cfg(test)]
