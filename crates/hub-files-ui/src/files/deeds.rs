@@ -6,14 +6,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
-    Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_have_widgets, can_undo, failure,
-    gone, hide_shared, open, share,
+    Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_undo, failure, gone,
+    hide_shared, open, share,
 };
 use hub_client::{
     Error, FilesDone, Session,
     protocol::{Destination, File, FileKind, free_name, homes::FILES, split_name},
 };
-use hub_ui::{Icon, Picked, Sure};
+use hub_ui::{Icon, Picked, Sure, on_desktop::has_place};
 use hub_views::files::{
     deeds::{Deed, Setting, next_after, to_put},
     named,
@@ -41,7 +41,7 @@ pub fn icon(deed: Deed) -> Icon {
         Deed::Share => Icon::Named("share"),
         Deed::Dismiss | Deed::OutOfPhotos => Icon::Named("eye-off"),
         Deed::Background => Icon::Named("wallpaper"),
-        Deed::OnDesktop => Icon::Named("computer"),
+        Deed::OnDesktop | Deed::OnHome => Icon::Named("computer"),
         Deed::AddToDo => Icon::Named("chores"),
         Deed::IntoPhotos => Icon::Photos,
         Deed::About => Icon::Named("properties"),
@@ -91,7 +91,7 @@ pub fn is_cut(id: Uuid, cx: &App) -> bool {
 impl Explorer {
     pub fn deeds(&self, files: &[File], cx: &App) -> Vec<Deed> {
         let (pinned, can_paste) = (self.habits.read(cx).pinned(), || self.can_paste(cx));
-        Setting { here: &self.here, pinned, has_widget: can_have_widgets(cx), can_paste: &can_paste }.deeds(files)
+        Setting { here: &self.here, pinned, has_desktop: has_place(cx), can_paste: &can_paste }.deeds(files)
     }
 
     pub fn act(&mut self, deed: Deed, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
@@ -158,7 +158,7 @@ impl Explorer {
                 hide_shared(files.iter().map(|file| file.id).collect(), named(files), cx);
             }
             (Deed::Background, [file, ..]) => HomeBackground::choose_photo(file.id, cx),
-            (Deed::OnDesktop, [file, ..]) => show_on_desktop(file.id, cx),
+            (Deed::OnDesktop | Deed::OnHome, [file, ..]) => show_on_desktop(file.id, cx),
             (Deed::OutOfPhotos | Deed::IntoPhotos, [file, ..]) => self.keep_out(file, deed == Deed::OutOfPhotos, cx),
             (Deed::Trash, _) => self.trash(files, cx),
             (Deed::BringBack, _) => self.bring_back(files, cx),

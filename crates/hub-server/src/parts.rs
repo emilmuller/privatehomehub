@@ -59,12 +59,12 @@ use crate::{
     config::Config,
     databases::Databases,
     diary::{HomeDiary, PhotoJudge},
-    emergency, for_home,
+    emergency,
     jobs::{CrashNotices, Crashes},
     manage, passkeys, place, programs,
     restore::Restore,
     secrets::Secrets,
-    space,
+    set_up, space,
     start_by_itself::StartByItself,
     wiki_data,
     with_ai::{self, MailHandler, has_ai},
@@ -437,6 +437,7 @@ impl App {
         notices.add(self.plugins.clone());
         notices.add(self.weather.clone());
         notices.add(space::DiskSpace::new(vault.clone(), self.backups.clone()));
+        notices.add(set_up::SetUp { home: self.home.clone(), vault: vault.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });
         notices.add(hub_backup::Watch { backups: self.backups.clone(), vault: vault.clone() });
         notices.add(CrashNotices { crashes: self.crashes.clone(), vault: vault.clone() });
@@ -450,7 +451,6 @@ impl App {
         fronts.add(self.screens.clone());
         fronts.add(self.files.clone());
         fronts.add(self.posts.clone());
-        fronts.add(for_home::SetUp { home: self.home.clone(), vault: vault.clone() });
 
         wikis.add_topics(Arc::new(self.mail.clone()));
         wikis.add_topics(Arc::new(self.posts.clone()));

@@ -58,7 +58,7 @@ use hub_client::{
             FindThreads, FolderRole, Kind, Mailbox, MailboxDetails, NewDraft, Overview, OverviewLine, Party, Place,
             SendDraft, ThreadLine, Told, Wish,
         },
-        notices::{Does, Notice, Press, PressNotice, Thing, ThingKind},
+        notices::{Does, Notice, Press, PressNotice, TakeBack, Thing, ThingKind},
         projects::{NewProject, ProjectChange},
         screens::{Act, Doing, Item, Keep, Look, Part, Screen, Subject, Touch},
         search::{Find, Found},
@@ -1722,6 +1722,28 @@ async fn it_does_by_itself_only_what_can_be_undone() {
     assert!(seen.contains("\"change_data\""), "now she has asked for it");
     let read = requests()[before..].last().unwrap()["messages"].to_string();
     assert!(read.contains("Someone has undone what you did here."), "{read}");
+
+    // Whoever wants most of what it suggests can allow it to do such things without asking, with one press.
+    let mut books = common::books(&hub, anna.me().await.unwrap().user_id).await;
+    let wanted = "with talks as (
+                      insert into conversations (kind, title, private)
+                      select 'idea', 'Milk', true from generate_series(1, 6) returning id
+                  )
+                  insert into ideas (conversation_id, lead, title, outcome, ended_at)
+                  select id, 'No milk', 'Order milk', 'wanted', now() - interval '2 days' from talks";
+    sqlx::raw_sql(wanted).execute(&mut books).await.unwrap();
+    annas.choose_autonomy(&at(Autonomy::Suggests)).await.unwrap();
+    let offer = async || {
+        let mut all = anna.notices().await.unwrap().into_iter();
+        all.find(|notice| notice.kind == "assistant:autonomy")
+    };
+    let notice = offer().await.unwrap();
+    let Does::Touch(with) = &notice.presses[0].does else { panic!("{notice:?}") };
+    let pressed = anna.press_notice(&PressNotice { id: notice.id.clone(), with: Some(with.clone()) }).await.unwrap();
+    assert_eq!(annas.ideas().await.unwrap().autonomy.level, Autonomy::HelpsOut);
+    assert!(offer().await.is_none());
+    anna.take_back_press(&TakeBack { id: notice.id, with: pressed.back.unwrap() }).await.unwrap();
+    assert_eq!(annas.ideas().await.unwrap().autonomy.level, Autonomy::Suggests);
     hub.running.stop().await.unwrap();
 }
 
