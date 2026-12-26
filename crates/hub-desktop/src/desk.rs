@@ -134,6 +134,18 @@ pub fn open_hub(cx: &mut App) {
     if has_home(cx) { show_home(cx) } else { when_in(show_front, cx) }
 }
 
+/// The app was away for a moment, for a new version. Whoever uses it finds the same windows, and nothing over them.
+pub fn go_on(cx: &mut App) {
+    if has_home(cx) {
+        return show_home(cx);
+    }
+    let bring_back = |cx: &mut App| {
+        cx.global_mut::<Desk>().is_quiet = false;
+        reopen_windows(cx);
+    };
+    when_in(bring_back, cx);
+}
+
 /// Brings Home to the front, or opens it. Until somebody is in, it is the door.
 fn show_home(cx: &mut App) {
     cx.global_mut::<Desk>().wants_home = true;
@@ -142,7 +154,8 @@ fn show_home(cx: &mut App) {
 
 /// What there is without Home: the windows that somebody had, and over them the search with everything that can be opened.
 fn show_front(cx: &mut App) {
-    const LONGEST: Duration = Duration::from_secs(5);
+    /// Many windows take a while on a slow computer.
+    const LONGEST: Duration = Duration::from_secs(20);
 
     let has_windows = std::mem::take(&mut cx.global_mut::<Desk>().is_quiet) && reopen_windows(cx);
     if !has_windows {

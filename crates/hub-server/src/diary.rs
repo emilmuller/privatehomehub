@@ -150,7 +150,7 @@ impl PhotoJudge {
         let mut dollars = 0.;
         for _ in 0..TRIES {
             let ask = self.agents.ask_about_photos(
-                whose,
+                (owner, whose),
                 &occasion,
                 look.instructions,
                 std::slice::from_ref(&tool),
@@ -177,10 +177,10 @@ impl Judge for PhotoJudge {
         Box::pin(async move {
             let whose = self.whose(owner).await;
             let whose = whose.inspect_err(|error| tracing::warn!("Cannot say whose photos these are: {error}")).ok()?;
-            let (choice, price) = self.agents.looks_at_photos(whose).await?;
+            let (choice, price) = self.agents.looks_at_photos((owner, whose)).await?;
             let dollars = |million: Option<f64>| million.unwrap_or_default() / 1e6;
             let (reading, writing) = (dollars(price.map(|it| it.input)), dollars(price.map(|it| it.output)));
-            Some(Judging { name: choice.name, reading, writing })
+            Some(Judging { name: choice.name, reading, writing, is_shared: whose.is_none() })
         })
     }
 

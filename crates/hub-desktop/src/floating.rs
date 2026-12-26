@@ -150,7 +150,12 @@ fn place(
     };
     let (mut origin, display, is_above) = match stand {
         Stand::Over => {
-            let (over, display) = bounds_of(from, cx).unwrap_or_else(|| {
+            // Windows keeps a minimized window far away from all screens.
+            let is_seen = |at: &Bounds<Pixels>, cx: &App| {
+                cx.displays().iter().any(|display| display.bounds().contains(&at.center()))
+            };
+            let over = bounds_of(from, cx).filter(|(at, _)| is_seen(at, cx));
+            let (over, display) = over.unwrap_or_else(|| {
                 let display = screen_in_use(cx);
                 (free(&display), display)
             });
