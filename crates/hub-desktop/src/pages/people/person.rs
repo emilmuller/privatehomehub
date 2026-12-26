@@ -193,7 +193,7 @@ impl Person {
         let decides = decides_for(person, cx);
         let name = person.person.name.clone();
         let size = px(112.);
-        let avatar = Avatar::new(name.clone()).of(self.id).size(size).travels();
+        let avatar = Avatar::new(name.clone()).of(self.id).size(size);
         let avatar = if decides {
             let label = if is_me { "Choose your picture".to_owned() } else { format!("Choose a picture of {name}") };
             let person = person.person.clone();

@@ -53,7 +53,7 @@ impl Render for Pressable {
             .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
             .on_hover(move |is_hovered, _, _| hovered.borrow_mut().push(*is_hovered));
         if self.active_style {
-            div().child(pressable.active(|style| style.bg(white())))
+            div().child(pressable.active(|style| style.bg(white()).rounded(px(1.))))
         } else {
             div().child(pressable)
         }

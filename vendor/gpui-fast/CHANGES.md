@@ -1,6 +1,6 @@
 # What is different here
 
-This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with eight changes. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
+This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with nine changes. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
 
 ## While something is dragged, only what changed is drawn again
 
@@ -12,15 +12,21 @@ gpui builds every view of a window again on each move of the pointer during a dr
 
 For views this means the same as always: whoever changes something while the pointer moves calls `cx.notify()`.
 
-## Hover styles that only change colors don't build anything
+## Nothing is built for another look, and looks change softly
 
-gpui builds a view again when the pointer gets to an element with a hover style, or leaves it. With this change, an element whose hover style only changes its background and the color of its border has both looks in the frame, and the pointer only decides which of them is painted. `hover_glides(spring)` goes softly from one to the other, and this doesn't build anything either.
+gpui builds a view again when the pointer gets to an element with a hover style, leaves it, presses it or lets go. With this change, an element whose `hover`, `group_hover`, `active` and `group_active` styles only change its background, the color of its border and its text, its opacity or its shadow is painted as if nobody pointed at it, and the frame keeps what is different in its other looks. When the pointer does something, what was painted is changed on its way to the screen, and no view is built.
+
+It goes softly from one look to the next. `App::set_look_glides` says how for the whole app, and `look_glides` for one element: at once, along a curve, or on a spring, each for when the pointer comes and leaves, and for when it presses and lets go. An element looks pressed only while the pointer is on it. Any other style works as before.
 
 - `src/fast/hover_look.rs` explains and does it.
-- `src/elements/div.rs` decides which way is taken, in `paint_hover_group_handler` and next to it, and has `hover_glides`. `.on_hover` and `.active` are as before.
-- `src/style.rs` paints the background and the border through it.
-- `src/window.rs` keeps the looks of a frame in `Frame::hover_looks`, and takes them along when a view is painted again from the last one.
-- `src/scene.rs` keeps quads that nobody can see in the list of what was painted, so that they can get a color later, and doesn't give them to the renderer.
+- `src/elements/div.rs` decides which way is taken, in `request_layout` and `paint`, and has `look_glides`.
+- `src/style.rs` notes the background, the border and the shadow of an element while it paints them.
+- `src/window.rs` keeps the looks of a frame in `Frame::looks`, and changes what was painted in `present`.
+- `src/fast/retained.rs` takes the looks along when a view is painted again from the last frame.
+
+## What was clicked last
+
+`Window::last_clicked` says where the element was that was clicked last, and when. The app uses it to let a cover grow out of the card that somebody clicked, and not out of one that only happened to be in view. It is in `src/fast/press.rs`, and `src/elements/div.rs` notes each click.
 
 ## A view can draw something of another entity
 
