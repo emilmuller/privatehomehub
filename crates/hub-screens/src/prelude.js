@@ -21,12 +21,12 @@
     const query = place => (strings, ...values) =>
         call_hub(place, { strings: Array.isArray(strings) ? strings : [String(strings)], values });
 
-    // QuickJS knows no countries. Thin spaces between thousands are understood in all of them.
+    // QuickJS knows no countries. Spaces between thousands are understood in all of them.
     Number.prototype.toLocaleString = function (_, { minimumFractionDigits: least = 0, maximumFractionDigits: most } = {}) {
         const digits = Math.max(least, Math.min(most ?? Math.max(least, 2), 20));
         const [whole, rest = ''] = Math.abs(this).toFixed(digits).split('.');
         const kept = rest.replace(/0+$/, '').padEnd(least, '0');
-        const grouped = whole.replace(/\B(?=(\d{3})+$)/g, '\u202f');
+        const grouped = whole.replace(/\B(?=(\d{3})+$)/g, '\u00a0');
         return `${this < 0 ? '\u2212' : ''}${grouped}${kept && `.${kept}`}`;
     };
 

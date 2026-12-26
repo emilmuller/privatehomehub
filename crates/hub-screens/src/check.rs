@@ -47,6 +47,7 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     }
     if doubt {
         doubts.extend(seen.doubts);
+        doubts.extend(looks.iter().flat_map(|look| hub_snapshot::unread(&look.parts)));
     }
     doubts.extend(seen.missing.iter().map(|id| format!("There is no event, photo, file or device {id} here")));
     doubts.sort();

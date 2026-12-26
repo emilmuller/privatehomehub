@@ -101,9 +101,7 @@ async fn people_take_their_things_along() {
     };
     emil.save_wiki_page(&page(Audience::Home, "Trips", "To Oslo in May")).await.unwrap();
     emil.save_wiki_page(&page(Audience::Private, "Index", "Follows [[Tax: 2026|the taxes]]")).await.unwrap();
-    emil.save_wiki_page(&page(Audience::Private, "Tax: 2026", "Trips to Oslo, see the index of prices"))
-    .await
-    .unwrap();
+    emil.save_wiki_page(&page(Audience::Private, "Tax: 2026", "Trips to Oslo, see the index of prices")).await.unwrap();
 
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
@@ -158,7 +156,8 @@ async fn people_take_their_things_along() {
     assert!(head.starts_with(begin), "{head}");
     assert!(head.contains("\nsources:\n  - id: \"emil-müller\"\n    resource: \"urn:uuid:"), "{head}");
     assert!(head.contains("\n    author: \"human:Emil-Müller\"\n"), "{head}");
-    let begin = "\n# Tax: 2026\n\nTrips to Oslo, see the index of prices [^emil-müller]\n\n[^emil-müller]: written here, ";
+    let begin =
+        "\n# Tax: 2026\n\nTrips to Oslo, see the index of prices [^emil-müller]\n\n[^emil-müller]: written here, ";
     assert!(text.starts_with(begin), "{text}");
     let index = read("Wiki/Private/Money/Index (2).md");
     assert!(index.contains("\nFollows [the taxes](Tax%20%202026.md) [^emil-müller]\n"), "{index}");

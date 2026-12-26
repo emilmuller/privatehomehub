@@ -9,7 +9,11 @@ use mail_parser::{AddressList, Message, MessageParser, MessagePart};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::{earlier, page::Page, text};
+use crate::{
+    earlier,
+    page::{Page, is_trap},
+    text,
+};
 
 /// More of a mail than this is not kept, in bytes.
 const MOST_TEXT: usize = 200_000;
@@ -189,6 +193,23 @@ pub fn file(raw: &[u8], index: u32, name: &str) -> Option<(MailFile, Vec<u8>)> {
     Some((MailFile { index, name, mime, size: content.len() as u64 }, content))
 }
 
+/// The page of a mail as it came, if it has one that somebody could want to read. `between` stands between its parts.
+pub fn html(mail: &Message<'_>, between: &str) -> Option<String> {
+    mail.html_body().find(|part| part.is_content_type("text", "html"))?;
+    Some(mail.html_bodies().collect::<Vec<_>>().join(between)).filter(|html| !is_trap(html))
+}
+
+/// Those of its files that go along when somebody passes a mail on. What its page shows goes along with the page.
+pub fn passed_on(raw: &[u8], files: &[MailFile]) -> Vec<(MailFile, Vec<u8>)> {
+    let Some(mail) = MessageParser::default().parse(raw) else { return vec![] };
+    let shown = shown(&html(&mail, "\n").unwrap_or_default());
+    let parts = attached(&mail);
+    let is_in_page = |file: &&MailFile| {
+        parts.get(file.index as usize).is_some_and(|part| is_in_page(&mime_of(part), part.content_id(), &shown))
+    };
+    files.iter().filter(|file| !is_in_page(file)).filter_map(|one| file(raw, one.index, &one.name)).collect()
+}
+
 /// The page of a mail as its sender designed it.
 pub fn page(raw: &[u8]) -> Option<Page> {
     let mail = MessageParser::default().parse(raw)?;
@@ -198,8 +219,7 @@ pub fn page(raw: &[u8]) -> Option<Page> {
 
 /// Also the ids of the pictures that it shows, of those that came with it. `is_answer` if it repeats earlier mails.
 fn page_of(mail: &Message<'_>, is_answer: bool) -> Option<(Page, Vec<String>)> {
-    mail.html_body().find(|part| part.is_content_type("text", "html"))?;
-    let html = mail.html_bodies().collect::<Vec<_>>().join("<hr>");
+    let html = html(mail, "<hr>")?;
     let shown = shown(&html);
     let pictures = attached(mail).into_iter().filter_map(|part| {
         let (id, mime) = (part.content_id()?.trim_matches(['<', '>']), mime_of(&part));
@@ -215,10 +235,7 @@ fn page_of(mail: &Message<'_>, is_answer: bool) -> Option<(Page, Vec<String>)> {
 
 /// What a mail says, and what it repeats below that.
 fn words(mail: &Message<'_>) -> (String, String) {
-    let html = mail
-        .html_body()
-        .any(|part| part.is_content_type("text", "html"))
-        .then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
+    let html = html(mail, "\n");
     let plain = || {
         let is_flowed =
             mail.text_body().next().and_then(|part| part.content_type()).is_some_and(|kind| {

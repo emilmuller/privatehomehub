@@ -5,6 +5,7 @@
 
 use std::{
     borrow::Cow,
+    collections::HashMap,
     sync::{Arc, LazyLock, Mutex},
 };
 
@@ -39,6 +40,51 @@ pub struct Picture {
     pub from: Option<String>,
 }
 
+/// Nobody nests elements this deep. Each level makes a parser slower, and browsers stop at 512.
+const DEEPEST: usize = 2000;
+/// How often a parser may repeat what nobody closed, such as a colour that has to go on in each new paragraph.
+const MOST_REPEATED: usize = 1_000_000;
+/// What a new one of its kind closes, or what cannot hold anything.
+const NEVER_DEEP: &[&str] = &[
+    "area", "base", "body", "br", "col", "colgroup", "dd", "dt", "embed", "head", "hr", "html", "img", "input", "li",
+    "link", "meta", "option", "p", "param", "source", "tbody", "td", "tfoot", "th", "thead", "tr", "track", "wbr",
+];
+const GOES_ON: &[&str] =
+    &["a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u"];
+
+/// Whether a page is there to keep the hub busy and not for people. A small mail can take hours otherwise. Look before
+/// anything parses it.
+pub fn is_trap(html: &str) -> bool {
+    let mut open: HashMap<String, usize> = HashMap::new();
+    let (mut depth, mut goes_on, mut repeated) = (0, 0, 0);
+    for (at, _) in html.match_indices('<') {
+        let rest = &html[at + 1..];
+        let (closes, rest) = rest.strip_prefix('/').map_or((false, rest), |rest| (true, rest));
+        let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+        if !rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        let name = rest[..end.min(20)].to_ascii_lowercase();
+        let lasts = GOES_ON.contains(&name.as_str());
+        if NEVER_DEEP.contains(&name.as_str()) {
+            repeated += goes_on;
+        } else if !closes {
+            repeated += goes_on;
+            depth += 1;
+            goes_on += usize::from(lasts);
+            *open.entry(name).or_default() += 1;
+        } else if let Some(count) = open.get_mut(&name).filter(|count| **count > 0) {
+            *count -= 1;
+            depth -= 1;
+            goes_on -= usize::from(lasts);
+        }
+        if depth > DEEPEST || repeated > MOST_REPEATED {
+            return true;
+        }
+    }
+    false
+}
+
 fn pattern(text: &str) -> Regex {
     Regex::new(text).expect("the pattern is right")
 }
@@ -48,8 +94,8 @@ static ITS_BODY: LazyLock<Regex> =
     LazyLock::new(|| pattern(r#"<div((?:\s+[^\s="'>]+="[^"]*")*?) data-body=""((?:\s+[^\s="'>]+="[^"]*")*)>"#));
 static CSS_ADDRESS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|&quot;(.*?)&quot;|([^)"']*))\s*\)"#));
-static STYLES: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)<style\b[^>]*>(.*?)</style>"));
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(="|url\()picture:(\d+)"#));
+pub static STYLES: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?s)<style\b[^>]*>(.*?)</style>"));
+pub static NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(="|url\()picture:(\d+)"#));
 static IMG: LazyLock<Regex> = LazyLock::new(|| pattern(r#"<img(?:\s+[^\s="'>]+(?:="[^"]*")?)*\s*/?>"#));
 static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| pattern(r#"\s([^\s="'>]+)="([^"]*)""#));
 static TINY: LazyLock<Regex> =
@@ -209,7 +255,7 @@ fn is_hidden(img: &str) -> bool {
 impl Page {
     /// `came_along` has the pictures in the mail, by the names that the page has for them.
     pub fn new(html: &str, came_along: Vec<(String, Vec<u8>)>) -> Option<Self> {
-        if html.len() > MOST {
+        if html.len() > MOST || is_trap(html) {
             return None;
         }
         // The cleaner takes this away, and all of its colours with it. So it gets another name until it is through.
@@ -336,6 +382,23 @@ mod tests {
         // The hub does not ask for them either.
         let from: Vec<_> = page.pictures.iter().filter_map(|picture| picture.from.as_deref()).collect();
         assert_eq!(from, ["https://shop.example/logo.png", "https://shop.example/line.gif"]);
+    }
+
+    #[test]
+    fn what_only_keeps_the_hub_busy_is_no_page() {
+        let colors: String = (0..1500).map(|number| format!("<font color=\"#{number}\">")).collect();
+        for trap in [
+            "<div>".repeat(100_000),
+            "<DIV></b><x-y>".repeat(5000),
+            "<table><tr><td>".repeat(5000),
+            format!("{colors}{}", "<p>Hello".repeat(1000)),
+        ] {
+            assert!(is_trap(&trap) && Page::new(&trap, vec![]).is_none(), "{}", &trap[..50]);
+        }
+        // Not everybody closes everything.
+        let long = "<tr><td><p>One<br><b>two</b><img src=x><li>three < four".repeat(20_000);
+        assert!(!is_trap(&format!("<html><body><font size=2><table>{long}</table>")));
+        assert!(!is_trap(&format!("{}Hello", "<div><blockquote>".repeat(400))));
     }
 
     #[test]

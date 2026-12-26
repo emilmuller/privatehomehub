@@ -1,4 +1,4 @@
-//! Drafts that somebody goes on with in another program.
+//! Drafts: what goes out below them, and going on with them in another program.
 
 mod common;
 
@@ -45,10 +45,25 @@ async fn only(emil: &Session, fits: impl Fn(&Draft) -> bool) -> Option<Draft> {
     (drafts.len() == 1 && fits(&drafts[0])).then(|| drafts.remove(0))
 }
 
+/// A mail as somebody would read it, and not in the lines that it travels in.
+fn read(raw: &[u8]) -> String {
+    let mut text = String::from_utf8_lossy(raw).replace("\r\n", "\n");
+    for (sign, is) in [("=\n", ""), ("=20\n", " \n"), ("=3D", "=")] {
+        text = text.replace(sign, is);
+    }
+    text
+}
+
+struct There {
+    letter: Letter,
+    text: String,
+}
+
 /// The only draft at the service.
-fn there(service: &PretendMail, fits: impl Fn(&str) -> bool) -> Option<Letter> {
+fn there(service: &PretendMail, fits: impl Fn(&str) -> bool) -> Option<There> {
     let mut all = service.letters(EMIL, DRAFTS);
-    (all.len() == 1 && fits(&all[0].text())).then(|| all.remove(0))
+    let text = read(all.first()?.text().as_bytes());
+    (all.len() == 1 && fits(&text)).then(|| There { letter: all.remove(0), text })
 }
 
 /// What another program puts there, with a page.
@@ -89,9 +104,9 @@ async fn somebody_goes_on_with_a_draft_in_another_program_and_back() {
     let draft = begin(&emil, "Boat", "Hi **Kari**,\nis it dry?").await;
     emil.attach_to_mail(draft.id, "way.txt", "text/plain", b"left, then right".to_vec()).await.unwrap();
     let first = until!("the draft being there", there(&service, |raw| raw.contains("way.txt")));
-    let raw = first.text();
+    let raw = &first.text;
     assert!(raw.contains("Bcc:") && raw.contains("rose@friends.example") && raw.contains("Subject: Boat"), "{raw}");
-    assert!(raw.contains("<strong>Kari</strong>") && raw.contains("Oslo") && first.is("\\Draft"), "{raw}");
+    assert!(raw.contains("<strong>Kari</strong>") && raw.contains("Oslo") && first.letter.is("\\Draft"), "{raw}");
     until!("the app hearing of it", only(&emil, |draft| draft.is_synced).await);
     let content = DraftContent { text: "Hi Kari,\nis it dry by now?".into(), ..draft.content };
     let changed = emil.change_mail_draft(draft.id, &content).await.unwrap();
@@ -110,11 +125,11 @@ async fn somebody_goes_on_with_a_draft_in_another_program_and_back() {
     // Its colours stay as long as nobody changes the words.
     let content = DraftContent { subject: "Our boat".into(), ..there_now.content.clone() };
     assert!(emil.change_mail_draft(draft.id, &content).await.unwrap().is_styled);
-    let raw = until!("the new subject", there(&service, |raw| raw.contains("Subject: Our boat"))).text();
+    let raw = until!("the new subject", there(&service, |raw| raw.contains("Subject: Our boat"))).text;
     assert!(raw.contains("color: red") && raw.matches("Oslo").count() == 2, "once as a page and once as text: {raw}");
     let content = DraftContent { text: "Is it dry?".into(), ..content };
     assert!(!emil.change_mail_draft(draft.id, &content).await.unwrap().is_styled);
-    let raw = until!("the new words", there(&service, |raw| raw.contains("<p>Is it dry?</p>"))).text();
+    let raw = until!("the new words", there(&service, |raw| raw.contains("<p>Is it dry?</p>"))).text;
     assert!(!raw.contains("color: red") && raw.contains("Oslo"), "{raw}");
 
     // Whoever writes in both places at once keeps both.
@@ -133,7 +148,7 @@ async fn somebody_goes_on_with_a_draft_in_another_program_and_back() {
     let last = until!("one of them going", there(&service, |raw| raw.contains("Written here")));
     emil.restore_mail_draft(other).await.unwrap();
     until!("it coming back", Some(()).filter(|()| service.letters(EMIL, DRAFTS).len() == 2));
-    service.remove(EMIL, DRAFTS, last.uid);
+    service.remove(EMIL, DRAFTS, last.letter.uid);
     assert_eq!(until!("the other going", only(&emil, |_| true).await).id, other);
 
     // What waits for its time is not there, or somebody could send it twice. And nothing stays behind.
@@ -172,7 +187,8 @@ async fn an_answer_that_is_only_begun_is_no_answer() {
     let line = emil.mail_threads(&find).await.unwrap().threads.remove(0);
     let whole = emil.mail_thread(line.id).await.unwrap();
     assert_eq!((whole.mails.len(), draft.thread), (1, Some(line.id)), "nobody has answered yet");
-    assert_eq!(draft.quotes, Some(whole.mails[0].id), "the hub puts it below by itself");
+    let original = draft.original.as_ref().filter(|_| draft.content.quotes).and_then(|original| original.mail);
+    assert_eq!(original, Some(whole.mails[0].id), "the hub puts it below by itself");
 
     // Whoever writes for a while leaves nothing behind there.
     for text in ["Friday is good.", "Friday is good. I'll bring cake."] {
@@ -182,7 +198,7 @@ async fn an_answer_that_is_only_begun_is_no_answer() {
     }
     until!("the old ones being gone", Some(()).filter(|()| service.letters(EMIL, "Trash").is_empty()));
     assert_eq!(service.letters(EMIL, "All Mail").len(), 2);
-    let raw = there(&service, |_| true).unwrap().text();
+    let raw = there(&service, |_| true).unwrap().text;
     assert!(raw.contains("> Or on Saturday?") && raw.contains("In-Reply-To: <one@friends.example>"), "{raw}");
     let entries = emil.activity(None, Filter::Hub).await.unwrap();
     let entry = entries.items.iter().find(|item| item.title.starts_with("Synced drafts")).expect("nothing is hidden");
@@ -211,7 +227,7 @@ async fn a_service_that_knows_little_keeps_drafts_as_well() {
     until!("mine being there", Some(()).filter(|()| service.letters(EMIL, DRAFTS).len() == 3));
     let content = DraftContent { text: "Two".into(), ..draft.content };
     emil.change_mail_draft(draft.id, &content).await.unwrap();
-    let new = |letter: &Letter| letter.text().contains("<p>Two</p>");
+    let new = |letter: &Letter| read(letter.text().as_bytes()).contains("<p>Two</p>");
     until!(
         "the new one",
         Some(()).filter(|()| {
@@ -227,5 +243,128 @@ async fn a_service_that_knows_little_keeps_drafts_as_well() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(emil.mail_drafts().await.unwrap().len(), 2);
     assert_eq!(service.letters(EMIL, DRAFTS).len(), 3);
+    hub.running.stop().await.unwrap();
+}
+
+/// A mail that somebody designed, with a picture that came with it, one that did not, and a file.
+fn designed() -> String {
+    format!(
+        "From: Shop <news@shop.example>\nTo: {EMIL}\nSubject: Boats\nMessage-ID: <boats@shop.example>\nMIME-Version: 1.0\n\
+         Content-Type: multipart/mixed; boundary=m\n\n--m\nContent-Type: multipart/related; boundary=r\n\n--r\n\
+         Content-Type: text/html; charset=utf-8\n\n<html><head><style>.sale {{ color: #b3261e }} \
+         @media (max-width: 500px) {{ .sale {{ font-size: 30px }} }}</style></head><body bgcolor=\"#ffeecc\">\
+         <p class=\"sale\">Half price</p><img src=\"cid:logo@shop\" width=\"40\">\
+         <img src=\"https://shop.example/boat.png?a=1&amp;b=2\" width=\"400\">\
+         <img src=\"https://shop.example/open.gif\" width=\"1\" height=\"1\"></body></html>\n--r\n\
+         Content-Type: image/png; name=logo.png\nContent-ID: <logo@shop>\nContent-Transfer-Encoding: base64\n\n{PIXELS}\n--r--\n\
+         --m\nContent-Type: application/pdf; name=boats.pdf\nContent-Disposition: attachment; filename=boats.pdf\n\n%PDF-1.4\n--m--\n"
+    )
+}
+
+/// A picture of 4 by 4 pixels.
+const PIXELS: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg==";
+
+async fn only_mail(emil: &Session) -> Mail {
+    let find = FindThreads { place: Place::Inbox(None), ..Default::default() };
+    let line = until!("the mail", emil.mail_threads(&find).await.unwrap().threads.pop());
+    emil.mail_thread(line.id).await.unwrap().mails.remove(0)
+}
+
+#[tokio::test]
+async fn what_somebody_passes_on_looks_the_way_it_came() {
+    let (service, hub, emil) = hub(Skills::ALL).await;
+    service.deliver(EMIL, &designed());
+    let mailbox = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let details = MailboxDetails { signature: "Emil\nOslo".into(), ..mailbox.details };
+    emil.change_mailbox(mailbox.id, &details).await.unwrap();
+    let mail = only_mail(&emil).await;
+    let draft = emil.begin_mail(&NewDraft { mailbox: None, begins: Some(Begins::PassOn(mail.id)) }).await.unwrap();
+    let names: Vec<_> = draft.files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, ["boats.pdf"], "the picture is where it was");
+    let original = draft.original.unwrap();
+    assert_eq!((original.mail, original.is_passed_on, original.at), (Some(mail.id), true, Some(mail.at)));
+    assert_eq!(original.from.unwrap().address, "news@shop.example");
+
+    // Whoever writes sees what goes out below, before it does.
+    let shown = emil.draft_original(draft.id).await.unwrap();
+    assert!(shown.html.contains("Forwarded message") && shown.html.contains("Half price"), "{}", shown.html);
+    assert_eq!(shown.pictures, 2, "what counts readers is gone: {}", shown.html);
+    assert!(emil.draft_picture(draft.id, 0).await.unwrap().starts_with(b"\x89PNG"));
+
+    // It still goes out once the original is gone for good.
+    let thread = mail.id;
+    let to_trash = Change::Move(FolderRole::Trash);
+    let line = emil.mail_thread(thread).await.unwrap().line.id;
+    emil.change_mail(vec![line], to_trash).await.unwrap();
+    assert_eq!(emil.erase_mail(&Erase::Threads(vec![line])).await.unwrap().mails, 1);
+    let draft = emil.mail_draft(draft.id).await.unwrap();
+    assert!(draft.original.as_ref().is_some_and(|original| original.mail.is_none() && original.is_passed_on));
+    assert!(emil.draft_original(draft.id).await.unwrap().html.contains("Half price"));
+    let content = DraftContent {
+        to: vec![Party::new("Kari", "kari@friends.example")],
+        text: "Look at **this**!".into(),
+        ..draft.content
+    };
+    emil.change_mail_draft(draft.id, &content).await.unwrap();
+    emil.send_mail(draft.id, &SendDraft::default()).await.unwrap();
+    until!("it being sent", Some(()).filter(|()| !service.sent().is_empty()));
+    let raw = read(&service.sent().remove(0).raw);
+    let place = |what: &str| raw.rfind(what).unwrap_or_else(|| panic!("no {what} in {raw}"));
+    assert!(place("<strong>this</strong>") < place("-- <br>") && place("-- <br>") < place("Forwarded message"));
+    assert!(raw.contains("<p class=\"sale\" style=\"color: #b3261e;\">Half price</p>"), "{raw}");
+    assert!(raw.contains("background-color: #ffeecc") && raw.contains("@media (max-width: 500px)"), "{raw}");
+    assert!(raw.contains("https://shop.example/boat.png?a=1&amp;b=2") && !raw.contains("open.gif"), "{raw}");
+    let name = raw.split("src=\"cid:").nth(1).and_then(|rest| rest.split('"').next()).unwrap();
+    assert!(raw.contains(&format!("Content-ID: <{name}>")) && raw.contains("multipart/related"), "{raw}");
+    assert!(raw.contains("boats.pdf") && raw.contains("Subject: Fwd: Boats"), "{raw}");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn people_decide_what_goes_out_below_an_answer() {
+    let (service, hub, emil) = hub(Skills::ALL).await;
+    service.deliver(EMIL, &designed());
+    let mailbox = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let details = MailboxDetails { signature: "Emil\nOslo".into(), ..mailbox.details };
+    emil.change_mailbox(mailbox.id, &details).await.unwrap();
+    let mail = only_mail(&emil).await;
+    let answer = NewDraft { mailbox: None, begins: Some(Begins::Answer(mail.id)) };
+    let draft = emil.begin_mail(&answer).await.unwrap();
+    assert!(draft.content.signs && draft.content.quotes && draft.files.is_empty());
+    let write = async |draft: &Draft, content: DraftContent| {
+        emil.change_mail_draft(draft.id, &content).await.unwrap();
+    };
+    write(&draft, DraftContent { text: "How long is it?".into(), ..draft.content.clone() }).await;
+    let raw = until!("it being there", there(&service, |raw| raw.contains("How long is it?"))).text;
+    assert!(raw.contains("Half price") && raw.contains("> Half price") && raw.contains("Oslo"), "{raw}");
+    assert!(raw.contains("cid:") && raw.contains("Content-ID"), "{raw}");
+
+    // Somebody goes on with it in another program, which has the original in it with its picture.
+    until!("the app hearing of it", only(&emil, |draft| draft.is_synced).await);
+    let signature = "<div>-- <br>Emil<br>Oslo</div>";
+    let quote = "<div class=\"gmail_quote\"><div>On Fri, 25 Dec 2026, Shop wrote:<br></div><blockquote>\
+                 <p style=\"color: #b3261e\">Half price</p><img src=\"cid:ii_1\"></blockquote></div>";
+    let raw = format!(
+        "From: {EMIL}\nTo: news@shop.example\nSubject: Re: Boats\nMessage-ID: <phone@phone.example>\n\
+         In-Reply-To: <boats@shop.example>\nReferences: <boats@shop.example>\nMIME-Version: 1.0\n\
+         Content-Type: multipart/related; boundary=r\n\n--r\nContent-Type: text/html\n\n\
+         <div>How long is it, and how old?</div>{signature}{quote}\n--r\nContent-Type: image/png; name=logo.png\n\
+         Content-ID: <ii_1>\nContent-Transfer-Encoding: base64\n\n{PIXELS}\n--r--\n"
+    );
+    let old = there(&service, |_| true).unwrap().letter.uid;
+    service.put(EMIL, DRAFTS, &raw, &["\\Draft"], Timestamp::now());
+    service.remove(EMIL, DRAFTS, old);
+    let draft = until!("the words from the phone", only(&emil, |draft| draft.content.text.contains("how old")).await);
+    assert_eq!(draft.content.text, "How long is it, and how old?");
+    assert!(draft.content.quotes && draft.content.signs && !draft.is_styled && draft.files.is_empty(), "{draft:?}");
+
+    // Neither of them has to go along.
+    write(&draft, DraftContent { signs: false, quotes: false, ..draft.content.clone() }).await;
+    let raw = until!("only the words", there(&service, |raw| !raw.contains("Half price"))).text;
+    assert!(raw.contains("how old?") && !raw.contains("Oslo") && !raw.contains("Content-ID"), "{raw}");
+    assert!(raw.contains("In-Reply-To: <boats@shop.example>"), "it is still an answer: {raw}");
+    write(&draft, draft.content.clone()).await;
+    until!("all of it again", there(&service, |raw| raw.contains("Half price") && raw.contains("Oslo")));
     hub.running.stop().await.unwrap();
 }
