@@ -5,25 +5,35 @@ use hub_client::protocol::front::{ChosenBy, HomeKind, HomeThing, Wish};
 use hub_day_ui::{Front, why};
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Segmented, StyledText, heading, on_desktop, on_off, page, row, switch};
-use hub_widgets_ui::{WIDGETS, for_you};
+use hub_widgets_ui::{SHOW_WIDGETS, WIDGETS, Widgets, for_you};
 
 use uuid::Uuid;
 
 use crate::{desk, look};
 
-pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon::Named("screen"), |window, cx| {
-    cx.new(|cx| HomeScreenPage::new(window, cx)).into()
-})
-.setting()
-.parts(&[Part::of(FULL_SCREEN, Icon::Named("tablet")), Part::of("Show on Home", Icon::Home)]);
+/// Windows has a place for widgets, and everything else has Home.
+pub const HOME_SCREEN: Section =
+    Section::new("home-screen", NAME, ICON, |window, cx| cx.new(|cx| HomeScreenPage::new(window, cx)).into())
+        .setting()
+        .parts(PARTS);
 
+const NAME: &str = if cfg!(windows) { WIDGETS.name } else { "Home screen" };
+const ICON: Icon = if cfg!(windows) { WIDGETS.icon } else { Icon::Named("screen") };
+const PARTS: &[Part] = if cfg!(windows) {
+    &[Part::of(IN_WIDGET, ICON), Part::of(FULL_SCREEN, Icon::Named("tablet"))]
+} else {
+    &[Part::of(ON_HOME, Icon::Home)]
+};
 const FULL_SCREEN: &str = "Full-screen Home";
+const ON_HOME: &str = "Show on Home";
+const IN_WIDGET: &str = "Show in the For you widget";
 
 /// Whether this computer has widgets on its desktop or Home in full screen, and what is on Home: whether it is chosen
 /// automatically, and what of it somebody always or never wants there.
 struct HomeScreenPage {
     front: Entity<Front>,
     screens: Entity<Screens>,
+    widgets: Entity<Widgets>,
 }
 
 /// Something that can be on Home, whether it is there right now or not.
@@ -41,27 +51,33 @@ impl HomeScreenPage {
         cx.observe(&front, |_, _, cx| cx.notify()).detach();
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
-        Self { front, screens }
+        let widgets = Widgets::of(cx);
+        cx.observe(&widgets, |_, _, cx| cx.notify()).detach();
+        Self { front, screens, widgets }
     }
 
-    /// The choice between the two, on a computer that can have both.
-    fn on_this_computer(cx: &mut Context<Self>) -> Card {
-        let color = cx.style().colors.text_secondary;
-        let is_on = desk::has_home(cx);
+    /// Whether they are there, and the way to choose them.
+    fn widgets(&self, cx: &mut Context<Self>) -> Card {
+        let is_on = self.widgets.read(cx).is_on();
+        let widgets = self.widgets.clone();
+        let turn = on_off("show-widgets", SHOW_WIDGETS, is_on, cx, move |is_on, _, cx| {
+            widgets.update(cx, |widgets, cx| widgets.turn(is_on, cx));
+        });
+        let edit = Button::new("widgets", "Edit widgets").on_click(|_, _, cx| go_to(WIDGETS.id, cx));
+        let icon = WIDGETS.icon.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let words = "Right-click a widget to change its size or remove it.";
+        let actions = vec![edit.into_any_element(), turn.into_any_element()];
+        Card::new().flush().child(row(icon, SHOW_WIDGETS, words, actions, true, cx))
+    }
+
+    fn full_screen(is_on: bool, cx: &mut Context<Self>) -> Card {
         let turn = on_off("full-screen", FULL_SCREEN, is_on, cx, |is_on, _, cx| {
             look::set_on_wall(is_on, cx);
             desk::stand_on_wall(is_on, cx);
         });
-        let icon = Icon::Named("tablet").size(px(24.)).text_color(color);
+        let icon = Icon::Named("tablet").size(px(24.)).text_color(cx.style().colors.text_secondary);
         let words = "For a tablet on the wall. This computer then shows Home instead of widgets.";
-        let card = Card::new().flush().child(row(icon, FULL_SCREEN, words, vec![turn.into_any_element()], true, cx));
-        if is_on {
-            return card;
-        }
-        let edit = Button::new("widgets", "Edit widgets").on_click(|_, _, cx| go_to(WIDGETS.id, cx));
-        let icon = WIDGETS.icon.size(px(24.)).text_color(color);
-        let words = "Your calendar, the weather and more on the desktop.";
-        card.child(row(icon, WIDGETS.name, words, vec![edit.into_any_element()], false, cx))
+        Card::new().flush().child(row(icon, FULL_SCREEN, words, vec![turn.into_any_element()], true, cx))
     }
 
     fn automatic(&self, cx: &mut Context<Self>) -> Card {
@@ -156,25 +172,19 @@ impl Render for HomeScreenPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let has_home = desk::has_home(cx);
-        let here = on_desktop::is_possible().then(|| Self::on_this_computer(cx));
+        let words = match has_home {
+            true => "Right-click anything on Home to see why it's there, or to hide it.",
+            false => WIDGETS.about,
+        };
+        let first = if has_home { self.automatic(cx) } else { self.widgets(cx) };
         let has_things = (has_home || for_you::is_there(cx)) && !self.known(cx).is_empty();
-        let automatic = has_home.then(|| self.automatic(cx));
-        let shares = "To choose, your assistant gets a short summary of each item, and nothing private.";
-        page(
-            "home-screen",
-            "Home screen",
-            match has_home {
-                true => "Right-click anything on Home to see why it's there, or to hide it.",
-                false => "What this computer shows when no window is open.",
-            },
-            div().flex().flex_col().gap(px(22.)).text_body(&style).children(here).children(automatic).when(
-                has_things,
-                |this| {
-                    let title = if has_home { "Show on Home" } else { "Show in the For you widget" };
-                    this.child(div().child(heading(title, shares, cx).pb(px(8.))).child(self.things(cx)))
-                },
-            ),
-            cx,
-        )
+        let things = has_things.then(|| {
+            let shares = "To choose, your assistant gets a short summary of each item, and nothing private.";
+            let title = if has_home { ON_HOME } else { IN_WIDGET };
+            div().child(heading(title, shares, cx).pb(px(8.))).child(self.things(cx))
+        });
+        let full_screen = on_desktop::is_possible().then(|| Self::full_screen(has_home, cx));
+        let content = div().flex().flex_col().gap(px(22.)).text_body(&style);
+        page("home-screen", NAME, words, content.child(first).children(things).children(full_screen), cx)
     }
 }

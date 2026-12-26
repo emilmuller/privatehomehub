@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Style,
-    style::{lend, own},
+    style::{self, lend, own},
 };
 
 /// Draws something that lies right on a photo. Everything in it gets the colours that read well there, whether the app
@@ -39,6 +39,16 @@ pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut C
     let night = Arc::new(cx.style().by_night(cx));
     let content = lend(&night, cx, |cx| draw(cx).into_any_element());
     OnPhoto(content, |cx| Arc::new(cx.style().by_night(cx)))
+}
+
+/// Draws something the way people chose, also while the rest of the app is dark because of [`set_night`](crate::set_night).
+pub(crate) fn beside_night<V, E: IntoElement>(
+    cx: &mut Context<V>,
+    draw: impl FnOnce(&mut Context<V>) -> E,
+) -> AnyElement {
+    let Some(style) = style::beside_night(cx) else { return draw(cx).into_any_element() };
+    let content = lend(&style, cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, |cx| style::beside_night(cx).unwrap_or_else(|| own(cx))).into_any_element()
 }
 
 /// Draws a row of the list that a window is about, such as the chats, the emails or the settings. The one where somebody
