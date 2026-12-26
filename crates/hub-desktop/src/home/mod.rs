@@ -80,7 +80,7 @@ pub struct Home {
     behind: Entity<PhotoOfTheDay>,
     today: Entity<Today>,
     screens: Entity<Screens>,
-    wall: WallWidget,
+    wall: Entity<WallWidget>,
     at_hand: Entity<AtHand>,
     /// That others see where this person is right now, which should never be a surprise.
     sharing: Entity<SharingPill>,
@@ -152,7 +152,7 @@ impl Home {
             behind,
             today,
             screens,
-            wall: WallWidget::new(cx),
+            wall: cx.new(WallWidget::new),
             at_hand: cx.new(AtHand::new),
             sharing: cx.new(SharingPill::new),
             whole,

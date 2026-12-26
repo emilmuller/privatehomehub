@@ -3,6 +3,7 @@
 
 use hub_protocol::customize::is_spot;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::elements::Element;
@@ -20,6 +21,8 @@ pub struct Brings {
     pub plans: bool,
     /// `notices`: something for the overview of the day.
     pub notices: bool,
+    /// `widget`: something for the desktop, or several things if there is `widgets` as well.
+    pub widget: bool,
     /// `adds`: the pages, and the places in them, that it adds something to.
     pub adds: Vec<String>,
     /// `replaces`: the page of the apps that it stands in for.
@@ -48,6 +51,19 @@ pub struct Rules {
     pub every: Option<Every>,
 }
 
+/// One of the widgets that a program has, as it says itself.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Offered {
+    pub id: String,
+    /// What the screen is called if it says nothing. The same goes for the next two.
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub about: Option<String>,
+    /// See [`hub_protocol::screens::Widget::open`].
+    pub open: Map<String, Value>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Every {
@@ -62,10 +78,12 @@ impl Brings {
     pub(crate) fn guess(code: &str) -> Self {
         let has = |name| crate::defines(code, name);
         Self {
-            page: !has("adds") && !has("rules") && !crate::elements::is_element(code) || has("view"),
+            page: !["adds", "rules", "widget"].into_iter().any(has) && !crate::elements::is_element(code)
+                || has("view"),
             glance: has("glance"),
             calendar: has("calendar"),
             notices: has("notices"),
+            widget: has("widget"),
             ..Self::default()
         }
     }

@@ -73,7 +73,7 @@ impl Home {
             HomeKind::House => hub_house_ui::on_home(room, cx),
             HomeKind::Screen => self.screen(&thing.id, room, cx),
             HomeKind::Photo => PhotoOfTheDay::framed(&self.photo, room, window, cx),
-            HomeKind::Wall => self.wall.draw(room, window, cx),
+            HomeKind::Wall => WallWidget::draw(&self.wall, room, cx),
             HomeKind::Day | HomeKind::Notice | HomeKind::SetUp | HomeKind::Background | HomeKind::Other => None,
         }
     }

@@ -62,6 +62,7 @@ mod knob;
 #[cfg(target_os = "windows")]
 mod known_folder;
 mod lasso;
+mod leaf;
 mod list_keys;
 pub mod live;
 pub mod motion;
@@ -176,6 +177,7 @@ pub use in_view::InView;
 #[cfg(target_os = "windows")]
 pub use known_folder::screenshots_folder;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
+pub use leaf::Leaf;
 pub use list_keys::{ListKey, ListKeys, Rows};
 pub use moving::MovingPicture;
 pub use name::AskName;

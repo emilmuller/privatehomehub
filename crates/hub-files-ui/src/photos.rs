@@ -17,9 +17,9 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    ToShare, Turns, Whose, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to,
-    go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show,
-    soon, who_can_see, words,
+    ToShare, Turns, Whose, add_to_do, ask_hub, can_have_widgets, can_undo, could_not_load, did_not_work, each, each_of,
+    failure, go_to, go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by,
+    seen_by_icon, share, show, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -51,7 +51,7 @@ use crate::{
     cover::{portrait, with_missing},
     files::{as_photo, source_of_photo},
     library::Library,
-    on_desktop::{has_widget, show_on_desktop},
+    on_desktop::show_on_desktop,
     order::{Order, OrderEvent, OrderLine},
     pick,
     pictures::Pictures,
@@ -800,7 +800,7 @@ impl Photos {
         if !is_video && self.chosen.len() <= 1 {
             let behind = Picked::from("Set as background").icon(Icon::Named("wallpaper"));
             all.push((behind, Box::new(move |_, _, cx| HomeBackground::choose_photo(photo, cx))));
-            if has_widget(cx) {
+            if can_have_widgets(cx) {
                 let show = Picked::from("Show on desktop").icon(Icon::Named("computer"));
                 all.push((show, Box::new(move |_, _, cx| show_on_desktop(photo, cx))));
             }
