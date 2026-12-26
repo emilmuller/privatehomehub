@@ -51,7 +51,11 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, PAGE_EDGE, Peek, Picked, Scrolls,
     StyledText, Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
 };
-use hub_views::{conversation::made::name_of, mail, moments::to_hear_back};
+use hub_views::{
+    conversation::made::name_of,
+    mail::{self, links::Sender},
+    moments::to_hear_back,
+};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -62,8 +66,7 @@ use crate::{
     designed::{Designed, Did, Made, expect, trackers_said, whole},
     ideas::ideas,
     invitation::{self, Deed, Shown, Size},
-    labels, leaving,
-    links::{self, Sender},
+    labels, leaving, links,
     looks::Looks,
     post::Post,
     viewer::Viewer,
@@ -641,7 +644,7 @@ impl Reading {
         safe_links(TextView::new(state))
             .on_link_click(move |address, event, window, cx| {
                 if is_meant(event) {
-                    links::follow(links::words_of(&all, address), address, &sender, window, cx);
+                    links::follow(mail::links::words_of(&all, address), address, &sender, window, cx);
                 }
             })
             .selectable(true)

@@ -1,5 +1,6 @@
 //! What a page on the web says, as text.
 
+use hub_words::shortened;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue};
 
 use crate::{Internet, Problem};
@@ -66,19 +67,14 @@ fn title_in(html: &str) -> Option<String> {
     // Pictures in the page may have titles as well, and those come later.
     let (title, _) = rest.split_once("</")?;
     let title = html_escape::decode_html_entities(title);
-    Some(first_words(&title))
+    Some(shortened(&title, LONGEST_TITLE))
 }
 
 fn heading(text: &str) -> String {
-    text.lines().find_map(|line| line.strip_prefix("# ")).map(first_words).unwrap_or_default()
-}
-
-fn first_words(text: &str) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match text.char_indices().nth(LONGEST_TITLE) {
-        Some((end, _)) => format!("{}…", text[..end].trim_end()),
-        None => text,
-    }
+    text.lines()
+        .find_map(|line| line.strip_prefix("# "))
+        .map(|title| shortened(title, LONGEST_TITLE))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

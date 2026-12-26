@@ -17,13 +17,7 @@ use hub_app::{
     Account, Loaded, PLACE_TOPICS, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change,
     on_change, online, own_folder, search_field,
 };
-use hub_client::protocol::{
-    Audience, Person,
-    calendar::*,
-    colors::{self, GRAY},
-    to_dos::Source,
-    weather::Forecast,
-};
+use hub_client::protocol::{Audience, Person, calendar::*, colors::GRAY, to_dos::Source, weather::Forecast};
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools, apart,
@@ -31,8 +25,10 @@ use hub_ui::{
     with_list,
 };
 use hub_views::calendar::{
-    ahead::{self, done},
+    ahead::{self, done, source_of},
     changes::{empty, moved_when, place},
+    moving::Pull,
+    page::{OnPage, View},
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -43,12 +39,11 @@ use uuid::Uuid;
 
 use crate::{
     CALENDAR, TOPICS,
-    details::{self, Details, Which, source_of},
+    details::{self, Details, Which},
     drag::Landing,
     editor::Editor,
     inviting, layout,
     manage::CalendarEditor,
-    pull::Pull,
     ticks::Ticks,
     tint::Tint,
     words,
@@ -64,20 +59,6 @@ const ROOM_FOR_VIEWS: f32 = 930.;
 /// News that come together are one reason to look again.
 const SOON: Duration = Duration::from_millis(250);
 const KEYS: &str = "Calendar";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum View {
-    Day,
-    Week,
-    #[default]
-    Month,
-    Agenda,
-    /// A day with a row for everyone.
-    Family,
-}
-
-const VIEWS: [View; 5] = [View::Day, View::Week, View::Month, View::Agenda, View::Family];
-const VIEW_NAMES: &[&str] = &["Day", "Week", "Month", "Agenda", "Family"];
 
 /// How somebody left the calendar, only for that person: others may use the same computer. The view is still the same
 /// when the app starts again.
@@ -95,16 +76,15 @@ impl Kept {
         let kept = cx.try_global::<Self>().filter(|kept| kept.user == user).cloned();
         kept.unwrap_or_else(|| {
             let name = Self::file(cx).and_then(|file| fs::read_to_string(file).ok());
-            let view = name.and_then(|name| VIEW_NAMES.iter().position(|view| *view == name.trim()));
-            Self { user, view: view.map(|index| VIEWS[index]).unwrap_or_default(), only: None }
+            let view = name.and_then(|name| View::ALL.into_iter().find(|view| view.name() == name.trim()));
+            Self { user, view: view.unwrap_or_default(), only: None }
         })
     }
 
     fn save(&self, cx: &App) {
         let Some(file) = Self::file(cx) else { return };
-        let name = VIEWS.iter().zip(VIEW_NAMES).find(|(view, _)| **view == self.view).map(|(_, name)| *name);
         let saved = fs::create_dir_all(file.parent().expect("it is in the folder of the app"));
-        if let Err(error) = saved.and_then(|()| fs::write(&file, name.unwrap_or_default())) {
+        if let Err(error) = saved.and_then(|()| fs::write(&file, self.view.name())) {
             tracing::warn!(%error, "the view of the calendar could not be kept");
         }
     }
@@ -261,22 +241,7 @@ pub fn turn_to(day: Date, window: &mut Window, cx: &mut App) {
 /// Opens the form for a new event that a group sees. If the group has no calendar yet, it gets one with its name.
 pub fn new_event_for(audience: Audience, name: String, cx: &mut App) {
     let session = Account::session(cx);
-    let found = online(cx, async move {
-        let all = session.calendars().await?;
-        let is_theirs = |calendar: &&Calendar| calendar.audience == audience && calendar.details.content.can_change();
-        if let Some(calendar) = all.iter().find(is_theirs) {
-            return Ok(calendar.id);
-        }
-        let details = CalendarDetails {
-            name,
-            description: String::new(),
-            color: colors::free(all.iter().map(|calendar| calendar.details.color.as_str())).into(),
-            icon: None,
-            people: Vec::new(),
-            content: CalendarContent::Events,
-        };
-        Ok::<_, hub_client::Error>(session.add_calendar(&NewCalendar { audience, details }).await?.id)
-    });
+    let found = online(cx, async move { session.calendar_for(audience, name).await });
     cx.spawn(async move |cx| {
         let found = found.await;
         cx.update(|cx| match found {
@@ -431,22 +396,7 @@ impl CalendarPage {
 
     /// The first day that is shown, and the first one that is not.
     pub fn range(&self) -> (Date, Date) {
-        self.range_of(self.view)
-    }
-
-    fn range_of(&self, view: View) -> (Date, Date) {
-        match view {
-            View::Day | View::Family => (self.day, words::days_after(self.day, 1)),
-            View::Week => {
-                let start = layout::week_start(self.day, region().first_weekday);
-                (start, words::days_after(start, 7))
-            }
-            View::Month => {
-                let weeks = layout::month_weeks(self.day, region().first_weekday);
-                (weeks[0], words::days_after(weeks[weeks.len() - 1], 7))
-            }
-            View::Agenda => (self.day, words::days_after(self.day, 42)),
-        }
+        self.view.range(self.day, region().first_weekday)
     }
 
     pub fn load_calendars(&mut self, cx: &mut Context<Self>) {
@@ -480,8 +430,10 @@ impl CalendarPage {
         let (from, to) = self.range();
         let around = (to - from).get_days().max(7);
         let near = (words::days_after(from, -around), words::days_after(to, around));
-        let (from, to) =
-            VIEWS.iter().map(|view| self.range_of(*view)).fold(near, |all, one| (all.0.min(one.0), all.1.max(one.1)));
+        let (from, to) = View::ALL
+            .iter()
+            .map(|view| view.range(self.day, region().first_weekday))
+            .fold(near, |all, one| (all.0.min(one.0), all.1.max(one.1)));
         let request = AgendaRequest { from, to, time_zone: hub_client::time_zone(), calendars: vec![] };
         let session = Account::session(cx);
         let call = online(cx, async move { session.agenda(&request).await });
@@ -523,43 +475,25 @@ impl CalendarPage {
         self.ticks.update(cx, |ticks, cx| ticks.set(calendar, on, cx));
     }
 
+    /// What there is, and which of it somebody wants to see.
+    pub fn on_page(&self) -> OnPage<'_> {
+        let Self { calendars, occurrences, ticked, only, .. } = self;
+        OnPage { calendars, occurrences, ticked, only: *only }
+    }
+
     /// The calendars whose events are shown.
     pub fn shown(&self) -> HashSet<Uuid> {
-        let Some(only) = self.only else {
-            return self.ticked.clone();
-        };
-        let (mut found, mut open) = (HashSet::new(), vec![only]);
-        while let Some(id) = open.pop() {
-            if found.insert(id)
-                && let Some(CalendarContent::Combined { calendars }) = self.calendar(id).map(|c| &c.details.content)
-            {
-                open.extend(calendars);
-            }
-        }
-        found
+        self.on_page().shown()
     }
 
     /// Every event and everything to do that is on and not switched off.
     pub fn visible(&self) -> Vec<Occurrence> {
-        let shown = self.shown();
-        let is_visible = |o: &&Occurrence| o.look.is_happening() && shown.contains(&o.calendar);
-        self.occurrences.iter().filter(is_visible).cloned().collect()
+        self.on_page().visible()
     }
 
-    /// What belongs next to a date and not among the events, such as the weather. There is not
-    /// always room for all of them, so flag days come first, and then what is there on every day.
+    /// What belongs next to a date and not among the events, such as the weather.
     pub fn marks(&self, day: Date) -> Vec<Occurrence> {
-        let shown = self.shown();
-        let is_there = |o: &&Occurrence| {
-            let (first, last) = layout::days(o, &self.zone);
-            o.look == Look::Mark && first <= day && day <= last && shown.contains(&o.calendar)
-        };
-        let mut marks: Vec<_> = self.occurrences.iter().filter(is_there).cloned().collect();
-        let place = |id| self.calendars.iter().position(|calendar| calendar.id == id);
-        let goes_on =
-            |id| self.calendar(id).is_some_and(|it| matches!(it.details.content, CalendarContent::Provided { .. }));
-        marks.sort_by_key(|mark| (goes_on(mark.calendar), place(mark.calendar)));
-        marks
+        self.on_page().marks(day, &self.zone)
     }
 
     /// The colour of every calendar.
@@ -607,13 +541,7 @@ impl CalendarPage {
     }
 
     fn step(&mut self, by: i32, cx: &mut Context<Self>) {
-        let day = match self.view {
-            View::Day | View::Family => words::days_after(self.day, by),
-            View::Week => words::days_after(self.day, by * 7),
-            View::Month => self.day.first_of_month().saturating_add(by.months()),
-            View::Agenda => words::days_after(self.day, by * 28),
-        };
-        self.go(day, cx);
+        self.go(self.view.turned(self.day, by), cx);
     }
 
     pub fn show(&mut self, view: View, cx: &mut Context<Self>) {
@@ -634,10 +562,7 @@ impl CalendarPage {
 
     /// Where a new event goes: the first shown calendar of the family that takes events.
     pub fn default_calendar(&self) -> Option<Uuid> {
-        let takes_events = |calendar: &&Calendar| calendar.details.content.can_change();
-        let shown = self.shown();
-        let mut all = self.calendars.iter().filter(takes_events);
-        all.clone().find(|calendar| shown.contains(&calendar.id)).or_else(|| all.next()).map(|calendar| calendar.id)
+        self.on_page().default_calendar()
     }
 
     /// Opens an empty event at this time, or for the whole day.
@@ -715,7 +640,7 @@ impl CalendarPage {
         if !matches!(self.view, View::Day | View::Family) {
             options.push((Do::ShowDay, Picked::from("Go to this day").icon(Icon::Clock)));
         }
-        if let Some(source) = source_of(occurrence, &self.known()) {
+        if let Some(source) = source_of(occurrence, &self.known().calendars) {
             options.push((Do::AddToDo(source), Picked::from("Add to To-do").icon(Icon::Named("chores"))));
         }
         if self.is_editable(occurrence) {
@@ -856,15 +781,7 @@ impl CalendarPage {
     }
 
     fn heading(&self) -> (String, String) {
-        match self.view {
-            View::Day | View::Family => (self.day.strftime("%-d %B").to_string(), self.day.strftime("%A").to_string()),
-            View::Month => (self.day.strftime("%B").to_string(), self.day.strftime("%Y").to_string()),
-            View::Week => {
-                let (from, to) = self.range();
-                words::span(from, words::days_after(to, -1))
-            }
-            View::Agenda => ("Upcoming".into(), String::new()),
-        }
+        self.view.heading(self.day, region().first_weekday)
     }
 
     fn toolbar(&self, shows_list: bool, folds: bool, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
@@ -873,8 +790,8 @@ impl CalendarPage {
             // There is only room for a short name of the month, and which day it is stands below it.
             heading = self.day.strftime("%b").to_string();
         }
-        let view = VIEWS.iter().position(|view| *view == self.view).unwrap_or_default();
-        let pick = cx.listener(|this, index: &usize, _, cx| this.show(VIEWS[*index], cx));
+        let view = View::ALL.iter().position(|view| *view == self.view).unwrap_or_default();
+        let pick = cx.listener(|this, index: &usize, _, cx| this.show(View::ALL[*index], cx));
         let arrow = |id, icon, name, by| {
             Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
         };
@@ -891,7 +808,7 @@ impl CalendarPage {
             let width = (room - px(820.)).clamp(px(170.), px(320.));
             toolbar = toolbar.right(div().w(width).pr(px(4.)).child(search_field(cx)));
         }
-        let views = Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx));
+        let views = Segmented::new("view", &View::NAMES, view, move |index, window, cx| pick(&index, window, cx));
         let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
         let new = Button::icon_only("new", Icon::Add, "New event").primary().on_click(new);
         match folds {
@@ -905,7 +822,7 @@ impl CalendarPage {
 
     /// The same as a menu, where there is no room for all of it. `is_all` has everything else in it as well.
     fn view_menu(&self, view: usize, is_all: bool, cx: &mut Context<Self>) -> Menu {
-        let mut options: Vec<Picked> = VIEW_NAMES.iter().map(|name| Picked::from(*name)).collect();
+        let mut options: Vec<Picked> = View::ALL.iter().map(|view| Picked::from(view.name())).collect();
         options[view] = options[view].clone().chosen(true);
         options.push(Picked::from("Go to today").icon(Icon::Calendar).divided());
         let trigger = match is_all {
@@ -913,13 +830,13 @@ impl CalendarPage {
                 options.push(Picked::from("New event").icon(Icon::Add));
                 Button::icon_only("view-button", Icon::More, "More")
             }
-            false => Button::new("view-button", VIEW_NAMES[view]).opens_menu(),
+            false => Button::new("view-button", self.view.name()).opens_menu(),
         };
         let this = cx.weak_entity();
         menu("view-menu", trigger, Anchor::TopRight, options, move |index, window, cx| {
-            let _ = this.update(cx, |this, cx| match VIEWS.get(index) {
+            let _ = this.update(cx, |this, cx| match View::ALL.get(index) {
                 Some(view) => this.show(*view, cx),
-                None if index == VIEWS.len() => this.go(this.today, cx),
+                None if index == View::ALL.len() => this.go(this.today, cx),
                 None => this.new_event_now(window, cx),
             });
         })

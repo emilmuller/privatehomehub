@@ -17,8 +17,6 @@ hub-sky = { workspace = true, features = ["draw"] }
 hub-ui.workspace = true
 hub-views.workspace = true
 jiff.workspace = true
-serde_json.workspace = true
-tracing.workspace = true
 
 [lints]
 workspace = true

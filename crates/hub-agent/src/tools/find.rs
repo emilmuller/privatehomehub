@@ -6,12 +6,13 @@ use hub_protocol::{
     search::{Find, Found},
 };
 use hub_wiki::MEMOS;
+use hub_words::shortened;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, first_words, mail, reading};
+use super::{Failure, Job, Output, Work, mail, reading};
 use crate::{
     account::WorksFor,
     clock,
@@ -76,7 +77,7 @@ impl Job for Search {
     fn title(input: &Self::Input) -> String {
         match input.query.trim() {
             "" => "Checking what's new".into(),
-            query => format!("Searching for “{}”", first_words(query, 60)),
+            query => format!("Searching for “{}”", shortened(query, 60)),
         }
     }
 
@@ -188,16 +189,16 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
 }
 
 fn line(found: &Found, names: &Names, zone: &TimeZone) -> String {
-    let title = first_words(&found.title, 120);
+    let title = shortened(&found.title, 120);
     let mut about = vec![found.kind.clone()];
     if !found.within.is_empty() {
-        about.push(first_words(&found.within, 120));
+        about.push(shortened(&found.within, 120));
     }
     if let Some(at) = found.at {
         about.push(clock::written_briefly(at, zone));
     }
     if let Some(part) = &found.part {
-        about.push(format!("“{}”", first_words(part, 60)));
+        about.push(format!("“{}”", shortened(part, 60)));
     }
     if let Some(page) = found.page {
         about.push(format!("page {page}"));

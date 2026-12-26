@@ -5,12 +5,13 @@ use std::{borrow::Cow, fmt, str::FromStr};
 
 use hub_files::Loose;
 use hub_protocol::{Audience, Destination, File, mail::MailFile};
+use hub_words::shortened;
 use jiff::tz::TimeZone;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, first_words, mail, reading::viewer};
+use super::{Failure, Job, Output, Work, mail, reading::viewer};
 use crate::{
     account::WorksFor,
     clock,
@@ -129,7 +130,7 @@ pub async fn find(work: &Work, id: FileId, zone: &TimeZone) -> Result<Option<Fou
 impl Found {
     /// What the AI needs to know to talk about it and to use it.
     pub fn about(&self, id: FileId) -> String {
-        format!("“{}” ({}, id {id})", first_words(&self.name, 200), self.from)
+        format!("“{}” ({}, id {id})", shortened(&self.name, 200), self.from)
     }
 
     pub async fn open(&self, work: &Work) -> Result<Loose, Failure> {

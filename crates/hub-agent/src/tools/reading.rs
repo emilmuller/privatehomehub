@@ -4,11 +4,12 @@
 use hub_files::{Closely, FilesError, TextPage, Viewer, passages};
 use hub_index::{Audience as Kept, OUTSIDE, is_private};
 use hub_protocol::{Audience, File, FileKind};
+use hub_words::shortened;
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use super::{
-    Failure, Work, find, first_words, library,
+    Failure, Work, find, library,
     loose::{FileId, Found},
     open::{As, Asked, Opened},
 };
@@ -242,7 +243,7 @@ pub(super) async fn thing(
         }
     }
     pages.sort_by_key(|page| page.page);
-    let title = first_words(&thing.title, 120);
+    let title = shortened(&thing.title, 120);
     let text = format!(
         "# “{title}” ({}, id {id}), {}\n{}\n[search with this id in with finds what belongs to it.]",
         about.join(", "),

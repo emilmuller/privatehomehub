@@ -12,7 +12,6 @@ axum.workspace = true
 futures.workspace = true
 hub-home.workspace = true
 hub-internet.workspace = true
-hub-live.workspace = true
 hub-notice.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true

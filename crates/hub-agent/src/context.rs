@@ -11,6 +11,7 @@ use hub_protocol::{
     Audience, Location,
     ai::{Content, ConversationKind, computer::Surroundings},
 };
+use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 use uuid::Uuid;
@@ -888,7 +889,7 @@ fn without_details(message: Message) -> Message {
             if !pictures.is_empty() {
                 output.push_str("\n[The hub left out the picture of this old step. Look again if you need it.]");
             }
-            Message::Tool { call_id, name, output: shortened(output), is_error, pictures: vec![], opens }
+            Message::Tool { call_id, name, output: without_rest(output), is_error, pictures: vec![], opens }
         }
         other => other,
     }
@@ -897,14 +898,14 @@ fn without_details(message: Message) -> Message {
 /// The input of a call has to keep its shape.
 fn shorten_texts(value: &mut Value) {
     match value {
-        Value::String(text) => *text = shortened(std::mem::take(text)),
+        Value::String(text) => *text = without_rest(std::mem::take(text)),
         Value::Array(all) => all.iter_mut().for_each(shorten_texts),
         Value::Object(all) => all.values_mut().for_each(shorten_texts),
         _ => {}
     }
 }
 
-fn shortened(text: String) -> String {
+fn without_rest(text: String) -> String {
     match text.char_indices().nth(DETAILS + DETAILS / 2).and(text.char_indices().nth(DETAILS)) {
         Some((end, _)) => {
             format!("{}… [The hub left out the rest of this old step. Look again if you need it.]", &text[..end])
@@ -967,7 +968,7 @@ fn opens(body: &Body) -> Vec<String> {
 
 /// A file that came with a message. The AI reads it with a tool when it needs what is in it.
 fn about_file(id: Uuid, name: &str) -> String {
-    format!("[Attached: the file “{}”, id {id}]", tools::first_words(name, 200))
+    format!("[Attached: the file “{}”, id {id}]", shortened(name, 200))
 }
 
 fn message(body: &Body) -> Option<Message> {

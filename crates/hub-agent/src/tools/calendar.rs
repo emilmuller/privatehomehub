@@ -9,12 +9,13 @@ use hub_protocol::{
     Audience,
     calendar::{AgendaRequest, EventStatus, Occurrence, Participant, When},
 };
+use hub_words::shortened;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Work, first_words};
+use super::{Failure, Job, Output, Place, Work};
 use crate::{
     account::{Account, WorksFor},
     clock,
@@ -87,7 +88,7 @@ pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -
         notes.extend(some);
     }
     let line = |one: &Occurrence| {
-        let note = one.event.and_then(|id| notes.get(&id)).map(|note| format!(" · {}", first_words(note, 200)));
+        let note = one.event.and_then(|id| notes.get(&id)).map(|note| format!(" · {}", shortened(note, 200)));
         format!("{}{}", line(one, &found, &zone), note.unwrap_or_default())
     };
     Ok([near, far].map(|some| days(&some, from, &zone, line)))

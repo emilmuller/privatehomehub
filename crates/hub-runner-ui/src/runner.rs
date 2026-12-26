@@ -17,6 +17,7 @@ use hub_browser::{BrowserError, Held, MouseButton as Pressed, Press, Sealed, Siz
 use hub_client::protocol::screens::{Act, OnDevice, ShowProgram};
 use hub_sealed::{Begin, Said, Tell, Theme, Under, addresses};
 use hub_ui::{ActiveStyle, Button, Icon, OnGlass, Style, StyledText, glass, motion::Appears, progress_ring};
+use hub_words::shortened;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -201,11 +202,7 @@ impl Runner {
         const LONGEST: usize = 48;
         let about = self.piece.about.lines().next().unwrap_or_default();
         let first = about.split(['.', ':']).next().unwrap_or_default().trim();
-        match first.char_indices().nth(LONGEST) {
-            Some((end, _)) => format!("{}…", first[..end].trim_end()),
-            None if first.is_empty() => "Program".into(),
-            None => first.into(),
-        }
+        if first.is_empty() { "Program".into() } else { shortened(first, LONGEST) }
     }
 
     /// The program as the hub has it now. It goes on, unless it is another one.

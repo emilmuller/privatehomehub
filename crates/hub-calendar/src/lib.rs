@@ -43,8 +43,7 @@ use hub_protocol::{
     Audience,
     calendar::{
         Agenda, AgendaRequest, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent, Event,
-        EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview, SpecialDay,
-        TouchProvided,
+        EventDetails, EventDraft, NewCalendar, ProviderAbout, ReadText, SpecialDay, TouchProvided,
     },
     colors,
 };
@@ -609,16 +608,6 @@ impl Calendars {
 /// The days of the catalogue with the next times they happen.
 pub fn special_days(from: Date, zone: &TimeZone) -> Vec<SpecialDay> {
     catalogue::all().iter().map(|day| day.info(from, zone)).collect()
-}
-
-/// What a repeat would do, in words and in dates.
-pub fn preview(preview: &PreviewRepeat, zone: &TimeZone) -> Result<RepeatPreview> {
-    let (when, repeat) = hub_dates::tidy_rule(&preview.when, &preview.repeat, zone)?;
-    let next = hub_dates::next(&when, &repeat, 6, zone)?;
-    Ok(RepeatPreview {
-        description: hub_dates::describe(&when, &repeat),
-        next: next.into_iter().map(|happening| happening.when).collect(),
-    })
 }
 
 /// The whole series an event belongs to, and which occurrence of it was meant.

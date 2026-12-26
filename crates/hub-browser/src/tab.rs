@@ -247,13 +247,6 @@ impl Tab {
         self.sites.is_empty() || hub_sites::site(address).is_some_and(|site| self.sites.contains(&site))
     }
 
-    /// Another website belongs to what somebody is signed in to here.
-    pub fn add_site(&mut self, site: String) {
-        if !self.sites.is_empty() && !self.sites.contains(&site) {
-            self.sites.push(site);
-        }
-    }
-
     /// Only the person uses the page and sees it, until this is taken back. Meanwhile, the AI gets nothing from it.
     pub fn set_private(&self, is_private: bool) {
         self.shown.is_private.store(is_private, Ordering::Relaxed);

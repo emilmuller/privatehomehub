@@ -13,9 +13,9 @@ use hub_calls::Stage;
 use hub_client::{
     Chats as Client,
     messenger::{Address, ChatKind, ChatView, Wish},
-    protocol::chats::Contact,
 };
 use hub_ui::{ActiveStyle, Avatar, Button, CARD_EDGE, Follows, FormGroup, Icon, Style, StyledText, form_row, smooth};
+use hub_views::calls;
 use uuid::Uuid;
 
 use crate::{
@@ -118,14 +118,9 @@ impl Calls {
     }
 }
 
-/// `Maria wants to join`, `Maria and Jonas want to join` or `Maria and 2 others want to join`.
+/// Who asks to join, in a sentence.
 pub(crate) fn who_wants_to_join(waiting: &[Waiting]) -> String {
-    match waiting {
-        [] => String::new(),
-        [one] => format!("{} wants to join", one.name),
-        [one, two] => format!("{} and {} want to join", one.name, two.name),
-        [one, more @ ..] => format!("{} and {} others want to join", one.name, more.len()),
-    }
+    calls::who_wants_to_join(&waiting.iter().map(|guest| guest.name.as_str()).collect::<Vec<_>>())
 }
 
 /// The small window about whoever wants to join.
@@ -254,16 +249,7 @@ pub fn change_meeting(chat: Uuid, before: &str, title: &str, people: Option<&[Uu
 }
 
 fn who_comes(client: &Client, people: Option<&[Uuid]>) -> Vec<Address> {
-    let view = client.view().borrow().clone();
-    let me = client.me();
-    let comes = |contact: &&Contact| {
-        let is_meant = match people {
-            Some(people) => contact.person.is_some_and(|person| people.contains(&person)),
-            None => contact.address.home == me.home,
-        };
-        is_meant && !contact.is_ai() && contact.identity.is_some() && contact.address != me
-    };
-    view.contacts.iter().filter(comes).map(|contact| contact.address).collect()
+    calls::who_comes(&client.view().borrow().contacts, client.me(), people)
 }
 
 /// The meeting link of a chat, which is created if there is none. One that is `planned` works during the events of the
@@ -413,21 +399,5 @@ impl RenderOnce for MeetingLink {
             .child(buttons)
             .child(smooth("meeting-link-trouble").in_gap(px(8.)).children(trouble))
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn says_who_wants_to_join() {
-        let named = |names: &[&str]| {
-            let one = |name: &&str| Waiting { chat: Uuid::nil(), guest: Uuid::now_v7(), name: (*name).into() };
-            who_wants_to_join(&names.iter().map(one).collect::<Vec<_>>())
-        };
-        assert_eq!(named(&["Maria"]), "Maria wants to join");
-        assert_eq!(named(&["Maria", "Jonas"]), "Maria and Jonas want to join");
-        assert_eq!(named(&["Maria", "Jonas", "Ada"]), "Maria and 2 others want to join");
     }
 }

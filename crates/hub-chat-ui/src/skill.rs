@@ -16,6 +16,7 @@ use hub_ui::{
     ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_content, open_one_beside,
     row, section, smooth,
 };
+use hub_views::wiki::plain_links;
 use uuid::Uuid;
 
 use crate::{assistant::Assistant, look};
@@ -184,32 +185,5 @@ impl Render for SkillWindow {
             .child(Card::new().child(text))
             .child(section("Version history", "Restore any earlier version.", cx).child(history));
         dialog_content(content, window, cx)
-    }
-}
-
-/// `[[name]]` and `[[name|words]]` as emphasised words.
-fn plain_links(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once("[[") {
-        out.push_str(before);
-        let Some((link, more)) = after.split_once("]]") else {
-            out.push_str("[[");
-            rest = after;
-            continue;
-        };
-        out.push_str(&format!("**{}**", link.rsplit('|').next().unwrap_or(link).trim()));
-        rest = more;
-    }
-    out + rest
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn links_become_words() {
-        assert_eq!(plain_links("The [[garden]] and [[Anna|her]] plants [["), "The **garden** and **her** plants [[");
     }
 }
