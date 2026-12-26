@@ -704,7 +704,7 @@ impl Render for FormView {
                 .items_center()
                 .gap(px(10.))
                 .children(fields.map(|field| div().flex_1().min_w_0().child(field)))
-                .child(self.button(cx).large().disabled(is_empty));
+                .child(self.button(cx).large().needs(is_empty.then_some("Enter what you want to add")));
             return div()
                 .flex()
                 .flex_col()

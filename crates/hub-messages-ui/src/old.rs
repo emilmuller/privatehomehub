@@ -17,7 +17,8 @@ use hub_chat_ui::{
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, progress_ring, pt, screen,
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, messages, progress_ring,
+    pt, screen,
 };
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -452,14 +453,14 @@ impl Render for OldTalk {
                 .justify_center()
                 .child(progress_ring("opening-old", px(30.), cx))
                 .into_any_element(),
-            false => MessageScroller::new("old-messages", self.scroller.clone(), move |index, window, cx| {
-                this.update(cx, |this, cx| this.row(index, window, cx))
-            })
-            .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
-            .with_jump_button_label("Go to the end")
-            .with_jump_button_style(hub_chat_ui::look::jump(&cx.style()))
-            .size_full()
-            .into_any_element(),
+            false => {
+                let shown = MessageScroller::new("old-messages", self.scroller.clone(), move |index, window, cx| {
+                    this.update(cx, |this, cx| this.row(index, window, cx))
+                })
+                .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
+                .with_jump_button_label("Go to the end");
+                messages("all", &self.scroller, shown, hub_chat_ui::look::jump(&cx.style())).into_any_element()
+            }
         };
         let body = div()
             .size_full()

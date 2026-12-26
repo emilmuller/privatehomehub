@@ -32,7 +32,8 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, OnGlass, PickedEmoji, StyledText, cheer, glass, high,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, OnGlass, PickedEmoji, StyledText, cheer, floats_below,
+    glass, high, messages,
     motion::{Rise, pop},
     pt, smooth as smooth_room,
 };
@@ -1266,6 +1267,22 @@ impl Render for Conversation {
                 .into_any_element(),
             None => self.composer.clone().into_any_element(),
         };
+        let shown = MessageScroller::new("messages", self.scroller.clone(), move |index, window, cx| {
+            this.update(cx, |this, cx| this.row(index, window, cx))
+        })
+        .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
+        .with_jump_button_label("Jump to latest");
+        let inside = || div().w_full().max_w(px(WIDTH));
+        let below = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px(px(24.))
+            .pb(px(16.))
+            .children(trouble.map(|trouble| inside().occlude().child(trouble)))
+            .children(photo_trouble.map(|trouble| inside().occlude().child(trouble)))
+            .child(inside().children(requests).children(not_there).children(silence).child(bottom));
         let (glow, line) = (c.selected, c.selected_border);
         div()
             .id("conversation")
@@ -1280,38 +1297,7 @@ impl Render for Conversation {
                 let files = paths.paths().iter().filter(|path| path.is_file()).cloned().map(Source::File).collect();
                 this.composer.update(cx, |composer, cx| composer.add(files, window, cx));
             }))
-            .child(
-                div().flex_1().min_h_0().w_full().child(
-                    MessageScroller::new("messages", self.scroller.clone(), move |index, window, cx| {
-                        this.update(cx, |this, cx| this.row(index, window, cx))
-                    })
-                    .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
-                    .with_jump_button_label("Jump to latest")
-                    .with_jump_button_style(hub_chat_ui::look::jump(&style))
-                    .size_full(),
-                ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .px(px(24.))
-                    .pb(px(16.))
-                    .children(trouble.map(|trouble| div().w_full().max_w(px(WIDTH)).child(trouble)))
-                    .children(photo_trouble.map(|trouble| div().w_full().max_w(px(WIDTH)).child(trouble)))
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(WIDTH))
-                            .children(requests)
-                            .children(not_there)
-                            .children(silence)
-                            .child(bottom),
-                    ),
-            )
+            .child(floats_below(messages("all", &self.scroller, shown, hub_chat_ui::look::jump(&style)), below))
             .children(popup)
             .children(viewer)
     }

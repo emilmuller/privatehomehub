@@ -582,7 +582,7 @@ impl People {
                     .primary()
                     .large()
                     .busy(*adding)
-                    .disabled(written.trim().is_empty())
+                    .needs(written.trim().is_empty().then_some("Enter a name"))
                     .on_click(move |_, _, cx| add.update(cx, |this, cx| this.add(cx)));
                 let born = Field::new(born, "Birthday (optional)").disabled(*adding);
                 // Whoever is here already should not end up here twice.

@@ -75,11 +75,12 @@ impl OneLine {
 impl Render for OneLine {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let field = div().flex_1().child(Field::new(&self.field, self.label).disabled(self.busy));
+        let is_empty = self.field.read(cx).value().trim().is_empty();
         let button = Button::new("save", "Save")
             .primary()
             .large()
             .busy(self.busy)
-            .disabled(self.field.read(cx).value().trim().is_empty())
+            .needs(is_empty.then(|| format!("Fill in “{}”", self.label)))
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         div()

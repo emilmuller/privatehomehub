@@ -359,14 +359,18 @@ impl GroupDialog {
         if typed.is_empty() { self.suggested.to_string() } else { typed }
     }
 
-    fn is_ready(&self, cx: &App) -> bool {
+    /// What somebody still has to do before it can be saved.
+    fn missing(&self, cx: &App) -> Option<&'static str> {
         // Whoever is alone in a group that is there already goes on using it.
         let has_people = self.group.is_some() || !self.people.is_empty() || !self.guests.is_empty();
-        has_people && !self.called(cx).is_empty() && !self.is_saving
+        match has_people {
+            false => Some("Select someone"),
+            true => self.called(cx).is_empty().then_some("Enter a name"),
+        }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_ready(cx) {
+        if self.is_saving || self.missing(cx).is_some() {
             return;
         }
         let (session, name) = (Account::session(cx), self.called(cx));
@@ -533,7 +537,7 @@ impl Render for GroupDialog {
         let label = if is_new { "Create group" } else { "Save" };
         let save = Button::new("save", label)
             .primary()
-            .disabled(!self.is_ready(cx))
+            .needs(self.missing(cx))
             .busy(self.is_saving)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx));

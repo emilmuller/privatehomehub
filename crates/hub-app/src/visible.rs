@@ -219,7 +219,7 @@ impl Render for ChoosePeople {
         let quiet = |words: SharedString| div().text_body(&style).text_color(style.colors.text_secondary).child(words);
         let done = Button::new("done", "Done")
             .kind(Kind::Primary)
-            .disabled(self.people.is_empty() || self.is_saving)
+            .needs(self.people.is_empty().then_some("Select at least one other person"))
             .busy(self.is_saving)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));

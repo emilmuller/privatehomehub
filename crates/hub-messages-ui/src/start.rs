@@ -211,7 +211,7 @@ impl Render for NewChat {
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("start", label)
                 .primary()
-                .disabled(self.chosen.is_none())
+                .needs(self.chosen.is_none().then_some("Select someone"))
                 .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
             Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
             None,
@@ -510,13 +510,13 @@ impl Render for AddPeople {
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
             .child(div().flex().flex_col().gap(px(2.)).children(people));
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
-            Button::new("add", "Add").primary().disabled(self.chosen.is_empty()).on_click(cx.listener(
-                |this, _, window, cx| {
+            Button::new("add", "Add").primary().needs(self.chosen.is_empty().then_some("Select someone")).on_click(
+                cx.listener(|this, _, window, cx| {
                     let chosen = std::mem::take(&mut this.chosen);
                     this.chats.read(cx).change(this.chat, Wish::Add(chosen));
                     close_dialog(window, cx);
-                },
-            )),
+                }),
+            ),
             Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
