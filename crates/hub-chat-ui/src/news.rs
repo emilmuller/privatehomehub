@@ -5,7 +5,7 @@ use std::{fs, io, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, SharedString};
 use hub_app::{
-    About, Account, HomeAssistant, Nudge, Says, failure, line, nudge, nudge_all, online, own_folder, take_back,
+    About, Account, HomeAssistant, Line, Nudge, Says, failure, line, nudge, nudge_all, online, own_folder, take_back,
 };
 use hub_client::protocol::ai::{ConversationState, Notification};
 use jiff::{SignedDuration, Timestamp};
@@ -33,6 +33,11 @@ pub fn beginning(text: &str) -> SharedString {
     let Some((end, _)) = plain.char_indices().nth(SHOWN) else { return plain.into() };
     let end = plain[..end].rfind(' ').unwrap_or(end);
     format!("{}…", plain[..end].trim_end_matches([',', ';', ':', '.'])).into()
+}
+
+/// The same for one that the hub knows nothing of.
+fn chat_card(chat: Uuid) -> SharedString {
+    format!("chat-{chat}").into()
 }
 
 fn card(id: Uuid) -> SharedString {
@@ -136,25 +141,36 @@ impl Assistant {
     }
 
     fn nudge_about(&self, news: &Notification, cx: &App) -> Nudge {
-        let about = news.conversation;
-        let chat = about.and_then(|id| self.conversation(id));
-        // Somebody who reads nothing else should still know that the AI cannot go on without them.
-        let asks = chat.is_some_and(|chat| chat.state == ConversationState::Waiting);
-        let what = if asks { "New question" } else { "New message" };
+        // Its title says what it is about, so that is not only a name.
+        let everything = line(news.title.clone(), beginning(&news.text));
+        self.nudge_with(card(news.id), news.conversation, everything, cx)
+    }
+
+    /// Somebody has closed this chat so recently that the hub thinks they still see it, and says nothing.
+    pub(crate) fn nudge_about_chat(&self, chat: Uuid, cx: &mut Context<Self>) {
+        let title = self.title_of(chat).unwrap_or_else(|| HomeAssistant::name(cx));
+        let shown = self.nudge_with(chat_card(chat), Some(chat), line(title, self.what_is_new_in(Some(chat))), cx);
+        cx.defer(move |cx| nudge(shown, cx));
+    }
+
+    fn nudge_with(&self, id: SharedString, about: Option<Uuid>, everything: Line, cx: &App) -> Nudge {
         Nudge {
-            id: card(news.id),
+            id,
             about: About::Assistant,
-            // Its title says what it is about, so that is not only a name.
-            says: Says {
-                everything: line(news.title.clone(), beginning(&news.text)),
-                ..Says::from(HomeAssistant::name(cx), "", what)
-            },
+            says: Says { everything, ..Says::from(HomeAssistant::name(cx), "", self.what_is_new_in(about)) },
             open: Rc::new(move |cx| match about {
                 Some(about) => page::show(about, cx),
                 None => page::begin(None, cx),
             }),
             or: None,
         }
+    }
+
+    /// Whoever reads nothing else should still know that the AI cannot go on without them.
+    fn what_is_new_in(&self, chat: Option<Uuid>) -> &'static str {
+        let chat = chat.and_then(|id| self.conversation(id));
+        let asks = chat.is_some_and(|chat| chat.state == ConversationState::Waiting);
+        if asks { "New question" } else { "New message" }
     }
 
     fn is_news_seen(&self, news: &Notification, cx: &App) -> bool {
@@ -188,6 +204,7 @@ impl Assistant {
 
     /// Whoever sees the conversation has seen what was said about it.
     pub(crate) fn read_about(&mut self, conversation: Uuid, cx: &mut Context<Self>) {
+        cx.defer(move |cx| take_back(&chat_card(conversation), cx));
         let about = self.news.iter().filter(|news| !news.read && news.conversation == Some(conversation));
         self.read(about.map(|news| news.id).collect(), cx);
     }
