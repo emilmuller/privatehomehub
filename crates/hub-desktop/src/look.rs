@@ -17,6 +17,7 @@ use hub_app::folder;
 /// In the folder of each person.
 const TEXT: &str = "text-size.json";
 const FONT: &str = "reading-font.json";
+const WALLPAPER: &str = "wallpaper.json";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -109,16 +110,19 @@ fn show<T: Global + PartialEq>(chosen: T, cx: &mut App) {
     }
 }
 
-fn choose<T: Global + PartialEq + Serialize>(name: &str, chosen: T, cx: &mut App) {
-    if let Some(folder) = own_folder(cx) {
-        let write = || {
-            fs::create_dir_all(&folder)?;
-            fs::write(folder.join(name), serde_json::to_vec(&chosen)?)
-        };
-        if let Err(error) = write() {
-            tracing::warn!(%error, name, "the look of text could not be saved");
-        }
+fn remember(name: &str, chosen: &impl Serialize, cx: &App) {
+    let Some(folder) = own_folder(cx) else { return };
+    let write = || {
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join(name), serde_json::to_vec(chosen)?)
+    };
+    if let Err(error) = write() {
+        tracing::warn!(%error, name, "the look of the app could not be saved");
     }
+}
+
+fn choose<T: Global + PartialEq + Serialize>(name: &str, chosen: T, cx: &mut App) {
+    remember(name, &chosen, cx);
     show(chosen, cx);
 }
 
@@ -128,6 +132,15 @@ pub fn set_text_size(size: TextSize, cx: &mut App) {
 
 pub fn set_reading_font(font: ReadingFont, cx: &mut App) {
     choose(FONT, font, cx);
+}
+
+/// Whether whoever is signed in wants their background on the desktop of this computer as well.
+pub fn wants_wallpaper(cx: &App) -> bool {
+    own(WALLPAPER, cx)
+}
+
+pub fn set_wants_wallpaper(wants: bool, cx: &App) {
+    remember(WALLPAPER, &wants, cx);
 }
 
 /// Whether it is time to say that the app goes on without a window. That is so only once.

@@ -14,9 +14,12 @@ use hub_protocol::background::Scene;
 use hub_scenes::Spot;
 use hub_wallpaper::{News, Shows, Wallpaper};
 use image::{DynamicImage, RgbaImage, imageops::FilterType};
+use tracing::Level;
+use tracing_subscriber::{filter::Targets, prelude::*};
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).with_target(false).init();
+    let ours = Targets::new().with_default(Level::WARN).with_target("hub_wallpaper", Level::DEBUG);
+    tracing_subscriber::registry().with(tracing_subscriber::fmt::layer().with_ansi(false).with_filter(ours)).init();
     let began = Instant::now();
     let news = move |news| match news {
         News::Rests(why) => println!("{:.1?} rests: {why:?}", began.elapsed()),

@@ -10,18 +10,24 @@ use hub_client::{
 };
 use hub_files_ui::{Pictures, choose_one_photo, photo_filling};
 use hub_ui::{
-    ActiveStyle, Icon, KeyboardFocus, PAGE_WIDTH, ScenePreview, StyledText, heading, live::Trouble, page, page_width,
-    smooth,
+    ActiveStyle, Card, Icon, KeyboardFocus, PAGE_WIDTH, ScenePreview, StyledText, heading, live::Trouble, page,
+    page_width, row, smooth, switch,
 };
 
 use super::appearance::stands_still;
+use crate::wallpaper::{self, OnDesktop};
 
 pub const BACKGROUND: Section = Section::new("background", "Background", Icon::Named("wallpaper"), |window, cx| {
     cx.new(|cx| BackgroundPage::new(window, cx)).into()
 })
 .setting()
-.parts(&[Part::of(OF_THE_DAY, Icon::Photos), Part::of(SCENES, Icon::Named("wallpaper"))]);
+.parts(if cfg!(windows) { &[PHOTO, SCENE, WALLPAPER] } else { &[PHOTO, SCENE] });
 
+const PHOTO: Part = Part::of(OF_THE_DAY, Icon::Photos);
+const SCENE: Part = Part::of(SCENES, Icon::Named("wallpaper"));
+const WALLPAPER: Part = Part::of(ON_DESKTOP, Icon::Named("wallpaper"));
+
+const ON_DESKTOP: &str = "Desktop wallpaper";
 const OF_THE_DAY: &str = "Photo of the day";
 const SCENES: &str = "Scenes";
 
@@ -36,6 +42,7 @@ struct BackgroundPage {
     /// The best photos for today, and the one that this person chose.
     today: Loaded<HomePhotos>,
     chosen: Loaded<HomePhotos>,
+    on_desktop: Option<Entity<OnDesktop>>,
 }
 
 /// Something to choose.
@@ -56,7 +63,11 @@ impl BackgroundPage {
         Loaded::follow(cx, &["home_photos", "files"], |this: &mut Self| &mut this.today, today);
         let pictures = Pictures::of(cx);
         let scenes = Scene::ALL.map(|scene| (scene, cx.new(|cx| ScenePreview::new(scene, cx)))).into();
-        let mut page = Self { scenes, pictures, today: Loaded::Loading, chosen: Loaded::Loading };
+        let on_desktop = wallpaper::is_possible().then(|| OnDesktop::of(cx));
+        if let Some(on_desktop) = &on_desktop {
+            cx.observe(on_desktop, |_, _, cx| cx.notify()).detach();
+        }
+        let mut page = Self { scenes, pictures, today: Loaded::Loading, chosen: Loaded::Loading, on_desktop };
         page.show_chosen(cx);
         page
     }
@@ -122,6 +133,16 @@ impl BackgroundPage {
             tile(scene.id(), scene_of, move |_, cx| choose(Background::Scene(scene), cx), window, cx)
         });
         tiles.collect()
+    }
+
+    /// The same on the desktop of this computer.
+    fn on_desktop(&self, cx: &App) -> Option<Card> {
+        let on_desktop = self.on_desktop.clone()?;
+        let (on, words) = (on_desktop.read(cx).is_on(), on_desktop.read(cx).words(cx));
+        let turn = move |on, _: &mut Window, cx: &mut App| on_desktop.update(cx, |it, cx| it.turn(on, cx));
+        let icon = Icon::Named("wallpaper").size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let switch = switch("wallpaper", if on { "On" } else { "Off" }, on, cx, turn).into_any_element();
+        Some(Card::new().flush().child(row(icon, ON_DESKTOP, words, vec![switch], true, cx)))
     }
 
     /// Who else sees it.
@@ -216,6 +237,7 @@ impl Render for BackgroundPage {
                 .flex_col()
                 .gap(px(26.))
                 .child(smooth("trouble").in_gap(px(26.)).children(stands_still(cx)))
+                .children(self.on_desktop(cx))
                 .child(div().flex().flex_col().gap(px(10.)).child(photos).children(who))
                 .child(
                     div()

@@ -5,7 +5,7 @@ use std::num::NonZeroIsize;
 use anyhow::{Result, bail};
 use wgpu::{
     CompositeAlphaMode, CurrentSurfaceTexture, PresentMode, SurfaceConfiguration, SurfaceTargetUnsafe, TextureUsages,
-    rwh::{RawWindowHandle, Win32WindowHandle},
+    rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle},
 };
 
 use crate::{COLOUR, Gpu, Paper};
@@ -29,8 +29,10 @@ impl Gpu {
     /// The window has to belong to this program, and to be open until the screen is gone.
     #[expect(unsafe_code, reason = "nobody but the caller knows how long the window is there")]
     pub unsafe fn screen(&self, window: NonZeroIsize, size: (u32, u32)) -> Result<Screen> {
-        let raw_window_handle = RawWindowHandle::Win32(Win32WindowHandle::new(window));
-        let target = SurfaceTargetUnsafe::RawHandle { raw_display_handle: None, raw_window_handle };
+        let target = SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
+            raw_window_handle: RawWindowHandle::Win32(Win32WindowHandle::new(window)),
+        };
         // SAFETY: that is what this asks for as well.
         let surface = unsafe { self.instance.create_surface_unsafe(target) }?;
         let screen = Screen { surface, size };

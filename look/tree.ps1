@@ -28,8 +28,9 @@ function Begin($what) {
   $i.EnvironmentVariables["HUB_WALLPAPER_MOVES"] = "1"
   $script:p = [System.Diagnostics.Process]::Start($i)
   $script:said = $p.StandardOutput.ReadToEndAsync()
+  $script:say = New-Object System.IO.StreamWriter($p.StandardInput.BaseStream, (New-Object System.Text.UTF8Encoding $false)); $say.AutoFlush = $true
 }
-function Say($line) { "> $line"; $p.StandardInput.WriteLine($line); $p.StandardInput.Flush() }
-function End { $p.StandardInput.Close(); if (!$p.WaitForExit(6000)) { "it does not end"; $p.Kill() }; "exit $($p.ExitCode)"; $said.Result }
+function Say($line) { "> $line"; $say.WriteLine($line) }
+function End { $say.Close(); if (!$p.WaitForExit(6000)) { "it does not end"; $p.Kill() }; "exit $($p.ExitCode)"; $all = $said.Result; $all.Substring(0, [Math]::Min(20000, $all.Length)) }
 # How much of one processor it takes, over so many seconds.
 function Load($seconds) { $p.Refresh(); $a = $p.TotalProcessorTime; Wait $seconds; $p.Refresh(); "load: {0:0.0} % of one processor, {1:0} MB" -f ((($p.TotalProcessorTime - $a).TotalSeconds) / $seconds * 100), ($p.PrivateMemorySize64 / 1MB) }

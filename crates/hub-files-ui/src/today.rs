@@ -8,11 +8,11 @@ use gpui_kit::{
     black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
 };
 use hub_app::{
-    Account, HomeBackground, Loaded, can_undo, did_not_work, failure, gone, on_change, online, show,
+    Account, HomeBackground, Loaded, can_undo, did_not_work, failure, gone, keep, on_change, online, show,
 };
 use hub_client::{
     Session,
-    protocol::{HomePhoto, HomePhotos, HomeReason, PreviewSize, background::Background},
+    protocol::{HomePhoto, HomePhotos, HomeReason, PreviewSize, WallPhoto, background::Background},
 };
 use hub_ui::{ActiveStyle, BackdropPhoto, Button, Icon, Kind, Picked, StyledText, TILE_RADIUS, menu};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
@@ -53,13 +53,23 @@ enum Deed {
     Keep(Option<Uuid>),
 }
 
+/// As wide as the large preview of a photo that is wider than high.
+const LARGE: f32 = 1600.;
+
+/// Whether there is a sharper preview than the large one.
+fn has_more(photo: &WallPhoto) -> bool {
+    photo.width.max(photo.height).is_some_and(|side| side as f32 > LARGE)
+}
+
 impl PhotoOfTheDay {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self::of(false, cx)
     }
 
-    pub fn background(cx: &mut Context<Self>) -> Self {
-        Self::of(true, cx)
+    /// The one that is the background, which is the same wherever that shows.
+    pub fn background(cx: &mut App) -> Entity<Self> {
+        struct Shared(Entity<PhotoOfTheDay>);
+        keep(cx, |cx| Shared(cx.new(|cx| Self::of(true, cx)))).read(cx).0.clone()
     }
 
     fn of(is_behind: bool, cx: &mut Context<Self>) -> Self {
@@ -182,12 +192,18 @@ impl PhotoOfTheDay {
         }
     }
 
+    /// The picture at its best, as soon as that is there.
+    pub fn sharp(&self, cx: &mut App) -> Option<BackdropPhoto> {
+        let HomePhoto { photo, faces, .. } = self.chosen.as_ref()?;
+        let best = if has_more(photo) { PreviewSize::Screen } else { PreviewSize::Large };
+        let picture = self.pictures.aside(cx, |pictures, cx| pictures.get(photo.id, best, cx))?.image;
+        Some(BackdropPhoto { photo: photo.id, picture, people: *faces })
+    }
+
     /// The picture, as good as it is there by now, for a window that is this many pixels wide.
     pub fn scene(&self, pixels: f32, cx: &mut App) -> Option<BackdropPhoto> {
-        /// As wide as the large preview of a photo that is wider than high.
-        const LARGE: f32 = 1600.;
         let HomePhoto { photo, faces, .. } = self.chosen.as_ref()?;
-        let has_more = photo.width.max(photo.height).is_some_and(|side| side as f32 > LARGE);
+        let has_more = has_more(photo);
         let picture = self.pictures.aside(cx, |pictures, cx| {
             let large = pictures.get(photo.id, PreviewSize::Large, cx);
             // It takes a moment longer, so it only follows.
