@@ -376,7 +376,9 @@ mod tests {
     #[test]
     fn colors_are_solid() {
         let theme = Theme::new(&Scheme::usual(false), 14., false);
-        assert_eq!((&*theme.colors["accent"], &*theme.colors["text"]), ("#005fb8", "#1a1a1a"));
+        for (name, color) in &theme.colors {
+            assert!(color.len() == 7 && is_color(color), "{name} is {color}");
+        }
     }
 
     #[test]

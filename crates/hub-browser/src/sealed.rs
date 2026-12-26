@@ -294,7 +294,7 @@ mod tests {
             ..Begin::default()
         };
         let files: Files = Arc::new(|address| {
-            let is_known = address == format!("{LIBRARIES}greeting@1.0.0");
+            let is_known = address == format!("{}greeting@1.0.0", hub_sealed::LIBRARIES);
             Box::pin(async move { is_known.then(|| b"export default name => `Hello ${name}`".to_vec()) })
         });
         let size = Size { width: 400, height: 250, is_phone: false };
@@ -444,6 +444,7 @@ mod tests {
                 addEventListener('message', event => done(event.data));
                 document.body.append(frame);
             }));
+            await tries('file of somebody else', () => fetch('https://program.invalid/files/another').then(() => 'got it'));
             await tries('window', () => window.open('http://HERE/window') ? 'opened' : 'refused');
             await tries('cookie', () => { document.cookie = 'a=b'; return document.cookie || 'refused'; });
             await tries('database', () => new Promise((done, no) => {
@@ -465,7 +466,7 @@ mod tests {
         </script>"#;
         let page = page.replace("HERE", &address.to_string());
         let page = page.replace("CALLS", &calling(phone).replace('\\', r"\\"));
-        let Some((browsers, sealed, mut says, _folder)) = start(&page).await else { return };
+        let Some((browsers, _sealed, mut says, _folder)) = start(&page).await else { return };
         let said = all(&mut says).await;
         let Some(Said::Keep { value: says }) = said.iter().find(|said| matches!(said, Said::Keep { .. })) else {
             panic!("{said:?}")
