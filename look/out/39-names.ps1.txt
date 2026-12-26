@@ -1,2 +1,100 @@
 press New chat at 810 75
 press Message at 1430 409
+[Can you plan a birthday? - Assistant]
+TitleBar "Can you plan a birthday? - Assistant" at 672,16 1240x23
+MenuBar "System Menu Bar" at 672,16 22x22
+MenuItem "System" at 672,16 22x22
+Button "Menu" at 685,19 30x30
+Button "Hide sidebar" at 904,16 36x36
+Button "New chat" at 682,60 256x30
+Edit "Search chats" at 717,99 210x28
+Button "New project" at 916,138 24x24
+ListItem "Alice's birthday" at 680,162 260x32
+Image "Visible to: Private" at 844,171 13x13
+Button "New chat" at 885,166 24x24
+Button "More" at 911,166 24x24
+ListItem "New bathroom" at 680,195 260x32
+Image "Visible to: Everyone at home" at 839,204 13x13
+Button "New chat" at 885,199 24x24
+Button "More" at 911,199 24x24
+ListItem "Summer holiday" at 680,228 260x32
+Image "Visible to: Everyone at home" at 848,237 13x13
+Button "New chat" at 885,232 24x24
+Button "More" at 911,232 24x24
+ListItem "Can you plan a birthday?" at 680,297 260x30
+Button "More" at 911,300 24x24
+ListItem "Can you plan a birthday?" at 680,328 260x30
+Button "More" at 911,331 24x24
+ListItem "What did the clinic write?" at 680,359 260x30
+Button "More" at 911,362 24x24
+ListItem "The notebook" at 680,390 260x30
+Button "More" at 911,393 24x24
+ListItem "The boat" at 680,421 260x30
+Button "More" at 911,424 24x24
+ListItem "Save the personal number of Emma" at 680,452 260x30
+Button "More" at 911,455 24x24
+ListItem "Can you plan a birthday?" at 680,483 260x30
+Button "More" at 911,486 24x24
+ListItem "The flight to Lisbon" at 680,514 260x30
+Button "More" at 911,517 24x24
+ListItem "Snake and other programs" at 680,545 260x30
+Button "More" at 911,548 24x24
+ListItem "Can the page of each person show their sizes?" at 680,576 260x30
+Button "More" at 911,579 24x24
+ListItem "I want to see who drives on every event in the calendar" at 680,607 260x30
+Button "More" at 911,610 24x24
+ListItem "What to bring" at 680,638 260x30
+Button "More" at 911,641 24x24
+ListItem "Humming boiler" at 680,669 260x30
+Button "More" at 911,672 24x24
+ListItem "Living room for a film" at 680,700 260x30
+Button "More" at 911,703 24x24
+ListItem "Ideas for the weekend" at 680,731 260x30
+Button "More" at 911,734 24x24
+ListItem "Leo's dentist appointment" at 680,762 260x30
+Button "More" at 911,765 24x24
+ListItem "Our electricity use" at 680,793 260x30
+Button "More" at 911,796 24x24
+ListItem "Make a page for our game nights" at 680,824 260x30
+Button "More" at 911,827 24x24
+ListItem "Daily plan and reminders" at 680,855 260x30
+Button "More" at 911,858 24x24
+ListItem "What the assistant can do" at 680,886 260x30
+Button "More" at 911,889 24x24
+ListItem "New letter from Fjord Clinic" at 680,917 260x30
+Button "More" at 911,920 24x24
+ListItem "Your car is ready" at 680,948 260x30
+Button "More" at 911,951 24x24
+ListItem "Boiler service and pressure" at 680,979 260x30
+Button "More" at 911,982 24x24
+ListItem "Oliver's birthday party" at 680,1010 260x30
+Button "More" at 911,1013 24x24
+ListItem "Football in spring" at 680,1041 260x30
+Button "More" at 911,1044 24x24
+ListItem "Engineer visit from FibreNet" at 680,1072 260x30
+Button "More" at 911,1075 24x24
+TabItem "Scheduled" at 680,788 260x32
+Button "Copy" at 1224,165 30x30
+Button "Swimming with friends" at 1064,263 708x42
+Button "A treasure hunt at home" at 1064,313 708x42
+Button "Just the family" at 1064,363 708x42
+Button "Add photos, files or a folder" at 1046,776 36x36
+Edit "Message" at 1104,772 652x40
+Button "Send" at 1778,776 36x36
+Button "Visible to: Private" at 1514,23 75x22
+Button "Pretend" at 1597,19 123x30
+Button "More" at 1728,16 36x36
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+
+press Swimming with friends at 1418 284
+press Humming boiler at 810 684
+--- log
+[2m2026-12-26T23:35:12.771631Z[0m [33m WARN[0m [2musvg::parser::svgtree[0m[2m:[0m Failed to parse transform value: 'none'.
+[2m2026-12-26T23:35:12.771636Z[0m [33m WARN[0m [2musvg::parser::svgtree[0m[2m:[0m Failed to parse transform value: 'none'.
+[2m2026-12-26T23:35:12.771639Z[0m [33m WARN[0m [2musvg::parser::svgtree[0m[2m:[0m Failed to parse transform value: 'none'.
+[2m2026-12-26T23:35:12.771647Z[0m [33m WARN[0m [2musvg::parser::svgtree[0m[2m:[0m Failed to parse transform value: 'none'.
+[2m2026-12-26T23:35:12.771667Z[0m [33m WARN[0m [2musvg::parser::svgtree[0m[2m:[0m Failed to parse letter-spacing value: 'normal'.
+[2m2026-12-26T23:35:12.771671Z[0m [33m WARN[0m [2musvg::parser::svgtree[0m[2m:[0m Failed to parse word-spacing value: 'normal'.
+--- errors
