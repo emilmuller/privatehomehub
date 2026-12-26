@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, Window, div, px};
-use hub_app::{AI_MODELS, Account, MODELS_BY_TASK, OWN_MODELS_BY_TASK, Part, Section, keep_in};
+use hub_app::{AI_MODELS, Account, MODELS_BY_TASK, OWN_MODELS_BY_TASK, Part, Section, Seen, keep_in};
 use hub_ui::{Icon, Segmented, heading, page};
 
 use super::{OWN_MODELS, Place, Setup};
@@ -11,17 +11,18 @@ use crate::uses::OwnUses;
 
 pub const LIMITS: &str = "Usage and limits";
 
-pub const MODELS: Section = Section::new(AI_MODELS, "AI models", Icon::Chip, Models::open).setting().parts(&[
-    Part::of("Providers", Icon::Chip).for_administrators().entered(Models::enter_home),
-    Part::of(MODELS_BY_TASK, Icon::Chip).for_administrators().entered(Models::enter_home),
-    Part::of("Fallback models", Icon::Chip).for_administrators().entered(Models::enter_home),
-    Part::of("Web search", Icon::Search).for_administrators().entered(Models::enter_home),
-    Part::of(LIMITS, Icon::Chip).for_administrators().entered(Models::enter_home),
-    Part::of("Embedding model", Icon::Search).for_administrators().entered(Models::enter_advanced),
-    Part::of("Reranker", Icon::Search).for_administrators().entered(Models::enter_advanced),
-    Part::of(OWN_MODELS_BY_TASK, Icon::Chip).entered(Models::enter_own),
-    Part::of(OWN_MODELS, Icon::Key).entered(Models::enter_own),
-]);
+pub const MODELS: Section =
+    Section::new(AI_MODELS, "AI models", Icon::Chip, Models::open).seen(Seen::Each).setting().parts(&[
+        Part::of("Providers", Icon::Chip).for_administrators().entered(Models::enter_home),
+        Part::of(MODELS_BY_TASK, Icon::Chip).for_administrators().entered(Models::enter_home),
+        Part::of("Fallback models", Icon::Chip).for_administrators().entered(Models::enter_home),
+        Part::of("Web search", Icon::Search).for_administrators().entered(Models::enter_home),
+        Part::of(LIMITS, Icon::Chip).for_administrators().entered(Models::enter_home),
+        Part::of("Embedding model", Icon::Search).for_administrators().entered(Models::enter_advanced),
+        Part::of("Reranker", Icon::Search).for_administrators().entered(Models::enter_advanced),
+        Part::of(OWN_MODELS_BY_TASK, Icon::Chip).entered(Models::enter_own),
+        Part::of(OWN_MODELS, Icon::Key).entered(Models::enter_own),
+    ]);
 
 const HOME: usize = 0;
 const OWN: usize = 1;

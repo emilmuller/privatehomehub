@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
-use hub_app::{Loaded, Part, Section, keep_in, seen_by};
+use hub_app::{Loaded, Part, Section, Seen, keep_in, seen_by};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -25,6 +25,7 @@ use crate::{
 
 pub const CALENDAR_SETTINGS: Section =
     Section::new("calendar-settings", "Calendar", Icon::Calendar, |window, cx| CalendarSettings::of(window, cx).into())
+        .seen(Seen::Each)
         .setting()
         .parts(&[Part::of(CALENDARS, Icon::Calendar), Part::of(WORLD_CLOCK, Icon::Clock)]);
 

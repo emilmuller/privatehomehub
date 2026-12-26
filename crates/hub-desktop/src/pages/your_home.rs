@@ -1,15 +1,16 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, AskHub, HomeLocation, HomeWeather, Loaded, Part, Section, failure};
+use hub_app::{Account, AskHub, HomeLocation, HomeWeather, Loaded, Part, Section, Seen, failure};
 use hub_client::{
     Error,
-    protocol::{AWAY, FromAnywhere, HubKey, RemoteAccess, StartByItself, clean_name},
+    protocol::{AWAY, Audience, FromAnywhere, HubKey, RemoteAccess, StartByItself, clean_name},
 };
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth, wide};
 
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
+        .seen(Seen::By(Audience::Home, &[(Icon::Edit, "Only administrators can change these settings.")]))
         .setting()
         .parts(&[
             Part::of("Remote access", Icon::Home),

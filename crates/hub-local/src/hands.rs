@@ -11,11 +11,14 @@ use hub_client::{
     Error,
     protocol::{
         ProblemCode,
-        ai::computers::{AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, Step, Told},
+        ai::computers::{
+            AboutComputer, Ask, COPIES_STAY, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, Step, Told,
+        },
     },
 };
 use hub_python::Python;
 use hub_shell::Runner;
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -43,6 +46,8 @@ use crate::{
 const RESTS_AFTER: Duration = Duration::from_secs(10 * 60);
 /// How often to look whether commands in the background still do something.
 const LOOKS_AGAIN: Duration = Duration::from_secs(30);
+/// Between two looks for copies that nobody uses.
+const TIDIES_UP: Duration = Duration::from_secs(60 * 60);
 /// Between two attempts to say how a command is getting on.
 const BEFORE_AGAIN: Duration = Duration::from_secs(2);
 /// Between two attempts to give the hub a result, once it has been away for a while.
@@ -124,6 +129,21 @@ impl Hands {
             () = self.listen() => {}
             () = self.tell(happened) => {}
             () = self.rest() => {}
+            () = self.tidy_up() => {}
+        }
+    }
+
+    /// On the hub itself, copies of what it has would take up its disk.
+    async fn tidy_up(&self) {
+        let folders = &self.tools.folders;
+        if !folders.is_the_hub() {
+            return std::future::pending().await;
+        }
+        loop {
+            let folders = folders.clone();
+            let unused_since = Timestamp::now() - SignedDuration::from_hours(24 * COPIES_STAY);
+            let _ = tokio::task::spawn_blocking(move || folders.delete_copies(unused_since)).await;
+            sleep(TIDIES_UP).await;
         }
     }
 
