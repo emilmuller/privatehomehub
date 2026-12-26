@@ -71,3 +71,56 @@ At D:\a\privatehomehub\privatehomehub\look\do\5-forms.ps1:4 char:1
    FoundException
     + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
  
+press Add calendar at 126 1422
+--- calendar
+[Calendar]
+TitleBar "Calendar" at 8,292 1080x23
+Button "Calendar settings" at 158,292 36x36
+TabItem "Add calendar" at 16,1406 220x32
+[Settings]
+ListItem "Calendar" at 940,873 212x32
+ListItem "Calls" at 940,939 212x32
+[Widgets]
+Hyperlink "Call with Boston. 4:30 pm. Tomorrow" at 544,429 230x43
+[Private Home Hub]
+Button "Calendar" at 750,227 104x91
+ListItem "Add calendar" at 652,1120 616x38
+[Needs attention]
+[Assistant]
+[People]
+[Smart home]
+[Weather]
+Button "Added to calendar" at 847,235 193x30
+[Map]
+[Posts]
+[Wiki]
+[Files]
+[Photos]
+[Messages]
+[Mail]
+[Weather]
+[Needs attention]
+Hyperlink "Nobody can pick up Leo from a playdate. Tomorrow at 5 pm. You have a private event, and Al" at 1566,424 326x43
+Hyperlink "Nobody can take Leo to judo. Tomorrow at 5 pm. You have a private event, and Alice has Cal" at 1566,477 326x43
+[For you]
+Button "Call with Boston" at 1779,623 29x16
+[Upcoming events]
+Hyperlink "Call with Boston. 4:30 pm. Tomorrow" at 1662,77 230x43
+
+--- log
+[2m2026-12-26T22:06:09.506305Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:06:09.523496Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(252v3)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:06:14.114768Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:06:14.118457Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(289v1)) has no accessibility node (it has no element id); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:06:19.505717Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:06:19.541166Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(306v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:06:30.534225Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:06:30.589813Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(316v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:06:39.808446Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:06:47.434373Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:07:28.043667Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:07:28.053107Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(416v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:08:28.461578Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:08:28.479259Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(460v7)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:08:38.954236Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+--- errors
