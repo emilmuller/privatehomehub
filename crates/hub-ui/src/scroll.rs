@@ -19,7 +19,6 @@ use gpui_kit::{
 use crate::{
     ActiveStyle, Colors,
     frame::{clear_of_frame, goes_behind, scroll_edge, tools_veil},
-    motion::OPEN,
 };
 
 /// The strip at the edge that the bar has for itself.
@@ -37,6 +36,8 @@ const GREETING: Duration = Duration::from_millis(1500);
 /// How long it stays after the last movement.
 const IDLE: Duration = Duration::from_millis(1100);
 const FADE: Duration = Duration::from_millis(260);
+/// It is there, or as wide as under the pointer.
+const COMES: Duration = Duration::from_millis(120);
 
 /// How the bars look, here and in the parts of the kit that have their own, such as long text fields and chats.
 pub(crate) fn bars(colors: &Colors) -> ScrollbarTheme {
@@ -48,7 +49,7 @@ pub(crate) fn bars(colors: &Colors) -> ScrollbarTheme {
         .thumb_active(|thumb| thumb.bg(near).width(WIDE).radius(WIDE / 2.));
     ScrollbarTheme::new()
         .with_mode(ScrollbarMode::Hover)
-        .with_motion(ScrollbarMotion::default().with_expand(OPEN).with_enter(OPEN).with_exit(FADE).with_idle(IDLE))
+        .with_motion(ScrollbarMotion::default().with_expand(COMES).with_enter(COMES).with_exit(FADE).with_idle(IDLE))
         .with_styles(styles)
 }
 
@@ -302,6 +303,7 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
             let own = padding.map_or(px(0.), |own| own.to_pixels(bounds.size.width.into(), window.rem_size()));
             *padding = Some((own + behind).into());
         }
+        handle.goes_on_above(behind);
         let inside = self.inside_mut().prepaint(id, inspector, whole, state, window, cx);
         if self.axis != ScrollbarAxis::Horizontal {
             follow(handle, bounds, window, cx);

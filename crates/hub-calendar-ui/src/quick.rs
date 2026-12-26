@@ -5,11 +5,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, anchored, div, px, size, transparent_black,
 };
-use hub_app::{Account, HubIs, failure, online, seen_by, seen_by_icon};
-use hub_client::protocol::{Person, calendar::*};
+use hub_app::{AccessChip, Account, HubIs, failure, online};
+use hub_client::protocol::{Person, calendar::*, search::Named};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, StyledText, capsule, fitting_icon, glass, high, in_front,
-    motion::Opens, progress_ring, region,
+    motion::Appears, progress_ring, region,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -366,8 +366,7 @@ impl Quick {
                 .text_caption(&style)
                 .text_color(c.text_secondary)
                 .child(div().min_w_0().truncate().child(format!("Saves to {}", calendar.details.name)))
-                .child(seen_by_icon(calendar.audience).size(px(12.)).flex_none())
-                .child(div().min_w_0().truncate().child(seen_by(calendar.audience, cx)))
+                .child(AccessChip::new("quick-access", Named::thing(calendar.id), calendar.audience).plain())
         });
 
         div()
@@ -487,7 +486,7 @@ impl Render for Quick {
             )
             .children(preview.map(|preview| {
                 // Wherever the field is, all of it stays inside the window.
-                let panel = div().w(px(440.)).child(div().child(panel().child(preview)).opens(false));
+                let panel = div().w(px(440.)).child(div().child(panel().child(preview)).fades_out("suggestions"));
                 let panel = anchored().snap_to_window_with_margin(px(10.)).child(panel);
                 in_front(div().absolute().top(height + px(6.)).left_0().child(panel), size(px(440.), px(420.)), window)
             }))

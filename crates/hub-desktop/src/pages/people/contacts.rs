@@ -16,8 +16,8 @@ use gpui_kit::{
     size, uniform_list,
 };
 use hub_app::{
-    Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone, keep_in,
-    online, seen_by_icon, seen_by_whom, share,
+    AccessChip, Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone,
+    keep_in, online, seen_by_icon, share,
 };
 use hub_calendar_ui::{With, next_with};
 use hub_client::{
@@ -26,6 +26,7 @@ use hub_client::{
         Audience,
         contacts::{Contact, Contacts, ImportContacts, ImportedContacts},
         homes::CONTACTS,
+        search::Named,
         wiki::WikiCard,
     },
 };
@@ -33,8 +34,8 @@ use hub_day_ui::{Today, noticed_by};
 use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Order, Picked, Scrolls,
-    StyledText, Tone, Toolbar, Tools, chosen_bar, high, list_room, list_title, main_row, menu, motion::Rise, on_page,
-    open_menu, page_width, pt, screen, screen_about, shortcut, side, smooth, with_bar,
+    StyledText, Tone, Toolbar, Tools, chosen_bar, high, list_room, list_title, main_row, menu, motion::Appears,
+    on_page, open_menu, page_width, pt, screen, screen_about, shortcut, side, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -520,7 +521,7 @@ impl ContactsPage {
             .size_full()
             .scrolls()
             .child(div().max_w(px(600.)).mx_auto().px(px(24.)).pt(px(8.)).pb(px(36.)).child(self.details(contact, cx)))
-            .rise(ElementId::Uuid(contact.id), 0);
+            .appears(ElementId::Uuid(contact.id));
         screen_about(Some(contact.id), &contact.name, toolbar, page, cx).into_any_element()
     }
 
@@ -644,13 +645,8 @@ fn who_sees(contact: &Contact, cx: &App) -> impl IntoElement + use<> {
         .gap(px(12.))
         .px(px(8.))
         .py(px(5.))
-        .child(seen_by_icon(contact.audience).size(px(18.)).text_color(c.accent_text))
-        .child(
-            div()
-                .child(div().text_caption(&style).text_color(c.text_secondary).child("Visible to"))
-                .child(div().text_body(&style).child(seen_by_whom(contact.audience, cx)))
-                .children(added_by),
-        )
+        .child(AccessChip::new("contact-access", Named::thing(contact.id), contact.audience))
+        .children(added_by)
 }
 
 /// What they are called together, such as in the title of a dialog.

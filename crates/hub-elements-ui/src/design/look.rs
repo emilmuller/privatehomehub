@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::Hsla;
 use hub_design::{Rgba, Scheme};
-use hub_ui::{Style, motion::settle};
+use hub_ui::{Style, motion::ease};
 
 /// For what follows the pointer.
 pub const QUICK: Duration = Duration::from_millis(110);
@@ -173,7 +173,7 @@ impl<T: Clone + PartialEq> Change<T> {
         if self.lasts.is_zero() || self.from == self.to {
             return 1.;
         }
-        settle((self.begun.elapsed().as_secs_f32() / self.lasts.as_secs_f32()).min(1.))
+        ease((self.begun.elapsed().as_secs_f32() / self.lasts.as_secs_f32()).min(1.))
     }
 
     pub fn ends(&self) -> (&T, &T) {

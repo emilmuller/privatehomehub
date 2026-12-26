@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, Entity, EventEmitter, SharedString, Window, div, px};
-use hub_ui::{PAGE_WIDTH, Scrolls, Segmented, Toolbar, motion::Rise, screen};
+use hub_ui::{PAGE_WIDTH, Scrolls, Segmented, Toolbar, motion::Appears, screen};
 
 use crate::{away::Replies, rules::Rules, subscriptions::Subscriptions, templates::Templates};
 
@@ -79,7 +79,7 @@ impl Render for Settings {
                 .gap(px(20.))
                 .max_w(PAGE_WIDTH)
                 .child(div().flex().child(topics))
-                .child(div().child(view).rise(self.topic.name(), 0)),
+                .child(div().child(view).appears(self.topic.name())),
         );
         screen(Toolbar::new("Mail settings").inner(), content, cx)
     }

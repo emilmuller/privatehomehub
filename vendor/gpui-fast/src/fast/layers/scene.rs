@@ -93,6 +93,21 @@ pub struct LayerFrame {
 }
 
 impl LayerFrame {
+    /// Moves the animated sprites of a rounded clip, whose content is painted anew for every frame. That of a scroll layer
+    /// is shared with later frames and stands still.
+    pub(crate) fn advance_animations(&mut self, elapsed: std::time::Duration) {
+        if self.tile_size != 0 {
+            return;
+        }
+        for part in Rc::get_mut(&mut self.content.parts).into_iter().flatten() {
+            if let LayerPart::Scene { scene, .. } = part
+                && let Some(scene) = Rc::get_mut(scene)
+            {
+                scene.advance_animations(elapsed);
+            }
+        }
+    }
+
     /// The rectangle `tile` covers in content space.
     pub fn tile_bounds(&self, tile: TileCoord) -> Bounds<ScaledPixels> {
         let side = self.tile_size as f32;
@@ -170,6 +185,17 @@ impl LayerPart {
     fn intersects(&self, viewport: &Bounds<ScaledPixels>) -> bool {
         let (Self::Row { bounds, .. } | Self::Scene { bounds, .. }) = self;
         bounds.is_none_or(|bounds| bounds.intersects(viewport))
+    }
+}
+
+#[cfg(test)]
+impl LayerContent {
+    pub(crate) fn each_scene(&self, see: &mut dyn FnMut(&Scene)) {
+        for part in self.parts.iter() {
+            if let LayerPart::Scene { scene, .. } = part {
+                see(scene);
+            }
+        }
     }
 }
 

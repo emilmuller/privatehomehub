@@ -15,7 +15,7 @@ use hub_client::{
         mail::{Author, Deed, Did, MAIL, Party, Thread},
     },
 };
-use hub_ui::{ActiveStyle, Button, DetailRows, Icon, Kind, StyledText, motion::Rise, open_one_beside, region};
+use hub_ui::{ActiveStyle, Button, DetailRows, Icon, Kind, StyledText, motion::Appears, open_one_beside, region};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
@@ -354,7 +354,7 @@ impl Activity {
             .children(days)
             .children(more)
             .children(kept)
-            .rise("mail-activity", 0)
+            .appears("mail-activity")
             .into_any_element()
     }
 }

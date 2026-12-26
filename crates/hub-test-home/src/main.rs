@@ -4,6 +4,7 @@
 //! It is filled the way people would do it, through `hub-client`. A feature that wants something to show adds a module
 //! next to [`family`] and calls it in [`fill`].
 
+mod access;
 mod apps;
 mod calendar;
 mod chats;

@@ -10,10 +10,12 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui_kit::{Image, ImageFormat, SharedString};
 use hub_client::protocol::{
+    access::Saved,
     activity::Sent,
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Computer, Content, Conversation,
-        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
+        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, SAID_NO,
+        STOPPED, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
         record::{Did, Record, WebPage},
     },
@@ -51,6 +53,13 @@ pub enum Row {
     Changed {
         number: usize,
         changed: Arc<Changed>,
+    },
+    /// What the AI has saved, changed or deleted in the hub since somebody said something, and who can see it.
+    Saved {
+        number: usize,
+        saved: Arc<[Saved]>,
+        /// What can be undone of it.
+        deeds: Arc<[Uuid]>,
     },
     /// The end of everything the AI did and said without anybody in between.
     Foot {
@@ -213,6 +222,7 @@ impl Row {
             Self::Answer { number, .. }
             | Self::Work { number, .. }
             | Self::Changed { number, .. }
+            | Self::Saved { number, .. }
             | Self::Foot { number, .. } => *number,
             _ => 0,
         };
@@ -292,6 +302,8 @@ pub struct Step {
     pub command: Option<Arc<RunningCommand>>,
     /// What left the home with it.
     pub sent: Arc<[Sent]>,
+    /// What it saved, changed or deleted in the hub.
+    pub saved: Arc<[Saved]>,
     /// What it did on the way, so far or in the end.
     pub record: Arc<Record>,
     /// Since when it runs, as long as it does.
@@ -331,6 +343,21 @@ pub enum StepState {
     #[default]
     Done,
     Failed,
+    /// Somebody did not allow it.
+    Declined,
+    Stopped,
+}
+
+impl StepState {
+    /// How it went, if it did not do what it was for.
+    pub fn problem(self) -> Option<&'static str> {
+        match self {
+            Self::Running | Self::Done => None,
+            Self::Failed => Some("Failed"),
+            Self::Declined => Some("Not allowed"),
+            Self::Stopped => Some("Stopped"),
+        }
+    }
 }
 
 impl Step {
@@ -346,8 +373,9 @@ impl Step {
 
     pub fn words(&self) -> SharedString {
         match self.state {
-            StepState::Running => self.title.clone(),
-            StepState::Done | StepState::Failed => in_the_past(&self.title).map_or(self.title.clone(), Into::into),
+            StepState::Done => in_the_past(&self.title).map_or(self.title.clone(), Into::into),
+            // It did not do it.
+            _ => self.title.clone(),
         }
     }
 }
@@ -517,7 +545,19 @@ struct Came {
     paper: Option<Uuid>,
     sent: Arc<[Sent]>,
     deed: Option<Uuid>,
+    saved: Arc<[Saved]>,
     record: Arc<Record>,
+}
+
+impl Came {
+    fn state(&self) -> StepState {
+        match &*self.output {
+            _ if !self.has_failed => StepState::Done,
+            output if output.starts_with(SAID_NO) => StepState::Declined,
+            STOPPED => StepState::Stopped,
+            _ => StepState::Failed,
+        }
+    }
 }
 
 /// What an event did to a conversation.
@@ -659,6 +699,7 @@ impl Talk {
             came.record = record;
             came.output = found.output.clone().unwrap_or_default().into();
             (came.sent, came.deed) = (found.sent.clone().into(), found.deed);
+            came.saved = found.saved.clone().into();
         }
     }
 
@@ -796,7 +837,7 @@ impl Talk {
     /// Takes in what came back from a call. The hub says it as soon as the call is done, and again as an entry when all
     /// calls that the AI made together are.
     fn done(&mut self, result: EntryBody) {
-        let EntryBody::Result { call, output, failed, pictures, changes, changed_on, paper, sent, deed, record } =
+        let EntryBody::Result { call, output, failed, pictures, changes, changed_on, paper, sent, deed, saved, record } =
             result
         else {
             return;
@@ -804,8 +845,8 @@ impl Talk {
         self.commands.retain(|started_by, command| *started_by != call || command.in_background);
         let pictures = pictures.into_iter().filter_map(Seen::read).collect();
         let (changes, record) = (changes.into(), Arc::new(record));
-        let (output, sent) = (output.into(), sent.into());
-        let came = Came { output, has_failed: failed, pictures, changes, changed_on, paper, sent, deed, record };
+        let (output, sent, saved) = (output.into(), sent.into(), saved.into());
+        let came = Came { output, has_failed: failed, pictures, changes, changed_on, paper, sent, deed, saved, record };
         self.results.insert(call, came);
     }
 
@@ -832,7 +873,7 @@ impl Talk {
                 Piece::Text(text) => rows.answer(text.clone(), false),
                 Piece::Call { id, kind, title, input, given, built, shown } => {
                     let (came, state) = match self.results.get(id) {
-                        Some(came) => (came.clone(), if came.has_failed { StepState::Failed } else { StepState::Done }),
+                        Some(came) => (came.clone(), came.state()),
                         // The question itself is shown instead.
                         None if self.waiting().any(|call| call.call == *id) => continue,
                         // An interrupted call has no result.
@@ -854,6 +895,7 @@ impl Talk {
                     rows.look_up(&record);
                     rows.turn.sent.extend(came.sent.iter().cloned());
                     rows.turn.deeds.extend(came.deed.filter(|deed| !rows.turn.deeds.contains(deed)));
+                    came.saved.iter().cloned().for_each(|one| one.add_to(&mut rows.saved));
                     let title = record.title.as_ref().map_or_else(|| title.clone(), |title| title.clone().into());
                     let title = match &record.about {
                         Some(about) => format!("{title}: {about}").into(),
@@ -872,6 +914,7 @@ impl Talk {
                         changed_on: came.changed_on,
                         command: self.commands.get(id).cloned(),
                         sent: came.sent,
+                        saved: came.saved,
                         record,
                         began: runs.and_then(|call| call.began_at),
                     };
@@ -941,6 +984,11 @@ impl Talk {
         if begins || !self.is_working() && self.conversation.state != ConversationState::Waiting {
             rows.finish();
         }
+        // Nobody should have to wait for the end to see what is saved already. A question or what they say next is below it.
+        let is_last = self.waiting().next().is_none() && self.queued.is_empty() && self.sending.is_empty();
+        if !is_last {
+            rows.show_saved();
+        }
         rows.date();
         for call in self.waiting() {
             rows.at = made_at(call.id).unwrap_or(rows.at);
@@ -970,6 +1018,9 @@ impl Talk {
                 _ => rows.push(Row::Beginning),
             }
         }
+        if is_last {
+            rows.show_saved();
+        }
         if let Some(problem) = &self.conversation.problem {
             rows.push(Row::Problem(problem.clone().into()));
         }
@@ -992,6 +1043,7 @@ impl Talk {
         let is_for_people = |waits_for: &WaitsFor| match waits_for {
             WaitsFor::Approval { .. }
             | WaitsFor::Question { .. }
+            | WaitsFor::WhoSees { .. }
             | WaitsFor::Folder { .. }
             | WaitsFor::Preview { .. }
             | WaitsFor::TakeOver { .. } => true,
@@ -1036,6 +1088,8 @@ struct Rows {
     turn: Turn,
     /// The steps since then that did something to files.
     did: Vec<Step>,
+    /// What it saved since then, each thing once.
+    saved: Vec<Saved>,
     has_answered: bool,
     /// What it said since then, and the pages that it saw, with whether it used each of them for certain.
     said: String,
@@ -1070,6 +1124,8 @@ impl Rows {
         if !changed.is_empty() {
             self.push(Row::Changed { number: self.turns, changed: Arc::new(changed) });
         }
+        self.show_saved();
+        self.saved.clear();
         let mut turn = std::mem::take(&mut self.turn);
         let (said, pages) = (std::mem::take(&mut self.said), std::mem::take(&mut self.pages));
         let used = pages.into_iter().filter(|(page, is_used)| *is_used || said.contains(&page.address));
@@ -1079,6 +1135,14 @@ impl Rows {
             self.turns += 1;
         }
         self.dates.resize(self.all.len(), at);
+    }
+
+    /// What it saved so far. It may still be at work.
+    fn show_saved(&mut self) {
+        if !self.saved.is_empty() {
+            let (saved, deeds) = (self.saved.clone().into(), self.turn.deeds.clone().into());
+            self.push(Row::Saved { number: self.turns, saved, deeds });
+        }
     }
 
     fn push(&mut self, row: Row) {
@@ -1222,7 +1286,7 @@ impl StepKind {
             "create_schedule" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,
-            "delegate" | "ask_home" | "ask_person" => Self::Helper,
+            "delegate" | "ask_home" | "ask_person" | "ask_who_sees" => Self::Helper,
             "send_message" => Self::Chats,
             "change_files" | "arrange_photos" | "keep_file" | "read_letter" | "use_letters" | "use_photos" => {
                 Self::Files

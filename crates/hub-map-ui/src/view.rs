@@ -15,7 +15,7 @@ use gpui_kit::{
 use hub_map::{Lettering, Sight, Spot, Tile, World};
 use hub_ui::{
     ActiveStyle, Icon, OnGlass, StyledText, capsule,
-    motion::{Leaving, Rise},
+    motion::{Appears, Opener},
     progress_ring, raised, takes_steps,
 };
 use uuid::Uuid;
@@ -58,8 +58,6 @@ pub struct MapView {
     card: Option<(Uuid, AnyView)>,
     /// It waits until the map is nearly there.
     is_card_open: bool,
-    /// The one before it, at the place where it was.
-    last_card: Option<LastCard>,
     /// How high the card was when it was drawn last.
     card_height: Rc<Shared<f32>>,
     /// It keeps everybody in view, until somebody moves it.
@@ -87,13 +85,6 @@ pub struct MapView {
     last_move: Instant,
     last_frame: Instant,
     _changes: Subscription,
-}
-
-/// A card that was closed, or whose place is not what somebody looks at any more.
-struct LastCard {
-    view: AnyView,
-    marker: Marker,
-    leaving: Leaving,
 }
 
 /// A picture of a part of the map.
@@ -129,7 +120,6 @@ const DOUBLE: Duration = Duration::from_millis(230);
 const VISIT: f64 = 16.6;
 /// How wide the card at a marker is, how far from the marker, and how far from the edge of the map.
 const CARD: f32 = 300.;
-const OPENING: Duration = Duration::from_millis(170);
 const CARD_RADIUS: Pixels = px(12.);
 const GAP: f32 = 8.;
 const EDGE: f32 = 8.;
@@ -153,7 +143,6 @@ impl MapView {
             markers: Vec::new(),
             card: None,
             is_card_open: false,
-            last_card: None,
             card_height: Rc::default(),
             follows: true,
             leading: None,
@@ -221,12 +210,7 @@ impl MapView {
     /// moment.
     pub fn set_card(&mut self, card: Option<(Uuid, AnyView)>, cx: &mut Context<Self>) {
         if self.card.as_ref().map(|(id, _)| id) != card.as_ref().map(|(id, _)| id) {
-            let last = std::mem::replace(&mut self.card, card).filter(|_| self.is_card_open);
-            if let Some((id, view)) = last
-                && let Some(moving) = self.markers.iter().find(|moving| moving.marker.id == id)
-            {
-                self.last_card = Some(LastCard { view, marker: moving.marker.clone(), leaving: Leaving::now() });
-            }
+            self.card = card;
             self.is_card_open = false;
             cx.notify();
         }
@@ -662,35 +646,16 @@ impl MapView {
         drawn
     }
 
-    /// The card that is open, and the one before it for as long as it can still be seen.
-    fn cards(&mut self, look: Look, circles: &[(f32, f32, f32)], window: &Window, cx: &App) -> Vec<AnyElement> {
-        let mut cards = Vec::new();
-        if let Some(last) = &self.last_card {
-            match last.leaving.left(window, cx) {
-                Some(left) => {
-                    let (x, y) = look.frame(self.size.get(), 1.).place(last.marker.spot.on_map());
-                    let radius = last.marker.radius(self.size.get().0 < SMALL);
-                    let card = self.card_at((x, y - last.marker.lift(), radius), last.view.clone(), None);
-                    cards.extend(card.map(|card| card.opacity(left).into_any_element()));
-                }
-                None => self.last_card = None,
-            }
-        }
-        let is_near = !self.flight.is_some_and(|flight| flight.is_journey() && flight.passed() < NEARLY);
-        if let Some((id, view)) = self.card.clone()
-            && let Some(place) = self.markers.iter().position(|moving| moving.marker.id == id)
-        {
-            self.is_card_open |= is_near;
-            if self.is_card_open {
-                cards.extend(self.card_at(circles[place], view, Some(id)).map(IntoElement::into_any_element));
-            }
-        }
-        cards
+    /// The card that is open.
+    fn open_card(&mut self, circles: &[(f32, f32, f32)]) -> Option<Div> {
+        let (id, view) = self.card.clone()?;
+        let place = self.markers.iter().position(|moving| moving.marker.id == id)?;
+        self.is_card_open |= !self.flight.is_some_and(|flight| flight.is_journey() && flight.passed() < NEARLY);
+        if self.is_card_open { self.card_at(circles[place], view, id) } else { None }
     }
 
-    /// Above its marker, or below it where there is no room.
-    /// With the id of a marker it comes out of it, once. Without one, nobody can click on it any more.
-    fn card_at(&self, (x, y, radius): (f32, f32, f32), card: AnyView, opens: Option<Uuid>) -> Option<Div> {
+    /// Above its marker, or below it where there is no room. It comes out of the marker and goes back into it.
+    fn card_at(&self, (x, y, radius): (f32, f32, f32), card: AnyView, id: Uuid) -> Option<Div> {
         let (wide, high) = self.size.get();
         if x < 0. || y < -radius || x > wide || y > high + radius {
             return None;
@@ -701,17 +666,18 @@ impl MapView {
         // The tip of a pin is there, or the name of a person.
         let under = y + radius + 26. + GAP;
         let has_room = over - self.card_height.get() >= EDGE || over >= high - under;
+        let left = (x - width / 2.).clamp(EDGE, (wide - width - EDGE).max(EDGE));
         let place = div()
             .absolute()
             .flex()
             .flex_col()
-            .left(px((x - width / 2.).clamp(EDGE, (wide - width - EDGE).max(EDGE))))
+            .left(px(left))
             .map(|this| match has_room {
                 true => this.bottom(px(high - over)).max_h(px((over - EDGE).max(0.))),
                 false => this.top(px(under)).max_h(px((high - under - EDGE).max(0.))),
             })
             .w(px(width))
-            .when(opens.is_some(), Div::occlude);
+            .occlude();
         let sheet = div()
             .id("map-card")
             .min_h_0()
@@ -722,7 +688,7 @@ impl MapView {
         let measure = canvas(
             move |bounds, window, _| {
                 let now = f32::from(bounds.size.height);
-                if opens.is_some() && (height.replace(now) - now).abs() > 0.5 {
+                if (height.replace(now) - now).abs() > 0.5 {
                     window.request_animation_frame();
                 }
             },
@@ -730,11 +696,8 @@ impl MapView {
         );
         let inside = div().relative().child(card).child(measure.absolute().inset_0());
         let whole = div().min_h_0().flex().flex_col().child(raised(CARD_RADIUS)).child(sheet.child(inside));
-        let from = if has_room { 10. } else { -10. };
-        Some(match opens {
-            Some(id) => place.child(whole.rise_for(OPENING, from, ("map-card", id.as_u128() as u64), 0)),
-            None => place.child(whole.relative()),
-        })
+        let marker = Opener::beside(point((x - left) / width, if has_room { 1. } else { 0. }));
+        Some(place.child(whole.pops_out_of(marker, ("map-card", id.as_u128() as u64))))
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -885,7 +848,7 @@ impl Render for MapView {
             }
             let circles = self.circles(look, Moving::place);
             markers = self.markers(&circles, cx);
-            markers.extend(self.cards(look, &circles, window, cx));
+            markers.extend(self.open_card(&circles).map(IntoElement::into_any_element));
             let frame = look.frame(size_now, 1.);
             under = self
                 .markers

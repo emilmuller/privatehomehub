@@ -100,7 +100,7 @@ const FILTERS: &[Filter] = &[
     Filter { name: "People", kinds: &["person"] },
     Filter { name: "Wiki", kinds: &["wiki", "memo"] },
     Filter { name: "Posts", kinds: &["post"] },
-    Filter { name: "Assistant", kinds: &["conversation", "skill"] },
+    Filter { name: "Assistant", kinds: &["conversation", "scheduled_task", "skill"] },
 ];
 
 pub fn init(cx: &mut App) {

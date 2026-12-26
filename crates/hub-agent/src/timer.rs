@@ -10,6 +10,7 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail, ensure};
+use hub_index::{Touch, gone, touched};
 use hub_live::Listening;
 use hub_protocol::{
     Audience,
@@ -24,6 +25,7 @@ use crate::{
     account::Account,
     books::{self, Books, NewLetter, Origin},
     clock,
+    finds::TASKS,
     secrecy::Secrecy,
     show,
     tasks::{self, Brief},
@@ -224,6 +226,8 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     .bind(new.asked_in)
     .fetch_one(pool)
     .await?;
+    touched(TASKS, row.id, Touch::Added, Some(account.audience()));
+    account.changed(TASKS, row.id);
     account.schedules_changed();
     Ok(row.into())
 }
@@ -288,6 +292,7 @@ pub async fn change(
         }
         _ => {}
     }
+    account.changed(TASKS, id);
     account.schedules_changed();
     Ok(row.into())
 }
@@ -317,9 +322,16 @@ pub async fn give_away(
 }
 
 pub async fn remove(account: &Account, id: Uuid) -> sqlx::Result<bool> {
-    let done = sqlx::query("delete from schedules where id = $1").bind(id).execute(&account.books.pool).await?;
+    let title: Option<String> = sqlx::query_scalar("delete from schedules where id = $1 returning title")
+        .bind(id)
+        .fetch_optional(&account.books.pool)
+        .await?;
     account.schedules_changed();
-    Ok(done.rows_affected() > 0)
+    if let Some(title) = &title {
+        gone(TASKS, id, ("scheduled_task", title), Some(account.audience()));
+        account.changed(TASKS, id);
+    }
+    Ok(title.is_some())
 }
 
 /// The first time of a rule, if it is a sensible one.

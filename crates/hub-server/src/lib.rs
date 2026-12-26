@@ -1,5 +1,6 @@
 //! The Private Home Hub server as a library, so that tests can run a complete one.
 
+mod access;
 mod across;
 mod addresses;
 mod app;
@@ -536,7 +537,11 @@ impl Hub {
             connections,
             contacts: contacts.clone(),
             facts,
-            history: History::new(databases.home.clone(), databases.private_homes.clone()),
+            history: History::new(
+                databases.home.clone(),
+                databases.private_homes.clone(),
+                vec![Arc::new(agents.clone())],
+            ),
             screens: screens.clone(),
             agents: agents.clone(),
             messages: messages.clone(),
