@@ -50,8 +50,22 @@ pub struct Way {
 pub enum NoLine {
     /// Somebody has to sign in, or again. This is what the server said about it.
     SignIn(Option<String>),
+    Trouble(Trouble),
+}
+
+/// What is wrong with a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trouble {
     /// In words for people.
-    Trouble(String),
+    pub why: String,
+    /// What the server or the connection said itself, for whoever wants to find out more.
+    pub said: Option<String>,
+}
+
+impl<T: Into<String>> From<T> for Trouble {
+    fn from(why: T) -> Self {
+        Self { why: why.into(), said: None }
+    }
 }
 
 pub struct Line {
@@ -133,8 +147,8 @@ impl ClientHandler for Ear {
 impl Line {
     /// Connects in the newest way that the server speaks.
     pub async fn connect(way: &Way, reach: &Reach, key: Option<AuthorizationManager>) -> Result<Self, NoLine> {
-        let address = reach.check(&way.address).map_err(NoLine::Trouble)?;
-        let headers = headers(way).map_err(NoLine::Trouble)?;
+        let address = reach.check(&way.address).map_err(|why| NoLine::Trouble(why.into()))?;
+        let headers = headers(way).map_err(|why| NoLine::Trouble(why.into()))?;
         let key = key.map(|manager| AuthClient::new(reach.client.clone(), manager));
         let old = Along { headers: headers.clone(), key: key.clone() };
         if way.is_old
@@ -226,18 +240,58 @@ fn headers(way: &Way) -> Result<HashMap<HeaderName, HeaderValue>, String> {
     way.headers.iter().filter(|(name, _)| !is_ours(name)).map(one).collect()
 }
 
-/// The last cause says the most.
-fn why(error: &ClientInitializeError) -> String {
+/// More of what a server says is of no use to anybody.
+const LONGEST_SAID: usize = 600;
+
+fn why(error: &ClientInitializeError) -> Trouble {
     let error = match error {
         ClientInitializeError::LegacyFallbackFailed { fallback, .. } => fallback,
         other => other,
     };
     if let ClientInitializeError::TransportError { error, .. } = error {
         let mut cause: &(dyn std::error::Error + 'static) = error.error.as_ref();
+        // The last cause says the most.
         while let Some(next) = cause.source() {
             cause = next;
         }
-        return format!("The server can't be reached: {cause}");
+        return unreachable(&cause.to_string());
     }
-    format!("The server doesn't respond like an MCP server: {error}")
+    Trouble { said: said(&error.to_string()), ..Trouble::from("The server doesn't respond like an MCP server") }
+}
+
+fn said(text: &str) -> Option<String> {
+    let text = text.trim_start_matches("unexpected server response: ").trim_end_matches([':', ' ']);
+    (!text.is_empty()).then(|| text.chars().take(LONGEST_SAID).collect())
+}
+
+/// Many servers answer with a whole page or with something for programs, which nobody can read who just wants to know why.
+fn unreachable(cause: &str) -> Trouble {
+    let status = cause.split_once("HTTP ").and_then(|(_, rest)| rest.get(..3)?.parse::<u16>().ok());
+    let why = match status {
+        None => "The server can't be reached".to_owned(),
+        Some(status @ (404 | 405 | 410)) => format!("There's no MCP server at this address (error {status})"),
+        Some(403) => "The server doesn't allow access (error 403)".into(),
+        Some(429) => "The server is getting too many requests right now (error 429)".into(),
+        Some(status @ 500..) => format!("The server has a problem of its own right now (error {status})"),
+        Some(status) => format!("The server answered with an error ({status})"),
+    };
+    Trouble { why, said: said(cause) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_is_in_words_for_people() {
+        let not_found = unreachable(r#"unexpected server response: HTTP 404 Not Found: {"code":"not_found"}"#);
+        assert_eq!(not_found.why, "There's no MCP server at this address (error 404)");
+        assert_eq!(not_found.said.unwrap(), r#"HTTP 404 Not Found: {"code":"not_found"}"#);
+        let busy = unreachable("HTTP 503 Service Unavailable: ");
+        assert!(busy.why.ends_with("right now (error 503)"));
+        assert_eq!(busy.said.as_deref(), Some("HTTP 503 Service Unavailable"));
+        let refused = unreachable("tcp connect error: Connection refused (os error 111)");
+        assert_eq!(refused.why, "The server can't be reached");
+        assert!(refused.said.unwrap().contains("refused"));
+    }
 }

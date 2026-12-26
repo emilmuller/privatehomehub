@@ -129,7 +129,7 @@ pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
     AROUND_DIALOG, Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content,
-    dialog_room, expect_height, open_beside, open_dialog, open_one_beside, waits_for_a_dialog,
+    dialog_content_above, dialog_room, expect_height, open_beside, open_dialog, open_one_beside, waits_for_a_dialog,
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{
@@ -188,7 +188,7 @@ pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene, shade_behind};
 pub use page::{
     CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, intro, note_width, offer, page,
-    page_column, row, row_within, section, section_with,
+    page_column, row, row_within, section, section_with, short_row,
 };
 pub use painting::Painting;
 pub use parts::{
