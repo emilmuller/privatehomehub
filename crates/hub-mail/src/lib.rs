@@ -26,6 +26,7 @@ mod doubts;
 mod drafts;
 mod earlier;
 mod finding;
+mod handing;
 mod history;
 mod invitations;
 mod inviting;
@@ -49,6 +50,7 @@ mod who;
 mod work;
 mod write;
 
+pub use handing::{Handed, Handler};
 pub use routes::router;
 
 use std::{
@@ -74,8 +76,8 @@ use hub_protocol::{
     Destination, Era,
     ai::{AiChoice, Schedule},
     mail::{
-        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindNews, FindThreads, MAIL, MailAccess,
-        MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
+        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindThreads, MAIL, MailAccess, MailFile,
+        Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
     },
     notices::{Thing, ThingKind},
     papers::Paper,
@@ -225,6 +227,8 @@ pub struct Setup {
     pub tasks: Box<AskTask>,
     /// Who has an account, for their calendar.
     pub person: Box<AskPerson>,
+    /// Whoever takes care of new mail, where people want that.
+    pub handler: Box<dyn Handler>,
     /// Only to try things out: `host:port/host:port` of servers on this computer that have the mail of made-up addresses,
     /// such as `me@post.example`.
     pub pretend: Option<String>,
@@ -377,13 +381,11 @@ impl Mail {
         self.mailboxes(reader).await?.into_iter().find(|mailbox| mailbox.id == id).ok_or(MailError::NotFound)
     }
 
-    /// How much the assistant may do is up to the person alone.
+    /// How much the assistant may do is up to the person. When it changes this for them, they say yes first (`mail.settings`
+    /// in the deeds of `hub-agent`).
     pub async fn change_mailbox(&self, reader: Reader, id: Uuid, details: &MailboxDetails) -> Result<Mailbox> {
         let store = self.store(reader.user).await?;
         let before = store.mailbox(id).await?;
-        if reader.is_assistant {
-            return Err(MailError::NotAllowed { access: before.access(), address: before.address });
-        }
         store.change_mailbox(id, details).await?;
         if (before.access() == MailAccess::Off) != (details.access == MailAccess::Off) {
             self.0.setup.index.look_again(finding::SOURCE, Audience::Own(reader.user));
@@ -426,17 +428,6 @@ impl Mail {
         let mut found = store.find(find, &asked).await?;
         who.in_lines(&mut found.threads);
         Ok(found)
-    }
-
-    pub async fn news(&self, reader: Reader, find: &FindNews) -> Result<MailNews> {
-        let mut news = self.open(reader).await?.news(find).await?;
-        if !news.mails.is_empty() {
-            let who = self.who(reader).await;
-            for mail in news.mails.iter_mut().filter(|mail| !mail.is_doubtful) {
-                mail.from.known = who.of(&mail.from.address);
-            }
-        }
-        Ok(news)
     }
 
     pub async fn thread(&self, reader: Reader, id: Uuid) -> Result<Thread> {

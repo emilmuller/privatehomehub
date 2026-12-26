@@ -70,6 +70,9 @@ pub enum Set {
     /// Things that the app cannot do yet.
     Builds,
     HeldOutBuilds,
+    /// Things that the app cannot do and that the AI cannot build.
+    Features,
+    HeldOutFeatures,
     Designs,
     HeldOutDesigns,
     /// What the wiki says after its keeper has been there.
@@ -78,6 +81,8 @@ pub enum Set {
     /// Emails that it writes for somebody.
     Letters,
     HeldOutLetters,
+    /// Big jobs, to compare models and see when helpers pay off. There are none to hold out.
+    Teams,
     All,
 }
 
@@ -104,12 +109,16 @@ pub enum Place {
     Audience,
     /// The assistant, asked for something that the app cannot do yet.
     Builds,
+    /// The assistant, asked for something that neither the app nor it can do.
+    Features,
     /// The assistant, asked for something that it has to design itself.
     Designs,
     /// Nobody talks to it, and it looks after the wiki.
     Keeper,
     /// Where somebody writes an email.
     Letters,
+    /// The assistant, with a job that is big enough for several.
+    Teams,
 }
 
 impl Set {
@@ -137,12 +146,15 @@ impl Set {
             Self::HeldOutAudience => place == Place::Audience && task.held_out,
             Self::Builds => place == Place::Builds && !task.held_out,
             Self::HeldOutBuilds => place == Place::Builds && task.held_out,
+            Self::Features => place == Place::Features && !task.held_out,
+            Self::HeldOutFeatures => place == Place::Features && task.held_out,
             Self::Designs => place == Place::Designs && !task.held_out,
             Self::HeldOutDesigns => place == Place::Designs && task.held_out,
             Self::Keeper => place == Place::Keeper && !task.held_out,
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::Letters => place == Place::Letters && !task.held_out,
             Self::HeldOutLetters => place == Place::Letters && task.held_out,
+            Self::Teams => place == Place::Teams,
             Self::All => true,
         }
     }

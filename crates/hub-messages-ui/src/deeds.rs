@@ -9,7 +9,7 @@ use hub_client::{
         chats::{ChatOptions, Mute},
     },
 };
-use hub_ui::{Icon, Picked, Sure};
+use hub_ui::{Icon, Picked, Sure, region};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -126,8 +126,8 @@ fn options_of(chat: &ChatView, divided: bool) -> Vec<(Picked, Deed)> {
 /// Such as `18:30`, or `Friday at 18:30` on another day.
 fn until(end: Timestamp, now: &ZonedDateTime) -> String {
     let end = now.time_zone().to_datetime(end);
-    let format = if end.date() == now.date() { "%H:%M" } else { "%A at %H:%M" };
-    end.strftime(format).to_string()
+    let time = region().time(end.time());
+    if end.date() == now.date() { time } else { format!("{} at {time}", end.strftime("%A")) }
 }
 
 /// What there is to see in the [`Details`].

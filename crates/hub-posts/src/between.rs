@@ -71,8 +71,8 @@ impl Posts {
         }
         type Row = (Uuid, Uuid, String, String, SqlTimestamp, bool);
         let rows: Vec<Row> = sqlx::query_as(
-            "select id, author, name, text, at, edited_at is not null from posts where id = any($1) order by at desc, \
-             id",
+            "select id, author, name, text, at, edited_at is not null from posts where id = any($1) and not is_note \
+             order by at desc, id",
         )
         .bind(&shared)
         .fetch_all(&self.0.pool)

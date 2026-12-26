@@ -80,6 +80,11 @@ pub trait Shareable: Send + Sync + 'static {
         Box::pin(async { Err(cannot_move()) })
     }
 
+    /// What something is in, such as the albums of a photo, by area. Whoever sees one of them sees that as well.
+    fn around(&self, _sharer: Sharer, _id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<(String, Uuid)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// Whether things can be another one after a change of this topic, see `hub_live`.
     fn concerns(&self, _topic: &str) -> bool {
         true
@@ -104,6 +109,24 @@ impl Given {
     pub fn knows(&self, shows: &[String]) -> bool {
         is_known(&self.shows, shows) && !stays_here(shows)
     }
+}
+
+/// How far something reaches, whatever part of the hub keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Extent {
+    /// Under which area people share the thing itself. `None` if they cannot.
+    pub itself: Option<(&'static str, Sharing)>,
+    /// What it is in and those who see it there, such as its calendar. The name is empty for what nobody can share by
+    /// itself.
+    pub around: Vec<Around>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Around {
+    pub area: String,
+    pub id: Uuid,
+    pub name: String,
+    pub with: Vec<SharedWith>,
 }
 
 /// What nobody can share with another home, whatever shows it: details about people, such as a personal number or an
@@ -246,6 +269,46 @@ impl Homes {
     /// Something that this person could share, and the homes that see it already.
     pub async fn sharing(&self, account: Uuid, area: &str, item: &str) -> Result<Sharing> {
         let thing = self.thing(account, area, item).await?;
+        self.sharing_of(thing, area, item).await
+    }
+
+    /// Which of all the things that people can share this one is, and who sees it in other homes, also because of what it is
+    /// in. For whoever knows nothing but its id.
+    pub async fn how_far(&self, account: Uuid, id: Uuid) -> Result<Extent> {
+        let Some(sharer) = self.sharers().await?.remove(&account) else { return Err(HomesError::NotFound) };
+        let mut found = Extent::default();
+        let kinds = self.kinds();
+        for (area, kind) in &kinds {
+            // Anything at all is one of the things, so another area says more.
+            let is_better = found.itself.as_ref().is_none_or(|(known, _)| *known == THINGS);
+            if is_better && let Some(thing) = kind.thing(sharer, &id.to_string()).await? {
+                found.itself = Some((area, self.sharing_of(thing, area, &id.to_string()).await?));
+            }
+            for (area, around) in kind.around(sharer, id).await? {
+                let item = around.to_string();
+                let with = self.shared_with(&area, &item).await?;
+                let name = match kinds.get(area.as_str()) {
+                    Some(kind) if !with.is_empty() => kind.thing(sharer, &item).await?.map(|thing| thing.name),
+                    _ => None,
+                };
+                found.around.push(Around { area, id: around, name: name.unwrap_or_default(), with });
+            }
+        }
+        Ok(found)
+    }
+
+    async fn sharing_of(&self, thing: Thing, area: &str, item: &str) -> Result<Sharing> {
+        let why_not = thing.why_not(area).map(str::to_owned);
+        let with = self.homes_that_see(area, item, &thing.shows).await?;
+        let Thing { name, ways, audience, can_move, .. } = thing;
+        let ways = if why_not.is_some() { vec![] } else { ways };
+        let connected = self.connected().into_iter().map(|home| home.id);
+        let unsupported_by = connected.filter(|home| !self.knows(*home, area)).collect();
+        Ok(Sharing { name, audience, can_move, ways, why_not, with, unsupported_by })
+    }
+
+    /// The homes that see something. `shows` is what it shows now, see [`Thing::shows`].
+    async fn homes_that_see(&self, area: &str, item: &str, shows: &[String]) -> Result<Vec<SharedWith>> {
         let (people, connected) = (self.sharers().await?, self.connected());
         let with = self.0.store.shares_of(area, item).await?.into_iter();
         let with = with.filter(|share| connected.iter().any(|home| home.id == share.home)).map(|share| SharedWith {
@@ -253,13 +316,14 @@ impl Homes {
             access: share.access.0,
             by: people.get(&share.by).map(|by| by.person),
             since: share.since.to_jiff(),
-            shows_more: !is_known(&share.shows, &thing.shows),
+            shows_more: !is_known(&share.shows, shows),
         });
-        let why_not = thing.why_not(area).map(str::to_owned);
-        let Thing { name, ways, audience, can_move, .. } = thing;
-        let ways = if why_not.is_some() { vec![] } else { ways };
-        let unsupported_by = connected.iter().map(|home| home.id).filter(|home| !self.knows(*home, area)).collect();
-        Ok(Sharing { name, audience, can_move, ways, why_not, with: with.collect(), unsupported_by })
+        Ok(with.collect())
+    }
+
+    /// The homes that see something which its part of the hub shares in its own way, such as a post.
+    pub async fn shared_with(&self, area: &str, item: &str) -> Result<Vec<SharedWith>> {
+        self.homes_that_see(area, item, &[]).await
     }
 
     /// Lets these people at home see something from now on, and nobody else. Other homes that see it go on doing so, as long

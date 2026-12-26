@@ -46,10 +46,13 @@ hub-colors = { path = "crates/hub-colors" }
 hub-conformance = { path = "crates/hub-conformance" }
 hub-contacts = { path = "crates/hub-contacts" }
 hub-facts = { path = "crates/hub-facts" }
+hub-features = { path = "crates/hub-features" }
+hub-features-ui = { path = "crates/hub-features-ui" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
 hub-pretend-storage = { path = "crates/hub-pretend-storage" }
+hub-words = { path = "crates/hub-words" }
 hub-weather = { path = "crates/hub-weather" }
 hub-weather-ui = { path = "crates/hub-weather-ui" }
 hub-vault = { path = "crates/hub-vault" }

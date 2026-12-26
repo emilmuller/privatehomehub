@@ -2,12 +2,12 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, FontWeight, Pixels, SharedString, div, linear_color_stop, linear_gradient, px};
-use hub_app::HomeAssistant;
+use hub_app::{HomeAssistant, words::listed};
 use hub_client::{
     messenger::{Address, Body, ChatView, HomeAi, HomeView, MemberRole, Wish},
     protocol::HubKey,
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Kind, Mood, StyledText, colors_of, glass, motion::Rise, on_off};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Kind, Mood, StyledText, colors_of, glass, motion::Appears, on_off};
 use uuid::Uuid;
 
 use crate::{chats::Chats, rows::first_name};
@@ -92,21 +92,12 @@ fn each_called(chat: &ChatView) -> impl Iterator<Item = String> {
 
 /// Everybody who can read a chat besides the people in it, such as “your assistant and Hubert from The Hansens”.
 pub fn all_called(chat: &ChatView) -> String {
-    listed(each_called(chat).collect())
+    listed(each_called(chat))
 }
 
 /// Everybody who can read a chat.
 pub fn readers(chat: &ChatView) -> String {
-    listed(std::iter::once("the people in this chat".to_owned()).chain(each_called(chat)).collect())
-}
-
-/// Such as “Alice, Bob and Emma”.
-fn listed(mut all: Vec<String>) -> String {
-    match (all.pop(), all.as_slice()) {
-        (None, _) => String::new(),
-        (Some(only), []) => only,
-        (Some(last), others) => format!("{} and {last}", others.join(", ")),
-    }
+    listed(std::iter::once("the people in this chat".to_owned()).chain(each_called(chat)))
 }
 
 /// What the home of an assistant is called, if it is another one.
@@ -140,7 +131,7 @@ fn last_model(chat: &ChatView, ai: Address) -> Option<String> {
 
 fn homes_called(chat: &ChatView, homes: &[HubKey]) -> String {
     let homes = chat.homes.iter().filter(|home| homes.contains(&home.key));
-    listed(homes.map(|home| home.name.clone()).collect())
+    listed(homes.map(|home| &home.name))
 }
 
 fn want(chat: Uuid, home: HubKey, on: bool, cx: &mut App) {
@@ -318,7 +309,7 @@ pub fn requests(chat: &ChatView, cx: &App) -> Vec<AnyElement> {
                             .child(allow_and_deny(id, 1_000 + index, home.key).pt(px(8.))),
                     ),
             )
-            .rise(("assistant-request", index), 0)
+            .appears(("assistant-request", index))
             .into_any_element()
     };
     chat.asks_me().enumerate().map(card).collect()
@@ -337,8 +328,5 @@ mod tests {
         assert_eq!(called("Hubert", Whose::Of("The Hansens")), "Hubert from The Hansens");
         assert_eq!(label("Hubert", None), "Hubert");
         assert_eq!(label("", Some("The Hansens")), "Assistant · The Hansens");
-        let all = ["a", "b", "c"].map(str::to_owned);
-        assert_eq!(listed(all[..1].to_vec()), "a");
-        assert_eq!(listed(all.to_vec()), "a, b and c");
     }
 }

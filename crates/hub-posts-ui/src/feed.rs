@@ -1,4 +1,4 @@
-//! The page: where somebody writes, and under it everything there is to read, the newest first.
+//! The page: where somebody writes, under it the notes on the wall, and then everything there is to read, the newest first.
 //!
 //! Nothing jumps here. A new post glides open for whoever is at the top. For everybody else what they read stays where
 //! it is, and a button says that there is something new.
@@ -16,7 +16,7 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
-    ActiveStyle, AppIcon, Card, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, high, motion::Rise, progress_ring,
+    ActiveStyle, AppIcon, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, high, motion::Appears, progress_ring,
     screen, smooth, with_bar,
 };
 use uuid::Uuid;
@@ -24,9 +24,10 @@ use uuid::Uuid;
 use crate::{
     POSTS, SIGN,
     card::{PostCard, WriteAgain},
-    composer::{Composer, Wrote},
+    composer::{Composer, What, Wrote},
     newest::Newest,
     outbox::Outbox,
+    wall::{WallView, Wants},
 };
 
 /// As wide as is good to read.
@@ -41,6 +42,7 @@ const AWAY: Duration = Duration::from_secs(120);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
     Composer,
+    Wall,
     Post(Uuid),
     End,
 }
@@ -56,6 +58,7 @@ struct WayUp {
 pub struct Feed {
     newest: Entity<Newest>,
     composer: Entity<Composer>,
+    wall: Entity<WallView>,
     outbox: Entity<Outbox>,
     cards: HashMap<Uuid, Entity<PostCard>>,
     rows: Vec<Row>,
@@ -76,7 +79,7 @@ pub struct Feed {
     known: HashSet<Uuid>,
     /// The first posts are there. What comes from now on glides open.
     is_filled: bool,
-    _changes: [Subscription; 4],
+    _changes: [Subscription; 6],
 }
 
 /// Opens the page where the newest posts are.
@@ -92,6 +95,7 @@ impl Feed {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         every_minute(cx);
         let composer = cx.new(|cx| Composer::new(window, cx));
+        let wall = cx.new(WallView::new);
         let outbox = Outbox::of(cx);
         let newest = cx.new(Newest::new);
         let changes = [
@@ -99,6 +103,12 @@ impl Feed {
                 this.outbox.update(cx, |outbox, cx| outbox.send(draft.clone(), cx));
                 this.go_up(cx);
             }),
+            cx.subscribe_in(&wall, window, |this, _, wants, window, cx| match wants {
+                Wants::New => this.write(What::Note, window, cx),
+                Wants::Again(id) => this.again(*id, window, cx),
+            }),
+            // It can be higher now.
+            cx.observe(&wall, |_, _, cx| cx.notify()),
             cx.observe_in(&outbox, window, |this, _, window, cx| this.arrange(window, cx)),
             cx.observe_in(&newest, window, |this, _, window, cx| this.arrange(window, cx)),
             // Whoever comes back knows what was new the last time.
@@ -107,17 +117,19 @@ impl Feed {
                     this.left = Some(Instant::now());
                 } else if this.left.take().is_some_and(|left| left.elapsed() > AWAY) {
                     this.new.clear();
+                    this.wall.update(cx, WallView::forget_new);
                     this.arrange(window, cx);
                 }
             }),
         ];
-        let list = ListState::new(2, ListAlignment::Top, px(800.));
+        let list = ListState::new(3, ListAlignment::Top, px(800.));
         Self {
             newest,
             composer,
+            wall,
             outbox,
             cards: HashMap::new(),
-            rows: vec![Row::Composer, Row::End],
+            rows: vec![Row::Composer, Row::Wall, Row::End],
             list,
             opening: HashSet::new(),
             leaving: HashSet::new(),
@@ -132,9 +144,9 @@ impl Feed {
     }
 
     /// Goes to where somebody can write.
-    pub fn write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn write(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
         self.go_up(cx);
-        self.composer.update(cx, |composer, cx| composer.focus(window, cx));
+        self.composer.update(cx, |composer, cx| composer.turn_into(what, window, cx));
     }
 
     fn is_at_top(&self) -> bool {
@@ -172,7 +184,7 @@ impl Feed {
         let (posts, is_filled) = (ready.map(|posts| posts.posts.clone()).unwrap_or_default(), ready.is_some());
         self.known.extend(posts.iter().map(|post| post.id));
         // What the hub had and has no more is gone, although it was sent from here a moment ago.
-        let mut leaving = self.outbox.read(cx).all();
+        let mut leaving = self.outbox.read(cx).posts();
         leaving.retain(|leaving| !self.known.contains(&leaving.draft.id));
         let all: Vec<Post> = leaving.iter().map(|leaving| leaving.as_post(cx)).chain(posts).collect();
 
@@ -192,7 +204,7 @@ impl Feed {
             });
         }
         let posts = all.iter().map(|post| Row::Post(post.id));
-        let rows: Vec<Row> = [Row::Composer].into_iter().chain(posts).chain([Row::End]).collect();
+        let rows: Vec<Row> = [Row::Composer, Row::Wall].into_iter().chain(posts).chain([Row::End]).collect();
         self.set_rows(rows, &all, cx);
         self.is_filled |= is_filled;
         cx.notify();
@@ -218,7 +230,7 @@ impl Feed {
         if rows == self.rows {
             return;
         }
-        let is_near = self.list.logical_scroll_top().item_ix == 0;
+        let is_near = self.list.logical_scroll_top().item_ix <= 1;
         let first = self.rows.iter().find_map(|row| match row {
             Row::Post(id) => rows.iter().position(|row| *row == Row::Post(*id)),
             _ => None,
@@ -260,7 +272,11 @@ impl Feed {
     }
 
     fn write_again(&mut self, card: &Entity<PostCard>, _: &WriteAgain, window: &mut Window, cx: &mut Context<Self>) {
-        let id = card.read(cx).post().id;
+        self.again(card.read(cx).post().id, window, cx);
+    }
+
+    /// Lets somebody write something differently that did not reach the hub.
+    fn again(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(draft) = self.outbox.update(cx, |outbox, cx| outbox.take(id, cx)) {
             self.composer.update(cx, |composer, cx| composer.fill(draft, window, cx));
             self.go_up(cx);
@@ -269,7 +285,7 @@ impl Feed {
 
     /// Tells the hub that somebody has seen what is new.
     fn tell(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let is_near = self.list.logical_scroll_top().item_ix <= 1;
+        let is_near = self.list.logical_scroll_top().item_ix <= 2;
         let Some(posts) = self.newest.read(cx).posts().ready() else { return };
         if is_near && posts.unseen > 0 && window.is_window_active() {
             self.new.extend(posts.posts.iter().filter(|post| post.is_new).map(|post| post.id));
@@ -282,7 +298,8 @@ impl Feed {
     fn row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(index).copied() else { return div().into_any_element() };
         let inside = match row {
-            Row::Composer => div().pt(GAP).child(Card::new().child(self.composer.clone())).into_any_element(),
+            Row::Composer => div().pt(GAP).child(self.composer.clone()).into_any_element(),
+            Row::Wall => div().pt(GAP).pb(px(4.)).child(self.wall.clone()).into_any_element(),
             Row::Post(id) => {
                 let is_opening = self.opening.remove(&id);
                 if is_opening {
@@ -322,7 +339,7 @@ impl Feed {
             self.newest.update(cx, Newest::more);
             return ring(cx);
         }
-        if self.rows.len() > 2 {
+        if self.rows.len() > 3 {
             return div().h(high(48.)).into_any_element();
         }
         let style = cx.style();
@@ -344,7 +361,7 @@ impl Feed {
                     .text_color(style.colors.text_secondary)
                     .child(words),
             )
-            .rise("nothing", 0)
+            .appears("nothing")
             .into_any_element()
     }
 
@@ -378,7 +395,7 @@ impl Feed {
             .child(Icon::Up.size(px(14.)).plain().text_color(c.on_accent))
             .child(words);
         let place = div().absolute().top(px(14.)).left_0().right_0().flex().justify_center();
-        Some(place.child(button.rise("news", 0)).into_any_element())
+        Some(place.child(button.appears("news")).into_any_element())
     }
 }
 

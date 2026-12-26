@@ -318,6 +318,13 @@ final class Tree: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     let at = middle(of: plain)
     await step("tooltip comes", at: around(plain, 60), for: 3) { move(to: at) }
     await step("tooltip goes", at: around(plain, 60)) { move(to: NSPoint(x: at.x, y: at.y - 200)) }
+    main.toolTip = "What the other one does"
+    let both = around(plain, 60).union(around(main, 60))
+    await pause(2)
+    await step("tooltip comes again", at: both, for: 3) { move(to: at) }
+    await step("tooltip of the next button", at: both, for: 3) { move(to: middle(of: main)) }
+    await step("tooltip while the button is pressed", at: both) { mouse(.leftMouseDown, middle(of: main)) }
+    mouse(.leftMouseUp, middle(of: main))
     window.close()
 }
 
@@ -372,7 +379,7 @@ extension NSView {
 }
 
 /// What belongs to the system and not to an app: the Dock, notifications and Quick Look.
-@MainActor func system() async {
+@MainActor func shell() async {
     let screen = NSScreen.screens[0].frame
     func run(_ words: [String]) {
         let process = Process()
@@ -419,6 +426,54 @@ extension NSView {
     await step("Dock: the pointer goes on by half an icon", at: below, wide: 512) { move(to: NSPoint(x: middle.x + 28, y: middle.y)) }
     await step("Dock: the pointer goes on by three icons", at: below, wide: 512) { move(to: NSPoint(x: middle.x + 196, y: middle.y)) }
     await step("Dock: the pointer leaves", at: below, wide: 512) { move(to: NSPoint(x: screen.midX, y: 400)) }
+}
+
+let command = CGEventFlags.maskCommand
+
+@MainActor func press(_ key: CGKeyCode, _ flags: CGEventFlags = []) {
+    for isDown in [true, false] {
+        let event = CGEvent(keyboardEventSource: hand, virtualKey: key, keyDown: isDown)
+        event?.flags = flags
+        event?.post(tap: .cghidEventTap)
+    }
+}
+
+/// How the programs that come with a Mac go from one page to another.
+@MainActor func programs() async {
+    let screen = NSScreen.screens[0].frame
+    func open(_ words: [String]) async {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = words
+        try? process.run()
+        await pause(8)
+        // The first time they have something to say.
+        for _ in 0..<2 {
+            press(36)
+            await pause(1.5)
+        }
+    }
+    func page(_ name: String, _ key: CGKeyCode, _ flags: CGEventFlags = command) async {
+        await step(name, at: screen, for: 1.4, wide: 320, most: 16) { press(key, flags) }
+        await pause(0.6)
+    }
+    await open(["-a", "Calendar"])
+    await page("Calendar: week", 19)
+    await page("Calendar: the next week", 124)
+    await page("Calendar: day", 18)
+    await page("Calendar: the next day", 124)
+    await page("Calendar: month", 20)
+    await page("Calendar: the next month", 124)
+    await page("Calendar: year", 21)
+    await page("Calendar: the next year", 124)
+    await open(["-a", "Finder", "/Applications/Utilities"])
+    await page("Finder: list", 19)
+    await page("Finder: icons", 18)
+    await page("Finder: up one folder", 126)
+    await page("Finder: back", 33)
+    await open(["-a", "System Settings"])
+    await page("System Settings: the next page", 125, [])
+    await page("System Settings: one more", 125, [])
 }
 
 @MainActor final class Looker: NSObject, @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
@@ -575,7 +630,8 @@ struct Gallery: View {
     await lists()
     await swiftUI()
     await bars()
-    await system()
+    await shell()
+    await programs()
     say("\ndone")
     exit(0)
 }

@@ -1,4 +1,4 @@
-//! New posts on their way to the hub. Each is a card on the page from the moment somebody presses Post. Photos from this
+//! New posts and notes on their way to the hub. Each is a card on the page from the moment somebody presses Post. Photos from this
 //! computer leave it only then, so nobody sees what somebody only tried.
 
 use std::{
@@ -15,7 +15,7 @@ use gpui_kit::{App, Context, Entity, Global, SharedString, Task};
 use hub_app::{Account, HubIs, failure, keep, online, stay_on};
 use hub_client::{
     Error,
-    protocol::{NewPost, Post, Talk, Who},
+    protocol::{NewNote, NewPost, Note, NoteEnd, NoteStays, Post, Talk, Who},
 };
 use hub_files_ui::{Here, Shot, bring_home};
 use jiff::Timestamp;
@@ -30,8 +30,17 @@ pub struct Draft {
     pub id: Uuid,
     pub text: String,
     pub shots: Vec<Shot>,
-    /// Other homes that see it too.
+    /// Other homes that see it too. None for a note.
     pub homes: Vec<Uuid>,
+    /// It goes on the wall.
+    pub note: Option<NewLook>,
+}
+
+/// What somebody chose for a note.
+#[derive(Clone)]
+pub struct NewLook {
+    pub color: String,
+    pub stays: NoteStays,
 }
 
 /// How far the photos of a post are.
@@ -133,6 +142,15 @@ impl Leaving {
             is_mine: true,
             is_new: false,
             talk: Talk::default(),
+            note: self.draft.note.as_ref().map(|note| {
+                let (until, chosen_by) = match note.stays {
+                    NoteStays::Automatically => (None, NoteEnd::Undecided),
+                    NoteStays::Until(until) => (Some(until), NoteEnd::Person),
+                    NoteStays::UntilRemoved => (None, NoteEnd::Person),
+                };
+                let (color, why) = (note.color.clone(), String::new());
+                Note { color, until, chosen_by, why, removed_at: None, removed_by: None }
+            }),
         }
     }
 }
@@ -175,8 +193,14 @@ impl Outbox {
         cx.default_global::<Unsent>().0.insert(me, unsent);
     }
 
-    pub fn all(&self) -> Vec<Leaving> {
-        self.0.iter().map(|(leaving, _)| leaving.clone()).collect()
+    /// Without the notes, which are on the wall.
+    pub fn posts(&self) -> Vec<Leaving> {
+        let all = self.0.iter().map(|(leaving, _)| leaving);
+        all.filter(|leaving| leaving.draft.note.is_none()).cloned().collect()
+    }
+
+    pub fn notes(&self) -> impl Iterator<Item = &Leaving> {
+        self.0.iter().map(|(leaving, _)| leaving).filter(|leaving| leaving.draft.note.is_some())
     }
 
     fn find(&self, id: Uuid) -> Option<&Leaving> {
@@ -243,10 +267,18 @@ impl Outbox {
     }
 
     fn write(&self, id: Uuid, cx: &App) -> Option<Task<Result<Post, Error>>> {
-        let Draft { id, text, shots, homes } = self.find(id)?.draft.clone();
-        let new = NewPost { id: Some(id), text, photos: ids(&shots), homes, at: None };
-        let session = Account::session(cx);
-        Some(online(cx, async move { session.write_post(&new).await }))
+        let Draft { id, text, shots, homes, note } = self.find(id)?.draft.clone();
+        let (id, photos, session) = (Some(id), ids(&shots), Account::session(cx));
+        Some(match note {
+            Some(NewLook { color, stays }) => {
+                let new = NewNote { id, text, photos, color: Some(color), stays };
+                online(cx, async move { session.write_note(&new).await })
+            }
+            None => {
+                let new = NewPost { id, text, photos, homes, at: None };
+                online(cx, async move { session.write_post(&new).await })
+            }
+        })
     }
 
     fn is_now(&mut self, id: Uuid, state: State, cx: &mut Context<Self>) {

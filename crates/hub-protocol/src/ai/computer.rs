@@ -177,6 +177,9 @@ pub struct Picture {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningCommand {
     pub conversation: Uuid,
+    /// The computer that it runs on. The hub fills this in.
+    #[serde(default)]
+    pub device_id: Uuid,
     /// The call that started it, see [`AiPart::Call`](super::AiPart::Call).
     pub call: String,
     /// Counted from 1 in each conversation, for as long as the app is open.

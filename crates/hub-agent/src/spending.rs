@@ -177,11 +177,14 @@ pub fn what_for(job: &str) -> AiUse {
         "task" | "whether it waits for this" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
         "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
-        "part of the hub" | "few words" | "whether an email says too much" => AiUse::Reading,
+        "part of the hub" | "few words" | "whether an email says too much" | "what to do about it" => AiUse::Reading,
         "photos" => AiUse::Photos,
-        "title" | "whether it was done" | "whether they want to share it" | "whether a step needs a yes" => {
-            AiUse::Small
-        }
+        "title"
+        | "whether it was done"
+        | "whether it was requested before"
+        | "whether they want to share it"
+        | "whether it fits those who will see it"
+        | "whether a step needs a yes" => AiUse::Small,
         _ => AiUse::Other,
     }
 }

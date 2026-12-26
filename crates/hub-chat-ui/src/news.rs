@@ -5,9 +5,14 @@ use std::{fs, io, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, SharedString};
 use hub_app::{
-    About, Account, HomeAssistant, Nudge, Says, failure, line, nudge, nudge_all, online, own_folder, take_back,
+    About, Account, HomeAssistant, Nudge, Says, failure, line, nudge, nudge_all, online, open_thing_from_afar,
+    own_folder, shown_in, take_back,
 };
-use hub_client::protocol::ai::Notification;
+use hub_client::protocol::{
+    ai::{Notification, handling::CameFrom},
+    mail::MAIL,
+    notices::{Thing, ThingKind},
+};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -39,18 +44,43 @@ fn card(id: Uuid) -> SharedString {
     format!("news-{id}").into()
 }
 
+/// What people can turn off when they do not want to hear about such things, and what one of them is called.
+fn kind_of(thing: &Thing) -> (About, &'static str) {
+    match thing.kind {
+        ThingKind::Mail => (About::Mail, "New email"),
+        _ => (About::Assistant, "New message"),
+    }
+}
+
+/// Whether somebody looks at the place where it comes in.
+fn is_in_view(thing: &Thing, cx: &App) -> bool {
+    let section = match thing.kind {
+        ThingKind::Mail => MAIL,
+        _ => return false,
+    };
+    cx.active_window().and_then(|window| shown_in(window.window_id(), cx)).is_some_and(|shown| shown == section)
+}
+
 fn about(news: &Notification, cx: &App) -> Nudge {
-    let about = news.conversation;
+    let chat = news.conversation;
+    let everything = line(news.title.clone(), beginning(&news.text));
+    if let Some(CameFrom { thing, from }) = news.about.clone() {
+        let (about, what) = kind_of(&thing);
+        return Nudge {
+            id: card(news.id),
+            about,
+            says: Says { everything, ..Says::from(from, "", what) },
+            open: Rc::new(move |cx| open_thing_from_afar(&thing, cx)),
+            or: None,
+        };
+    }
     Nudge {
         id: card(news.id),
         about: About::Assistant,
         // Its title says what it is about, so that is not only a name.
-        says: Says {
-            everything: line(news.title.clone(), beginning(&news.text)),
-            ..Says::from(HomeAssistant::name(cx), "", "New message")
-        },
-        open: Rc::new(move |cx| match about {
-            Some(about) => page::show(about, cx),
+        says: Says { everything, ..Says::from(HomeAssistant::name(cx), "", "New message") },
+        open: Rc::new(move |cx| match chat {
+            Some(chat) => page::show(chat, cx),
             None => page::begin(None, cx),
         }),
         or: None,
@@ -155,7 +185,10 @@ impl Assistant {
 
     fn is_news_seen(&self, news: &Notification, cx: &App) -> bool {
         let is_open = news.conversation.is_some_and(|about| self.is_seen(InView::Chat(about), cx));
-        is_open || self.is_seen(InView::News, cx)
+        // Whoever sees it come needs to hear no more than that, unless something was done about it.
+        let comes_in_view =
+            news.conversation.is_none() && news.about.as_ref().is_some_and(|about| is_in_view(&about.thing, cx));
+        is_open || comes_in_view || self.is_seen(InView::News, cx)
     }
 
     pub(crate) fn news_read(&mut self, ids: &[Uuid], cx: &mut Context<Self>) {
@@ -188,6 +221,13 @@ impl Assistant {
         self.read(about.map(|news| news.id).collect(), cx);
     }
 
+    /// Whoever sees what came in has seen what was said about it.
+    pub fn read_about_thing(&mut self, thing: &Thing, cx: &mut Context<Self>) {
+        let is_it = |news: &&Notification| news.about.as_ref().is_some_and(|about| about.thing == *thing);
+        let about = self.news.iter().filter(|news| !news.read).filter(is_it);
+        self.read(about.map(|news| news.id).collect(), cx);
+    }
+
     /// Whoever sees these cards has read what is on them. What is about no chat stands nowhere else, so it goes with them.
     pub(crate) fn read_these(&mut self, ids: &[Uuid], cx: &mut Context<Self>) {
         let is_seen = |news: &&Notification| ids.contains(&news.id) || news.conversation.is_none();
@@ -215,6 +255,7 @@ mod tests {
             urgent: true,
             conversation: None,
             repeats: true,
+            about: None,
             created_at: Timestamp::from_second(at).unwrap(),
             read,
         }

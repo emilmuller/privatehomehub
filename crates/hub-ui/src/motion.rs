@@ -1,107 +1,301 @@
-//! How things move. Everything answers at once and settles quickly: nothing here ever makes anybody wait.
+//! How things move: as they do in the newest macOS. `docs/motion.md` has what we measured there. Each name here is a line
+//! in its tables, so a view says what something is, and nobody has to know how long that takes.
 //!
-//! What follows the pointer or can change its mind halfway is a spring. What appears once is an animation. When the
-//! system is set to show no animations, gpui goes straight to the end of all of them.
+//! What somebody does shows at once. Only what opens a place of its own, makes room or goes somewhere else moves. When the
+//! system is set to show no animations, everything is there at once.
+//!
+//! What moves, grows or fades as a whole is [`posed`], which the graphics card does without anything being built again. A
+//! [`Moving`] is for what a view has to work out itself.
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::prelude::*;
+pub use gpui_kit::Glide;
 use gpui_kit::{
-    Animation, AnimationElement, AnimationExt, App, Context, ElementId, Entity, Hsla, SpringAnimation,
-    SpringAnimationElement, SpringConfig, StyleRefinement, Window, anchored, px,
+    Animation, AnimationElement, AnimationExt, App, Bounds, Context, ElementId, Entity, Hsla, InteractiveElement,
+    IntoElement, Pixels, Point, Pose, Posed, SpringAnimation, SpringConfig, SpringPlayback, SpringState,
+    StyleRefinement, Styled, TooltipTimes, Window, anchored, base::motion::Transition, posed, px,
 };
 
 use crate::turn::came_with_page;
 
-/// For what lights up under the pointer.
-pub const TOUCH: SpringConfig = SpringConfig::new(1400., 75., 1.);
-/// For what glides from one place to another, with a hint of life at the end.
-pub const GLIDE: SpringConfig = SpringConfig::new(620., 42., 1.);
-/// A page, or anything else that takes the place of something.
-pub const PAGE: Duration = Duration::from_millis(190);
-/// One page becomes the other. Both can be seen, so there is nothing to wait for.
-pub(crate) const TURN: Duration = Duration::from_millis(130);
-/// What opens, closes or gets higher, and everything under it that moves along.
-pub const FOLD: Duration = Duration::from_millis(180);
-/// Something small that floats next to what opened it. It can be used from the first moment.
-pub(crate) const OPEN: Duration = Duration::from_millis(120);
-/// The same thing going away. Whoever closed it looks elsewhere already.
-const CLOSE: Duration = Duration::from_millis(90);
-/// Coming home: slower, because it happens once.
-pub const ARRIVE: Duration = Duration::from_millis(420);
-/// Between one thing and the next, when several things appear together.
-const STAGGER: Duration = Duration::from_millis(28);
+/// The usual curve, with the numbers that CSS has for it.
+const EASE: [f32; 4] = [0.25, 0.1, 0.25, 1.];
+const EASE_OUT: [f32; 4] = [0., 0., 0.58, 1.];
+const EASE_IN_OUT: [f32; 4] = [0.42, 0., 0.58, 1.];
+const EVENLY: [f32; 4] = [0., 0., 1., 1.];
 
-/// Fast at first, then gently to a stop.
-pub fn settle(t: f32) -> f32 {
-    1. - (1. - t).powi(4)
+/// What comes, goes or changes its size in a page.
+pub const USUAL: Glide = Glide::Spring(USUAL_SPRING);
+/// The same for `with_spring`.
+pub const USUAL_SPRING: SpringConfig = SpringConfig::answers(0.5, 1.);
+
+/// A line in a list comes or goes, and the others make room.
+pub const ROOM: Glide = Glide::curve(200, EASE_OUT);
+/// Something goes to another place in its list.
+pub const MOVES: Glide = Glide::curve(400, EASE_OUT);
+/// A sidebar comes or goes.
+pub const SIDEBAR: Glide = Glide::curve(250, EASE_IN_OUT);
+/// What says more about something, at the side of a page, comes or goes.
+pub const INSPECTOR: Glide = Glide::curve(220, EASE_IN_OUT);
+
+/// A menu goes. It comes at once.
+pub(crate) const MENU_GOES: Glide = Glide::curve(250, EASE);
+const POPOVER_COMES: Glide = Glide::spring(0.3, 0.79);
+const POPOVER_GOES: Glide = Glide::spring(0.35, 0.86);
+/// Something that says what just happened, or asks something, comes.
+const ALERT_COMES: Glide = Glide::curve(250, EASE);
+/// It goes.
+pub const ALERT_GOES: Glide = Glide::curve(200, EASE);
+/// A window gets darker while a dialog above it waits for an answer, and lighter again after it.
+pub(crate) const DIMS: Glide = Glide::curve(250, EVENLY);
+
+/// The knob of a switch goes to the other side.
+pub(crate) const KNOB: Glide = Glide::spring(0.46, 0.7);
+/// A switch gets its other color.
+pub(crate) const TINT: Glide = Glide::curve(250, EASE);
+/// A knob grows while it's pressed.
+pub(crate) const PRESS: Glide = Glide::curve(125, EASE_OUT);
+
+/// Glass that somebody presses gets this much wider.
+const SWELLS: Pixels = px(2.5);
+const PRESSED: Glide = Glide::spring(0.24, 0.65);
+
+/// The words that say what something is come at once, when the pointer has rested on it for a while. They stay a little
+/// longer than the pointer does, and whoever goes on to something else reads the next ones right away.
+pub(crate) const TOOLTIPS: TooltipTimes = TooltipTimes {
+    comes_after: Duration::from_millis(1500),
+    others_after: Duration::from_millis(350),
+    others_within: Duration::from_millis(1000),
+    goes: Glide::curve(1000, [0.75, 0., 0.9, 0.3]),
+};
+
+/// The ring around what the keyboard is on closes in.
+pub(crate) const FOCUS: Glide = Glide::curve(250, EASE_OUT);
+/// A bar that shows how far something is goes on.
+pub const PROGRESS: Glide = Glide::curve(500, EASE_IN_OUT);
+
+/// A photo comes out of its small picture.
+pub const PHOTO_OPENS: Glide = Glide::curve(250, EASE_OUT);
+/// It goes back into it.
+pub const PHOTO_CLOSES: Glide = Glide::curve(230, EASE_IN_OUT);
+
+/// The usual curve for something that has a time of its own, from 0 to 1.
+pub fn ease(t: f32) -> f32 {
+    Glide::curve(1000, EASE).share(Duration::from_secs_f32(t))
 }
 
-/// Something that floats and was closed. It fades where it is, and clicks go through it to what is below.
-#[derive(Debug, Clone, Copy)]
-pub struct Leaving(Instant);
+pub trait Moves: Copy {
+    /// Where something is that began so long ago, from 0 to 1. A spring can go a little further.
+    fn share(self, gone: Duration) -> f32;
 
-impl Leaving {
-    pub fn now() -> Self {
-        Self(Instant::now())
+    /// After this long it's as good as there.
+    fn takes(self) -> Duration;
+
+    /// The same for the parts of `gpui_kit::base`.
+    fn transition(self) -> Transition;
+
+    /// The same for something that a view draws again for each picture.
+    fn animation(self) -> Animation;
+}
+
+impl Moves for Glide {
+    fn share(self, gone: Duration) -> f32 {
+        self.at(still(0.), 1., gone, NEAR).position
     }
 
-    /// How much of it there still is, or nothing if it is gone. Has the view drawn again until then.
-    pub fn left(&self, window: &Window, cx: &App) -> Option<f32> {
-        let t = self.0.elapsed().as_secs_f32() / CLOSE.as_secs_f32();
-        if t >= 1. || cx.reduce_motion() {
-            return None;
+    fn takes(self) -> Duration {
+        match self {
+            Self::AtOnce => Duration::ZERO,
+            Self::Curve(takes, _) => takes,
+            Self::Spring(spring) => spring.settle_time(still(0.), 1., 0.01),
+        }
+    }
+
+    fn transition(self) -> Transition {
+        let takes = self.takes();
+        Transition::new(takes).ease(move |t| self.share(takes.mul_f32(t)))
+    }
+
+    fn animation(self) -> Animation {
+        let takes = self.takes();
+        Animation::new(takes).with_easing(move |t| self.share(takes.mul_f32(t)))
+    }
+}
+
+/// How close to its end something counts as there, as a share of its way.
+const NEAR: f32 = 0.001;
+
+const fn still(position: f32) -> SpringState {
+    SpringState { position, velocity: 0. }
+}
+
+/// A value that goes wherever it is sent, from wherever it is. On a spring it keeps its speed.
+#[derive(Debug, Clone, Copy)]
+pub struct Moving {
+    from: SpringState,
+    to: f32,
+    glide: Glide,
+    since: Instant,
+}
+
+impl Moving {
+    pub fn at_rest(value: f32) -> Self {
+        Self { from: still(value), to: value, glide: Glide::AtOnce, since: Instant::now() }
+    }
+
+    /// Goes from 0 to 1, and begins now.
+    pub fn begins(glide: Glide) -> Self {
+        Self { to: 1., glide, ..Self::at_rest(0.) }
+    }
+
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
+    pub fn send(&mut self, to: f32, glide: Glide, cx: &App) {
+        if self.to != to {
+            let from = if cx.reduce_motion() { still(self.to) } else { self.state() };
+            *self = Self { from, to, glide, since: Instant::now() };
+        }
+    }
+
+    fn state(&self) -> SpringState {
+        let near = ((self.to - self.from.position).abs() * NEAR).max(f32::EPSILON);
+        self.glide.at(self.from, self.to, self.since.elapsed(), near)
+    }
+
+    /// Whether it's still on its way, for people who want to see that.
+    pub(crate) fn moves(&self) -> bool {
+        self.state() != still(self.to)
+    }
+
+    pub(crate) fn now(&self) -> f32 {
+        self.state().position
+    }
+
+    pub fn is_there(&self, cx: &App) -> bool {
+        cx.reduce_motion() || !self.moves()
+    }
+
+    /// Where it is. Has the view drawn again as long as it moves, so this is only for drawing.
+    pub fn at(&self, window: &Window, cx: &App) -> f32 {
+        if self.is_there(cx) {
+            return self.to;
         }
         window.request_animation_frame();
-        Some(1. - t)
+        self.now()
     }
 }
 
-pub trait Rise: IntoElement + Styled + 'static {
-    /// Fades in and rises a little, once for every new `id`. Things with a higher `turn` follow a moment later. What is
-    /// there when somebody comes to a page doesn't: the page as a whole takes the place of another then, see
-    /// [`turns`](crate::turns).
-    fn rise(self, id: impl Into<ElementId>, turn: usize) -> AnimationElement<Self> {
-        self.rise_for(PAGE, 8., id, turn)
+/// Follows a target and gives its current value. For what is worked out before anything is drawn.
+pub fn follow(id: impl Into<ElementId>, target: f32, glide: Glide, window: &mut Window, cx: &mut App) -> f32 {
+    let moving = window.use_keyed_state((id.into(), "follows"), cx, |_, _| Moving::at_rest(target));
+    let mut now = *moving.read(cx);
+    if now.target() != target {
+        now.send(target, glide, cx);
+        // Changing it with `update` would draw the view once more for nothing.
+        moving.update(cx, |moving, _| *moving = now);
+    }
+    now.at(window, cx)
+}
+
+/// For a level that somebody can drag, such as that of a lamp. It stays under the pointer while they do, and glides when
+/// something else changes it.
+pub fn level(cx: &App) -> SpringAnimation {
+    let playback = if cx.has_active_drag() { SpringPlayback::Completed } else { SpringPlayback::Running };
+    SpringAnimation::new(USUAL_SPRING).playback(playback)
+}
+
+const MIDDLE: Point<f32> = Point { x: 0.5, y: 0.5 };
+
+/// Where something came from that opened just now, if that was a click. Keep it for as long as it's open, because it goes
+/// back there.
+#[derive(Debug, Clone, Copy)]
+pub struct Opener {
+    bounds: Option<Bounds<Pixels>>,
+    side: Point<f32>,
+}
+
+impl Opener {
+    /// Nobody knows where it came from. It is on this side of what opens, as a share of its size.
+    pub const fn beside(side: Point<f32>) -> Self {
+        Self { bounds: None, side }
     }
 
-    fn rise_for(
-        self,
-        duration: Duration,
-        height: f32,
-        id: impl Into<ElementId>,
-        turn: usize,
-    ) -> AnimationElement<Self> {
-        // Whoever is far down a list does not have to wait for all the others.
-        let wait = STAGGER * u32::try_from(turn.min(8)).unwrap_or(8);
-        let whole = duration + wait;
-        let start = wait.as_secs_f32() / whole.as_secs_f32();
-        self.with_animation(
-            id,
-            Animation::new(whole).with_easing(move |t| match came_with_page(whole, t) {
-                true => 1.,
-                false => settle(((t - start) / (1. - start)).max(0.)),
-            }),
-            move |this, t| this.opacity(t).relative().top(px(height * (1. - t))),
-        )
+    /// It is there in the window.
+    pub const fn at(bounds: Bounds<Pixels>) -> Self {
+        Self { bounds: Some(bounds), side: MIDDLE }
+    }
+
+    /// What was clicked just now.
+    pub fn clicked(window: &Window) -> Self {
+        let clicked = window.last_clicked().filter(|clicked| clicked.at.elapsed() < Duration::from_secs(1));
+        Self { bounds: clicked.map(|clicked| clicked.bounds), side: MIDDLE }
+    }
+
+    /// The same, or if nothing was clicked, it is on this side.
+    pub fn or_beside(self, side: Point<f32>) -> Self {
+        Self { side, ..self }
     }
 }
 
-impl<E: IntoElement + Styled + 'static> Rise for E {}
+pub trait Appears: IntoElement + 'static {
+    /// Fades in where it is, once for every new `id`. What is there when somebody comes to a page doesn't, because the
+    /// page is there as a whole.
+    fn appears(self, id: impl Into<ElementId>) -> Posed {
+        self.comes_from(Pose::AWAY, USUAL, id)
+    }
 
-pub trait Slides: IntoElement + Styled + 'static {
-    /// For what has a place in an order, such as a month: comes in from the side where it lies while it appears, once for
-    /// every new `id`. `side` is 1 for what comes later, -1 for what was before, and 0 for what is only another view of
-    /// the same.
-    fn slides(self, id: impl Into<ElementId>, side: f32) -> AnimationElement<Self> {
-        let easing = |t| if came_with_page(PAGE, t) { 1. } else { settle(t) };
-        self.with_animation(id, Animation::new(PAGE).with_easing(easing), move |this, t| {
-            this.opacity(t).relative().left(px(28. * side * (1. - t)))
-        })
+    /// For something that says what just happened, above everything else: grows a little as it appears, as an alert does,
+    /// and fades when it's taken away.
+    fn alerts(self, id: impl Into<ElementId>) -> Posed {
+        posed(id, self).comes(Pose::AWAY.scaled(0.9), ALERT_COMES).goes(Pose::AWAY, ALERT_GOES)
+    }
+
+    /// Grows out of what opened it, and shrinks back into it when it's taken away.
+    fn pops_out_of(self, opener: Opener, id: impl Into<ElementId>) -> Posed {
+        let nothing = Pose::AWAY.scaled(0.);
+        let posed = posed(id, self).comes(nothing, POPOVER_COMES).goes(nothing, POPOVER_GOES);
+        match opener.bounds {
+            Some(bounds) => posed.out_of(bounds),
+            None => posed.around(opener.side),
+        }
+    }
+
+    /// Is there at once and fades when it's taken away, as a menu does.
+    fn fades_out(self, id: impl Into<ElementId>) -> Posed {
+        posed(id, self).goes(Pose::AWAY, MENU_GOES)
+    }
+
+    /// For something as large as the window, such as a photo: comes out of the small picture that was clicked, and goes
+    /// back into it. Without one it fades.
+    fn zooms_out_of(self, picture: Opener, id: impl Into<ElementId>, window: &Window) -> Posed {
+        let posed = posed(id, self);
+        let Some(picture) = picture.bounds else {
+            return posed.comes(Pose::AWAY, PHOTO_OPENS).goes(Pose::AWAY, PHOTO_CLOSES);
+        };
+        let small = Pose::AWAY.scaled((picture.size.width / window.viewport_size().width).min(1.));
+        posed.comes(small, PHOTO_OPENS).goes(small, PHOTO_CLOSES).out_of(picture)
+    }
+
+    /// Gets a little larger while somebody presses it, as everything does that floats on glass of its own.
+    fn swells(self, id: impl Into<ElementId>) -> Posed {
+        posed(id, self).swells_when_pressed(SWELLS, PRESSED)
+    }
+
+    /// Is there or not, and goes softly from one to the other. It keeps its place either way.
+    fn shown(self, id: impl Into<ElementId>, is_shown: bool) -> Posed {
+        posed(id, self).at(if is_shown { Pose::REST } else { Pose::AWAY }, USUAL)
+    }
+
+    #[doc(hidden)]
+    fn comes_from(self, from: Pose, glide: Glide, id: impl Into<ElementId>) -> Posed {
+        let posed = posed(id, self);
+        if came_with_page() { posed } else { posed.comes(from, glide) }
     }
 }
 
-impl<E: IntoElement + Styled + 'static> Slides for E {}
+impl<E: IntoElement + 'static> Appears for E {}
 
 /// For what says that something takes a while. Most things are done before it starts, and what only flashes looks like a
 /// fault.
@@ -124,25 +318,6 @@ pub fn moves_in_lists() -> impl IntoElement {
     anchored()
 }
 
-pub trait Opens: Rise {
-    /// Comes out of whatever opened it, which is above it, or below it if it goes `up`.
-    fn opens(self, up: bool) -> AnimationElement<Self> {
-        self.rise_for(OPEN, if up { 6. } else { -6. }, "opens", 0)
-    }
-}
-
-impl<E: Rise> Opens for E {}
-
-pub trait Fades: IntoElement + Styled + 'static {
-    /// Is there or not, and goes softly from one to the other. It keeps its place either way.
-    fn shown(self, id: impl Into<ElementId>, is_shown: bool) -> SpringAnimationElement<Self> {
-        let target = if is_shown { 1.0_f32 } else { 0.0 };
-        self.with_spring(id, SpringAnimation::new(TOUCH).to(target), |this, t| this.opacity(t.clamp(0., 1.)))
-    }
-}
-
-impl<E: IntoElement + Styled + 'static> Fades for E {}
-
 /// Whether the pointer is over a control, for what more than its colors depends on. The page around it is drawn again for
 /// this, so [`Lights`] is better wherever it is enough.
 pub(crate) fn hovered(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool> {
@@ -164,25 +339,6 @@ pub(crate) trait Lights: InteractiveElement + Styled {
 
 impl<E: InteractiveElement + Styled> Lights for E {}
 
-pub(crate) trait Warm: IntoElement + 'static {
-    /// Lets a control go from cold (0) to lit (1) and back.
-    fn warm(
-        self,
-        id: &ElementId,
-        lit: bool,
-        draw: impl Fn(Self, f32) -> Self + 'static,
-    ) -> SpringAnimationElement<Self> {
-        let target = if lit { 1.0_f32 } else { 0.0 };
-        self.with_spring(
-            ElementId::from((id.clone(), "warm")),
-            SpringAnimation::new(TOUCH).to(target),
-            move |this, t| draw(this, t.clamp(0., 1.)),
-        )
-    }
-}
-
-impl<E: IntoElement + 'static> Warm for E {}
-
 /// Between two colours, see-through ones included.
 pub(crate) fn blend(from: gpui_kit::Hsla, to: gpui_kit::Hsla, t: f32) -> gpui_kit::Hsla {
     let (a, b) = (from.to_rgb(), to.to_rgb());
@@ -195,69 +351,6 @@ pub(crate) fn blend(from: gpui_kit::Hsla, to: gpui_kit::Hsla, t: f32) -> gpui_ki
     gpui_kit::Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: alpha }.into()
 }
 
-/// Something that goes from 0 to 1 once: quick at first, then settling.
-#[derive(Debug, Clone, Copy)]
-pub struct Ramp {
-    start: Instant,
-    duration: Duration,
-}
-
-impl Ramp {
-    pub fn now(milliseconds: u64) -> Self {
-        Self { start: Instant::now(), duration: Duration::from_millis(milliseconds) }
-    }
-
-    /// Where it is. Has the view drawn again as long as it moves, so this is only for drawing.
-    pub fn at(&self, window: &Window, cx: &App) -> f32 {
-        if !self.is_over(cx) {
-            window.request_animation_frame();
-        }
-        self.share(cx)
-    }
-
-    /// Where it is, at any time. People who prefer less motion see the end at once.
-    fn share(&self, cx: &App) -> f32 {
-        if self.is_over(cx) {
-            return 1.0;
-        }
-        let share = self.start.elapsed().as_secs_f32() / self.duration.as_secs_f32();
-        1.0 - (1.0 - share.min(1.0)).powi(4)
-    }
-
-    pub fn is_over(&self, cx: &App) -> bool {
-        cx.reduce_motion() || self.start.elapsed() >= self.duration
-    }
-}
-
-/// A value that glides to wherever it is sent, from wherever it is.
-#[derive(Debug, Clone, Copy)]
-pub struct Glide {
-    from: f32,
-    to: f32,
-    ramp: Ramp,
-}
-
-impl Glide {
-    pub fn still(value: f32) -> Self {
-        Self { from: value, to: value, ramp: Ramp { start: Instant::now(), duration: Duration::ZERO } }
-    }
-
-    pub fn target(&self) -> f32 {
-        self.to
-    }
-
-    pub fn send(&mut self, to: f32, milliseconds: u64, cx: &App) {
-        if self.to != to {
-            let from = mix(self.from, self.to, self.ramp.share(cx));
-            *self = Self { from, to, ramp: Ramp::now(milliseconds) };
-        }
-    }
-
-    pub fn at(&self, window: &Window, cx: &App) -> f32 {
-        if self.from == self.to { self.to } else { mix(self.from, self.to, self.ramp.at(window, cx)) }
-    }
-}
-
 pub fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
 }
@@ -265,17 +358,4 @@ pub fn mix(from: f32, to: f32, share: f32) -> f32 {
 /// How large something is that pops up, at any time from 0 to 1: from nearly nothing to larger than it is, and back.
 pub fn pop(t: f32) -> f32 {
     1. - (-5. * t).exp() * (7. * t).cos() * 0.8 * (1. - t)
-}
-
-/// Follows a target with a spring and gives its current value. For what is worked out before anything is drawn. An
-/// element that can wait uses `with_spring` instead.
-pub fn spring(id: impl Into<ElementId>, target: f32, window: &mut Window, cx: &mut App) -> f32 {
-    let glide = window.use_keyed_state((id.into(), "spring"), cx, |_, _| Glide::still(target));
-    let mut now = *glide.read(cx);
-    if now.target() != target {
-        now.send(target, 240, cx);
-        // Changing it with `update` would draw the view once more for nothing.
-        glide.update(cx, |glide, _| *glide = now);
-    }
-    now.at(window, cx)
 }

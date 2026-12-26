@@ -1,6 +1,7 @@
 use hub_protocol::{
     Audience,
     ai::{Area, GroupWatch, Passing, PersonWatch, ScheduleChange, Watch, When},
+    changes::{ChangedThing, How},
 };
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
@@ -14,11 +15,11 @@ use super::{
     whereabouts::{Place, place_or_home},
 };
 use crate::{
+    backs::Back,
     books::Talk,
     clock, recorder,
     secrecy::Secrecy,
     timer::{self, NewSchedule, Rework},
-    unasked::Back,
 };
 
 /// Fill in exactly one of the fields. Times are local times of the person.
@@ -252,7 +253,8 @@ impl Job for CreateSchedule {
             asked_in: Some(work.talk.shown.id).filter(|id| !id.is_nil()),
         };
         let schedule = timer::create(account, new, conversation).await?;
-        work.can_go_back(Back::Schedule { id: schedule.id }).await?;
+        let told = ChangedThing::new(How::Added, "task", schedule.id, &*schedule.title);
+        work.can_go_back(Back::Schedule { id: schedule.id }, vec![told]).await?;
         let next = schedule.next_at.map(|at| clock::written(at, &zone)).unwrap_or_default();
         Ok(format!("Planned as {}. Next time: {next}", schedule.id).into())
     }

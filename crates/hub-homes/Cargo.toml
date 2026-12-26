@@ -19,6 +19,7 @@ hub-protocol.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
 percent-encoding.workspace = true

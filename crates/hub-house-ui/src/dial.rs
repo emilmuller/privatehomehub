@@ -9,9 +9,9 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, App, Bounds, Context, DragMoveEvent, Empty, Hsla, KeyDownEvent, LineCap, MouseButton, PathBuilder,
-    PathStyle, Pixels, Point, Role, SharedString, SpringAnimation, StrokeOptions, Window, canvas, div, point, px,
+    PathStyle, Pixels, Point, Role, SharedString, StrokeOptions, Window, canvas, div, point, px,
 };
-use hub_ui::{ActiveStyle, StyledText, motion::TOUCH, pt};
+use hub_ui::{ActiveStyle, StyledText, motion, pt};
 
 const SIZE: f32 = 212.;
 const THICK: f32 = 14.;
@@ -89,7 +89,7 @@ impl RenderOnce for Dial {
         let (ground, mark) = (c.subtle_hover, c.text_secondary);
         let drawing = div().absolute().inset_0().with_spring(
             SharedString::from(format!("{id} turn")),
-            SpringAnimation::new(TOUCH).to(share(target)),
+            motion::level(cx).to(share(target)),
             move |this, t| {
                 let drawn = canvas(
                     |_, _, _| {},

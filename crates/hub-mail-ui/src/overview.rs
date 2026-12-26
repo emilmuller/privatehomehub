@@ -5,8 +5,10 @@ use std::{collections::HashSet, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, Role, SharedString, Window, div, px};
-use hub_app::{Account, HomeAssistant, Loaded, failure, on_change, online, online_aside, words::many};
-use hub_chat_ui::days::short_time;
+use hub_app::{
+    Account, HomeAssistant, Loaded, failure, on_change, online, online_aside,
+    words::{many, short_time},
+};
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
     mail::{
@@ -14,7 +16,7 @@ use hub_client::protocol::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Field, Icon, Kind, Scrolls, StyledText, Tick, motion::Rise, smooth, to_go_to,
+    ActiveStyle, AssistantIcon, Button, Field, Icon, Kind, Scrolls, StyledText, Tick, motion::Appears, smooth, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -423,7 +425,7 @@ impl Overview {
             .child(self.ask(cx))
             .child(smooth("to-do").children(to_do))
             .child(smooth("news").children(news))
-            .rise("mail-overview", 0)
+            .appears("mail-overview")
             .into_any_element()
     }
 

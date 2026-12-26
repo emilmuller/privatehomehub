@@ -8,20 +8,20 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Style,
-    style::{lend, own},
+    style::{self, lend, own},
 };
 
 /// Draws something that lies right on a photo. Everything in it gets the colours that read well there, whether the app
 /// is light or dark.
 pub fn on_photo(content: impl IntoElement) -> OnPhoto {
-    OnPhoto(content.into_any_element(), its_style)
+    OnPhoto(content.into_any_element(), As::Now(its_style))
 }
 
 /// The same for a view that draws all of it by itself, and asks for the style on the way.
 pub fn over_photo<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
     let style = its_style(cx);
     let content = lend(&style, cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, its_style)
+    OnPhoto(content, As::Now(its_style))
 }
 
 fn its_style(cx: &App) -> Arc<Style> {
@@ -38,7 +38,17 @@ fn its_style(cx: &App) -> Arc<Style> {
 pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
     let night = Arc::new(cx.style().by_night(cx));
     let content = lend(&night, cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, |cx| Arc::new(cx.style().by_night(cx)))
+    OnPhoto(content, As::Now(|cx| Arc::new(cx.style().by_night(cx))))
+}
+
+/// Draws something the way people chose, also while the rest of the app is dark because of [`set_night`](crate::set_night).
+pub(crate) fn beside_night<V, E: IntoElement>(
+    cx: &mut Context<V>,
+    draw: impl FnOnce(&mut Context<V>) -> E,
+) -> AnyElement {
+    let Some(style) = style::beside_night(cx) else { return draw(cx).into_any_element() };
+    let content = lend(&style, cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, As::Now(|cx| style::beside_night(cx).unwrap_or_else(|| own(cx)))).into_any_element()
 }
 
 /// Draws a row of the list that a window is about, such as the chats, the emails or the settings. The one where somebody
@@ -52,7 +62,7 @@ pub fn main_row<V, E: IntoElement>(
         return draw(cx).into_any_element();
     }
     let content = lend(&on_accent(cx), cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, on_accent).into_any_element()
+    OnPhoto(content, As::Now(on_accent)).into_any_element()
 }
 
 fn on_accent(cx: &App) -> Arc<Style> {
@@ -65,7 +75,17 @@ fn on_accent(cx: &App) -> Arc<Style> {
 /// back.
 pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
     let content = lend(&own(cx), cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, own)
+    OnPhoto(content, As::Now(own))
+}
+
+/// Keeps the style that something was made with. For what lies above all else, such as a menu: that is drawn last, when
+/// nobody lends it a style any more.
+pub(crate) fn as_made(content: impl IntoElement, cx: &App) -> AnyElement {
+    let style = cx.style();
+    if Arc::ptr_eq(&style, &own(cx)) {
+        return content.into_any_element();
+    }
+    OnPhoto(content.into_any_element(), As::Made(style)).into_any_element()
 }
 
 /// When only one view has changed, GPUI draws it again without the ones around it. Nobody would lend it the style then.
@@ -109,7 +129,13 @@ fn draw_in<T>(
 }
 
 /// What to draw, and in which style.
-pub struct OnPhoto(AnyElement, fn(&App) -> Arc<Style>);
+pub struct OnPhoto(AnyElement, As);
+
+enum As {
+    /// The one that this gives at the time.
+    Now(fn(&App) -> Arc<Style>),
+    Made(Arc<Style>),
+}
 
 impl Element for OnPhoto {
     type RequestLayoutState = Arc<Style>;
@@ -130,7 +156,10 @@ impl Element for OnPhoto {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Arc<Style>) {
-        let style = self.1(cx);
+        let style = match &self.1 {
+            As::Now(style) => style(cx),
+            As::Made(style) => style.clone(),
+        };
         (draw_in(&style, window, cx, |window, cx| self.0.request_layout(window, cx)), style)
     }
 

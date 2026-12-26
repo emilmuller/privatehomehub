@@ -24,6 +24,27 @@ It goes softly from one look to the next. `App::set_look_glides` says how for th
 - `src/window.rs` keeps the looks of a frame in `Frame::looks`, and changes what was painted in `present`.
 - `src/fast/retained.rs` takes the looks along when a view is painted again from the last frame.
 
+## Something can move, grow and fade as a whole, also while it goes
+
+`posed(id, child)` shows an element in a `Pose`: how large, how far from its place and how clear. It gets there with a curve or a spring, comes from another pose (`comes`), and goes to one when it's taken away (`goes`). The element is built, laid out and painted once. `fast/pose.rs` then changes what was painted on its way to the screen, so a popover that comes out of a button costs no view, and whoever closes one has nothing to keep until it's gone: its last picture is painted again.
+
+Something that goes together with a posed element around it doesn't go in its own way, so a menu doesn't fade out of a window that is closing. `goes_from_within` is for the parts of a list, which only do it while the list itself stays. `Window::exchange_all_in` says that an element shows something else now, and nothing that was in it goes in its own way.
+
+`swells_when_pressed` makes an element a few pixels wider while somebody holds the mouse button on it, as the glass of a button does. It has a hitbox of its own for that, and builds nothing either.
+
+- `window.rs` keeps the poses of a frame in `Frame::poses`, and looks for what was taken away before it paints and before each deferred draw.
+- `src/fast/hover_look.rs` calls it, because both change the paint operations of a frame and put them back.
+- `src/scene.rs` and `src/path_winding.rs` let pictures and paths have another size after they were painted.
+- In a window with round corners, timed pictures such as a spinner turn now, and a frame with a pose is put in order again. That is in `src/fast/rounded_clip_scene.rs` and `src/fast/layers/scene.rs`.
+
+## When the words about something come
+
+`App::set_tooltip_times` says for all tooltips how long the pointer has to rest before they are there, how soon those of the next thing follow, and how they fade. They are drawn as a posed element, so they fade without a view, and a press takes them away at once. It is in `src/fast/tooltip.rs`, and `src/elements/div.rs` and `src/window.rs` ask it.
+
+## A box can begin behind the tools of its page
+
+`ScrollHandle::goes_on_above` says how much of a box that scrolls is behind something, such as a toolbar. Its content begins below that, and so does what `ScrollHandle::bounds` gives. The keyboard doesn't leave a row behind the toolbar then, and a photo goes back to where its small picture is. It is in `src/elements/div.rs`.
+
 ## What was clicked last
 
 `Window::last_clicked` says where the element was that was clicked last, and when. The app uses it to let a cover grow out of the card that somebody clicked, and not out of one that only happened to be in view. It is in `src/fast/press.rs`, and `src/elements/div.rs` notes each click.
@@ -79,7 +100,7 @@ gpui only shows a press on an element with an `active` style. With this change, 
 
 ## Tests, and a new version
 
-`src/fast/tests/` has `drag.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs` and `press_look.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
+`src/fast/tests/` has `drag.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs`, `pose.rs` and `press_look.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
 
 The published crate lacks some files that its tests need: `examples/image/exif-orientation-rotate-180.jpg`, `test_fonts` and `assets/fonts`. To run the tests, copy the folder, put empty files there, add `static_assertions = "1"` to the dev-dependencies and `#![feature(drop_guard)]` to `src/gpui.rs`, and run `RUSTC_BOOTSTRAP=1 cargo test --lib --features test-support fast::` there.
 

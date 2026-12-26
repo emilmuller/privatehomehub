@@ -4,7 +4,7 @@ This is [gpui-fast-d3d11](https://crates.io/crates/gpui-fast-d3d11) 0.1.24, whic
 
 - `src/fast/shared_textures.rs`, `src/fast/written_textures.rs`, `src/fast/ready_textures.rs`, `src/fast/gpu_time.rs` and `src/fast/other_card.rs` are new.
 - `src/fast/dynamic_textures.rs` has `device`, `put`, `take` and `size_of`, lets the new modules use `create_texture_2d` and `create_view`, and counts in `view` how often a frame draws one of their textures.
-- `src/fast/glass.rs` and `src/fast/spark.rs` are new.
+- `src/fast/glass.rs` and `src/fast/spark.rs` are new. A pane is as large as its picture is shown, also while it grows.
 - `src/fast/frame.rs` and `src/fast/partial.rs` draw panes in their place in the order, and opaque rectangles in pieces, because those are drawn front to back and glass needs what is below it first. They draw the icon of the assistant in its place too, and count it as something that may be different in every frame.
 - `src/directx_atlas.rs` takes the texture of a picture that is ready (`allocate_ready`, `add_texture` and `is_ready`), and lets go of all of them when the graphics card was reset.
 - `src/directx_renderer.rs` calls `ready_textures::sweep` in `draw`, draws a part of the opaque rectangles, puts what the window draws in front of its glass (`CreateTargetForHwnd` with `true`), and has a `gpu_time::Clock` that runs while a frame is drawn.

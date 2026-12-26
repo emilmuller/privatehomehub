@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, SharedString, Task, Window, div, px};
 use hub_app::{
     Account, HomeAssistant, Loaded, did_not_work, failure, gone, on_change, online,
-    words::{ago, many},
+    words::{ago, capital, many},
 };
 use hub_client::{
     Session,
@@ -155,10 +155,6 @@ impl Rules {
     }
 }
 
-fn capital(text: &str) -> String {
-    hub_app::words::capital(text)
-}
-
 /// What a rule does, in a few words.
 fn does(change: &Change, post: &Post) -> String {
     let folder = |id: Uuid| {
@@ -175,7 +171,7 @@ fn does(change: &Change, post: &Post) -> String {
         Change::Move(FolderRole::Spam) => "move to spam".into(),
         Change::Move(_) => "keep in the inbox".into(),
         Change::MoveTo(id) => format!("move to “{}”", folder(id)),
-        Change::Sort(kind) => format!("show in “{}”", words::kind(kind)),
+        Change::Sort(kind) => format!("show in “{}”", kind.name()),
         Change::ToAnswer(true) => "mark as needs reply".into(),
         Change::ToAnswer(false) => "never ask for a reply".into(),
         Change::Done(_) => "mark as done".into(),
@@ -448,7 +444,7 @@ impl RuleForm {
             (Picked::from("Move to spam").icon(Icon::Named("not-allowed")), Goes::To(FolderRole::Spam)),
         ];
         for (index, kind) in words::KINDS.into_iter().enumerate() {
-            let picked = Picked::from(words::kind(kind));
+            let picked = Picked::from(kind.name());
             let picked = if index == 0 { picked.divided().heading("Show in") } else { picked };
             ways.push((picked, Goes::Shown(kind)));
         }

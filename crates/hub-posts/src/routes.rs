@@ -5,7 +5,7 @@ use axum::{
     routing::{get, put},
 };
 use hub_homes::{FromHome, Gave, Homes};
-use hub_protocol::{ChangePost, List, NewPost, POSTS, Post, Posts as Page};
+use hub_protocol::{ChangeNote, ChangePost, List, NewNote, NewPost, POSTS, Post, Posts as Page, Wall};
 use hub_talk::Me;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -38,6 +38,9 @@ pub fn router(gate: Gate, posts: Posts) -> Router {
         .route("/posts/looked", put(look))
         .route("/posts/{id}", get(post).patch(change).delete(remove))
         .merge(hub_talk::router::<Posts, RouterState>("/posts"))
+        .route("/wall", get(wall).post(write_note))
+        .route("/wall/removed", get(removed_notes))
+        .route("/wall/{id}", put(put_on_wall).patch(change_note).delete(remove_note))
         // A long post in a language with large letters.
         .layer(DefaultBodyLimit::max(256 * 1024))
         .with_state(RouterState { gate, posts })
@@ -77,6 +80,36 @@ async fn change(
 
 async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
     posts.remove(&Me::from(&me), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn wall(State(posts): State<Posts>, me: SignedIn) -> Reply<Wall> {
+    Ok(Json(posts.wall(&Me::from(&me)).await?))
+}
+
+async fn write_note(State(posts): State<Posts>, me: SignedIn, Body(new): Body<NewNote>) -> Reply<Post> {
+    Ok(Json(posts.write_note(&Me::from(&me), new).await?))
+}
+
+async fn removed_notes(State(posts): State<Posts>, me: SignedIn) -> Reply<Vec<Post>> {
+    Ok(Json(posts.removed_notes(&Me::from(&me)).await?))
+}
+
+async fn put_on_wall(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Post> {
+    Ok(Json(posts.put_on_wall(&Me::from(&me), id).await?))
+}
+
+async fn change_note(
+    State(posts): State<Posts>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(change): Body<ChangeNote>,
+) -> Reply<Post> {
+    Ok(Json(posts.change_note(&Me::from(&me), id, change).await?))
+}
+
+async fn remove_note(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    posts.remove_note(&Me::from(&me), id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
