@@ -12,7 +12,7 @@ use hub_ui::{ActiveStyle, Icon, Style, StyledText, high};
 pub use hub_written::in_words;
 use hub_written::{links, markdown};
 
-use crate::{hug::hug, look, ready, with_figures};
+use crate::{figures::on_color, hug::hug, look, ready, with_figures};
 
 /// How wide a diagram may be, which fits in every place where people write.
 const WIDE: f32 = 576.;
@@ -72,12 +72,14 @@ impl Writings {
             Some(Shown { state, is_sheet, is_wide }) => {
                 let is_sheet = *is_sheet && is_colored;
                 let ink = if is_sheet { style.colors.text } else { ink };
-                let words = with_figures(TextView::new(state))
-                    .selectable(true)
-                    .style(look::markdown(&style, cx))
-                    .letters(letters)
-                    .text_color(ink)
-                    .list_style(StyleRefinement::default().text_color(ink.opacity(0.75)));
+                let signs = StyleRefinement::default().text_color(ink.opacity(0.75));
+                let words = if is_colored && !is_sheet {
+                    let words = on_color(state, ink, &style).selectable(true).list_style(signs);
+                    words.letters(letters).text_color(ink).into_any_element()
+                } else {
+                    let words = with_figures(TextView::new(state)).selectable(true).style(look::markdown(&style, cx));
+                    words.list_style(signs).letters(letters).text_color(ink).into_any_element()
+                };
                 let sheet = div()
                     .when(is_sheet, |this| {
                         this.mx(px(-9.)).my(px(-3.)).px(px(12.)).py(px(8.)).rounded(px(9.)).bg(style.colors.flyout)
@@ -87,6 +89,7 @@ impl Writings {
             }
             None => {
                 let shown = HighlightStyle {
+                    color: (!is_colored).then_some(style.colors.accent_text),
                     underline: Some(UnderlineStyle { thickness: px(1.), color: None, wavy: false }),
                     ..HighlightStyle::default()
                 };

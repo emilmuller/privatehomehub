@@ -75,7 +75,8 @@
     const page_of = (what, { html = '', css = '' }) => {
         if (typeof what !== 'function') return String(what ?? '');
         const code = Function.prototype.toString.call(what).replace(/<\/(script)/gi, '<\\/$1').replaceAll('<!--', '<\\!--');
-        return `${css && `<style>${css}</style>`}${html}<script type="module">await (${code})(hub);</script>`;
+        // Runs once the page is there, wherever it is. Here, the lines of a mistake are those of the function.
+        return `<script type="module">await (${code})(hub);</script>${css && `<style>${css}</style>`}${html}`;
     };
     const on_device = (what, { data = null, files = [], acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => {
         const given = [files].flat().filter(Boolean);

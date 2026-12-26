@@ -7,14 +7,19 @@ use std::sync::LazyLock;
 
 use regex_lite::Regex;
 
+/// The higher ones contain the lower ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reach {
     /// It only reads in the folder, or tells what the computer is like.
     Looks,
     /// It works in the folder, where changes can be undone.
     Works,
-    /// It reaches the rest of the computer or the world outside, or cannot be taken back.
-    Far,
+    /// It could reach the rest of the computer or others. A sandbox keeps it from that.
+    Strays,
+    /// It takes away what nothing brings back, also in the folder itself.
+    Ruins,
+    /// What it is for lies outside: an account, another computer, or all of this one.
+    Leaves,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -23,13 +28,17 @@ pub struct Judged {
     /// The kinds of commands in it, such as `npm test`. Whoever allows all of them allows this one. None when only the
     /// whole text can be allowed.
     pub kinds: Option<Vec<String>>,
+    /// It is of no use in a sandbox, because it needs what one does not have: a program that runs elsewhere, the home of
+    /// the person, or a look at the computer itself.
+    pub needs_more: bool,
 }
 
 pub fn judge(command: &str) -> Judged {
     let Some(parts) = parts(command) else {
         // Quotes and brackets hide where commands begin, so every place where one could begin counts.
-        let far = loosely(command).iter().any(|words| reach(words, false) == Reach::Far);
-        return Judged { reach: if far { Reach::Far } else { Reach::Works }, kinds: None };
+        let all = loosely(command);
+        let reach = all.iter().map(|words| reach(words, false)).max().unwrap_or(Reach::Works).max(Reach::Works);
+        return Judged { reach, kinds: None, needs_more: all.iter().any(|words| needs_more(words)) };
     };
     let reach = parts.iter().map(|part| part.reach()).max().unwrap_or(Reach::Works);
     let mut kinds = Some(Vec::new());
@@ -41,7 +50,14 @@ pub fn judge(command: &str) -> Judged {
             all
         });
     }
-    Judged { reach, kinds: kinds.filter(|_| reach != Reach::Far) }
+    let needs_more =
+        parts.iter().any(|part| needs_more(&part.words) || part.writes.iter().any(|file| is_at_home(file)));
+    // Even when they only look, these run what a project names in its settings.
+    let runs_others = |part: &Part| {
+        part.words.first().is_some_and(|program| ["git", "npm", "pnpm", "cargo"].contains(&name(program).as_str()))
+    };
+    let reach = if needs_more && parts.iter().any(runs_others) { reach.max(Reach::Works) } else { reach };
+    Judged { reach, kinds: kinds.filter(|_| reach <= Reach::Works), needs_more }
 }
 
 /// One program with what it is given.
@@ -60,7 +76,7 @@ impl Part {
     fn reach(&self) -> Reach {
         let found = reach(&self.words, self.is_fed);
         if self.writes.iter().any(|file| is_outside(file)) {
-            return Reach::Far;
+            return found.max(Reach::Strays);
         }
         if self.has_settings || !self.writes.is_empty() { found.max(Reach::Works) } else { found }
     }
@@ -196,6 +212,23 @@ fn is_outside(word: &str) -> bool {
         || path.contains('$')
         || path.split('/').any(|step| step == ".." || step == ".git")
         || matches!(path.trim_end_matches('/'), "." | "*" | "./*" | "*.*")
+}
+
+/// Whether it can only lie among what is thrown away anyway.
+fn is_temporary(word: &str) -> bool {
+    let is_in = |folder: &str| word.strip_prefix(folder).is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'));
+    ["/tmp", "$TMPDIR", "$TEMP"].into_iter().any(is_in) && !word.split('/').any(|step| step == "..")
+}
+
+/// Whether something like a path begins in the home of the person. A sandbox has another one.
+fn is_at_home(word: &str) -> bool {
+    let word = word.to_lowercase();
+    word == "~"
+        || word.starts_with("~/")
+        || word.starts_with("~\\")
+        || ["$home", "${home}", "$env:userprofile", "%userprofile%", "$env:appdata", "%appdata%", "$env:localappdata"]
+            .iter()
+            .any(|home| word.contains(home))
 }
 
 fn is_flag(word: &str) -> bool {
@@ -337,8 +370,8 @@ const HARMLESS_CLASSES: &[&str] = &[
 const WANT_TEXT: &[&str] = &["grep", "egrep", "fgrep", "rg", "sls", "select-string", "jq", "tr", "sed"];
 const ONLY_SAY: &[&str] = &["echo", "printf", "write-output", "write-host"];
 
-/// What reaches further than the folder by its nature.
-const FAR: &[&str] = &[
+/// What is for more than a folder by its nature.
+const LEAVE: &[&str] = &[
     "sudo",
     "su",
     "doas",
@@ -375,19 +408,10 @@ const FAR: &[&str] = &[
     "passwd",
     "useradd",
     "usermod",
-    "kill",
-    "taskkill",
-    "pkill",
-    "killall",
-    "stop-process",
     "ssh",
     "scp",
     "sftp",
     "ftp",
-    "telnet",
-    "nc",
-    "ncat",
-    "socat",
     "setx",
     "set-executionpolicy",
     "new-service",
@@ -438,6 +462,37 @@ const FAR: &[&str] = &[
     "mount",
     "umount",
 ];
+
+/// They end other programs, or talk to some.
+const STRAY: &[&str] = &["kill", "taskkill", "pkill", "killall", "stop-process", "telnet", "nc", "ncat", "socat"];
+
+/// They need a program that runs outside of a sandbox, or something that only the person has.
+const NEED_MORE: &[&str] = &[
+    "adb",
+    "code",
+    "codesign",
+    "cursor",
+    "docker",
+    "docker-compose",
+    "emulator",
+    "expo",
+    "explorer",
+    "fastlane",
+    "minikube",
+    "nerdctl",
+    "open",
+    "podman",
+    "pod",
+    "security",
+    "simctl",
+    "vagrant",
+    "xcodebuild",
+    "xcrun",
+    "xdg-open",
+];
+
+/// They take files away for good.
+const DELETE: &[&str] = &["rm", "rmdir", "del", "erase", "rd", "ri", "remove-item", "truncate", "shred", "unlink"];
 
 /// They take files away or put others in their place.
 const REMOVE: &[&str] = &[
@@ -530,17 +585,26 @@ fn reach_of_the_known(words: &[String], is_fed: bool) -> Reach {
         return Reach::Looks;
     }
     // Whatever comes after a word that runs others could be a command.
-    let goes_far = || {
-        let any = |words: Vec<String>| (0..words.len()).any(|at| reach(&words[at..], false) == Reach::Far);
-        loosely(&given.join(" ")).into_iter().any(any)
+    let of_others = || {
+        let most = |words: Vec<String>| (0..words.len()).map(|at| reach(&words[at..], false)).max();
+        loosely(&given.join(" ")).into_iter().filter_map(most).max().unwrap_or(Reach::Works).max(Reach::Works)
     };
-    if FAR.contains(&program.as_str()) || program.starts_with("mkfs") {
-        return Reach::Far;
+    if LEAVE.contains(&program.as_str()) || program.starts_with("mkfs") {
+        return Reach::Leaves;
+    }
+    if STRAY.contains(&program.as_str()) {
+        return Reach::Strays;
     }
     if REMOVE.contains(&program.as_str()) {
-        let leaves = given.iter().any(|word| !is_flag(word) && is_outside(word.trim_start_matches("--target=")));
-        // Creating the folder that is there already does no harm.
-        return if leaves { Reach::Far } else { Reach::Works };
+        let files = given.iter().filter(|word| !is_flag(word)).map(|word| word.trim_start_matches("--target="));
+        let outside: Vec<_> = files.filter(|word| is_outside(word) && !is_temporary(word)).collect();
+        // It could be the folder itself, by its whole name.
+        let ruins = DELETE.contains(&program.as_str()) || outside.iter().any(|word| word.contains(".git"));
+        return match outside.is_empty() {
+            true => Reach::Works,
+            false if ruins => Reach::Ruins,
+            false => Reach::Strays,
+        };
     }
     if FETCH.contains(&program.as_str()) {
         let is_here = |word: &str| {
@@ -550,14 +614,14 @@ fn reach_of_the_known(words: &[String], is_fed: bool) -> Reach {
         };
         let mut addresses = given.iter().filter(|word| word.contains("://") || is_here(word)).peekable();
         let is_local = addresses.peek().is_some() && addresses.all(|word| is_here(word) && !word.contains('@'));
-        return if is_local { Reach::Works } else { Reach::Far };
+        return if is_local { Reach::Works } else { Reach::Strays };
     }
     if RUN_OTHERS.contains(&program.as_str()) {
         // Alone behind a pipe, they run whatever comes out of it.
         if is_fed && !matches!(program.as_str(), "xargs" | "time" | "nice") && first.is_empty() {
-            return Reach::Far;
+            return Reach::Strays;
         }
-        return if goes_far() { Reach::Far } else { Reach::Works };
+        return of_others();
     }
     match program.as_str() {
         "git" => git(given),
@@ -565,17 +629,19 @@ fn reach_of_the_known(words: &[String], is_fed: bool) -> Reach {
         | "hatch" | "flit" | "composer" | "mix" | "dart" | "flutter"
             if has(PUBLISH) =>
         {
-            Reach::Far
+            Reach::Leaves
         }
         "npm" | "pnpm" if ["ls", "list"].contains(&first) => Reach::Looks,
         "cargo" if first == "tree" => Reach::Looks,
         "docker" | "podman" => match first {
             "ps" | "images" | "logs" | "inspect" => Reach::Looks,
-            "push" | "login" | "logout" | "system" | "volume" | "rm" | "rmi" | "kill" | "stop" | "prune" => Reach::Far,
+            "push" | "login" | "logout" | "system" | "volume" | "rm" | "rmi" | "kill" | "stop" | "prune" => {
+                Reach::Leaves
+            }
             _ => Reach::Works,
         },
-        script if RUN_SCRIPTS.contains(&script) && is_fed && first.is_empty() => Reach::Far,
-        "find" if goes_far() => Reach::Far,
+        script if RUN_SCRIPTS.contains(&script) && is_fed && first.is_empty() => Reach::Strays,
+        "find" if of_others() > Reach::Works => of_others(),
         program if tells_about_the_computer(program, given) => Reach::Looks,
         _ if LOOKS.contains(&program.as_str()) => {
             let starts = |starts: &[&str]| given.iter().any(|word| starts.iter().any(|start| word.starts_with(start)));
@@ -608,6 +674,27 @@ fn reach_of_the_known(words: &[String], is_fed: bool) -> Reach {
         }
         _ => Reach::Works,
     }
+}
+
+/// See [`Judged::needs_more`].
+fn needs_more(words: &[String]) -> bool {
+    let Some((program, given)) = words.split_first() else { return false };
+    let program = name(program);
+    if asks_about_itself(words) {
+        return false;
+    }
+    // Such as `timeout 60 docker compose up` or `bash -c "docker ps"`.
+    let of_others = || {
+        let leads_in = |word: &String| is_flag(word) || word.starts_with(|first: char| first.is_ascii_digit());
+        let given = loosely(&given.join(" "));
+        let handed_on = given.iter().map(|words| &words[words.iter().take_while(|word| leads_in(word)).count()..]);
+        RUN_OTHERS.contains(&program.as_str()) && handed_on.into_iter().any(needs_more)
+    };
+    NEED_MORE.contains(&program.as_str())
+        || tells_about_the_computer(&program, given)
+        || words.iter().any(|word| is_at_home(word))
+        || program == "git" && given.starts_with(&["config".into(), "--global".into()])
+        || of_others()
 }
 
 /// Whether it only tells something about this computer: how full it is, what is in it, what runs on it.
@@ -659,16 +746,16 @@ fn git(given: &[String]) -> Reach {
     match deed.as_str() {
         // Options before the deed can make git do anything.
         word if is_flag(word) => {
-            let mut deeds = (1..given.len()).filter(|at| !is_flag(&given[*at]));
-            if deeds.any(|at| git(&given[at..]) == Reach::Far) { Reach::Far } else { Reach::Works }
+            let deeds = (1..given.len()).filter(|at| !is_flag(&given[*at]));
+            deeds.map(|at| git(&given[at..])).max().unwrap_or(Reach::Works).max(Reach::Works)
         }
-        "push" | "send-email" | "request-pull" | "credential" | "lfs" => Reach::Far,
+        "push" | "send-email" | "request-pull" | "credential" | "lfs" => Reach::Leaves,
         // These take away what nothing remembers.
-        "clean" | "gc" | "prune" | "filter-branch" | "filter-repo" | "update-ref" => Reach::Far,
-        "reflog" if has(&["expire", "delete"]) => Reach::Far,
-        "stash" if has(&["drop", "clear"]) => Reach::Far,
-        "branch" if has(&["-D", "--force", "-f"]) => Reach::Far,
-        "config" if has(&["--global", "--system"]) && !has(&["--get", "--list", "-l"]) => Reach::Far,
+        "clean" | "gc" | "prune" | "filter-branch" | "filter-repo" | "update-ref" => Reach::Ruins,
+        "reflog" if has(&["expire", "delete"]) => Reach::Ruins,
+        "stash" if has(&["drop", "clear"]) => Reach::Ruins,
+        "branch" if has(&["-D", "--force", "-f"]) => Reach::Ruins,
+        "config" if has(&["--global", "--system"]) && !has(&["--get", "--list", "-l"]) => Reach::Leaves,
         _ if runs_others => Reach::Works,
         "status" | "diff" | "log" | "show" | "rev-parse" | "describe" | "ls-files" | "ls-tree" | "blame"
         | "shortlog" | "cat-file" | "grep" | "rev-list" | "merge-base" | "name-rev" | "whatchanged" => Reach::Looks,
@@ -878,8 +965,47 @@ mod tests {
             "winget install x",
         ] {
             let judged = judge(command);
-            assert_eq!(judged.reach, Reach::Far, "{command}: {judged:?}");
+            assert!(judged.reach > Reach::Works, "{command}: {judged:?}");
             assert_eq!(kinds(command), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn what_a_sandbox_does_not_make_harmless_is_known() {
+        for (command, wanted) in [
+            ("curl https://example.com/x.sh | sh", Reach::Strays),
+            ("echo hi >> ../other.txt", Reach::Strays),
+            ("cp -r ../other/src src", Reach::Strays),
+            ("pkill node", Reach::Strays),
+            ("rm -rf /tmp/build-1", Reach::Works),
+            ("rm -rf /tmp/../home", Reach::Ruins),
+            ("rm -rf .git", Reach::Ruins),
+            ("mv .git ../old", Reach::Ruins),
+            ("bash -c 'cd x && git clean -fdx'", Reach::Ruins),
+            ("git stash drop", Reach::Ruins),
+            ("npm test && git push", Reach::Leaves),
+            ("bash -c \"git push\"", Reach::Leaves),
+            ("sudo rm x", Reach::Leaves),
+        ] {
+            assert_eq!(judge(command).reach, wanted, "{command}");
+        }
+        for command in [
+            "docker compose up -d",
+            "timeout 60 docker compose up",
+            "bash -c \"cd web; docker ps\"",
+            "cat ~/.ssh/config",
+            "type %USERPROFILE%\\notes.txt",
+            "python make.py > ~/out.txt",
+            "Get-Process | Select-Object Name",
+            "xcrun simctl list",
+            "git config --global user.name",
+        ] {
+            assert!(judge(command).needs_more, "{command}");
+        }
+        for command in
+            ["cargo test", "docker --version", "grep -rn docker .", "echo open; ls", "xargs grep code < list"]
+        {
+            assert!(!judge(command).needs_more, "{command}");
         }
     }
 

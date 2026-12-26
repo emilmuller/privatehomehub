@@ -1,7 +1,9 @@
-//! Gives every post of this home a row in `entities`, so that people and the AI can link anything to it.
+//! Gives every post of this home a row in `entities`, so that people and the AI can link anything to it. That of a post
+//! for a group is in the database of the group.
 
 use std::time::Duration;
 
+use hub_home::Home;
 use uuid::Uuid;
 
 use crate::{Posts, Result, title};
@@ -23,9 +25,30 @@ impl Posts {
     }
 
     async fn update_entities(&self) -> Result<()> {
-        let posts: Vec<(Uuid, String)> = sqlx::query_as("select id, text from posts").fetch_all(&self.0.pool).await?;
+        self.update_entities_in(&self.0.home, None).await?;
+        let query = "select distinct circle from posts where circle is not null";
+        let have_posts: Vec<Uuid> = sqlx::query_scalar(query).fetch_all(&self.0.pool).await?;
+        for circle in self.0.private_homes.circles().all() {
+            // The last post of a group can be gone.
+            let its = match have_posts.contains(&circle.id) {
+                true => Some(self.0.private_homes.open(circle.id).await?),
+                false => self.0.private_homes.open_if_there(circle.id).await?,
+            };
+            if let Some(its) = its {
+                self.update_entities_in(&its.home, Some(circle.id)).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn update_entities_in(&self, home: &Home, circle: Option<Uuid>) -> Result<()> {
+        let posts: Vec<(Uuid, String)> =
+            sqlx::query_as("select id, text from posts where circle is not distinct from $1")
+                .bind(circle)
+                .fetch_all(&self.0.pool)
+                .await?;
         let (ids, names): (Vec<Uuid>, Vec<String>) = posts.into_iter().map(|(id, text)| (id, title(&text))).unzip();
-        let mut home = self.0.home.connection().await?;
+        let mut home = home.connection().await?;
         sqlx::query("delete from entities where kind = 'post' and id <> all($1)")
             .bind(&ids)
             .execute(&mut *home)

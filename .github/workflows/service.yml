@@ -67,6 +67,16 @@ jobs:
             ls -l "$HOMEHUB_TRY_SERVICE/$version"
           done
 
+      # As in release.yml.
+      - name: Get the libraries of Microsoft that PostgreSQL needs
+        if: runner.os == 'Windows'
+        run: |
+          studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)"
+          libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
+          for version in 0.1.1 0.1.2; do
+            cp "$libraries"/{msvcp140,vcruntime140,vcruntime140_1}.dll "$HOMEHUB_TRY_SERVICE/$version"
+          done
+
       - name: Build the test
         run: HOMEHUB_VERSION=0.1.2 cargo test --release --locked -p hub-server --test service --no-run
 
@@ -122,5 +132,7 @@ jobs:
           else
             ls -la /c/ProgramData/PrivateHomeHub/data "/c/Program Files/Private Home Hub"
             sc.exe query PrivateHomeHub || true
+            # Who the test is for Windows. Not everybody may start the hub.
+            whoami.exe //groups | cut -c1-90
             tail -n 300 /c/ProgramData/PrivateHomeHub/data/logs/* "/c/Program Files/Private Home Hub/update-hub"/keeper*
           fi

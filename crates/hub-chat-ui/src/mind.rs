@@ -16,8 +16,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Notice, Picked, Reachable, RightClickMenu, Segmented, StyledText, Tone,
-    heading, page, row,
+    ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, LineAbove, Notice, Picked, Reachable, RightClickMenu, Segmented,
+    StyledText, Tone, heading, page, row, section,
 };
 use uuid::Uuid;
 
@@ -97,6 +97,7 @@ impl Mind {
         cx.subscribe(&listening, |this, _, event, cx| match event {
             AiEvent::Reload => this.load(cx),
             AiEvent::SkillsChanged => this.load_skills(cx),
+            AiEvent::PermissionsChanged => this.load_permissions(cx),
             _ => {}
         })
         .detach();
@@ -107,6 +108,10 @@ impl Mind {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.load_skills(cx);
         self.load_memos(cx);
+        self.load_permissions(cx);
+    }
+
+    fn load_permissions(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         Loaded::fetch(cx, |this: &mut Self| &mut this.permissions, async move { ai.permissions().await });
     }
@@ -237,7 +242,7 @@ impl Mind {
             Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
         });
         let memos = self.memos.show(cx, |all| {
-            let rows = all.iter().map(|memo| {
+            let rows = all.iter().enumerate().map(|(index, memo)| {
                 let id = memo.id;
                 let when = capital(&ago(memo.at));
                 let when =
@@ -247,11 +252,10 @@ impl Mind {
                     .items_center()
                     .gap(px(12.))
                     .min_h(px(44.))
-                    .pl(px(20.))
-                    .pr(px(10.))
+                    .pl(CARD_EDGE)
+                    .pr(px(6.))
                     .py(px(6.))
-                    .border_b_1()
-                    .border_color(c.divider)
+                    .when(index > 0, |this| this.line_above(&style))
                     .child(
                         div()
                             .flex_1()
@@ -265,11 +269,10 @@ impl Mind {
                     )
             });
             let field = Field::new(&self.new_memo, "Add a memory").bare();
-            Card::new()
-                .flush()
-                .children(rows.collect::<Vec<_>>())
-                .child(div().px(px(20.)).py(px(12.)).child(field))
-                .into_any_element()
+            let rows: Vec<_> = rows.collect();
+            let field =
+                div().px(CARD_EDGE).py(px(10.)).when(!rows.is_empty(), |this| this.line_above(&style)).child(field);
+            Card::new().flush().children(rows).child(field).into_any_element()
         });
         div()
             .flex()
@@ -292,9 +295,9 @@ impl Mind {
                     .child(Button::new("open-wiki", "Open wiki").on_click(|_, _, cx| go_to("wiki", cx))),
             )
             .child(memos)
-            .child(div().h(px(10.)))
-            .child(heading("Skills", "Instructions your assistant writes for itself and keeps improving.", cx))
-            .child(skills)
+            .child(
+                section("Skills", "Instructions your assistant writes for itself and keeps improving.", cx).child(skills),
+            )
             .into_any_element()
     }
 
@@ -305,15 +308,9 @@ impl Mind {
                         something permanently.";
         let always = "Your assistant asks before it shares anything private. Permissions you choose to always allow are \
                       listed here.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(heading("Autonomy", autonomy, cx))
+        section("Autonomy", autonomy, cx)
             .child(self.how_much.clone())
-            .child(div().h(px(10.)))
-            .child(heading("Always allowed", always, cx))
-            .child(self.allowed(cx))
+            .child(section("Always allowed", always, cx).child(self.allowed(cx)))
             .into_any_element()
     }
 

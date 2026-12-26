@@ -13,6 +13,7 @@ use hub_client::protocol::{
     mail::MAIL,
     notices::{Thing, ThingKind},
 };
+use hub_views::notices::{beginning, missed, newest};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -25,20 +26,6 @@ use crate::{
 const LATELY: SignedDuration = SignedDuration::from_hours(12);
 /// Whoever opens the app to look at something has it in front of them by then, and needs no notification about it.
 const CATCH_UP: Duration = Duration::from_secs(3);
-
-/// The beginning of a text without its formatting, for three lines.
-///
-/// It ends with a whole word. `text_ellipsis` counts letters as if every line was full to the end, so with long words
-/// its dots can end up outside the card.
-pub fn beginning(text: &str) -> SharedString {
-    const SHOWN: usize = 88;
-    let words =
-        text.split_whitespace().map(|word| word.trim_matches(['*', '_', '`', '#'])).filter(|word| !word.is_empty());
-    let plain = words.collect::<Vec<_>>().join(" ").replace("**", "");
-    let Some((end, _)) = plain.char_indices().nth(SHOWN) else { return plain.into() };
-    let end = plain[..end].rfind(' ').unwrap_or(end);
-    format!("{}…", plain[..end].trim_end_matches([',', ';', ':', '.'])).into()
-}
 
 /// The same for one that the hub knows nothing of.
 fn chat_card(chat: Uuid) -> SharedString {
@@ -64,18 +51,6 @@ fn is_in_view(thing: &Thing, cx: &App) -> bool {
         _ => return false,
     };
     cx.active_window().and_then(|window| shown_in(window.window_id(), cx)).is_some_and(|shown| shown == section)
-}
-
-/// What came while nothing on this computer listened. `known` is what it has heard of since the app started, and
-/// everything until `old` was there before.
-fn missed(known: &[Notification], all: &[Notification], old: Timestamp) -> Vec<Uuid> {
-    let is_known = |id: Uuid| known.iter().any(|known| known.id == id);
-    let missed = all.iter().filter(|news| !news.read && news.created_at > old && !is_known(news.id));
-    missed.map(|news| news.id).collect()
-}
-
-fn newest(all: &[Notification]) -> Timestamp {
-    all.iter().map(|news| news.created_at).max().unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
 /// When the newest came that this computer knew of the last time. `None` if somebody has just signed in on it, and then
@@ -171,6 +146,7 @@ impl Assistant {
                 id: card(news.id),
                 about,
                 says: Says { everything, ..Says::from(from, "", what) },
+                thing: Some(thing.clone()),
                 open: Rc::new(move |cx| open_thing_from_afar(&thing, cx)),
                 or: None,
             };
@@ -195,6 +171,7 @@ impl Assistant {
                 None => page::begin(None, cx),
             }),
             or: None,
+            thing: about.map(|about| Thing::new(ThingKind::Chat, about)),
         }
     }
 
@@ -263,33 +240,5 @@ impl Assistant {
         const MOST: usize = 5;
         let since = Timestamp::now() - LATELY;
         self.news.iter().filter(move |news| !news.repeats && (!news.read || news.created_at > since)).take(MOST)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn news(id: u128, at: i64, read: bool) -> Notification {
-        Notification {
-            id: Uuid::from_u128(id),
-            title: "I need an answer from you".into(),
-            text: "Which day suits you?".into(),
-            urgent: true,
-            conversation: None,
-            repeats: true,
-            about: None,
-            created_at: Timestamp::from_second(at).unwrap(),
-            read,
-        }
-    }
-
-    #[test]
-    fn what_came_while_the_computer_was_off_is_told_once() {
-        let all = [news(4, 40, false), news(3, 30, true), news(2, 20, false), news(1, 10, false)];
-        let missed = |known: &[Notification], old| missed(known, &all, Timestamp::from_second(old).unwrap());
-        assert_eq!(missed(&[], 10), [4, 2].map(Uuid::from_u128), "whatever they have read somewhere else is no news");
-        assert_eq!(missed(&all[..1], 10), [Uuid::from_u128(2)], "it was heard after something older had been missed");
-        assert!(missed(&[], newest(&all).as_second()).is_empty(), "they have just signed in, or were told already");
     }
 }

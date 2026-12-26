@@ -3,7 +3,7 @@ use hub_protocol::ai::{
     Entry, EntryBody, Preview, Queued, WaitsFor,
     record::{Act, Did, Record, WebPage},
 };
-use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, listening};
+use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, is_result, listening};
 use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
@@ -110,6 +110,27 @@ fn its_icon_thinks_speaks_and_rests_without_changing_its_mind_in_between() {
 
     assert_eq!(listening(talk.doing(), 4), (Doing::Listening, 4));
     assert_eq!(listening((Doing::Speaking, 9), 4), (Doing::Speaking, 9));
+}
+
+#[test]
+fn it_works_from_the_moment_somebody_sends_something() {
+    let mut talk = talk(None);
+    let done = AiPart::Text { text: "There is.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert!(!talk.is_working());
+    let question = words("Is there milk?");
+    talk.sending(&question);
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    // The hub has it, and says a moment later that it is at work.
+    talk.sent(Some(Queued { id: Uuid::now_v7(), content: question.clone() }));
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Working) });
+    talk.apply(entry(EntryBody::Person { content: question }));
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![] });
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert!(!talk.is_working());
 }
 
 #[test]
@@ -457,4 +478,10 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
     let Some(Row::Foot { turn, .. }) = rows.last() else { panic!("{rows:?}") };
     let sources: Vec<_> = turn.sources.iter().map(|page| &*page.address).collect();
     assert_eq!(sources, ["https://b.example", "https://c.example"], "quoted or linked, and not only found");
+}
+
+#[test]
+fn code_is_not_a_result() {
+    assert!(is_result("site/Index.HTML") && is_result("invite.pdf"));
+    assert!(!is_result("src/main.rs") && !is_result("html"));
 }

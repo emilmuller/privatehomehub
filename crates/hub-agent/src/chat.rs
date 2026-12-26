@@ -13,7 +13,7 @@ use hub_ai::Message;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
-    ai::{AiEvent, AiUse, Answer, ChatAnswer, ChatStep, Content, ConversationKind},
+    ai::{AiEvent, AiUse, Answer, ChatAnswer, ChatStep, Content, Conversation, ConversationKind},
     screens::{Look, Touch},
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -615,6 +615,21 @@ pub(crate) async fn ask_small(
     let what = Some(what_for(job)).filter(|what| what.is_small()).unwrap_or(AiUse::Small);
     let line = account.line_for(what).await?;
     Ok(ask(account, &line, job, occasion, instructions, question).await?.to_lowercase())
+}
+
+/// The same about what goes on in a conversation. What stays with an AI at home there is not shown to another one for this.
+pub(crate) async fn ask_beside(
+    account: &Account,
+    talk: &Conversation,
+    job: &'static str,
+    title: &'static str,
+    instructions: &str,
+    question: String,
+) -> anyhow::Result<String> {
+    let what = Some(what_for(job)).filter(|what| what.is_small()).unwrap_or(AiUse::Small);
+    let line = account.line_in(talk, what).await?;
+    let occasion = account.part_of(talk, title);
+    Ok(ask(account, &line, job, &occasion, instructions, question).await?.to_lowercase())
 }
 
 /// A few words from the first of these that answers.

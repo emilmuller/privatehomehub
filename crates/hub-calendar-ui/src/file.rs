@@ -204,7 +204,11 @@ impl Render for Import {
                         .on_pick(move |index, window, cx| pick(&index, window, cx)),
                 )
             })
-            .child(smooth("trouble").children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))));
+            .child(
+                smooth("trouble")
+                    .in_gap(px(16.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            );
         let add = Button::new("add", if is_one { "Add" } else { "Import" })
             .primary()
             .busy(self.busy)

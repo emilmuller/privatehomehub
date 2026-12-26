@@ -2,7 +2,7 @@
 
 use std::sync::{
     Arc, Weak,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -10,7 +10,7 @@ use futures::future::BoxFuture;
 use hub_sealed::{ADDRESS, Begin, Said, Tell, is_ours};
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, broadcast, mpsc, watch},
+    sync::{broadcast, mpsc},
     task::JoinHandle,
 };
 
@@ -66,16 +66,8 @@ impl Sealed {
             .call(None, "Target.attachToTarget", json!({ "targetId": made["targetId"], "flatten": true }))
             .await?;
         let session = attached["sessionId"].as_str().unwrap_or_default().to_owned();
-        let shown = Arc::new(Shown {
-            front: watch::Sender::new(session.clone()),
-            size: watch::Sender::new(size),
-            sights: broadcast::Sender::new(16),
-            fitted: Mutex::default(),
-            filming: Mutex::default(),
-            looks: watch::Sender::default(),
-            is_private: AtomicBool::new(false),
-            says_yes: AtomicBool::new(false),
-        });
+        let shown = Arc::new(Shown::new(size, false));
+        shown.front.send_replace(session.clone());
         let view = View { connection: connection.clone(), shown };
         let (say, said) = mpsc::channel(MOST_WAITING);
         // From before anything can happen on.
@@ -281,7 +273,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::{Browsers, Reach};
+    use crate::{Browsers, Press, Reach};
 
     async fn start(page: &str) -> Option<(Browsers, Sealed, mpsc::Receiver<Said>, tempfile::TempDir)> {
         start_with(page, Size { width: 400, height: 250, is_phone: false }).await
@@ -325,6 +317,7 @@ mod tests {
             const { ok, said } = await hub.act.save({ words: hub.box.textContent });
             console.log(`${ok} ${said}`);
             hub.keep({ score: 3 });
+            throw new Error('It broke');
         </script>"#;
         let Some((browsers, sealed, mut says, _folder)) = start(page).await else { return };
         let mut heard = Vec::new();
@@ -334,6 +327,9 @@ mod tests {
                 sealed.tell(&Tell::Done { number: *number, ok: true, said: Some("Saved".into()) });
             }
             let is_last = matches!(said, Said::Keep { .. });
+            if let Said::Broke { problem } = &said {
+                assert_eq!(problem, "Error: It broke (line 7)");
+            }
             heard.push(said);
             if is_last {
                 break;
@@ -344,6 +340,29 @@ mod tests {
         let number = sealed.ask();
         assert_eq!(says.recv().await, Some(Said::Here { number }));
         assert!(sealed.picture(1.).await.unwrap().starts_with(b"\x89PNG"));
+        browsers.stop().await;
+    }
+
+    /// Browsers open them in windows of their own, which no picture shows.
+    #[tokio::test]
+    async fn menus_and_colors_open_in_the_page() {
+        let page = r#"<style>body { font-size: 16px }</style>
+        <select id="one"><option>One<option>Two</select><input id="two" type="color"><script>
+            one.addEventListener('click', () => {
+                setTimeout(() => {
+                    const menu = one.options[1].getBoundingClientRect().height > 0;
+                    two.click();
+                    console.log(`${menu} ${document.querySelectorAll('#__colors:popover-open button').length}`);
+                }, 200);
+            }, { once: true });
+        </script>"#;
+        let Some((browsers, sealed, mut says, _folder)) = start(page).await else { return };
+        while says.recv().await.is_some_and(|said| said != Said::Ready) {}
+        for press in [Press::Down, Press::Up] {
+            sealed.view().press(press, (20., 30.), 1);
+        }
+        let heard = all(&mut says).await;
+        assert!(heard.contains(&Said::Note { text: "true 50".into() }), "{heard:?}");
         browsers.stop().await;
     }
 
