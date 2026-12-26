@@ -1112,8 +1112,9 @@ async fn change_schedule(mine: Mine, Path(id): Path<Uuid>, change: Sent<Schedule
     changed.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
 }
 
-async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
-    if timer::remove(&mine.account, id).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    let change = mine.account.remove_task(id).await?.ok_or_else(ApiError::not_found)?;
+    Ok(Json(DeletedBy { change }))
 }
 
 // What comes in, and what the AI does about it

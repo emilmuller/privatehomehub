@@ -64,7 +64,7 @@ use hub_client::{
         search::{Find, Found},
         tables::{NewCell, TableChange, TableView},
         to_dos,
-        wiki::{AppliesTo, NewInstruction, NewWikiMemo, SaveWikiPage, Topic},
+        wiki::{AppliesTo, InstructionIn, NewInstruction, NewWikiMemo, SaveWikiPage, Topic},
     },
 };
 use hub_home::Asking;
@@ -145,6 +145,18 @@ impl Seen {
     /// Whether the hub wants to know if somebody has asked for the same feature before.
     fn is_about_a_request(&self) -> bool {
         self.last().ends_with("Which one is the same?")
+    }
+
+    /// Whether the hub wants to know which instructions have to happen by themselves.
+    fn is_about_instructions(&self) -> bool {
+        self.last().ends_with("Which of them need a task?")
+    }
+
+    /// Those that name a day of the week do.
+    fn those_with_a_day(&self) -> String {
+        let last = self.last();
+        let lines = last.lines().filter_map(|line| line.split_once(": Every ")).map(|(number, _)| number);
+        lines.map(|number| format!("{number}: all")).collect::<Vec<_>>().join("\n")
     }
 
     /// Whether the hub wants to know if somebody has to say yes to a step on a website.
@@ -235,6 +247,7 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
             last if last.contains("The hub can't do that") || last.contains("still yours to send") => "lacks",
             _ => "none",
         }),
+        () if seen.is_about_instructions() => say(&seen.those_with_a_day()),
         () if seen.is_about_a_request() => say(if seen.last().contains("Clean the floor") { "1" } else { "none" }),
         () if seen.is_about_a_step() => match seen.last() {
             step if step.contains("<name>Delete") => say("yes"),
@@ -243,8 +256,8 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         },
         () => (model.script)(&seen),
     };
-    // It comes after most answers, and what the tests count is something else.
-    if !seen.is_about_a_claim() {
+    // They come after most answers and instructions, and what the tests count is something else.
+    if !seen.is_about_a_claim() && !seen.is_about_instructions() {
         model.seen.lock().push(seen.0);
     }
     if let Some((status, message)) = say.error {
@@ -1932,6 +1945,124 @@ async fn it_does_what_people_write_into_the_wiki() {
     emil.withdraw_instruction(Audience::Private, line).await.unwrap();
     assert!(emil.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().is_none());
     assert!(!hello(&emil).await.contains("Captain"));
+    hub.running.stop().await.unwrap();
+}
+
+/// What has to happen by itself gets a task. From then on, the line and the task are one thing: a change of one is a change of
+/// the other, both are deleted together, and both come back together.
+#[tokio::test]
+async fn an_instruction_and_its_task_are_one_thing() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        let day = ["Sunday", "Monday", "Friday"].into_iter().rfind(|day| last.contains(&format!("“Every {day}")));
+        match day {
+            _ if seen.last_is_result() => say("I will."),
+            Some(day) if last.contains("This is your task") => call(
+                "change_schedule",
+                json!({
+                    "id": task_in(&last), "title": day, "instructions": "Notify them.",
+                    "time": { "cron": format!("0 18 * * {}", &day[..3].to_uppercase()) },
+                }),
+            ),
+            _ => say("Hello"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let wants =
+        |text: &str| NewInstruction { of: Audience::Private, applies_to: AppliesTo::Everything, text: text.into() };
+    emil.instruct(&wants("Call me Captain")).await.unwrap();
+    let line = emil.instruct(&wants("Every Sunday, remind me to plan the week")).await.unwrap();
+    let is_set_up = |title: &'static str| {
+        move |task: &Schedule| {
+            let has_said_so = task.runs.first().is_some_and(|run| !run.summary.is_empty());
+            task.is_ready && task.enabled && task.title == title && has_said_so
+        }
+    };
+    let task = until_task(&ai, "the task", is_set_up("Sunday")).await;
+    assert_eq!(task.words, "Every Sunday, remind me to plan the week");
+    assert_eq!((task.when.clone(), task.runs[0].summary.as_str()), (When::Cron("0 18 * * SUN".into()), "I will."));
+    assert_eq!(task.instruction, Some(InstructionIn { of: Audience::Private, at: line }));
+    assert!(anna.ai().schedules().await.unwrap().is_empty());
+
+    // Nobody has to keep in mind what happens by itself.
+    let id = new_chat(&ai).await;
+    ai.say(id, "Hello").await.unwrap();
+    until_idle(&ai, id).await;
+    let seen = model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let mind = Seen::text(&seen.messages()[0]);
+    assert!(mind.contains("Call me Captain") && !mind.contains("plan the week"), "{mind}");
+
+    // Whoever changes the page changes the task.
+    let page = async || emil.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().unwrap();
+    let texts = async || page().await.lines.into_iter().map(|line| line.text).collect::<Vec<_>>();
+    let change = async |from: &str, to: &str| {
+        let page = page().await;
+        let change = SaveWikiPage {
+            of: page.card.of,
+            id: Some(page.card.id),
+            folder: page.card.folder.clone(),
+            name: page.card.name.clone(),
+            about: page.card.about.clone(),
+            always: false,
+            applies_to: page.card.applies_to.clone(),
+            private: false,
+            text: page.text.replace(from, to),
+            version: page.version,
+            shown: page.lines.iter().map(|line| line.number).collect(),
+            sources: page.sources.iter().map(|source| source.id).collect(),
+        };
+        emil.save_wiki_page(&change).await.unwrap();
+    };
+    change("Sunday", "Monday").await;
+    let monday = until_task(&ai, "the change", is_set_up("Monday")).await;
+    assert_eq!((monday.id, &*monday.words), (task.id, "Every Monday, remind me to plan the week"));
+    assert_ne!(monday.instruction, task.instruction, "it is another line now");
+
+    // And the other way round.
+    let words = ScheduleChange { words: Some("Every Friday, tell me what is on".into()), ..ScheduleChange::default() };
+    ai.change_schedule(task.id, &words).await.unwrap();
+    until_task(&ai, "the change of the task", is_set_up("Friday")).await;
+    assert_eq!(texts().await, ["Call me Captain", "Every Friday, tell me what is on"]);
+
+    let is_gone = async || {
+        for _ in 0..200 {
+            if ai.schedules().await.unwrap().is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the task is still there");
+    };
+    let friday = ai.schedules().await.unwrap()[0].instruction.unwrap().at;
+    emil.withdraw_instruction(Audience::Private, friday).await.unwrap();
+    is_gone().await;
+    let last = async || emil.recent_changes(None).await.unwrap().changes.remove(0);
+    let deleted = last().await;
+    let kinds: Vec<&str> = deleted.things.iter().map(|thing| &*thing.kind).collect();
+    assert!(kinds.len() == 2 && kinds.contains(&"scheduled_task"), "{deleted:#?}");
+    assert_eq!(emil.undo_change(deleted.id).await.unwrap().stayed, 0);
+    let back = until_task(&ai, "that it is back", is_set_up("Friday")).await;
+    assert_eq!((back.id, back.runs.len()), (task.id, 1));
+    assert_eq!(texts().await, ["Call me Captain", "Every Friday, tell me what is on"]);
+
+    let gone = ai.remove_schedule(task.id).await.unwrap().change;
+    assert_eq!(texts().await, ["Call me Captain"]);
+    assert_eq!(emil.undo_change(gone).await.unwrap().stayed, 0);
+    until_task(&ai, "that it is back again", |task| is_set_up("Friday")(task) && task.instruction.is_some()).await;
+    assert_eq!(texts().await, ["Call me Captain", "Every Friday, tell me what is on"]);
+    assert_eq!(emil.redo_change(gone).await.unwrap().stayed, 0);
+    assert!(ai.schedules().await.unwrap().is_empty());
+    assert_eq!(texts().await, ["Call me Captain"]);
+    emil.undo_change(gone).await.unwrap();
+
+    // Nothing is left to do by itself.
+    until_task(&ai, "that it is there once more", |task| task.instruction.is_some()).await;
+    change("Every Friday, tell me what is on", "Use the metric system").await;
+    is_gone().await;
+    assert_eq!(texts().await, ["Call me Captain", "Use the metric system"]);
     hub.running.stop().await.unwrap();
 }
 

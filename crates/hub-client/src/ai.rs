@@ -337,7 +337,7 @@ impl Ai {
         self.with(Method::PATCH, &format!("/schedules/{id}"), change).await
     }
 
-    pub async fn remove_schedule(&self, id: Uuid) -> Result<(), Error> {
+    pub async fn remove_schedule(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/schedules/{id}"), &()).await
     }
 

@@ -76,6 +76,7 @@ mod saved_places;
 mod search_field;
 mod section;
 mod share;
+mod standing;
 mod takes;
 mod taskbar;
 pub mod tint;
@@ -146,6 +147,7 @@ pub use section::{
     go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, hide_shared, share};
+pub use standing::{Standing, StandingKind, StandingState, Standings, ThereFor, offer_standing};
 pub use takes::Taker;
 pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use to_dos::{
