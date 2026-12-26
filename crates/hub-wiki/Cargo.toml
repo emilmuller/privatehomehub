@@ -16,6 +16,7 @@ hub-homes.workspace = true
 hub-index.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
+hub-notice.workspace = true
 hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-search.workspace = true

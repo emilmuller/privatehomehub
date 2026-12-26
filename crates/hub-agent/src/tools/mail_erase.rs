@@ -174,7 +174,7 @@ impl Job for DeleteMail {
              keep a copy for up to a year."
                 .into(),
         );
-        Ok(Some(Request { question, details: details.join("\n"), keys: vec![], can_always: false, always: None }))
+        Ok(Some(Request { question, details: details.join("\n"), ..Request::default() }))
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

@@ -331,8 +331,8 @@ impl World {
     async fn answer(&mut self, details: &ConversationDetails) -> anyhow::Result<()> {
         for call in &details.calls {
             let answer = match &call.waits_for {
-                Some(WaitsFor::Approval { question, details, .. }) => {
-                    self.asked.push(format!("{question} {details}"));
+                Some(WaitsFor::Approval { question, details, code, .. }) => {
+                    self.asked.push(format!("{question} {details} {code}"));
                     Answer::AllowOnce
                 }
                 Some(WaitsFor::Preview { preview, .. }) => {
