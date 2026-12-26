@@ -1,0 +1,55 @@
+postgres.jar: OK
+icudt78.dll
+icuin78.dll
+icuio78.dll
+icutu78.dll
+icuuc78.dll
+initdb.exe
+libcrypto-3-x64.dll
+libcurl.dll
+libecpg.dll
+libecpg_compat.dll
+libiconv-2.dll
+libintl-8.dll
+liblz4.dll
+libpgtypes.dll
+libpq.dll
+libssl-3-x64.dll
+libxml2.dll
+libxslt.dll
+libzstd.dll
+pg_ctl.exe
+postgres.exe
+testplug.dll
+wxbase3212u_net_vc_x64_custom.dll
+wxbase3212u_vc_x64_custom.dll
+wxbase3212u_xml_vc_x64_custom.dll
+wxmsw3212u_adv_vc_x64_custom.dll
+wxmsw3212u_aui_vc_x64_custom.dll
+wxmsw3212u_core_vc_x64_custom.dll
+wxmsw3212u_html_vc_x64_custom.dll
+wxmsw3212u_xrc_vc_x64_custom.dll
+zlib1.dll
+HOMEHUB_POSTGRES_PROGRAMS=D:\a\_temp\postgres
+  Downloaded n0-error-macros v1.0.3
+  Downloaded serde_path_to_error v0.1.20
+  Downloaded thiserror-impl v1.0.69
+  Downloaded n0-error v1.0.3
+  Downloaded thiserror v1.0.69
+   Compiling thiserror-impl v2.0.21
+   Compiling thiserror v2.0.21
+   Compiling n0-error-macros v1.0.3
+   Compiling n0-error v1.0.3
+   Compiling thiserror v1.0.69
+   Compiling thiserror-impl v1.0.69
+   Compiling serde_path_to_error v0.1.20
+crates\hub-desktop\src\wallpaper.rs:7:5: warning: unused import: `gpui_kit::prelude`
+crates\hub-desktop\src\wallpaper.rs:178:32: error[E0433]: cannot find module or crate `anyhow` in this scope: use of unresolved module or unlinked crate `anyhow`
+warning: `hub-desktop` (bin "homehub") generated 1 warning
+error: could not compile `hub-desktop` (bin "homehub") due to 1 previous error; 1 warning emitted
+   Compiling auto-launch v0.6.1
+crates\hub-desktop\src\wallpaper.rs:7:5: warning: unused import: `gpui_kit::prelude`
+crates\hub-desktop\src\wallpaper.rs:178:32: error[E0433]: cannot find module or crate `anyhow` in this scope: use of unresolved module or unlinked crate `anyhow`
+warning: `hub-desktop` (bin "homehub") generated 1 warning
+error: could not compile `hub-desktop` (bin "homehub") due to 1 previous error; 1 warning emitted
+result 101
