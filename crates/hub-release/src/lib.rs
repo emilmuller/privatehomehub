@@ -22,6 +22,11 @@ pub const VERSION: &str = match option_env!("HOMEHUB_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// The oldest version that this one can replace, if there is one that it can't. A hub may have been switched off for
+/// years, and it takes the versions in between only if a release says so. Whoever removes something that an older hub
+/// needs for the update, such as a migration of a database, writes down the last version here that still has it.
+pub const FROM: Option<&str> = None;
+
 /// The system this program is built for, such as `aarch64-unknown-linux-gnu`.
 pub const TARGET: &str = env!("HUB_TARGET");
 
@@ -73,6 +78,9 @@ pub enum Error {
     NothingForThisSystem,
     #[error("there is no version here yet")]
     Nothing,
+    /// This program is too old for the newest version, and the one in between isn't there.
+    #[error("version {0} has to be installed first, but it isn't available there")]
+    First(Version),
     #[error("the release key is incorrect")]
     Key,
     #[error("updates can't be downloaded: {0}")]
