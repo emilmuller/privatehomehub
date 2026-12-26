@@ -273,8 +273,14 @@ impl Connectors {
     /// What somebody could add: what is in the text that they have pasted, or what has the name that they are looking for.
     /// Without any text these are the best known ones.
     pub async fn look(&self, who: Who, text: &str) -> Result<Vec<Offer>> {
+        if let Some((name, repository)) = find::repository(text) {
+            let published = find::published(&self.0.registry, &name, &self.0.outside.reach(false)).await;
+            let published = published.unwrap_or_default().into_iter();
+            let made_there = published.filter(|found| found.repository.as_ref() == Some(&repository));
+            return Ok(made_there.map(|found| self.offer(who, found)).collect());
+        }
         let pasted = servers::read(text).into_iter();
-        let mut found: Vec<_> = pasted.map(|server| Found { server, website: None, publisher: None }).collect();
+        let mut found: Vec<_> = pasted.map(Found::from).collect();
         if found.is_empty() && (text.trim().is_empty() || find::is_a_name(text)) {
             found = find::known(text);
         }
@@ -293,25 +299,31 @@ impl Connectors {
                 }
             }
         }
-        let offer = |Found { mut server, website, publisher }| {
-            let answers = server.take_secrets();
-            let place = place(&server);
-            let refused = self.refused(who, &server).err().map(|error| error.to_string());
-            let mut given: Vec<String> = answers.keys().cloned().collect();
-            given.sort();
-            Offer {
-                name: server.name.clone(),
-                about: server.about.clone(),
-                place,
-                blanks: server.blanks.iter().map(blank).collect(),
-                given,
-                refused,
-                website,
-                publisher,
-                source: serde_json::to_value(Source { server, answers }).unwrap_or_default(),
-            }
-        };
-        Ok(found.into_iter().map(offer).collect())
+        Ok(found.into_iter().map(|found| self.offer(who, found)).collect())
+    }
+
+    /// The servers that come with something else, such as a skill.
+    pub fn offers(&self, who: Who, servers: Vec<Server>) -> Vec<Offer> {
+        servers.into_iter().map(|server| self.offer(who, server.into())).collect()
+    }
+
+    fn offer(&self, who: Who, Found { mut server, website, publisher, .. }: Found) -> Offer {
+        let answers = server.take_secrets();
+        let place = place(&server);
+        let refused = self.refused(who, &server).err().map(|error| error.to_string());
+        let mut given: Vec<String> = answers.keys().cloned().collect();
+        given.sort();
+        Offer {
+            name: server.name.clone(),
+            about: server.about.clone(),
+            place,
+            blanks: server.blanks.iter().map(blank).collect(),
+            given,
+            refused,
+            website,
+            publisher,
+            source: serde_json::to_value(Source { server, answers }).unwrap_or_default(),
+        }
     }
 
     /// Why this person can't add a server.
@@ -342,6 +354,9 @@ impl Connectors {
             return Err(Error::Refused(format!("You can add up to {MOST_CONNECTORS} connectors")));
         }
         let is_at_home = matches!(&server.way, Way::Address { url, .. } if is_at_home(url));
+        let is_address = matches!(&server.way, Way::Address { url, .. }
+            if servers::read(url).first().is_some_and(|plain| plain.name == server.name));
+        let has_no_name = is_at_home && is_address && name(&new.name, &server.name) == server.name;
         let added = Added {
             id: Uuid::now_v7(),
             owner: who.user,
@@ -351,6 +366,7 @@ impl Connectors {
             audience: new.audience,
             is_access_shared: false,
             is_at_home,
+            has_no_name,
             added_at: Timestamp::now(),
         };
         let mut answers = answers;
@@ -359,6 +375,7 @@ impl Connectors {
         self.0.store.put(&added)?;
         self.tell(&added);
         self.check(added.used_by(who.user), &added).await;
+        let added = self.0.store.get(added.id)?.ok_or(Error::NotFound)?;
         self.view(who, &added)
     }
 
@@ -479,7 +496,7 @@ impl Connectors {
         }
         let before = added.clone();
         if let Some(new) = &change.name {
-            added.name = name(new, &added.name);
+            (added.name, added.has_no_name) = (name(new, &added.name), false);
         }
         if let Some(audience) = change.audience {
             self.can_share_with(who, audience)?;
@@ -926,6 +943,15 @@ impl Connectors {
             }
         };
         catalog.save(&self.file(using));
+        if let Some(title) = &catalog.title
+            && let Ok(Some(now)) = self.0.store.get(added.id)
+            && now.has_no_name
+        {
+            let named = Added { name: name(title, &now.name), has_no_name: false, ..now };
+            if let Err(error) = self.0.store.put(&named) {
+                tracing::error!("A connector keeps its address as its name: {error}");
+            }
+        }
         let has_changed = self.used(using).change(|now| {
             let is_same = now.catalog.as_ref().is_some_and(|before| before.is_same(&catalog));
             now.catalog = Some(catalog);

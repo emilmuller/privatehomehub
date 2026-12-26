@@ -34,6 +34,8 @@ const BETWEEN: &str = "__";
 /// The most that every provider of models takes.
 const LONGEST_NAME: usize = 64;
 const LONGEST_ABOUT: usize = 160;
+/// So many characters of a result reach the AI, as with the tools of the hub.
+const LONGEST: usize = 30_000;
 /// Connectors with more tools than these say what they have first, because the model would have to read all of it.
 const MOST_AT_ONCE: usize = 25;
 /// Pages and the like are counted with such numbers. Longer ones can be somebody's number.
@@ -366,6 +368,10 @@ impl Tool for Served {
 
     fn is_on_the_computer(&self) -> bool {
         false
+    }
+
+    fn longest(&self) -> usize {
+        LONGEST
     }
 
     fn is_offered(&self, _: &Talk) -> bool {

@@ -66,6 +66,14 @@ impl Hub {
         self.connectors.add(who, new).await.unwrap()
     }
 
+    /// Adds it with the name that the app proposes.
+    async fn add_unnamed(&self, who: Who, path: &str) -> Connector {
+        let mut offers = self.connectors.look(who, &format!("{}{path}", self.pretend.address)).await.unwrap();
+        let Offer { source, name, .. } = offers.remove(0);
+        let new = NewConnector { source, name, answers: Answers::new(), audience: Audience::Private };
+        self.connectors.add(who, new).await.unwrap()
+    }
+
     async fn call(&self, who: Who, id: Uuid, tool: &str, input: Value) -> Result<Outcome> {
         self.connectors.call(who, id, tool, input.as_object().cloned().unwrap_or_default()).await
     }
@@ -463,4 +471,23 @@ fn the_page_about_the_hub_says_where_it_is() {
     assert_eq!(page["client_id"], PAGE);
     assert_eq!((&page["application_type"], &page["token_endpoint_auth_method"]), (&json!("native"), &json!("none")));
     assert_eq!(page["redirect_uris"][0], "http://127.0.0.1/callback");
+}
+
+#[tokio::test]
+async fn a_server_at_home_brings_its_own_name() {
+    let hub = Hub::new().await;
+    let bob = who(true);
+    let notes = hub.add_unnamed(bob, "/mcp").await;
+    assert_eq!(notes.name, "Notebook");
+    let change = ChangeConnector { name: Some("Mine".into()), ..Default::default() };
+    hub.connectors.change(bob, notes.id, change).await.unwrap();
+    assert_eq!(hub.connectors.refresh(bob, notes.id).await.unwrap().name, "Mine");
+}
+
+#[tokio::test]
+async fn the_page_of_a_repository_is_no_server() {
+    let hub = Hub::new().await;
+    let found = hub.connectors.look(who(true), "https://github.com/Somebody/Notebook.git").await.unwrap();
+    assert_eq!(found.len(), 1, "what is made from it is in the registry");
+    assert!(hub.connectors.look(who(true), "https://github.com/somebody/note").await.unwrap().is_empty());
 }

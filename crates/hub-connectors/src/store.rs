@@ -34,6 +34,9 @@ pub struct Added {
     pub is_access_shared: bool,
     #[serde(default)]
     pub is_at_home: bool,
+    /// Nobody has chosen the name, so what the server calls itself is better. Devices at home often have only an address.
+    #[serde(default)]
+    pub has_no_name: bool,
     pub added_at: Timestamp,
 }
 

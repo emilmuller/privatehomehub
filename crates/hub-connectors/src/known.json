@@ -10,5 +10,5 @@
   { "name": "Zapier", "about": "Actions in thousands of other apps", "address": "https://mcp.zapier.com/api/v1/connect", "website": "https://zapier.com" },
   { "name": "PayPal", "about": "Invoices and payments", "address": "https://mcp.paypal.com/mcp", "website": "https://www.paypal.com" },
   { "name": "Hugging Face", "about": "AI models, data and papers", "address": "https://huggingface.co/mcp?login", "website": "https://huggingface.co" },
-  { "name": "Context7", "about": "Current documentation for programming libraries", "address": "https://mcp.context7.com/mcp", "website": "https://context7.com" }
+  { "name": "Context7", "about": "Documentation for code libraries", "address": "https://mcp.context7.com/mcp", "website": "https://context7.com" }
 ]

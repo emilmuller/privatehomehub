@@ -22,12 +22,23 @@ const MOST_FOUND: usize = 12;
 const LONGEST: usize = 60;
 const MOST_ANSWER: usize = 2 * 1024 * 1024;
 
+/// Where people keep the source code of servers.
+const SHELVES: [&str; 5] = ["github.com", "gitlab.com", "codeberg.org", "bitbucket.org", "raw.githubusercontent.com"];
+
 /// A server with what else is known about it.
 pub struct Found {
     pub server: Server,
     pub website: Option<String>,
     /// Who published it, as far as the registry has checked that: a domain or a GitHub account.
     pub publisher: Option<String>,
+    /// Where its source code is.
+    pub repository: Option<String>,
+}
+
+impl From<Server> for Found {
+    fn from(server: Server) -> Self {
+        Self { server, website: None, publisher: None, repository: None }
+    }
 }
 
 #[derive(Deserialize)]
@@ -49,7 +60,12 @@ pub fn known(text: &str) -> Vec<Found> {
         let mut server = servers::read(&known.address).pop()?;
         server.name.clone_from(&known.name);
         server.about = Some(known.about.clone());
-        Some(Found { server, website: Some(known.website.clone()), publisher: owner_of(&known.website) })
+        Some(Found {
+            server,
+            website: Some(known.website.clone()),
+            publisher: owner_of(&known.website),
+            repository: None,
+        })
     });
     found.collect()
 }
@@ -63,6 +79,16 @@ pub fn is_a_name(text: &str) -> bool {
     let text = text.trim();
     (2..=LONGEST).contains(&text.chars().count())
         && text.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '&' | '\''))
+}
+
+/// The name of a repository that somebody has pasted the link of. The page of a repository is never a server itself, but
+/// the one that is made from it may be in the registry.
+pub fn repository(text: &str) -> Option<(String, String)> {
+    let url = Url::parse(text.trim()).ok()?;
+    let host = url.host_str()?.trim_start_matches("www.");
+    let mut parts = url.path_segments()?.filter(|part| !part.is_empty());
+    let (owner, name) = (parts.next()?, parts.next()?.trim_end_matches(".git"));
+    SHELVES.contains(&host).then(|| (name.to_owned(), format!("https://{host}/{owner}/{name}").to_lowercase()))
 }
 
 /// Those in the registry that have a web address, the ones of the service with this name first.
@@ -109,9 +135,11 @@ fn read_one(listed: &Value, word: &str) -> Option<(u8, Found)> {
     let is_of_service = owner.split('.').next().is_some_and(|owner| plain(owner) == word);
     let is_at_home_there = owner_of(url).is_some_and(|there| there == owner);
     let rank = 4 * u8::from(is_of_service) + 2 * u8::from(plain(&server.name) == word) + u8::from(is_at_home_there);
-    let website = listed["websiteUrl"].as_str().or_else(|| listed["repository"]["url"].as_str());
+    let repository = listed["repository"]["url"].as_str();
+    let website = listed["websiteUrl"].as_str().or(repository);
     let website = website.filter(|website| website.starts_with("https://")).map(str::to_owned);
-    Some((rank, Found { server, website, publisher: Some(publisher) }))
+    let repository = repository.map(|link| link.trim_end_matches(['/']).trim_end_matches(".git").to_lowercase());
+    Some((rank, Found { server, website, publisher: Some(publisher), repository }))
 }
 
 #[cfg(test)]
