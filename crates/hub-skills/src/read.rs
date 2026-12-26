@@ -333,20 +333,24 @@ fn offer(whole: &Listing, within: &str, skill: Skill, license: Option<&str>) -> 
     }
 }
 
+/// What a file with instructions is called if nothing in it says so.
+pub fn name_for_people(path: &str) -> String {
+    hub_connectors::words(rules::title(path).trim_start_matches('.'))
+}
+
 fn instructions(written: Written) -> InstructionsOffer {
     let mut hidden = Hidden::default();
     hidden.look_in(&written.text);
-    let name = rules::title(&written.path).trim_start_matches('.');
     let when = match written.when {
         None => None,
         Some(When::About(about)) => Some(about),
         Some(When::Files(patterns)) => Some(format!("Files like {}", patterns.join(", "))),
     };
     InstructionsOffer {
-        name: hub_connectors::words(&match written.about {
-            Some(about) if about.chars().count() <= 60 => about,
-            _ => name.to_owned(),
-        }),
+        name: match written.about {
+            Some(about) if about.chars().count() <= 60 => hub_connectors::words(&about),
+            _ => name_for_people(&written.path),
+        },
         warnings: hidden.warnings(),
         path: written.path,
         text: written.text,
