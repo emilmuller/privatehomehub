@@ -1,0 +1,85 @@
+--- appearance
+[Settings]
+Window "Add mailbox" at 1174,304 496x333
+TitleBar "Add mailbox" at 1182,312 480x23
+MenuBar "System Menu Bar" at 1182,312 22x22
+MenuItem "System" at 1182,312 22x22
+Window "Add mailbox" at 1182,304 480x325
+Button "Close" at 1616,304 46x42
+Edit "Your email address" at 1239,382 390x28
+Button "Cancel" at 1468,579 75x30
+Button "Continue" at 1551,579 89x30
+TitleBar "Settings" at 932,332 980x23
+MenuBar "System Menu Bar" at 932,332 22x22
+MenuItem "System" at 932,332 22x22
+Button "Menu" at 945,335 30x30
+Edit "Search settings" at 975,377 166x28
+Button "Your profile" at 940,416 186x54
+Button "Switch user or sign out" at 1128,431 24x24
+ListItem "Appearance" at 940,507 212x32
+ListItem "Background" at 940,540 212x32
+ListItem "Widgets" at 940,573 212x32
+ListItem "Customize" at 940,606 212x32
+ListItem "Sign-in and security" at 940,639 212x32
+ListItem "Privacy" at 940,672 212x32
+ListItem "Connections" at 940,705 212x32
+ListItem "Import" at 940,738 212x32
+ListItem "Export" at 940,771 212x32
+ListItem "Mail" at 940,840 212x32
+ListItem "Calendar" at 940,873 212x32
+ListItem "Map" at 940,906 212x32
+ListItem "Calls" at 940,939 212x32
+ListItem "General" at 940,1008 212x32
+ListItem "Notifications" at 940,1041 212x32
+ListItem "File Explorer" at 940,1074 212x32
+ListItem "Default apps" at 940,1107 212x32
+ListItem "Assistant" at 940,1176 212x32
+ListItem "AI models" at 940,1209 212x32
+ListItem "Computers" at 940,1242 212x32
+ListItem "Your home" at 940,1311 212x32
+ListItem "Activity" at 940,1344 212x32
+ListItem "Storage and backup" at 940,1377 212x32
+ListItem "Updates" at 940,1410 212x32
+StatusBar "Animations are off" at 1180,430 712x66
+Group "Mode" at 1180,560 712x152
+RadioButton "System" at 1180,560 169x152
+RadioButton "Sunset to sunrise" at 1361,560 169x152
+RadioButton "Light" at 1542,560 169x152
+RadioButton "Dark" at 1723,560 169x152
+Group "Icon style" at 1180,776 712x136
+RadioButton "Default" at 1180,776 169x136
+RadioButton "Dark" at 1361,776 169x136
+RadioButton "Clear" at 1542,776 169x136
+RadioButton "Tinted" at 1723,776 169x136
+Group "Accent color" at 1579,948 302x30
+RadioButton "Blue" at 1579,948 30x30
+RadioButton "Purple" at 1613,948 30x30
+RadioButton "Pink" at 1647,948 30x30
+RadioButton "Red" at 1681,948 30x30
+RadioButton "Orange" at 1715,948 30x30
+RadioButton "Yellow" at 1749,948 30x30
+RadioButton "Green" at 1783,948 30x30
+RadioButton "Graphite" at 1817,948 30x30
+RadioButton "Same as Windows" at 1851,948 30x30
+TabItem "High" at 1565,1016 79x30
+TabItem "Medium" at 1644,1016 79x30
+TabItem "Low" at 1723,1016 79x30
+TabItem "Off" at 1802,1016 79x30
+TabItem "Automatic" at 1618,1094 93x30
+TabItem "All" at 1711,1094 41x30
+TabItem "Reduced" at 1752,1094 84x30
+TabItem "Off" at 1836,1094 45x30
+TabItem "System" at 1563,1184 74x30
+TabItem "100%" at 1637,1184 62x30
+TabItem "115%" at 1699,1184 58x30
+TabItem "130%" at 1757,1184 62x30
+TabItem "150%" at 1819,1184 62x30
+Group "Reading font" at 1236,1306 640x215
+RadioButton "Standard" at 1236,1306 205x215
+RadioButton "Atkinson Hyperlegible" at 1453,1306 206x215
+RadioButton "Literata" at 1671,1306 205x215
+Button "Minimize" at 1774,324 46x52
+Button "Maximize" at 1820,324 46x52
+Button "Close" at 1866,324 46x52
+
+press Light at 1626 636
