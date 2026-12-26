@@ -1,54 +1,139 @@
 //! The screens for talking to the hub's AI.
 //!
 //! - [`talk`] turns what the hub sends into what people see. It draws nothing, so it can be tested without a window.
-//! - `transcript` draws one conversation, `composer` is where people write, and `page` puts everything together.
-//! - `list` is every conversation, and how to find, rename and delete one.
-//! - `glance` is what Home says about it.
-//! - `hands` is how the AI works in folders on this computer.
-//! - `news` is what the AI wants somebody to know, and `mind` shows what it does, knows and may do.
-//! - `setup` is where the owner chooses the AI of the home.
+//! - `assistant` is everything the app knows about the chats and projects, for all windows that show something of them.
+//! - `transcript` draws one chat, `timeline` puts the days and what was said without being asked into it, and `composer` is
+//!   where people write.
+//! - `page` is what a window shows: a chat, the page of a project (`project`, with `details` beside it), or the one where
+//!   something new begins (`start`). `list` stands beside it.
+//! - `jobs` is the page of what the AI does by itself. [`tasks`] is what people have asked for there, and also stands in
+//!   other sections. `news` is what it says without being asked, and `mind` what it knows and may do.
+//! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
+//!   as a whole took.
+//! - `watch` is the assistant's browser on the hub while it is used.
+//! - `glance` is what Home says about it, and `page/panel.rs` is the small window that opens over whatever
+//!   somebody does.
+//! - `folder` is the work in a folder, and `background` the commands that go on meanwhile. `changes` shows what is different
+//!   there afterwards, and `terminal` the commands.
+//! - `hands` is how the AI works on this computer, and how everything here asks for something on it or on another one that
+//!   the person has. `workplace` knows what is in such a folder, `browse` picks one, and `computers` is where people add
+//!   and remove their computers.
+//! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
+//! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
+mod acts;
+mod assistant;
+mod attached;
+mod autonomy;
+mod background;
+mod browse;
+pub mod bubble;
+mod changes;
+mod code;
 mod composer;
+mod computers;
+pub mod days;
+mod details;
+mod exactly;
+mod folder;
 mod glance;
 mod hands;
+mod how;
+mod ideas;
+mod jobs;
+mod json;
 mod list;
-pub mod look;
+pub mod made;
+mod mention;
 mod mind;
+mod model;
+pub mod model_input;
 pub mod motion;
+mod naming;
 mod news;
 pub mod offers;
+mod own_hands;
 mod page;
+mod places;
+mod planned;
+mod preview;
+mod project;
 mod setup;
+mod skill;
+mod start;
+mod take_over;
 pub mod talk;
+pub mod tasks;
+mod terminal;
+mod timeline;
 mod transcript;
+mod uses;
+mod watch;
+mod websites;
+mod workplace;
+
+use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::App;
-use hub_app::{Section, go_to_and};
+use hub_app::{Create, Section, Taker, kept};
 use hub_ui::Icon;
 
+pub use assistant::Assistant;
+pub use computers::COMPUTERS;
 pub use glance::AtHand;
-use page::Assistant;
+pub use hub_elements_ui::{links, look, written};
+pub use mind::MIND;
+pub use model::ModelInUse;
+pub use naming::Naming;
+pub use page::{AtField, PANEL, PANEL_RADIUS, Page, at_field, begin, panel, show, when_at_field};
+pub use setup::MODELS;
+pub use transcript::{InChat, Moved, Shape, Transcript};
 
-/// Stays as it is while people go to other places in the app, so that nothing is loaded twice.
+/// Chats with the assistant, and the projects they belong to.
 pub const ASSISTANT: Section =
-    Section::new("assistant", "Assistant", Icon::Sparkle, |window, cx| Assistant::of(window, cx).into())
+    Section::new("assistant", "Assistant", Icon::Assistant, |window, cx| Page::of(window, cx).into())
+        .about("Ask questions and get things done")
+        .size(1240., 820.)
+        .comes_back()
+        .creates("New chat", |window, cx| {
+            Page::of(window, cx).update(cx, |page, cx| {
+                page.start(None, cx);
+                page.write(window, cx);
+            });
+        })
+        .also_creates(&[Create::of("New project", |window, cx| {
+            Page::of(window, cx).update(cx, |page, cx| page.new_project(window, cx));
+        })])
         .starts(|cx| {
             hands::start(cx);
             // It hears of news for as long as somebody is signed in, whatever windows are open.
             Assistant::listening(cx);
         })
-        .size(1000., 760.)
         .things(page::thing)
-        .finds(list::find_everywhere)
-        .creates("New conversation", |window, cx| {
-            Assistant::of(window, cx).update(cx, |assistant, cx| assistant.start_new(window, cx));
+        .takes(|_, _| vec![Taker::new(ASSISTANT.icon, "Assistant", "In a new chat", ask_about)])
+        .opens(|thing, cx| {
+            if let Some(project) = thing.is("home", "project") {
+                return Some(Rc::new(move |_, cx| begin(Some(project), cx)));
+            }
+            let (chat, entry) = (thing.is("conversations", "conversation")?, thing.part);
+            // Somebody else's, or it was deleted.
+            if kept::<Assistant>(cx).is_some_and(|assistant| !assistant.read(cx).has(chat)) {
+                return None;
+            }
+            Some(Rc::new(move |_, cx| list::open(chat, entry, cx)))
         });
 
-/// Asks the AI in a new conversation, from anywhere in the app, and shows it.
+/// Begins a chat about files of this computer, from anywhere in the app. Whoever asks writes the question.
+pub fn ask_about(files: Vec<PathBuf>, cx: &mut App) {
+    page::in_the_window(move |page, window, cx| page.ask_about(&files, window, cx), cx);
+}
+
+/// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {
-    go_to_and(
-        ASSISTANT.id,
-        move |window, cx| Assistant::of(window, cx).update(cx, |assistant, cx| assistant.ask(words, cx)),
-        cx,
-    );
+    page::in_the_window(move |page, window, cx| page.ask(words, None, window, cx), cx);
+}
+
+/// The same for words that the AI wrote itself, on something that somebody pressed.
+pub fn press(hub_elements_ui::Pressed { words, on }: hub_elements_ui::Pressed, cx: &mut App) {
+    page::in_the_window(move |page, window, cx| page.ask(words, Some(on), window, cx), cx);
 }

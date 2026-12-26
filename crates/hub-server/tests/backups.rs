@@ -4,28 +4,17 @@ mod common;
 
 use std::{path::Path, time::Duration};
 
-use common::{TestHub, family, refusal};
+use common::{TestHub, family, finished, refusal};
 use hub_client::{
     Session,
     messenger::{ChatKind, View},
     protocol::{
-        BackupOverview, Folder, MoveFiles, NewBackup, NewFolder, PlaceConfig, ProblemCode, Space,
+        Audience, BackupOverview, Folder, MoveFiles, NewBackup, NewFolder, PlaceConfig, ProblemCode,
         ai::{AiProtocol, AiProvider, AiSettings},
     },
 };
 use hub_server::{Config, Hub};
 use uuid::Uuid;
-
-async fn finished(owner: &Session) -> BackupOverview {
-    for _ in 0..300 {
-        let overview = owner.backups().await.unwrap();
-        if !overview.running {
-            return overview;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("the backup does not finish");
-}
 
 fn blobs(folder: &Path) -> Vec<std::path::PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else { return vec![] };
@@ -46,9 +35,9 @@ async fn chat(one: &Session, other: &Session, folder: &Path) -> Uuid {
         tokio::spawn(async move { session.keep_up(&open).await });
         opened.push(chats);
     }
-    let other = opened[1].me().account;
+    let other = opened[1].me();
     let mut view = opened[0].view();
-    let known = |view: &View| view.contacts.iter().any(|it| it.account == other && it.identity.is_some());
+    let known = |view: &View| view.contacts.iter().any(|it| it.address == other && it.identity.is_some());
     view.wait_for(known).await.unwrap();
     let chat = opened[0].start(ChatKind::Direct, "", "", &[other], false).unwrap();
     opened[0].say(chat, "Look").unwrap();
@@ -63,7 +52,7 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let (emil, anna) = family(&hub).await;
     let device = tempfile::tempdir().unwrap();
     let mut files = Vec::new();
-    for (n, space) in [Space::Household, Space::Private, Space::Private].into_iter().enumerate() {
+    for (n, space) in [Audience::Home, Audience::Private, Audience::Private].into_iter().enumerate() {
         let path = device.path().join(format!("{n}.txt"));
         std::fs::write(&path, format!("content {n} ").repeat(50_000)).unwrap();
         files.push(anna.upload(&path, space, None, |_| ()).await.unwrap());
@@ -79,6 +68,7 @@ async fn a_hub_survives_the_loss_of_its_computer() {
         address: None,
         key: Some("key for the AI".into()),
         has_key: true,
+        account: None,
     };
     let ai = AiSettings { providers: vec![provider], ..AiSettings::default() };
     emil.ai().change_settings(&ai).await.unwrap();
@@ -117,13 +107,20 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     assert_eq!(blobs(&hub.folder.path().join("files/blobs")).len(), 3);
     assert_eq!(blobs(&disk.path().join("blobs")).len(), 3);
 
+    // Whoever asks for a backup gets one of right now, even if no file is new.
+    let before = overview.backups[0].state.databases_at;
+    // The name of a snapshot says to the second when it was made.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    emil.run_backups().await.unwrap();
+    assert!(finished(&emil).await.backups[0].state.databases_at > before);
+
     // An empty folder in place of the disk is not a disk that has lost everything.
     let away = tempfile::tempdir().unwrap();
     std::fs::rename(disk.path(), away.path().join("disk")).unwrap();
     std::fs::create_dir(disk.path()).unwrap();
     emil.run_backups().await.unwrap();
     let overview = finished(&emil).await;
-    assert_eq!(overview.backups[0].state.problem.as_deref(), Some("The disk is not connected"));
+    assert_eq!(overview.backups[0].state.problem.as_deref(), Some("The disk isn't connected"));
     assert_eq!(std::fs::read_dir(disk.path()).unwrap().count(), 0);
     let disk = away.path().join("disk");
 
@@ -142,9 +139,8 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let new_computer = tempfile::tempdir().unwrap();
     let config = Config { data: Some(new_computer.path().join("hub")), listen: address, ..config };
     let wrong = "0000-".repeat(14);
-    assert!(hub_server::bring_back(&config, place(&disk), &wrong).await.is_err());
-    hub_server::bring_back(&config, place(&disk), key.expose()).await.unwrap();
-    assert!(hub_server::bring_back(&config, place(&disk), key.expose()).await.is_err());
+    assert!(hub_server::restore_here(&config, place(&disk), &wrong).await.is_err());
+    hub_server::restore_here(&config, place(&disk), key.expose()).await.unwrap();
     // What the old computer protected does not open here.
     let safe = new_computer.path().join("hub/secrets/safe");
     for name in ["key", "key.bare"] {
@@ -153,6 +149,8 @@ async fn a_hub_survives_the_loss_of_its_computer() {
 
     // Everyone's apps find the same hub, still signed in, and all files are there.
     let running = Hub::start(&config).await.unwrap();
+    let again = hub_server::restore_here(&config, place(&disk), key.expose()).await;
+    assert!(again.unwrap_err().to_string().contains("is already set up"));
     assert_eq!(running.key, hub_key);
     let anna = Session::restore(saved).await.unwrap();
     assert!(emil.ai().settings().await.unwrap().providers[0].has_key);
@@ -164,7 +162,7 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let content = anna.content(files[1].id, 0..u64::MAX).await.unwrap();
     assert_eq!(content, "content 1 ".repeat(50_000).as_bytes());
     assert_eq!(anna.chat_file(chat, &sent).await.unwrap(), b"a photo for you");
-    let folder = NewFolder { space: Space::Private, parent: None, name: "New".into(), keep_out_of_photos: false };
+    let folder = NewFolder { space: Audience::Private, parent: None, name: "New".into(), keep_out_of_photos: false };
     anna.create_folder(&folder).await.unwrap();
     running.stop().await.unwrap();
 }
@@ -189,7 +187,7 @@ async fn all_files_move_to_another_disk_and_back() {
     for n in 0..5 {
         let path = device.path().join(format!("{n}.txt"));
         std::fs::write(&path, format!("content {n} ").repeat(20_000)).unwrap();
-        files.push(anna.upload(&path, Space::Private, None, |_| ()).await.unwrap().id);
+        files.push(anna.upload(&path, Audience::Private, None, |_| ()).await.unwrap().id);
     }
     let home = emil.backups().await.unwrap().home;
     assert!(home.own && home.on_a_disk && home.moving.is_none());
@@ -221,7 +219,7 @@ async fn all_files_move_to_another_disk_and_back() {
     assert!(finished(&emil).await.home.problem.is_some());
     assert!(anna.content(files[0], 0..9).await.is_err());
     let path = device.path().join("0.txt");
-    assert!(anna.upload(&path, Space::Household, None, |_| ()).await.is_err());
+    assert!(anna.upload(&path, Audience::Home, None, |_| ()).await.is_err());
     assert!(!there.exists());
     std::fs::rename(&away, &there).unwrap();
     emil.run_backups().await.unwrap();

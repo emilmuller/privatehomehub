@@ -1,0 +1,74 @@
+name: Tests
+
+# Tests everything, for a release. Whoever works on a part tests only that part, see README.md.
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Only these, such as "-p hub-mail"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nobody builds here twice, and all of it has to fit on the disk.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first one of these runs a complete hub in every test.
+        include: >-
+          ${{ fromJSON(inputs.only && '[
+          { "name": "some on Linux", "on": "ubuntu-24.04" },
+          { "name": "some on Windows", "on": "windows-2025" }
+          ]' || '[
+          { "name": "the hub", "on": "ubuntu-24.04", "tests": "-p hub-server" },
+          { "name": "all other parts on Linux", "on": "ubuntu-24.04", "tests": "--workspace --exclude hub-server" },
+          { "name": "all other parts on Windows", "on": "windows-2025", "tests": "--workspace --exclude hub-server" }
+          ]') }}
+    name: test ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 120
+    env:
+      TESTS: ${{ inputs.only || matrix.tests }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get the libraries for the app
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig-dev libasound2-dev libgdk-pixbuf-2.0-dev
+
+      # Windows Server does not load the driver for files in the cloud unless somebody asks. The disk of the system is slow,
+      # and the tests make many databases.
+      - name: Load the driver for synced files, and use the faster disk
+        if: runner.os == 'Windows'
+        run: |
+          fltmc load cldflt || true
+          fltmc attach cldflt "${RUNNER_TEMP:0:2}"
+          printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Get PostgreSQL
+        run: .github/get-postgres.sh
+
+      # Shows everything that does not build, not only the first.
+      - name: Build the tests
+        run: cargo build --locked --tests --examples --keep-going $TESTS
+
+      - name: Test
+        run: cargo test --locked --no-fail-fast $TESTS
+
+      - name: Show how much space is left
+        if: always()
+        run: df -h .

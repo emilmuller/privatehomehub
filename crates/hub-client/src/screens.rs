@@ -1,4 +1,7 @@
-use hub_protocol::screens::{Glances, Look, Screen, Touch};
+use hub_protocol::{
+    customize::{Arrangement, Customization, Customize},
+    screens::{Glances, Look, Screen, Touch},
+};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -14,13 +17,48 @@ impl Session {
     /// it refuses is for the person.
     pub async fn screen(&self, id: Uuid, touch: &Touch) -> Result<Look, Error> {
         let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
-        self.post(&format!("/screens/{id}"), &touch).await
+        let path = format!("/screens/{id}");
+        if touch.act.is_none() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
+    }
+
+    /// The one on which people find something from the database, if there is one.
+    pub async fn screen_showing(&self, thing: Uuid) -> Result<Option<Uuid>, Error> {
+        self.get(&format!("/screens/showing/{thing}")).await
     }
 
     /// What the screens have to say on Home, by their id.
     pub async fn glances(&self) -> Result<Glances, Error> {
         let here = [("time_zone", time_zone())];
         read(self.send(Method::GET, "/screens/glances", |request| request.query(&here)).await?).await
+    }
+
+    /// How the pages of the app are for this person.
+    pub async fn arrangement(&self) -> Result<Arrangement, Error> {
+        self.get("/arrangement").await
+    }
+
+    /// How they are for everyone, without what this person has changed for themselves.
+    pub async fn arrangement_of_everyone(&self) -> Result<Arrangement, Error> {
+        self.get("/arrangement?for_everyone=true").await
+    }
+
+    /// Pins, hides or renames pages.
+    pub async fn customize(&self, wanted: &Customize) -> Result<Customization, Error> {
+        self.post("/customizations", wanted).await
+    }
+
+    /// Everything that was changed about the app, the newest first.
+    pub async fn customizations(&self) -> Result<Vec<Customization>, Error> {
+        self.get("/customizations").await
+    }
+
+    pub async fn undo_customization(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/customizations/{id}/undo"), |request| request).await.map(drop)
+    }
+
+    /// Does again what somebody has undone, or brings an earlier version of a screen back.
+    pub async fn restore_customization(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/customizations/{id}/restore"), |request| request).await.map(drop)
     }
 
     /// Takes it out of the apps. What it showed stays.

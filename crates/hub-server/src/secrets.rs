@@ -55,6 +55,11 @@ impl Secrets {
         self.folder.join("ai.json")
     }
 
+    /// Which models the search uses. The keys of their servers are in the safe.
+    pub fn search_settings(&self) -> PathBuf {
+        self.folder.join("search.json")
+    }
+
     /// Opens the keys that all stored files are sealed with. Without it, they are lost.
     pub fn files_key(&self) -> anyhow::Result<Key> {
         self.key("files")
@@ -68,6 +73,21 @@ impl Secrets {
     /// Opens all backups. The owner also has it on paper, as the recovery key.
     pub fn backup_key(&self) -> anyhow::Result<Key> {
         self.key("backup")
+    }
+
+    /// What the network layer knows this hub by when it talks to other homes. They find it again by this.
+    pub fn bridge(&self) -> anyhow::Result<[u8; 32]> {
+        Ok(*self.key("bridge")?.as_bytes())
+    }
+
+    /// What the network layer knows this hub by when its own devices look for it from elsewhere.
+    pub fn away(&self) -> anyhow::Result<[u8; 32]> {
+        Ok(*self.key("away")?.as_bytes())
+    }
+
+    /// What relays know this hub by when people without an account join a meeting. Links have the other half of it.
+    pub fn guests(&self) -> anyhow::Result<[u8; 32]> {
+        Ok(*self.key("guests")?.as_bytes())
     }
 
     /// Who the AI is in chats. It has an account key like everybody else.

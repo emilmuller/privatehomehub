@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_protocol::calendar::Audience;
+use hub_protocol::Audience;
 use uuid::Uuid;
 
-use crate::{CalendarError, Calendars, Result, Viewer, store::Back};
+use crate::{CalendarError, Calendars, Result, Viewer, guests::Coming, store::Back};
 
 const KEPT: Duration = Duration::from_secs(10 * 60);
 
@@ -23,6 +23,7 @@ struct Undo {
     at: Instant,
     id: Uuid,
     steps: Vec<(Audience, Vec<Back>)>,
+    guests: Option<Coming>,
 }
 
 /// By account, so that nobody can bring back what somebody else deleted, or learn about it.
@@ -31,7 +32,7 @@ pub(crate) struct Undos(Arc<Mutex<HashMap<Uuid, Vec<Undo>>>>);
 
 impl Undos {
     /// `steps` are in the order they happened. Without an id, nobody will ask for it.
-    pub fn keep(&self, user: Uuid, id: Option<Uuid>, steps: Vec<(Audience, Vec<Back>)>) {
+    pub fn keep(&self, user: Uuid, id: Option<Uuid>, steps: Vec<(Audience, Vec<Back>)>, guests: Option<Coming>) {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         all.retain(|_, undos| {
             undos.retain(|undo| undo.at.elapsed() < KEPT);
@@ -42,14 +43,14 @@ impl Undos {
         if undos.len() >= MOST {
             undos.remove(0);
         }
-        undos.push(Undo { at: Instant::now(), id, steps });
+        undos.push(Undo { at: Instant::now(), id, steps, guests });
     }
 
-    fn take(&self, user: Uuid, id: Uuid) -> Option<Vec<(Audience, Vec<Back>)>> {
+    fn take(&self, user: Uuid, id: Uuid) -> Option<Undo> {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let undos = all.get_mut(&user)?;
         let index = undos.iter().position(|undo| undo.id == id && undo.at.elapsed() < KEPT)?;
-        Some(undos.remove(index).steps)
+        Some(undos.remove(index))
     }
 }
 
@@ -57,9 +58,12 @@ impl Calendars {
     /// Takes back a change, unless somebody changed the same events since.
     pub async fn undo(&self, viewer: Viewer, id: Uuid) -> Result<()> {
         let stores = self.stores(viewer).await?;
-        let steps = self.undos.take(viewer.user, id).ok_or(CalendarError::NotFound)?;
-        for (audience, back) in steps.into_iter().rev() {
-            stores.of(audience).go_back(back).await?;
+        let undo = self.undos.take(viewer.user, id).ok_or(CalendarError::NotFound)?;
+        for (audience, back) in undo.steps.into_iter().rev() {
+            stores.of(audience)?.go_back(back).await?;
+        }
+        if let Some(guests) = undo.guests {
+            self.let_come(&stores, viewer, &guests.back()).await?;
         }
         Ok(())
     }

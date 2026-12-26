@@ -23,13 +23,13 @@ use hub_client::{
 use jiff::{SignedDuration, Timestamp, ToSpan, Unit};
 use serde_json::json;
 
-/// What it was asked: the question and the name of who asked.
+/// What it was asked for: the path with the question, and the name of who asked.
 type Asked = Arc<Mutex<Vec<(String, String)>>>;
 
 async fn pretend_yr() -> (String, Asked) {
     async fn answer(State(asked): State<Asked>, uri: Uri, headers: HeaderMap) -> impl IntoResponse {
         let name = headers["user-agent"].to_str().unwrap().to_owned();
-        asked.lock().unwrap().push((uri.query().unwrap_or_default().to_owned(), name));
+        asked.lock().unwrap().push((uri.to_string(), name));
         let start = Timestamp::now().round(Unit::Hour).unwrap() - SignedDuration::from_hours(1);
         let entry = |ahead| {
             json!({ "time": start + SignedDuration::from_hours(ahead), "data": {
@@ -41,17 +41,43 @@ async fn pretend_yr() -> (String, Asked) {
         let answer = json!({ "properties": { "meta": { "updated_at": Timestamp::now() }, "timeseries": hours } });
         axum::Json(answer)
     }
+    async fn warnings(State(asked): State<Asked>, uri: Uri) -> impl IntoResponse {
+        asked.lock().unwrap().push((uri.to_string(), String::new()));
+        let around = |north: f64, east: f64| {
+            json!([[
+                [east - 1., north - 1.],
+                [east + 1., north - 1.],
+                [east + 1., north + 1.],
+                [east - 1., north + 1.]
+            ]])
+        };
+        let warning = |id: &str, outline| {
+            let (from, until) = (Timestamp::now(), Timestamp::now() + SignedDuration::from_hours(9));
+            json!({ "geometry": { "type": "Polygon", "coordinates": outline }, "when": { "interval": [from, until] },
+                "properties": { "id": id, "area": "Here", "event": "snow", "awareness_level": "3; orange; Severe",
+                    "eventAwarenessName": "Heavy snow", "description": "Much of it. And wind.", "status": "Actual" } })
+        };
+        axum::Json(json!({ "features": [warning("oslo", around(59.9, 10.7)), warning("bodo", around(67.3, 14.4))] }))
+    }
     let asked = Asked::default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}/forecast", listener.local_addr().unwrap());
-    let app = Router::new().route("/forecast", get(answer)).with_state(asked.clone());
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    // It knows nothing of the rest, like the service in most of the world.
+    let app = Router::new()
+        .route("/locationforecast/2.0/complete", get(answer))
+        .route("/metalerts/2.0/current.json", get(warnings))
+        .with_state(asked.clone());
     tokio::spawn(async move { axum::serve(listener, app).await });
     (address, asked)
 }
 
+fn forecasts(asked: &Asked) -> Vec<(String, String)> {
+    asked.lock().unwrap().iter().filter(|(path, _)| path.starts_with("/locationforecast")).cloned().collect()
+}
+
 async fn add(session: &Session, name: &str, options: serde_json::Value) -> uuid::Uuid {
     let content = CalendarContent::Provided { by: "weather".into(), options };
-    let details = json!({ "audience": "only_me", "name": name, "color": "#3F7AE0", "content": content });
+    let details = json!({ "audience": "private", "name": name, "color": "#3F7AE0", "content": content });
     session.add_calendar(&serde_json::from_value(details).unwrap()).await.unwrap().id
 }
 
@@ -76,11 +102,26 @@ async fn the_weather_is_asked_for_once_and_only_when_allowed() {
     assert_eq!((outside.temperature, outside.snow, outside.rain), (-3.0, 1.0, 0.0));
     {
         // Several questions at once are one, which names neither the address nor the family.
-        let asked = asked.lock().unwrap();
+        let asked = forecasts(&asked);
         assert_eq!(asked.len(), 1);
-        assert_eq!(asked[0].0, "lat=59.91&lon=10.75");
-        assert!(asked[0].1.starts_with("PrivateHomeHub/") && !asked[0].1.contains('@'));
+        assert_eq!(asked[0].0, "/locationforecast/2.0/complete?lat=59.91&lon=10.75");
+        assert!(asked[0].1.starts_with("home-weather/") && !asked[0].1.contains('@'));
     }
+
+    // A moment later come the warnings, and nobody hears where the home is for those.
+    let mut warnings = vec![];
+    for _ in 0..100 {
+        warnings = emil.forecast(None).await.unwrap().unwrap().more.warnings;
+        if !warnings.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(warnings.iter().map(|warning| warning.id.as_str()).collect::<Vec<_>>(), ["oslo"]);
+    let alerts = |(path, _): &&(String, String)| path.starts_with("/metalerts");
+    assert_eq!(asked.lock().unwrap().iter().find(alerts).unwrap().0, "/metalerts/2.0/current.json?lang=en");
+    let noticed = emil.notices().await.unwrap();
+    assert!(noticed.iter().any(|notice| notice.title == "Orange warning: Heavy snow"), "{noticed:?}");
 
     // Another place has clocks of its own.
     let canaries = emil.forecast(Some((28.1, -15.4))).await.unwrap().unwrap();
@@ -106,14 +147,45 @@ async fn the_weather_is_asked_for_once_and_only_when_allowed() {
     assert!((2..=4).contains(&shown.occurrences.len()) && shown.problems.is_empty());
     assert_eq!(shown.occurrences[0].title, "−3° / −3°");
     assert!(shown.occurrences[0].location.starts_with("Snow, "), "{}", shown.occurrences[0].location);
-    assert_eq!(asked.lock().unwrap().len(), 2);
+    assert_eq!(forecasts(&asked).len(), 2);
     emil.allow_weather(false).await.unwrap();
-    assert!(emil.agenda(&request(at_home)).await.unwrap().problems[0].reason.contains("allow it"));
+    let told = emil.agenda(&request(at_home)).await.unwrap().problems.remove(0).reason;
+    assert!(told.contains("turn"), "{told}");
     emil.allow_weather(true).await.unwrap();
 
     // What is known survives a restart.
     let hub = hub.restart().await;
     assert_eq!(emil.forecast(None).await.unwrap().unwrap().made_at, forecast.made_at);
-    assert_eq!(asked.lock().unwrap().len(), 2);
+    assert_eq!(forecasts(&asked).len(), 2);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_night_sky_has_a_calendar_without_asking_anybody() {
+    let (address, asked) = pretend_yr().await;
+    let hub = TestHub::start_with(|config| config.weather_service = Some(address)).await;
+    let emil = owner(&hub).await;
+    let sky =
+        emil.calendars().await.unwrap().into_iter().find(|calendar| calendar.details.name == "Night sky").unwrap();
+    let request = AgendaRequest {
+        from: "2027-01-01".parse().unwrap(),
+        to: "2027-12-31".parse().unwrap(),
+        time_zone: "Europe/Oslo".into(),
+        calendars: vec![sky.id],
+    };
+    let without_home = emil.agenda(&request).await.unwrap();
+    assert!(without_home.occurrences.is_empty() && without_home.problems[0].reason.contains("location isn't set"));
+
+    let home = Location { address: "Storgata 12".into(), latitude: 59.913_9, longitude: 10.752_2, country: None };
+    emil.set_location(&home).await.unwrap();
+    let shown = emil.agenda(&request).await.unwrap();
+    assert!(shown.problems.is_empty(), "{:?}", shown.problems);
+    let find = |title: &str| shown.occurrences.iter().find(|shown| shown.title == title).expect(title);
+    let eclipse = find("Partial solar eclipse");
+    assert_eq!((eclipse.location.as_str(), &eclipse.look), ("Halfway up in the south-east around 11:13", &Look::Event));
+    assert!(eclipse.notes.contains("14%") && eclipse.sky.is_some() && !eclipse.busy);
+    assert_eq!(find("Jupiter at its brightest").look, Look::Mark);
+    assert!(find("Winter solstice").moment.is_some() && find("Winter solstice").sky.is_none());
+    assert!(asked.lock().unwrap().is_empty());
     hub.running.stop().await.unwrap();
 }

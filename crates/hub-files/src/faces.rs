@@ -1,7 +1,7 @@
 //! Recognises people in photos, if they want that.
 //!
-//! Everybody decides for themselves, and the owner for those without an account, such as small children. Until then,
-//! nothing is recognised. What is kept is only what the faces of those who said yes look like, taken from photos in
+//! Everybody decides for themselves, and whoever looks after them for those without an account, such as small children.
+//! Until then, nothing is recognised. What is kept is only what the faces of those who said yes look like, taken from photos in
 //! which somebody said who it is. A face that matches nobody is forgotten right away.
 //!
 //! What somebody looks like in a private photo is only used for private photos of the same user. Otherwise a name in a
@@ -13,12 +13,13 @@ use std::{
 };
 
 use futures::TryStreamExt;
+use hub_home::Entry;
 use hub_protocol::{Face, FaceIn, Guess, InPhotos};
 use hub_vision::{Faces, Seen, Vector};
 use image::RgbImage;
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer, items::blob_id};
+use crate::{Files, FilesError, Result, Viewer, albums::At, items::blob_id};
 
 /// Two places that share more than this are the same face.
 const SAME_PLACE: f32 = 0.3;
@@ -45,20 +46,6 @@ struct There {
     at: At,
 }
 
-#[derive(sqlx::FromRow)]
-struct At {
-    face_x: Option<f32>,
-    face_y: Option<f32>,
-    face_w: Option<f32>,
-    face_h: Option<f32>,
-}
-
-impl At {
-    fn face(&self) -> Option<Face> {
-        Some(Face { x: self.face_x?, y: self.face_y?, width: self.face_w?, height: self.face_h? })
-    }
-}
-
 impl Files {
     // Choices
 
@@ -74,7 +61,6 @@ impl Files {
             at: At,
         }
         let recognised: Vec<Uuid> = sqlx::query_scalar("select person from recognised").fetch_all(&self.0.pool).await?;
-        let accounts: HashSet<Uuid> = self.0.vault.accounts().await?.into_iter().map(|(person, _)| person).collect();
         let tags: Vec<Row> = sqlx::query_as(
             "select t.id, t.item, t.person, t.confirmed, t.face_x, t.face_y, t.face_w, t.face_h
              from tags t join items i on i.id = t.item
@@ -87,7 +73,10 @@ impl Files {
         for tag in tags {
             of.entry(tag.person).or_default().push(tag);
         }
-        let people = self.0.home.people().await?.into_iter().map(|person| {
+        let people = self.0.home.people().await?;
+        let everybody: Vec<Uuid> = people.iter().map(|person| person.id).collect();
+        let decides = self.0.vault.decides_for(viewer.user, &everybody).await?;
+        let people = people.into_iter().map(|person| {
             let tags = of.remove(&person.id).unwrap_or_default();
             // The largest face among the newest, and any photo at all if there is none.
             let size = |face: &Face| face.width * face.height;
@@ -100,7 +89,7 @@ impl Files {
                 count: tags.len() as u64,
                 portrait: portrait.or_else(|| tags.first().map(|tag| FaceIn { file: tag.item, face: tag.at.face() })),
                 recognised: recognised.contains(&person.id),
-                may_decide: decides(viewer, person.id, accounts.contains(&person.id)),
+                may_decide: decides.contains(&person.id),
                 guesses: guesses
                     .filter_map(|tag| Some(Guess { tag: tag.id, file: tag.item, face: tag.at.face()? }))
                     .take(24)
@@ -113,8 +102,10 @@ impl Files {
     /// Says yes or no for somebody. After a no, everything is gone that was known about their face, and all guesses.
     pub async fn recognise(&self, viewer: &Viewer, person: Uuid, yes: bool) -> Result<()> {
         self.0.home.person(person).await?.ok_or(FilesError::NotFound)?;
-        if !decides(viewer, person, self.0.vault.account_of(person).await?.is_some()) {
-            return Err(FilesError::NotAllowed("Only they can decide that themselves"));
+        if self.0.vault.decides_for(viewer.user, &[person]).await?.is_empty() {
+            return Err(FilesError::NotAllowed(
+                "Only this person, or someone who manages their account, can change this",
+            ));
         }
         if yes {
             sqlx::query("insert into recognised (person, said_by) values ($1, $2) on conflict do nothing")
@@ -127,6 +118,14 @@ impl Files {
             sqlx::query("delete from recognised where person = $1").bind(person).execute(&self.0.pool).await?;
         }
         Ok(())
+    }
+
+    /// Somebody is not at home here any more. The photos of them stay, but do not say that it is them.
+    pub async fn forget_person(&self, person: Uuid) -> Result<()> {
+        let mut tx = self.0.pool.begin().await?;
+        sqlx::query("delete from recognised where person = $1").bind(person).execute(&mut *tx).await?;
+        sqlx::query("delete from tags where person = $1 and home is null").bind(person).execute(&mut *tx).await?;
+        Ok(tx.commit().await?)
     }
 
     /// Where faces are in a photo, so that somebody can say whose they are. This recognises nobody and keeps nothing.
@@ -174,7 +173,7 @@ impl Files {
                  where p.size = 'large' and p.source <> all($1)
                    and exists (select from known_faces where length(vector) > 0)
                    and exists (select from items i where i.blob = p.source and i.trashed_at is null
-                       and (i.parent = any(array(select id from out_of_photos))) is not true)
+                       and i.kind <> 'file' and (i.parent = any(array(select id from out_of_photos))) is not true)
                    and not exists (select from looked_for_faces l where l.source = p.source and l.round >= r.round)
                  order by b.added_at desc limit 1",
             )
@@ -195,6 +194,8 @@ impl Files {
             .bind(round)
             .execute(&self.0.pool)
             .await?;
+            let said = Entry::hub("faces", "Looked for people in photos").because("Someone turned on face recognition");
+            self.say(audience, said.counting(1, "photo", "photos")).await?;
         }
     }
 
@@ -212,7 +213,11 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         for (tag, person, item, preview, audience) in new {
-            let picture = self.picture(&preview, audience).await?;
+            let picture = match self.picture(&preview, audience).await {
+                // Tried again the next time, for example because the hub is still getting its files back from a backup.
+                Err(FilesError::Storage(hub_blobs::Error::NotFound(_))) => continue,
+                picture => picture?,
+            };
             let seen = faces.find(picture.clone()).await?;
             let there = self.there(item).await?;
             let marked = there.iter().find(|it| it.id == tag).and_then(|it| it.at.face());
@@ -344,9 +349,4 @@ impl Files {
         .await?;
         Ok(())
     }
-}
-
-/// Everybody decides for themselves, and the owner for those who cannot sign in.
-fn decides(viewer: &Viewer, person: Uuid, has_account: bool) -> bool {
-    if has_account { viewer.person == person } else { viewer.is_owner }
 }

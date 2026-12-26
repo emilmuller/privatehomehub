@@ -1,0 +1,505 @@
+//! What the family and each person know, in pages whose every line says where it is known from.
+
+use std::{
+    fmt::{Display, Formatter},
+    ops::Range,
+    str::FromStr,
+};
+
+use jiff::{Timestamp, civil::Date};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::Audience;
+
+/// A page in a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiCard {
+    pub of: Audience,
+    pub id: Uuid,
+    /// Such as `House/Kitchen`, or empty.
+    pub folder: String,
+    pub name: String,
+    /// What it is about, in one sentence.
+    pub about: String,
+    pub changed_at: Timestamp,
+    /// Nobody if the keeper did it.
+    pub changed_by: Option<String>,
+    /// The AI has it in mind in every conversation.
+    pub always: bool,
+    /// The page says what the AI should do, and when. Otherwise it says what is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies_to: Option<AppliesTo>,
+    /// How many lines there are.
+    pub lines: u32,
+    /// How many lines somebody has to decide about, because another one says something else.
+    pub open: u32,
+}
+
+/// When the AI goes by the instructions on a page.
+///
+/// It is written as one word, which also works in an address.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub enum AppliesTo {
+    /// Whatever it does.
+    Everything,
+    /// It knows the name of the page and what that is about, and reads the rest when it does something like that.
+    WhenItFits,
+    /// Only for this, and always then.
+    Topic(Topic),
+}
+
+/// Something that people can give instructions for, such as all mail or one project. It is written as one word, too.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
+pub struct Topic {
+    /// Such as `mail`.
+    pub part: String,
+    /// Which one, if only one is meant. All of them otherwise.
+    pub thing: Option<Uuid>,
+}
+
+const MAIL: &str = "mail";
+const PROJECT: &str = "project";
+const EVERYTHING: &str = "everything";
+const WHEN_IT_FITS: &str = "when_it_fits";
+
+impl Topic {
+    pub fn mail() -> Self {
+        Self { part: MAIL.into(), thing: None }
+    }
+
+    /// `id` is the one of the mailbox.
+    pub fn mail_account(id: Uuid) -> Self {
+        Self { part: MAIL.into(), thing: Some(id) }
+    }
+
+    pub fn project(id: Uuid) -> Self {
+        Self { part: PROJECT.into(), thing: Some(id) }
+    }
+
+    /// Whether the AI works in there, and has its instructions in front of it anyway.
+    pub fn is_a_place(&self) -> bool {
+        self.part == PROJECT
+    }
+
+    /// This one after everything that it is a part of, so what is said about all mail comes before what is said about one
+    /// account.
+    pub fn with_all_above(&self) -> Vec<Self> {
+        let whole = self.thing.map(|_| Self { part: self.part.clone(), thing: None });
+        whole.into_iter().chain([self.clone()]).collect()
+    }
+}
+
+impl Display for Topic {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self.thing {
+            Some(thing) => write!(f, "{}/{thing}", self.part),
+            None => f.write_str(&self.part),
+        }
+    }
+}
+
+impl Display for AppliesTo {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Everything => f.write_str(EVERYTHING),
+            Self::WhenItFits => f.write_str(WHEN_IT_FITS),
+            Self::Topic(topic) => topic.fmt(f),
+        }
+    }
+}
+
+impl From<Topic> for String {
+    fn from(topic: Topic) -> Self {
+        topic.to_string()
+    }
+}
+
+impl TryFrom<String> for Topic {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, String> {
+        match word.parse()? {
+            AppliesTo::Topic(topic) => Ok(topic),
+            _ => Err(format!("“{word}” is no topic")),
+        }
+    }
+}
+
+impl From<Topic> for AppliesTo {
+    fn from(topic: Topic) -> Self {
+        Self::Topic(topic)
+    }
+}
+
+impl From<AppliesTo> for String {
+    fn from(applies_to: AppliesTo) -> Self {
+        applies_to.to_string()
+    }
+}
+
+impl TryFrom<String> for AppliesTo {
+    type Error = String;
+
+    fn try_from(word: String) -> Result<Self, String> {
+        word.parse()
+    }
+}
+
+impl FromStr for AppliesTo {
+    type Err = String;
+
+    fn from_str(word: &str) -> Result<Self, String> {
+        let wrong = || format!("Nothing is called “{word}” that instructions can be for");
+        let (part, thing) = match word.split_once('/') {
+            Some((part, thing)) => (part, Some(thing.parse().map_err(|_| wrong())?)),
+            None => (word, None),
+        };
+        match (part, thing) {
+            (EVERYTHING, None) => Ok(Self::Everything),
+            (WHEN_IT_FITS, None) => Ok(Self::WhenItFits),
+            (EVERYTHING | WHEN_IT_FITS, Some(_)) => Err(wrong()),
+            _ if part.is_empty() || !part.bytes().all(|letter| letter.is_ascii_lowercase() || letter == b'_') => {
+                Err(wrong())
+            }
+            _ => Ok(Self::Topic(Topic { part: part.into(), thing })),
+        }
+    }
+}
+
+/// A topic that somebody can choose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiTopic {
+    pub applies_to: AppliesTo,
+    /// Such as `Mail to emil@example.org`. A new page about it is called that.
+    pub name: String,
+}
+
+/// One thing that a person wants the AI to do from now on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewInstruction {
+    pub of: Audience,
+    pub applies_to: AppliesTo,
+    /// In their words.
+    pub text: String,
+}
+
+/// The line that says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instruction {
+    pub page: Uuid,
+    pub line: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiPage {
+    pub card: WikiCard,
+    /// Send it along with a change, so that nothing gets lost that somebody else does meanwhile.
+    pub version: u32,
+    pub lines: Vec<WikiLine>,
+    /// In the order in which the lines name them.
+    pub sources: Vec<WikiSource>,
+    /// The page as Markdown, for whoever wants to change it. `[^1]` is the first of the sources.
+    pub text: String,
+    /// Where `[[name]]` leads, as far as there is such a page.
+    pub links: Vec<WikiLink>,
+    pub linked_from: Vec<WikiCard>,
+}
+
+impl WikiPage {
+    /// A line of this page as somebody reads it: words, and links to other pages.
+    pub fn parts<'a>(&'a self, line: &'a WikiLine) -> Vec<LinePart<'a>> {
+        let mut parts = Vec::new();
+        let mut done = 0;
+        for mention in &line.mentions {
+            let Some(words) = line.text.get(mention.at.clone()).filter(|_| mention.at.start >= done) else { continue };
+            self.add_parts(&line.text[done..mention.at.start], &mut parts);
+            parts.push(LinePart::Link { name: words, words, to: Some((mention.of, mention.page)) });
+            done = mention.at.end;
+        }
+        self.add_parts(&line.text[done..], &mut parts);
+        parts
+    }
+
+    /// `[[name]]` and `[[name|other words]]` are links.
+    fn add_parts<'a>(&'a self, text: &'a str, parts: &mut Vec<LinePart<'a>>) {
+        let (mut from, mut rest) = (0, 0);
+        while let Some(start) = text[rest..].find("[[").map(|at| rest + at) {
+            let inside = start + 2;
+            let Some(end) = text[inside..].find("]]").map(|at| inside + at) else { break };
+            rest = end + 2;
+            let (name, words) = text[inside..end].split_once('|').unwrap_or((&text[inside..end], &text[inside..end]));
+            let name = name.trim();
+            if start > from {
+                parts.push(LinePart::Text(&text[from..start]));
+            }
+            from = rest;
+            if !name.is_empty() {
+                let to = self.links.iter().find(|link| link.name == name).map(|link| (link.of, link.page));
+                parts.push(LinePart::Link { name, words: words.trim(), to });
+            }
+        }
+        if from < text.len() {
+            parts.push(LinePart::Text(&text[from..]));
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinePart<'a> {
+    Text(&'a str),
+    Link {
+        /// What it leads to.
+        name: &'a str,
+        words: &'a str,
+        /// Nothing if there is no such page yet.
+        to: Option<(Audience, Uuid)>,
+    },
+}
+
+/// A link in the text of a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiLink {
+    /// As it is written in the text.
+    pub name: String,
+    pub of: Audience,
+    pub page: Uuid,
+}
+
+/// The name of another page in a line, where nobody has made it a link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiMention {
+    /// Where it is in the text, in bytes.
+    pub at: Range<usize>,
+    pub of: Audience,
+    pub page: Uuid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiLine {
+    /// No other line of the page ever gets the same one.
+    pub number: u32,
+    /// Markdown.
+    pub text: String,
+    /// In the order of the text.
+    pub mentions: Vec<WikiMention>,
+    /// There is an empty line before it.
+    pub gap: bool,
+    /// Who wrote it, or nobody if the keeper did.
+    pub by: Option<String>,
+    pub at: Timestamp,
+    /// Places in the list of sources, counted from 1, with the words that say so.
+    pub sources: Vec<WikiCite>,
+    /// Only for the person themselves, also when their AI works on something that others will see.
+    pub private: bool,
+    /// The number of the line that says something else.
+    pub against: Option<u32>,
+    pub check_on: Option<Date>,
+}
+
+impl WikiLine {
+    /// The line with its footnotes, as it stands in the text of the page.
+    pub fn with_notes(&self) -> String {
+        with_notes(&self.text, self.sources.iter().map(|cite| cite.source))
+    }
+}
+
+/// A line with footnotes behind it. The last bar of a table stays the last.
+pub fn with_notes(text: &str, notes: impl IntoIterator<Item = impl Display>) -> String {
+    let marks: String = notes.into_iter().map(|note| format!("[^{note}]")).collect();
+    match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|')) {
+        _ if marks.is_empty() => text.to_owned(),
+        Some(row) => format!("{} {marks} |", row.trim_end()),
+        None => format!("{text} {marks}"),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiCite {
+    pub source: u32,
+    pub quote: String,
+    /// The source has changed since, and does not say so any more.
+    pub changed: bool,
+}
+
+/// Where something is known from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiSource {
+    pub id: Uuid,
+    /// `memo`, `hand`, `web`, or the kind of thing that it is in the hub.
+    pub kind: String,
+    pub title: String,
+    /// The part of the hub that keeps it, and what it is called there. It says the same as in a search.
+    pub part: Option<String>,
+    pub thing: Option<Uuid>,
+    pub address: Option<String>,
+    /// What was said, or what the web page said when it was read.
+    pub text: String,
+    pub by: Option<String>,
+    pub at: Option<Timestamp>,
+    /// The chat between people it comes from, or the conversation with the AI, and the message.
+    pub talk: Option<Uuid>,
+    pub message: Option<Uuid>,
+    pub is_chat: bool,
+    /// Somebody who does not live here says so.
+    pub outside: bool,
+}
+
+/// Something that a person wants to name as a source on a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewWikiSource {
+    /// Anything that the hub keeps, called as in a search.
+    Thing { source: String, id: Uuid },
+    /// A page on the web. The hub keeps what it says now.
+    Web { address: String },
+}
+
+/// A new page, or a change to one. Whatever others did meanwhile stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveWikiPage {
+    pub of: Audience,
+    /// Nothing for a new one.
+    pub id: Option<Uuid>,
+    pub folder: String,
+    pub name: String,
+    pub about: String,
+    pub always: bool,
+    #[serde(default)]
+    pub applies_to: Option<AppliesTo>,
+    /// What is new on it stays between the person and their AI, even when it works on something that others will see. That
+    /// is only possible on a page of their own.
+    pub private: bool,
+    /// Markdown. `[^1]` is the first of `sources`.
+    pub text: String,
+    /// The version that was changed, its lines and its sources, as they were shown.
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub shown: Vec<u32>,
+    #[serde(default)]
+    pub sources: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWikiPage {
+    pub page: WikiPage,
+    /// Lines that somebody else changed at the same time. Theirs and yours are both there now.
+    pub both: Vec<u32>,
+}
+
+/// What somebody did to a page. It made this version of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiEdit {
+    pub of: Audience,
+    pub page: Uuid,
+    /// The name of the page now.
+    pub name: String,
+    /// The first version is the one with which the page began.
+    pub version: u32,
+    pub by: Option<String>,
+    pub why: String,
+    pub at: Timestamp,
+    /// The page was removed. Going back to an earlier version restores it.
+    pub is_gone: bool,
+    /// What it was called until then, if this gave it another name, and where it was, if this moved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub former_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub former_folder: Option<String>,
+    /// The first lines that are different since then.
+    #[serde(default)]
+    pub changes: Vec<WikiChange>,
+    /// How many others there are.
+    #[serde(default)]
+    pub more: u32,
+}
+
+/// A line that came, went, or says something else now, as somebody reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+/// Something that the AI kept from a talk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiMemo {
+    pub of: Audience,
+    pub id: Uuid,
+    /// The fact, in one sentence.
+    pub text: String,
+    /// The words that it was made from.
+    pub quote: String,
+    pub by: Option<String>,
+    /// The account of whoever said it. Only they can change who sees it.
+    pub said_by: Option<Uuid>,
+    pub at: Timestamp,
+    /// The chat between people it comes from, or the conversation with the AI, and the message.
+    pub talk: Option<Uuid>,
+    pub message: Option<Uuid>,
+    pub is_chat: bool,
+    /// Pages that rest on it.
+    pub pages: Vec<String>,
+    /// It comes from a private conversation.
+    pub private: bool,
+    /// Whoever said it does not live here.
+    pub outside: bool,
+}
+
+/// Something that a person wants to be kept, in their own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewWikiMemo {
+    pub of: Audience,
+    pub text: String,
+}
+
+/// Says which of two lines is right. The other one goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettleWiki {
+    pub of: Audience,
+    pub page: Uuid,
+    /// The number of the one that stays.
+    pub right: u32,
+    pub wrong: u32,
+}
+
+/// Something that nobody knows yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiQuestion {
+    pub of: Audience,
+    pub id: Uuid,
+    pub question: String,
+    pub page: Option<String>,
+    pub at: Timestamp,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_instructions_are_for_is_one_word() {
+        let id = Uuid::from_u128(7);
+        for (applies_to, word) in [
+            (AppliesTo::Everything, "everything".to_owned()),
+            (AppliesTo::WhenItFits, "when_it_fits".to_owned()),
+            (Topic::mail().into(), "mail".to_owned()),
+            (Topic::mail_account(id).into(), format!("mail/{id}")),
+        ] {
+            assert_eq!(serde_json::to_value(&applies_to).unwrap(), word);
+            assert_eq!(word.parse(), Ok(applies_to));
+        }
+        for wrong in ["", "Mail", "mail/", "mail/7", "mail account", "everything/7"] {
+            assert!(wrong.parse::<AppliesTo>().is_err(), "{wrong}");
+        }
+        let topic: Topic = serde_json::from_str("\"mail\"").unwrap();
+        assert_eq!(topic, Topic::mail());
+        assert!(serde_json::from_str::<Topic>("\"everything\"").is_err());
+        assert_eq!(Topic::mail_account(id).with_all_above(), [Topic::mail(), Topic::mail_account(id)]);
+    }
+}

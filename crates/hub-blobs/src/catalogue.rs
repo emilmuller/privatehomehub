@@ -23,12 +23,14 @@ impl Catalogue {
         Ok(Self { place: Place::open(config, Use::Quick).await?, key })
     }
 
-    /// Seals a file and stores it.
+    /// Seals a file and stores it. It can only be read again under this name, so nobody can pass off an old copy as a
+    /// new one.
     pub async fn put(&self, name: &str, file: &Path) -> Result<()> {
         let file = tokio::fs::File::open(file).await?;
         let len = seal::sealed_len(file.metadata().await?.len());
+        let path = path(name)?;
         let content = Box::pin(ReaderStream::with_capacity(file, 256 * 1024).map_err(Error::from));
-        self.place.write(&path(name)?, len, seal::seal(&self.key, content)?).await
+        self.place.write(&path, len, seal::seal(&self.key, &path, content)?).await
     }
 
     /// Sorted by name.
@@ -38,12 +40,23 @@ impl Catalogue {
         Ok(names)
     }
 
-    /// Writes the content to a file. Fails with [`Error::Unsealable`] if this is the wrong key.
+    /// How large each of them is.
+    pub async fn sizes(&self) -> Result<Vec<u64>> {
+        Ok(self.place.list("catalogue/").await?.into_iter().map(|(_, size)| size).collect())
+    }
+
+    /// Writes the content to a file. Fails with [`Error::WrongKey`] if nothing of it opens, and with
+    /// [`Error::Unsealable`] if only a part of it is damaged.
     pub async fn get(&self, name: &str, file: &Path) -> Result<()> {
         let path = path(name)?;
-        let sealed = self.place.size(&path).await?.ok_or_else(|| Error::Refused(format!("there is no {name}")))?;
-        let len = seal::plain_len(sealed).ok_or(Error::Unsealable)?;
-        let mut content = read_sealed(&self.place, &path, &self.key, len, 0..len).await?;
+        let size = self.place.size(&path).await?.ok_or_else(|| Error::Refused(format!("there is no {name}")))?;
+        // Before it returns anything, this opens a piece of its own.
+        let mut content = read_sealed(&self.place, &path, size, &self.key, &path, 0..u64::MAX).await.map_err(
+            |error| match error {
+                Error::Unsealable => Error::WrongKey,
+                other => other,
+            },
+        )?;
         let mut file = tokio::fs::File::create(file).await?;
         while let Some(bytes) = content.try_next().await? {
             file.write_all(&bytes).await?;

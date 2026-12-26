@@ -1,98 +1,133 @@
 //! What people say about a file.
 
-use hub_protocol::{Comment, FileDetails, Person};
-use jiff_sqlx::Timestamp;
+use std::collections::{HashMap, HashSet};
+
+use hub_protocol::{
+    FileDetails, FileKind, Person,
+    homes::{ALBUMS, FILES},
+};
+use hub_talk::{Books, Me, Subject, TalkError, Thing, talk};
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer};
+use crate::{
+    Files, FilesError, Result, Viewer,
+    items::{Item, items},
+};
 
-/// Characters in a comment.
-const LONGEST: usize = 2000;
+impl From<FilesError> for TalkError {
+    fn from(error: FilesError) -> Self {
+        match error {
+            FilesError::NotFound => Self::NotFound,
+            FilesError::Talk(error) => error,
+            FilesError::Homes(error) => Self::Homes(error),
+            FilesError::Database(error) => Self::Database(error),
+            other => Self::Subject(other.to_string()),
+        }
+    }
+}
+
+impl Subject for Files {
+    fn books(&self) -> &Books {
+        &self.0.said
+    }
+
+    async fn thing(&self, me: &Me, id: Uuid) -> Result<Thing, TalkError> {
+        let viewer = self.viewer(me.user, me.person, me.is_owner).await?;
+        match self.item(&viewer, id).await {
+            Ok(item) => Ok(Thing::Here { is_mine: item.uploaded_by == me.user }),
+            Err(FilesError::NotFound) => {
+                let (home, theirs) = self.where_away(id).await?;
+                Ok(Thing::There { home, theirs })
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn seen_by(&self, things: &[Uuid]) -> Result<HashMap<Uuid, Vec<Uuid>>, TalkError> {
+        let places: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "select ai.item, ai.album, $2 from album_items ai join items i on i.id = ai.item
+             where ai.item = any($1) and i.trashed_at is null
+             union all
+             select si.item, si.set_id, s.area from set_items si join sets s on s.id = si.set_id
+                 join items i on i.id = si.item
+             where si.item = any($1) and i.trashed_at is null
+             union all
+             select up.item, up.place, $3 from (
+                 with recursive up as (
+                     select id as item, id as place, parent from items where id = any($1) and trashed_at is null
+                     union select up.item, o.id, o.parent from items o join up on o.id = up.parent
+                 ) select item, place from up
+             ) up",
+        )
+        .bind(things)
+        .bind(ALBUMS)
+        .bind(FILES)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let areas: HashSet<&str> = places.iter().map(|(.., area)| area.as_str()).collect();
+        let mut lent = HashMap::new();
+        for area in areas {
+            lent.insert(area.to_owned(), self.0.homes.who_sees(area).await?);
+        }
+        let mut seen: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        for (item, place, area) in places {
+            for home in lent[&area].get(&place.to_string()).into_iter().flatten() {
+                let homes = seen.entry(item).or_default();
+                if !homes.contains(home) {
+                    homes.push(*home);
+                }
+            }
+        }
+        Ok(seen)
+    }
+
+    async fn here(&self, home: Uuid, theirs: Uuid) -> Result<Option<Uuid>, TalkError> {
+        Ok(sqlx::query_scalar(
+            "select i.id from items_elsewhere i join albums_elsewhere a on a.id = i.album
+             where a.home = $1 and i.theirs = $2 limit 1",
+        )
+        .bind(home)
+        .bind(theirs)
+        .fetch_optional(&self.0.pool)
+        .await?)
+    }
+
+    async fn name(&self, person: Uuid) -> Result<String, TalkError> {
+        let person = self.0.home.person(person).await.map_err(FilesError::from)?;
+        Ok(person.ok_or(TalkError::NotFound)?.name)
+    }
+}
 
 impl Files {
     pub async fn details(&self, viewer: &Viewer, id: Uuid) -> Result<FileDetails> {
         let file = self.file(viewer, id).await?;
+        let me = Me { user: viewer.user, person: viewer.person, is_owner: viewer.is_owner };
+        let talk = talk(self, &me, id).await?;
+        if file.home.is_some() {
+            return Ok(FileDetails::only(file, talk));
+        }
         let pool = &self.0.pool;
         let albums = sqlx::query_scalar("select album from album_items where item = $1").bind(id).fetch_all(pool);
-        let hearts = sqlx::query_as::<_, (Uuid, String)>("select person, name from hearts where item = $1 order by at")
+        let parts = sqlx::query_as::<_, Item>(items!("where i.parent = $1 and i.kind = 'part' order by i.id"))
             .bind(id)
             .fetch_all(pool);
-        let comments = sqlx::query_as::<_, (Uuid, Uuid, String, String, Timestamp)>(
-            "select id, person, name, text, at from comments where item = $1 order by at, id",
-        )
-        .bind(id)
-        .fetch_all(pool);
-        let (albums, hearts, comments) = tokio::try_join!(albums, hearts, comments)?;
+        let (albums, parts) = tokio::try_join!(albums, parts)?;
+        let inside = match file.kind {
+            FileKind::File | FileKind::Enclosed => self.enclosed_in(viewer, id).await?,
+            _ => Vec::new(),
+        };
         Ok(FileDetails {
+            edited: self.edit_of(id).await?,
             tags: self.tags(viewer, id).await?,
             file,
+            parts: parts.into_iter().map(|part| part.show(viewer)).collect(),
+            inside,
             albums,
-            hearts: hearts.into_iter().map(|(id, name)| Person { id, name }).collect(),
-            comments: comments
-                .into_iter()
-                .map(|(id, person, name, text, at)| Comment {
-                    id,
-                    author: Person { id: person, name },
-                    text,
-                    at: at.to_jiff(),
-                })
-                .collect(),
+            talk,
         })
     }
 
-    pub async fn add_comment(&self, viewer: &Viewer, id: Uuid, text: &str) -> Result<Comment> {
-        self.item(viewer, id).await?;
-        let text = text.trim();
-        if !(1..=LONGEST).contains(&text.chars().count()) {
-            return Err(FilesError::BadRequest(format!("A comment has between 1 and {LONGEST} characters")));
-        }
-        let author = self.person(viewer).await?;
-        let (comment, at): (Uuid, Timestamp) =
-            sqlx::query_as("insert into comments (item, person, name, text) values ($1, $2, $3, $4) returning id, at")
-                .bind(id)
-                .bind(author.id)
-                .bind(&author.name)
-                .bind(text)
-                .fetch_one(&self.0.pool)
-                .await?;
-        Ok(Comment { id: comment, author, text: text.into(), at: at.to_jiff() })
-    }
-
-    /// People can only take back what they said themselves.
-    pub async fn remove_comment(&self, viewer: &Viewer, id: Uuid, comment: Uuid) -> Result<()> {
-        self.item(viewer, id).await?;
-        let removed = sqlx::query("delete from comments where id = $1 and item = $2 and person = $3")
-            .bind(comment)
-            .bind(id)
-            .bind(viewer.person)
-            .execute(&self.0.pool)
-            .await?;
-        if removed.rows_affected() == 0 { Err(FilesError::NotFound) } else { Ok(()) }
-    }
-
-    pub async fn add_heart(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
-        self.item(viewer, id).await?;
-        let person = self.person(viewer).await?;
-        sqlx::query("insert into hearts (item, person, name) values ($1, $2, $3) on conflict do nothing")
-            .bind(id)
-            .bind(person.id)
-            .bind(person.name)
-            .execute(&self.0.pool)
-            .await?;
-        Ok(())
-    }
-
-    pub async fn remove_heart(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
-        self.item(viewer, id).await?;
-        sqlx::query("delete from hearts where item = $1 and person = $2")
-            .bind(id)
-            .bind(viewer.person)
-            .execute(&self.0.pool)
-            .await?;
-        Ok(())
-    }
-
-    async fn person(&self, viewer: &Viewer) -> Result<Person> {
+    pub(crate) async fn person(&self, viewer: &Viewer) -> Result<Person> {
         self.0.home.person(viewer.person).await?.ok_or(FilesError::NotFound)
     }
 }

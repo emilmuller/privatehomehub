@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Made-up projects for the AI to work on, and what others wrote and we had to change.
+exclude = ["crates/hub-eval/projects", "vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,92 +12,242 @@ publish = false
 
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
+hub-accounts = { path = "crates/hub-accounts" }
+hub-accounts-ui = { path = "crates/hub-accounts-ui" }
+hub-calls-ui = { path = "crates/hub-calls-ui" }
+hub-calls = { path = "crates/hub-calls" }
+hub-sockets = { path = "crates/hub-sockets" }
+hub-call-in = { path = "crates/hub-call-in" }
+hub-relay = { path = "crates/hub-relay" }
+hub-licenses = { path = "crates/hub-licenses" }
+hub-libraries = { path = "crates/hub-libraries" }
+hub-line = { path = "crates/hub-line" }
+hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
+hub-day = { path = "crates/hub-day" }
+hub-design = { path = "crates/hub-design" }
+hub-day-ui = { path = "crates/hub-day-ui" }
 hub-dates = { path = "crates/hub-dates" }
 hub-dav = { path = "crates/hub-dav" }
+hub-earth = { path = "crates/hub-earth" }
+hub-gpu = { path = "crates/hub-gpu" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
+hub-talk = { path = "crates/hub-talk" }
+hub-to-dos = { path = "crates/hub-to-dos" }
+hub-talk-ui = { path = "crates/hub-talk-ui" }
+hub-posts = { path = "crates/hub-posts" }
+hub-posts-ui = { path = "crates/hub-posts-ui" }
+hub-places = { path = "crates/hub-places" }
+hub-projects = { path = "crates/hub-projects" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-colors = { path = "crates/hub-colors" }
+hub-contacts = { path = "crates/hub-contacts" }
+hub-facts = { path = "crates/hub-facts" }
+hub-mail = { path = "crates/hub-mail" }
+hub-mail-ui = { path = "crates/hub-mail-ui" }
+hub-pretend-mail = { path = "crates/hub-pretend-mail" }
+hub-pretend-storage = { path = "crates/hub-pretend-storage" }
 hub-weather = { path = "crates/hub-weather" }
+hub-weather-ui = { path = "crates/hub-weather-ui" }
 hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
+hub-autostart = { path = "crates/hub-autostart" }
+hub-away = { path = "crates/hub-away" }
+hub-bridge = { path = "crates/hub-bridge" }
+hub-python = { path = "crates/hub-python" }
+hub-reach = { path = "crates/hub-reach" }
+hub-homes = { path = "crates/hub-homes" }
+hub-homes-ui = { path = "crates/hub-homes-ui" }
+hub-house-ui = { path = "crates/hub-house-ui" }
 hub-blobs = { path = "crates/hub-blobs" }
+hub-models = { path = "crates/hub-models" }
+hub-map = { path = "crates/hub-map" }
+hub-map-ui = { path = "crates/hub-map-ui" }
+hub-position = { path = "crates/hub-position" }
+hub-atlas = { path = "crates/hub-atlas" }
+hub-atlas-ui = { path = "crates/hub-atlas-ui" }
 hub-live = { path = "crates/hub-live" }
+hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
+hub-figures = { path = "crates/hub-figures" }
+hub-diagrams = { path = "crates/hub-diagrams" }
+hub-extras = { path = "crates/hub-extras" }
+hub-export = { path = "crates/hub-export" }
+hub-export-ui = { path = "crates/hub-export-ui" }
+hub-format = { path = "crates/hub-format" }
 hub-files = { path = "crates/hub-files" }
+hub-glass = { path = "crates/hub-glass" }
+hub-front = { path = "crates/hub-front" }
+hub-meet = { path = "crates/hub-meet" }
+hub-guests = { path = "crates/hub-guests" }
 hub-media = { path = "crates/hub-media" }
+hub-video = { path = "crates/hub-video" }
+hub-audio = { path = "crates/hub-audio" }
 hub-backup = { path = "crates/hub-backup" }
 hub-local = { path = "crates/hub-local" }
 hub-browser = { path = "crates/hub-browser" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
+hub-wiki = { path = "crates/hub-wiki" }
+hub-written = { path = "crates/hub-written" }
 hub-ai = { path = "crates/hub-ai" }
 hub-agent = { path = "crates/hub-agent" }
 hub-apps-ui = { path = "crates/hub-apps-ui" }
 hub-apps = { path = "crates/hub-apps" }
+hub-changes = { path = "crates/hub-changes" }
 hub-chat-ai = { path = "crates/hub-chat-ai" }
+hub-notice = { path = "crates/hub-notice" }
 hub-messenger = { path = "crates/hub-messenger" }
 hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }
+hub-import = { path = "crates/hub-import" }
+hub-import-ui = { path = "crates/hub-import-ui" }
+hub-index = { path = "crates/hub-index" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
+hub-repeat-ui = { path = "crates/hub-repeat-ui" }
+hub-sandbox = { path = "crates/hub-sandbox" }
 hub-screens = { path = "crates/hub-screens" }
+hub-snapshot = { path = "crates/hub-snapshot" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
+hub-meaning = { path = "crates/hub-meaning" }
+hub-sky = { path = "crates/hub-sky" }
+hub-search = { path = "crates/hub-search" }
+hub-search-models = { path = "crates/hub-search-models" }
+hub-sealed = { path = "crates/hub-sealed" }
+hub-runner-ui = { path = "crates/hub-runner-ui" }
+hub-astronomy = { path = "crates/hub-astronomy" }
+hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
+hub-sync = { path = "crates/hub-sync" }
+hub-sites = { path = "crates/hub-sites" }
+hub-sound = { path = "crates/hub-sound" }
+hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
 hub-client = { path = "crates/hub-client" }
+hub-player = { path = "crates/hub-player" }
+hub-soundtrack = { path = "crates/hub-soundtrack" }
 hub-ui = { path = "crates/hub-ui" }
+hub-papers-ui = { path = "crates/hub-papers-ui" }
+hub-widgets-ui = { path = "crates/hub-widgets-ui" }
+hub-wiki-ui = { path = "crates/hub-wiki-ui" }
+hub-page = { path = "crates/hub-page" }
 hub-papers = { path = "crates/hub-papers" }
+hub-passkey = { path = "crates/hub-passkey" }
+hub-reader = { path = "crates/hub-reader" }
+hub-release = { path = "crates/hub-release" }
+hub-updates = { path = "crates/hub-updates" }
+hub-setup = { path = "crates/hub-setup" }
+hub-stamp = { path = "crates/hub-stamp" }
+hub-keeper = { path = "crates/hub-keeper" }
+hub-plugins = { path = "crates/hub-plugins" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-files-ui = { path = "crates/hub-files-ui" }
+hub-find-ui = { path = "crates/hub-find-ui" }
 
+ammonia = "4.2.7"
 anthropic = { version = "0.5.0", default-features = false, features = ["rustls", "http2"] }
 anyhow = "1.0.105"
 astro-rust = "2.1.0"
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "settings"] }
+async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 async-stream = "0.3.6"
+async-trait = "0.1.92"
 aws-lc-rs = "1"
 auto-launch = "0.6.1"
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["macros"] }
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
+# Only to say what the app was busy with, see `watch` in hub-ui.
+backtrace = "0.3.77"
 base64 = "0.23.1"
+# Draws what others designed in HTML, without a browser.
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["floats", "system-fonts", "text-transform-icu"] }
+blitz-html = { version = "=0.3.0-beta.8", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.8", default-features = false }
+blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
+anyrender = { version = "0.16.0", default-features = false }
+anyrender_vello_cpu = { version = "0.20.0", default-features = false, features = ["multithreading"] }
 blake3 = "1.8.9"
+peniko = "0.6.1"
+kurbo = "0.13.2"
+bytemuck = "1.25.2"
 bytes = "1.11"
 calcard = { version = "0.3.14", default-features = false }
+# The files of the hub in Windows Explorer.
+cloud-filter = "0.1.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
+css-inline = { version = "1.0.2", default-features = false }
 croner = { version = "5.1.1", default-features = false, features = ["std", "jiff"] }
 data-encoding = "2.11.1"
 dirs = "7.0.0"
 flate2 = "1.1.11"
 embed-resource = "3"
 emojis = "0.9.1"
+encoding_rs = "0.8.44"
 file_icon_provider = "1.0.3"
 futures = "0.3.34"
+http-body-util = "0.1.5"
 eventsource-stream = "0.2.3"
 gethostname = "1.1.0"
+glam = "0.34.4"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
-gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "x11"] }
+gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "syntect", "x11", "profiler"] }
+# What gpui draws windows with on Windows. The same version as the one that gpui-kit brings along, see [patch.crates-io].
+gpui-fast-d3d11 = "0.1.24"
+half = "2.7.1"
+hound = "3.5.1"
 http = "1.4"
+calamine = "0.40.0"
+cfb = "0.17.0"
+emf-core = { version = "0.1.2", default-features = false, features = ["svg"] }
 hayro = "0.10.0"
+html-escape = "0.2.15"
 htmd = "0.8.1"
 raw-window-handle = "0.6.2"
 roxmltree = "0.21.3"
 rquickjs = "0.15.0"
 rmcp = { version = "3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 schemars = { version = "1.2.3", features = ["uuid1"] }
+hyper = { version = "1.13", features = ["client", "server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["service", "tokio"] }
 if-addrs = "0.16.0"
+# Finds other hubs by their key, through routers. Without the default features, because we use one kind of cryptography.
+iroh = { version = "1.7.0", default-features = false, features = ["platform-verifier", "portmapper", "tls-aws-lc-rs"] }
+# Where guests in a browser meet the hub. Also part of iroh, so the version has to be the same.
+iroh-relay = { version = "1.7.0", default-features = false, features = ["platform-verifier", "tls-aws-lc-rs"] }
+# Only to ask how a connection of iroh is sealed. The version has to be the one that iroh uses.
+nodejs-semver = "8.0.1"
+nucleo-matcher = "0.3.1"
+noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"
+idna = "1.1.0"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+imara-diff = "0.2.0"
 interprocess = { version = "2.4.11", features = ["tokio"] }
+# The shortcut that works in every program. By the makers of `tray-icon`.
+global-hotkey = "0.11.0"
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+spm_precompiled = "0.1.4"
+strsim = "0.11.1"
+jpeg-encoder = "0.7.1"
+# The same as in gpui-base, which hands out what it has read.
+markdown = "1.0.0"
+merman = { version = "0.13.1", features = ["parity-svg"] }
+mail-builder = "2.0.2"
 mail-parser = "1.0.6"
+mail-send = { version = "0.7.0", default-features = false, features = ["aws_lc_rs", "tls12"] }
+keepawake = "0.6.1"
 mdns-sd = "0.23.1"
+landlock = "0.4.8"
+libc = "0.2.192"
 liblzma = { version = "0.4.9", features = ["static"] }
+mime_guess = "2.0.5"
 nom-exif = "3.8.0"
 occur = "0.2.1"
 occur-icu = "0.2.1"
@@ -106,10 +258,19 @@ openmls = { version = "0.10.0", default-features = false, features = ["draft-iet
 openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_memory_storage = "0.7.0"
 openmls_traits = "0.7.0"
+parquet = { version = "60.2.0", default-features = false, features = ["json", "zstd"] }
+notify = "9.0.1"
 percent-encoding = "2.3"
+psl = "2.1.283"
+pollster = "1.0.3"
+realfft = "3.5.1"
 redb = "5.0.1"
 regex-lite = "0.1.9"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+ratex-layout = "0.1.16"
+ratex-parser = "0.1.16"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
+ratex-types = "0.1.16"
 resvg = { version = "0.49.0", default-features = false }
 reqsign-aws-v4 = { version = "4.0.0", default-features = false }
 reqsign-core = { version = "4.0.0", default-features = false }
@@ -117,42 +278,80 @@ reqsign-crypto-rustcrypto = "1.0.0"
 process-wrap = { version = "11.1.0", features = ["tokio1"] }
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "http2", "stream", "query"] }
+rfd = "0.18.0"
 rten = { version = "0.28.0", default-features = false, features = ["onnx_format", "random"] }
 rten-tensor = "0.28.0"
+russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"] }
+rustix = { version = "1.1.7", features = ["fs", "process"] }
+rustls-platform-verifier = "0.7.1"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "logging"] }
 say-when = "0.1.3"
+seccompiler = "0.5.0"
+self-replace = "1.5.1"
+semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.3"
+sonora = "0.3.0"
+# Only while building, to collect the licenses of everything that others made.
+spdx = { version = "0.13.8", features = ["text"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "json", "tls-rustls-aws-lc-rs"] }
 sys-locale = "0.3.2"
 sysinfo = { version = "0.40.5", default-features = false }
+# The words of the search. Without stemmers, because groups of letters find other forms of a word in every language.
+tantivy = { version = "0.27.0", default-features = false, features = ["lz4-compression", "mmap"] }
 tar = "0.4.47"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+tiny-skia = "0.12.0"
 thumbhash = "0.1.0"
+# Only for BPE. The feature `normalizers` wants an older ICU than gpui.
+tokenizers = { version = "1.0.1", default-features = false, features = ["bpe", "convert"] }
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs"] }
 tokio-tungstenite = "0.30.0"
+tokio-rustls = { version = "0.26.6", default-features = false }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 tokio-util = { version = "0.7.17", features = ["io"] }
+tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
 tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+ttf-parser = "0.25.1"
 tzf-rs = "2.3.1"
 unicode-normalization = "0.1"
-unicode-segmentation = "1.14.0"
+unicode-security = "0.1.3"
 url = "2.5.8"
-uniffi = "0.33.0"
+# The software passkeys that tests sign in with.
+passkey-authenticator = { version = "0.6.1", default-features = false }
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["aws-lc-rs"] }
+passkey-types = { version = "0.6.1", default-features = false }
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
 uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
+# Draws the earth behind the first page. The same version as the one that gpui brings along.
+wgpu = "31.0.1"
 windows = { version = "0.62.2", features = [
     "Foundation_Collections", "Globalization", "System_UserProfile", "UI_ViewManagement", "Win32_Foundation",
-    "Win32_Graphics_Dwm", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging",
 ] }
 windows-collections = "0.3.2"
+# What `windows` needs to let us be asked by it.
+windows-core = "0.62.2"
+# Points and sizes, as `windows` has them.
+windows-numerics = "0.3.1"
+windows-registry = "0.101.0"
+# The version that gpui brings along.
+x11rb = { version = "0.13.2", default-features = false, features = ["shape"] }
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
-zstd = "0.14.5"
+zstd = { version = "0.14.5", features = ["zstdmt"] }
+
+# See its CHANGES.md.
+[patch.crates-io]
+gpui-fast = { path = "vendor/gpui-fast" }
+gpui-fast-d3d11 = { path = "vendor/gpui-fast-d3d11" }
+gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -178,7 +377,63 @@ opt-level = 3
 [profile.dev.package.libcrux-ml-kem]
 opt-level = 3
 
+# Drawing the map has to keep up with the mouse.
+[profile.dev.package.hub-map]
+opt-level = 3
+
+# Emails that somebody designed are drawn while the window changes its size.
+[profile.dev.package.hub-page]
+opt-level = 3
+[profile.dev.package.vello_cpu]
+opt-level = 3
+[profile.dev.package.stylo]
+opt-level = 2
+[profile.dev.package.taffy]
+opt-level = 3
+
+# The night sky of a whole year.
+[profile.dev.package.hub-astronomy]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+
+# Photos that move and videos should do so while developing, too.
+[profile.dev.package.heifer-hevc-dec]
+opt-level = 3
+[profile.dev.package.rust_h264]
+opt-level = 3
+[profile.dev.package.hub-media]
+opt-level = 3
+[profile.dev.package.hub-soundtrack]
+opt-level = 3
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+
+# Sound comes every 10 ms, whether the program is fast or not.
+[profile.dev.package.hub-sound]
+opt-level = 3
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+
 # The same goes for the model that looks at photos.
+[profile.dev.package.hub-vision]
+opt-level = 3
+[profile.dev.package.hub-meaning]
+opt-level = 3
 [profile.dev.package.candle-core]
 opt-level = 3
 [profile.dev.package.gemm]
@@ -192,3 +447,97 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# The app, which everyone downloads. Built for size it is 100 MB smaller, and only what is listed here would notice.
+[profile.app]
+inherits = "release"
+opt-level = "s"
+
+[profile.app.package]
+# Drawing has to keep up with the screen.
+gpui-fast = { opt-level = 3 }
+gpui-fast-d3d11 = { opt-level = 3 }
+gpui-fast-scheduler = { opt-level = 3 }
+gpui-fast-windows = { opt-level = 3 }
+gpui_sum_tree = { opt-level = 3 }
+harfrust = { opt-level = 3 }
+kurbo = { opt-level = 3 }
+lyon_geom = { opt-level = 3 }
+lyon_path = { opt-level = 3 }
+skrifa = { opt-level = 3 }
+taffy = { opt-level = 3 }
+# The map, designed emails, the sky and drawings.
+hub-astronomy = { opt-level = 3 }
+hub-map = { opt-level = 3 }
+hub-page = { opt-level = 3 }
+resvg = { opt-level = 3 }
+stylo = { opt-level = 3 }
+tiny-skia = { opt-level = 3 }
+tiny-skia-path = { opt-level = 3 }
+vello_common = { opt-level = 3 }
+vello_cpu = { opt-level = 3 }
+# Photos and documents.
+fdeflate = { opt-level = 3 }
+heifer-av1-dec = { opt-level = 3 }
+heifer-hevc-dec = { opt-level = 3 }
+hub-media = { opt-level = 3 }
+image = { opt-level = 3 }
+image-webp = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+png = { opt-level = 3 }
+zune-inflate = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }
+# Sound and videos, also those of calls.
+hub-sound = { opt-level = 3 }
+hub-soundtrack = { opt-level = 3 }
+hub-video = { opt-level = 3 }
+rten = { opt-level = 3 }
+rten-base = { opt-level = 3 }
+rten-gemm = { opt-level = 3 }
+rten-simd = { opt-level = 3 }
+rten-tensor = { opt-level = 3 }
+rten-vecmath = { opt-level = 3 }
+rubato = { opt-level = 3 }
+rust_h264 = { opt-level = 3 }
+rustfft = { opt-level = 3 }
+sonora = { opt-level = 3 }
+sonora-aec3 = { opt-level = 3 }
+sonora-agc2 = { opt-level = 3 }
+sonora-common-audio = { opt-level = 3 }
+sonora-fft = { opt-level = 3 }
+sonora-ns = { opt-level = 3 }
+sonora-simd = { opt-level = 3 }
+symphonia-bundle-mp3 = { opt-level = 3 }
+symphonia-codec-aac = { opt-level = 3 }
+symphonia-core = { opt-level = 3 }
+# Encryption.
+aes = { opt-level = 3 }
+aes-gcm = { opt-level = 3 }
+argon2 = { opt-level = 3 }
+blake2 = { opt-level = 3 }
+blake3 = { opt-level = 3 }
+chacha20 = { opt-level = 3 }
+curve25519-dalek = { opt-level = 3 }
+ghash = { opt-level = 3 }
+libcrux-ml-dsa = { opt-level = 3 }
+libcrux-ml-kem = { opt-level = 3 }
+libcrux-sha3 = { opt-level = 3 }
+polyval = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+sha3 = { opt-level = 3 }
+
+# What people get to see while the app is developed: as fast as the released app, and quick to build again after a change.
+# `cargo build --profile preview --bin homehub`. A development build is many times slower, so nobody can tell from one
+# whether something is smooth.
+[profile.preview]
+inherits = "app"
+codegen-units = 16
+debug = "line-tables-only"
+incremental = true
+lto = "off"
+strip = "none"
+
+[profile.preview.package]
+# It may still sign in to a test home automatically, and never starts with the computer.
+hub-app = { debug-assertions = true }
+hub-desktop = { debug-assertions = true }

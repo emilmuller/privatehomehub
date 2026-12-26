@@ -13,3 +13,7 @@ server = "run --bin homehub-server --"
 desktop = "run --bin homehub --"
 # A hub with a family in it to try things with. Add --fresh to start again.
 test-home = "run --bin homehub-test-home --"
+
+[env]
+# Tests get as much room on the stack as the hub gives itself, see crates/hub-server/src/program.rs.
+RUST_MIN_STACK = "8388608"

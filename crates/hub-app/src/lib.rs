@@ -3,54 +3,129 @@
 //!
 //! - [`online`] runs a call to the hub and brings the answer back to the user interface.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
-//!   when somebody else changes it.
+//!   when somebody else changes it, and [`could_not_load`] says that it did not come, with a way to try again.
 //! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
-//!   window that has it already. [`now_showing`] says that a page shows something else now.
+//!   window that has it already. [`InTab::shows`] is how a page says what it shows now.
 //! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
-//! - [`can_undo`] says what somebody did and lets them take it back.
+//! - [`keep_half_written`] remembers what somebody has begun to write, for when they come back to it.
+//! - [`own_folder`] is where the app keeps what belongs to whoever is signed in.
+//! - [`can_undo`] lets people take back what they did, and [`gone`] also says so. [`did_not_work`] says that it didn't
+//!   work.
 //! - [`Account`] is who is signed in.
-//! - [`HubIs`] says whether the hub answers.
+//! - [`HubIs`] says whether the hub answers. While it does not, pages go on with what this computer kept of its answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
+//! - [`OtherHomes`] are the homes of friends, and what each of them sees.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
+//! - [`share`] asks who can see something, whatever it is.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
-//! - [`nudge`] gets somebody's attention, also when they are busy with something else.
+//! - [`arrangement`] is what somebody has changed about the pages: their names, their order, and which ones are hidden.
+//! - [`nudge`] gets somebody's attention, also when they are busy with something else. Whatever comes up by itself asks
+//!   [`reveals`] how much of it may be on the screen.
+//! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
+//! - [`awaited`] says that something is being downloaded that somebody needs now, such as the pictures of a background.
+//! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
+//! - [`Reference::way`] opens anything that the search found or the wiki names, and [`open_thing`] what a notice or a task
+//!   is about.
 //! - [`open`] shows a file in the program somebody likes to use for it.
+//! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
+//! - [`changed_things`] shows what is different about something, such as what the assistant has changed.
 //! - [`words`] says things the way the whole app says them.
 
+mod arranged;
+mod ask_files;
+mod audience;
+mod changed;
+mod doing;
 mod dragged;
+mod each;
+mod extras;
 mod faces;
 mod facts;
+mod find_who;
+mod groups;
+mod half_written;
+mod handed;
+mod in_use;
 mod kept;
+mod live;
 mod loaded;
 mod news;
 mod nudge;
 mod online;
 pub mod open;
+mod own;
+mod place_search;
+mod reference;
+mod relation;
+mod saved_places;
 mod section;
+mod share;
+mod takes;
+mod taskbar;
+pub mod tint;
 mod undo;
+mod visible;
+mod who;
 mod windows;
 pub mod words;
 
-pub use dragged::DraggedFiles;
-pub use faces::forget_face;
-pub use facts::{HomeLocation, HomePeople, HomeWeather};
-pub use kept::{keep, keep_in, let_go};
-pub use loaded::Loaded;
-pub use news::{HubIs, on_any_change, on_change};
-pub use nudge::{Nudge, nudge, nudges, take_back};
-pub use online::{Online, follow, online};
-pub use section::{
-    Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
-    set_badge,
+pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
+pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
+pub use audience::{
+    Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
+    seen_by_whom, things_for, who_can_see,
 };
-pub use undo::{can_undo, is_anything_done, undo};
+pub use changed::{change_details, changed_things, told, turn_back};
+pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
+pub use dragged::{DraggedFiles, drag_label, for_a_moment};
+pub use each::{each, each_of};
+pub use extras::{Awaited, For, awaited, on_awaited};
+pub use faces::forget_face;
+pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
+pub use find_who::{AddWho, FindWho, Known, WhoPicked};
+pub use groups::{
+    GroupPicture, GroupPictures, GroupWays, OnMade, add_group, add_group_with, delete_group, edit_group, group_deeds,
+    group_face, group_sign, leave_group, open_group, remove_from_group, several_faces,
+};
+pub use half_written::{half_written, keep_half_written};
+pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
+pub use hub_ui::Sign;
+pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longest_pause, stay_on};
+pub use kept::{keep, keep_in, kept, let_go};
+pub use live::{
+    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, on_live, show_live, shows_live,
+    when_live,
+};
+pub use loaded::{Loaded, TryAgain, could_not_load};
+pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
+pub use nudge::{
+    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, is_screen_locked, line, nudge,
+    nudge_all, nudges, others_watch, reveals, take_back, tell_about, tells_about,
+};
+pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
+pub use own::{copies_of, forget_account, own_folder};
+pub use place_search::{PlacePicked, PlaceSearch};
+pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, kind_in_words, open_thing};
+pub use relation::{Entered, Relation, ask_relation, your};
+pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
+pub use section::{
+    ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
+    go_to_part, go_to_screen, go_to_screen_called, offer_access, on_badges, set_badge, set_badges, when_badges,
+};
+pub use share::{ToShare, access_words, hide_shared, share};
+pub use takes::Taker;
+pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
+pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
+pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
+pub use who::{names, who};
 pub use windows::{
-    APP_ID, Thing, Things, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
-    frame, gather, is_on_top, new_tab, next_tab, now_showing, on_windows_change, open_tab, open_window,
-    open_window_set, own_section, own_window, remember_window, reopen_windows, save_window_set, save_windows, show,
-    show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place,
-    window_count, window_sets,
+    InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
+    count_window, follow_window, forget_window_set, frame, frame_on, gather, is_home, is_looked_at, is_on_top,
+    is_opening, is_test_copy, keep_windows_for_later, new_tab, next_tab, on_windows_change, open_tab, open_window,
+    open_window_set, own_section, own_window, plain_frame, remember_window, reopen_windows, save_window_set,
+    save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing,
+    usual_place, when_none_is_left, window_count, window_sets, window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};
@@ -95,10 +170,18 @@ pub fn init(cx: &mut App) {
     cx.set_global(HomeLocation::default());
     cx.set_global(HomeWeather::default());
     cx.set_global(HomePeople::default());
+    cx.set_global(OtherHomes::default());
+    cx.set_global(Circles::default());
+    cx.set_global(HomeAssistant::default());
     news::init(cx);
+    nudge::init(cx);
     windows::init(cx);
+    live::init(cx);
+    taskbar::init(cx);
+    in_use::init(cx);
     dragged::clean();
     faces::init(cx);
+    extras::init(cx);
 }
 
 /// Who to sign in at the start, to try things out: `HOMEHUB_SIGN_IN=bob:123` is Bob in the test home on this computer,
@@ -118,7 +201,7 @@ pub fn test_account() -> Option<TestAccount> {
     Some(TestAccount { username: username.into(), password: password.into(), hub: hub.into() })
 }
 
-/// Where the app keeps its own files.
+/// Where the app keeps its own files. What belongs to somebody goes in [`own_folder`].
 pub fn folder() -> Option<std::path::PathBuf> {
     match std::env::var_os("HOMEHUB_APP_DATA") {
         Some(folder) => Some(folder.into()),

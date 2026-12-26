@@ -4,6 +4,9 @@
 //! home has no domain name to get one for. Both ends only speak TLS 1.3 with the post-quantum key exchange
 //! X25519MLKEM768, so traffic recorded today stays private even from future quantum computers. The hub's key is a
 //! post-quantum one too (ML-DSA-65), so a quantum computer cannot pretend to be the hub either.
+//!
+//! Between hubs of different homes, where the connection is made by something else, a hub proves with a [`Proof`] who it
+//! is.
 
 use std::{
     fmt,
@@ -12,7 +15,7 @@ use std::{
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hub_protocol::HubKey;
-use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ML_DSA_65, PublicKeyData};
+use rcgen::{CertificateParams, DnType, KeyPair, PKCS_ML_DSA_65, PublicKeyData, SignatureAlgorithm, SigningKey};
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, DistinguishedName, Error, ServerConfig, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -56,6 +59,11 @@ impl HubIdentity {
         fingerprint(&self.pair.subject_public_key_info())
     }
 
+    /// Proves to somebody that `message` comes from this hub. Begin it with words that nothing else is signed with.
+    pub fn prove(&self, message: &[u8]) -> Result<Proof, TlsError> {
+        Ok(Proof { key: self.pair.der_bytes().to_vec(), signature: self.pair.sign(message)? })
+    }
+
     /// TLS settings for the hub. The certificate only exists because TLS wants one. Apps look at nothing but its key.
     pub fn server_config(&self) -> Result<ServerConfig, TlsError> {
         let mut params = CertificateParams::new(vec!["homehub.local".into()])?;
@@ -66,8 +74,36 @@ impl HubIdentity {
             .with_protocol_versions(&[&rustls::version::TLS13])?
             .with_no_client_auth()
             .with_single_cert(vec![certificate.der().clone()], key)?;
-        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        config.alpn_protocols = protocols();
         Ok(config)
+    }
+}
+
+/// A message was signed by a hub.
+pub struct Proof {
+    pub key: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+impl Proof {
+    /// The hub that signed `message`, or nothing if none did.
+    pub fn of(&self, message: &[u8]) -> Option<HubKey> {
+        let algorithms = tls::default_provider().signature_verification_algorithms;
+        let (_, kinds) = algorithms.mapping.iter().find(|(scheme, _)| *scheme == SignatureScheme::ML_DSA_65)?;
+        kinds.first()?.verify_signature(&self.key, message, &self.signature).ok()?;
+        Some(fingerprint(&PublicKey(&self.key).subject_public_key_info()))
+    }
+}
+
+struct PublicKey<'a>(&'a [u8]);
+
+impl PublicKeyData for PublicKey<'_> {
+    fn der_bytes(&self) -> &[u8] {
+        self.0
+    }
+
+    fn algorithm(&self) -> &'static SignatureAlgorithm {
+        &PKCS_ML_DSA_65
     }
 }
 
@@ -101,7 +137,13 @@ pub fn client_config(trust: Trust) -> Result<ClientConfig, TlsError> {
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
     config.enable_sni = false;
+    config.alpn_protocols = protocols();
     Ok(config)
+}
+
+/// HTTP/2 needs only one connection for everything an app does at the same time.
+fn protocols() -> Vec<Vec<u8>> {
+    vec![b"h2".to_vec(), b"http/1.1".to_vec()]
 }
 
 fn provider() -> Arc<CryptoProvider> {
@@ -220,6 +262,16 @@ mod tests {
         let (hub, impostor) = (identity(), identity());
         assert_eq!(handshake(&hub, Trust::Only(hub.key())), Ok(()));
         assert!(handshake(&impostor, Trust::Only(hub.key())).is_err());
+    }
+
+    #[test]
+    fn a_hub_proves_what_it_says() {
+        let (hub, other) = (identity(), identity());
+        let proof = hub.prove(b"hello").unwrap();
+        assert_eq!(proof.of(b"hello"), Some(hub.key()));
+        assert_eq!(proof.of(b"goodbye"), None);
+        let stolen = Proof { key: other.prove(b"hello").unwrap().key, signature: proof.signature };
+        assert_eq!(stolen.of(b"hello"), None);
     }
 
     #[test]

@@ -1,0 +1,342 @@
+//! What there is in and around the house that can be looked at and used from afar: lamps, heating, locks, sensors.
+//!
+//! Where a device comes from does not matter here. Every plugin that knows devices fills the same table, so the page with
+//! the house, the AI and the screens it builds work with all of them.
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+/// The table with the devices in the home database, and with that the topic that says that one has changed.
+pub const HOUSE: &str = "house_devices";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: Uuid,
+    /// The plugin that brought it.
+    pub plugin: Uuid,
+    pub name: String,
+    pub kind: DeviceKind,
+    /// More exactly what it is or measures, such as `garage`, `temperature` or `motion`.
+    #[serde(default)]
+    pub what: Option<String>,
+    #[serde(default)]
+    pub room: Option<String>,
+    /// In one word for programs, such as `on`, `closed`, `heating`.
+    #[serde(default)]
+    pub state: Option<String>,
+    /// Whether it does something or stands open. Empty for what is neither.
+    #[serde(default)]
+    pub is_on: Option<bool>,
+    /// From 0 to 100: how bright, how far open, how loud, how full.
+    #[serde(default)]
+    pub level: Option<f64>,
+    /// What it measures.
+    #[serde(default)]
+    pub value: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// What it should reach, in the same unit.
+    #[serde(default)]
+    pub target: Option<f64>,
+    /// One of `modes` in the details.
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub details: DeviceDetails,
+    /// The names of the [`Command`]s that it understands.
+    #[serde(default)]
+    pub can: Vec<String>,
+    /// Those among them that somebody has to confirm, such as `unlock`.
+    #[serde(default)]
+    pub careful: Vec<String>,
+    /// Whether it answers.
+    pub reachable: bool,
+    /// Good to have, but nothing that people look for, such as the battery of a sensor.
+    #[serde(default)]
+    pub minor: bool,
+    /// Somebody at home does not want to see it.
+    #[serde(default)]
+    pub hidden: bool,
+    pub changed_at: Timestamp,
+}
+
+impl Device {
+    pub fn can(&self, command: &str) -> bool {
+        self.can.iter().any(|known| known == command)
+    }
+
+    pub fn needs_care(&self, command: &str) -> bool {
+        self.careful.iter().any(|known| known == command)
+    }
+
+    /// What it warns of right now. A device that does not answer says nothing, because nobody knows whether it is still so.
+    pub fn danger(&self) -> Option<Danger> {
+        if !self.reachable || self.is_on != Some(true) {
+            return None;
+        }
+        match (self.kind, self.what.as_deref()) {
+            (DeviceKind::Sensor, Some("smoke")) => Some(Danger::Smoke),
+            (DeviceKind::Sensor, Some("gas")) => Some(Danger::Gas),
+            (DeviceKind::Sensor, Some("carbon_monoxide")) => Some(Danger::CarbonMonoxide),
+            (DeviceKind::Sensor, Some("moisture")) => Some(Danger::Water),
+            (DeviceKind::Alarm, _) if self.state.as_deref() == Some("triggered") => Some(Danger::Alarm),
+            _ => None,
+        }
+    }
+}
+
+/// What everyone at home has to hear of at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Danger {
+    Smoke,
+    Gas,
+    CarbonMonoxide,
+    /// Where there should be none.
+    Water,
+    /// The one against burglars.
+    Alarm,
+}
+
+impl Danger {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Smoke => "Smoke",
+            Self::Gas => "Gas",
+            Self::CarbonMonoxide => "Carbon monoxide",
+            Self::Water => "Water",
+            Self::Alarm => "Alarm",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    Light,
+    Switch,
+    /// Heating, cooling, and water that is kept warm.
+    Climate,
+    /// Blinds, curtains, garages and gates.
+    Cover,
+    Lock,
+    Alarm,
+    /// Speakers and televisions.
+    Media,
+    Fan,
+    Vacuum,
+    Mower,
+    Valve,
+    /// Sets several things at once, such as "Good night".
+    Scene,
+    Sensor,
+    /// One of a few options, or a number to set.
+    Setting,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl DeviceKind {
+    pub const NAMES: &[&str] = &[
+        "light", "switch", "climate", "cover", "lock", "alarm", "media", "fan", "vacuum", "mower", "valve", "scene",
+        "sensor", "setting", "other",
+    ];
+}
+
+/// What only some devices have.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceDetails {
+    /// The limits of `target`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub least: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<String>,
+    /// Of a light, such as `#ffb46b`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// How warm the white of a light is, in kelvin, and between what.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warmth: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warmest: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coolest: Option<f64>,
+    /// What is playing, and by whom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// Whatever else the plugin keeps for itself.
+    #[serde(flatten)]
+    pub more: Map<String, Value>,
+}
+
+/// Something for a device to do.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Command {
+    #[serde(rename = "do")]
+    pub name: String,
+    /// What the ones that take something take.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub to: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UseDevice {
+    #[serde(flatten)]
+    pub command: Command,
+    /// Somebody was asked and said yes, which [`Device::careful`] commands need.
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+/// What a command takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    Nothing,
+    /// 0 to 100.
+    Share,
+    /// A number between the limits of the device.
+    Target,
+    /// Kelvin.
+    Warmth,
+    /// `#rrggbb`.
+    Color,
+    /// One of the modes of the device.
+    Mode,
+}
+
+/// All there are. A plugin says which of them a device understands.
+pub const COMMANDS: &[(&str, Takes)] = &[
+    ("on", Takes::Nothing),
+    ("off", Takes::Nothing),
+    ("level", Takes::Share),
+    ("target", Takes::Target),
+    ("mode", Takes::Mode),
+    ("warmth", Takes::Warmth),
+    ("color", Takes::Color),
+    ("open", Takes::Nothing),
+    ("close", Takes::Nothing),
+    ("stop", Takes::Nothing),
+    ("lock", Takes::Nothing),
+    ("unlock", Takes::Nothing),
+    ("disarm", Takes::Nothing),
+    ("play", Takes::Nothing),
+    ("pause", Takes::Nothing),
+    ("next", Takes::Nothing),
+    ("previous", Takes::Nothing),
+    ("run", Takes::Nothing),
+    ("start", Takes::Nothing),
+    ("dock", Takes::Nothing),
+];
+
+impl Command {
+    pub fn new(name: &str) -> Self {
+        Self { name: name.into(), to: Value::Null }
+    }
+
+    pub fn to(name: &str, to: impl Into<Value>) -> Self {
+        Self { name: name.into(), to: to.into() }
+    }
+
+    /// Why this device cannot do it, in words for people. What it takes is brought into the form that plugins expect.
+    pub fn check(mut self, device: &Device) -> Result<Self, String> {
+        let takes = COMMANDS.iter().find(|(name, _)| *name == self.name).map(|(_, takes)| *takes);
+        let (Some(takes), true) = (takes, device.can(&self.name)) else {
+            let can = if device.can.is_empty() { "nothing".into() } else { device.can.join(", ") };
+            return Err(format!("{} cannot do “{}”. It can: {can}", device.name, self.name));
+        };
+        let details = &device.details;
+        let number = || match &self.to {
+            Value::Number(number) => number.as_f64(),
+            Value::String(text) => text.trim().trim_end_matches('%').parse().ok(),
+            _ => None,
+        };
+        let between = |least: Option<f64>, most: Option<f64>, what: &str| {
+            let number = number().filter(|number| number.is_finite());
+            let number = number.ok_or_else(|| format!("{} needs a number for {what}", device.name))?;
+            let (least, most) = (least.unwrap_or(f64::MIN), most.unwrap_or(f64::MAX));
+            match (least..=most).contains(&number) {
+                true => Ok(Value::from(number)),
+                false => Err(format!("{} takes {what} from {least} to {most}", device.name)),
+            }
+        };
+        self.to = match takes {
+            Takes::Nothing => Value::Null,
+            Takes::Share => between(Some(0.), Some(100.), "a level")?,
+            Takes::Target => between(details.least, details.most, "a value")?,
+            Takes::Warmth => between(details.warmest, details.coolest, "a warmth in kelvin")?,
+            Takes::Color => {
+                let color = self.to.as_str().unwrap_or_default().trim().to_lowercase();
+                let digits = color.strip_prefix('#').unwrap_or_default();
+                if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err("A color is written like #ffb46b".into());
+                }
+                color.into()
+            }
+            Takes::Mode => {
+                let mode = self.to.as_str().unwrap_or_default();
+                let known = details.modes.iter().find(|known| known.eq_ignore_ascii_case(mode.trim()));
+                let modes = || format!("{} has {}, not “{mode}”", device.name, details.modes.join(", "));
+                known.cloned().ok_or_else(modes)?.into()
+            }
+        };
+        Ok(self)
+    }
+}
+
+/// What people decide about a device themselves. What is left out stays.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChangeDevice {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// An empty one takes it out of its room.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn heater() -> Device {
+        serde_json::from_value(json!({
+            "id": Uuid::nil(), "plugin": Uuid::nil(), "name": "Heater", "kind": "climate", "reachable": true,
+            "changed_at": "2026-12-24T12:00:00Z", "can": ["target", "mode", "level", "color", "off"],
+            "details": { "least": 5, "most": 30, "modes": ["Heat", "off"], "entity": "climate.heater" },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn commands_have_to_fit_the_device() {
+        let heater = heater();
+        let check = |name: &str, to: Value| Command::to(name, to).check(&heater).map(|command| command.to);
+        assert_eq!(check("target", json!("21.5")), Ok(json!(21.5)));
+        assert_eq!(check("target", json!(80)).unwrap_err(), "Heater takes a value from 5 to 30");
+        assert_eq!(check("level", json!("40%")), Ok(json!(40.)));
+        assert_eq!(check("mode", json!("heat")), Ok(json!("Heat")));
+        assert!(check("mode", json!("party")).is_err() && check("color", json!("red")).is_err());
+        // Nothing gets through with a command that takes nothing.
+        assert_eq!(check("off", json!("a secret")), Ok(Value::Null));
+        assert!(check("unlock", Value::Null).unwrap_err().contains("It can: target, mode"));
+    }
+
+    #[test]
+    fn a_kind_from_the_future_is_only_unknown() {
+        assert_eq!(serde_json::from_value::<DeviceKind>(json!("teleporter")).unwrap(), DeviceKind::Other);
+        assert_eq!(heater().details.more["entity"], "climate.heater");
+    }
+}

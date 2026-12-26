@@ -1,47 +1,51 @@
 //! Where people write to each other. Every chat has its own, so half a sentence waits where it was written.
 
+mod speaking;
+
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
 
-use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, BoxShadow, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Img, PathPromptOptions, Pixels, RenderImage, Role, SharedString, Subscription, Window, div, img, px,
-    relative, white,
+    Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, Img,
+    RenderImage, Role, SharedString, Subscription, Window, div, img, px, relative, white,
 };
-use hub_app::{Account, failure, online};
-use hub_chat_ui::{look, motion::quick};
+use hub_app::{Account, ask_files, failure, half_written, keep_half_written, online, words::length};
 use hub_client::{
     Prepared, Source,
     messenger::{Attachment, Content, Text},
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, flyout, progress_ring_on, well};
+use hub_ui::{
+    ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, SendButton, Sends, StyledText, flyout, for_screen, go_on_with,
+    writing_bar, writing_field, writing_height, writing_line, writing_tool,
+};
+use speaking::{Speaking, Voice};
 use uuid::Uuid;
 
 use crate::{
     chats::Chats,
-    emoji::{EmojiPicker, PickedEmoji},
-    pictures::for_screen,
+    how_long::{Done, HowLong, To},
 };
-
-/// Half as high as the field with one line, so that its ends are round.
-const RADIUS: Pixels = px(25.);
 
 pub struct Composer {
     chat: Uuid,
     chats: Entity<Chats>,
     text: Entity<TextareaState>,
     picker: Entity<EmojiPicker>,
+    /// For how long somebody wants to share where they are, while they are choosing it.
+    sharing: Option<Entity<HowLong>>,
     files: Vec<Waiting>,
     about: Option<About>,
     /// What was there before somebody began to change an earlier message.
     draft: SharedString,
     /// Send was pressed while files were still on their way to the hub.
     leaves_soon: bool,
+    /// While somebody records a voice message.
+    speaking: Option<Speaking>,
+    speaks: FocusHandle,
     _changes: [Subscription; 2],
 }
 
@@ -61,6 +65,7 @@ pub enum About {
 struct Waiting {
     id: usize,
     source: Source,
+    voice: Option<Voice>,
     size: u64,
     small: Option<Arc<RenderImage>>,
     sent: Arc<AtomicU64>,
@@ -73,18 +78,28 @@ enum State {
     Failed(SharedString),
 }
 
+fn place(chat: Uuid) -> String {
+    format!("chat:{chat}")
+}
+
 impl Composer {
     pub fn new(chat: Uuid, chats: Entity<Chats>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder("Write a message")
+            let text = TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true);
+            let mut text = text.placeholder("Write a message");
+            go_on_with(half_written(place(chat), cx).unwrap_or_default(), &mut text, window, cx);
+            text
         });
         let picker = cx.new(|cx| EmojiPicker::new(window, cx));
         let changes = [
             cx.subscribe_in(&text, window, |this, _, event, window, cx| match event {
                 InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
                 InputEvent::Change => {
-                    if !this.is_empty(cx) && !matches!(this.about, Some(About::Edit { .. })) {
-                        this.chats.read(cx).tell_writing(this.chat, cx);
+                    if !matches!(this.about, Some(About::Edit { .. })) {
+                        if !this.is_empty(cx) {
+                            this.chats.read(cx).tell_writing(this.chat, cx);
+                        }
+                        this.keep(cx);
                     }
                     cx.notify();
                 }
@@ -100,16 +115,35 @@ impl Composer {
             chats,
             text,
             picker,
+            sharing: None,
             files: Vec::new(),
             about: None,
             draft: SharedString::default(),
             leaves_soon: false,
+            speaking: None,
+            speaks: cx.focus_handle(),
             _changes: changes,
         }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
+    }
+
+    /// Puts words there to go on with. What somebody has written already stays.
+    pub fn begin(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_about(window, cx);
+        let before = self.text.read(cx).value().trim_end().to_owned();
+        let text = if before.is_empty() { words.to_owned() } else { format!("{before}\n{words}") };
+        self.text.update(cx, |field, cx| go_on_with(text, field, window, cx));
+        self.keep(cx);
+        self.focus(window, cx);
+    }
+
+    /// Whoever comes back later finds what they have begun to write.
+    fn keep(&self, cx: &mut Context<Self>) {
+        let text = self.text.read(cx).value();
+        keep_half_written(place(self.chat), text, cx);
     }
 
     fn is_empty(&self, cx: &App) -> bool {
@@ -121,7 +155,7 @@ impl Composer {
         self.forget_about(window, cx);
         if let About::Edit { text, .. } = &about {
             self.draft = self.text.read(cx).value();
-            self.text.update(cx, |field, cx| field.set_value(text.clone(), window, cx));
+            self.text.update(cx, |field, cx| go_on_with(text.clone(), field, window, cx));
         }
         self.about = Some(about);
         self.focus(window, cx);
@@ -131,7 +165,7 @@ impl Composer {
     fn forget_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(About::Edit { .. }) = self.about.take() {
             let draft = std::mem::take(&mut self.draft);
-            self.text.update(cx, |text, cx| text.set_value(draft, window, cx));
+            self.text.update(cx, |field, cx| go_on_with(draft, field, window, cx));
         }
         cx.notify();
     }
@@ -166,6 +200,7 @@ impl Composer {
         self.about = None;
         self.chats.read(cx).say(self.chat, content);
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        self.keep(cx);
         cx.emit(Sent);
         cx.notify();
     }
@@ -174,12 +209,17 @@ impl Composer {
 
     pub fn add(&mut self, sources: Vec<Source>, window: &mut Window, cx: &mut Context<Self>) {
         for source in sources {
-            let id = self.files.last().map_or(0, |file| file.id + 1);
-            self.files.push(Waiting { id, source, size: 0, small: None, sent: Arc::default(), state: State::Sending });
-            self.upload(id, window, cx);
+            self.wait_for(source, None, window, cx);
         }
         self.focus(window, cx);
         cx.notify();
+    }
+
+    fn wait_for(&mut self, source: Source, voice: Option<Voice>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.files.last().map_or(0, |file| file.id + 1);
+        let (sent, state) = (Arc::default(), State::Sending);
+        self.files.push(Waiting { id, source, voice, size: 0, small: None, sent, state });
+        self.upload(id, window, cx);
     }
 
     fn file(&mut self, id: usize) -> Option<&mut Waiting> {
@@ -190,7 +230,7 @@ impl Composer {
     fn upload(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.file(id) else { return };
         file.state = State::Sending;
-        let (source, sent) = (file.source.clone(), file.sent.clone());
+        let (source, voice, sent) = (file.source.clone(), file.voice.clone(), file.sent.clone());
         sent.store(0, Ordering::Relaxed);
         let session = Account::session(cx);
         let chat = self.chat;
@@ -199,7 +239,7 @@ impl Composer {
                 let source = source.clone();
                 async move { Prepared::new(&source) }
             });
-            let prepared = match prepared.await {
+            let mut prepared = match prepared.await {
                 Ok(prepared) => prepared,
                 Err(error) => {
                     let words = cx.update(|_, cx| failure(&hub_client::Error::Disk(error.into()), cx))?;
@@ -211,6 +251,10 @@ impl Composer {
                     });
                 }
             };
+            if let Some(voice) = voice {
+                prepared.seconds = Some(voice.seconds.round().max(1.) as u32);
+                prepared.waves = Some(voice.waves);
+            }
             this.update(cx, |this, cx| {
                 if let Some(file) = this.file(id) {
                     file.size = prepared.size;
@@ -250,12 +294,26 @@ impl Composer {
         cx.notify();
     }
 
+    fn ask_how_long(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.sharing = is_open.then(|| {
+            let (chat, chats) = (self.chat, self.chats.clone());
+            let sharing = cx.new(|cx| HowLong::new(To::Chat(chat), None, chats, cx));
+            cx.subscribe_in(&sharing, window, |this, _, Done, window, cx| {
+                this.sharing = None;
+                this.focus(window, cx);
+                cx.emit(Sent);
+                cx.notify();
+            })
+            .detach();
+            sharing
+        });
+        cx.notify();
+    }
+
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let options = PathPromptOptions { files: true, directories: false, multiple: true, prompt: None };
-        let chosen = cx.prompt_for_paths(options);
+        let chosen = ask_files("Send files", None, window);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else { return };
-            let sources = paths.into_iter().map(Source::File).collect();
+            let sources = chosen.await.into_iter().map(Source::File).collect();
             let _ = this.update_in(cx, |this, window, cx| this.add(sources, window, cx));
         })
         .detach();
@@ -283,43 +341,25 @@ impl Composer {
 
     // Drawing
 
-    fn send_button(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let is_ready = !self.is_empty(cx);
-        let strength = transition("ready", if is_ready { 1.0_f32 } else { 0. }, quick(), window, cx);
-        let icon = if matches!(self.about, Some(About::Edit { .. })) { Icon::Check } else { Icon::Up };
-        div()
-            .id("send")
-            .role(Role::Button)
-            .aria_label("Send")
-            .relative()
-            .flex_none()
-            .size(px(38.))
-            .m(px(1.))
-            .rounded_full()
-            .bg(c.subtle_hover)
-            .when(is_ready, |this| {
-                this.cursor_pointer()
-                    .hover(|this| this.opacity(0.92))
-                    .active(|this| this.opacity(0.78))
-                    .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-            })
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_full()
-                    .opacity(strength)
-                    .bg(c.accent)
-                    .shadow(vec![BoxShadow::new(px(0.), px(3.), c.accent.opacity(0.4)).blur_radius(px(12.))]),
-            )
-            .child(div().absolute().inset_0().flex().items_center().justify_center().child(if self.leaves_soon {
-                progress_ring_on("leaves-soon", px(18.), c.on_accent).into_any_element()
-            } else {
-                let color = if is_ready { c.on_accent } else { c.text_disabled };
-                icon.size(px(16.)).text_color(color).into_any_element()
-            }))
+    fn send_button(&self, cx: &mut Context<Self>) -> SendButton {
+        let is_change = matches!(self.about, Some(About::Edit { .. }));
+        let is_ready = self.speaking.as_ref().map_or_else(|| !self.is_empty(cx), Speaking::can_send);
+        let sends = match () {
+            () if self.leaves_soon => Sends::Soon,
+            () if is_ready && is_change => Sends::Change,
+            () if is_ready => Sends::Message,
+            // Whoever has not written anything can say it.
+            () if !is_change && self.speaking.is_none() => Sends::Voice,
+            () => Sends::Nothing,
+        };
+        SendButton::new(
+            sends,
+            cx.listener(move |this, _, window, cx| match (sends, &this.speaking) {
+                (Sends::Voice, _) => this.speak(window, cx),
+                (_, Some(_)) => this.stop_speaking(true, window, cx),
+                (_, None) => this.send(window, cx),
+            }),
+        )
     }
 
     /// The message this one is about, above the field.
@@ -327,8 +367,8 @@ impl Composer {
         let style = cx.style();
         let c = &style.colors;
         let (icon, title, text) = match self.about.clone()? {
-            About::Answer { name, text, .. } => (Icon::Reply, format!("Answer to {name}"), text),
-            About::Edit { text, .. } => (Icon::Edit, "Change your message".to_owned(), text),
+            About::Answer { name, text, .. } => (Icon::Reply, format!("Reply to {name}"), text),
+            About::Edit { text, .. } => (Icon::Edit, "Edit message".to_owned(), text),
         };
         let strip = div()
             .flex()
@@ -347,7 +387,7 @@ impl Composer {
                     .child(div().text_caption(&style).truncate().child(one_line(&text))),
             )
             .child(
-                Button::icon_only("forget-about", Icon::Close, "Never mind")
+                Button::icon_only("forget-about", Icon::Close, "Cancel")
                     .on_click(cx.listener(|this, _, window, cx| this.forget_about(window, cx))),
             );
         Some(strip.into_any_element())
@@ -372,9 +412,14 @@ impl Composer {
                 div().size(px(76.)).child(picture.size_full().rounded(px(14.))).into_any_element()
             }
             (None, state) => {
-                let words = match state {
-                    State::Failed(words) => words.clone(),
+                let words = match (state, &file.voice) {
+                    (State::Failed(words), _) => words.clone(),
+                    (_, Some(voice)) => length(voice.seconds).into(),
                     _ => hub_app::words::size(file.size as i64).into(),
+                };
+                let (icon, name) = match file.voice {
+                    Some(_) => (Icon::Named("microphone"), "Voice message".into()),
+                    None => (Icon::File, file.source.name()),
                 };
                 div()
                     .h(px(76.))
@@ -384,12 +429,12 @@ impl Composer {
                     .gap(px(12.))
                     .pl(px(16.))
                     .pr(px(30.))
-                    .child(Icon::File.size(px(24.)).text_color(c.accent_text))
+                    .child(icon.size(px(24.)).text_color(c.accent_text))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_body(&style).truncate().child(file.source.name()))
+                            .child(div().text_body(&style).truncate().child(name))
                             .child(div().text_caption(&style).truncate().child(words)),
                     )
                     .into_any_element()
@@ -419,7 +464,7 @@ impl Composer {
                 )
             })
             .when(has_failed, |this| {
-                this.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                this.on_click(cx.listener(move |this, _, window, cx| {
                     this.upload(id, window, cx);
                     cx.notify();
                 }))
@@ -428,7 +473,7 @@ impl Composer {
                 div()
                     .id(("drop", id))
                     .role(Role::Button)
-                    .aria_label("Do not send this")
+                    .aria_label("Remove attachment")
                     .absolute()
                     .top(px(5.))
                     .right(px(5.))
@@ -438,7 +483,6 @@ impl Composer {
                     .justify_center()
                     .rounded_full()
                     .bg(gpui_kit::black().opacity(0.55))
-                    .cursor_pointer()
                     .hover(|this| this.bg(gpui_kit::black().opacity(0.8)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -464,8 +508,7 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let is_focused = self.text.focus_handle(cx).is_focused(window);
-        let lit = transition("lit", if is_focused { 1.0_f32 } else { 0. }, quick(), window, cx);
+        let speaking = self.speaking(cx);
         let files: Vec<AnyElement> = self.files.iter().map(|file| self.waiting(file, window, cx)).collect();
         let this = cx.weak_entity();
         let text = Textarea::new(&self.text)
@@ -475,8 +518,7 @@ impl Render for Composer {
             .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
             .px(px(0.))
             .py(px(0.))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style));
+            .text_reading(&style);
         let picker = self.picker.clone();
         let emoji = flyout(
             "emoji",
@@ -485,40 +527,49 @@ impl Render for Composer {
             move |_, _| picker.clone(),
             cx,
         );
-        div()
+        let sharing = self.sharing.clone();
+        let place = flyout(
+            "place",
+            Button::icon_only("place-button", Icon::Named("place"), "Share location"),
+            Anchor::BottomRight,
+            move |_, _| div().children(sharing.clone()),
+            cx,
+        )
+        .open(self.sharing.is_some())
+        .on_open_change(cx.listener(|this, is_open: &bool, window, cx| this.ask_how_long(*is_open, window, cx)));
+        // What was said takes the place of the text, and what discards it that of the button that attaches something.
+        let is_spoken = speaking.is_some();
+        let before = match is_spoken {
+            true => Button::icon_only("discard-voice", Icon::Delete, "Discard")
+                .on_click(cx.listener(|this, _, window, cx| this.discard_speaking(window, cx))),
+            false => Button::icon_only("attach", Icon::Add, "Attach photos or files")
+                .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
+        };
+        let height = writing_height(&style);
+        let line = speaking.unwrap_or_else(|| {
+            let tools = div().flex_none().flex().items_center().h(height).pr(px(3.)).text_color(c.text_secondary);
+            div()
+                .flex()
+                .items_end()
+                .child(writing_line(text, &style).pl(px(14.)))
+                .child(tools.child(place).child(emoji))
+                .into_any_element()
+        });
+        let field = writing_field(1., cx)
             .id("composer")
-            .relative()
-            .w_full()
-            .rounded(RADIUS)
-            .child(well(RADIUS, lit))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .p(px(5.))
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && this.about.is_some() {
                     this.forget_about(window, cx);
+                    cx.stop_propagation();
                 }
             }))
             .children(self.about(cx))
             .when(!files.is_empty(), |this| {
-                this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(7.)).px(px(7.)).children(files))
+                this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files))
             })
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .child(
-                        div().flex().items_center().h(px(40.)).pl(px(2.)).text_color(c.text_secondary).child(
-                            Button::icon_only("attach", Icon::Add, "Send photos or files")
-                                .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
-                        ),
-                    )
-                    .child(div().flex_1().min_w_0().px(px(4.)).child(text))
-                    .child(div().flex().items_center().h(px(40.)).pr(px(4.)).text_color(c.text_secondary).child(emoji))
-                    .child(self.send_button(window, cx)),
-            )
+            .child(line);
+        writing_bar(writing_tool(before, 1., cx), field, self.send_button(cx))
     }
 }

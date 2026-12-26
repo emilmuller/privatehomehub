@@ -1,24 +1,34 @@
 //! Small menus that several places share.
 
+use std::{path::PathBuf, pin::Pin, rc::Rc};
+
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, ElementId, Entity, PathPromptOptions, Window};
-use hub_app::{Account, failure, online};
-use hub_client::protocol::{Album, NewAlbum, Person, Space};
-use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu};
-pub use hub_ui::{NameForm, ask_name};
+use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
+use hub_app::{AddWho, Known, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
+use hub_client::{
+    Session,
+    protocol::{Album, Audience, NewAlbum, Tagged},
+};
+use hub_ui::{AskName, Button, Icon, Kind, Picked, menu};
 use uuid::Uuid;
 
-use crate::uploads::{Target, Uploads};
+use crate::uploads::{PHOTOS, Target, Uploads};
 
 /// Asks for files and who may see them.
-pub fn upload_button(uploads: Entity<Uploads>) -> impl IntoElement {
-    let trigger = Button::new("upload", "Add photos").icon(Icon::Upload).primary();
-    let options =
-        vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only for me").icon(Icon::Lock)];
-    menu("upload-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
-        let space = if index == 0 { Space::Household } else { Space::Private };
-        ask_for(uploads.clone(), Target { space, folder: None }, Wanted::Photos, cx);
-    })
+pub fn upload_button(uploads: Entity<Uploads>, cx: &App) -> impl IntoElement + use<> {
+    let trigger = Button::new("upload", "Upload photos").icon(Icon::Upload).primary().folds();
+    for_whom("upload-menu", trigger, cx, move |space, window, cx| photos_for(space, uploads.clone(), window, cx))
+}
+
+/// The same from the keyboard and from other places in the app.
+pub fn ask_for_photos(uploads: Entity<Uploads>, window: &mut Window, cx: &mut App) {
+    // Under the button, which is beside those of the window.
+    let place = point(window.viewport_size().width - px(300.), px(44.));
+    ask_for_whom(place, None, move |space, window, cx| photos_for(space, uploads.clone(), window, cx), window, cx);
+}
+
+fn photos_for(space: Audience, uploads: Entity<Uploads>, window: &Window, cx: &mut App) {
+    ask_for(uploads, Target { space, folder: None }, Wanted::Photos, window, cx);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -28,15 +38,15 @@ pub enum Wanted {
     Folder,
 }
 
-pub fn ask_for(uploads: Entity<Uploads>, target: Target, wanted: Wanted, cx: &mut App) {
-    let asked = cx.prompt_for_paths(PathPromptOptions {
-        files: wanted != Wanted::Folder,
-        directories: wanted == Wanted::Folder,
-        multiple: true,
-        prompt: Some("Bring home".into()),
-    });
+pub fn ask_for(uploads: Entity<Uploads>, target: Target, wanted: Wanted, window: &Window, cx: &mut App) {
+    let asked: Pin<Box<dyn Future<Output = Vec<PathBuf>>>> = match wanted {
+        Wanted::Photos => Box::pin(ask_files("Upload photos and videos", Some(PHOTOS), window)),
+        Wanted::Files => Box::pin(ask_files("Upload files", None, window)),
+        Wanted::Folder => Box::pin(ask_folders("Upload folders", window)),
+    };
     cx.spawn(async move |cx| {
-        if let Ok(Ok(Some(paths))) = asked.await {
+        let paths = asked.await;
+        if !paths.is_empty() {
             uploads.update(cx, |uploads, cx| uploads.add(paths, target, wanted == Wanted::Photos, cx));
         }
     })
@@ -48,59 +58,81 @@ pub fn album(
     id: impl Into<ElementId>,
     trigger: Button,
     albums: Vec<Album>,
-    space: Space,
+    space: Audience,
     on_pick: impl Fn(Uuid, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let albums: Vec<Album> = albums.into_iter().filter(|album| album.space == space).collect();
+    // Into one of another home goes a copy, whoever can see the photo here.
+    let (mut albums, theirs): (Vec<Album>, Vec<Album>) = albums.into_iter().partition(|album| album.home.is_none());
+    albums.retain(|album| album.space == space);
+    let own = albums.len();
+    albums.extend(theirs.into_iter().filter(|album| album.home.as_ref().is_some_and(|home| home.can_edit)));
     let mut options = vec![Picked::from("New album…").icon(Icon::Add)];
     options.extend(albums.iter().enumerate().map(|(index, album)| {
-        let option = Picked::from(album.name.clone()).icon(Icon::Album);
-        if index == 0 { option.divided() } else { option }
+        let option = match &album.home {
+            Some(home) => Picked::from(format!("{} ({})", album.name, home.name)).icon(Icon::Named("homes")),
+            None => Picked::from(album.name.clone()).icon(Icon::Album),
+        };
+        if index == 0 || index == own { option.divided() } else { option }
     }));
-    let on_pick = std::rc::Rc::new(on_pick);
+    let on_pick = Rc::new(on_pick);
     menu(id, trigger, Anchor::BottomCenter, options, move |index, window, cx| {
         match index.checked_sub(1).and_then(|index| albums.get(index)) {
             Some(album) => on_pick(album.id, window, cx),
             None => {
                 let on_pick = on_pick.clone();
-                let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
-                    NameForm::new("Name", "Create", window, cx, move |name, window, cx| {
-                        let session = Account::session(cx);
-                        let on_pick = on_pick.clone();
-                        let made = online(cx, async move { session.create_album(&NewAlbum { space, name }).await });
-                        window
-                            .spawn(cx, async move |cx| {
-                                let made = made.await;
-                                cx.update(|window, cx| match made {
-                                    Ok(album) => {
-                                        close_dialog(window, cx);
-                                        on_pick(album.id, window, cx);
-                                    }
-                                    Err(error) => {
-                                        failure(&error, cx);
-                                        close_dialog(window, cx);
-                                    }
-                                })
-                            })
-                            .detach();
-                    })
-                };
-                ask_name("New album", form, window, cx);
+                new_album(space, move |album, window, cx| on_pick(album, window, cx), window, cx);
             }
         }
     })
 }
 
-pub fn person(
-    id: impl Into<ElementId>,
-    trigger: Button,
-    people: Vec<Person>,
-    on_pick: impl Fn(Person, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let options = people.iter().map(|person| Picked::from(person.name.clone()).icon(Icon::Person)).collect();
-    menu(id, trigger, Anchor::BottomCenter, options, move |index, window, cx| {
-        on_pick(people[index].clone(), window, cx);
-    })
+/// Asks who may see a new album and what it is called.
+pub fn ask_for_album(
+    at: Point<Pixels>,
+    on_made: impl Fn(Uuid, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let on_made = Rc::new(on_made);
+    let pick = move |space: Audience, window: &mut Window, cx: &mut App| {
+        let on_made = on_made.clone();
+        new_album(space, move |album, window, cx| on_made(album, window, cx), window, cx);
+    };
+    ask_for_whom(at, None, pick, window, cx);
+}
+
+fn new_album(
+    space: Audience,
+    on_made: impl Fn(Uuid, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let make = move |name: String, cx: &mut App| {
+        ask_hub(async move |session: Session| session.create_album(&NewAlbum { space, name }).await, cx)
+    };
+    let then = move |album: Album, window: &mut Window, cx: &mut App| on_made(album.id, window, cx);
+    AskName::new("New album", "Name", "Create").ask(make, then, window, cx);
+}
+
+/// A button for whom to tag. `without` says who is tagged already.
+pub fn who<V: 'static>(
+    button: impl Fn() -> Button + 'static,
+    anchor: Anchor,
+    without: impl Fn(&App) -> Vec<Uuid> + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    on_pick: impl Fn(&mut V, Tagged, &mut Context<V>) + 'static,
+) -> Entity<AddWho> {
+    let add = cx.new(|cx| AddWho::new(button, anchor, without, window, cx));
+    cx.subscribe(&add, move |this, _, WhoPicked(known), cx| on_pick(this, tagged(known), cx)).detach();
+    add
+}
+
+pub fn tagged(known: &Known) -> Tagged {
+    match known.contact {
+        Some(_) => Tagged::Contact(known.id),
+        None => Tagged::Person(known.id),
+    }
 }
 
 pub fn quiet(id: &'static str, label: &'static str, icon: Icon) -> Button {

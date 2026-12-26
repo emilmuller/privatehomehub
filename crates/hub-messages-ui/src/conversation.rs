@@ -1,76 +1,97 @@
 //! One chat, from its beginning to who is writing right now.
 
+mod location;
+
 use std::{
     collections::{HashMap, HashSet},
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use gpui_kit::base::SelectableText;
-use gpui_kit::component::{
-    message_scroller::{MessageScroller, MessageScrollerState},
-    text::{TextView, TextViewState},
-};
+use gpui_kit::base::motion::transition;
+use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, ExternalPaths, Focusable, FontWeight, HighlightStyle,
-    ListAlignment, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription,
-    Window, anchored, deferred, div, point, px,
+    AnyElement, App, ClipboardItem, Context, Entity, ExternalPaths, Focusable, FontWeight, Hsla, ListAlignment,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Window, anchored,
+    deferred, div, point, px,
 };
-use hub_app::{Account, DraggedFiles, failure, online, open, words::length};
-use hub_chat_ui::{look, motion::appear};
+use hub_app::{Account, DraggedFiles, did_not_work, failure, gone, online};
+use hub_chat_ui::{
+    InChat, Moved, Transcript,
+    bubble::{self, Side, WIDTH},
+    days::between,
+    motion::{Held, appear},
+    written::Writings,
+};
 use hub_client::{
     Source,
-    messenger::{Attachment, Body, ChatKind, ChatView, Content, Delivery, Message, Quote},
+    messenger::{Body, ChatKind, ChatView, Content, Delivery, Kept, Message, Quote},
+    protocol::{Audience, ai::ChatAnswer, wiki::NewWikiMemo},
 };
+use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Link, StyledText, colors_of, glass, motion::Rise, progress_ring,
-    progress_ring_on,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Mood, OnGlass, PickedEmoji, StyledText, cheer,
+    floats_below, glass, high, messages,
+    motion::{Appears, Moves as _, USUAL, pop},
+    pt, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    bubble::{self, Side},
+    assistants::{ai_face, readers, requests},
     chats::Chats,
     composer::{About, Composer, Sent},
-    emoji::{EmojiPicker, PickedEmoji, QUICK},
-    faces::{ai_face, face, others},
-    photo,
-    pictures::Pictures,
-    rows::{self, Row, Said, Writer, is_only_emoji, links, rows},
-    words::{first_name, in_short},
+    faces::{cut_off, face, others, silence},
+    group::not_there,
+    how_long::HowLong,
+    places::Places,
+    rows::{
+        self, QUICK, Row, Said, Writer, call_in_words, first_name, in_short, is_only_emoji, rows, same_memos, writer_of,
+    },
+    sent::{Files, number},
 };
 
-/// As wide as a conversation gets, however wide the window is.
-const WIDTH: f32 = 880.;
-const FACE: Pixels = px(32.);
+pub const FACE: Pixels = px(32.);
+/// Between a face and the bubbles next to it.
+const GAP: Pixels = px(10.);
 /// How long a message shines after somebody was led to it.
 const SHINING: Duration = Duration::from_millis(1600);
+/// How long an emoji takes to come out of a message.
+const POP: Duration = Duration::from_millis(420);
 
 pub struct Conversation {
     pub id: Uuid,
     /// There is little room next to messages.
-    pub is_narrow: bool,
+    pub room: Pixels,
     chats: Entity<Chats>,
-    pictures: Entity<Pictures>,
+    files: Entity<Files>,
     pub composer: Entity<Composer>,
+    /// The last words about a home that does not answer, for as long as they fade away.
+    silence: SharedString,
     chat: Option<Arc<ChatView>>,
     rows: Vec<Row>,
     /// When rows appeared that were not there from the beginning.
     born: HashMap<Key, Instant>,
+    /// The same for what people answered with an emoji.
+    reacted: HashMap<(Uuid, String), Instant>,
     scroller: Entity<MessageScrollerState>,
-    /// What the AI said, laid out.
-    texts: HashMap<Uuid, Entity<TextViewState>>,
+    held: Held,
+    /// What the AI said, or is saying.
+    answers: HashMap<Uuid, (Entity<Transcript>, Subscription)>,
+    /// What people wrote.
+    writings: Writings,
+    /// The small maps with those who share where they are, by the id of the share.
+    maps: HashMap<Uuid, Entity<MapView>>,
+    /// The share that gets another end at the moment.
+    changing: Option<(Uuid, Entity<HowLong>)>,
     /// The number of the last letter that had been seen when the chat was opened.
     new_after: Option<i64>,
     popup: Option<Popup>,
     shining: Option<(Uuid, Instant)>,
-    viewing: Option<Attachment>,
-    saving: HashSet<Uuid>,
-    trouble: Option<SharedString>,
-    since: Instant,
-    _changes: [Subscription; 3],
+    _changes: [Subscription; 4],
 }
 
 /// Stands for a row, wherever it moves.
@@ -96,17 +117,31 @@ fn key(row: &Row) -> Option<Key> {
     }
 }
 
-fn number(id: Uuid) -> u64 {
-    id.as_u128() as u64
+fn reactions_of(row: &Row) -> impl Iterator<Item = (Uuid, &str)> {
+    let reactions = row.message().and_then(|message| match &message.body {
+        Body::Text { reactions, .. } => Some((message.id, reactions)),
+        _ => None,
+    });
+    reactions.into_iter().flat_map(|(id, reactions)| reactions.iter().map(move |(emoji, _)| (id, emoji.as_str())))
 }
 
 impl Conversation {
     pub fn new(id: Uuid, chats: Entity<Chats>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| Composer::new(id, chats.clone(), window, cx));
-        let pictures = Pictures::of(cx);
+        let files = cx.new(|cx| Files::new(id, cx));
+        let places = Places::of(cx);
         let changes = [
-            cx.observe(&chats, |this, _, cx| this.arrange(cx)),
-            cx.observe(&pictures, |_, _, cx| cx.notify()),
+            cx.observe_in(&chats, window, |this, _, window, cx| {
+                this.mark_new(window, cx);
+                this.arrange(cx);
+            }),
+            cx.observe(&places, |this, _, cx| {
+                if this.has_live_locations() {
+                    this.keep_locations(cx);
+                    cx.notify();
+                }
+            }),
+            cx.observe(&files, |_, _, cx| cx.notify()),
             cx.subscribe(&composer, |this, _, Sent, cx| {
                 this.new_after = None;
                 this.arrange(cx);
@@ -116,21 +151,23 @@ impl Conversation {
         let mut this = Self {
             id,
             chats,
-            pictures,
+            files,
             composer,
+            silence: SharedString::default(),
             chat: None,
             rows: Vec::new(),
             born: HashMap::new(),
+            reacted: HashMap::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom)),
-            texts: HashMap::new(),
+            held: Held::default(),
+            answers: HashMap::new(),
+            writings: Writings::default(),
+            maps: HashMap::new(),
+            changing: None,
             new_after: None,
             popup: None,
             shining: None,
-            viewing: None,
-            saving: HashSet::new(),
-            trouble: None,
-            since: Instant::now(),
-            is_narrow: false,
+            room: px(WIDTH),
             _changes: changes,
         };
         this.arrive(cx);
@@ -143,6 +180,17 @@ impl Conversation {
         self.new_after = chat.filter(|chat| chat.unread > 0).map(|chat| chat.read);
         self.popup = None;
         self.arrange(cx);
+    }
+
+    /// What comes while nobody looks gets a line above it as well.
+    fn mark_new(&mut self, window: &Window, cx: &App) {
+        let chats = self.chats.read(cx);
+        let Some(chat) = chats.view().chat(self.id).filter(|chat| chat.unread > 0) else { return };
+        // What was said while the app was closed comes in several steps, and the line stays above the first.
+        let catches_up = self.new_after.is_none() && chats.is_catching_up();
+        if catches_up || !window.is_window_active() {
+            self.new_after = Some(chat.read);
+        }
     }
 
     /// Finds out what changed and only touches that.
@@ -161,14 +209,16 @@ impl Conversation {
         let end = new.iter().rev().zip(self.rows.iter().rev()).take(rest).take_while(|(a, b)| a == b).count();
         let (old_end, new_end) = (self.rows.len() - end, new.len() - end);
         if start == old_end && start == new_end {
+            self.keep_locations(cx);
             cx.notify();
             return;
         }
         for row in &new[start..new_end] {
-            if let Some(Message { id, body: Body::Text { text, .. }, .. }) = row.message()
-                && let Some(state) = self.texts.get(id)
+            if let Some(message) = row.message()
+                && let Some((transcript, _)) = self.answers.get(&message.id)
+                && let Some(answer) = answer_in(message)
             {
-                state.update(cx, |state, cx| state.set_text(text, cx));
+                transcript.update(cx, |this, cx| this.set_answer(&answer, message.at, message.number.is_none(), cx));
             }
         }
         if !is_first {
@@ -176,6 +226,13 @@ impl Conversation {
             for key in new[start..new_end].iter().filter_map(key).filter(|key| !known.contains(key)) {
                 self.born.insert(key, Instant::now());
             }
+            let before: HashSet<(Uuid, &str)> = self.rows[start..old_end].iter().flat_map(reactions_of).collect();
+            let now: HashSet<(Uuid, &str)> = new[start..new_end].iter().flat_map(reactions_of).collect();
+            // Those of a message that is new come along with it.
+            let came = now.difference(&before).filter(|(message, _)| known.contains(&Key::Message(*message)));
+            let came: Vec<_> = came.map(|(message, emoji)| ((*message, (*emoji).to_owned()), Instant::now())).collect();
+            self.reacted.retain(|_, since| since.elapsed() < POP * 2);
+            self.reacted.extend(came);
         }
         let is_same_length = old_end == new_end && {
             let (old, new) = (&self.rows[start..old_end], &new[start..new_end]);
@@ -189,7 +246,44 @@ impl Conversation {
                 scroller.splice(start..old_end, new_end - start, cx);
             }
         });
+        self.keep_locations(cx);
         cx.notify();
+    }
+
+    /// Everything the AI said in one message, drawn like in its own chat.
+    fn answer_of(&mut self, message: &Message, cx: &mut Context<Self>) -> Option<Entity<Transcript>> {
+        if let Some((transcript, _)) = self.answers.get(&message.id) {
+            return Some(transcript.clone());
+        }
+        let answer = answer_in(message)?;
+        let (this, id) = (cx.weak_entity(), message.id);
+        // Whoever presses a button in an answer says something, and wants to see what comes of it.
+        let ask = move |words: String, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.chats.read(cx).say(this.id, words.as_str());
+                this.new_after = None;
+                this.arrange(cx);
+                this.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+            });
+        };
+        let within = InChat { chat: self.id, is_ours: message.home.is_none(), ask: Rc::new(ask) };
+        let transcript = cx.new(|cx| Transcript::of_answer(within, &answer, message.at, message.number.is_none(), cx));
+        let changes = cx.subscribe(&transcript, move |this, _, moved, cx| {
+            match moved {
+                Moved::Hold => this.held.begin(&this.scroller, cx),
+                _ => this.measure(id, cx),
+            }
+            cx.notify();
+        });
+        self.answers.insert(message.id, (transcript.clone(), changes));
+        Some(transcript)
+    }
+
+    /// The list measures a message once, so it has to hear when one has another height.
+    fn measure(&self, message: Uuid, cx: &mut Context<Self>) {
+        if let Some(place) = rows::find(&self.rows, message) {
+            self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(place..place + 1, cx));
+        }
     }
 
     /// Tells the others how far this person has read, as long as they are looking at the newest messages.
@@ -226,7 +320,7 @@ impl Conversation {
     }
 
     fn answer(&mut self, message: &Message, window: &mut Window, cx: &mut Context<Self>) {
-        let name = if message.is_mine { "yourself".into() } else { first_name(&message.name).to_owned().into() };
+        let name = if message.is_mine { "yourself".into() } else { writer_of(message).into() };
         let about = About::Answer { message: message.id, name, text: in_short(message).into() };
         self.composer.update(cx, |composer, cx| composer.go_about(about, window, cx));
         self.close_popup(cx);
@@ -258,33 +352,6 @@ impl Conversation {
         self.close_popup(cx);
     }
 
-    /// Saves a file among the downloads and shows it there.
-    fn save(&mut self, file: &Attachment, cx: &mut Context<Self>) {
-        if !self.saving.insert(file.id) {
-            return;
-        }
-        let (session, chat, id, sent) = (Account::session(cx), self.id, file.id, file.into());
-        let folder = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir);
-        let path = free_path(&folder, &file.name);
-        let answer = online(cx, async move {
-            session.save_chat_file(chat, &sent, &path).await?;
-            Ok::<_, hub_client::Error>(path)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.saving.remove(&id);
-                match answer {
-                    Ok(path) => cx.reveal_path(&path),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
-        })
-        .detach();
-        cx.notify();
-    }
-
     /// Something from Photos or Files is dropped here. Files in chats are locked with keys of their own, so it takes the
     /// way over this computer.
     fn take_in(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
@@ -302,30 +369,6 @@ impl Conversation {
             })
         })
         .detach();
-    }
-
-    /// Shows a file in the program this person likes to use for it. Programs are only saved, so that nothing somebody
-    /// sent starts with a single click.
-    fn open(&mut self, file: &Attachment, cx: &mut Context<Self>) {
-        if open::is_program(&file.name) {
-            return self.save(file, cx);
-        }
-        if !self.saving.insert(file.id) {
-            return;
-        }
-        let (session, chat, id, sent) = (Account::session(cx), self.id, file.id, file.into());
-        let fetch = async move |path: std::path::PathBuf| session.save_chat_file(chat, &sent, &path).await;
-        let opened = open::open(id, &file.name, fetch, cx);
-        cx.spawn(async move |this, cx| {
-            let opened = opened.await;
-            this.update(cx, |this, cx| {
-                this.saving.remove(&id);
-                this.trouble = opened.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
-        })
-        .detach();
-        cx.notify();
     }
 
     fn open_popup(&mut self, message: &Message, place: Point<Pixels>, only_emoji: bool, cx: &mut Context<Self>) {
@@ -377,15 +420,22 @@ impl Conversation {
         let born = key(&row).and_then(|key| self.born.get(&key).copied());
         let content = match row {
             Row::Beginning => self.beginning(cx),
-            Row::Day(day) => between(day.into(), cx),
+            Row::Day(day) => between(day, cx),
             Row::New => new_line(cx),
-            Row::Happened(words) => aside(words.into(), cx),
+            Row::Happened(words) => aside(words, cx),
+            Row::Said(said) if answer_in(&said.message).is_some() => {
+                let next = self.rows[index + 1..].iter().find_map(|row| match &row.message()?.body {
+                    Body::Text { text, answer: None, .. } => Some(SharedString::from(text.clone())),
+                    _ => None,
+                });
+                self.answered(&said, next, window, cx)
+            }
             Row::Said(said) => self.said(&said, window, cx),
-            Row::Writing(writers) => self.writing(&writers, window, cx),
+            Row::Writing(writers) => self.writing(&writers, cx),
         };
         let line = div().w_full().flex().justify_center().px(px(24.)).pt(px(gap));
         let block = div().w_full().max_w(px(WIDTH)).child(content);
-        line.when(is_last, |this| this.pb(px(18.))).child(appear(block, born, px(14.), window, cx)).into_any_element()
+        line.when(is_last, |this| this.pb(px(18.))).child(appear(block, born, window, cx)).into_any_element()
     }
 
     fn beginning(&self, cx: &Context<Self>) -> AnyElement {
@@ -394,15 +444,15 @@ impl Conversation {
         let Some(chat) = &self.chat else { return div().into_any_element() };
         let names: Vec<&str> = others(chat).map(|member| first_name(&member.name)).collect();
         let who = match (chat.kind, names.as_slice()) {
-            (_, []) => "Notes to yourself. They are on all your devices.".to_owned(),
-            (ChatKind::Direct, [name, ..]) => format!("This is where you and {name} talk."),
+            (_, []) => "Notes to yourself, synced to all your devices.".to_owned(),
+            (ChatKind::Direct, [name, ..]) => match others(chat).find_map(|member| member.home.as_ref()) {
+                Some(home) => format!("This is the start of your chat with {name} from {home}."),
+                None => format!("This is the start of your chat with {name}."),
+            },
             (_, [names @ .., last]) if !names.is_empty() => format!("With {} and {last}.", names.join(", ")),
             (_, [name, ..]) => format!("With {name}."),
         };
-        let secret = match chat.has_ai() {
-            true => "Sealed on your devices. Only the people here and the AI can read it.",
-            false => "Sealed on your devices. Only the people here can read it, not even the hub.",
-        };
+        let secret = format!("Messages are end-to-end encrypted. Only {} can read them.", readers(chat));
         div()
             .w_full()
             .flex()
@@ -411,7 +461,7 @@ impl Conversation {
             .pt(px(36.))
             .pb(px(12.))
             .child(face(chat, px(84.), cx))
-            .child(div().mt(px(16.)).text_subtitle(&style).text_size(px(27.)).child(chat.title.clone()))
+            .child(div().mt(px(16.)).text_subtitle(&style).text_as_large_as(pt(27.)).child(chat.title.clone()))
             .child(div().mt(px(6.)).text_body(&style).text_color(c.text_secondary).child(who))
             .child(
                 div()
@@ -427,6 +477,102 @@ impl Conversation {
             .into_any_element()
     }
 
+    /// Why the photo that somebody chose for the group did not get to the others, until they click it away.
+    fn photo_trouble(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let words = self.chats.read(cx).photo_trouble(self.id)?;
+        let style = cx.style();
+        let trouble = div().id("photo-trouble").w_full().pb(px(8.)).text_caption(&style);
+        let forget = cx.listener(|this, _, _, cx| {
+            let id = this.id;
+            this.chats.update(cx, |chats, cx| chats.forget_photo_trouble(id, cx));
+        });
+        Some(trouble.text_color(style.colors.critical).on_click(forget).child(words))
+    }
+
+    /// Something the AI said. `next` is what somebody wrote after it.
+    fn answered(
+        &mut self,
+        said: &Said,
+        next: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let style = cx.style();
+        let message = &said.message;
+        let id = number(message.id);
+        let Some(transcript) = self.answer_of(message, cx) else { return div().into_any_element() };
+        let (reactions, answers) = match &message.body {
+            Body::Text { reactions, answers, .. } => (reactions.as_slice(), answers.as_ref()),
+            _ => (&[][..], None),
+        };
+        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, window, cx));
+        let quote = answers.map(|quote| self.quote(quote, id, Side::Ai, cx));
+        let whole = transcript.update(cx, |this, cx| {
+            this.goes_on_with(next);
+            this.whole((said.opens, said.closes), reactions, window, cx)
+        });
+        let group = SharedString::from(format!("said-{id}"));
+        let tools = self.tools(message, group.clone(), cx);
+        let open = {
+            let message = message.clone();
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_popup(&message, event.position, false, cx);
+            })
+        };
+        let lit = self.lit(message.id, window);
+        let name = said.is_named.then(|| {
+            div()
+                .h(high(22.))
+                .pl(px(16.))
+                .text_caption(&style)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(self.ai_color(message, cx))
+                .child(writer_of(message))
+        });
+        // It thinks and speaks while its answer grows.
+        let doing = transcript.read(cx).doing();
+        // At the beginning, so that it stays where it is while the answer grows.
+        let face = div()
+            .flex_none()
+            .w(FACE)
+            .when(said.is_named, |this| this.pt(px(22.)))
+            .when(said.opens, |this| this.child(ai_face(id, message.home.as_deref(), FACE, doing, cx)));
+        let words = div()
+            .id(("answer-of", id))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .max_w(bubble::widest(&style) + px(60.))
+            .on_mouse_down(MouseButton::Right, open)
+            .when(lit > 0., |this| {
+                let glow = style.colors.selected.opacity(lit);
+                this.child(div().absolute().inset(px(-8.)).rounded(px(18.)).bg(glow))
+            })
+            .children(quote.map(|quote| div().max_w(px(420.)).ml(px(-6.)).pb(px(6.)).child(quote)))
+            .child(whole);
+        let line = div().group(group).w_full().flex().items_center().gap(px(6.)).child(words).child(tools);
+        let column = div().flex_1().min_w_0().flex().flex_col().children(name).child(line);
+        div().w_full().flex().items_start().gap(GAP).child(face).child(column).into_any_element()
+    }
+
+    /// Of the name of whoever said this. That of another home has the colour of its home.
+    fn ai_color(&self, message: &Message, cx: &App) -> Hsla {
+        let c = &cx.style().colors;
+        message.home.as_ref().map_or(c.accent_text, |home| c.of_name(home))
+    }
+
+    /// How much a message shines that somebody was led to.
+    fn lit(&self, message: Uuid, window: &Window) -> f32 {
+        match self.shining {
+            Some((shining, since)) if shining == message && since.elapsed() < SHINING => {
+                window.request_animation_frame();
+                1. - since.elapsed().as_secs_f32() / SHINING.as_secs_f32()
+            }
+            _ => 0.,
+        }
+    }
+
     fn said(&mut self, said: &Said, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
@@ -440,24 +586,31 @@ impl Conversation {
         let is_direct = self.chat.as_ref().is_some_and(|chat| chat.kind == ChatKind::Direct && !chat.has_ai());
         let group = SharedString::from(format!("said-{id}"));
 
-        let reactions = match &message.body {
-            Body::Text { reactions, .. } => reactions.as_slice(),
-            _ => &[],
+        let (reactions, kept) = match &message.body {
+            Body::Text { reactions, kept, .. } => (reactions.as_slice(), kept.as_slice()),
+            _ => (&[][..], &[][..]),
         };
-        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, cx));
+        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, window, cx));
         let has_reactions = reactions.is_some();
+        // On the side of the bubble, and what comes next makes room for them.
+        let is_mine = message.is_mine;
+        let below = |it: AnyElement| div().w_full().flex().when(is_mine, |this| this.justify_end()).child(it);
+        let reactions = smooth(("reactions", id)).children(reactions.map(below));
+        let kept: Vec<_> = same_memos(kept).into_iter().map(|kept| self.kept(&kept, cx)).collect();
         let bubble = self.bubble(said, side, window, cx);
         let tools = self.tools(message, group.clone(), cx);
 
         let note = said.note.clone().map(|note| {
-            let has_failed = matches!(message.body, Body::Text { delivery: Delivery::Failed, .. });
+            let has_failed = matches!(
+                message.body,
+                Body::Text { delivery: Delivery::Failed, .. } | Body::Location { delivery: Delivery::Failed, .. }
+            );
             div()
                 .flex()
                 .gap(px(8.))
-                .px(px(8.))
+                .px(px(16.))
                 .pt(px(if has_reactions { 2. } else { 5. }))
                 .text_caption(&style)
-                .text_size(px(11.5))
                 .text_color(if has_failed { c.critical } else { c.text_tertiary })
                 .child(note)
                 .when(has_failed, |this| {
@@ -476,9 +629,8 @@ impl Conversation {
         });
         let name = said.is_named.then(|| {
             let color = match side {
-                Side::Ai => c.accent_text,
-                _ if style.dark => colors_of(&message.name).0,
-                _ => colors_of(&message.name).1,
+                Side::Ai => self.ai_color(message, cx),
+                _ => c.of_name(&message.name),
             };
             div()
                 .pl(px(16.))
@@ -486,38 +638,58 @@ impl Conversation {
                 .text_caption(&style)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
-                .child(first_name(&message.name).to_owned())
+                .child(writer_of(message))
+        });
+        // Every message says when it was once somebody points at it.
+        let time = said.note.is_none().then(|| {
+            div()
+                .flex_none()
+                .text_caption(&style)
+                .text_color(c.text_tertiary)
+                .opacity(0.)
+                .group_hover(group.clone(), |this| this.opacity(1.))
+                .child(said.time.clone())
         });
         let line = div()
             .group(group)
-            .w_full()
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(6.))
             .when(message.is_mine, |this| this.flex_row_reverse())
             .child(bubble)
-            .child(tools);
-        let column = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .map(|this| if message.is_mine { this.items_end() } else { this.items_start() })
-            .children(name)
-            .child(line)
-            .children(reactions)
-            .children(note);
-        let front = (!message.is_mine && !is_direct).then(|| {
-            // Next to the last bubble, not next to the time under it.
-            let below = if said.note.is_some() { px(22.) } else { px(0.) };
-            div().flex_none().w(FACE).flex().flex_col().justify_end().pb(below).when(said.closes, |this| {
+            .child(tools)
+            .children(time);
+        // Next to the last bubble, not next to what is under it.
+        let has_front = !is_mine && !is_direct;
+        let front = has_front.then(|| {
+            div().flex_none().w(FACE).flex().flex_col().justify_end().when(said.closes, |this| {
                 this.child(match side {
-                    Side::Ai => ai_face(id, FACE, false),
+                    Side::Ai => ai_face(id, message.home.as_deref(), FACE, Default::default(), cx),
                     _ => Avatar::new(message.name.clone()).of(message.person).size(FACE).into_any_element(),
                 })
             })
         });
-        div().w_full().flex().gap(px(10.)).children(front).child(column).into_any_element()
+        let beside = if has_front { FACE + GAP } else { px(0.) };
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .children(name.map(|name| div().pl(beside).child(name)))
+            .child(div().w_full().flex().gap(GAP).children(front).child(line))
+            .child(
+                div()
+                    .w_full()
+                    .pl(beside)
+                    .flex()
+                    .flex_col()
+                    .map(|this| if is_mine { this.items_end() } else { this.items_start() })
+                    .child(reactions)
+                    .children(kept)
+                    .child(smooth(("note", id)).children(note.map(|note| below(note.into_any_element())))),
+            )
+            .into_any_element()
     }
 
     fn bubble(&mut self, said: &Said, side: Side, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -526,13 +698,7 @@ impl Conversation {
         let message = &said.message;
         let id = number(message.id);
         let corners = bubble::corners(side, said.opens, said.closes);
-        let lit = match self.shining {
-            Some((shining, since)) if shining == message.id && since.elapsed() < SHINING => {
-                window.request_animation_frame();
-                1. - since.elapsed().as_secs_f32() / SHINING.as_secs_f32()
-            }
-            _ => 0.,
-        };
+        let lit = self.lit(message.id, window);
         let ink = if side == Side::Mine { c.on_said } else { c.text };
         let open = {
             let message = message.clone();
@@ -549,13 +715,45 @@ impl Conversation {
                 }
             })
         };
-        let frame = div().id(("bubble", id)).max_w(px(WIDTH * 0.7)).min_w_0().on_mouse_down(MouseButton::Right, open);
+        let frame =
+            div().id(("bubble", id)).max_w(bubble::widest(&style)).min_w_0().on_mouse_down(MouseButton::Right, open);
         let (text, edited, answers, files) = match &message.body {
+            Body::Location { sharing, .. } => {
+                let card = self.location(message, sharing, side, cx);
+                let is_on_its_way = message.number.is_none();
+                return frame
+                    .relative()
+                    .child(bubble::background(side, corners, lit, cx))
+                    .when(is_on_its_way, |this| this.opacity(0.7))
+                    .child(div().relative().text_color(ink).child(card))
+                    .into_any_element();
+            }
             Body::Text { text, edited, answers, files, .. } => (text, *edited, answers, files),
+            Body::Call { .. } => {
+                let (video, words) = call_in_words(message).unwrap_or_default();
+                let icon = Icon::Named(if video { "video-call" } else { "call" }).size(px(20.)).plain();
+                return frame
+                    .relative()
+                    .child(bubble::background(side, corners, lit, cx))
+                    .px(px(14.))
+                    .py(px(8.))
+                    .text_body(&style)
+                    .text_color(ink)
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap(px(9.))
+                            .child(icon.text_color(ink))
+                            .child(div().min_w_0().child(words)),
+                    )
+                    .into_any_element();
+            }
             body => {
                 let words = match body {
-                    Body::TakenBack if message.is_mine => "You took this back",
-                    Body::TakenBack => "Taken back",
+                    Body::TakenBack if message.is_mine => "You deleted this message",
+                    Body::TakenBack => "This message was deleted",
                     _ => "Update the app to read this message",
                 };
                 let radius = px(18.);
@@ -574,9 +772,7 @@ impl Conversation {
         };
         if files.is_empty() && answers.is_none() && is_only_emoji(text) {
             return frame
-                .text_emoji()
-                .text_size(px(46.))
-                .line_height(px(58.))
+                .text_emoji(pt(46.))
                 .px(px(4.))
                 .on_click(love)
                 .child(text.trim().to_owned())
@@ -584,100 +780,24 @@ impl Conversation {
         }
 
         let is_on_its_way = message.number.is_none();
-        let pictures: Vec<&Attachment> = files.iter().filter(|file| file.is_picture() || file.is_video()).collect();
-        let others: Vec<&Attachment> = files.iter().filter(|file| !file.is_picture() && !file.is_video()).collect();
         let has_words = !text.trim().is_empty();
-        let photos = (!pictures.is_empty()).then(|| self.photos(&pictures, id, window, cx));
+        let room = self.room;
+        let files = self.files.update(cx, |all, cx| all.of(files, id, side, room, window, cx));
         let quote = answers.as_ref().map(|quote| self.quote(quote, id, side, cx));
-        let words = has_words.then(|| self.words(message, text, ink, cx));
+        self.writings.hug(bubble::room_for_words(room, &style));
+        let words = has_words.then(|| self.writings.draw(id, text, ink, side == Side::Mine, cx));
         frame
             .relative()
             .on_click(love)
             .child(bubble::background(side, corners, lit, cx))
             .when(is_on_its_way, |this| this.opacity(0.7))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .text_color(ink)
-                    .children(quote)
-                    .children(photos)
-                    .children(others.into_iter().map(|file| self.file(file, side, cx)).collect::<Vec<_>>())
-                    .children(words.map(|words| {
-                        div().px(px(15.)).py(px(9.)).child(words).when(edited, |this| {
-                            this.child(
-                                div()
-                                    .text_caption(&style)
-                                    .text_size(px(11.))
-                                    .text_color(ink.opacity(0.6))
-                                    .child("edited"),
-                            )
-                        })
-                    })),
-            )
-            .into_any_element()
-    }
-
-    fn words(&mut self, message: &Message, text: &str, ink: gpui_kit::Hsla, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let (size, height) = (look::text_size(&style), px(22.));
-        if message.is_ai {
-            let state = self.texts.entry(message.id).or_insert_with(|| cx.new(|cx| TextViewState::markdown(text, cx)));
-            return TextView::new(state)
-                .selectable(true)
-                .style(look::markdown(&style, cx))
-                .text_size(size)
-                .line_height(height)
-                .text_color(ink)
-                .into_any_element();
-        }
-        let links = links(text);
-        let shown = HighlightStyle {
-            underline: Some(gpui_kit::UnderlineStyle { thickness: px(1.), color: None, wavy: false }),
-            ..HighlightStyle::default()
-        };
-        let pages: Vec<AnyElement> = links
-            .iter()
-            .take(3)
-            .enumerate()
-            .map(|(index, range)| {
-                let url = text[range.clone()].to_owned();
-                let name = url.split("://").nth(1).unwrap_or(&url).split('/').next().unwrap_or_default().to_owned();
-                div()
-                    .id(("page", index))
-                    .role(Role::Link)
-                    .aria_label(format!("Open {name}"))
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .px(px(10.))
-                    .h(px(30.))
-                    .rounded(px(10.))
-                    .bg(ink.opacity(0.09))
-                    .hover(|this| this.bg(ink.opacity(0.16)))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        cx.open_url(&url);
+            .child(div().relative().flex().flex_col().text_color(ink).children(quote).children(files).children(
+                words.map(|words| {
+                    div().px(bubble::BESIDE).py(px(8.)).child(words).when(edited, |this| {
+                        this.child(div().text_caption(&style).text_color(ink.opacity(bubble::QUIET)).child("edited"))
                     })
-                    .child(Icon::Globe.size(px(14.)))
-                    .child(name)
-                    .into_any_element()
-            })
-            .collect();
-        div()
-            .text_size(size)
-            .line_height(height)
-            .child(
-                SelectableText::new(("words", number(message.id)), text.to_owned())
-                    .in_paint_order()
-                    .highlights(links.iter().map(|range| (range.clone(), shown))),
-            )
-            .when(!pages.is_empty(), |this| {
-                this.child(div().flex().flex_wrap().gap(px(6.)).pt(px(7.)).pb(px(3.)).children(pages))
-            })
+                }),
+            ))
             .into_any_element()
     }
 
@@ -687,12 +807,12 @@ impl Conversation {
         let message = quote.message;
         let (ink, bar) = match side {
             Side::Mine => (c.on_said, c.on_said.opacity(0.55)),
-            _ => (c.text, if style.dark { colors_of(&quote.name).0 } else { colors_of(&quote.name).1 }),
+            _ => (c.text, c.of_name(&quote.name)),
         };
         div()
             .id(("quote", id))
             .role(Role::Button)
-            .aria_label("Go to the message this one answers")
+            .aria_label("Go to the original message")
             .m(px(6.))
             .mb(px(-2.))
             .flex()
@@ -703,7 +823,6 @@ impl Conversation {
             .rounded(px(14.))
             .bg(ink.opacity(0.08))
             .hover(|this| this.bg(ink.opacity(0.13)))
-            .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.lead_to(message, cx);
@@ -713,176 +832,15 @@ impl Conversation {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.))
-                    .line_height(px(18.))
+                    .letters(style.metrics.body)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(first_name(&quote.name).to_owned()))
                     .child(
                         div()
-                            .text_color(ink.opacity(0.75))
+                            .text_color(ink.opacity(bubble::QUIET))
                             .line_clamp(2)
                             .child(quote.text.split_whitespace().collect::<Vec<_>>().join(" ")),
                     ),
             )
-            .into_any_element()
-    }
-
-    fn photos(&self, files: &[&Attachment], id: u64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        const LARGE: (f32, f32) = (360., 340.);
-        const SMALL: f32 = 172.;
-        let chat = self.id;
-        let round = px(16.);
-        let one = |index: usize, file: &Attachment, width: f32, height: f32, cx: &mut Context<Self>| {
-            let picture = photo::photo(chat, file, false, round, &self.pictures, window, cx);
-            let play = file.is_video().then(|| self.play_mark(file, height));
-            let file = file.clone();
-            div()
-                .id(("photo", id.wrapping_add(index as u64)))
-                .role(Role::Button)
-                .aria_label(format!("Open {}", file.name))
-                .relative()
-                .flex_none()
-                .w(px(width))
-                .h(px(height))
-                .rounded(round)
-                .overflow_hidden()
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if file.is_video() {
-                        this.open(&file, cx);
-                    } else {
-                        this.viewing = Some(file.clone());
-                    }
-                    cx.notify();
-                }))
-                .child(picture)
-                .children(play)
-        };
-        let place = div().p(px(4.)).flex().flex_wrap().gap(px(4.));
-        match files {
-            [file] => {
-                let (width, height) = file.shape.unwrap_or((4, 3));
-                let (width, height) = (width.max(1) as f32, height.max(1) as f32);
-                let scale = (LARGE.0 / width).min(LARGE.1 / height);
-                // Very long ones are cut off instead of becoming a thin line.
-                let (width, height) = ((width * scale).max(140.), (height * scale).max(110.));
-                place.child(one(0, file, width, height, cx)).into_any_element()
-            }
-            files => {
-                let is_odd = files.len() % 2 == 1;
-                let tiles: Vec<_> = files
-                    .iter()
-                    .enumerate()
-                    .map(|(index, file)| {
-                        let is_wide = is_odd && index == 0;
-                        one(index, file, if is_wide { SMALL * 2. + 4. } else { SMALL }, SMALL, cx)
-                    })
-                    .collect();
-                place.w(px(SMALL * 2. + 12.)).children(tiles).into_any_element()
-            }
-        }
-    }
-
-    /// Says that a tile is a video, how long it is, and that it is on its way to the player.
-    fn play_mark(&self, file: &Attachment, height: f32) -> AnyElement {
-        let size = if height > 200. { 64. } else { 48. };
-        let ink = gpui_kit::hsla(0.07, 0.2, 0.12, 1.);
-        let face = if self.saving.contains(&file.id) {
-            div().child(progress_ring_on(("coming", number(file.id)), px(size * 0.42), ink))
-        } else {
-            // A triangle looks centred when it is a little to the right.
-            div().pl(px(size * 0.05)).child(Icon::Play.size(px(size * 0.36)).plain().text_color(ink))
-        };
-        let time = file.seconds.map(|seconds| {
-            div()
-                .absolute()
-                .right(px(9.))
-                .bottom(px(9.))
-                .px(px(8.))
-                .py(px(2.))
-                .rounded_full()
-                .bg(gpui_kit::black().opacity(0.55))
-                .text_size(px(11.5))
-                .line_height(px(17.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(gpui_kit::white())
-                .child(length(seconds as f32))
-        });
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .size(px(size))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(gpui_kit::white().opacity(0.92))
-                    .shadow_lg()
-                    .child(face),
-            )
-            .children(time)
-            .into_any_element()
-    }
-
-    fn file(&self, file: &Attachment, side: Side, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let ink = if side == Side::Mine { c.on_said } else { c.text };
-        let icon = match file.media.split('/').next() {
-            Some("video") => Icon::Video,
-            Some("image") => Icon::Attach,
-            _ => Icon::File,
-        };
-        let is_saving = self.saving.contains(&file.id);
-        let (open, shown) = (file.clone(), file.clone());
-        div()
-            .id(("sent-file", number(file.id)))
-            .role(Role::Button)
-            .aria_label(format!("Open {}", file.name))
-            .m(px(5.))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .w(px(290.))
-            .pl(px(12.))
-            .pr(px(6.))
-            .h(px(58.))
-            .rounded(px(15.))
-            .bg(ink.opacity(0.07))
-            .hover(|this| this.bg(ink.opacity(0.12)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.open(&open, cx);
-            }))
-            .child(match is_saving {
-                true => progress_ring(("saving", number(file.id)), px(22.), cx).into_any_element(),
-                false => icon.size(px(20.)).into_any_element(),
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_size(px(14.)).line_height(px(19.)).truncate().child(file.name.clone()))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(16.))
-                            .text_color(ink.opacity(0.65))
-                            .child(hub_app::words::size(file.size as i64)),
-                    ),
-            )
-            .child(Button::icon_only(("save", number(file.id)), Icon::Download, "Save it").on_click(cx.listener(
-                move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.save(&shown, cx);
-                },
-            )))
             .into_any_element()
     }
 
@@ -910,9 +868,9 @@ impl Conversation {
             .text_color(style.colors.text_secondary)
             .when(!is_open, |this| this.opacity(0.).group_hover(group, |this| this.opacity(1.)))
             // The menu has both of them, too.
-            .when(!self.is_narrow, |this| {
+            .when(self.room >= bubble::ROOM_FOR_TOOLS, |this| {
                 this.child(Button::icon_only(("react", id), Icon::Named("react"), "React").on_click(popup(true)))
-                    .child(Button::icon_only(("answer", id), Icon::Reply, "Answer").on_click(answer))
+                    .child(Button::icon_only(("answer", id), Icon::Reply, "Reply").on_click(answer))
             })
             .child(Button::icon_only(("more", id), Icon::More, "More").on_click(popup(false)))
             .into_any_element()
@@ -922,6 +880,7 @@ impl Conversation {
         &self,
         message: &Message,
         reactions: &[(String, Vec<hub_client::messenger::Address>)],
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = cx.style();
@@ -929,30 +888,45 @@ impl Conversation {
         let me = self.chats.read(cx).me();
         let pills = reactions.iter().enumerate().map(|(index, (emoji, people))| {
             let is_mine = me.is_some_and(|me| people.contains(&me));
+            let id = number(message.id).wrapping_add(index as u64);
+            // It goes by the time, because the list forgets what is out of view.
+            let since = self.reacted.get(&(message.id, emoji.clone())).map(Instant::elapsed);
+            let t = since.filter(|_| !cx.reduce_motion()).map_or(1., |since| since.as_secs_f32() / POP.as_secs_f32());
+            if t < 1. {
+                window.request_animation_frame();
+            }
+            let cheers = cheer(Cheer::Hearts, usize::from(t < 1.5 && emoji == QUICK[0]), pt(18.));
+            let sign = div()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(pt(18.))
+                .child(div().text_emoji(pt(15.) * pop(t.min(1.))).child(emoji.clone()))
+                .children(cheers);
             let (message, chosen) = (message.clone(), emoji.clone());
             let names = people.iter().filter_map(|person| Some(first_name(&self.chat.as_ref()?.member(*person)?.name)));
             let names: Vec<&str> = names.collect();
             div()
-                .id(("reaction", number(message.id).wrapping_add(index as u64)))
+                .id(("reaction", id))
                 .role(Role::Button)
                 .aria_label(format!("{emoji} from {}", names.join(", ")))
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .h(px(26.))
+                .h(high(26.))
                 .px(px(8.))
                 .rounded_full()
                 .bg(c.flyout)
                 .border_1()
                 .border_color(if is_mine { c.accent } else { c.card_border })
                 .shadow_sm()
-                .cursor_pointer()
                 .hover(|this| this.border_color(c.accent))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.react(&message, &chosen, cx);
                 }))
-                .child(div().text_emoji().text_size(px(15.)).line_height(px(20.)).child(emoji.clone()))
+                .child(sign)
                 .when(people.len() > 1, |this| {
                     this.child(div().text_caption(&style).text_color(c.text).child(people.len().to_string()))
                 })
@@ -967,26 +941,69 @@ impl Conversation {
             .into_any_element()
     }
 
-    fn writing(&self, writers: &[Writer], window: &Window, cx: &Context<Self>) -> AnyElement {
+    /// What AIs made a memo of. Whoever is in the chat can take it back, for all of them at once.
+    fn kept(&self, kept: &[&Kept], cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        window.request_animation_frame();
+        let c = &style.colors;
+        let [first, ..] = kept else { return div().into_any_element() };
+        let (id, memos) = (number(first.memo), kept.iter().map(|kept| kept.memo).collect::<Vec<_>>());
+        // Each of them keeps it for its own home.
+        let homes: Vec<String> = match &self.chat {
+            Some(chat) if chat.homes.len() > 1 => {
+                let homes = chat.homes.iter().filter(|home| kept.iter().any(|kept| kept.by.home == home.key));
+                homes.map(|home| home.name.clone()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let group = SharedString::from(format!("kept-{id}"));
+        let can_change = !self.is_gone() && self.chat.as_ref().is_some_and(|chat| chat.has_ai());
+        let forget = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
+            for memo in &memos {
+                this.chats.read(cx).say(this.id, Content::Forget { memo: *memo });
+            }
+        });
+        div()
+            .group(group.clone())
+            .max_w(bubble::widest(&style))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .pl(px(16.))
+            .pt(px(4.))
+            .text_caption(&style)
+            .text_color(c.text_tertiary)
+            .child(Icon::Named("bookmark").size(px(13.)).text_color(c.accent_text))
+            .child(div().min_w_0().line_clamp(2).child(match homes.is_empty() {
+                true => first.text.clone(),
+                false => format!("{} · {}", first.text, homes.join(", ")),
+            }))
+            .when(can_change, |this| {
+                let button =
+                    Button::icon_only(("forget", id), Icon::Close, "Delete from memory").small().on_click(forget);
+                this.child(div().flex_none().opacity(0.).group_hover(group, |this| this.opacity(1.)).child(button))
+            })
+            .appears(("kept", id))
+            .into_any_element()
+    }
+
+    fn writing(&self, writers: &[Writer], cx: &Context<Self>) -> AnyElement {
+        let style = cx.style();
         let is_ai = writers.iter().all(|writer| writer.is_ai);
         let side = if is_ai { Side::Ai } else { Side::Theirs };
         let names: Vec<&str> = writers.iter().map(|writer| first_name(&writer.name)).collect();
         let words = match names.as_slice() {
-            [name] => format!("{name} is writing"),
-            [names @ .., last] => format!("{} and {last} are writing", names.join(", ")),
+            [name] => format!("{name} is typing…"),
+            [names @ .., last] => format!("{} and {last} are typing…", names.join(", ")),
             [] => String::new(),
         };
         let front = match writers {
-            [writer] if writer.is_ai => ai_face(0, FACE, true),
+            [writer] if writer.is_ai => ai_face(0, writer.home.as_deref(), FACE, (Mood::Thinking, 0), cx),
             writers => {
                 let writer = writers.iter().find(|writer| !writer.is_ai);
                 let name = writer.map(|writer| writer.name.clone()).unwrap_or_default();
                 Avatar::new(name).of(writer.and_then(|writer| writer.person)).size(FACE).into_any_element()
             }
         };
-        let time = if cx.reduce_motion() { 0. } else { self.since.elapsed().as_secs_f32() };
         div()
             .w_full()
             .flex()
@@ -999,7 +1016,7 @@ impl Conversation {
                     .px(px(16.))
                     .py(px(10.))
                     .child(bubble::background(side, bubble::corners(side, true, true), 0., cx))
-                    .child(div().relative().child(bubble::dots(style.colors.text_secondary, time))),
+                    .child(div().relative().child(bubble::dots(style.colors.text_secondary))),
             )
             .child(div().text_caption(&style).text_color(style.colors.text_tertiary).child(words))
             .into_any_element()
@@ -1010,8 +1027,7 @@ impl Conversation {
         let style = cx.style();
         let c = &style.colors;
         let radius = px(20.);
-        let surface =
-            || div().rounded(radius).bg(c.flyout).border_1().border_color(c.flyout_border).shadow_lg().occlude();
+        let surface = || div().rounded(radius).on_glass(glass(radius).thick(0.6)).occlude();
         let quick = QUICK.iter().enumerate().map(|(index, emoji)| {
             let message = message.clone();
             div()
@@ -1023,11 +1039,8 @@ impl Conversation {
                 .justify_center()
                 .size(px(42.))
                 .rounded_full()
-                .cursor_pointer()
-                .text_emoji()
-                .text_size(px(25.))
-                .line_height(px(42.))
-                .hover(|this| this.bg(c.subtle_hover).text_size(px(30.)))
+                .text_emoji(pt(25.))
+                .hover(|this| this.bg(c.subtle_hover).text_emoji(pt(30.)))
                 .active(|this| this.bg(c.subtle_pressed))
                 .on_click(cx.listener(move |this, _, _, cx| this.react(&message, emoji, cx)))
                 .child(*emoji)
@@ -1048,7 +1061,6 @@ impl Conversation {
                     .justify_center()
                     .size(px(42.))
                     .rounded_full()
-                    .cursor_pointer()
                     .text_color(c.text_secondary)
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(cx.listener(|this, _, window, cx| this.show_all_emoji(window, cx)))
@@ -1058,7 +1070,7 @@ impl Conversation {
 
         type Act = fn(&mut Conversation, &Message, &mut Window, &mut Context<Conversation>);
         let mut acts: Vec<(Icon, &str, bool, Act)> =
-            vec![(Icon::Reply, "Answer", false, |this, message, window, cx| this.answer(message, window, cx))];
+            vec![(Icon::Reply, "Reply", false, |this, message, window, cx| this.answer(message, window, cx))];
         if let Body::Text { text, files, .. } = &message.body {
             if !text.is_empty() {
                 acts.push((Icon::Copy, "Copy", false, |this, message, _, cx| {
@@ -1067,21 +1079,27 @@ impl Conversation {
                     }
                     this.close_popup(cx);
                 }));
+                acts.push((Icon::Named("book"), "Add to memories", false, |this, message, _, cx| {
+                    if let Body::Text { text, .. } = &message.body {
+                        add_to_memories(text.clone(), cx);
+                    }
+                    this.close_popup(cx);
+                }));
             }
             if !files.is_empty() {
                 acts.push((Icon::Download, "Save", false, |this, message, _, cx| {
                     if let Body::Text { files, .. } = &message.body {
-                        files.iter().for_each(|file| this.save(file, cx));
+                        this.files.update(cx, |all, cx| files.iter().for_each(|file| all.save(file, cx)));
                     }
                     this.close_popup(cx);
                 }));
             }
             if message.is_mine && !text.is_empty() {
-                acts.push((Icon::Edit, "Change", false, |this, message, window, cx| this.edit(message, window, cx)));
+                acts.push((Icon::Edit, "Edit", false, |this, message, window, cx| this.edit(message, window, cx)));
             }
         }
         if message.is_mine {
-            acts.push((Icon::Undo, "Take back", true, |this, message, _, cx| this.take_back(message, cx)));
+            acts.push((Icon::Undo, "Delete for everyone", true, |this, message, _, cx| this.take_back(message, cx)));
         }
         let acts = acts.into_iter().map(|(icon, name, is_critical, act)| {
             let message = message.clone();
@@ -1092,10 +1110,9 @@ impl Conversation {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .h(px(38.))
+                .h(high(38.))
                 .px(px(13.))
                 .rounded(px(14.))
-                .cursor_pointer()
                 .text_body(&style)
                 .when(is_critical, |this| this.text_color(c.critical))
                 .hover(|this| this.bg(c.subtle_hover))
@@ -1117,7 +1134,7 @@ impl Conversation {
                 None => this.child(bar).when(!only_emoji, |this| this.child(menu)),
             })
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
-            .rise(("popup", number(message.id)), 0);
+            .appears(("popup", number(message.id)));
         // One's own messages are at the right edge, so theirs opens to the left.
         let anchor = if message.is_mine { gpui_kit::Anchor::TopRight } else { gpui_kit::Anchor::TopLeft };
         let _ = window;
@@ -1128,102 +1145,18 @@ impl Conversation {
                 .into_any_element(),
         )
     }
+}
 
-    /// A picture as large as the window.
-    fn viewer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let file = self.viewing.clone()?;
-        let size = window.viewport_size();
-        let (width, height) = file.shape.unwrap_or((4, 3));
-        let (width, height) = (width.max(1) as f32, height.max(1) as f32);
-        let room = (size.width / px(1.) - 120., size.height / px(1.) - 150.);
-        let scale = (room.0 / width).min(room.1 / height).min(1.5);
-        let picture = photo::photo(self.id, &file, true, px(14.), &self.pictures, window, cx);
-        let close = cx.listener(|this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-            this.viewing = None;
-            cx.notify();
-        });
-        let again = cx.listener(|this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-            this.viewing = None;
-            cx.notify();
-        });
-        let style = cx.style();
-        let saved = file.clone();
-        let content = div()
-            .id("viewer")
-            .occlude()
-            .w(size.width)
-            .h(size.height)
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(18.))
-            .bg(gpui_kit::black().opacity(0.86))
-            .on_click(close)
-            .child(
-                div()
-                    .id("viewed")
-                    .relative()
-                    .w(px(width * scale))
-                    .h(px(height * scale))
-                    .rounded(px(14.))
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(picture),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .text_body(&style)
-                    .text_color(gpui_kit::white().opacity(0.75))
-                    .child(file.name.clone())
-                    .child(Button::new("save-viewed", "Save").icon(Icon::Download).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.save(&saved, cx);
-                        },
-                    )))
-                    .child(Button::new("close-viewer", "Close").on_click(again)),
-            );
-        let content = content.rise_for(Duration::from_millis(160), 0., ("viewer", number(file.id)), 0);
-        Some(deferred(anchored().position(Point::default()).child(content)).with_priority(3).into_any_element())
+/// What the AI said in a message. Before it could show anything, that was only words.
+fn answer_in(message: &Message) -> Option<Arc<ChatAnswer>> {
+    match &message.body {
+        Body::Text { answer: Some(answer), .. } => Some(answer.clone()),
+        Body::Text { text, .. } if message.is_ai => Some(Arc::new(ChatAnswer::from(text.clone()))),
+        _ => None,
     }
 }
 
-/// A name that is not taken yet in this folder.
-fn free_path(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let name = &open::safe_name(name);
-    let (stem, ending) = match name.rsplit_once('.') {
-        Some((stem, ending)) => (stem, format!(".{ending}")),
-        None => (name.as_str(), String::new()),
-    };
-    let names = (1..).map(|count| if count == 1 { name.clone() } else { format!("{stem} ({count}){ending}") });
-    let mut paths = names.map(|name| folder.join(name));
-    paths.find(|path| !path.exists()).unwrap_or_else(|| folder.join(name))
-}
-
-fn between(words: SharedString, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let c = &style.colors;
-    div()
-        .w_full()
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .px(px(12.))
-                .py(px(4.))
-                .rounded_full()
-                .bg(c.subtle_hover)
-                .text_caption(&style)
-                .font_weight(FontWeight::MEDIUM)
-                .child(words),
-        )
-        .into_any_element()
-}
-
-fn aside(words: SharedString, cx: &App) -> AnyElement {
+pub fn aside(words: SharedString, cx: &App) -> AnyElement {
     let style = cx.style();
     let words = div().text_caption(&style).text_color(style.colors.text_tertiary).text_center().child(words);
     div().w_full().flex().justify_center().child(words).into_any_element()
@@ -1232,16 +1165,33 @@ fn aside(words: SharedString, cx: &App) -> AnyElement {
 fn new_line(cx: &App) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
-    let line = || div().flex_1().h(px(1.)).bg(c.waiting.opacity(0.5));
+    let line = || div().flex_1().h(px(1.)).bg(c.accent.opacity(0.35));
     div()
         .w_full()
         .flex()
         .items_center()
         .gap(px(12.))
         .child(line())
-        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(c.waiting_text).child("New"))
+        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(c.accent_text).child("New"))
         .child(line())
         .into_any_element()
+}
+
+/// Keeps the words of a message in the wiki of whoever selects this, where only they and their assistant see them.
+fn add_to_memories(text: String, cx: &mut App) {
+    const OF: Audience = Audience::Private;
+    let session = Account::session(cx);
+    let memo = online(cx, async move { session.add_wiki_memo(&NewWikiMemo { of: OF, text }).await });
+    cx.spawn(async move |cx| {
+        let memo = memo.await;
+        cx.update(|cx| match memo {
+            Ok(memo) => {
+                gone("Added to your memories", async move |session| session.forget_wiki_memo(OF, memo.id).await, cx)
+            }
+            Err(error) => did_not_work("Couldn't add this to your memories.", &error, cx),
+        });
+    })
+    .detach();
 }
 
 impl Render for Conversation {
@@ -1251,24 +1201,56 @@ impl Render for Conversation {
         self.look(window, cx);
         self.born.retain(|_, since| since.elapsed() < Duration::from_secs(1));
         let this = cx.entity();
-        let (popup, viewer) = (self.popup(window, cx), self.viewer(window, cx));
-        let trouble = self.trouble.clone().map(|words| {
-            div()
-                .id("trouble")
-                .w_full()
-                .max_w(px(WIDTH))
-                .pb(px(8.))
-                .text_caption(&style)
-                .text_color(c.critical)
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.trouble = None;
-                    cx.notify();
-                }))
-                .child(words)
+        // This cannot be done while the list draws its rows.
+        let folding: Vec<Uuid> = self
+            .answers
+            .iter()
+            .filter_map(|(id, (transcript, _))| {
+                transcript.update(cx, |transcript, _| transcript.folding()).map(|_| *id)
+            })
+            .collect();
+        for message in folding {
+            self.measure(message, cx);
+            window.request_animation_frame();
+        }
+        self.held.keep(&self.scroller, cx);
+        let popup = self.popup(window, cx);
+        let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
+        let photo_trouble = self.photo_trouble(cx);
+        let ended = match self.chat.as_deref() {
+            Some(chat) if chat.kind == ChatKind::Direct && (chat.gone || cut_off(chat).is_some()) => {
+                let home = others(chat).next().and_then(|other| other.home.as_deref()).unwrap_or("the other home");
+                Some(format!("Your home is no longer connected with {home}. You can still read old messages."))
+            }
+            Some(chat) if chat.gone => {
+                Some("You're no longer in this chat. You can still read old messages.".to_owned())
+            }
+            _ => None,
+        };
+        let requests =
+            self.chat.as_deref().filter(|_| ended.is_none()).map_or_else(Vec::new, |chat| requests(chat, cx));
+        let not_there = self.chat.as_deref().filter(|_| ended.is_none()).and_then(|chat| not_there(chat, cx));
+        let not_there = not_there.map(|words| div().pb(px(10.)).child(words));
+        let silence = self.chat.as_deref().filter(|_| ended.is_none()).and_then(silence);
+        if let Some(words) = &silence {
+            self.silence = words.clone().into();
+        }
+        let shown = transition("silence", if silence.is_some() { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
+        let silence = (shown > 0.).then(|| {
+            div().w_full().h(px(26.) * shown).overflow_hidden().opacity(shown).child(
+                div()
+                    .h(high(26.))
+                    .flex()
+                    .justify_center()
+                    .gap(px(7.))
+                    .text_caption(&style)
+                    .text_color(c.text_tertiary)
+                    .child(div().flex_none().pt(px(1.)).child(Icon::Home.size(px(14.)).text_color(c.text_tertiary)))
+                    .child(div().min_w_0().truncate().child(self.silence.clone())),
+            )
         });
-        let bottom = match self.is_gone() {
-            true => div()
+        let bottom = match ended {
+            Some(ended) => div()
                 .relative()
                 .w_full()
                 .rounded(px(25.))
@@ -1281,11 +1263,27 @@ impl Render for Conversation {
                         .text_center()
                         .text_body(&style)
                         .text_color(c.text_secondary)
-                        .child("You are not in this chat any more. You can still look back."),
+                        .child(ended),
                 )
                 .into_any_element(),
-            false => self.composer.clone().into_any_element(),
+            None => self.composer.clone().into_any_element(),
         };
+        let shown = MessageScroller::new("messages", self.scroller.clone(), move |index, window, cx| {
+            this.update(cx, |this, cx| this.row(index, window, cx))
+        })
+        .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
+        .with_jump_button_label("Jump to latest");
+        let inside = || div().w_full().max_w(px(WIDTH));
+        let below = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px(px(24.))
+            .pb(px(16.))
+            .children(trouble.map(|trouble| inside().occlude().child(trouble)))
+            .children(photo_trouble.map(|trouble| inside().occlude().child(trouble)))
+            .child(inside().children(requests).children(not_there).children(silence).child(bottom));
         let (glow, line) = (c.selected, c.selected_border);
         div()
             .id("conversation")
@@ -1300,28 +1298,7 @@ impl Render for Conversation {
                 let files = paths.paths().iter().filter(|path| path.is_file()).cloned().map(Source::File).collect();
                 this.composer.update(cx, |composer, cx| composer.add(files, window, cx));
             }))
-            .child(
-                div().flex_1().min_h_0().w_full().child(
-                    MessageScroller::new("messages", self.scroller.clone(), move |index, window, cx| {
-                        this.update(cx, |this, cx| this.row(index, window, cx))
-                    })
-                    .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
-                    .with_jump_button_label("Go to the newest")
-                    .size_full(),
-                ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .px(px(24.))
-                    .pb(px(16.))
-                    .children(trouble)
-                    .child(div().w_full().max_w(px(WIDTH)).child(bottom)),
-            )
+            .child(floats_below(messages("all", &self.scroller, shown, hub_chat_ui::look::jump(&style)), below))
             .children(popup)
             .children(viewer)
     }

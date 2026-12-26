@@ -10,6 +10,7 @@
 //!   epochs can be deleted at once.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use hub_crypto::account::AccountKey;
 use hub_protocol::chats::{Change, PublicIdentity};
@@ -29,6 +30,7 @@ use openmls_traits::{
     types::SignatureScheme,
 };
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::{
     Error,
@@ -55,7 +57,21 @@ pub struct Device {
     signer: DeviceSigner,
     public_key: Vec<u8>,
     groups: HashMap<Uuid, MlsGroup>,
+    /// The keys to signals from before the last changes of each group, which may still be on their way, and when each
+    /// change was.
+    before: HashMap<Uuid, Vec<(Instant, u64, Secret)>>,
+    /// Which epoch each group is in, as the hub calls it: the number of the letter that began it. The group itself only
+    /// counts its changes, and a hub that was restored from a backup may come to the same count with other changes.
+    epochs: HashMap<Uuid, u64>,
 }
+
+/// Something only the devices of one epoch know.
+pub type Secret = Zeroizing<[u8; 32]>;
+
+const SIGNALS: &str = "private home hub signals v1";
+/// The hub forgets signals after this long.
+const ON_THE_WAY: Duration = Duration::from_secs(60);
+const CALLS: &str = "private home hub calls v1";
 
 struct DeviceSigner(Vec<u8>);
 
@@ -116,6 +132,8 @@ impl Device {
             signer: DeviceSigner(private_key),
             public_key,
             groups: HashMap::new(),
+            before: HashMap::new(),
+            epochs: HashMap::new(),
         })
     }
 
@@ -137,12 +155,78 @@ impl Device {
         })
     }
 
+    /// A key that every device in the chat works out for itself, for as long as the group stays as it is.
+    fn secret(&mut self, chat: Uuid, purpose: &str, context: &[u8]) -> Result<Secret, Error> {
+        self.group(chat)?;
+        let group = self.groups.get(&chat).ok_or(Error::NotInChat)?;
+        let secret = group.export_secret(self.provider.crypto(), purpose, context, 32).map_err(broken)?;
+        let secret = secret.as_slice().try_into().map_err(|_| Error::Keys)?;
+        Ok(Zeroizing::new(secret))
+    }
+
+    /// The key to a call in this chat, and after how many changes of the group.
+    pub fn call_key(&mut self, chat: Uuid, call: Uuid) -> Result<(u64, Secret), Error> {
+        Ok((self.changes(chat)?, self.secret(chat, CALLS, call.as_bytes())?))
+    }
+
+    /// The key to signals, and the epoch it belongs to.
+    pub fn signal_key(&mut self, chat: Uuid) -> Result<(u64, Secret), Error> {
+        Ok((self.epoch(chat)?, self.secret(chat, SIGNALS, chat.as_bytes())?))
+    }
+
+    /// The same for an epoch that may have ended a moment ago.
+    pub fn signal_key_of(&mut self, chat: Uuid, epoch: u64) -> Result<Secret, Error> {
+        let (now, secret) = self.signal_key(chat)?;
+        if now == epoch {
+            return Ok(secret);
+        }
+        let before = self.before.get(&chat).and_then(|all| all.iter().find(|(_, before, _)| *before == epoch));
+        before.map(|(.., secret)| secret.clone()).ok_or(Error::Forged("something from another time"))
+    }
+
+    /// Right before the group changes.
+    fn remember_signal_key(&mut self, chat: Uuid) {
+        if let Ok(secret) = self.signal_key(chat) {
+            self.keep_signal_key(chat, secret);
+        }
+    }
+
+    fn keep_signal_key(&mut self, chat: Uuid, (epoch, secret): (u64, Secret)) {
+        let all = self.before.entry(chat).or_default();
+        // Right after a chat begins, it changes a few times in a second.
+        all.retain(|(ended, ..)| ended.elapsed() < ON_THE_WAY);
+        all.push((Instant::now(), epoch, secret));
+    }
+
+    /// The public key of a device.
+    pub fn sender(&mut self, chat: Uuid, address: Address, device: Uuid) -> Result<Vec<u8>, Error> {
+        for leaf in self.group(chat)?.members() {
+            let certificate = certificate(leaf.credential.serialized_content())?;
+            if (certificate.address, certificate.device) == (address, device) {
+                return Ok(leaf.signature_key);
+            }
+        }
+        Err(Error::NotInChat)
+    }
+
     pub fn is_in(&mut self, chat: Uuid) -> bool {
         self.group(chat).is_ok_and(|group| group.is_active())
     }
 
-    pub fn epoch(&mut self, chat: Uuid) -> Result<u64, Error> {
+    /// How often the group has changed.
+    pub fn changes(&mut self, chat: Uuid) -> Result<u64, Error> {
         Ok(self.group(chat)?.epoch().as_u64())
+    }
+
+    /// The epoch the group is in. No hub takes something for epoch zero, unless it is the first one.
+    pub fn epoch(&mut self, chat: Uuid) -> Result<u64, Error> {
+        self.group(chat)?;
+        Ok(self.epochs.get(&chat).copied().unwrap_or(0))
+    }
+
+    /// Notes the number of the letter after which the group is as it is now.
+    pub fn set_epoch(&mut self, chat: Uuid, epoch: u64) {
+        self.epochs.insert(chat, epoch);
     }
 
     pub fn state(&mut self, chat: Uuid) -> Result<ChatState, Error> {
@@ -183,7 +267,8 @@ impl Device {
 
     fn change(&self, chat: Uuid, state: &ChatState, info: Vec<u8>, devices: Vec<Uuid>) -> Result<Change, Error> {
         let door = envelope::seal(self.provider.crypto(), Purpose::Door, chat, &state.members, &info)?;
-        Ok(Change { door, members: state.accounts(), devices })
+        let expected = state.asked.iter().filter_map(|asked| Some(asked.ai.as_ref()?.address)).collect();
+        Ok(Change { door, members: state.addresses(), devices, expected })
     }
 
     /// Comes into a chat through its door. If the hub refuses the letter, call [`Device::forget`] and try again.
@@ -323,7 +408,7 @@ impl Device {
 
     /// The hub took the change that was prepared.
     pub fn confirm(&mut self, chat: Uuid) -> Result<(), Error> {
-        self.group(chat)?;
+        self.remember_signal_key(chat);
         let Self { provider, groups, .. } = self;
         groups.get_mut(&chat).ok_or(Error::NotInChat)?.merge_pending_commit(&*provider).map_err(broken)
     }
@@ -337,6 +422,7 @@ impl Device {
     }
 
     pub fn forget(&mut self, chat: Uuid) -> Result<(), Error> {
+        self.epochs.remove(&chat);
         if self.group(chat).is_ok() {
             let Self { provider, groups, .. } = self;
             if let Some(mut group) = groups.remove(&chat) {
@@ -358,6 +444,7 @@ impl Device {
     /// Opens a letter from another device and takes over what it changes. `leaving` are members who want to go.
     pub fn open(&mut self, chat: Uuid, data: &[u8], leaving: &[Address]) -> Result<Opened, Error> {
         let before = self.state(chat)?;
+        let signal_key = self.signal_key(chat)?;
         let Self { provider, groups, .. } = self;
         let group = groups.get_mut(&chat).ok_or(Error::NotInChat)?;
         let message = MlsMessageIn::tls_deserialize_exact(data).map_err(broken)?;
@@ -378,7 +465,7 @@ impl Device {
             return Err(Error::Forged("a device that did not come through the door"));
         }
         if comes_in && before != after {
-            return Err(Error::Forged("a change by somebody at the door"));
+            return Err(Error::Forged("a change by someone at the door"));
         }
         before.may_become(&after, author.address, leaving)?;
         if let Some(leaf) = staged.update_path_leaf_node() {
@@ -394,6 +481,7 @@ impl Device {
             check_device(&after, leaf.credential.serialized_content(), &leaf.signature_key)?;
         }
         group.merge_staged_commit(&*provider, *staged).map_err(broken)?;
+        self.keep_signal_key(chat, signal_key);
         Ok(Opened::Changed { by: author.address, before: before.into() })
     }
 
@@ -464,7 +552,7 @@ fn certificate(credential: &[u8]) -> Result<Certificate, Error> {
 fn check_device(state: &ChatState, credential: &[u8], device_key: &[u8]) -> Result<(), Error> {
     let certificate = certificate(credential)?;
     let member =
-        state.member(certificate.address).ok_or(Error::Forged("a device of somebody who is not in the chat"))?;
+        state.member(certificate.address).ok_or(Error::Forged("a device of someone who is not in the chat"))?;
     if certificate.is_valid(&member.identity, device_key) {
         Ok(())
     } else {
@@ -477,6 +565,7 @@ mod tests {
     use super::*;
     use crate::state::{ChatKind, Member, MemberRole};
     use hub_protocol::{Bytes, HubKey, chats::Sealed};
+    use jiff::Timestamp;
 
     struct Person {
         key: AccountKey,
@@ -494,12 +583,18 @@ mod tests {
         }
 
         fn member(&self, role: MemberRole) -> Member {
-            Member { address: self.address, name: "Somebody".into(), identity: self.device().identity.public(), role }
+            Member {
+                address: self.address,
+                name: "Someone".into(),
+                home: "Home".into(),
+                identity: self.device().identity.public(),
+                role,
+            }
         }
     }
 
     fn key_of(door: &Sealed, person: &Person) -> Option<Bytes> {
-        door.keys.iter().find(|key| key.account == person.address.account).map(|key| key.key.clone())
+        door.keys.iter().find(|key| key.address == person.address).map(|key| key.key.clone())
     }
 
     fn join(device: &mut Device, chat: Uuid, door: &Sealed, person: &Person) -> Result<Changed, Error> {
@@ -521,7 +616,13 @@ mod tests {
             kind: ChatKind::Group,
             title: "Family".into(),
             emoji: String::new(),
+            photo: None,
             members: vec![alice.member(MemberRole::Admin), bob.member(MemberRole::Member)],
+            asked: Vec::new(),
+            link: None,
+            group: None,
+            changed: Timestamp::now(),
+            newer: Default::default(),
         };
         let mut alice_pc = alice.device();
         let door = alice_pc.create(chat, &state).unwrap().door;
@@ -578,7 +679,18 @@ mod tests {
         let bob = Person::new();
         let chat = Uuid::new_v4();
         let members = vec![alice.member(MemberRole::Member), bob.member(MemberRole::Member)];
-        let state = ChatState { kind: ChatKind::Direct, title: String::new(), emoji: String::new(), members };
+        let state = ChatState {
+            kind: ChatKind::Direct,
+            title: String::new(),
+            emoji: String::new(),
+            photo: None,
+            members,
+            asked: Vec::new(),
+            link: None,
+            group: None,
+            changed: Timestamp::now(),
+            newer: Default::default(),
+        };
         let mut alice_pc = alice.device();
         let door = alice_pc.create(chat, &state).unwrap().door;
         let id = Uuid::new_v4();

@@ -11,7 +11,9 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 use hub_ai::Content;
-use image::{DynamicImage, GenericImageView, RgbaImage, codecs::jpeg::JpegEncoder};
+use hub_protocol::papers::Page;
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, RgbaImage, codecs::jpeg::JpegEncoder};
+use jiff::civil::Date;
 use mail_parser::MessageParser;
 
 /// Enough to read the small print on a page of A4, and about as much as models look at.
@@ -27,11 +29,11 @@ const MOST_UNPACKED: u64 = 50 << 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LetterError {
-    #[error("{0} is not something the hub can read. Photos, PDFs, Word documents, saved emails and text work")]
+    #[error("The hub can't read {0}. Photos, PDFs, Word documents, saved emails and text files are supported")]
     Unknown(String),
-    #[error("{0} is damaged or locked with a password")]
+    #[error("{0} is damaged or password-protected")]
     Damaged(String),
-    #[error("There is nothing in it to read")]
+    #[error("There is no text in it")]
     Empty,
 }
 
@@ -40,6 +42,16 @@ pub struct Sheet {
     pub name: String,
     pub mime: String,
     pub bytes: Vec<u8>,
+}
+
+impl Sheet {
+    fn ending(&self) -> String {
+        self.name.rsplit_once('.').map(|(_, ending)| ending.to_lowercase()).unwrap_or_default()
+    }
+
+    pub fn is_email(&self) -> bool {
+        self.mime == "message/rfc822" || self.ending() == "eml"
+    }
 }
 
 /// What a model gets to see of a letter.
@@ -76,13 +88,27 @@ impl Letter {
         texts.collect::<Vec<_>>().join("\n\n")
     }
 
+    /// The same for people.
+    pub fn pages(self) -> Vec<Page> {
+        let page = |content| match content {
+            Content::Text { text } => Page::Text { text },
+            Content::Image { data, .. } => {
+                let picture = BASE64_STANDARD.decode(data).unwrap_or_default();
+                let size = ImageReader::with_format(Cursor::new(&picture), ImageFormat::Jpeg).into_dimensions();
+                let shape = size.map_or(1., |(width, height)| width as f32 / height.max(1) as f32);
+                Page::Picture { picture: picture.into(), shape }
+            }
+        };
+        self.content.into_iter().map(page).collect()
+    }
+
     fn add(&mut self, sheet: &Sheet, depth: usize) -> Result<(), LetterError> {
         let damaged = || LetterError::Damaged(sheet.name.clone());
-        let ending = sheet.name.rsplit_once('.').map(|(_, ending)| ending.to_lowercase()).unwrap_or_default();
+        let ending = sheet.ending();
         let is = |mime: &str, endings: &[&str]| sheet.mime == mime || endings.contains(&ending.as_str());
         if sheet.bytes.starts_with(b"%PDF") || is("application/pdf", &["pdf"]) {
             self.add_pdf(&sheet.bytes).ok_or_else(damaged)
-        } else if is("message/rfc822", &["eml"]) {
+        } else if sheet.is_email() {
             self.add_mail(&sheet.bytes, depth).ok_or_else(damaged)
         } else if ending == "docx" {
             let text = word(&sheet.bytes).ok_or_else(damaged)?;
@@ -157,7 +183,7 @@ impl Letter {
             text += &format!("From: {name}\n");
         }
         if let Some(date) = mail.date() {
-            text += &format!("Date: {}\n", date.to_rfc3339());
+            text += &sent(&date);
         }
         if let Some(subject) = mail.subject() {
             text += &format!("Subject: {subject}\n");
@@ -212,6 +238,13 @@ fn word(bytes: &[u8]) -> Option<String> {
     Some(text)
 }
 
+/// When an email was written, on the clock of whoever wrote it.
+fn sent(date: &mail_parser::DateTime) -> String {
+    let day = Date::new(date.year as i16, date.month as i8, date.day as i8);
+    let day = day.map(|day| day.at(date.hour as i8, date.minute as i8, 0, 0));
+    day.map(|day| format!("Date: {}\n", day.strftime("%A %-d %B %Y, %H:%M"))).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,7 +262,8 @@ mod tests {
         let letter = Letter::open(vec![sheet("Tur.eml", "", mail.as_bytes())]).unwrap();
         assert!(letter.is_text());
         let text = letter.text();
-        for part in ["Skolen, post@skolen.example", "2027-01-04", "Subject: Tur", "på tur", "regntøy"] {
+        for part in ["Skolen, post@skolen.example", "Monday 4 January 2027, 09:00", "Subject: Tur", "på tur", "regntøy"]
+        {
             assert!(text.contains(part), "{part} is missing in {text}");
         }
     }

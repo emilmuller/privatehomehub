@@ -1,24 +1,30 @@
 //! Where the home is. The owner says it once, and everything that depends on it reads it from there: the AI, the
 //! calendar, and the light in the picture of the house.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::StatusCode,
-    routing::get,
+    routing::{get, put},
 };
-use hub_home::Home;
-use hub_protocol::Location;
-use hub_web::{ApiError, Owner, SignedIn};
+use hub_home::{Entry, Home, Journal, PrivateHomes};
+use hub_protocol::{Audience, ChangePlace, Location, NewPlace, SavePlace, SavedPlace};
+use hub_vault::SignedInDevice;
+use hub_web::{Administrator, ApiError, SignedIn};
 use reqwest::Client;
 use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::app::App;
 
 pub fn router() -> Router<App> {
-    Router::new().route("/home/location", get(location).put(set_location)).route("/locations", get(search))
+    Router::new()
+        .route("/home/location", get(location).put(set_location))
+        .route("/locations", get(search))
+        .route("/places", get(places).post(save_place))
+        .route("/places/{id}", put(change_place).delete(remove_place))
 }
 
 async fn location(State(home): State<Home>, _: SignedIn) -> Result<Json<Option<Location>>, ApiError> {
@@ -27,16 +33,110 @@ async fn location(State(home): State<Home>, _: SignedIn) -> Result<Json<Option<L
 
 async fn set_location(
     State(home): State<Home>,
-    _: Owner,
+    _: Administrator,
     Json(mut location): Json<Location>,
 ) -> Result<StatusCode, ApiError> {
-    location.address = location.address.split_whitespace().collect::<Vec<_>>().join(" ");
+    location.address = tidy(&location.address);
     if !location.is_on_earth() || location.address.is_empty() || location.address.len() > 500 {
         return Err(ApiError::bad_request("a location needs an address and coordinates on Earth"));
     }
     location.country = location.country.and_then(|country| country_code(&country));
     home.set_location(&location).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Those of the family, and those that only this person or their circles can see.
+async fn places(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn { device: me, .. }: SignedIn,
+) -> Result<Json<Vec<SavedPlace>>, ApiError> {
+    let family = home.places().await?.into_iter().map(|place| (Audience::Home, place));
+    let mut all: Vec<_> = family.collect();
+    for (audience, own) in private.reach(me.user_id, me.person_id).await? {
+        all.extend(own.home.places().await?.into_iter().map(|place| (audience, place)));
+    }
+    let all = all.into_iter().map(|(audience, (id, place))| SavedPlace { id, audience, place });
+    let mut all: Vec<_> = all.collect();
+    all.sort_by_key(|saved| saved.place.name.to_lowercase());
+    Ok(Json(all))
+}
+
+async fn save_place(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn { device: me, .. }: SignedIn,
+    Json(SavePlace { audience, place }): Json<SavePlace>,
+) -> Result<Json<SavedPlace>, ApiError> {
+    let NewPlace { name, address, latitude, longitude, icon } = place;
+    let (name, icon) = (one_line(&name)?, known_icon(icon)?);
+    let place = NewPlace { name, address: tidy(&address), latitude, longitude, icon };
+    let on_earth = (-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude);
+    if !on_earth || place.address.len() > 500 {
+        return Err(ApiError::bad_request("a place needs coordinates on Earth"));
+    }
+    let home = match private.owner(audience, me.user_id, me.person_id)? {
+        Some(owner) => private.open(owner).await?.home,
+        None => home,
+    };
+    Ok(Json(SavedPlace { id: home.add_place(&place).await?, audience, place }))
+}
+
+async fn change_place(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn { device: me, .. }: SignedIn,
+    Path(id): Path<Uuid>,
+    Json(ChangePlace { name, icon }): Json<ChangePlace>,
+) -> Result<StatusCode, ApiError> {
+    let change = ChangePlace { name: one_line(&name)?, icon: known_icon(icon)? };
+    for home in homes(home, &private, &me).await? {
+        if home.change_place(id, &change).await? {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+    }
+    Err(ApiError::not_found())
+}
+
+async fn remove_place(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn { device: me, .. }: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    for home in homes(home, &private, &me).await? {
+        if home.remove_place(id).await? {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+    }
+    Err(ApiError::not_found())
+}
+
+/// Every database that this person may see, the family's first.
+async fn homes(home: Home, private: &PrivateHomes, me: &SignedInDevice) -> Result<Vec<Home>, ApiError> {
+    let own = private.reach(me.user_id, me.person_id).await?;
+    Ok(std::iter::once(home).chain(own.into_iter().map(|(_, own)| own.home)).collect())
+}
+
+fn tidy(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn one_line(name: &str) -> Result<String, ApiError> {
+    let name = tidy(name);
+    match name.len() {
+        1..=200 => Ok(name),
+        _ => Err(ApiError::bad_request("a place needs a name")),
+    }
+}
+
+/// Written in the one way that all apps know, so that they can look it up.
+fn known_icon(icon: Option<String>) -> Result<Option<String>, ApiError> {
+    let known = |icon: String| match hub_emoji::find(&icon) {
+        Some(emoji) => Ok(emoji.as_str().to_owned()),
+        None => Err(ApiError::bad_request("an icon must be one emoji, such as ⚽")),
+    };
+    icon.filter(|icon| !icon.is_empty()).map(known).transpose()
 }
 
 #[derive(Deserialize)]
@@ -46,39 +146,45 @@ struct Search {
 
 async fn search(
     State(map): State<Map>,
-    _: SignedIn,
+    SignedIn { device: me, .. }: SignedIn,
     Query(Search { search }): Query<Search>,
 ) -> Result<Json<Vec<Location>>, ApiError> {
-    Ok(Json(map.find(search.trim()).await?))
+    Ok(Json(map.find(me.user_id, search.trim()).await?))
 }
 
 /// Finds addresses with Photon, which searches OpenStreetMap. It is free for people who only look something up once
 /// in a while, which is all a hub ever does.
 #[derive(Clone)]
-pub struct Map(Arc<Client>);
+pub struct Map {
+    http: Client,
+    journal: Journal,
+}
 
 const PHOTON: &str = "https://photon.komoot.io";
 
 impl Map {
-    pub fn new() -> anyhow::Result<Self> {
+    pub fn new(journal: Journal) -> anyhow::Result<Self> {
         let http = Client::builder()
             .user_agent("PrivateHomeHub")
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(10))
             .build()?;
-        Ok(Self(Arc::new(http)))
+        Ok(Self { http, journal })
     }
 
-    async fn find(&self, words: &str) -> anyhow::Result<Vec<Location>> {
+    /// `who` typed these words, and only they see on the page Activity that somebody did.
+    async fn find(&self, who: Uuid, words: &str) -> anyhow::Result<Vec<Location>> {
         if words.is_empty() {
             return Ok(Vec::new());
         }
+        let said = Entry::hub("address", "Searched for an address").because("An address was typed");
+        self.journal.add(Some(who), said.sent("Photon", "What was typed, without who typed it"));
         let point = coordinates(words);
         let request = match point {
             Some((latitude, longitude)) => {
-                self.0.get(format!("{PHOTON}/reverse")).query(&[("lat", latitude), ("lon", longitude)])
+                self.http.get(format!("{PHOTON}/reverse")).query(&[("lat", latitude), ("lon", longitude)])
             }
-            None => self.0.get(format!("{PHOTON}/api")).query(&[("q", words), ("limit", "6")]),
+            None => self.http.get(format!("{PHOTON}/api")).query(&[("q", words), ("limit", "6")]),
         };
         let found = async { request.send().await?.error_for_status()?.json::<Found>().await }.await;
         let Some((latitude, longitude)) = point else { return Ok(found?.locations()) };
@@ -124,6 +230,9 @@ struct Geometry {
 
 #[derive(Deserialize)]
 struct Properties {
+    /// Such as `house`, `street`, `city` or `state`.
+    #[serde(rename = "type")]
+    kind: Option<String>,
     name: Option<String>,
     street: Option<String>,
     housenumber: Option<String>,
@@ -136,7 +245,24 @@ struct Properties {
 }
 
 impl Found {
-    fn locations(self) -> Vec<Location> {
+    /// Puts regions behind a town of the same name. The point of a region is somewhere in the middle of it, which can be
+    /// a mountain, while people who write `Las Palmas` mean the town.
+    fn towns_first(&mut self) {
+        let is = |feature: &Feature, kinds: &[&str]| {
+            feature.properties.kind.as_deref().is_some_and(|kind| kinds.contains(&kind))
+        };
+        let name = |feature: &Feature| feature.properties.name.as_deref().unwrap_or_default().to_lowercase();
+        let country = |feature: &Feature| feature.properties.countrycode.clone();
+        let towns: Vec<_> =
+            self.features.iter().filter(|it| is(it, &["city"])).map(|town| (name(town), country(town))).collect();
+        self.features.sort_by_key(|region| {
+            is(region, &["county", "state"])
+                && towns.iter().any(|(town, there)| town.contains(&name(region)) && *there == country(region))
+        });
+    }
+
+    fn locations(mut self) -> Vec<Location> {
+        self.towns_first();
         let mut locations: Vec<Location> = Vec::new();
         for Feature { geometry: Geometry { coordinates: [longitude, latitude] }, properties } in self.features {
             let country = properties.countrycode.as_deref().and_then(country_code);
@@ -181,6 +307,24 @@ impl Properties {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_town_comes_before_the_region_around_it() {
+        let found = |places: &[(&str, &str, &str)]| {
+            let feature = |(name, kind, country): &(&str, &str, &str)| {
+                serde_json::json!({ "geometry": { "coordinates": [0.0, 0.0] },
+                    "properties": { "name": name, "type": kind, "countrycode": country } })
+            };
+            let features: Vec<_> = places.iter().map(feature).collect();
+            let found: Found = serde_json::from_value(serde_json::json!({ "features": features })).unwrap();
+            found.locations().into_iter().map(|place| place.address).collect::<Vec<_>>()
+        };
+        let places = [("Las Palmas", "county", "ES"), ("Las Palmas de Gran Canaria", "city", "ES")];
+        assert_eq!(found(&places), ["Las Palmas de Gran Canaria", "Las Palmas"]);
+        // Somewhere else, a town with the name changes nothing.
+        let places = [("Troms", "county", "NO"), ("Troms", "city", "US"), ("Tromsø", "city", "NO")];
+        assert_eq!(found(&places)[0], "Troms");
+    }
 
     #[test]
     fn addresses_look_the_way_people_write_them_there() {

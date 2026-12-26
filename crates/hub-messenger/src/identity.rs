@@ -5,19 +5,13 @@ use aws_lc_rs::{
     signature::{KeyPair, ML_DSA_65, ML_DSA_65_SIGNING, PqdsaKeyPair, UnparsedPublicKey},
 };
 use hub_crypto::account::AccountKey;
-use hub_protocol::{Bytes, HubKey, chats::PublicIdentity};
+pub use hub_protocol::chats::Address;
+use hub_protocol::{Bytes, chats::PublicIdentity};
 use openmls_traits::{crypto::OpenMlsCrypto, types::HpkeKeyPair};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{Error, group::SUITE};
-
-/// Where to find somebody: a home and an account in it. Chats across homes only need this to work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Address {
-    pub home: HubKey,
-    pub account: Uuid,
-}
 
 /// The secret half of an identity. Every device of a person can work it out from the account key.
 pub struct Identity {

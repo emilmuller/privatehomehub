@@ -1,6 +1,6 @@
 //! What can be learned from a file without looking at the picture.
 
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, io::Read, ops::Range, path::Path};
 
 use hub_protocol::FileKind;
 use image::{ImageDecoder, ImageReader, metadata::Orientation};
@@ -9,6 +9,7 @@ use nom_exif::{EntryValue, ExifDateTime, ExifTag, GPSInfo, Metadata, TrackInfoTa
 
 use crate::{
     frame::Video,
+    moving::{hidden_video, name_in_photo, name_in_video},
     picture::{MAX_PICTURE, is_heif},
 };
 
@@ -20,6 +21,10 @@ pub struct Facts {
     pub place: Option<(f64, f64)>,
     /// How long a video is.
     pub seconds: Option<f64>,
+    /// Photos that move and their videos have this in common, if an iPhone made them.
+    pub live_name: Option<String>,
+    /// Where in a photo its video is, if another phone made it.
+    pub motion: Option<Range<u64>>,
 }
 
 /// Reads the facts stored inside a file. Files without any are fine.
@@ -38,6 +43,7 @@ pub fn facts(path: &Path) -> Facts {
             facts.place = exif.gps_info().and_then(place);
             facts.width = exif.get(ExifTag::ExifImageWidth).and_then(number);
             facts.height = exif.get(ExifTag::ExifImageHeight).and_then(number);
+            facts.live_name = name_in_photo(&exif);
         }
         Ok(Metadata::Track(track)) => {
             facts.taken_at = track.get(TrackInfoTag::CreateDate).and_then(timestamp);
@@ -50,8 +56,10 @@ pub fn facts(path: &Path) -> Facts {
     if let Ok(video) = File::open(path).map_err(Into::into).and_then(Video::open) {
         let (width, height) = video.size();
         (facts.width, facts.height, facts.seconds) = (Some(width), Some(height), Some(video.seconds()));
+        facts.live_name = name_in_video(path);
         return facts;
     }
+    facts.motion = hidden_video(path);
     if let Some(info) = heif_info(path) {
         (facts.width, facts.height) = (Some(info.width), Some(info.height));
         return facts;
@@ -119,9 +127,12 @@ pub fn kind(mime: &str, name: &str) -> (FileKind, String) {
         "webm" => "video/webm",
         "3gp" => "video/3gpp",
         "avi" => "video/x-msvideo",
-        "pdf" => "application/pdf",
-        "txt" => "text/plain",
-        _ => "",
+        "svg" => "image/svg+xml",
+        // The list has programs and plans of houses among its videos and pictures.
+        ending => mime_guess::from_ext(ending)
+            .first_raw()
+            .filter(|mime| !mime.starts_with("image/") && !mime.starts_with("video/"))
+            .unwrap_or_default(),
     };
     let sane = mime.len() < 100 && mime.contains('/') && mime.bytes().all(|b| b.is_ascii_graphic());
     let mime = match (sane && mime != "application/octet-stream", guess) {
@@ -148,6 +159,9 @@ mod tests {
         let of = |mime, name| kind(mime, name);
         assert_eq!(of("", "IMG_1.HEIC"), (FileKind::Photo, "image/heic".into()));
         assert_eq!(of("application/octet-stream", "a.mov"), (FileKind::Video, "video/quicktime".into()));
+        assert_eq!(of("", "a.pdf"), (FileKind::File, "application/pdf".into()));
+        assert_eq!(of("", "main.ts"), (FileKind::File, "application/octet-stream".into()));
+        assert_eq!(of("", "a.what"), (FileKind::File, "application/octet-stream".into()));
         assert_eq!(of("image/svg+xml", "a.svg").0, FileKind::File);
         assert_eq!(of("text/html\r\nX: y", "noending"), (FileKind::File, "application/octet-stream".into()));
     }

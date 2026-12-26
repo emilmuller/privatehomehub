@@ -8,6 +8,9 @@
 //! decides whether there is something to say.
 
 mod post;
+mod routes;
+mod shared;
+mod turns;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -17,23 +20,30 @@ use std::{
 };
 
 use anyhow::Context;
-use hub_agent::{Agents, Member, Room, Said, Spoken, calls};
+use hub_agent::{Agents, Amends, Happening, Kind, Located, Member, Minute, OtherAi, Room, Said, Shown, Spoken};
 use hub_crypto::account::AccountKey;
-use hub_live::Live;
-use hub_messages::{AiRoom, Messages, Sender};
-use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberView, Message, Messenger, Text};
-use hub_protocol::{Changed, HubKey, chats::Writing};
+use hub_live::{Live, To};
+use hub_map::Spot;
+use hub_messages::{AiRoom, Messages, PositionForAi, Sender};
+use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, MemberRole, MemberView, Message, Messenger};
+use hub_protocol::{
+    Changed, Circle, HubKey,
+    ai::{AnswerPart, ChatAnswer},
+    chats::{CHATS, CONTACTS, POSITIONS, Writing},
+};
 use hub_vault::Vault;
 use tokio::{
     sync::{
-        Mutex as Slow, Notify,
+        Mutex as Slow,
         broadcast::{Receiver, error::RecvError},
+        watch,
     },
     task::JoinSet,
 };
 use uuid::Uuid;
 
 use post::InHouse;
+pub use routes::router;
 
 /// People often send a thought in several pieces. The AI lets them finish.
 const PAUSE: Duration = Duration::from_millis(900);
@@ -41,7 +51,14 @@ const PAUSE: Duration = Duration::from_millis(900);
 const LONGEST_PAUSE: Duration = Duration::from_secs(12);
 const STILL_WRITING: Duration = Duration::from_secs(2);
 
-const NO_ANSWER: &str = "Sorry, I can't answer right now. Something is wrong on my side.";
+/// An AI of another home that is not heard of for this long does not hold up the others any more. Between homes it can take
+/// a moment until everybody has a message.
+const PATIENCE: Duration = Duration::from_secs(8);
+/// And neither does one that thinks for this long about whether there is anything to say.
+const LONGEST_THOUGHT: Duration = Duration::from_secs(60);
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+const NO_ANSWER: &str = "Sorry, I can't answer right now. Something went wrong.";
 
 /// Cheap to clone.
 #[derive(Clone)]
@@ -50,6 +67,8 @@ pub struct ChatAi(Arc<Inner>);
 struct Inner {
     messenger: Messenger<InHouse>,
     messages: Messages,
+    /// What it is to those who keep the chats.
+    me: Sender,
     agents: Agents,
     vault: Vault,
     live: Live,
@@ -57,6 +76,8 @@ struct Inner {
     busy: Mutex<HashSet<Uuid>>,
     turns: Mutex<JoinSet<()>>,
     rooms: Slow<HashMap<Uuid, AiRoom>>,
+    /// What each chat showed of what is kept from it, the last time that was compared with what is.
+    shown: Slow<HashMap<Uuid, Shown>>,
 }
 
 impl ChatAi {
@@ -72,32 +93,76 @@ impl ChatAi {
     ) -> anyhow::Result<Self> {
         let account = account_of(&key);
         let device = device_in(folder)?;
-        let post = InHouse { messages: messages.clone(), me: Sender { account, device } };
-        let file = folder.join(format!("{device}.chats"));
-        let messenger = Messenger::open(post, &file, Address { home, account }, device, &key)
-            .context("the AI's chats cannot be opened")?;
+        let address = Address { home, account };
+        let me = Sender { address, device };
+        let post = InHouse { messages: messages.clone(), me };
+        let file = folder.join(format!("{device}.letters"));
+        let messenger =
+            Messenger::open(post, &file, address, device, &key).context("the AI's chats cannot be opened")?;
         let rooms = messages.ai_rooms().await?.into_iter().map(|room| (room.chat, room)).collect();
-        let (busy, turns, rooms) = (Mutex::default(), Mutex::default(), Slow::new(rooms));
-        Ok(Self(Arc::new(Inner { messenger, messages, agents, vault, live, busy, turns, rooms })))
+        let (busy, turns, rooms, shown) = (Mutex::default(), Mutex::default(), Slow::new(rooms), Slow::default());
+        let this = Self(Arc::new(Inner { messenger, messages, me, agents, vault, live, busy, turns, rooms, shown }));
+        this.0.agents.join(Arc::new(shared::SharedChats::new(&this)));
+        Ok(this)
     }
 
     /// Takes part in chats, for as long as the hub runs.
     pub async fn work(self) {
-        let spoken = self.0.agents.spoken();
+        let (spoken, kept) = (self.0.agents.spoken(), self.0.agents.hear_what_is_kept());
         self.resume().await;
-        tokio::join!(self.0.messenger.run(), self.keep_up(), self.listen(), self.pass_on(spoken));
+        tokio::join!(self.0.messenger.run(), self.keep_up(), self.listen(), self.pass_on(spoken), self.minutes(kept));
     }
 
     async fn keep_up(&self) {
-        let mut changes = self.0.live.listen(self.0.messenger.me().account);
+        let mut changes = self.0.live.listen(self.0.messenger.me().account, None);
         while let Some(changed) = changes.next().await {
-            self.0.messenger.hear(&match changed {
+            let changed = match changed {
                 hub_live::Changed::Topics(topics) => {
                     Changed { topics: Some(topics.iter().map(|topic| topic.to_string()).collect()) }
                 }
                 hub_live::Changed::Everything => Changed { topics: None },
-            });
+            };
+            self.0.messenger.hear(&changed);
+            if changed.concerns(&[POSITIONS, CHATS, CONTACTS])
+                && let Err(error) = self.follow().await
+            {
+                tracing::error!("The AI does not know where people are: {error:#}");
+            }
         }
+    }
+
+    /// Passes on where those are who let the AI know, and who may hear of it.
+    async fn follow(&self) -> anyhow::Result<()> {
+        let sealed = self.0.messages.positions_for_ai().await?;
+        if sealed.is_empty() {
+            self.0.agents.set_whereabouts(Vec::new());
+            return Ok(());
+        }
+        let contacts = self.0.messages.contacts().await?;
+        // Nobody from another home counts as somebody the AI works for, whatever they can see.
+        let home = self.0.messenger.me().home;
+        let person = |who: Address| contacts.iter().find(|contact| contact.address == who && who.home == home);
+        let shared = sealed.into_iter().filter_map(|PositionForAi { chat, share, from, members, sealed }| {
+            let opened = self.0.messenger.open_for_ai(chat, share, &sealed);
+            let opened =
+                opened.inspect_err(|error| tracing::warn!("A position for the AI does not open: {error}")).ok()?;
+            let who = person(from)?;
+            // Whoever left the chat since then does not count any more.
+            let seen_by = opened.seen_by.iter().filter(|who| members.contains(who));
+            let position = opened.position;
+            Some(Located {
+                who: who.person?,
+                name: who.name.clone(),
+                seen_by: seen_by.filter_map(|who| person(*who)?.person).collect(),
+                until: opened.until,
+                spot: Spot { latitude: position.latitude, longitude: position.longitude },
+                accuracy: position.accuracy,
+                speed: position.speed,
+                at: position.at,
+            })
+        });
+        self.0.agents.set_whereabouts(shared.collect());
+        Ok(())
     }
 
     /// The AI goes on with what it planned in its chats.
@@ -164,6 +229,8 @@ impl ChatAi {
                 if let Err(error) = this.turn(chat).await {
                     tracing::warn!("The AI could not follow a chat: {error:#}");
                 }
+                // Somebody may have taken back what they said just when it was written down.
+                this.agree(chat).await;
                 let is_done = {
                     let heard = this.heard(chat).await;
                     let mut busy = this.busy();
@@ -203,58 +270,155 @@ impl ChatAi {
         self.0.messenger.view().borrow().chat(chat).filter(|chat| !chat.gone).cloned()
     }
 
+    /// Waits until the AIs of other homes that go first are done, and returns the chat as it is then, with the number
+    /// up to which it is the turn of this one. `None` if it is not in the chat any more.
+    async fn wait_for_turn(&self, id: Uuid, after: i64) -> Option<(Arc<ChatView>, i64)> {
+        let me = self.0.messenger.me();
+        let start = Instant::now();
+        let mut view = self.0.messenger.view();
+        let mut heard_of: HashMap<Address, Instant> = HashMap::new();
+        let mut given_up = HashSet::new();
+        loop {
+            view.mark_unchanged();
+            let chat = self.chat(id)?;
+            if chat.ais().count() < 2 {
+                let last = last_number(&chat);
+                return Some((chat, last));
+            }
+            // What the others said has to be here before what they have read counts.
+            let whole = self.0.messenger.up_to_date(id).or((start.elapsed() > LONGEST_THOUGHT).then_some(chat));
+            if let Some(chat) = whole {
+                let turn = turns::my_turn(&chat, me, after, &given_up);
+                if turn.waits_for.is_empty() || turn.has_words {
+                    return Some((chat, turn.until));
+                }
+                for ai in turn.waits_for {
+                    let growing = chat.growing.iter().find(|message| message.from == ai);
+                    let last = heard_of.entry(ai).or_insert_with(Instant::now);
+                    if growing.is_some() {
+                        *last = Instant::now();
+                    }
+                    let is_writing =
+                        growing.is_some_and(|message| matches!(message.body, Body::Text { answer: Some(_), .. }));
+                    if last.elapsed() > PATIENCE || (!is_writing && start.elapsed() > LONGEST_THOUGHT) {
+                        given_up.insert(ai);
+                        view.mark_changed();
+                    }
+                }
+            }
+            _ = tokio::time::timeout(LOOK_AGAIN, view.changed()).await;
+        }
+    }
+
     /// Listens to what is new in a chat and says something if there is something to say.
     async fn turn(&self, id: Uuid) -> anyhow::Result<()> {
-        self.pause(id).await;
-        let Some(chat) = self.chat(id) else { return Ok(()) };
-        let (known, after) = self.know(&chat).await?;
-        let last = last_number(&chat);
-        // Before anything else: whatever goes wrong with these, hearing them twice would be worse.
-        let known = AiRoom { heard: last, ..known };
-        self.remember(known.clone()).await?;
-        self.0.messenger.read(id, last)?;
-
-        let new = chat.messages.iter().filter(|message| message.number.is_some_and(|number| number > after));
-        let said: Vec<Said> = new.filter_map(said).collect();
-        if said.is_empty() || chat.me().is_none() {
-            return Ok(());
+        // The message that comes of it. Everybody sees it grow under the same id.
+        let letter = Uuid::now_v7();
+        if let Some(chat) = self.chat(id)
+            && chat.ais().count() > 1
+        {
+            self.0.messenger.think(id, letter);
         }
-        let room = self.room(&chat, &known).await?;
-        let is_called = said.iter().any(|said| calls(&said.text, &room.ai_name));
+        self.pause(id).await;
+        let done = self.listen_and_answer(id, letter).await;
+        // Nothing, if it has said something.
+        self.0.messenger.drop_reply(id, letter);
+        // Last, because the AIs of other homes go on from here.
+        if let Some(until) = done? {
+            self.0.messenger.read(id, until)?;
+        }
+        Ok(())
+    }
 
-        let speaks = Notify::new();
+    /// Returns up to where it has listened.
+    async fn listen_and_answer(&self, id: Uuid, letter: Uuid) -> anyhow::Result<Option<i64>> {
+        let after = match self.chat(id) {
+            Some(chat) => self.know(&chat).await?.1,
+            None => return Ok(None),
+        };
+        let Some((chat, until)) = self.wait_for_turn(id, after).await else { return Ok(None) };
+        // Somebody may have come in meanwhile.
+        let (known, after) = self.know(&chat).await?;
+        // Before anything else: whatever goes wrong with these, hearing them twice would be worse.
+        let known = AiRoom { heard: until, ..known };
+        self.remember(known.clone()).await?;
+
+        let is_new = |message: &&Message| message.number.is_some_and(|number| number > after && number <= until);
+        let me = self.0.messenger.me();
+        let said: Vec<Said> =
+            chat.messages.iter().filter(is_new).filter_map(|message| said(&chat, message, me)).collect();
+        if said.is_empty() || chat.me().is_none() {
+            return Ok(Some(until));
+        }
+        self.pass_to_people(&chat, &said).await;
+        let room = self.room(&chat, &known).await?;
+        let is_called = said.iter().any(|said| said.calls_you);
+
+        // By now people may be talking about something else.
+        let answers = || self.chat(id).filter(|now| said_since(now, until)).and_then(|_| last_said(&chat, until));
+        let (tell, so_far) = watch::channel(ChatAnswer::default());
+        let show = async |mut so_far: watch::Receiver<ChatAnswer>| {
+            while so_far.changed().await.is_ok() {
+                let answer = so_far.borrow_and_update().clone();
+                // Nobody asked, so it may still decide to say nothing.
+                let says = |part: &AnswerPart| !matches!(part, AnswerPart::Step { .. } | AnswerPart::Thought { .. });
+                if is_called || answer.parts.iter().any(says) {
+                    self.show(&known, letter, answers(), &answer);
+                }
+            }
+            std::future::pending::<()>().await;
+        };
         let answer = tokio::select! {
-            answer = self.0.agents.hear(room, said, || speaks.notify_one()) => answer,
-            () = self.write(id, &speaks) => return Ok(()),
+            answer = self.0.agents.hear(room, said, |answer| drop(tell.send(answer))) => answer,
+            () = show(so_far) => return Ok(Some(until)),
         };
         let answer = match answer {
             Ok(answer) => answer,
             Err(error) => {
                 tracing::warn!("The AI has no answer: {error:#}");
-                is_called.then(|| NO_ANSWER.to_owned())
+                is_called.then(|| NO_ANSWER.to_owned().into())
             }
         };
-        if let Some(text) = answer {
-            // By now people may be talking about something else.
-            let answers = self.chat(id).filter(|now| said_since(now, last)).and_then(|_| last_said(&chat));
-            self.say(&known, text, answers)?;
+        if let Some(answer) = answer {
+            self.say(&known, letter, answer, answers())?;
         }
-        Ok(())
+        Ok(Some(until))
     }
 
-    /// Shows that the AI is writing, from the moment it `speaks`. Never comes to an end by itself.
-    async fn write(&self, chat: Uuid, speaks: &Notify) {
-        speaks.notified().await;
-        loop {
-            self.0.messenger.tell_writing(chat).await;
-            tokio::time::sleep(Duration::from_secs(1)).await;
+    /// The AI may wait for this elsewhere, because somebody who is in this chat asked it to.
+    async fn pass_to_people(&self, chat: &ChatView, said: &[Said]) {
+        let home = self.0.messenger.me().home;
+        for member in people(chat).filter(|member| member.address.home == home) {
+            let title = shared::title_for(chat, member.address);
+            let words = said.iter().filter(|said| said.kind == Kind::Words).map(|said| Happening {
+                kind: "message".into(),
+                text: format!("{} wrote in the chat “{title}”: {}", said.name, said.in_full()),
+                chat: Some(chat.id),
+                thing: None,
+                private: true,
+                is_new: true,
+            });
+            self.0.agents.happened(To::User(member.address.account), words.collect()).await;
         }
     }
 
-    fn say(&self, known: &AiRoom, text: String, answers: Option<Uuid>) -> anyhow::Result<()> {
-        // What it says may rest on what was said before somebody came in.
-        if let Some(chat) = self.chat(known.chat).filter(|chat| may_know(known, chat)) {
-            self.0.messenger.say(chat.id, Content::Text(Text { text, answers, files: Vec::new() }))?;
+    /// The chat, unless somebody came in who was not there for everything that an answer may rest on.
+    fn chat_that_may_know(&self, known: &AiRoom) -> Option<Arc<ChatView>> {
+        self.chat(known.chat).filter(|chat| may_know(known, chat))
+    }
+
+    /// Lets everybody in the chat see how far an answer is.
+    fn show(&self, known: &AiRoom, letter: Uuid, answers: Option<Uuid>, answer: &ChatAnswer) {
+        match self.chat_that_may_know(known) {
+            Some(chat) => self.0.messenger.tell_reply(chat.id, letter, answers, answer),
+            None => self.0.messenger.drop_reply(known.chat, letter),
+        }
+    }
+
+    fn say(&self, known: &AiRoom, letter: Uuid, reply: ChatAnswer, answers: Option<Uuid>) -> anyhow::Result<()> {
+        match self.chat_that_may_know(known) {
+            Some(chat) => self.0.messenger.say_as(chat.id, letter, Content::Reply { answers, reply })?,
+            None => self.0.messenger.drop_reply(known.chat, letter),
         }
         Ok(())
     }
@@ -262,16 +426,96 @@ impl ChatAi {
     /// What it says by itself, such as reminders.
     async fn pass_on(&self, mut spoken: Receiver<Spoken>) {
         loop {
-            let Spoken { memory, text } = match spoken.recv().await {
+            let Spoken { memory, answer } = match spoken.recv().await {
                 Ok(spoken) => spoken,
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => return,
             };
             let known = self.0.rooms.lock().await.values().find(|room| room.memory == memory).cloned();
-            if let Some(Err(error)) = known.map(|known| self.say(&known, text, None)) {
+            if let Some(Err(error)) = known.map(|known| self.say(&known, Uuid::now_v7(), answer, None)) {
                 tracing::warn!("The AI could not say something: {error:#}");
             }
         }
+    }
+
+    /// Looks at once for what is worth keeping in a chat, without waiting until it is quiet.
+    pub async fn look_over(&self, chat: Uuid) -> anyhow::Result<()> {
+        let known = self.0.rooms.lock().await.get(&chat).cloned();
+        let (Some(chat), Some(known)) = (self.chat(chat), known) else { return Ok(()) };
+        self.0.agents.look_over(self.room(&chat, &known).await?).await
+    }
+
+    /// Lets everybody in a chat see what is kept from it, and forgets what they take back.
+    async fn minutes(&self, mut kept: Receiver<Uuid>) {
+        let mut view = self.0.messenger.view();
+        let mut seen: HashMap<Uuid, Arc<ChatView>> = HashMap::new();
+        loop {
+            let chats = view.borrow_and_update().chats.clone();
+            for chat in chats {
+                let is_new = seen.get(&chat.id).is_none_or(|seen| !Arc::ptr_eq(seen, &chat));
+                // Mostly nothing of that has changed.
+                if is_new && self.0.shown.lock().await.get(&chat.id) != Some(&shown(&chat, self.0.messenger.me())) {
+                    self.agree(chat.id).await;
+                }
+                seen.insert(chat.id, chat);
+            }
+            tokio::select! {
+                changed = view.changed() => if changed.is_err() { return },
+                chat = kept.recv() => match chat {
+                    Ok(chat) => self.agree(chat).await,
+                    Err(RecvError::Lagged(_)) => {
+                        self.0.shown.lock().await.clear();
+                        seen.clear();
+                        view.mark_changed();
+                    }
+                    Err(RecvError::Closed) => return,
+                },
+            }
+        }
+    }
+
+    async fn agree(&self, chat: Uuid) {
+        if let Err(error) = self.try_to_agree(chat).await {
+            tracing::error!("What is kept from a chat is not what people see there: {error:#}");
+        }
+    }
+
+    async fn try_to_agree(&self, id: Uuid) -> anyhow::Result<()> {
+        // One after the other, so that nothing is said twice.
+        let mut all = self.0.shown.lock().await;
+        let known = self.0.rooms.lock().await.get(&id).cloned();
+        let (Some(chat), Some(known)) = (self.chat(id), known) else { return Ok(()) };
+        if chat.me().is_none() || !may_know(&known, &chat) {
+            return Ok(());
+        }
+        let now = shown(&chat, self.0.messenger.me());
+        let Amends { new, gone } = self.0.agents.agree(&self.room(&chat, &known).await?, &now).await?;
+        all.insert(id, now);
+        for memo in gone {
+            self.0.messenger.say(id, Content::Forget { memo })?;
+        }
+        for Minute { message, memo, text } in new {
+            // It may be so old that it is not there any more.
+            if chat.messages.iter().any(|known| known.id == message) {
+                self.0.messenger.say(id, Content::Kept { message, memo, text })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Under which ids the AI keeps what it remembers of its chats.
+    pub async fn memories(&self) -> Vec<Uuid> {
+        self.0.rooms.lock().await.values().map(|room| room.memory).collect()
+    }
+
+    /// What the AI remembers of a chat, for somebody with an account here who is in it. Nobody gets it while somebody is
+    /// in the chat who was not there for all of it.
+    async fn memory_for(&self, chat: Uuid, account: Uuid) -> Option<Uuid> {
+        let chat = self.chat(chat)?;
+        let address = Address { account, ..self.0.messenger.me() };
+        people(&chat).find(|member| member.address == address)?;
+        let rooms = self.0.rooms.lock().await;
+        rooms.get(&chat.id).filter(|known| may_know(known, &chat)).map(|known| known.memory)
     }
 
     // What it knows about each chat
@@ -279,7 +523,7 @@ impl ChatAi {
     /// The chat as the AI knows it, and the number of the last letter it is not told about. With somebody new in the
     /// chat it starts afresh, so that it cannot tell them what was said before they came.
     async fn know(&self, chat: &ChatView) -> anyhow::Result<(AiRoom, i64)> {
-        let people = people(chat).map(|member| member.address.account).collect();
+        let people = people(chat).map(|member| member.address).collect();
         let known = self.0.rooms.lock().await.get(&chat.id).cloned();
         Ok(match known {
             Some(known) if may_know(&known, chat) => {
@@ -288,10 +532,17 @@ impl ChatAi {
             }
             before => {
                 if let Some(before) = &before {
-                    self.0.agents.forget_room(before.memory).await?;
+                    self.0.agents.forget_all_of(before.memory).await?;
                 }
-                let came = chat.messages.iter().rfind(|m| matches!(m.body, Body::Event(Event::Added { .. })));
-                let heard = before.map_or(0, |before| before.heard);
+                // The AI too: when it was here before, its device can still open what was said without it.
+                let me = self.0.messenger.me();
+                let came = chat.messages.iter().rfind(|message| match &message.body {
+                    Body::Event(Event::Added { .. }) => true,
+                    Body::Event(Event::AiCame { ai, .. }) => ai.as_ref().is_some_and(|ai| ai.address == me),
+                    _ => false,
+                });
+                // Whoever comes in has read everything that was said before, and that holds for an AI that comes back.
+                let heard = before.map_or(chat.read, |before| before.heard);
                 let after = came.and_then(|message| message.number).unwrap_or(0).max(heard);
                 (AiRoom { chat: chat.id, memory: Uuid::now_v7(), people, heard }, after)
             }
@@ -311,7 +562,7 @@ impl ChatAi {
     async fn forget(&self, chat: Uuid) {
         let Some(room) = self.0.rooms.lock().await.remove(&chat) else { return };
         let forgotten = async {
-            self.0.agents.forget_room(room.memory).await?;
+            self.0.agents.forget_all_of(room.memory).await?;
             anyhow::Ok(self.0.messages.forget_ai_room(chat).await?)
         };
         if let Err(error) = forgotten.await {
@@ -326,24 +577,42 @@ impl ChatAi {
         let at_home: Vec<Uuid> = self.0.vault.owners().await?.into_iter().map(|(account, _)| account).collect();
         let is_in = |account: &Uuid| people(chat).any(|member| member.address == Address { account: *account, ..me });
         Ok(Room {
+            chat: chat.id,
             memory: known.memory,
             name: (chat.kind == ChatKind::Group).then(|| chat.title.clone()),
             ai_name: chat.me().map(|me| me.name.clone()).unwrap_or_default(),
             people: people(chat)
-                .map(|member| Member { name: member.name.clone(), is_guest: member.address.home != me.home })
+                .map(|member| Member {
+                    name: member.name.clone(),
+                    person: member.person.filter(|_| member.address.home == me.home),
+                    account: (member.address.home == me.home).then_some(member.address.account),
+                    is_guest: member.address.home != me.home,
+                })
                 .collect(),
+            others: others(chat).map(|ai| OtherAi { name: ai.name.clone(), home: home_of(ai) }).collect(),
             is_whole_home: at_home.iter().all(is_in),
+            // Whoever started the chat could say anything about it, but the id only fits the one group.
+            group: chat.group.as_ref().map(|group| group.id).filter(|id| Circle::chat(*id, me.home) == chat.id),
         })
     }
 }
 
 fn people(chat: &ChatView) -> impl Iterator<Item = &MemberView> {
-    chat.members.iter().filter(|member| !member.is_me)
+    chat.members.iter().filter(|member| member.role != MemberRole::Ai)
+}
+
+/// The AIs of other homes.
+fn others(chat: &ChatView) -> impl Iterator<Item = &MemberView> {
+    chat.members.iter().filter(|member| member.role == MemberRole::Ai && !member.is_me)
+}
+
+fn home_of(member: &MemberView) -> String {
+    member.home.clone().unwrap_or_default()
 }
 
 /// Whether everybody who is in the chat now was there for all of it.
 fn may_know(known: &AiRoom, chat: &ChatView) -> bool {
-    people(chat).all(|member| known.people.contains(&member.address.account))
+    people(chat).all(|member| known.people.contains(&member.address))
 }
 
 fn last_number(chat: &ChatView) -> i64 {
@@ -352,28 +621,86 @@ fn last_number(chat: &ChatView) -> i64 {
 
 fn said_since(chat: &ChatView, number: i64) -> bool {
     let mut new = chat.messages.iter().filter(|message| message.number.is_some_and(|other| other > number));
-    new.any(|message| said(message).is_some())
+    new.any(is_said)
 }
 
-fn last_said(chat: &ChatView) -> Option<Uuid> {
-    chat.messages.iter().rfind(|message| said(message).is_some()).map(|message| message.id)
+fn last_said(chat: &ChatView, until: i64) -> Option<Uuid> {
+    let mut all = chat.messages.iter().filter(|message| message.number.is_some_and(|number| number <= until));
+    all.rfind(|message| is_said(message)).map(|message| message.id)
 }
 
-fn said(message: &Message) -> Option<Said> {
-    let Body::Text { text, files, answers, .. } = &message.body else { return None };
-    if message.is_mine {
-        return None;
+/// Whether a person did this.
+fn is_said(message: &Message) -> bool {
+    !message.is_ai && matches!(message.body, Body::Text { .. } | Body::Location { .. })
+}
+
+/// What another AI says has its home with it, since many have the same name.
+fn name_of(message: &Message) -> String {
+    match &message.home {
+        Some(home) if message.is_ai => format!("{} (the AI of {home})", message.name),
+        _ => message.name.clone(),
     }
-    let mut parts = Vec::new();
-    if let Some(quote) = answers {
-        let start: String = quote.text.chars().take(80).collect();
-        parts.push(format!("(answers {}: “{}”)", quote.name, start.replace('\n', " ")));
+}
+
+/// What `me` hears of a message.
+fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
+    let (text, note, is_deed) = match &message.body {
+        _ if message.is_mine => return None,
+        Body::Text { text, files, answers, .. } => {
+            let answers = answers.iter().map(|quote| {
+                let start: String = quote.text.chars().take(80).collect();
+                let answered = chat.messages.iter().rfind(|message| message.id == quote.message);
+                let name = answered.map_or_else(|| quote.name.clone(), name_of);
+                format!("(replies to {name}: “{}”)", start.replace('\n', " "))
+            });
+            let files = files.iter().map(|file| match file {
+                file if file.is_voice() => "(sent a voice message that you cannot hear)".to_owned(),
+                file if file.is_picture() => format!("(sent a photo: {}, id {})", file.name, file.id),
+                file if file.is_video() => format!("(sent a video: {}, id {})", file.name, file.id),
+                file => format!("(sent a file: {}, id {})", file.name, file.id),
+            });
+            // It was answered long ago. Only the hub does not know that any more.
+            (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), message.again)
+        }
+        Body::Location { .. } => (String::new(), "(started sharing their live location in this chat)".into(), true),
+        _ => return None,
+    };
+    let kind = match message.is_ai {
+        true => Kind::OtherAi,
+        false if is_deed => Kind::Deed,
+        false => Kind::Words,
+    };
+    let mut said = Said {
+        message: message.id,
+        name: name_of(message),
+        account: (message.from.home == me.home && !message.is_ai).then_some(message.from.account),
+        at: message.at,
+        text,
+        note,
+        kind,
+        calls_you: false,
+    };
+    said.calls_you = kind == Kind::Words && turns::is_called(chat, me, message, &said.in_full());
+    Some(said)
+}
+
+/// Everything in a chat that has to do with what is kept from it.
+fn shown(chat: &ChatView, me: Address) -> Shown {
+    let mut shown = Shown { forgotten: chat.forgotten.clone(), ..Shown::default() };
+    for message in chat.messages.iter() {
+        match &message.body {
+            Body::Text { text, edited, kept, .. } => {
+                // The AIs of other homes look after theirs.
+                shown.kept.extend(kept.iter().filter(|kept| kept.by == me).map(|kept| kept.memo));
+                if *edited {
+                    shown.changed.push((message.id, Some(text.clone())));
+                }
+            }
+            Body::TakenBack => shown.changed.push((message.id, None)),
+            _ => {}
+        }
     }
-    parts.extend(files.iter().map(|file| format!("(sent a file: {})", file.name)));
-    if !text.is_empty() {
-        parts.push(text.clone());
-    }
-    Some(Said { name: message.name.clone(), at: message.at, text: parts.join("\n") })
+    shown
 }
 
 /// The AI has no account in the vault, so its key says who it is.
@@ -388,7 +715,7 @@ fn device_in(folder: &Path) -> anyhow::Result<Uuid> {
     std::fs::create_dir_all(folder).with_context(|| format!("{} could not be created", folder.display()))?;
     for entry in std::fs::read_dir(folder)? {
         let name = entry?.file_name();
-        if let Some(device) = name.to_str().and_then(|name| name.strip_suffix(".chats")?.parse().ok()) {
+        if let Some(device) = name.to_str().and_then(|name| name.strip_suffix(".letters")?.parse().ok()) {
             return Ok(device);
         }
     }

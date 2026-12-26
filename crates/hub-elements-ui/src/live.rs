@@ -5,19 +5,28 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use futures::future::BoxFuture;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, go_to_screen_called, on_any_change, online};
+use gpui_kit::{AnyView, App, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Task, Window, div, px};
+use hub_app::{
+    Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, open_address,
+    open_thing, share,
+};
 use hub_client::{
     Error, Session,
     protocol::{
         ProblemCode,
-        screens::{Act, Doing, Look, Part, Touch},
+        homes::THINGS,
+        screens::{Act, Button as ButtonPart, Doing, Look, Part, Shares, Subject, Touch},
     },
 };
-use hub_ui::{ActiveStyle, Asked, Button, Icon, Notice, PAGE_WIDTH, StyledText, Tone, motion::Rise, open_dialog};
+use hub_runner_ui::Runner;
+use hub_ui::{
+    ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
+    motion::Appears, open_dialog, page_column,
+};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
-use crate::{draw::Draw, drawing::Drawing, form::FormView, make_sure, own};
+use crate::{design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, on_device::Told, own, own::Pressed};
 
 type Answer = BoxFuture<'static, Result<Look, Error>>;
 
@@ -26,12 +35,14 @@ pub struct Program {
     /// What people and the AI call it, such as `The screen “Shopping”`.
     pub name: SharedString,
     pub room: Room,
+    /// What it adds something to, if it does not show its own page.
+    pub on: Option<Subject>,
     /// Whether what it shows can change without anybody touching it.
     pub is_live: bool,
     /// Runs it on the hub.
     pub touch: Rc<dyn Fn(Session, Touch) -> Answer>,
     /// Says something to the AI.
-    pub ask: Rc<dyn Fn(String, &mut App)>,
+    pub ask: Rc<dyn Fn(Pressed, &mut App)>,
 }
 
 /// How much of the window it has.
@@ -41,6 +52,9 @@ pub enum Room {
     Page,
     /// Its place between other things, such as the words of an answer.
     Between,
+    /// The same on a page of ours, see [`crate::additions`]. Nobody has come for it, so there is nothing to see until it
+    /// has something to show.
+    Added,
 }
 
 pub struct Live {
@@ -50,11 +64,30 @@ pub struct Live {
     /// Answers can overtake each other. These say which one was asked for last and which one is shown.
     asked: u64,
     shown: u64,
+    scroll: ScrollHandle,
+    /// What it remembered when the hub made what is shown now.
+    seen: Map<String, Value>,
+    /// How far down people were in what they have left, such as a list of lists. Back there, they go on where they were.
+    left: HashMap<String, Point<Pixels>>,
     pub(crate) forms: HashMap<String, Entity<FormView>>,
     searches: HashMap<String, Entity<InputState>>,
     /// Things of the home that other crates draw, by where they are.
     own: HashMap<String, (Part, Option<AnyView>)>,
     pub(crate) drawings: HashMap<String, (String, Entity<Drawing>)>,
+    /// How the designs in it look right now, by where they are.
+    pub(crate) designs: HashMap<String, design::State>,
+    /// Programs that run on this device, by their names, and in which round each was drawn last.
+    pub(crate) runners: HashMap<String, (Entity<Runner>, u64)>,
+    /// Counts how often this was drawn, to forget what is not there any more.
+    pub(crate) round: u64,
+    /// What doesn't work in those programs, for the AI.
+    pub(crate) problems: Vec<String>,
+    /// Somebody moves a slider. The hub is asked again once it has answered.
+    slides: bool,
+    /// What somebody said after it, when the conversation went on.
+    answer: Option<SharedString>,
+    /// What it shows did not come from the hub just now.
+    is_picture: bool,
     /// Boxes that were ticked a moment ago. They look ticked before the hub has said so.
     pub(crate) ticked: HashMap<String, bool>,
     said: Option<Said>,
@@ -69,11 +102,30 @@ struct Said {
     tone: Tone,
 }
 
+/// What came of doing something: what the program says about it, or why it was not done.
+pub(crate) type Outcome = Result<Option<SharedString>, Trouble>;
+
+pub(crate) struct Trouble {
+    pub words: SharedString,
+    tone: Tone,
+}
+
+/// The hub does not have it, or has it but not for this person.
+fn is_out_of_reach(error: &Error) -> bool {
+    matches!(error, Error::Refused(problem) if matches!(problem.code, ProblemCode::NotFound | ProblemCode::NotAllowed))
+}
+
 impl Live {
     pub fn new(program: Program, cx: &mut Context<Self>) -> Self {
         if program.is_live {
             // It can show anything, so anything can change it. Asking again takes the hub a few milliseconds.
-            on_any_change(cx, |this: &mut Self, cx| this.fetch(None, cx));
+            on_any_change(cx, |this: &mut Self, cx| this.look_again(cx));
+        } else {
+            on_fetch_again(cx, |this: &mut Self, cx| {
+                if this.look.ready().is_none() {
+                    this.look_again(cx).detach();
+                }
+            });
         }
         let mut this = Self {
             program,
@@ -81,16 +133,35 @@ impl Live {
             state: Map::new(),
             asked: 0,
             shown: 0,
+            scroll: ScrollHandle::new(),
+            seen: Map::new(),
+            left: HashMap::new(),
             forms: HashMap::new(),
             searches: HashMap::new(),
             own: HashMap::new(),
             drawings: HashMap::new(),
+            designs: HashMap::new(),
+            runners: HashMap::new(),
+            round: 0,
+            problems: Vec::new(),
+            slides: false,
+            answer: None,
+            is_picture: false,
             ticked: HashMap::new(),
             said: None,
             broken: None,
             sayings: 0,
         };
-        this.fetch(None, cx);
+        this.look_again(cx).detach();
+        this
+    }
+
+    /// Shows this until the hub says what it is like now. It stays if the hub does not let this person have more, for
+    /// example because it is a hub of somebody else.
+    pub fn from_picture(program: Program, look: Look, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(program, cx);
+        this.look = Loaded::Ready(look);
+        this.is_picture = true;
         this
     }
 
@@ -99,51 +170,114 @@ impl Live {
         cx.notify();
     }
 
+    /// The conversation went on with these words, so this is not what anybody is asked right now. It is for the one who
+    /// draws the conversation, just before drawing this.
+    pub fn answered_with(&mut self, words: Option<SharedString>) {
+        self.answer = words;
+    }
+
+    pub(crate) fn answer(&self) -> Option<&SharedString> {
+        self.answer.as_ref()
+    }
+
+    /// Whether its program doesn't work. That can pass, because the hub takes such a program back.
+    pub fn is_broken(&self) -> bool {
+        self.broken.is_some()
+    }
+
+    /// Whether there is nothing to see of it.
+    pub fn is_empty(&self) -> bool {
+        self.said.is_none() && self.look.ready().is_none_or(|look| look.parts.is_empty())
+    }
+
     pub(crate) fn room(&self) -> Room {
         self.program.room
     }
 
-    /// Asks the hub what the screen looks like, after doing something if there is something to do.
-    fn fetch(&mut self, act: Option<Doing>, cx: &mut Context<Self>) {
+    /// Asks the hub what the screen looks like now.
+    fn look_again(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let answer = self.fetch(None, None, cx);
+        cx.spawn(async move |this, cx| {
+            let said = match answer.await {
+                Ok(None) => return,
+                Ok(Some(words)) => (words, Tone::Success),
+                Err(trouble) => (trouble.words, trouble.tone),
+            };
+            let _ = this.update(cx, |this, cx| this.say(said.0, said.1, cx));
+        })
+    }
+
+    /// Does something and shows what the screen looks like after it.
+    pub(crate) fn run(&mut self, doing: Doing, cx: &mut Context<Self>) -> Task<Outcome> {
+        self.fetch(Some(doing), None, cx)
+    }
+
+    /// Whether somebody has to say yes to this first.
+    pub(crate) fn asks(&self, shares: &Shares) -> bool {
+        !self.look.ready().is_some_and(|look| look.may_share.contains(&shares.element))
+    }
+
+    pub(crate) fn send(&self, touch: Touch, cx: &App) -> Task<Result<Look, Error>> {
+        let touch = Touch { on: self.program.on.clone(), ..touch };
+        online(cx, (self.program.touch)(Account::session(cx), touch))
+    }
+
+    /// `always` is what they do not want to be asked about again.
+    fn fetch(&mut self, act: Option<Doing>, always: Option<Uuid>, cx: &mut Context<Self>) -> Task<Outcome> {
         self.asked += 1;
         let (asked, acts) = (self.asked, act.is_some());
-        let touch = Touch { state: self.state.clone(), act, time_zone: None };
-        let answer = online(cx, (self.program.touch)(Account::session(cx), touch));
+        let answer = self.send(Touch { state: self.state.clone(), act, always, ..Touch::default() }, cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                match answer {
+            if let Err(error) = &answer {
+                tracing::debug!(%error, "a program cannot be shown");
+            }
+            let outcome = this.update(cx, |this, cx| {
+                cx.notify();
+                let error = match answer {
                     Ok(mut look) => {
                         this.broken = None;
-                        if let Some(words) = look.say.take() {
-                            this.say(words.into(), Tone::Success, cx);
-                        }
+                        let said = look.say.take();
                         if acts {
                             this.state = std::mem::take(&mut look.state);
                         }
                         if asked > this.shown {
                             this.shown = asked;
+                            this.is_picture = false;
                             this.show(look);
                         }
+                        return Ok(said.map(SharedString::from));
                     }
-                    Err(Error::Refused(problem)) if problem.code == ProblemCode::BadRequest => {
-                        this.ticked.clear();
-                        this.broken = Some(problem.title);
-                    }
-                    Err(error) => {
-                        let words = failure(&error, cx);
-                        this.ticked.clear();
-                        if acts || this.look.ready().is_some() {
-                            this.say(words, Tone::Critical, cx);
-                        } else {
-                            this.look = Loaded::Failed(words);
+                    Err(error) => error,
+                };
+                this.ticked.clear();
+                match error {
+                    Error::Refused(problem) if problem.code == ProblemCode::BadRequest => {
+                        if this.program.room == Room::Added {
+                            let words = "Couldn't save the change".into();
+                            return if acts { Err(Trouble { words, tone: Tone::Critical }) } else { Ok(None) };
                         }
+                        this.broken = Some(problem.title);
+                        // The screen says so itself, and offers to have it fixed.
+                        let words = "This screen has an error".into();
+                        if acts { Err(Trouble { words, tone: Tone::Critical }) } else { Ok(None) }
+                    }
+                    error if this.is_picture && is_out_of_reach(&error) => {
+                        let words = "This is an old version and is read-only.".into();
+                        if acts { Err(Trouble { words, tone: Tone::Caution }) } else { Ok(None) }
+                    }
+                    error => {
+                        let words = failure(&error, cx);
+                        if acts || this.look.ready().is_some() {
+                            return Err(Trouble { words, tone: Tone::Critical });
+                        }
+                        this.look = Loaded::Failed(words);
+                        Ok(None)
                     }
                 }
-                cx.notify();
             });
+            outcome.unwrap_or(Ok(None))
         })
-        .detach();
     }
 
     fn show(&mut self, look: Look) {
@@ -151,6 +285,13 @@ impl Live {
         if self.asked == self.shown {
             self.ticked.clear();
         }
+        // What begins in another way is another page, and people read a page from the top.
+        let before = self.look.ready().map(|look| look.parts.first());
+        if before.is_some_and(|before| before != look.parts.first()) && self.seen != self.state {
+            self.left.insert(place(&self.seen), self.scroll.offset());
+            self.scroll.set_offset(self.left.remove(&place(&self.state)).unwrap_or_default());
+        }
+        self.seen = self.state.clone();
         self.look = Loaded::Ready(look);
     }
 
@@ -173,21 +314,89 @@ impl Live {
 
     /// Does what a press is for. `values` go to the action on top of what the screen said to pass on.
     pub(crate) fn press(&mut self, act: &Act, values: Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) {
+        self.press_called(None, act, None, values, window, cx);
+    }
+
+    /// The same for a button, which says what it does and may have a way back.
+    pub(crate) fn press_button(&mut self, button: &ButtonPart, window: &mut Window, cx: &mut Context<Self>) {
+        let label = SharedString::from(button.label.clone());
+        self.press_called(Some(label), &button.press, button.undo.as_ref(), Map::new(), window, cx);
+    }
+
+    pub(crate) fn press_called(
+        &mut self,
+        label: Option<SharedString>,
+        act: &Act,
+        undo: Option<&Act>,
+        values: Map<String, Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.press_and_tell(label, act, undo, values, Told::default(), window, cx);
+    }
+
+    /// The same for somebody who wants to know what came of it.
+    #[expect(clippy::too_many_arguments, reason = "all of it belongs to one press")]
+    pub(crate) fn press_and_tell(
+        &mut self,
+        label: Option<SharedString>,
+        act: &Act,
+        undo: Option<&Act>,
+        values: Map<String, Value>,
+        told: Told,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(act, Act::Run { .. }) {
+            told.tell(true, None);
+        }
         match act {
-            Act::Run { action, with, confirm } => {
-                let doing = Doing { action: action.clone(), with: with.clone(), values };
-                match confirm {
-                    Some(question) => {
-                        let this = cx.weak_entity();
-                        let then = move |_: &mut Window, cx: &mut App| {
-                            let _ = this.update(cx, |this, cx| this.fetch(Some(doing.clone()), cx));
-                        };
-                        make_sure("Are you sure?", question.clone(), "Yes", then, window, cx);
+            Act::Run { action, with, confirm, of, shares, at } => {
+                let doing = Doing { action: action.clone(), with: with.clone(), values, of: of.clone(), at: *at };
+                let shares = shares.as_ref().filter(|shares| self.asks(shares));
+                let undo = match undo {
+                    // The way back cannot tell anybody more than what they agree to.
+                    Some(Act::Run { shares: Some(more), .. })
+                        if self.asks(more) && shares.is_none_or(|shares| shares.what != more.what) =>
+                    {
+                        None
                     }
-                    None => self.fetch(Some(doing), cx),
+                    Some(Act::Run { action, with, of, at, .. }) => Some(Doing {
+                        action: action.clone(),
+                        with: with.clone(),
+                        values: Map::new(),
+                        of: of.clone(),
+                        at: *at,
+                    }),
+                    _ => None,
+                };
+                let this = cx.weak_entity();
+                match (confirm, shares) {
+                    (question, Some(shares)) => {
+                        let element = shares.element;
+                        let then = move |always: bool, cx: &mut App| {
+                            let (doing, undo, told) = (doing.clone(), undo.clone(), told.clone());
+                            let always = always.then_some(element);
+                            let _ = this.update(cx, |this, cx| this.do_it(doing, undo, always, told, cx));
+                        };
+                        let words = question.iter().chain([&shares.what]).cloned().collect::<Vec<_>>().join("\n\n");
+                        Sure::ask_until_told(shares.title.clone(), words, shares.yes.clone(), then, window, cx);
+                    }
+                    (Some(question), None) => {
+                        let then = move |cx: &mut App| {
+                            let (doing, undo, told) = (doing.clone(), undo.clone(), told.clone());
+                            let _ = this.update(cx, |this, cx| this.do_it(doing, undo, None, told, cx));
+                        };
+                        let label = label.unwrap_or_else(|| "Continue".into());
+                        Sure::ask(label.clone(), question.clone(), label, "Cancel", then, window, cx);
+                    }
+                    (None, None) => self.do_it(doing, undo, None, told, cx),
                 }
             }
-            Act::Set(changes) => self.remember(changes.clone(), cx),
+            Act::Set { to, forget } => {
+                self.state.retain(|name, _| !forget.contains(name));
+                self.remember(to.clone(), cx);
+            }
             Act::Form(form) => {
                 let title = form.title.clone().or_else(|| form.button.clone()).unwrap_or_default();
                 let page = cx.weak_entity();
@@ -201,9 +410,44 @@ impl Live {
                 };
                 open_dialog(title, px(440.), make, window, cx);
             }
-            Act::Ask(words) => (self.program.ask)(with_answers(words, &values), cx),
+            Act::Ask(words) => {
+                let on = label.map(String::from).unwrap_or_default();
+                (self.program.ask)(Pressed { words: with_answers(words, &values), on }, cx);
+            }
             Act::Screen(name) => go_to_screen_called(name.clone().into(), cx),
+            Act::Link(address) => {
+                if is_safe(address) {
+                    open_address(address, cx);
+                }
+            }
+            Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
+            Act::Open(thing) => open_thing(thing, window, cx),
         }
+    }
+
+    fn do_it(&mut self, doing: Doing, undo: Option<Doing>, always: Option<Uuid>, told: Told, cx: &mut Context<Self>) {
+        let answer = self.fetch(Some(doing), always, cx);
+        cx.spawn(async move |this, cx| {
+            let outcome = answer.await;
+            match &outcome {
+                Ok(words) => told.tell(true, words.as_ref()),
+                Err(trouble) => told.tell(false, Some(&trouble.words)),
+            }
+            let _ = this.update(cx, |this, cx| match (outcome, undo) {
+                (Ok(words), Some(undo)) => {
+                    let (touch, on) = (this.program.touch.clone(), this.program.on.clone());
+                    let back = move |session: Session| {
+                        let answer = touch(session, Touch { act: Some(undo), on, ..Touch::default() });
+                        async move { answer.await.map(drop) }
+                    };
+                    gone(words.unwrap_or_else(|| "Done".into()), back, cx);
+                }
+                (Ok(Some(words)), None) => this.say(words, Tone::Success, cx),
+                (Ok(None), None) => {}
+                (Err(trouble), _) => this.say(trouble.words, trouble.tone, cx),
+            });
+        })
+        .detach();
     }
 
     /// Makes the view of a part that another crate draws, see [`crate::draws`]. When it changes, it may need more room.
@@ -231,16 +475,53 @@ impl Live {
         view
     }
 
+    /// What was picked, typed or set under this name.
+    pub(crate) fn remembered(&self, name: &str) -> Option<&Value> {
+        self.state.get(name)
+    }
+
     /// Changes what the screen remembers and shows it again.
     pub(crate) fn remember(&mut self, changes: Map<String, Value>, cx: &mut Context<Self>) {
         self.state.extend(changes);
-        self.fetch(None, cx);
+        self.look_again(cx).detach();
         cx.notify();
     }
 
-    /// Something was ticked: it looks like it at once.
+    /// Somebody moves a slider. The hub hears of it as often as it can answer, and always of where it stops.
+    pub(crate) fn slide(&mut self, name: String, value: f64, cx: &mut Context<Self>) {
+        self.state.insert(name, value.into());
+        cx.notify();
+        if !std::mem::replace(&mut self.slides, true) {
+            self.follow_slide(cx);
+        }
+    }
+
+    fn follow_slide(&mut self, cx: &mut Context<Self>) {
+        let (told, answer) = (self.state.clone(), self.look_again(cx));
+        cx.spawn(async move |this, cx| {
+            answer.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.state == told {
+                    this.slides = false;
+                } else {
+                    this.follow_slide(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Something was ticked: it looks like it at once, unless they still have to say yes to it.
     pub(crate) fn tick(&mut self, key: String, on: bool, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
-        self.ticked.insert(key, on);
+        let is_asked = match act {
+            Act::Run { confirm, shares, .. } => {
+                confirm.is_some() || shares.as_ref().is_some_and(|shares| self.asks(shares))
+            }
+            _ => false,
+        };
+        if !is_asked {
+            self.ticked.insert(key, on);
+        }
         self.press(act, Map::new(), window, cx);
         cx.notify();
     }
@@ -271,19 +552,21 @@ impl Live {
 
     /// People do not have to know what is wrong, only that somebody can fix it.
     fn repair(&self) -> Option<impl IntoElement + use<>> {
-        let problem = self.broken.clone()?;
+        let on_device = (!self.problems.is_empty()).then(|| self.problems.join("\n"));
+        let problem = self.broken.clone().or(on_device)?;
         let (name, ask) = (self.program.name.clone(), self.program.ask.clone());
         let fix = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-            ask(format!("{name} does not work. Please repair it. It says: {problem}"), cx);
+            let words = format!("{name} has an error. Please fix it. The error is: {problem}");
+            ask(Pressed { words, on: "Fix it".into() }, cx);
         };
         let what = match self.program.room {
-            Room::Page => "Something on this screen does not work",
-            Room::Between => "This does not work any more",
+            Room::Page => "Part of this screen has an error",
+            Room::Between | Room::Added => "This has an error",
         };
         let notice = Notice::new(Tone::Caution, what)
-            .text("The AI that made it can repair it.")
-            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Repair it").icon(Icon::Sparkle).on_click(fix)));
-        Some(div().pb(px(18.)).child(notice).rise(("broken", self.sayings), 0))
+            .text("The assistant can fix it.")
+            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix)));
+        Some(div().pb(px(18.)).child(notice).appears(("broken", self.sayings)))
     }
 
     /// What it has to say, for a moment.
@@ -304,45 +587,41 @@ impl Live {
             .px(px(18.))
             .py(px(11.))
             .rounded(px(22.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
+            .on_glass(glass(px(22.)).thick(0.6))
             .text_body(&style)
             .child(icon.size(px(16.)).text_color(color))
             .child(div().min_w_0().child(said.words.clone()))
-            .rise_for(Duration::from_millis(260), 18., ("said", self.sayings), 0);
+            .alerts(("said", self.sayings));
         let line = div().flex().justify_center();
         Some(match self.program.room {
             Room::Page => line.absolute().left_0().right_0().bottom(px(24.)).child(pill),
-            Room::Between => line.pt(px(10.)).child(pill),
+            Room::Between | Room::Added => line.pt(px(10.)).child(pill),
         })
     }
 }
 
 impl Render for Live {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.round += 1;
         let inside = match &self.look {
             Loaded::Ready(look) => {
                 let parts = look.parts.clone();
                 Draw::new(self, window, cx).all(&parts)
             }
-            _ if self.broken.is_some() => div().into_any_element(),
+            _ if self.broken.is_some() || self.program.room == Room::Added => div().into_any_element(),
             look => look.show(cx, |_| div().into_any_element()),
         };
+        self.sweep();
         let (repair, saying) = (self.repair(), self.saying(cx));
         match self.program.room {
             Room::Page => div()
                 .relative()
                 .size_full()
                 .child(
-                    div().id("page").size_full().overflow_y_scroll().child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .max_w(PAGE_WIDTH + px(64.))
-                            .px(px(24.))
+                    div().id("page").size_full().scrolls().track_scroll(&self.scroll).child(
+                        page_column()
+                            .max_w(PAGE_WIDTH + PAGE_EDGE * 2.)
+                            .px(PAGE_EDGE)
                             .pt(px(18.))
                             .pb(px(80.))
                             .children(repair)
@@ -350,9 +629,18 @@ impl Render for Live {
                     ),
                 )
                 .children(saying),
-            Room::Between => div().flex().flex_col().w_full().children(repair).child(inside).children(saying),
+            Room::Between | Room::Added => {
+                div().flex().flex_col().w_full().children(repair).child(inside).children(saying)
+            }
         }
     }
+}
+
+/// Where somebody is in a program, by what it remembers. What it has forgotten makes no difference.
+fn place(state: &Map<String, Value>) -> String {
+    let known: Map<_, _> =
+        state.iter().filter(|(_, value)| !value.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    Value::Object(known).to_string()
 }
 
 /// What was typed into a form, one line for each field.

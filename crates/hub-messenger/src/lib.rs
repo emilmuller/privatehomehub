@@ -4,8 +4,8 @@
 //! - `core` is everything the device knows. It never touches the network.
 //! - `group` is the encryption between devices, `envelope` the one between people, `identity` who they are.
 //! - `state` is what everybody in a chat agrees on, and who may change it.
-//! - [`rows`] turns a chat into the lines people see: who speaks for how long, days, and what happened in between.
-//! - [`words`] says what happened, the way people would.
+//! - `whereabouts` is about people who share where they are.
+//! - `signals` is about what only matters now, such as that somebody calls.
 //! - `store` is the file in which a device remembers all this.
 //!
 //! An app reaches the hub over the network and the hub's own AI does not have to, so both bring their own [`Post`].
@@ -14,22 +14,26 @@ mod content;
 mod core;
 mod envelope;
 mod group;
+mod growing;
 mod identity;
 mod messenger;
+pub mod pieces;
 mod post;
-pub mod rows;
+mod signals;
 mod state;
 mod store;
 mod view;
-pub mod words;
+mod whereabouts;
 
-pub use content::{Attachment, Content, Event, Preview, Text};
+pub use content::{AiMark, Attachment, CallEnd, Content, Event, Preview, Text};
 pub use core::Wish;
 pub use identity::{Address, safety_number};
 pub use messenger::Messenger;
 pub use post::{Post, PostError};
-pub use state::{ChatKind, MemberRole};
-pub use view::{Body, ChatView, Delivery, MemberView, Message, Quote, View};
+pub use signals::Heard;
+pub use state::{AskedAi, ChatKind, Emblem, MeetingLink, MemberRole, Photo};
+pub use view::{Body, ChatView, Delivery, GroupView, HomeAi, HomeView, Kept, MemberView, Message, Quote, Reach, View};
+pub use whereabouts::{ForAi, Position, Share, Sharing};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

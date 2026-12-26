@@ -15,11 +15,17 @@ pub struct Problem {
 pub enum ProblemCode {
     /// Username or password is wrong. Deliberately does not say which.
     WrongPassword,
+    /// This device has no code for this user, or there were too many wrong ones. The password gets in.
+    NoCode,
+    /// The hub does not know this passkey, or not any more. The password gets in.
+    NoPasskey,
     /// Too many attempts, try again later.
     SlowDown,
     /// The link was used already, has expired or was replaced.
     LinkNotValid,
     UsernameTaken,
+    /// This recovery key does not open the backup.
+    WrongKey,
     /// The device is not signed in any more.
     SignedOut,
     /// The request must be signed again with the nonce in the reply.
@@ -31,6 +37,8 @@ pub enum ProblemCode {
     BadRequest,
     /// It could not be done, and `title` says why in words for people.
     Refused,
+    /// It needs another home whose hub does not answer at the moment. Later it may work.
+    Away,
     #[serde(other)]
     Internal,
 }

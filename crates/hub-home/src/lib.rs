@@ -3,17 +3,35 @@
 //! It belongs to the AI, which may reshape it. Two things keep that safe: [`restore`] can bring back an earlier
 //! version, and the server depends on as little of the shape as possible.
 
+pub mod activity;
 mod announce;
+mod assistant;
+pub mod changes;
+mod circles;
+mod doer;
+mod moving;
 mod place;
+mod preview;
 mod private;
+pub mod reads;
 mod restore;
 pub mod sql;
+mod tables;
+pub mod undo;
 
+pub use activity::{Entry, Journal};
+pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
+pub use circles::Circles;
+pub use doer::Doer;
+pub use moving::{Moving, may_move, move_between, own_tables};
 pub use place::time_zone_at;
-pub use private::{Furnish, PrivateHome, PrivateHomes};
+pub use preview::{Applied, Draft, Preview};
+pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
+pub use tables::Tables;
 
 use std::{
+    collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
     sync::{Arc, RwLock},
     time::Duration,
@@ -21,6 +39,8 @@ use std::{
 
 use hub_live::{Live, To};
 use hub_protocol::Person;
+use jiff::civil::Date;
+use jiff_sqlx::Date as SqlDate;
 use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use tokio::sync::OwnedRwLockReadGuard;
 use uuid::Uuid;
@@ -29,6 +49,14 @@ use uuid::Uuid;
 pub enum HomeError {
     #[error("there is no such restore point")]
     NoSuchRestorePoint,
+    #[error("there is no such group")]
+    NoSuchCircle,
+    /// In words for whoever asked for it.
+    #[error("{0}")]
+    Circle(String),
+    /// Something cannot be moved to other people. Says why in words for them.
+    #[error("{0}")]
+    Stays(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -41,16 +69,19 @@ type Result<T> = std::result::Result<T, HomeError>;
 pub struct Home {
     pool: PgPool,
     needed: Arc<RwLock<Vec<&'static [Part]>>>,
+    /// Tables that every database has, although the hub does not rely on them.
+    brought: Arc<RwLock<HashSet<&'static str>>>,
     in_use: restore::Gate,
-    /// Listens to the tables until the last copy of this is gone.
-    _listening: Arc<Listening>,
+    /// Go on until the last copy of this is gone.
+    _tasks: Arc<Tasks>,
 }
 
-struct Listening(tokio::task::JoinHandle<()>);
+/// Listens to the tables, and forgets old changes.
+struct Tasks([tokio::task::JoinHandle<()>; 2]);
 
-impl Drop for Listening {
+impl Drop for Tasks {
     fn drop(&mut self) {
-        self.0.abort();
+        self.0.iter().for_each(|task| task.abort());
     }
 }
 
@@ -94,16 +125,33 @@ pub type Part = (&'static str, &'static str, &'static str);
 const NEEDED: &[Part] =
     &[("entities", "id", "uuid"), ("entities", "kind", "text"), ("entities", "name", "text"), ("people", "id", "uuid")];
 
+/// What else every database has from the beginning.
+const BROUGHT: [&str; 3] = ["links", "pages", "skills"];
+
 impl Home {
     /// Opens the database, creating or updating its first tables. Knows about its restore points, so that making one
     /// waits for whoever is using the database. `to` hears about it whenever something in the database changes.
     pub async fn open(pool: PgPool, restore_points: &RestorePoints, live: &Live, to: To) -> Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        announce::give_voice(&mut *pool.acquire().await?).await?;
-        let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to));
+        let mut connection = pool.acquire().await?;
+        announce::give_voice(&mut connection).await?;
+        activity::prepare(&mut connection).await?;
+        // The AI has more to say about them, such as which version counts.
+        announce::leave_out(&mut connection, "skills", &["*"]).await?;
+        // They keep all of their versions.
+        changes::leave_out(&mut connection, &["skills", "pages"]).await?;
+        drop(connection);
+        let in_use = restore_points.in_use.clone();
+        let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));
+        let forgetting = tokio::spawn(changes::forget(pool.clone(), in_use.clone()));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
-        let home =
-            Self { pool, needed, in_use: restore_points.in_use.clone(), _listening: Arc::new(Listening(listening)) };
+        let home = Self {
+            pool,
+            needed,
+            brought: Arc::new(RwLock::new(HashSet::from(BROUGHT))),
+            in_use,
+            _tasks: Arc::new(Tasks([listening, forgetting])),
+        };
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
         }
@@ -114,8 +162,12 @@ impl Home {
     /// every feature has its own, because each would otherwise take the others' entries for mistakes.
     pub async fn update(&self, mut migrations: Migrator, list: &'static str) -> Result<()> {
         migrations.dangerous_set_table_name(list);
-        migrations.run(&self.pool).await?;
-        announce::give_voice(&mut *self.pool.acquire().await?).await
+        let mut connection = self.pool.acquire().await?;
+        // Whoever needs it first did not want anything of this.
+        changes::tell_who(&mut connection, None).await?;
+        // `run` is the same, but cannot be sent between threads with a connection.
+        migrations.run_direct(None, &mut *connection, false).await?;
+        announce::give_voice(&mut connection).await
     }
 
     /// Lets new tables tell the apps when they change. Call it in the same transaction that made them.
@@ -123,12 +175,38 @@ impl Home {
         announce::give_voice(connection).await
     }
 
+    /// Keeps these columns out of the search, or a whole table if the column is `*`. For what nobody would look for, and
+    /// for what changes all the time, because everything that can be found is read again whenever it changes.
+    pub async fn leave_out_of_search(&self, parts: &[(&str, &[&str])]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        for (table, columns) in parts {
+            announce::leave_out(&mut connection, table, columns).await?;
+        }
+        Ok(())
+    }
+
+    /// Sends this id to whoever listens to [`Live::listen_to_rows`], behind everything that was written until now. Once it
+    /// arrives, they have heard of all that.
+    pub async fn send_mark(&self, mark: Uuid) -> Result<()> {
+        let mut connection = self.connection().await?;
+        Ok(announce::send_mark(&mut connection, mark).await?)
+    }
+
     /// A connection to the database.
+    ///
+    /// Whatever it changes is written down in the name of the current [`Doer`]. While a [`Preview`] is shown, it cannot
+    /// change anything, and it sees the changes of the preview.
     ///
     /// While a restore point is made or brought back, nobody can connect for a moment. This waits until that is over.
     pub async fn connection(&self) -> Result<HomeConnection> {
         let _in_use = self.in_use.clone().read_owned().await;
-        Ok(HomeConnection { connection: self.connect().await?, _in_use })
+        let mut connection = self.connect().await?;
+        changes::tell_who(&mut connection, Doer::now()).await?;
+        let mut connection = HomeConnection { connection, _in_use };
+        if let Some(preview) = Preview::shown() {
+            preview.show(self, &mut connection).await?;
+        }
+        Ok(connection)
     }
 
     async fn connect(&self) -> Result<PoolConnection<Postgres>> {
@@ -150,6 +228,20 @@ impl Home {
         if !needed.contains(&parts) {
             needed.push(parts);
         }
+    }
+
+    /// Says that every database has these tables, although the AI can do with them what it wants.
+    pub fn brings(&self, tables: &[&'static str]) {
+        self.brought.write().unwrap_or_else(|e| e.into_inner()).extend(tables);
+    }
+
+    /// Whether every database has this table from the hub. All others were made by the AI, for what somebody wanted.
+    pub fn is_from_hub(&self, table: &str) -> bool {
+        let needed = self.needed.read().unwrap_or_else(|e| e.into_inner());
+        let is_needed = needed.iter().copied().flatten().any(|(one, ..)| *one == table);
+        let is_brought = || self.brought.read().unwrap_or_else(|e| e.into_inner()).contains(table);
+        // Each feature keeps a list of what it has done, and calls it something like `_calendar_migrations`.
+        is_needed || is_brought() || table.starts_with('_')
     }
 
     /// The parts the server needs that are gone, such as `people.id`. Check this after changing the structure and
@@ -195,6 +287,32 @@ impl Home {
         Ok(Person { id, name })
     }
 
+    /// Calls the people it knows by these names. The others stay unknown.
+    pub async fn rename_people(&self, people: &[Person]) -> Result<()> {
+        let (ids, names): (Vec<Uuid>, Vec<&str>) =
+            people.iter().map(|person| (person.id, person.name.as_str())).unzip();
+        sqlx::query(
+            "update entities set name = new.name, updated_at = now()
+             from unnest($1::uuid[], $2::text[]) new (id, name)
+             where entities.id = new.id and entities.name <> new.name
+               and exists (select from people where people.id = new.id)",
+        )
+        .bind(ids)
+        .bind(names)
+        .execute(&mut *self.connection().await?)
+        .await?;
+        Ok(())
+    }
+
+    /// Takes their connections to everything else along, but nothing that they were connected to.
+    pub async fn remove_person(&self, id: Uuid) -> Result<()> {
+        sqlx::query("delete from entities where id = $1 and exists (select from people where id = $1)")
+            .bind(id)
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
+    }
+
     pub async fn person(&self, id: Uuid) -> Result<Option<Person>> {
         let row: Option<(Uuid, String)> =
             sqlx::query_as("select e.id, e.name from people p join entities e on e.id = p.id where p.id = $1")
@@ -202,6 +320,14 @@ impl Home {
                 .fetch_optional(&mut *self.connection().await?)
                 .await?;
         Ok(row.map(|(id, name)| Person { id, name }))
+    }
+
+    /// The days people were born, where somebody has said so.
+    pub async fn birthdays(&self) -> Result<HashMap<Uuid, Date>> {
+        let days: Vec<(Uuid, SqlDate)> = sqlx::query_as("select id, birthday from people where birthday is not null")
+            .fetch_all(&mut *self.connection().await?)
+            .await?;
+        Ok(days.into_iter().map(|(id, day)| (id, day.to_jiff())).collect())
     }
 
     pub async fn people(&self) -> Result<Vec<Person>> {

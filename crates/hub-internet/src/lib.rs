@@ -4,6 +4,8 @@
 //! router or of other devices at home. [`Internet`] takes care of all of it. A caller with a client of its own uses both
 //! [`only_public_internet`] for names, and [`check_public`] before every request, also after a redirect.
 
+mod page;
+
 use std::{
     fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -11,11 +13,15 @@ use std::{
     time::Duration,
 };
 
+use bytes::Bytes;
+pub use reqwest::{self, Method};
 use reqwest::{
-    Client, ClientBuilder, Response, Url,
+    Client, ClientBuilder, Response, StatusCode, Url,
     dns::{Addrs, Name, Resolve, Resolving},
-    header::{HeaderMap, LOCATION},
+    header::{AUTHORIZATION, HeaderMap, HeaderValue, LOCATION},
 };
+
+pub use page::WebPage;
 
 /// Opens addresses that people or the AI came up with.
 #[derive(Clone)]
@@ -33,17 +39,38 @@ pub enum Problem {
     Unreachable(String),
     Circles,
     TooLarge,
+    /// A password would travel unencrypted.
+    NotPrivate,
+    ElsewhereWithKey,
+    /// There is something, but nothing to read. This is what kind it is.
+    NoText(String),
+    /// The site does not show the page, or has none there. This is what it says instead.
+    Refused {
+        status: StatusCode,
+        says: String,
+    },
 }
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoAddress => f.write_str("This is not a web address"),
+            Self::NoAddress => f.write_str("This isn't a web address"),
             Self::NotTheWeb => f.write_str("Only web pages can be opened"),
             Self::NotPublic(problem) => problem.fmt(f),
-            Self::Unreachable(cause) => write!(f, "The page cannot be reached: {cause}"),
-            Self::Circles => f.write_str("The page sends its visitors around in circles"),
-            Self::TooLarge => f.write_str("There is more at this address than the hub can take"),
+            Self::Unreachable(cause) => write!(f, "The page can't be reached: {cause}"),
+            Self::Circles => f.write_str("The page redirects too many times"),
+            Self::NotPrivate => {
+                f.write_str("The address has to start with https://, so that nobody can read the password")
+            }
+            Self::ElsewhereWithKey => {
+                f.write_str("This address redirects to another service. Enter the address of that service instead")
+            }
+            Self::TooLarge => f.write_str("The file at this address is too large"),
+            Self::NoText(kind) => write!(f, "This isn't a page with text, but {kind}"),
+            Self::Refused { status, says } => {
+                let end = says.floor_char_boundary(2000);
+                write!(f, "{status}\n{}", says[..end].trim_end())
+            }
         }
     }
 }
@@ -53,7 +80,7 @@ impl std::error::Error for Problem {}
 impl From<reqwest::Error> for Problem {
     fn from(error: reqwest::Error) -> Self {
         let cause = std::iter::successors(std::error::Error::source(&error), |error| error.source()).last();
-        Self::Unreachable(cause.map_or("no answer".into(), ToString::to_string))
+        Self::Unreachable(cause.map_or("no response".into(), ToString::to_string))
     }
 }
 
@@ -73,7 +100,13 @@ impl Internet {
 
     /// Follows redirects. An answer that is not a success is still an answer.
     pub async fn get(&self, address: &str, headers: HeaderMap) -> Result<Response, Problem> {
-        let mut url = Url::parse(address).map_err(|_| Problem::NoAddress)?;
+        self.send(Request { method: Method::GET, address, headers, body: Bytes::new(), key: None }).await
+    }
+
+    /// Follows redirects without turning the request into another one.
+    pub async fn send(&self, request: Request<'_>) -> Result<Response, Problem> {
+        let first = Url::parse(request.address).map_err(|_| Problem::NoAddress)?;
+        let mut url = first.clone();
         for _ in 0..10 {
             if !matches!(url.scheme(), "http" | "https") {
                 return Err(Problem::NotTheWeb);
@@ -81,7 +114,21 @@ impl Internet {
             if self.only_public {
                 check_public(&url).map_err(Problem::NotPublic)?;
             }
-            let response = self.client.get(url.clone()).headers(headers.clone()).send().await?;
+            let mut sent = self.client.request(request.method.clone(), url.clone()).headers(request.headers.clone());
+            if let Some(key) = request.key {
+                // Tests have no certificates.
+                if self.only_public && url.scheme() != "https" {
+                    return Err(Problem::NotPrivate);
+                }
+                if !are_together(&first, &url) {
+                    return Err(Problem::ElsewhereWithKey);
+                }
+                sent = sent.header(AUTHORIZATION, key);
+            }
+            if !request.body.is_empty() {
+                sent = sent.body(request.body.clone());
+            }
+            let response = sent.send().await?;
             let next = response.headers().get(LOCATION).and_then(|to| to.to_str().ok());
             match next.filter(|_| response.status().is_redirection()) {
                 Some(next) => url = url.join(next).map_err(|_| Problem::NoAddress)?,
@@ -90,6 +137,30 @@ impl Internet {
         }
         Err(Problem::Circles)
     }
+}
+
+/// Something to ask for, or to leave there.
+pub struct Request<'a> {
+    pub method: Method,
+    pub address: &'a str,
+    pub headers: HeaderMap,
+    pub body: Bytes,
+    /// What proves who somebody is, for the `Authorization` header. It stays with the service it is for, whatever
+    /// redirects say, and never travels unencrypted.
+    pub key: Option<&'a HeaderValue>,
+}
+
+/// Whether two addresses belong to the same service, such as `caldav.example.com` and `p42-caldav.example.com`.
+pub fn are_together(one: &Url, other: &Url) -> bool {
+    let (Some(one), Some(other)) = (one.host_str(), other.host_str()) else { return false };
+    one == other || hub_sites::owned(one).is_some_and(|name| hub_sites::owned(other) == Some(name))
+}
+
+/// Whose site an address leads to, such as `example.com` for `https://news.example.com/today`.
+pub fn owner_of(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    let host = url.host_str()?;
+    Some(hub_sites::owned(host).unwrap_or(host).to_owned())
 }
 
 /// Everything in an answer, unless that is more than `most` bytes.
@@ -180,13 +251,62 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     (0x2000..0x4000).contains(&a) && !(a == 0x2001 && b == 0xdb8) && wrapped.is_none_or(is_public_v4)
 }
 
+/// Whether this address belongs to a computer at home. Names that only a home network knows count, and so do the
+/// addresses that Tailscale gives to somebody's own devices.
+pub fn is_at_home(address: &str) -> bool {
+    let Ok(url) = Url::parse(address) else { return false };
+    let is_own = |ip: IpAddr| match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    };
+    let Some(host) = url.host_str() else { return false };
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_lowercase();
+    match host.parse() {
+        Ok(ip) => is_own(ip),
+        Err(_) => {
+            !host.contains('.')
+                || [".local", ".lan", ".home", ".home.arpa", ".internal"].iter().any(|end| host.ends_with(end))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_public;
+    use super::{are_together, is_at_home, is_public};
+
+    #[test]
+    fn passwords_stay_with_the_service_they_are_for() {
+        let together = |one: &str, other: &str| {
+            are_together(&format!("https://{one}/").parse().unwrap(), &format!("https://{other}/").parse().unwrap())
+        };
+        assert!(together("caldav.icloud.com", "p42-caldav.icloud.com") && together("a.example", "a.example"));
+        assert!(together("10.0.0.1", "10.0.0.1") && !together("10.0.0.1", "11.0.0.1"));
+        assert!(!together("one.co.uk", "two.co.uk") && !together("cal.example.com", "example.org"));
+    }
 
     #[test]
     fn addresses_at_home_are_not_public() {
         assert!(is_public("93.184.216.34".parse().unwrap()) && is_public("2606:4700::1111".parse().unwrap()));
         assert!(!is_public("fd7a:115c::1".parse().unwrap()) && !is_public("2002:c0a8:0101::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn addresses_at_home() {
+        for address in [
+            "http://localhost:11434/v1",
+            "http://192.168.1.20:8080",
+            "http://[::1]:1234/v1",
+            "http://basement:11434/v1",
+            "http://basement.local/v1",
+            "http://100.101.2.3:11434/v1",
+        ] {
+            assert!(is_at_home(address), "{address}");
+        }
+        for address in ["https://api.example.com/v1", "http://8.8.8.8/v1", "http://100.200.1.1", "nonsense"] {
+            assert!(!is_at_home(address), "{address}");
+        }
     }
 }

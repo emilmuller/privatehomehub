@@ -1,0 +1,48 @@
+// Modified by Longbridge for gpui-fast.
+//! Tests of what gpui-fast adds, kept out of upstream files' test modules.
+
+mod a11y;
+mod animated_image;
+mod beyond_window;
+mod cached_layout;
+mod dependencies;
+mod dispatch;
+mod drag;
+mod dynamic_textures;
+mod em_metrics;
+mod font_resolution;
+mod front_press;
+mod global_id;
+mod glyph_transform;
+mod hover_look;
+mod input_modality;
+mod interactive_text;
+pub(super) mod layers;
+mod layers_lists;
+mod layers_oracle;
+mod layout;
+mod list_height_hint;
+mod list_measure;
+mod misc;
+mod number_shaping;
+mod observers;
+mod oracle;
+mod page_parts;
+mod pointer;
+mod pose;
+mod press;
+mod press_look;
+mod retained;
+mod retained_bench;
+mod scene_order;
+mod scroll_to_bottom;
+mod splice;
+mod splice_late_layout;
+mod support;
+mod tab_stops;
+mod text;
+mod text_shaping;
+mod tooltip;
+mod tracked_entities;
+mod truncation;
+mod wheel_notifies;

@@ -1,0 +1,36 @@
+[package]
+name = "hub-mail-ui"
+description = "The screens for mail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+data-encoding.workspace = true
+futures.workspace = true
+gpui-kit.workspace = true
+hub-accounts-ui.workspace = true
+hub-app.workspace = true
+hub-calendar-ui.workspace = true
+hub-chat-ui.workspace = true
+hub-client.workspace = true
+hub-elements-ui.workspace = true
+hub-format.workspace = true
+hub-page.workspace = true
+hub-papers-ui.workspace = true
+hub-sites.workspace = true
+hub-ui.workspace = true
+image.workspace = true
+jiff.workspace = true
+percent-encoding.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

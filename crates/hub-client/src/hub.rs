@@ -1,41 +1,38 @@
-use std::{
-    pin::pin,
-    sync::{Arc, OnceLock, PoisonError, RwLock},
-    time::Duration,
-};
+use std::{net::IpAddr, sync::Arc, time::Duration};
 
-use futures::{
-    FutureExt,
-    future::{Either, select, select_ok},
-};
+use hub_away::Flow;
 use hub_crypto::{
     account::AccountKey,
+    away::AwayKey,
     device::DeviceKey,
-    password::{Login, PasswordError, Registration},
+    password::{ExportKey, Login, PasswordError, Registration},
 };
 use hub_protocol::{
-    DEFAULT_PORT, HubInfo, HubKey, HubLink, InspectLink, LinkDetails, LoginFinish, LoginStart, LoginStarted, NewDevice,
-    Problem, RegisterFinish, RegisterStart, RegisterStarted, SignedIn,
+    Bytes, CodeLoginStarted, DEFAULT_PORT, FoundBackup, HubInfo, HubKey, HubLink, InspectLink, LinkDetails,
+    LoginFinish, LoginStart, LoginStarted, NewDevice, PlaceConfig, Problem, RegisterFinish, RegisterStart,
+    RegisterStarted, RestoreHome, Restored, RestoredHome, Secret, SignedIn, clean_name,
 };
-use hub_tls::{LearnedKey, Trust, client_config};
-use reqwest::{Client, Response};
+use hub_tls::{LearnedKey, Trust};
+use reqwest::Response;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::sync::watch;
 
-use crate::{Error, SavedSession, Session, nearby};
+use crate::{
+    Error, SavedSession, Session,
+    road::{Road, Whereabouts, client},
+};
 
-/// How long a hub that is not where it used to be gets to say where it is now.
-const PATIENCE: Duration = Duration::from_secs(2);
+/// How long an address that somebody typed may take to answer.
+const PATIENCE: Duration = Duration::from_secs(6);
 
-/// How many addresses of a hub are worth remembering.
-const MOST: usize = 12;
+/// How long a small computer may take to start again with the databases of a large home.
+const STARTS_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// A hub that was reached, before signing in.
 #[derive(Clone)]
 pub struct Hub {
-    pub(crate) http: Client,
-    /// `host:port` that worked last, followed by the others that are known. The same for every copy of this.
-    addresses: Arc<RwLock<Vec<String>>>,
-    pub(crate) key: HubKey,
+    /// The same for every copy of this.
+    pub(crate) road: Arc<Road>,
     pub(crate) info: HubInfo,
 }
 
@@ -65,99 +62,113 @@ impl Hub {
         let address = complete(address);
         let learned = LearnedKey::default();
         let client = client(Trust::Learn(learned.clone()))?;
+        let client = client.connect_timeout(PATIENCE).build().map_err(|_| Error::Protocol)?;
         read::<HubInfo>(client.get(url(&address, "/hub")).send().await?).await?;
         let key = learned.get().ok_or(Error::Protocol)?;
-        Self::reach(vec![address], key).await
+        Self::reach(Whereabouts { addresses: vec![address], ..Default::default() }, key).await
     }
 
     pub async fn from_link(link: &HubLink) -> Result<Self, Error> {
-        Self::reach(link.addresses.clone(), link.hub_key).await
+        let (addresses, place) = (link.addresses.clone(), link.place.clone());
+        Self::reach(Whereabouts { addresses, place, name: Some(AwayKey::of_link(&link.secret)) }, link.hub_key).await
     }
 
-    /// Reaches a hub this device has met before, and nothing else that may answer in its place.
-    pub async fn find_again(known: &KnownHub) -> Result<Self, Error> {
-        Self::reach(known.addresses.clone(), known.key).await
-    }
-
-    /// A hub this device has met before, without asking whether it is there. The first request shows that.
-    pub(crate) fn assume(known: &KnownHub) -> Result<Self, Error> {
-        let http = client(Trust::Only(known.key))?;
-        let info = HubInfo { name: known.name.clone(), version: String::new(), claimed: true };
-        if known.addresses.is_empty() {
-            return Err(Error::Unreachable);
-        }
-        Ok(Self { http, addresses: Arc::new(RwLock::new(known.addresses.clone())), key: known.key, info })
+    /// Reaches a hub this device has met before, and nothing else that may answer in its place. From elsewhere that takes
+    /// what this device kept of somebody who used it there.
+    pub async fn find_again(known: &KnownHub, saved: Option<&SavedSession>) -> Result<Self, Error> {
+        let saved = saved.filter(|saved| saved.hub_key() == known.key);
+        let mut whereabouts = saved.map(SavedSession::whereabouts).transpose()?.unwrap_or_default();
+        whereabouts.addresses.extend(known.addresses.iter().cloned());
+        whereabouts.addresses.sort();
+        whereabouts.addresses.dedup();
+        Self::reach(whereabouts, known.key).await
     }
 
     pub fn known(&self) -> KnownHub {
-        KnownHub { name: self.info.name.clone(), addresses: self.addresses(), key: self.key }
+        KnownHub { name: self.info.name.clone(), addresses: self.road.addresses(), key: self.key() }
     }
 
-    /// Finds the hub with this key at one of the addresses, or wherever else on this network it is now.
-    pub(crate) async fn reach(addresses: Vec<String>, key: HubKey) -> Result<Self, Error> {
-        let http = client(Trust::Only(key))?;
-        let (address, info) = look_for(&http, &addresses, key).await?;
-        Ok(Self::new(http, addresses, address, key, info))
+    pub(crate) async fn reach(whereabouts: Whereabouts, key: HubKey) -> Result<Self, Error> {
+        let (road, info) = Road::find(whereabouts, key).await?;
+        Ok(Self { road, info })
+    }
+
+    /// One that cannot be reached now, with what it said about itself before.
+    pub(crate) fn remembered(whereabouts: Whereabouts, key: HubKey, info: HubInfo) -> Result<Self, Error> {
+        Ok(Self { road: Road::to(whereabouts, key)?, info })
     }
 
     /// Finds the hub with this key at one of the addresses and nowhere else.
     pub(crate) async fn reach_at(addresses: Vec<String>, key: HubKey) -> Result<Self, Error> {
-        let http = client(Trust::Only(key))?;
-        let (address, info) = ask(&http, &addresses).await?;
-        Ok(Self::new(http, addresses, address, key, info))
-    }
-
-    fn new(http: Client, addresses: Vec<String>, working: String, key: HubKey, info: HubInfo) -> Self {
-        let hub = Self { http, addresses: Arc::new(RwLock::new(addresses)), key, info };
-        hub.goes_by(working);
-        hub
-    }
-
-    /// Finds the hub again after it stopped answering. This device may have moved to another network, or the hub got
-    /// another address.
-    pub(crate) async fn look_again(&self) -> Result<(), Error> {
-        let (address, _) = look_for(&self.http, &self.addresses(), self.key).await?;
-        self.goes_by(address);
-        Ok(())
-    }
-
-    pub(crate) fn addresses(&self) -> Vec<String> {
-        self.addresses.read().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
-    /// From now on this address comes first.
-    fn goes_by(&self, address: String) {
-        let mut addresses = self.addresses.write().unwrap_or_else(PoisonError::into_inner);
-        addresses.retain(|other| *other != address);
-        addresses.insert(0, address);
-    }
-
-    /// Remembers what the hub itself says about where it is, for when it does not answer where it does now.
-    pub(crate) fn learn(&self, more: &[String]) {
-        let mut addresses = self.addresses.write().unwrap_or_else(PoisonError::into_inner);
-        let working = addresses[0].clone();
-        // The hub may not know every way that leads to it, so the others stay too.
-        let others: Vec<_> = addresses.drain(1..).filter(|address| !more.contains(address)).collect();
-        addresses.extend(more.iter().filter(|address| **address != working).cloned());
-        addresses.extend(others);
-        addresses.truncate(MOST);
+        let (road, info) = Road::find_at(addresses, key).await?;
+        Ok(Self { road, info })
     }
 
     pub fn info(&self) -> &HubInfo {
         &self.info
     }
 
-    pub fn key(&self) -> HubKey {
-        self.key
+    /// Packets that may get lost, to the hub and back, while this device is not at home.
+    pub fn flow(&self, number: u64) -> Option<Flow> {
+        self.road.flow(number)
     }
 
-    /// The address that worked last.
-    pub fn address(&self) -> String {
-        self.addresses.read().unwrap_or_else(PoisonError::into_inner)[0].clone()
+    /// Rings when the hub is reached another way than before, at home or from elsewhere.
+    pub fn turned(&self) -> watch::Receiver<()> {
+        self.road.turned()
+    }
+
+    /// Whether this device is not at home.
+    pub fn is_away(&self) -> bool {
+        self.road.is_away()
+    }
+
+    pub fn key(&self) -> HubKey {
+        self.road.key()
+    }
+
+    /// Whether the hub runs on this very computer, as far as its address tells.
+    pub fn is_here(&self) -> bool {
+        let Some(address) = self.address() else { return false };
+        let host = address.rsplit_once(':').map_or(address.as_str(), |(host, _)| host).trim_matches(['[', ']']);
+        // Nobody can listen at the address of another computer.
+        host == "localhost" || host.parse().is_ok_and(|ip: IpAddr| std::net::UdpSocket::bind((ip, 0)).is_ok())
+    }
+
+    /// The address that the hub answers at. Nothing while this device is not at home and goes through the internet.
+    pub fn address(&self) -> Option<String> {
+        self.road.addresses().into_iter().next().filter(|_| !self.road.is_away())
     }
 
     pub async fn inspect(&self, link: &HubLink) -> Result<LinkDetails, Error> {
         self.post("/links/inspect", &InspectLink { secret: link.secret.clone() }).await
+    }
+
+    /// Backups on the disks of the hub's computer, the newest first. Only for whoever sets up a new hub.
+    pub async fn found_backups(&self, link: &HubLink) -> Result<Vec<FoundBackup>, Error> {
+        self.post("/setup/backups", &InspectLink { secret: link.secret.clone() }).await
+    }
+
+    /// Restores a home from a backup onto this new hub. It starts again as the hub it was, and everyone can sign in
+    /// there with the password they had.
+    pub async fn restore(
+        &self,
+        link: &HubLink,
+        place: PlaceConfig,
+        recovery_key: Secret,
+    ) -> Result<(Self, Restored), Error> {
+        let asked = RestoreHome { secret: link.secret.clone(), place, recovery_key };
+        let RestoredHome { restored, hub_key } = self.post("/setup/restore", &asked).await?;
+        let started = async {
+            loop {
+                match Self::reach_at(self.road.addresses(), hub_key).await {
+                    Ok(hub) => return hub,
+                    Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                }
+            }
+        };
+        let hub = tokio::time::timeout(STARTS_WITHIN, started).await.map_err(|_| Error::Unreachable)?;
+        Ok((hub, restored))
     }
 
     /// Creates an account with a link, or chooses a new password with a recovery link.
@@ -171,6 +182,8 @@ impl Hub {
 
         let account_key = AccountKey::generate();
         let device_key = DeviceKey::generate();
+        let away_key = AwayKey::of_device(&device_key);
+        let hub_name = form.hub_name.as_deref().and_then(|name| clean_name(name).ok());
         let request = RegisterFinish {
             secret: link.secret.clone(),
             username: form.username,
@@ -178,70 +191,98 @@ impl Hub {
             hub_name: form.hub_name,
             upload: result.upload.into(),
             wrapped_account_key: account_key.wrap(&result.export_key).into(),
-            device: this_device(&device_key),
+            device: this_device(&device_key, &away_key),
         };
         let signed_in: SignedIn = self.post("/auth/register/finish", &request).await?;
-        Ok(Session::new(self.clone(), signed_in, device_key, account_key))
+        let mut hub = self.known_as(away_key).await?;
+        // Whoever sets the hub up is the one who names it.
+        if let Some(name) = hub_name {
+            (hub.info.name, hub.info.claimed) = (name, true);
+        }
+        Ok(Session::new(hub, signed_in, device_key, account_key, None))
     }
 
     pub async fn sign_in(&self, username: &str, password: &str) -> Result<Session, Error> {
-        self.sign_in_with(DeviceKey::generate(), username, password).await
+        self.sign_in_with(DeviceKey::generate(), username, password, None).await
     }
 
     /// For somebody who used this device before. The hub then knows that it is the same device.
     pub async fn sign_in_again(&self, saved: &SavedSession, password: &str) -> Result<Session, Error> {
-        self.sign_in_with(saved.device_key()?, saved.username(), password).await
+        let code = saved.code().cloned();
+        let session = self.sign_in_with(saved.device_key()?, saved.username(), password, code).await?;
+        session.uses_passkey_of(saved);
+        Ok(session)
     }
 
-    async fn sign_in_with(&self, device_key: DeviceKey, username: &str, password: &str) -> Result<Session, Error> {
+    async fn sign_in_with(
+        &self,
+        device_key: DeviceKey,
+        username: &str,
+        password: &str,
+        code: Option<Bytes>,
+    ) -> Result<Session, Error> {
         let (login, request) = Login::start(password).map_err(|_| Error::Protocol)?;
-        let request =
-            LoginStart { username: username.into(), request: request.into(), device: this_device(&device_key) };
+        let request = login_start(username, request, &device_key);
         let started: LoginStarted = self.post("/auth/login/start", &request).await?;
+        let (signed_in, export_key) = self.finish(login, started, &device_key).await?;
+        let account_key =
+            AccountKey::unwrap(&signed_in.wrapped_account_key.0, &export_key).map_err(|_| Error::Protocol)?;
+        self.come_in(signed_in, device_key, account_key, code).await
+    }
 
-        let (hub, device) = (self.key, device_key.public_key());
+    /// For somebody who [chose a code](Session::choose_code) on this device.
+    pub async fn sign_in_with_code(&self, saved: &SavedSession, code: &str) -> Result<Session, Error> {
+        let (device_key, sealed) = (saved.device_key()?, saved.code().ok_or(Error::NoCode)?);
+        let (login, request) = Login::start(code).map_err(|_| Error::Protocol)?;
+        let request = login_start(saved.username(), request, &device_key);
+        let CodeLoginStarted { login: started, left } = self.post("/auth/login/code", &request).await?;
+        let (signed_in, export_key) = self.finish(login, started, &device_key).await.map_err(|error| match error {
+            Error::WrongPassword => Error::WrongCode { left },
+            other => other,
+        })?;
+        let account_key = AccountKey::unwrap(&sealed.0, &export_key).map_err(|_| Error::NoCode)?;
+        let session = self.come_in(signed_in, device_key, account_key, Some(sealed.clone())).await?;
+        session.uses_passkey_of(saved);
+        Ok(session)
+    }
+
+    async fn finish(
+        &self,
+        login: Login,
+        started: LoginStarted,
+        device_key: &DeviceKey,
+    ) -> Result<(SignedIn, ExportKey), Error> {
+        let (hub, device) = (self.key(), device_key.public_key());
         let result = slow(move || login.finish(&started.response.0, &hub, &device)).await?;
         let finish = LoginFinish { login_id: started.login_id, finalization: result.finalization.into() };
-        let signed_in: SignedIn = self.post("/auth/login/finish", &finish).await?;
-        let account_key =
-            AccountKey::unwrap(&signed_in.wrapped_account_key.0, &result.export_key).map_err(|_| Error::Protocol)?;
-        Ok(Session::new(self.clone(), signed_in, device_key, account_key))
+        Ok((self.post("/auth/login/finish", &finish).await?, result.export_key))
     }
 
-    async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
-        read(self.http.post(url(&self.address(), path)).json(body).send().await?).await
+    pub(crate) async fn come_in(
+        &self,
+        signed_in: SignedIn,
+        device_key: DeviceKey,
+        account_key: AccountKey,
+        code: Option<Bytes>,
+    ) -> Result<Session, Error> {
+        let hub = self.known_as(AwayKey::of_device(&device_key)).await?;
+        Ok(Session::new(hub, signed_in, device_key, account_key, code))
     }
-}
 
-/// Asks at all addresses at once, and takes the first where the hub answers.
-async fn ask(http: &Client, addresses: &[String]) -> Result<(String, HubInfo), Error> {
-    let attempts = addresses.iter().map(|address| {
-        let request = http.get(url(address, "/hub"));
-        async move { Ok((address.clone(), read::<HubInfo>(request.send().await?).await?)) }.boxed()
-    });
-    if addresses.is_empty() {
-        return Err(Error::Unreachable);
+    pub(crate) async fn known_as(&self, key: AwayKey) -> Result<Self, Error> {
+        Ok(Self { road: self.road.clone().known_as(key).await?, info: self.info.clone() })
     }
-    select_ok(attempts).await.map(|(answer, _)| answer)
-}
 
-/// The same, and if that takes a while or fails, the hub may have a new address on this network.
-async fn look_for(http: &Client, addresses: &[String], key: HubKey) -> Result<(String, HubInfo), Error> {
-    let around = async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let addresses = nearby::whereabouts(key, PATIENCE).await.ok_or(Error::Unreachable)?;
-        ask(http, &addresses).await
-    };
-    // What went wrong where the hub should be says more than that nobody else saw it.
-    match select(pin!(ask(http, addresses)), pin!(around)).await {
-        Either::Left((Ok(answer), _)) | Either::Right((Ok(answer), _)) => Ok(answer),
-        Either::Left((Err(error), around)) => around.await.map_err(|_| error),
-        Either::Right((Err(_), asked)) => asked.await,
+    pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+        let (http, address) = self.road.now(false);
+        read(http.post(url(&address, path)).json(body).send().await?).await
     }
 }
 
 /// Stretching a password takes a good part of a second on purpose, so it gets a thread of its own.
-async fn slow<T: Send + 'static>(work: impl FnOnce() -> Result<T, PasswordError> + Send + 'static) -> Result<T, Error> {
+pub(crate) async fn slow<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, PasswordError> + Send + 'static,
+) -> Result<T, Error> {
     let result = tokio::task::spawn_blocking(work).await.map_err(|_| Error::Protocol)?;
     result.map_err(|error| match error {
         PasswordError::WrongPassword => Error::WrongPassword,
@@ -249,39 +290,18 @@ async fn slow<T: Send + 'static>(work: impl FnOnce() -> Result<T, PasswordError>
     })
 }
 
-static NAME: OnceLock<String> = OnceLock::new();
-
-/// What this device is called, for systems that do not tell every program, such as those of phones. Call it once,
-/// before anybody signs in.
-pub fn call_this_device(name: &str) {
-    if !name.trim().is_empty() {
-        let _ = NAME.set(name.trim().into());
-    }
+fn login_start(username: &str, request: Vec<u8>, device: &DeviceKey) -> LoginStart {
+    let device = this_device(device, &AwayKey::of_device(device));
+    LoginStart { username: username.into(), request: request.into(), device }
 }
 
-fn this_device(key: &DeviceKey) -> NewDevice {
-    let from_system = || gethostname::gethostname().into_string().ok().filter(|name| !name.is_empty());
+pub(crate) fn this_device(key: &DeviceKey, away_key: &AwayKey) -> NewDevice {
     NewDevice {
-        name: NAME.get().cloned().or_else(from_system).unwrap_or("Computer".into()),
+        name: computer(),
         platform: std::env::consts::OS.into(),
         public_key: key.public_key().as_bytes().to_vec().into(),
+        away: Some(away_key.name().to_vec().into()),
     }
-}
-
-fn client(trust: Trust) -> Result<Client, Error> {
-    let tls = client_config(trust).map_err(|_| Error::Protocol)?;
-    let builder = Client::builder();
-    // A phone that leaves the house takes its connections with it. Without this, they look alive for minutes.
-    #[cfg(any(target_os = "android", target_os = "linux"))]
-    let builder = builder.tcp_user_timeout(Duration::from_secs(10));
-    builder
-        .tls_backend_preconfigured(tls)
-        .https_only(true)
-        .no_proxy() // The hub is at home. A proxy would only be in the way, or in the middle.
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(6))
-        .build()
-        .map_err(|_| Error::Protocol)
 }
 
 pub(crate) fn url(address: &str, path: &str) -> String {
@@ -325,4 +345,10 @@ mod tests {
         assert_eq!(complete("fd00::1"), "[fd00::1]:7443");
         assert_eq!(complete("[fd00::1]:99"), "[fd00::1]:99");
     }
+}
+
+/// What this computer is called on the network.
+pub(crate) fn computer() -> String {
+    let name = gethostname::gethostname().into_string().ok();
+    name.filter(|name| !name.is_empty()).unwrap_or("Computer".into())
 }

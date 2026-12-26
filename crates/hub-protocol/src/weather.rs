@@ -1,7 +1,14 @@
 //! The weather at some place: now, in the coming days, and what it was like lately.
 
-use jiff::{Timestamp, civil::Date};
+mod more;
+mod turn;
+
+use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
+
+use crate::Weather;
+pub use more::*;
+pub use turn::Turn;
 
 /// What is known about one place.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -14,9 +21,21 @@ pub struct Forecast {
     pub hours: Vec<WeatherHour>,
     /// In order. Days that are over stay as they were.
     pub days: Vec<WeatherDay>,
+    #[serde(default)]
+    pub more: More,
 }
 
 impl Forecast {
+    /// The usual forecast, and nothing beyond it.
+    pub fn new(
+        time_zone: impl Into<String>,
+        made_at: Timestamp,
+        hours: Vec<WeatherHour>,
+        days: Vec<WeatherDay>,
+    ) -> Self {
+        Self { time_zone: time_zone.into(), made_at, hours, days, more: More::default() }
+    }
+
     pub fn at(&self, moment: Timestamp) -> Option<&WeatherHour> {
         self.hours.iter().rev().find(|hour| hour.from <= moment).filter(|hour| moment < hour.until())
     }
@@ -38,12 +57,18 @@ pub struct WeatherHour {
     pub night: bool,
     /// In degrees Celsius, like all temperatures here.
     pub temperature: f64,
+    /// What it feels like, where the weather service says so. See [`feels_like`](Self::feels_like).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feels: Option<f64>,
     /// In millimetres, during all of it.
     #[serde(default)]
     pub precipitation: f64,
     /// Of any rain or snow, in percent. Not known everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chance: Option<f64>,
+    /// Of thunder, in percent. Not known everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thunder: Option<f64>,
     /// In metres per second.
     #[serde(default)]
     pub wind: f64,
@@ -55,6 +80,9 @@ pub struct WeatherHour {
     /// How much of the sky is covered, from 0 to 1.
     #[serde(default)]
     pub clouds: f64,
+    /// Where they are. Not known everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<CloudLayers>,
     /// Relative, in percent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub humidity: Option<f64>,
@@ -66,14 +94,54 @@ pub struct WeatherHour {
     pub range: Option<(f64, f64)>,
 }
 
+/// How much of the sky is covered at each height, from 0 to 1. One can hide another.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CloudLayers {
+    /// Up to 2 km, where most rain comes from.
+    pub low: f64,
+    /// Up to 5 km.
+    pub middle: f64,
+    /// Above that, thin and made of ice.
+    pub high: f64,
+    /// On the ground.
+    #[serde(default)]
+    pub fog: f64,
+}
+
 impl WeatherHour {
-    pub fn until(&self) -> Timestamp {
-        self.from.saturating_add(jiff::SignedDuration::from_hours(self.hours.into())).unwrap_or(Timestamp::MAX)
+    /// Nothing else is known, and nothing falls or blows.
+    pub fn new(from: Timestamp, hours: u8, sky: impl Into<Conditions>, temperature: f64) -> Self {
+        Self {
+            from,
+            hours,
+            sky: sky.into(),
+            night: false,
+            temperature,
+            feels: None,
+            precipitation: 0.0,
+            chance: None,
+            thunder: None,
+            wind: 0.0,
+            gusts: None,
+            wind_from: None,
+            clouds: 0.0,
+            layers: None,
+            humidity: None,
+            uv: None,
+            range: None,
+        }
     }
 
-    /// What it feels like, with the wind when it is cold and the damp when it is hot. The formulas are those of the
-    /// weather services of Canada and the United States.
+    pub fn until(&self) -> Timestamp {
+        self.from.saturating_add(SignedDuration::from_hours(self.hours.into())).unwrap_or(Timestamp::MAX)
+    }
+
+    /// What it feels like. Where nobody says so, the wind counts when it is cold and the damp when it is hot, with the
+    /// formulas of the weather services of Canada and the United States.
     pub fn feels_like(&self) -> f64 {
+        if let Some(feels) = self.feels {
+            return feels;
+        }
         let (t, kmh) = (self.temperature, self.wind * 3.6);
         if t <= 10.0 && kmh > 4.8 {
             let wind = kmh.powf(0.16);
@@ -89,6 +157,33 @@ impl WeatherHour {
             + 0.000_852_82 * f * damp * damp
             - 0.000_001_99 * f * f * damp * damp;
         ((felt - 32.0) / 1.8).max(t)
+    }
+}
+
+impl WeatherHour {
+    /// The same for drawing a picture of it.
+    pub fn outside(&self) -> Weather {
+        let falls = match self.sky.strength {
+            Strength::Light => 0.35,
+            Strength::Normal => 0.65,
+            Strength::Heavy => 1.0,
+        };
+        let (rain, snow) = match self.sky.kind {
+            Sky::Rain => (falls, 0.0),
+            Sky::Snow => (0.0, falls),
+            Sky::Sleet => (falls / 2.0, falls / 2.0),
+            _ => (0.0, 0.0),
+        };
+        Weather {
+            temperature: self.temperature,
+            clouds: self.clouds,
+            rain,
+            snow,
+            fog: self.sky.kind == Sky::Fog,
+            thunder: self.sky.thunder,
+            // Weather services do not say. Where it is this warm, none is left.
+            snow_on_ground: (self.temperature > 12.0).then_some(false),
+        }
     }
 }
 
@@ -139,6 +234,12 @@ pub enum Strength {
     #[default]
     Normal,
     Heavy,
+}
+
+impl From<Sky> for Conditions {
+    fn from(kind: Sky) -> Self {
+        Self { kind, strength: Strength::Normal, showers: false, thunder: false }
+    }
 }
 
 impl Conditions {

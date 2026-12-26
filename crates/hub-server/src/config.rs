@@ -4,7 +4,10 @@ use std::{
 };
 
 use anyhow::Context;
+use hub_homes::{HowFar, Relays};
+use hub_messages::{ForGuests, RELAYS, SERVERS};
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
+use hub_release::{RELEASES, Source};
 use sqlx::postgres::PgConnectOptions;
 
 /// Settings that apply to every command.
@@ -21,6 +24,27 @@ pub struct Config {
     /// An address the hub can be reached at from elsewhere, such as hub.example.com:443. Can be given several times.
     #[arg(long = "address", env = "HOMEHUB_ADDRESS", global = true, value_delimiter = ',', value_name = "HOST:PORT")]
     pub addresses: Vec<String>,
+
+    /// Relay that hubs of other homes, and your own devices when they are not at home, find this one through, such as
+    /// https://relay.example.com, instead of the public ones of iroh. It only sees sealed packets. Can be given several
+    /// times.
+    #[arg(long = "relay", env = "HOMEHUB_RELAY", global = true, value_delimiter = ',', value_name = "URL")]
+    pub relays: Vec<String>,
+
+    /// Connect only with homes and devices on this very computer, to try things out. Nothing goes out into the internet
+    /// for it.
+    #[arg(long, env = "HOMEHUB_HOMES_ONLY_HERE", global = true)]
+    pub homes_only_here: bool,
+
+    /// The page that people without an account open to join a meeting, such as https://meet.example.com/. Any web server
+    /// can offer it, because it is plain files: crates/hub-guests/page.
+    #[arg(long, env = "HOMEHUB_GUEST_PAGE", global = true, value_name = "URL")]
+    pub guest_page: Option<String>,
+
+    /// Meeting links lead to no public relay, so that nothing goes out into the internet for them. They only work with a
+    /// relay of your own then.
+    #[arg(long, env = "HOMEHUB_GUESTS_ONLY_HERE", global = true)]
+    pub guests_only_here: bool,
 
     /// Do not tell other devices on the same network that there is a hub here. They have to know its address then.
     #[arg(long, env = "HOMEHUB_UNLISTED", global = true)]
@@ -60,17 +84,76 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_NO_PHOTO_SEARCH", global = true)]
     pub no_photo_search: bool,
 
+    /// Do not read what is written in photos and scans. Documents that contain text are still read.
+    #[arg(long, env = "HOMEHUB_NO_PHOTO_READING", global = true)]
+    pub no_photo_reading: bool,
+
+    /// Do not run a model that reads what texts mean. Only words are found then, unless the owner chooses a model on another
+    /// computer. This saves a download of 240 MB and some work.
+    #[arg(long, env = "HOMEHUB_NO_SEARCH_MODEL", global = true)]
+    pub no_search_model: bool,
+
     /// Let the AI open web pages of this computer and of other devices at home. Off by default, because a web page
     /// could otherwise trick it into using them.
     #[arg(long, env = "HOMEHUB_ALLOW_LOCAL_WEB", global = true)]
     pub allow_local_web: bool,
 
+    /// Where new versions come from: a project on GitHub, another web address with the same files, or a folder, such as
+    /// on a memory stick. Whoever made a version has to have signed it, wherever it comes from.
+    #[arg(long, env = "HOMEHUB_UPDATES_FROM", global = true, value_name = "ADDRESS OR FOLDER")]
+    pub updates_from: Option<String>,
+
+    /// Somebody keeps this hub running: it is started again when it ends, and can be replaced by a new version. Given by
+    /// `homehub-background`.
+    #[arg(long, global = true, hide = true)]
+    pub kept: bool,
+
     /// Ask this address for the weather instead of Yr. It has to answer in the same way.
     #[arg(long, env = "HOMEHUB_WEATHER_SERVICE", global = true, hide = true, value_name = "URL")]
     pub weather_service: Option<String>,
+
+    /// Let people sign in at this address instead of at Google and others. It has to answer in the same way.
+    #[arg(long, env = "HOMEHUB_SIGN_IN_SERVICE", global = true, hide = true, value_name = "URL")]
+    pub sign_in_service: Option<String>,
+
+    /// Use these mail servers, as `127.0.0.1:1143/127.0.0.1:1587`, for made-up addresses such as `me@post.example`, and
+    /// without encryption. The first one speaks IMAP and the second one SMTP. All other mailboxes are where they really
+    /// are.
+    #[arg(long, env = "HOMEHUB_MAIL_SERVICE", global = true, hide = true, value_name = "SERVERS")]
+    pub mail_service: Option<String>,
+
+    /// Address of a map of the world to use instead of the one of Protomaps. It has to be a PMTiles file with the same
+    /// layers, on a web server that can send parts of it.
+    #[arg(long, env = "HOMEHUB_MAP", global = true, hide = true, value_name = "URL")]
+    pub map: Option<String>,
 }
 
 impl Config {
+    /// How far the hub goes to be found by other homes, once somebody connects one, and by its own devices, once its
+    /// owner wants that. `port` is a UDP port.
+    pub(crate) fn how_far(&self, port: u16) -> HowFar {
+        if self.homes_only_here {
+            return HowFar::ThisComputer { port };
+        }
+        let relays = if self.relays.is_empty() { Relays::Public } else { Relays::Own(self.relays.clone()) };
+        HowFar::Internet { relays, port }
+    }
+
+    /// How people without an account reach this hub. `key` is what relays know it by.
+    pub(crate) fn for_guests(&self, key: [u8; 32]) -> ForGuests {
+        let relays = match (self.guests_only_here, self.relays.is_empty()) {
+            (_, false) => self.relays.clone(),
+            (false, true) => RELAYS.map(Into::into).to_vec(),
+            (true, true) => Vec::new(),
+        };
+        let servers = if self.guests_only_here { Vec::new() } else { SERVERS.map(Into::into).to_vec() };
+        ForGuests { key, relays, servers, page: self.guest_page.clone() }
+    }
+
+    pub(crate) fn updates_from(&self) -> anyhow::Result<Source> {
+        Ok(self.updates_from.as_deref().unwrap_or(RELEASES).parse()?)
+    }
+
     pub fn data(&self) -> anyhow::Result<PathBuf> {
         match &self.data {
             Some(folder) => std::path::absolute(folder).context("the data folder is not valid"),
@@ -85,6 +168,10 @@ impl Config {
             data,
             listen,
             addresses,
+            relays,
+            homes_only_here,
+            guest_page,
+            guests_only_here,
             unlisted,
             apps_listen,
             apps_addresses,
@@ -92,8 +179,15 @@ impl Config {
             postgres_programs,
             models,
             no_photo_search,
+            no_photo_reading,
+            no_search_model,
             allow_local_web,
+            updates_from,
+            kept: _,
             weather_service,
+            sign_in_service,
+            mail_service,
+            map,
         } = self;
         if database_url.is_some() {
             return Ok(None);
@@ -105,10 +199,28 @@ impl Config {
             }
         }
         arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
+        arguments.extend(relays.iter().map(|address| format!("--relay={address}")));
+        arguments.extend(guest_page.iter().map(|address| format!("--guest-page={address}")));
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
+        if let Some(place) = updates_from {
+            arguments.push(match place.parse()? {
+                Source::Folder(folder) => format!("--updates-from={}", folder.display()),
+                Source::GitHub(_) | Source::Web(_) => format!("--updates-from={place}"),
+            });
+        }
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
-        let switches =
-            [("unlisted", unlisted), ("no-photo-search", no_photo_search), ("allow-local-web", allow_local_web)];
+        arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
+        arguments.extend(mail_service.iter().map(|servers| format!("--mail-service={servers}")));
+        arguments.extend(map.iter().map(|address| format!("--map={address}")));
+        let switches = [
+            ("unlisted", unlisted),
+            ("homes-only-here", homes_only_here),
+            ("guests-only-here", guests_only_here),
+            ("no-photo-search", no_photo_search),
+            ("no-photo-reading", no_photo_reading),
+            ("no-search-model", no_search_model),
+            ("allow-local-web", allow_local_web),
+        ];
         arguments.extend(switches.iter().filter(|(_, on)| **on).map(|(name, _)| format!("--{name}")));
         Ok(Some(arguments))
     }

@@ -2,11 +2,12 @@
 
 use gpui_kit::{Action, App, KeyBinding, Window, actions};
 use hub_app::{
-    Account, bring_back, close_tab, new_tab, next_tab, save_windows, show, show_twice, stay_on_top, tab_to_window, undo,
+    Account, bring_back, close_tab, new_tab, next_tab, save_windows, show_twice, stay_on_top, tab_to_window, undo,
 };
+use hub_ui::{cancel, main_key, toggle_list};
 use serde::Deserialize;
 
-use crate::{desk, search, sections::places, shortcuts};
+use crate::{desk, dock, search, sections::creates, shortcuts};
 
 actions!(
     app,
@@ -14,7 +15,7 @@ actions!(
         Search,
         OpenSettings,
         ShowShortcuts,
-        ShowHome,
+        OpenHub,
         NewTab,
         CloseTab,
         CloseWindow,
@@ -27,23 +28,17 @@ actions!(
         StayOnTop,
         Create,
         FullScreen,
+        ShowSidebar,
         Quit
     ]
 );
 
-/// Opens the thing with this number on Home. The first one is Home itself.
+/// Opens the page with this number. Where there is Home, that is the first one.
 #[derive(Clone, PartialEq, Deserialize, Action)]
 #[action(namespace = app, no_json)]
 pub struct Go(pub usize);
 
-/// With the key that shortcuts begin with: Command on a Mac and Ctrl elsewhere.
-macro_rules! main_key {
-    ($key:literal) => {
-        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
-    };
-}
-
-/// The keys for the things on Home, in their order.
+/// The keys for the pages, in their order.
 const PLACES: [&str; 9] = [
     main_key!("1"),
     main_key!("2"),
@@ -55,15 +50,6 @@ const PLACES: [&str; 9] = [
     main_key!("8"),
     main_key!("9"),
 ];
-
-/// How this system writes a shortcut.
-pub fn keys(windows: &str) -> String {
-    if cfg!(target_os = "macos") {
-        windows.replace("Ctrl+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥")
-    } else {
-        windows.to_owned()
-    }
-}
 
 pub fn init(cx: &mut App) {
     let mut bindings = vec![
@@ -83,12 +69,13 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(main_key!("shift-p"), StayOnTop, None),
         KeyBinding::new(main_key!("n"), Create, None),
         KeyBinding::new("f11", FullScreen, None),
+        KeyBinding::new(main_key!("shift-s"), ShowSidebar, None),
         KeyBinding::new(main_key!("q"), Quit, None),
     ];
     bindings.extend(PLACES.iter().zip(0..).map(|(keys, number)| KeyBinding::new(keys, Go(number), None)));
     cx.bind_keys(bindings);
 
-    cx.on_action(|_: &ShowHome, cx| desk::show_home(cx));
+    cx.on_action(|_: &OpenHub, cx| desk::open_hub(cx));
     cx.on_action(|_: &Search, cx| search::open(cx));
     cx.on_action(|_: &OpenSettings, cx| when_in(cx, |cx| desk::open_settings(None, cx)));
     cx.on_action(|_: &BringBack, cx| when_in(cx, bring_back));
@@ -103,21 +90,30 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowTwice, cx| in_front(cx, show_twice));
     cx.on_action(|_: &TabToWindow, cx| in_front(cx, tab_to_window));
     cx.on_action(|_: &StayOnTop, cx| in_front(cx, stay_on_top));
+    cx.on_action(|_: &ShowSidebar, cx| in_front(cx, toggle_list));
     cx.on_action(|_: &FullScreen, cx| in_front(cx, |window, _| window.toggle_fullscreen()));
+    // Whatever has a use for Escape keeps it for itself, such as an open menu. Then this never hears of it.
+    cx.observe_keystrokes(|event, window, cx| {
+        let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+        if is_escape && event.action.is_none() && !cancel(window, cx) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+    })
+    .detach();
     cx.on_action(|_: &Create, cx| {
         in_front(cx, |window, cx| {
-            if let Some(create) = desk::section_in(window, cx).and_then(|section| section.create) {
+            if let Some(create) = desk::section_in(window, cx).and_then(|section| creates(section, cx)) {
                 (create.make)(window, cx);
             }
         });
     });
     cx.on_action(|Go(number): &Go, cx| {
         let number = *number;
-        when_in(cx, move |cx| match number.checked_sub(1) {
-            None => desk::show_home(cx),
+        when_in(cx, move |cx| match number.checked_sub(dock::first_number(cx)) {
+            None => desk::open_hub(cx),
             Some(place) => {
-                if let Some(section) = places(cx).get(place) {
-                    show(section.thing(), cx);
+                if let Some(entry) = dock::all(cx).get(place) {
+                    desk::open(&entry.key, cx);
                 }
             }
         });

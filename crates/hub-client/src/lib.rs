@@ -4,43 +4,83 @@
 //!    [`Hub::find`] (someone typed an address).
 //! 2. Get a [`Session`] with [`Hub::sign_in`] or [`Hub::sign_up`].
 //! 3. Store [`Session::save`] in the system's credential store and bring it back with [`Session::restore`].
+//! 4. With [`Session::with_copies`], people can go on reading while the hub cannot be reached.
 //!
 //! All futures need a tokio runtime.
 
+mod accounts;
 mod ai;
 mod apps;
 mod attach;
 mod backups;
 mod calendar;
+mod changes;
 mod chat_files;
 mod chats;
+mod circles;
+mod computers;
+mod contacts;
+mod copies;
+mod emergency;
 mod error;
 mod events;
+mod facts;
 mod files;
+mod find;
+mod front;
+mod homes;
 mod hub;
+mod line;
+mod mail;
 mod nearby;
+mod notices;
+mod old_chats;
 mod papers;
+mod passkeys;
+mod plugins;
+mod posts;
+mod road;
 mod screens;
 mod session;
+mod sign_in;
+mod sources;
+mod talk;
+mod updates;
+mod wiki;
 
 pub use ai::Ai;
 pub use attach::{Prepared, Source, open_picture};
 pub use calendar::time_zone;
 pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
+pub use computers::{Arriving, Choosing, SavedWorker, Wanted, Worker};
 pub use error::Error;
 pub use files::{Progress, fingerprint};
-pub use hub::{Hub, KnownHub, SignUp, call_this_device};
+pub use hub::{Hub, KnownHub, SignUp};
+pub use hub_away::Flow;
+pub use hub_crypto::locker::Locker;
 pub use hub_messenger as messenger;
+pub use hub_passkey as passkey;
 pub use hub_protocol as protocol;
-pub use nearby::{Sighting, look_around_with, nearby};
+pub use nearby::nearby;
+pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use session::{SavedSession, Session};
+pub use sign_in::PageSignIn;
+pub use talk::{Topic, Topics};
+pub use updates::NewApp;
 
-use hub_protocol::HubLink;
+use hub_protocol::{HubKey, HubLink};
 
 /// The link to set up a new hub that runs on this very computer, if there is one waiting for an owner.
 pub fn local_setup_link() -> Option<HubLink> {
     from_local_hub("setup-link.txt")?.parse().ok()
+}
+
+/// Which hub is on this very computer, whether it runs or not. `None` if there is none, or if it is so old that it does
+/// not say.
+pub fn local_hub() -> Option<HubKey> {
+    let says = || from_local_hub("hub-key.txt")?.trim().parse().ok();
+    says().or_else(|| local_setup_link().map(|link| link.hub_key))
 }
 
 /// Why the hub on this very computer could not start the last time, in the words of its log. There is nothing to hear

@@ -1,11 +1,15 @@
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+};
 
-use gpui_kit::{AnyView, App, BorrowAppContext, Global, Hsla, SharedString, Task, Window};
-use hub_client::protocol::Role;
+use gpui_kit::{AnyView, App, BorrowAppContext, Context, Global, Hsla, SharedString, Task, Window};
 use hub_ui::Icon;
 use uuid::Uuid;
 
-use crate::{Account, Thing};
+use crate::{Account, Go, Handles, Reference, Taker, Thing};
 
 /// Makes something to look at. It is made anew at every visit. [`Account::session`] gives it the session.
 type Open = fn(&mut Window, &mut App) -> AnyView;
@@ -20,6 +24,12 @@ pub struct Create {
     pub make: fn(&mut Window, &mut App),
 }
 
+impl Create {
+    pub const fn of(name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
+        Self { name, make }
+    }
+}
+
 /// Something that the search for everything found.
 #[derive(Clone)]
 pub struct Hit {
@@ -27,8 +37,54 @@ pub struct Hit {
     pub color: Option<Hsla>,
     pub title: SharedString,
     pub note: SharedString,
+    /// The words around what was found, and where the words are that somebody typed.
+    pub text: SharedString,
+    pub marks: Vec<Range<usize>>,
+    /// The photo to show in place of the icon.
+    pub picture: Option<Uuid>,
+    /// Whether it leads to a page or an app, whose icon has its own colors.
+    pub is_place: bool,
     /// Shows it, from the window that is in front.
-    pub open: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub open: Go,
+    /// Whether it does something with that window. Otherwise it is the same from anywhere, also if there is none.
+    pub needs_window: bool,
+}
+
+impl Hit {
+    pub fn new(
+        icon: Icon,
+        title: impl Into<SharedString>,
+        note: impl Into<SharedString>,
+        open: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon,
+            color: None,
+            title: title.into(),
+            note: note.into(),
+            text: "".into(),
+            marks: Vec::new(),
+            picture: None,
+            is_place: false,
+            open: Rc::new(open),
+            needs_window: true,
+        }
+    }
+
+    /// Something that has a window of its own.
+    pub fn apart(
+        icon: Icon,
+        title: impl Into<SharedString>,
+        note: impl Into<SharedString>,
+        open: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        Self { needs_window: false, ..Self::new(icon, title, note, move |_, cx| open(cx)) }
+    }
+
+    pub fn place(mut self) -> Self {
+        self.is_place = true;
+        self
+    }
 }
 
 /// A place to go in the app, such as the calendar. Every feature brings its own and Home lists them.
@@ -36,25 +92,76 @@ pub struct Hit {
 /// ```ignore
 /// pub const PHOTOS: Section =
 ///     Section::new("photos", "Photos", Icon::Photos, |window, cx| cx.new(|cx| Photos::new(window, cx)).into())
-///         .glance(|_, cx| cx.new(NewestPhotos::new).into());
+///         .about("Photos and videos of the family");
 /// ```
 #[derive(Clone, Copy)]
 pub struct Section {
     /// For [`go_to`]. Never shown.
     pub id: &'static str,
     pub name: &'static str,
+    /// What it is for, in a few words, see [`Self::about`].
+    pub about: &'static str,
     pub icon: Icon,
     /// The page. It may use everything between the navigation and the edge of the window.
     pub open: Open,
-    pub owner_only: bool,
+    pub administrators_only: bool,
     pub setting: bool,
-    pub glance: Option<Open>,
+    /// Something else leads there already, so Home does not list it.
+    pub unlisted: bool,
+    /// Whether this system can do it.
+    pub possible: bool,
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
+    pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
     pub size: (f32, f32),
-    pub tabbed: bool,
+    pub comes_back: bool,
     pub find: Option<Find>,
+    pub take: Option<fn(&[PathBuf], &mut App) -> Vec<Taker>>,
+    pub handles: &'static [Handles],
     pub create: Option<Create>,
+    /// See [`Self::also_creates`].
+    pub more: &'static [Create],
+    pub within: Option<Within>,
+    pub parts: &'static [Part],
+}
+
+/// What people look for by its own name although it is a part of a page, such as a view of the calendar or a setting. The
+/// search finds it.
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub name: &'static str,
+    pub icon: Icon,
+    /// Shows it on the page.
+    pub enter: Option<fn(&mut Window, &mut App)>,
+    /// What stands above it there. See [`hub_ui::place`].
+    pub title: &'static str,
+}
+
+impl Part {
+    /// One that is in view as soon as the page is.
+    pub const fn of(name: &'static str, icon: Icon) -> Self {
+        Self { name, icon, enter: None, title: name }
+    }
+
+    /// Where the page calls it something else than what most people look for.
+    pub const fn titled(mut self, title: &'static str) -> Self {
+        self.title = title;
+        self
+    }
+
+    pub const fn entered(mut self, enter: fn(&mut Window, &mut App)) -> Self {
+        self.enter = Some(enter);
+        self
+    }
+}
+
+/// Where a section is that has no window of its own.
+#[derive(Clone, Copy)]
+pub struct Within {
+    /// [`Section::id`] of the one it is a part of.
+    pub section: &'static str,
+    /// Shows it there.
+    pub enter: fn(&mut Window, &mut App),
 }
 
 impl Section {
@@ -62,23 +169,38 @@ impl Section {
         Self {
             id,
             name,
+            about: "",
             icon,
             open,
-            owner_only: false,
+            administrators_only: false,
             setting: false,
-            glance: None,
+            unlisted: false,
+            possible: true,
             start: None,
             things: None,
+            opens: None,
             size: (1080., 740.),
-            tabbed: false,
+            comes_back: false,
             find: None,
+            take: None,
+            handles: &[],
             create: None,
+            more: &[],
+            within: None,
+            parts: &[],
         }
     }
 
-    /// Only for whoever runs the hub. The hub checks this too, so it only keeps the list tidy.
-    pub const fn for_owners(mut self) -> Self {
-        self.owner_only = true;
+    /// Says what it is for in a few words, for whoever sees it for the first time. It stands under the name in the list of
+    /// everything, which everybody has from the first day, so that nothing comes as a surprise.
+    pub const fn about(mut self, about: &'static str) -> Self {
+        self.about = about;
+        self
+    }
+
+    /// Only for whoever takes care of the hub. The hub checks this too, so it only keeps the list tidy.
+    pub const fn for_administrators(mut self) -> Self {
+        self.administrators_only = true;
         self
     }
 
@@ -88,10 +210,15 @@ impl Section {
         self
     }
 
-    /// What Home shows of it: the one thing somebody wants to know without opening it. Made with [`hub_ui::glance`], and
-    /// about as high as two lines with two rows of text each.
-    pub const fn glance(mut self, glance: Open) -> Self {
-        self.glance = Some(glance);
+    /// For what something on Home or in another section leads to anyway. The search still finds it.
+    pub const fn unlisted(mut self) -> Self {
+        self.unlisted = true;
+        self
+    }
+
+    /// For what not every system can do.
+    pub const fn if_possible(mut self, possible: bool) -> Self {
+        self.possible = possible;
         self
     }
 
@@ -109,27 +236,52 @@ impl Section {
         self
     }
 
+    /// How it opens what belongs to it, see [`Reference`]. `None` for everything else.
+    pub const fn opens(mut self, opens: fn(&Reference, &App) -> Option<Go>) -> Self {
+        self.opens = Some(opens);
+        self
+    }
+
     /// How large its window is the first time.
     pub const fn size(mut self, width: f32, height: f32) -> Self {
         self.size = (width, height);
         self
     }
 
-    /// People often have several places of it open, so its window has a row of tabs from the start.
-    pub const fn tabbed(mut self) -> Self {
-        self.tabbed = true;
+    /// It opens with what somebody saw there last, see [`Thing::comes_back`].
+    pub const fn comes_back(mut self) -> Self {
+        self.comes_back = true;
         self
     }
 
     /// The whole section, for a window or a tab.
-    pub fn thing(&self) -> Thing {
-        let thing = Thing::new(self.id, self.name, self.icon, self.size, self.open).whole();
-        if self.tabbed { thing.tabbed() } else { thing }
+    ///
+    /// `key` is what the page says to [`InTab::shows`](crate::InTab::shows) there.
+    pub fn thing_at<V: Into<AnyView>>(
+        &self,
+        key: impl Into<SharedString>,
+        open: impl Fn(&mut Window, &mut App) -> V + 'static,
+    ) -> Thing {
+        let thing = Thing::new(key, self.name, self.icon, self.size, open).whole();
+        if self.comes_back { thing.comes_back() } else { thing }
     }
 
-    /// What the search for everything finds in it.
+    /// What the search for everything finds in it, if the hub does not know about it. The hub finds all the rest itself.
     pub const fn finds(mut self, find: Find) -> Self {
         self.find = Some(find);
+        self
+    }
+
+    /// What in it takes these files from this computer, such as each of its chats. What somebody most likely means comes
+    /// first.
+    pub const fn takes(mut self, take: fn(&[PathBuf], &mut App) -> Vec<Taker>) -> Self {
+        self.take = Some(take);
+        self
+    }
+
+    /// What it opens for other programs, such as links to write an email.
+    pub const fn handles(mut self, handles: &'static [Handles]) -> Self {
+        self.handles = handles;
         self
     }
 
@@ -139,8 +291,26 @@ impl Section {
         self
     }
 
+    /// What else can be made in it, such as an album next to a photo. The search offers it.
+    pub const fn also_creates(mut self, more: &'static [Create]) -> Self {
+        self.more = more;
+        self
+    }
+
+    /// A part of another section, which is where [`go_to`] leads. It has no window of its own, and what is new in it
+    /// counts there.
+    pub const fn within(mut self, section: &'static str, enter: fn(&mut Window, &mut App)) -> Self {
+        self.within = Some(Within { section, enter });
+        self
+    }
+
+    pub const fn parts(mut self, parts: &'static [Part]) -> Self {
+        self.parts = parts;
+        self
+    }
+
     pub fn is_for_me(&self, cx: &App) -> bool {
-        !self.owner_only || cx.global::<Account>().me.role == Role::Owner
+        self.possible && (!self.administrators_only || cx.global::<Account>().me.role.is_in_charge())
     }
 }
 
@@ -149,6 +319,8 @@ impl Section {
 pub enum Goal {
     /// By [`Section::id`].
     Section(&'static str),
+    /// A [`Part`] of a section, by the name of both.
+    Part(&'static str, &'static str),
     /// A screen that the AI made.
     Screen(Uuid),
     /// The same, by its name.
@@ -163,28 +335,118 @@ pub struct Destination(pub Option<(Goal, Option<Then>)>);
 
 impl Global for Destination {}
 
+/// See [`offer_access`].
+#[derive(Default)]
+struct AccessRows(BTreeMap<&'static str, fn(&mut App) -> AnyView>);
+
+impl Global for AccessRows {}
+
+/// Adds something to the page where people say how much the assistant does: what it may do in this section, as a
+/// [`row`](hub_ui::row). Call it when the section [starts](Section::starts).
+pub fn offer_access(section: &'static str, make: fn(&mut App) -> AnyView, cx: &mut App) {
+    cx.default_global::<AccessRows>().0.insert(section, make);
+}
+
+/// What the sections have offered.
+pub fn access_rows(cx: &mut App) -> Vec<AnyView> {
+    let all: Vec<_> = cx.default_global::<AccessRows>().0.values().copied().collect();
+    all.into_iter().map(|make| make(cx)).collect()
+}
+
 /// How many things wait in each section. Home shows it.
 #[derive(Default)]
-pub struct Badges(HashMap<&'static str, usize>);
+pub struct Badges(HashMap<&'static str, Waiting>);
+
+/// What somebody has not seen yet in one section.
+#[derive(Default, PartialEq)]
+struct Waiting {
+    count: usize,
+    /// How much of that is in what can have a window of its own, by its key.
+    within: HashMap<SharedString, usize>,
+}
+
+impl Waiting {
+    fn new(each: impl IntoIterator<Item = (Option<SharedString>, usize)>) -> Self {
+        let mut waiting = Self::default();
+        for (key, count) in each {
+            waiting.count += count;
+            if let Some(key) = key.filter(|_| count > 0) {
+                *waiting.within.entry(key).or_default() += count;
+            }
+        }
+        waiting
+    }
+}
 
 impl Global for Badges {}
 
 impl Badges {
-    pub fn of(section: &'static str, cx: &App) -> usize {
-        cx.try_global::<Self>().and_then(|badges| badges.0.get(section).copied()).unwrap_or(0)
+    #[cfg(test)]
+    pub(crate) fn with<const N: usize>(mut self, section: &'static str, each: [(&'static str, usize); N]) -> Self {
+        self.0.insert(section, Waiting::new(each.map(|(key, count)| (Some(key.into()), count))));
+        self
     }
+
+    pub fn of(section: &'static str, cx: &App) -> usize {
+        cx.try_global::<Self>().and_then(|badges| badges.0.get(section)).map_or(0, |waiting| waiting.count)
+    }
+
+    /// How many of them are in the thing with this key.
+    pub(crate) fn within(&self, key: &str) -> usize {
+        self.0.values().find_map(|waiting| waiting.within.get(key).copied()).unwrap_or(0)
+    }
+
+    /// Every section that has some.
+    pub fn all(&self) -> impl Iterator<Item = (&'static str, usize)> {
+        self.0.iter().map(|(section, waiting)| (*section, waiting.count))
+    }
+}
+
+impl<const N: usize> From<[(&'static str, usize); N]> for Badges {
+    fn from(badges: [(&'static str, usize); N]) -> Self {
+        Self(badges.map(|(section, count)| (section, Waiting { count, ..Waiting::default() })).into())
+    }
+}
+
+/// Calls `then` when more or less is new somewhere.
+pub fn when_badges(then: fn(&mut App), cx: &mut App) {
+    cx.observe_global::<Badges>(then).detach();
+}
+
+/// The same for a view.
+pub fn on_badges<V: 'static>(cx: &mut Context<V>, then: impl Fn(&mut V, &mut Context<V>) + 'static) {
+    cx.observe_global::<Badges>(then).detach();
 }
 
 /// Says how many things in a section somebody has not seen yet.
 pub fn set_badge(section: &'static str, count: usize, cx: &mut App) {
-    if Badges::of(section, cx) != count {
-        cx.default_global::<Badges>().0.insert(section, count);
+    set_waiting(section, Waiting { count, ..Waiting::default() }, cx);
+}
+
+/// The same for a section whose things can have windows of their own, such as chats. `each` is where something waits:
+/// the key of its window, or nothing if it has none, and how much that is. The same key may come more than once.
+pub fn set_badges(section: &'static str, each: impl IntoIterator<Item = (Option<SharedString>, usize)>, cx: &mut App) {
+    set_waiting(section, Waiting::new(each), cx);
+}
+
+fn set_waiting(section: &'static str, waiting: Waiting, cx: &mut App) {
+    let badges = cx.default_global::<Badges>();
+    // Whoever follows it only hears of what is really new.
+    if badges.0.get(section).is_none_or(|before| *before != waiting) {
+        badges.0.insert(section, waiting);
     }
 }
 
 fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
     cx.update_global::<Destination, _>(|destination, _| destination.0 = Some((goal, then)));
 }
+
+/// The [`Section::id`] of the page where people bring along what they have elsewhere. Pages with nothing in them yet lead
+/// there.
+pub const BRING: &str = "bring";
+
+/// The [`Section::id`] of the page where people decide what the assistant may do, see [`offer_access`].
+pub const ASSISTANT_MAY: &str = "assistant-mind";
 
 /// Opens another section, from anywhere in the app.
 pub fn go_to(section: &'static str, cx: &mut App) {
@@ -194,6 +456,11 @@ pub fn go_to(section: &'static str, cx: &mut App) {
 /// The same, and then does something in the window that shows it. [`keep_in`](crate::keep_in) finds the page there.
 pub fn go_to_and(section: &'static str, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut App) {
     go(Goal::Section(section), Some(Box::new(then)), cx);
+}
+
+/// Opens one of the [`parts`](Section::parts) of a section.
+pub fn go_to_part(section: &'static str, part: &'static str, cx: &mut App) {
+    go(Goal::Part(section, part), None, cx);
 }
 
 /// Opens a screen that the AI made.

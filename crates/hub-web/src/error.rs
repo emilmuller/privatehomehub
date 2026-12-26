@@ -23,14 +23,19 @@ pub type Result<T> = std::result::Result<T, ApiError>;
 impl ApiError {
     pub fn new(code: ProblemCode, title: impl Into<String>) -> Self {
         let status = match code {
-            ProblemCode::WrongPassword | ProblemCode::SignedOut | ProblemCode::NewNonce => StatusCode::UNAUTHORIZED,
+            ProblemCode::WrongPassword
+            | ProblemCode::NoCode
+            | ProblemCode::NoPasskey
+            | ProblemCode::SignedOut
+            | ProblemCode::NewNonce => StatusCode::UNAUTHORIZED,
             ProblemCode::SlowDown => StatusCode::TOO_MANY_REQUESTS,
             ProblemCode::LinkNotValid => StatusCode::GONE,
             ProblemCode::UsernameTaken | ProblemCode::Conflict => StatusCode::CONFLICT,
             ProblemCode::NotAllowed => StatusCode::FORBIDDEN,
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
             ProblemCode::Refused => StatusCode::UNPROCESSABLE_ENTITY,
-            ProblemCode::BadRequest => StatusCode::BAD_REQUEST,
+            ProblemCode::Away => StatusCode::SERVICE_UNAVAILABLE,
+            ProblemCode::BadRequest | ProblemCode::WrongKey => StatusCode::BAD_REQUEST,
             ProblemCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self { problem: Problem { status: status.as_u16(), code, title: title.into() }, missing: None }
@@ -51,7 +56,7 @@ impl ApiError {
 
     /// An app from elsewhere was not allowed this by its person.
     pub fn app_may_not(missing: Permission) -> Self {
-        let title = format!("This app is not allowed to do that. Its owner can allow it: {missing}");
+        let title = format!("This app doesn't have permission to do that. Its owner can allow it: {missing}");
         Self { missing: Some(missing), ..Self::new(ProblemCode::NotAllowed, title) }
     }
 
@@ -77,8 +82,20 @@ impl From<VaultError> for ApiError {
     fn from(error: VaultError) -> Self {
         match error {
             VaultError::LinkNotValid => Self::new(ProblemCode::LinkNotValid, "This link is no longer valid"),
-            VaultError::UsernameTaken => Self::new(ProblemCode::UsernameTaken, "This username is taken"),
+            VaultError::UsernameTaken => Self::new(ProblemCode::UsernameTaken, "This username is already taken"),
             VaultError::NotFound => Self::not_found(),
+            VaultError::StaysOwner => Self::refused("A hub always has one owner, so this can't be changed"),
+            VaultError::OnlyOwner => {
+                Self::new(ProblemCode::NotAllowed, "Only the hub's owner can remove an administrator")
+            }
+            VaultError::Removed => {
+                Self::refused("This account was removed. An administrator can restore it under “People”")
+            }
+            VaultError::RemovedJustNow => {
+                Self::refused("An account can only be deleted permanently 30 days after it was removed")
+            }
+            VaultError::NeedsCarer => Self::refused("Someone has to manage a child account"),
+            VaultError::StaysChild => Self::refused("A child account can't be an administrator"),
             VaultError::Database(_) | VaultError::Migration(_) => Self::internal(error),
         }
     }
@@ -87,7 +104,8 @@ impl From<VaultError> for ApiError {
 impl From<HomeError> for ApiError {
     fn from(error: HomeError) -> Self {
         match error {
-            HomeError::NoSuchRestorePoint => Self::not_found(),
+            HomeError::NoSuchRestorePoint | HomeError::NoSuchCircle => Self::not_found(),
+            HomeError::Circle(words) | HomeError::Stays(words) => Self::refused(words),
             HomeError::Database(_) | HomeError::Migration(_) => Self::internal(error),
         }
     }

@@ -5,24 +5,34 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, PathPromptOptions, SharedString,
-    WeakEntity, Window, div, px,
+    App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, WeakEntity, Window, div,
+    px,
 };
-use hub_app::{Account, DraggedFiles, can_undo, failure, online, open};
+use hub_app::{Account, DraggedFiles, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open, share};
 use hub_client::{
     Error, Session,
-    protocol::{ChangeFile, Destination, File, FileKind, HomeShows, NewFolder, Space},
+    protocol::{ChangeFile, Destination, File, FileKind, NewFolder, homes::FILES},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, open_dialog};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, is_text, open_dialog};
 use uuid::Uuid;
 
-use super::{Explorer, Renaming, keys::keys, places::Where, things};
-use crate::{on_home::show_on_home, uploads::Target};
+use super::{Explorer, Renaming, keys::keys, open_document, places::Where, things};
+use crate::{
+    on_home::{self, show_on_home},
+    pictures::open_elsewhere,
+    uploads::Target,
+};
 
 /// What can be done with something that is chosen.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Deed {
+    /// Shows what is in it, large above the others.
+    Preview,
     Open,
+    /// What the app shows itself, in the program somebody likes to use for it.
+    Elsewhere,
+    /// Opens the document that something is in.
+    Document,
     /// Goes to the folder something is in.
     Find,
     Tab,
@@ -35,8 +45,10 @@ pub enum Deed {
     Pin,
     Unpin,
     Rename,
+    /// Asks who can see it, at home and in other homes.
     Share,
-    Hide,
+    /// Takes what another home shares off the pages here.
+    Dismiss,
     OnHome,
     /// Photos in a folder are not among the photos, or are again.
     OutOfPhotos,
@@ -48,41 +60,43 @@ pub enum Deed {
 }
 
 impl Deed {
-    /// Whether it is among the few that are offered for several at once.
-    pub fn for_many(self) -> bool {
-        matches!(self, Self::Save | Self::Share | Self::Hide | Self::Trash | Self::BringBack | Self::Erase)
-    }
-
-    pub fn looks(self) -> (Icon, &'static str, &'static str) {
+    pub fn looks(self, cx: &App) -> (Icon, &'static str, &'static str) {
         match self {
-            Self::Open => (Icon::Eye, "Open", "Enter"),
-            Self::Find => (Icon::Folder, "Show in its folder", ""),
-            Self::Tab => (Icon::Named("tab-add"), "Open in a new tab", "Ctrl+Enter"),
-            Self::Apart => (Icon::Apart, "Open in a new window", ""),
-            Self::Save => (Icon::Download, "Save on this computer", "Ctrl+S"),
+            Self::Preview => (Icon::Eye, "Preview", "Space"),
+            Self::Open => (Icon::File, "Open", "Enter"),
+            Self::Elsewhere => (Icon::Apart, "Open in another app", ""),
+            Self::Document => (Icon::File, "Open document", ""),
+            Self::Find => (Icon::Folder, "Show in folder", ""),
+            Self::Tab => (Icon::Named("tab-add"), "Open in new tab", "Ctrl+Enter"),
+            Self::Apart => (Icon::Apart, "Open in new window", ""),
+            Self::Save => (Icon::Download, "Download", "Ctrl+S"),
             Self::Cut => (Icon::Named("cut"), "Cut", "Ctrl+X"),
             Self::Copy => (Icon::Copy, "Copy", "Ctrl+C"),
-            Self::Paste => (Icon::Named("paste"), "Paste into it", ""),
-            Self::Pin => (Icon::Named("pin"), "Pin to the side", ""),
-            Self::Unpin => (Icon::Named("pin"), "Unpin from the side", ""),
+            Self::Paste => (Icon::Named("paste"), "Paste into folder", ""),
+            Self::Pin => (Icon::Named("pin"), "Pin to sidebar", ""),
+            Self::Unpin => (Icon::Named("pin"), "Unpin from sidebar", ""),
             Self::Rename => (Icon::Named("rename"), "Rename", "F2"),
-            Self::Share => (Icon::People, "Share with everyone at home", ""),
-            Self::Hide => (Icon::Lock, "Only for me", ""),
-            Self::OnHome => (Icon::Home, "Show on Home", ""),
-            Self::OutOfPhotos => (Icon::Named("eye-off"), "Keep out of Photos", ""),
+            Self::Share => (Icon::Named("share"), "Share", ""),
+            Self::Dismiss => (Icon::Named("eye-off"), "Hide", "Delete"),
+            Self::OnHome => {
+                let (icon, name) = on_home::offer(cx);
+                (icon, name, "")
+            }
+            Self::OutOfPhotos => (Icon::Named("eye-off"), "Hide from Photos", ""),
             Self::IntoPhotos => (Icon::Photos, "Show in Photos", ""),
             Self::About => (Icon::Named("properties"), "Details", "Alt+Enter"),
-            Self::Trash => (Icon::Delete, "Move to the trash", "Delete"),
-            Self::BringBack => (Icon::Named("restore"), "Put it back", ""),
-            Self::Erase => (Icon::Named("delete-forever"), "Delete for good", "Shift+Delete"),
+            Self::Trash => (Icon::Delete, "Move to trash", "Delete"),
+            Self::BringBack => (Icon::Named("restore"), "Restore", ""),
+            Self::Erase => (Icon::Named("delete-forever"), "Delete permanently", "Shift+Delete"),
         }
     }
 
-    pub fn picked(self) -> Picked {
-        let (icon, text, shortcut) = self.looks();
+    pub fn picked(self, cx: &App) -> Picked {
+        let (icon, text, shortcut) = self.looks(cx);
         let picked = Picked::from(text).icon(icon);
         let picked = if shortcut.is_empty() { picked } else { picked.keys(keys(shortcut)) };
-        let first_of_group = matches!(self, Self::Cut | Self::Rename | Self::Trash | Self::Erase | Self::About);
+        let first_of_group =
+            matches!(self, Self::Cut | Self::Rename | Self::Trash | Self::Dismiss | Self::Erase | Self::About);
         if first_of_group { picked.divided() } else { picked }
     }
 }
@@ -137,12 +151,19 @@ impl Undo {
 struct Done {
     error: Option<Error>,
     undo: Option<Undo>,
-    /// What is said about it, if something was done.
-    said: String,
+    /// What is said about it. Everything else can be seen.
+    said: Option<String>,
     /// What should be chosen now.
     made: Vec<Uuid>,
     /// A new thing that gets its name now.
     unnamed: Option<Uuid>,
+}
+
+impl Done {
+    /// Something new, which gets its name now.
+    fn made(new: Uuid) -> Self {
+        Self { undo: Some(Undo::Remove(vec![new])), made: vec![new], unnamed: Some(new), ..Self::default() }
+    }
 }
 
 /// What was cut or copied. The clipboard has the names too, for other programs, and tells whether this still counts.
@@ -191,12 +212,28 @@ impl Explorer {
         if self.here == Where::Trash {
             return vec![Deed::BringBack, Deed::Erase];
         }
-        let share = if files.iter().any(|file| file.space == Space::Household) { Deed::Hide } else { Deed::Share };
-        let [file] = files else { return vec![Deed::Save, Deed::Cut, Deed::Copy, share, Deed::Trash] };
+        // What is in a document stays there, but a copy can go anywhere.
+        if files.iter().any(|file| file.within.is_some()) {
+            return match files {
+                [file] if file.is_picture() => {
+                    vec![Deed::Open, Deed::Apart, Deed::Document, Deed::Find, Deed::Save, Deed::Copy, Deed::About]
+                }
+                [_] => vec![Deed::Open, Deed::Document, Deed::Find, Deed::Save, Deed::Copy, Deed::About],
+                _ => vec![Deed::Save, Deed::Copy],
+            };
+        }
+        if files.iter().any(|file| file.home.is_some()) {
+            return self.deeds_elsewhere(files, cx);
+        }
+        let [file] = files else {
+            return vec![Deed::Save, Deed::Cut, Deed::Copy, Deed::Share, Deed::Trash];
+        };
         let mut deeds = match file.kind {
-            _ if open::is_program(&file.name) && file.kind == FileKind::File => vec![],
-            FileKind::Photo => vec![Deed::Open, Deed::Apart],
+            _ if !open::can_open(&file.name) && file.kind == FileKind::File => vec![],
+            FileKind::Photo => vec![Deed::Open, Deed::Apart, Deed::Elsewhere],
+            FileKind::Video => vec![Deed::Open, Deed::Elsewhere],
             FileKind::Folder => vec![Deed::Open, Deed::Tab, Deed::Apart],
+            _ if is_text(&file.name) && !open::is_program(&file.name) => vec![Deed::Open, Deed::Elsewhere],
             _ => vec![Deed::Open],
         };
         if self.here.is_mixed() {
@@ -210,7 +247,7 @@ impl Explorer {
         if file.kind == FileKind::Folder && self.can_paste(cx) {
             deeds.push(Deed::Paste);
         }
-        deeds.extend([Deed::Rename, share]);
+        deeds.extend([Deed::Rename, Deed::Share]);
         match file.kind {
             FileKind::Photo => deeds.push(Deed::OnHome),
             FileKind::Folder => deeds.push(if file.keep_out_of_photos { Deed::IntoPhotos } else { Deed::OutOfPhotos }),
@@ -220,12 +257,73 @@ impl Explorer {
         deeds
     }
 
+    /// What can be done with files of other homes. What is not possible there is left out.
+    fn deeds_elsewhere(&self, files: &[File], cx: &App) -> Vec<Deed> {
+        let is_shared_itself = |file: &File| file.home.is_some() && file.parent.is_none();
+        let can_edit = |file: &File| file.home.as_ref().is_none_or(|home| home.can_edit);
+        let all_inside = files.iter().all(|file| can_edit(file) && !is_shared_itself(file));
+        let mut deeds = match files {
+            [file] if file.kind == FileKind::Folder => {
+                let pinned = self.habits.read(cx).pinned().contains(&file.id);
+                vec![Deed::Open, Deed::Tab, Deed::Apart, if pinned { Deed::Unpin } else { Deed::Pin }]
+            }
+            [file] if file.kind == FileKind::Photo => vec![Deed::Open, Deed::Apart],
+            [file] if !open::is_program(&file.name) => vec![Deed::Open],
+            _ => vec![],
+        };
+        if files.len() == 1 && self.here.is_mixed() {
+            deeds.push(Deed::Find);
+        }
+        deeds.push(Deed::Save);
+        if all_inside {
+            deeds.push(Deed::Cut);
+        }
+        deeds.push(Deed::Copy);
+        if let [file] = files {
+            if file.kind == FileKind::Folder && can_edit(file) && self.can_paste(cx) {
+                deeds.push(Deed::Paste);
+            }
+            if all_inside {
+                deeds.push(Deed::Rename);
+            }
+        }
+        if all_inside {
+            deeds.push(Deed::Trash);
+        } else if files.iter().all(is_shared_itself) {
+            deeds.push(Deed::Dismiss);
+        }
+        if files.len() == 1 {
+            deeds.push(Deed::About);
+        }
+        deeds
+    }
+
     pub fn act(&mut self, deed: Deed, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
+        // The keys do not ask first what can be done.
+        let deed = match deed {
+            Deed::Cut if files.iter().any(|file| file.within.is_some()) => Deed::Copy,
+            Deed::Rename | Deed::Trash if files.iter().any(|file| file.within.is_some()) => {
+                return self.say("This image is part of a document and can't be changed separately", cx);
+            }
+            Deed::Trash if files.iter().all(|file| file.home.is_some() && file.parent.is_none()) => Deed::Dismiss,
+            deed => deed,
+        };
         match (deed, files) {
             (_, []) => {}
+            (Deed::Document, [file, ..]) => {
+                if let Some(within) = &file.within {
+                    self.trouble = None;
+                    open_document(within, cx);
+                }
+            }
+            (Deed::Preview, _) => self.turn_preview(window, cx),
             (Deed::Open, [file, ..]) => self.click(file, window, cx),
+            (Deed::Elsewhere, [file, ..]) => {
+                let opened = open_elsewhere(file, cx);
+                self.wait_for(file.id, opened, cx);
+            }
             (Deed::Find, [file, ..]) => {
-                let id = file.id;
+                let id = file.within.as_ref().map_or(file.id, |within| within.file);
                 self.go(Where::around(file), window, cx);
                 self.expected = vec![id];
             }
@@ -248,11 +346,18 @@ impl Explorer {
                 self.paste(Target { space: file.space, folder: Some(file.id) }, cx);
             }
             (Deed::About, _) => self.habits.update(cx, |habits, cx| habits.set_aside(true, cx)),
-            (Deed::Save, _) => self.save(files.to_vec(), cx),
+            (Deed::Save, _) => self.save(files.to_vec(), window, cx),
             (Deed::Cut | Deed::Copy, _) => self.hold(files, deed == Deed::Cut, cx),
-            (Deed::Share, _) => self.put(files, Target { space: Space::Household, folder: None }, false, cx),
-            (Deed::Hide, _) => self.put(files, Target { space: Space::Private, folder: None }, false, cx),
-            (Deed::OnHome, [file, ..]) => show_on_home(HomeShows::Photo(file.id), cx),
+            (Deed::Share, [file]) => share(ToShare::new(FILES, file.id, file.name.clone()), window, cx),
+            (Deed::Share, _) => {
+                let all = files.iter().map(|file| (file.id, file.space));
+                share(ToShare::all(FILES, all, things(files.len())), window, cx);
+            }
+            (Deed::Dismiss, _) => {
+                self.choose_next(files, cx);
+                hide_shared(files.iter().map(|file| file.id).collect(), named(files), cx);
+            }
+            (Deed::OnHome, [file, ..]) => show_on_home(file.id, cx),
             (Deed::OutOfPhotos | Deed::IntoPhotos, [file, ..]) => self.keep_out(file, deed == Deed::OutOfPhotos, cx),
             (Deed::Trash, _) => self.trash(files, cx),
             (Deed::BringBack, _) => self.bring_back(files, cx),
@@ -262,14 +367,10 @@ impl Explorer {
 
     fn keep_out(&mut self, folder: &File, keep_out: bool, cx: &mut Context<Self>) {
         let (id, session) = (folder.id, Account::session(cx));
-        let said = match keep_out {
-            true => format!("What is in “{}” stays out of Photos", folder.name),
-            false => format!("Photos shows what is in “{}”", folder.name),
-        };
         self.run(cx, async move {
             let change = ChangeFile { keep_out_of_photos: Some(keep_out), ..Default::default() };
             match session.change_file(id, &change).await {
-                Ok(_) => Done { said, undo: Some(Undo::KeepOut(id, !keep_out)), ..Default::default() },
+                Ok(_) => Done { undo: Some(Undo::KeepOut(id, !keep_out)), ..Default::default() },
                 Err(error) => Done { error: Some(error), ..Default::default() },
             }
         });
@@ -282,10 +383,15 @@ impl Explorer {
             let done = done.await;
             this.update(cx, |this, cx| {
                 this.trouble = done.error.map(|error| failure(&error, cx));
-                match done.undo {
-                    Some(undo) => can_undo(done.said, |session| undo.run(session), cx),
-                    None if !done.said.is_empty() => this.say(done.said, cx),
-                    None => {}
+                if this.trouble.is_some() {
+                    this.said = None;
+                }
+                match (done.undo, done.said) {
+                    // What went to the trash may be wanted back.
+                    (Some(undo), Some(said)) => gone(said, |session| undo.run(session), cx),
+                    (Some(undo), None) => can_undo(|session| undo.run(session), cx),
+                    (None, Some(said)) => this.say(said, cx),
+                    (None, None) => {}
                 }
                 if !done.made.is_empty() {
                     this.expected = done.made;
@@ -314,7 +420,6 @@ impl Explorer {
 
     /// Moves or copies files to a folder.
     pub fn put(&mut self, files: &[File], to: Target, copy: bool, cx: &mut Context<Self>) {
-        let folders = self.folders.read(cx);
         let there = |file: &File| !copy && (file.space, file.parent) == (to.space, to.folder);
         // A folder that is dropped on itself was only dragged by accident.
         let itself = |file: &File| Some(file.id) == to.folder;
@@ -322,9 +427,15 @@ impl Explorer {
         if files.is_empty() {
             return;
         }
-        let place = to.folder.map_or(Where::Top(to.space), Where::Folder);
-        let name = folders.name(&place);
-        let is_here = place == self.here;
+        let is_here = to.folder.map_or(Where::Top(to.space), Where::Folder) == self.here;
+        // Nothing moves from one home to another. It is there twice then, and each home has its own.
+        let folders = self.folders.read(cx);
+        let there = folders.share_of(to.folder);
+        let crosses = files.iter().any(|file| {
+            let share = file.home.as_ref().and_then(|_| folders.share_of(file.parent).or(Some(file.id)));
+            share != there
+        });
+        let copy = copy || crosses || files.iter().any(|file| file.within.is_some());
         let session = Account::session(cx);
         self.run(cx, async move {
             let to = destination(to);
@@ -344,14 +455,13 @@ impl Explorer {
             if old.is_empty() {
                 return Done { error, ..Default::default() };
             }
-            let said = format!("{} {} to {name}", if copy { "Copied" } else { "Moved" }, named(&old));
             let undo = if copy {
                 Undo::Remove(made.clone())
             } else {
                 let from = |file: &File| Destination { space: file.space, parent: file.parent };
                 Undo::Move(old.iter().map(|file| (file.id, from(file))).collect())
             };
-            Done { error, undo: Some(undo), said, made: if is_here { made } else { Vec::new() }, ..Default::default() }
+            Done { error, undo: Some(undo), made: if is_here { made } else { Vec::new() }, ..Default::default() }
         });
     }
 
@@ -370,11 +480,22 @@ impl Explorer {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Vec<File>, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.with_files(dragged.ids.clone(), window, cx, then);
+    }
+
+    /// Does something with files that may not be in the list here.
+    pub fn with_files(
+        &mut self,
+        ids: Arc<[Uuid]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<File>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let here = |id: &Uuid| self.files().iter().find(|file| file.id == *id).cloned();
-        if let Some(files) = dragged.ids.iter().map(here).collect::<Option<Vec<File>>>() {
+        if let Some(files) = ids.iter().map(here).collect::<Option<Vec<File>>>() {
             return then(self, files, window, cx);
         }
-        let (session, ids) = (Account::session(cx), dragged.ids.clone());
+        let session = Account::session(cx);
         let answer = online(cx, async move {
             let mut files = Vec::new();
             for id in ids.iter() {
@@ -413,7 +534,7 @@ impl Explorer {
             if done.is_empty() {
                 return Done { error, ..Default::default() };
             }
-            let said = format!("Moved {} to the trash", named(&done));
+            let said = Some(format!("Moved {} to trash", named(&done)));
             let undo = Some(Undo::BringBack(done.iter().map(|file| file.id).collect()));
             Done { error, undo, said, ..Default::default() }
         });
@@ -436,19 +557,17 @@ impl Explorer {
         let (session, files) = (Account::session(cx), files.to_vec());
         self.chosen.clear();
         self.run(cx, async move {
-            let (done, error) = every(&files, |id| {
+            let (_, error) = every(&files, |id| {
                 let session = session.clone();
                 async move { session.bring_back(id).await }
             })
             .await;
-            let back: Vec<File> = done.into_iter().map(|(file, _)| file).collect();
-            let said = if back.is_empty() { String::new() } else { format!("Put {} back", named(&back)) };
-            Done { error, said, ..Default::default() }
+            Done { error, ..Default::default() }
         });
     }
 
     fn ask_to_erase(&mut self, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
-        let title = format!("Delete {} for good?", named(files));
+        let title = format!("Permanently delete {}?", named(files));
         let (page, files) = (cx.entity().downgrade(), files.to_vec());
         open_dialog(title, px(440.), |_, cx| cx.new(|_| Sure { page, files }), window, cx);
     }
@@ -473,7 +592,7 @@ impl Explorer {
     }
 
     /// Writes files to this computer, and folders with everything in them.
-    pub fn save(&mut self, files: Vec<File>, cx: &mut Context<Self>) {
+    pub fn save(&mut self, files: Vec<File>, window: &Window, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         let one = match files.as_slice() {
             [] => return,
@@ -482,29 +601,25 @@ impl Explorer {
         };
         let home = std::env::home_dir().unwrap_or_default();
         let as_one = one.as_ref().map(|file| cx.prompt_for_new_path(&home, Some(&open::safe_name(&file.name))));
-        let as_many = one.is_none().then(|| {
-            let prompt = Some("Save here".into());
-            cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt })
-        });
+        let as_many = one.is_none().then(|| ask_folder(&format!("Save {}", named(&files)), window));
         cx.spawn(async move |this, cx| {
             let path = match (as_one, as_many) {
                 (Some(asked), _) => asked.await.ok().and_then(Result::ok).flatten(),
-                (_, Some(asked)) => {
-                    asked.await.ok().and_then(Result::ok).flatten().and_then(|paths| paths.into_iter().next())
-                }
+                (_, Some(asked)) => asked.await,
                 _ => None,
             };
             let Some(path) = path else { return };
             let _ = this.update(cx, |this, cx| {
-                this.say(format!("Saving {}…", named(&files)), cx);
+                // Stays there until it is done.
+                (this.said, this.saying) = (Some(format!("Downloading {}…", named(&files)).into()), None);
                 this.run(cx, async move {
                     let saved = match one {
                         Some(file) => session.download(file.id, &path).await,
                         None => save_all(&session, files.clone(), path).await,
                     };
-                    let error = saved.err();
-                    let said = if error.is_none() { format!("Saved {}", named(&files)) } else { String::new() };
-                    Done { error, said, ..Default::default() }
+                    // Nothing in the app shows that it is there now.
+                    let said = saved.is_ok().then(|| format!("Downloaded {}", named(&files)));
+                    Done { error: saved.err(), said, ..Default::default() }
                 });
                 cx.notify();
             });
@@ -520,9 +635,7 @@ impl Explorer {
         let names = files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(names.clone()));
         cx.set_global(Held { files: files.into(), names, cut });
-        let what = named(files);
-        let words = if cut { format!("Cut {what}. Paste it where it should go.") } else { format!("Copied {what}") };
-        self.say(words, cx);
+        self.has_held = true;
         cx.notify();
     }
 
@@ -531,6 +644,7 @@ impl Explorer {
         let cut = cx.try_global::<Held>().is_some_and(|held| held.cut);
         if cut {
             cx.remove_global::<Held>();
+            self.has_held = self.can_paste(cx);
             cx.notify();
         }
         cut
@@ -583,8 +697,9 @@ impl Explorer {
         self.run(cx, async move {
             let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H.%M.%S").to_string();
             let folder = std::env::temp_dir().join(format!("homehub-paste-{}", Uuid::new_v4()));
-            let path = folder.join(format!("Picture {now}.{ending}"));
+            let path = folder.join(format!("Image {now}.{ending}"));
             let kept = async {
+                #[cfg_attr(not(unix), expect(unused_mut))]
                 let mut private = tokio::fs::DirBuilder::new();
                 #[cfg(unix)]
                 private.mode(0o700);
@@ -595,12 +710,7 @@ impl Explorer {
             let kept = kept.await;
             let _ = tokio::fs::remove_dir_all(&folder).await;
             match kept {
-                Ok(file) => Done {
-                    said: format!("Kept the picture as “{}”", file.name),
-                    undo: Some(Undo::Remove(vec![file.id])),
-                    made: vec![file.id],
-                    ..Default::default()
-                },
+                Ok(file) => Done { undo: Some(Undo::Remove(vec![file.id])), made: vec![file.id], ..Default::default() },
                 Err(error) => Done { error: Some(error), ..Default::default() },
             }
         });
@@ -609,23 +719,35 @@ impl Explorer {
     /// Makes a folder and asks for its name where it stands.
     pub fn make_folder(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.folders.read(cx).target(&self.here) else { return };
-        let is_taken = |name: &String| self.files().iter().any(|file| file.name.eq_ignore_ascii_case(name));
-        let names = std::iter::once("New folder".to_owned()).chain((2..).map(|n| format!("New folder ({n})")));
-        let name = names.into_iter().find(|name| !is_taken(name)).expect("there is always another number");
+        let name = self.free_name("New folder", "");
         let session = Account::session(cx);
         self.run(cx, async move {
             let folder = NewFolder { space: target.space, parent: target.folder, name, keep_out_of_photos: false };
             match session.create_folder(&folder).await {
-                Ok(new) => Done {
-                    said: "Made a folder".into(),
-                    undo: Some(Undo::Remove(vec![new.id])),
-                    made: vec![new.id],
-                    unnamed: Some(new.id),
-                    ..Default::default()
-                },
+                Ok(new) => Done::made(new.id),
                 Err(error) => Done { error: Some(error), ..Default::default() },
             }
         });
+    }
+
+    /// An empty text to write in. It is Markdown, which any program can open.
+    pub fn make_note(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.folders.read(cx).target(&self.here) else { return };
+        let name = self.free_name("New note", ".md");
+        let session = Account::session(cx);
+        self.run(cx, async move {
+            match session.add_content(target.space, target.folder, name, Vec::new()).await {
+                Ok(new) => Done::made(new.id),
+                Err(error) => Done { error: Some(error), ..Default::default() },
+            }
+        });
+    }
+
+    /// A name that nothing here has yet.
+    fn free_name(&self, name: &str, ending: &str) -> String {
+        let is_taken = |name: &String| self.files().iter().any(|file| file.name.eq_ignore_ascii_case(name));
+        let names = (1..).map(|n| if n == 1 { format!("{name}{ending}") } else { format!("{name} ({n}){ending}") });
+        names.into_iter().find(|name| !is_taken(name)).expect("there is always another number")
     }
 
     /// Something new was made and is here now, so it gets its name.
@@ -670,12 +792,15 @@ impl Explorer {
         if !keep || name.is_empty() || name == file.name {
             return;
         }
-        let (id, old, session) = (file.id, file.name.clone(), Account::session(cx));
+        self.give_name(file.id, file.name.clone(), name, cx);
+    }
+
+    pub fn give_name(&mut self, id: Uuid, old: String, name: String, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
         self.run(cx, async move {
-            let said = format!("“{old}” is now “{name}”");
             let change = ChangeFile { name: Some(name), ..Default::default() };
             match session.change_file(id, &change).await {
-                Ok(_) => Done { said, undo: Some(Undo::Rename(id, old)), made: vec![id], ..Default::default() },
+                Ok(_) => Done { undo: Some(Undo::Rename(id, old)), made: vec![id], ..Default::default() },
                 Err(error) => Done { error: Some(error), ..Default::default() },
             }
         });
@@ -729,13 +854,13 @@ struct Sure {
 impl Render for Sure {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (page, files) = (self.page.clone(), self.files.clone());
-        let words = "Nobody can bring it back after this, and it also leaves your backups.";
+        let words = "This can't be undone. The files are also deleted from your backups.";
         div().flex().flex_col().gap(px(18.)).child(div().text_body(&cx.style()).child(words)).child(dialog_buttons(
             Button::new("erase", "Delete").kind(Kind::Primary).on_click(move |_, window, cx| {
                 close_dialog(window, cx);
                 let _ = page.update(cx, |page, cx| page.erase(files.clone(), cx));
             }),
-            Button::new("keep", "Keep it").on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::cancel("keep").on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))

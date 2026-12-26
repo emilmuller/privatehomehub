@@ -5,7 +5,11 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use hub_protocol::calendar::{Audience, Calendar, CalendarContent};
+use hub_home::Entry;
+use hub_protocol::{
+    Audience,
+    calendar::{Calendar, CalendarContent},
+};
 use jiff::{civil::DateTime, tz::TimeZone};
 use reqwest::{
     StatusCode,
@@ -15,7 +19,8 @@ use uuid::Uuid;
 
 use crate::{
     CalendarError, Calendars, Result, ics, invalid,
-    items::checked,
+    items::{checked, like},
+    outside::host_of,
     store::{Change, Row, Store},
 };
 
@@ -47,9 +52,9 @@ impl Calendars {
 
     /// Brings the ones up to date that nobody looked at for a while.
     pub async fn look_at_followed(&self) {
-        let mut homes = vec![(self.family.clone(), Audience::Family)];
+        let mut homes = vec![(self.family.clone(), Audience::Home)];
         // Nobody has opened the others since the hub started.
-        homes.extend(self.private.opened().into_iter().map(|private| (private.home, Audience::OnlyMe)));
+        homes.extend(self.private.opened().into_iter().map(|private| (private.home, Audience::Private)));
         for (home, audience) in homes {
             if let Err(error) = self.look_around(home, audience).await {
                 tracing::warn!("Followed calendars cannot be brought up to date: {error}");
@@ -60,7 +65,10 @@ impl Calendars {
     async fn look_around(&self, home: hub_home::Home, audience: Audience) -> Result<()> {
         let store = Store::open(home, audience).await?;
         for (calendar, address, seen) in store.to_look_at().await? {
-            match self.look(&address, &seen).await {
+            let looked = self.look(&address, &seen).await;
+            let problem = looked.as_ref().err().map(ToString::to_string);
+            self.say_synced(&store, calendar, &address, problem, "The hub checks once an hour").await?;
+            match looked {
                 Ok(Some(found)) => {
                     if let Err(error) = take_over(&store, calendar, &address, found).await {
                         tracing::warn!("The followed calendar {calendar} cannot be saved: {error}");
@@ -70,6 +78,29 @@ impl Calendars {
                 Err(error) => store.looked(calendar, &address, Err(&error.to_string())).await?,
             }
         }
+        Ok(())
+    }
+
+    /// Writes down that the hub asked for a calendar somewhere else, for whoever can see the calendar.
+    pub(crate) async fn say_synced(
+        &self,
+        store: &Store,
+        calendar: Uuid,
+        address: &str,
+        problem: Option<String>,
+        reason: &str,
+    ) -> Result<()> {
+        let Some(calendar) = store.calendar(calendar).await? else { return Ok(()) };
+        let (key, name) = (format!("calendar:{}", calendar.id), &calendar.details.name);
+        let said = match problem {
+            None => Entry::hub(key, format!("Synced the calendar “{name}”")),
+            Some(problem) => Entry::hub(key, format!("Couldn't sync the calendar “{name}”")).failed(problem),
+        };
+        let asked = match calendar.details.content.can_change() {
+            true => "Changes made here, and a request for new events",
+            false => "A request for new events",
+        };
+        self.journal.write_into(store.home(), said.routine().because(reason).sent(host_of(address), asked)).await;
         Ok(())
     }
 
@@ -88,11 +119,11 @@ impl Calendars {
         let response = self.internet.get(address, headers).await.map_err(told)?;
         match response.status() {
             StatusCode::NOT_MODIFIED => return Ok(None),
-            StatusCode::NOT_FOUND | StatusCode::GONE => return invalid("There is nothing at this address"),
+            StatusCode::NOT_FOUND | StatusCode::GONE => return invalid("There is no calendar at this address"),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return invalid("This address is not open to everyone. Look for a secret or public address instead");
+                return invalid("This address isn't public. Look for a secret or public address instead");
             }
-            status if !status.is_success() => return invalid(format!("The other side answered: {status}")),
+            status if !status.is_success() => return invalid(format!("The server responded with {status}")),
             _ => {}
         }
         let header = |name| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
@@ -101,19 +132,21 @@ impl Calendars {
         let text = String::from_utf8_lossy(&body).into_owned();
         // A web page about a calendar is the most common mistake.
         if !text.trim_start_matches(['\u{feff}', ' ', '\r', '\n']).to_uppercase().starts_with("BEGIN:VCALENDAR") {
-            return invalid("There is no calendar at this address. It usually ends in .ics");
+            return invalid("There is no calendar at this address. Calendar addresses usually end in .ics");
         }
         let zone = TimeZone::system();
         let zone = zone.iana_name().unwrap_or("UTC").to_owned();
         let read = tokio::task::spawn_blocking(move || ics::read(&text, Uuid::nil(), Uuid::nil(), &zone));
-        let file = read.await.map_err(|_| CalendarError::Invalid("This calendar cannot be read".into()))??;
+        let file = read.await.map_err(|_| CalendarError::Invalid("This calendar can't be read".into()))??;
         Ok(Some(Found { file, seen }))
     }
 }
 
 /// Makes a calendar say what its file says.
 pub(crate) async fn take_over(store: &Store, calendar: Uuid, address: &str, found: Found) -> Result<()> {
-    let changes = changes(calendar, store.events_of(calendar).await?, found.file.rows);
+    // Whoever keeps it does not decide when people here are reminded.
+    let read = found.file.rows.into_iter().map(|row| Row { created_by: None, reminders: vec![], ..row }).collect();
+    let changes = changes(calendar, store.events_of(calendar).await?, read);
     if !changes.is_empty() {
         store.apply(changes).await?;
     }
@@ -135,10 +168,17 @@ pub(crate) fn tidy(address: &str) -> String {
 /// Whether a calendar can go on with other content. Events that people made must not disappear.
 pub(crate) fn may_become(before: &CalendarContent, after: &CalendarContent) -> Result<()> {
     match (before, after) {
-        (CalendarContent::Followed { .. }, CalendarContent::Events) => Ok(()),
+        (CalendarContent::Followed { .. } | CalendarContent::Connected { .. }, CalendarContent::Events) => Ok(()),
+        // What it is connected to is not for the app to say.
+        (CalendarContent::Connected { .. }, _) if before != after => {
+            invalid("The type of a connected calendar can't be changed")
+        }
+        (CalendarContent::Shared { .. }, _) if before != after => {
+            invalid("This calendar belongs to another home, so its type can't be changed")
+        }
         _ if !before.has_events() && !after.has_events() => Ok(()),
         _ if std::mem::discriminant(before) == std::mem::discriminant(after) => Ok(()),
-        _ => invalid("A calendar with events cannot become one that fills itself, or the other way around"),
+        _ => invalid("A calendar with events can't be turned into an automatic one, or the other way around"),
     }
 }
 
@@ -152,7 +192,7 @@ pub(crate) fn new_address<'a>(before: Option<&Calendar>, after: &'a CalendarCont
 /// if there are several like that.
 type Same = (String, Option<DateTime>, usize);
 
-fn by_name(rows: Vec<Row>) -> Vec<(Same, Row)> {
+pub(crate) fn by_name(rows: Vec<Row>) -> Vec<(Same, Row)> {
     let names: HashMap<Uuid, Option<String>> = rows.iter().map(|row| (row.id, row.uid.clone())).collect();
     let mut count: HashMap<(String, Option<DateTime>), usize> = HashMap::new();
     let named = rows.into_iter().map(|row| {
@@ -166,13 +206,13 @@ fn by_name(rows: Vec<Row>) -> Vec<(Same, Row)> {
 }
 
 /// The least that has to change. Events keep their ids, and what people here connected to them.
-fn changes(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>) -> Vec<Change> {
+pub(crate) fn changes(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>) -> Vec<Change> {
     let mut stored: HashMap<Same, Row> = by_name(stored).into_iter().collect();
     let mut ids: HashMap<Uuid, Uuid> = HashMap::new();
     let mut changes = vec![];
     let (series, replaced): (Vec<_>, Vec<_>) = by_name(read).into_iter().partition(|(_, row)| row.series_id.is_none());
     for (name, row) in series.into_iter().chain(replaced) {
-        let Ok(mut row) = checked(Row { calendar_id: calendar, created_by: None, reminders: vec![], ..row }) else {
+        let Ok(mut row) = checked(Row { calendar_id: calendar, ..row }) else {
             continue;
         };
         if let Some(series) = row.series_id {
@@ -183,10 +223,13 @@ fn changes(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>) -> Vec<Change> {
         let read_as = row.id;
         let change = match stored.remove(&name) {
             Some(old) => {
-                row.id = old.id;
-                row.version = old.version;
-                row.updated_at = old.updated_at;
-                (row.people, row.about) = (old.people.clone(), old.about.clone());
+                row = Row {
+                    id: old.id,
+                    version: old.version,
+                    updated_at: old.updated_at,
+                    created_by: old.created_by,
+                    ..like(row, &old)
+                };
                 (row != old).then(|| Change::Update(row.clone()))
             }
             None => Some(Change::Add(row.clone())),

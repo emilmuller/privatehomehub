@@ -6,24 +6,42 @@ use gpui_kit::{
     Window, black, canvas, div, linear_color_stop, linear_gradient, point, px, size, transparent_black,
 };
 use hub_client::protocol::{Face, PreviewSize, WallPhoto};
+use hub_ui::motion::mix;
 
-use crate::{motion::mix, pictures::Pictures};
+use crate::pictures::{PictureEvent, Pictures, take};
 
 /// How long a picture takes to come out of its blur.
 const FADE: f32 = 0.22;
 
 /// A photo that fills whatever it is put in: first its blur, then the small preview, and with `large` the large one.
-/// `zoom` enlarges it inside its frame.
 pub fn photo(
     photo: &WallPhoto,
     large: bool,
-    radius: Pixels,
-    zoom: f32,
+    corners: impl Into<Corners<Pixels>>,
     pictures: &Entity<Pictures>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    layers(photo, large, pictures, window, cx, |image| filling(image, radius, zoom))
+    let (focus, corners) = (photo.focus, corners.into());
+    layers(photo, large, pictures, window, cx, |image| match focus {
+        Some(focus) => framed(image, corners, move |frame, size| around(focus, frame, size)),
+        None => filling(image, corners, 1.),
+    })
+}
+
+/// The same, but all of it can be seen, which matters for a chart or a drawing.
+pub fn whole(
+    photo: &WallPhoto,
+    large: bool,
+    corners: impl Into<Corners<Pixels>>,
+    pictures: &Entity<Pictures>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let corners = corners.into();
+    layers(photo, large, pictures, window, cx, |image| {
+        framed(image, corners, |frame, size| ObjectFit::Contain.get_bounds(frame, size))
+    })
 }
 
 /// The same, but close to a face in it.
@@ -55,9 +73,21 @@ fn layers(
         (_, false) => &[PreviewSize::Small],
         (_, true) => &[PreviewSize::Large, PreviewSize::Small],
     };
-    let mut layers = Vec::new();
+    let (mut layers, mut moves) = (Vec::new(), false);
     // From the best to the blur. What is hidden behind something solid is left out.
-    pictures.update(cx, |pictures, cx| {
+    take(pictures, id, window.current_view(), cx, |pictures, cx| {
+        if let Some((image, share)) = pictures.moving(id) {
+            layers.push((image, share));
+            if share == 1.0 {
+                return;
+            }
+            moves = true;
+        }
+        if glimpse.is_none()
+            && let Some(picture) = pictures.kept(id, PreviewSize::Small)
+        {
+            layers.push((picture.image, 1.0));
+        }
         for size in sizes {
             if let Some(picture) = pictures.get(id, *size, cx) {
                 let share = picture.since.elapsed().as_secs_f32() / FADE;
@@ -66,11 +96,14 @@ fn layers(
                 if share == 1.0 {
                     return;
                 }
-                window.request_animation_frame();
+                moves = true;
             }
         }
         layers.extend(glimpse.and_then(|glimpse| pictures.glimpse(id, glimpse.as_ref())).map(|image| (image, 1.0)));
     });
+    if moves {
+        window.request_animation_frame();
+    }
     div()
         .absolute()
         .inset_0()
@@ -78,27 +111,37 @@ fn layers(
         .into_any_element()
 }
 
-/// Covers its frame with an image, cutting off what sticks out.
-pub fn filling(image: Arc<RenderImage>, radius: Pixels, zoom: f32) -> gpui_kit::Div {
-    framed(image, radius, move |frame, size| grown(ObjectFit::Cover.get_bounds(frame, size), zoom))
+/// Covers its frame with an image, cutting off what sticks out. `zoom` enlarges it inside of the frame.
+pub fn filling(image: Arc<RenderImage>, corners: impl Into<Corners<Pixels>>, zoom: f32) -> gpui_kit::Div {
+    framed(image, corners, move |frame, size| grown(ObjectFit::Cover.get_bounds(frame, size), zoom))
 }
 
 /// `place` says where all of the image goes. Only what is inside of the frame is drawn.
 pub fn framed(
     image: Arc<RenderImage>,
-    radius: Pixels,
+    corners: impl Into<Corners<Pixels>>,
     place: impl Fn(Bounds<Pixels>, Size<DevicePixels>) -> Bounds<Pixels> + 'static,
 ) -> gpui_kit::Div {
+    let corners = corners.into();
     div().absolute().inset_0().child(
         canvas(
             |_, _, _| {},
             move |frame, _, window, _| {
                 let all = place(frame, image.size(0));
-                let _ = window.paint_image(frame, all, Corners::all(radius), image, 0, false);
+                let _ = window.paint_image(frame, all, corners, image, 0, false);
             },
         )
         .size_full(),
     )
+}
+
+/// Where an image goes so that it covers the frame and a point of it is as close to the middle as can be.
+fn around((x, y): (f32, f32), frame: Bounds<Pixels>, image: Size<DevicePixels>) -> Bounds<Pixels> {
+    let all = ObjectFit::Cover.get_bounds(frame, image).size;
+    let start = |share: f32, all: Pixels, frame: Pixels| (frame / 2. - all * share).clamp(frame - all, px(0.));
+    let left = start(x, all.width, frame.size.width);
+    let top = start(y, all.height, frame.size.height);
+    Bounds::new(frame.origin + point(left, top), all)
 }
 
 /// Where an image goes so that a face in it is in the middle of the frame, with some room around it.
@@ -133,10 +176,15 @@ pub fn shade(radius: Pixels, strength: f32) -> impl IntoElement {
     ))
 }
 
-/// Has a view drawn again when pictures arrive.
-pub fn follow<V: 'static>(cx: &mut Context<V>) -> Entity<Pictures> {
+/// The pictures, for a view that says when some of them are missing. It is drawn again when that changes.
+pub fn with_missing<V: 'static>(cx: &mut Context<V>) -> Entity<Pictures> {
     let pictures = Pictures::of(cx);
-    cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
+    cx.subscribe(&pictures, |_, _, event, cx| {
+        if let PictureEvent::Missing(_) = event {
+            cx.notify();
+        }
+    })
+    .detach();
     pictures
 }
 

@@ -1,0 +1,298 @@
+//! Homes that are connected with this one.
+
+use std::{fmt, str::FromStr};
+
+use data_encoding::BASE64URL_NOPAD;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{Audience, HubKey, LinkError, link::find_link};
+
+/// The topic of everything in here.
+pub const HOMES: &str = "homes";
+
+/// The area of what homes share that says who can be found, see [`HomeShare::area`].
+pub const PEOPLE: &str = "people";
+
+/// What the list of shares calls calendars, albums, folders and files, and pages. Homes tell each other of changes by the same
+/// words.
+pub const CALENDARS: &str = "calendars";
+pub const ALBUMS: &str = "photos";
+pub const FILES: &str = "files";
+/// Pages that the assistant builds.
+pub const SCREENS: &str = "screens";
+/// People and businesses outside the home. Only for the people at home, like whatever follows.
+pub const CONTACTS: &str = "contacts";
+/// Anything else that has a row in `entities`, such as a list.
+pub const THINGS: &str = "things";
+/// Pages of the wiki. Only for the people at home, too.
+pub const WIKI: &str = "wiki";
+
+/// How long an invitation can be used.
+pub const INVITATION_DAYS: i64 = 7;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Homes {
+    pub homes: Vec<OtherHome>,
+    /// Invitations that nobody has used yet. Only owners see them.
+    pub invitations: Vec<OpenInvitation>,
+    /// People of this home for whom whoever asks decides whether other homes can find them.
+    pub decides_for: Vec<Uuid>,
+    /// What people of other homes can compare with what they see, see [`HubKey::short`].
+    pub number: String,
+    /// Whether this hub goes out into the internet for this. If not, it only finds homes on the same computer.
+    pub is_online: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OtherHome {
+    pub id: Uuid,
+    pub name: String,
+    /// The number of that home, which people there see as their own.
+    pub number: String,
+    pub since: Timestamp,
+    pub state: HomeState,
+    /// How the two hubs are connected right now.
+    #[serde(default)]
+    pub way: Option<Way>,
+    /// Everybody there who can be found from here.
+    pub people: Vec<PersonElsewhere>,
+    /// What this home shares with it. What others share privately is left out.
+    pub shares: Vec<HomeShare>,
+    /// What it shares with this home.
+    #[serde(default)]
+    pub received: Vec<Received>,
+}
+
+/// How everything gets from one hub to another. A relay cannot open any of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "is")]
+pub enum Way {
+    Direct,
+    Relay { host: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "is")]
+pub enum HomeState {
+    Here,
+    /// Its hub does not answer at the moment. What is sent waits here.
+    Away {
+        since: Option<Timestamp>,
+    },
+    /// They ended the connection. Nothing goes there any more.
+    Ended {
+        at: Timestamp,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonElsewhere {
+    /// What this hub knows them by. It never collides with anybody's here, whatever the other hub says.
+    pub id: Uuid,
+    /// Their account on their own hub, if they have one.
+    pub account: Option<Uuid>,
+    pub name: String,
+    /// Another one whenever the picture is another one.
+    pub picture: Option<String>,
+}
+
+/// What another home can do with something, from the least to the most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    /// Only see when somebody is busy, and not with what.
+    Busy,
+    #[default]
+    Read,
+    /// Change it, and add to it.
+    Edit,
+}
+
+/// Something of this home that another one may see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeShare {
+    pub id: Uuid,
+    /// Which part of the hub it belongs to, such as [`PEOPLE`] or `calendar`.
+    pub area: String,
+    /// What it is in that part, usually an id.
+    pub item: String,
+    /// What people call it.
+    pub label: String,
+    #[serde(default)]
+    pub access: Access,
+    /// The person who shared it.
+    pub by: Option<Uuid>,
+    pub since: Timestamp,
+    /// Whether whoever asks can take it back.
+    pub is_mine: bool,
+}
+
+/// Something of another home that this one may see. Everybody at home does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Received {
+    /// What this hub knows it by. It never collides with anything here, whatever the other hub says.
+    pub id: Uuid,
+    /// Which part of the hub it belongs to, as in [`HomeShare::area`].
+    pub area: String,
+    pub name: String,
+    /// One emoji, or the name of an icon.
+    #[serde(default)]
+    pub icon: Option<String>,
+    pub access: Access,
+    /// Who shared it, if they can be found from here, see [`OtherHome::people`].
+    #[serde(default)]
+    pub by: Option<Uuid>,
+    pub since: Timestamp,
+    /// Somebody here took it off their pages. The other home does not hear of that.
+    #[serde(default)]
+    pub is_hidden: bool,
+}
+
+/// Something that can be shared, and who sees it here and in other homes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sharing {
+    pub name: String,
+    /// Who at home sees it.
+    pub audience: Audience,
+    /// Whether whoever asks can change that, see [`ShowTo`].
+    pub can_move: bool,
+    /// What another home can be allowed to do with it, from the least to the most.
+    pub ways: Vec<Access>,
+    /// If that is nothing, why.
+    #[serde(default)]
+    pub why_not: Option<String>,
+    pub with: Vec<SharedWith>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedWith {
+    pub home: Uuid,
+    pub access: Access,
+    /// The person who shared it.
+    pub by: Option<Uuid>,
+    pub since: Timestamp,
+    /// Whether it shows more now than when it was shared, such as a page that reads something else too. The other home
+    /// does not see it until somebody shares it again.
+    #[serde(default)]
+    pub shows_more: bool,
+}
+
+/// Lets these people at home see something from now on, and nobody else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShowTo {
+    pub audience: Audience,
+}
+
+/// Lets another home see something, or changes what it can do with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ShareWith {
+    #[serde(default)]
+    pub access: Access,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenInvitation {
+    pub id: Uuid,
+    pub made_at: Timestamp,
+    pub expires_at: Timestamp,
+}
+
+/// Who can be found from the other home from the beginning.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteHome {
+    #[serde(default)]
+    pub find: Vec<Uuid>,
+}
+
+/// The link is only shown once. The hub does not keep it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeInvitation {
+    pub id: Uuid,
+    pub link: String,
+    pub expires_at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectHome {
+    pub link: String,
+    /// People of this home who can be found from there.
+    #[serde(default)]
+    pub find: Vec<Uuid>,
+}
+
+/// Lets somebody be found from another home, or not any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LetFind {
+    pub person: Uuid,
+    pub on: bool,
+}
+
+const PREFIX: &str = "homehub://home/";
+
+/// An invitation to connect two homes. Whoever has it first can use it, once.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeLink {
+    /// What the family that invites calls its home.
+    #[serde(rename = "n")]
+    pub name: String,
+    #[serde(rename = "k")]
+    pub hub_key: HubKey,
+    #[serde(rename = "s")]
+    pub secret: String,
+    /// Where to find the hub, as the hubs tell each other. Apps have no use for it.
+    #[serde(rename = "p")]
+    pub place: serde_json::Value,
+    /// In seconds since 1970.
+    #[serde(rename = "x")]
+    pub expires_at: i64,
+}
+
+impl HomeLink {
+    pub fn is_expired(&self) -> bool {
+        Timestamp::now().as_second() > self.expires_at
+    }
+}
+
+impl fmt::Display for HomeLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let json = serde_json::to_vec(self).map_err(|_| fmt::Error)?;
+        write!(f, "{PREFIX}{}", BASE64URL_NOPAD.encode(&json))
+    }
+}
+
+impl fmt::Debug for HomeLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HomeLink").field("name", &self.name).field("hub_key", &self.hub_key).finish_non_exhaustive()
+    }
+}
+
+impl FromStr for HomeLink {
+    type Err = LinkError;
+
+    fn from_str(text: &str) -> Result<Self, LinkError> {
+        find_link(text, PREFIX).ok_or(LinkError)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_is_found_in_a_message() {
+        let link = HomeLink {
+            name: "The Hansens".into(),
+            hub_key: HubKey([7; 32]),
+            secret: "s3cret".into(),
+            place: serde_json::json!({ "r": ["https://relay.example"] }),
+            expires_at: 5,
+        };
+        let text = link.to_string();
+        assert_eq!(text.parse(), Ok(link.clone()));
+        assert_eq!(format!("Connect with us:\n\n{text}\n\nSee you!").parse(), Ok(link.clone()));
+        assert_eq!(format!("{}\n  {}\n", &text[..50], &text[50..]).parse(), Ok(link));
+        assert_eq!("homehub://join/AAAA".parse::<HomeLink>(), Err(LinkError));
+    }
+}

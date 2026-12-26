@@ -1,0 +1,23 @@
+[package]
+name = "hub-export-ui"
+description = "The page where people save a copy of everything that is theirs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-stream.workspace = true
+futures.workspace = true
+gpui-kit.workspace = true
+hub-app.workspace = true
+hub-client.workspace = true
+hub-export.workspace = true
+hub-messages-ui.workspace = true
+hub-ui.workspace = true
+jiff.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

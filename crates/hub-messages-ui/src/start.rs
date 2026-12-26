@@ -1,97 +1,174 @@
-//! Starting a chat, and adding people to one.
+//! Starting a chat or a meeting, and adding people to a chat. Groups are in `group`.
+
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, ElementId, Entity, Focusable, FontWeight, Role, SharedString, Subscription,
-    Toggled, Window, div, px,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight, Role,
+    SharedString, Stateful, Subscription, Toggled, Window, div, px,
 };
-use hub_client::protocol::chats::Contact;
+use hub_app::HomeAssistant;
+use hub_client::{
+    messenger::{Address, ChatView, HomeAi, HomeView, Wish},
+    protocol::{HubKey, chats::Contact},
+};
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Field, Icon, Kind, Light, StyledText, close_dialog, dialog_buttons,
-    dialog_content, flyout, open_dialog, switch,
+    ActiveStyle, Asked, AssistantIcon, Avatar, Button, Field, Icon, Kind, StyledText, close_dialog, dialog_buttons,
+    dialog_content, on_off, open_dialog, pt, smooth, switch,
 };
 use uuid::Uuid;
 
 use crate::{
+    assistants,
     chats::Chats,
-    emoji::{EmojiPicker, PickedEmoji},
-    faces::emblem,
-    words::first_name,
+    emblem::{EmblemChoice, choose_emblem, save_emblem},
+    faces::names_in,
+    group::new_group,
+    rows::first_name,
 };
 
 /// What the AI does in a chat, in words everybody understands.
-pub const WITH_AI: &str =
-    "It reads along on your hub, answers when it can help, and stays quiet otherwise. Everybody sees that it is there.";
-pub const WITHOUT_AI: &str = "Nobody but the people in the chat can read it, not even the hub.";
+const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
+     for the people in it. Everyone can see and delete what it remembers.";
+const WITH_AI_IN_A_GROUP: &str = "It can read this chat on your hub, and replies when it can help. It can use and add \
+     to the group's events, files and wiki pages, and remembers what's worth keeping. Everyone in the group can see and \
+     delete what it remembers.";
+const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
 
-pub struct NewChat {
-    chats: Entity<Chats>,
-    chosen: Vec<Uuid>,
-    name: Entity<InputState>,
-    emoji: SharedString,
-    picker: Entity<EmojiPicker>,
-    with_ai: bool,
-    /// The chat is there, and opens in the window that asked.
-    started: Option<Started>,
-    _changes: [Subscription; 3],
+const MEETING: &str = "Meeting";
+
+/// What was chosen about the AI of each home in a chat that does not exist yet.
+#[derive(Default)]
+pub struct WhichAis {
+    chosen: HashMap<HubKey, bool>,
+    /// The chat belongs to a group at home.
+    of_a_group: bool,
 }
 
-type Started = Box<dyn FnOnce(Uuid, &mut App)>;
+impl WhichAis {
+    pub fn of_a_group() -> Self {
+        Self { of_a_group: true, ..Self::default() }
+    }
 
-const EMBLEMS: [&str; 10] = ["🏡", "🎉", "⚽", "🍕", "🌻", "✈️", "🎮", "📚", "🎂", "💡"];
+    /// The AI takes part from the beginning if everybody lives here. People of other homes did not choose it, and it runs
+    /// on a computer that is not theirs, so somebody has to want it there.
+    pub fn is_wanted(&self, home: HubKey, me: Address, others: &[Address]) -> bool {
+        let is_at_home = || home == me.home && others.iter().all(|who| who.home == me.home);
+        self.chosen.get(&home).copied().unwrap_or_else(is_at_home)
+    }
+
+    /// Asks the other homes for their AIs that somebody wants in a new chat. The one of this home is there already.
+    pub fn ask_for_others(&self, chat: Uuid, me: Address, others: &[Address], chats: &Chats) {
+        let mut homes: Vec<HubKey> = others.iter().map(|who| who.home).filter(|home| *home != me.home).collect();
+        homes.sort_unstable();
+        homes.dedup();
+        for home in homes.into_iter().filter(|home| self.is_wanted(*home, me, others)) {
+            chats.change(chat, Wish::Ai { home, on: true });
+        }
+    }
+
+    /// Asks for the AI of every home with somebody in the chat. `of` finds this in the view that shows it.
+    pub fn draw<V: 'static>(
+        &self,
+        contacts: &[Contact],
+        me: Address,
+        others: &[Address],
+        of: impl Fn(&mut V) -> &mut Self + Copy + 'static,
+        cx: &Context<V>,
+    ) -> AnyElement {
+        let mut homes: Vec<HomeView> = Vec::new();
+        for who in std::iter::once(&me).chain(others) {
+            let contact = contacts.iter().find(|contact| contact.address == *who);
+            if let Some(contact) = contact.filter(|_| homes.iter().all(|home| home.key != who.home)) {
+                let (name, is_mine) = (contact.home.clone(), who.home == me.home);
+                homes.push(HomeView { key: who.home, name, is_mine, ai: HomeAi::Not });
+            }
+        }
+        if homes.len() < 2 {
+            let choose = move |this: &mut V, on, cx: &mut Context<V>| {
+                of(this).chosen.insert(me.home, on);
+                cx.notify();
+            };
+            return ai_switch(self.is_wanted(me.home, me, others), self.of_a_group, cx, choose).into_any_element();
+        }
+        let rows = homes.iter().enumerate().map(|(index, home)| {
+            let (key, on) = (home.key, self.is_wanted(home.key, me, others));
+            let words = match (home.is_mine, on) {
+                (true, true) => "Can read this chat from the start".to_owned(),
+                (false, true) if homes.len() > 2 => "Joins when every other home allows it".to_owned(),
+                (false, true) => format!("Joins when {} allows it", home.name),
+                (_, false) => "Not in this chat".to_owned(),
+            };
+            let name = if home.is_mine { HomeAssistant::name(cx) } else { "Assistant".into() };
+            let include = format!("Include {}", assistants::called(&name, assistants::whose(home)));
+            let this = cx.weak_entity();
+            let choice = on_off(("assistant-of", index), include, on, cx, move |on, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    of(this).chosen.insert(key, on);
+                    cx.notify();
+                });
+            });
+            assistants::row(index, &name, home, on, &words, cx).child(choice)
+        });
+        assistants::card(rows.collect(), None, cx)
+    }
+}
+
+/// Starts a chat with one person, or leads to a new group.
+pub struct NewChat {
+    chats: Entity<Chats>,
+    chosen: Option<Address>,
+    with_ai: WhichAis,
+    /// The window that asked. A new chat opens there.
+    from: AnyWindowHandle,
+    started: Rc<Started>,
+    _changes: Subscription,
+}
+
+type Started = dyn Fn(Uuid, &mut Window, &mut App);
 
 impl NewChat {
-    /// Asks who to talk to. `chosen` are the ones already picked.
-    pub fn ask(chosen: Vec<Uuid>, started: impl FnOnce(Uuid, &mut App) + 'static, window: &mut Window, cx: &mut App) {
-        let make = |window: &mut Window, cx: &mut Context<Self>| {
+    /// Asks who to talk to. `chosen` is somebody who is picked already.
+    pub fn ask(
+        chosen: Option<Address>,
+        started: impl Fn(Uuid, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let from = window.window_handle();
+        let make = move |_: &mut Window, cx: &mut Context<Self>| {
             let chats = Chats::of(cx);
-            let name = cx.new(|cx| InputState::new(window, cx).placeholder("Such as Weekend or Homework"));
-            let picker = cx.new(|cx| EmojiPicker::new(window, cx));
-            let changes = [
-                cx.observe(&chats, |_, _, cx| cx.notify()),
-                cx.subscribe_in(&name, window, |this: &mut Self, _, event, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.start(window, cx);
-                    }
-                    cx.notify();
-                }),
-                cx.subscribe(&picker, |this: &mut Self, _, PickedEmoji(emoji), cx| {
-                    this.emoji = (*emoji).into();
-                    cx.notify();
-                }),
-            ];
-            // A different one each time makes groups easy to tell apart.
-            let emoji = EMBLEMS[Uuid::now_v7().as_bytes()[15] as usize % EMBLEMS.len()].into();
-            Self {
-                chats,
-                chosen,
-                name,
-                emoji,
-                picker,
-                with_ai: true,
-                started: Some(Box::new(started)),
-                _changes: changes,
-            }
+            let _changes = cx.observe(&chats, |_, _, cx| cx.notify());
+            Self { chats, chosen, with_ai: WhichAis::default(), from, started: Rc::new(started), _changes }
         };
-        open_dialog("New chat", px(480.), |window, cx| cx.new(|cx| make(window, cx)), window, cx);
+        open_dialog("New chat", px(460.), |window, cx| cx.new(|cx| make(window, cx)), window, cx);
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.chosen.is_empty() {
-            return;
-        }
-        let is_group = self.chosen.len() > 1;
-        let (title, emoji) = match is_group {
-            true => (self.name.read(cx).value().trim().to_owned(), self.emoji.to_string()),
-            false => Default::default(),
-        };
-        if let Some(chat) = self.chats.read(cx).start(&self.chosen, &title, &emoji, self.with_ai) {
-            close_dialog(window, cx);
-            if let Some(started) = self.started.take() {
-                cx.defer(move |cx| started(chat, cx));
-            }
-        }
+        let (Some(who), Some(me)) = (self.chosen, self.chats.read(cx).me()) else { return };
+        let mine = self.with_ai.is_wanted(me.home, me, &[who]);
+        let started = self.chats.update(cx, |chats, cx| {
+            let chat = chats.start(who, mine, cx)?;
+            self.with_ai.ask_for_others(chat, me, &[who], chats);
+            Some(chat)
+        });
+        let Some(chat) = started else { return };
+        close_dialog(window, cx);
+        let (from, started) = (self.from, self.started.clone());
+        cx.defer(move |cx| drop(from.update(cx, |_, window, cx| started(chat, window, cx))));
+    }
+
+    /// Asks for a group instead, with whoever is picked already.
+    fn to_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.chosen.into_iter().collect();
+        close_dialog(window, cx);
+        let (from, started) = (self.from, self.started.clone());
+        cx.defer(move |cx| {
+            let _ = from.update(cx, |_, window, cx| {
+                new_group(chosen, move |id, window, cx| started(id, window, cx), window, cx)
+            });
+        });
     }
 }
 
@@ -100,72 +177,112 @@ impl Render for NewChat {
         let style = cx.style();
         let c = &style.colors;
         let chats = self.chats.read(cx);
-        let me = chats.me().map(|me| me.account);
+        let me = chats.me();
         let contacts = chats.view().contacts.clone();
         let has_ai = contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some());
-        let people: Vec<AnyElement> = contacts
-            .iter()
-            .filter(|contact| !contact.is_ai() && Some(contact.account) != me)
-            .map(|contact| {
-                let account = contact.account;
-                let toggle = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-                    toggle(&mut this.chosen, account);
-                    cx.notify();
-                });
-                person(contact, self.chosen.contains(&account), cx).on_click(toggle).into_any_element()
-            })
-            .collect();
-        let is_group = self.chosen.len() > 1;
-        let picker = self.picker.clone();
-        let group = is_group.then(|| {
-            div()
-                .flex()
-                .items_end()
-                .gap(px(12.))
-                .child(flyout(
-                    "emblem",
-                    Button::new("emblem-button", self.emoji.clone()).large(),
-                    Anchor::TopLeft,
-                    move |_, _| picker.clone(),
-                    cx,
-                ))
-                .child(div().flex_1().child(Field::new(&self.name, "What is the group called?")))
-        });
-        let label = match self.chosen.as_slice() {
-            [one] => {
-                let name = contacts.iter().find(|contact| contact.account == *one).map(|contact| contact.name.clone());
-                format!("Write to {}", first_name(&name.unwrap_or_default()))
-            }
-            [] => "Write".into(),
-            _ => "Start the group".into(),
+        let others = contacts.iter().filter(|contact| !contact.is_ai() && Some(contact.address) != me);
+        let pick = |this: &mut Self, who: Address, _: &mut Window, _: &mut Context<Self>| {
+            this.chosen = (this.chosen != Some(who)).then_some(who);
         };
-        let nobody = people.is_empty();
+        let people = to_choose(others, me, self.chosen.as_slice(), cx, pick);
+        let label = match self.chosen {
+            Some(one) => {
+                let name = contacts.iter().find(|contact| contact.address == one).map(|contact| contact.name.clone());
+                format!("Message {}", first_name(&name.unwrap_or_default()))
+            }
+            None => "Start chat".into(),
+        };
+        let group = choice_row("new-group", "New group", "With its own chat, files, photos and calendars", cx)
+            .on_click(cx.listener(|this, _, window, cx| this.to_group(window, cx)));
+        let nobody = people.is_empty().then(|| {
+            let words = "There's no one else at home yet. Invite people under People.";
+            div().text_body(&style).text_color(c.text_secondary).child(words)
+        });
+        let ais = me.filter(|_| has_ai && self.chosen.is_some());
+        let ais = ais.map(|me| {
+            self.with_ai.draw(&contacts, me, self.chosen.as_slice(), |this: &mut Self| &mut this.with_ai, cx)
+        });
+        let content = div()
+            .flex()
+            .flex_col()
+            .child(div().flex().flex_col().gap(px(2.)).child(group).children(people))
+            .children(nobody.map(|words| div().pt(px(12.)).child(words)))
+            .child(smooth("ais").in_gap(px(0.)).children(ais.map(|ais| div().pt(px(18.)).child(ais))));
+        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
+            Button::new("start", label)
+                .primary()
+                .needs(self.chosen.is_none().then_some("Select someone"))
+                .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+            Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
+            None,
+            cx,
+        ))
+    }
+}
+
+/// A meeting is a call in a chat of its own, to which people without an account can be invited with a link.
+pub struct NewMeeting {
+    chats: Entity<Chats>,
+    chosen: Vec<Address>,
+    name: Entity<InputState>,
+    _changes: [Subscription; 2],
+}
+
+impl NewMeeting {
+    pub fn ask(window: &mut Window, cx: &mut App) {
+        let make = |window: &mut Window, cx: &mut App| {
+            let view = cx.new(|cx: &mut Context<Self>| {
+                let chats = Chats::of(cx);
+                let name = cx.new(|cx| InputState::new(window, cx).placeholder(MEETING));
+                let changes = [
+                    cx.observe(&chats, |_, _, cx| cx.notify()),
+                    cx.subscribe_in(&name, window, |this: &mut Self, _, event, window, cx| {
+                        if let InputEvent::PressEnter { .. } = event {
+                            this.start(window, cx);
+                        }
+                    }),
+                ];
+                Self { chats, chosen: Vec::new(), name, _changes: changes }
+            });
+            let focus = view.read(cx).name.read(cx).focus_handle(cx);
+            Asked::focused(view, focus)
+        };
+        open_dialog("New meeting", px(440.), make, window, cx);
+    }
+
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().trim().to_owned();
+        let name = if name.is_empty() { MEETING.to_owned() } else { name };
+        let started = self.chats.update(cx, |chats, cx| chats.start_meeting(&self.chosen, &name, cx));
+        let Some(chat) = started else { return };
+        close_dialog(window, cx);
+        cx.defer(move |cx| hub_calls_ui::meet(chat, true, cx));
+    }
+}
+
+impl Render for NewMeeting {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let chats = self.chats.read(cx);
+        let me = chats.me();
+        let contacts = chats.view().contacts.clone();
+        let others = contacts.iter().filter(|contact| !contact.is_ai() && Some(contact.address) != me);
+        let people =
+            to_choose(others, me, &self.chosen, cx, |this: &mut Self, who, _, _| toggle(&mut this.chosen, who));
+        let words = "Copy the meeting link during the call to invite anyone else. They join from a browser, without \
+                     an account, once you admit them.";
         let content = div()
             .flex()
             .flex_col()
             .gap(px(18.))
+            .child(Field::new(&self.name, "Name"))
             .child(div().flex().flex_col().gap(px(2.)).children(people))
-            .when(nobody, |this| {
-                this.child(
-                    div()
-                        .text_body(&style)
-                        .text_color(c.text_secondary)
-                        .child("There is nobody else at home yet. Invite somebody under People."),
-                )
-            })
-            .children(group)
-            .when(has_ai && !nobody, |this| {
-                this.child(ai_switch(self.with_ai, cx, |this: &mut Self, on, cx| {
-                    this.with_ai = on;
-                    cx.notify();
-                }))
-            });
+            .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words));
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
-            Button::new("start", label)
+            Button::new("start", "Start meeting")
                 .primary()
-                .disabled(self.chosen.is_empty())
                 .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
-            Button::new("cancel", "Cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))
@@ -175,12 +292,18 @@ impl Render for NewChat {
 /// Lets the AI into a chat or sends it away, with what that means.
 pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
     on: bool,
+    of_a_group: bool,
     cx: &Context<V>,
     change: F,
 ) -> impl IntoElement + use<V, F> {
     let style = cx.style();
     let c = &style.colors;
     let this = cx.weak_entity();
+    let words = match (on, of_a_group) {
+        (true, true) => WITH_AI_IN_A_GROUP,
+        (true, false) => WITH_AI,
+        (false, _) => WITHOUT_AI,
+    };
     div()
         .flex()
         .gap(px(14.))
@@ -189,7 +312,9 @@ pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
         .bg(c.subtle_hover)
         .border_1()
         .border_color(c.divider)
-        .child(div().pt(px(3.)).opacity(if on { 1. } else { 0.4 }).child(Light::new("ai-switch-light", px(24.))))
+        .child(
+            div().pt(px(3.)).opacity(if on { 1. } else { 0.4 }).child(AssistantIcon::new("ai-switch-light", px(24.))),
+        )
         .child(
             div()
                 .flex_1()
@@ -197,29 +322,125 @@ pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
                 .flex()
                 .flex_col()
                 .gap(px(5.))
-                .child(switch("with-ai", "The AI takes part", on, cx, move |on, _, cx| {
+                .child(switch("with-ai", format!("Include {}", HomeAssistant::called(cx)), on, cx, move |on, _, cx| {
                     let _ = this.update(cx, |this, cx| change(this, on, cx));
                 }))
-                .child(div().text_caption(&style).child(if on { WITH_AI } else { WITHOUT_AI })),
+                .child(div().text_caption(&style).child(words)),
         )
 }
 
-fn toggle(chosen: &mut Vec<Uuid>, account: Uuid) {
-    match chosen.iter().position(|other| *other == account) {
+pub fn toggle<T: PartialEq>(chosen: &mut Vec<T>, one: T) {
+    match chosen.iter().position(|other| *other == one) {
         Some(place) => drop(chosen.remove(place)),
-        None => chosen.push(account),
+        None => chosen.push(one),
     }
 }
 
-/// Somebody to pick.
-fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+/// People to pick, first those at home and then those of each other home, under its name.
+pub fn to_choose<'a, V: 'static>(
+    people: impl Iterator<Item = &'a Contact>,
+    me: Option<Address>,
+    chosen: &[Address],
+    cx: &Context<V>,
+    pick: impl Fn(&mut V, Address, &mut Window, &mut Context<V>) + Copy + 'static,
+) -> Vec<AnyElement> {
+    let mut homes: Vec<(HubKey, &str, Vec<&Contact>)> = Vec::new();
+    for contact in people {
+        match homes.iter_mut().find(|(home, ..)| *home == contact.address.home) {
+            Some((.., people)) => people.push(contact),
+            None => homes.push((contact.address.home, &contact.home, vec![contact])),
+        }
+    }
+    homes.sort_by_key(|(home, name, _)| (me.is_none_or(|me| me.home != *home), name.to_lowercase()));
+    let only_here = homes.iter().all(|(home, ..)| me.is_some_and(|me| me.home == *home));
+    let mut rows = Vec::new();
+    for (index, (_, name, people)) in homes.into_iter().enumerate() {
+        if !only_here {
+            rows.push(home_line(name, index > 0, cx));
+        }
+        rows.extend(people.into_iter().map(|contact| {
+            let who = contact.address;
+            let pick = cx.listener(move |this: &mut V, _: &ClickEvent, window, cx| {
+                pick(this, who, window, cx);
+                cx.notify();
+            });
+            let note = contact.identity.is_none().then_some(NOT_YET);
+            let row = person(who.mark(), &contact.name, contact.person, note, chosen.contains(&who), cx);
+            row.when(note.is_some(), |this| this.opacity(0.5)).on_click(pick).into_any_element()
+        }));
+    }
+    rows
+}
+
+pub const NOT_YET: &str = "Hasn't opened the app yet";
+
+/// The name of a home above the people in it.
+pub fn home_line(name: &str, is_below: bool, cx: &App) -> AnyElement {
+    let style = cx.style();
+    div()
+        .px(px(12.))
+        .pt(px(if is_below { 12. } else { 0. }))
+        .pb(px(2.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_caption(&style)
+        .text_color(style.colors.text_tertiary)
+        .child(Icon::Home.size(px(14.)).text_color(style.colors.text_tertiary))
+        .child(div().min_w_0().truncate().child(name.to_owned()))
+        .into_any_element()
+}
+
+/// Something else to do in a list of people to pick, drawn like one of them.
+fn choice_row(id: &'static str, name: &'static str, note: &'static str, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
-    let can_read = contact.identity.is_some();
+    let sign = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(40.))
+        .rounded_full()
+        .bg(c.selected)
+        .child(Icon::Named("group").size(px(20.)).text_color(c.accent_text));
     div()
-        .id(ElementId::Uuid(contact.account))
+        .id(id)
+        .role(Role::Button)
+        .aria_label(name)
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(px(16.))
+        .hover(|this| this.bg(c.subtle_hover))
+        .child(sign)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_strong(&style).truncate().child(name))
+                .child(div().text_caption(&style).text_color(c.text_secondary).child(note)),
+        )
+        .child(Icon::ChevronRight.size(px(16.)).text_color(c.text_tertiary))
+}
+
+/// Somebody to pick, with a few words under the name.
+pub fn person(
+    id: Uuid,
+    name: &str,
+    person: Option<Uuid>,
+    note: Option<&str>,
+    is_chosen: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let style = cx.style();
+    let c = &style.colors;
+    div()
+        .id(ElementId::Uuid(id))
         .role(Role::CheckBox)
-        .aria_label(contact.name.clone())
+        .aria_label(name.to_owned())
         .aria_toggled(if is_chosen { Toggled::True } else { Toggled::False })
         .flex()
         .items_center()
@@ -228,16 +449,12 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
         .py(px(9.))
         .rounded(px(16.))
         .when(is_chosen, |this| this.bg(c.selected))
-        .when(!is_chosen && can_read, |this| this.hover(|this| this.bg(c.subtle_hover)))
-        .when(can_read, |this| this.cursor_pointer())
-        .when(!can_read, |this| this.opacity(0.5))
-        .child(Avatar::new(contact.name.clone()).of(contact.person).size(px(40.)))
+        .when(!is_chosen, |this| this.hover(|this| this.bg(c.subtle_hover)))
+        .child(Avatar::new(name.to_owned()).of(person).size(px(40.)))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_strong(&style).truncate().child(contact.name.clone()))
-                .when(!can_read, |this| this.child(div().text_caption(&style).child("Has not opened the app yet"))),
+            div().flex_1().min_w_0().child(div().text_strong(&style).truncate().child(name.to_owned())).children(
+                note.map(|note| div().text_caption(&style).text_color(c.text_secondary).child(note.to_owned())),
+            ),
         )
         .child(
             div()
@@ -256,7 +473,7 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
 pub struct AddPeople {
     chats: Entity<Chats>,
     chat: Uuid,
-    chosen: Vec<Uuid>,
+    chosen: Vec<Address>,
 }
 
 impl AddPeople {
@@ -271,23 +488,20 @@ impl Render for AddPeople {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let view = self.chats.read(cx).view().clone();
-        let inside: Vec<Uuid> = view
-            .chat(self.chat)
-            .map_or_else(Vec::new, |chat| chat.members.iter().map(|member| member.address.account).collect());
-        let people = view.contacts.iter().filter(|contact| !contact.is_ai() && !inside.contains(&contact.account));
-        let people: Vec<AnyElement> = people
-            .map(|contact| {
-                let account = contact.account;
-                let toggle = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-                    toggle(&mut this.chosen, account);
-                    cx.notify();
-                });
-                person(contact, self.chosen.contains(&account), cx).on_click(toggle).into_any_element()
-            })
-            .collect();
+        let me = self.chats.read(cx).me();
+        let chat = view.chat(self.chat);
+        let others = view.contacts.iter().filter(|contact| {
+            // The hub that keeps the chat has to know them.
+            let homes = chat.map(|chat| chat.keeper).into_iter().chain(me.map(|me| me.home));
+            let can_come = chat.is_some_and(|chat| me.is_some_and(|me| chat.keeper == me.home))
+                || homes.into_iter().any(|home| home == contact.address.home);
+            !contact.is_ai() && can_come && chat.is_none_or(|chat| chat.member(contact.address).is_none())
+        });
+        let people =
+            to_choose(others, me, &self.chosen, cx, |this: &mut Self, who, _, _| toggle(&mut this.chosen, who));
         let words = match people.is_empty() {
-            true => "Everybody at home is in this chat already.",
-            false => "They see what is written from now on, not what was said before.",
+            true => "Everyone is already in this chat.",
+            false => "New members can't see earlier messages.",
         };
         let content = div()
             .flex()
@@ -296,94 +510,91 @@ impl Render for AddPeople {
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
             .child(div().flex().flex_col().gap(px(2.)).children(people));
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
-            Button::new("add", "Add").primary().disabled(self.chosen.is_empty()).on_click(cx.listener(
-                |this, _, window, cx| {
+            Button::new("add", "Add").primary().needs(self.chosen.is_empty().then_some("Select someone")).on_click(
+                cx.listener(|this, _, window, cx| {
                     let chosen = std::mem::take(&mut this.chosen);
-                    this.chats.read(cx).change(this.chat, hub_client::messenger::Wish::Add(chosen));
+                    this.chats.read(cx).change(this.chat, Wish::Add(chosen));
                     close_dialog(window, cx);
-                },
-            )),
-            Button::new("cancel", "Cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
+                }),
+            ),
+            Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))
     }
 }
 
-/// Changes the name and the emblem of a group.
+/// Changes the name and the picture of a group.
 pub struct Describe {
     chats: Entity<Chats>,
-    chat: Uuid,
+    chat: Arc<ChatView>,
+    /// What it was called.
+    title: String,
     name: Entity<InputState>,
-    emoji: SharedString,
-    picker: Entity<EmojiPicker>,
+    emblem: Entity<EmblemChoice>,
     _changes: [Subscription; 2],
 }
 
 impl Describe {
-    pub fn ask(chat: Uuid, title: String, emoji: String, window: &mut Window, cx: &mut App) {
+    /// `title` is empty if nobody has given it a name.
+    pub fn ask(chat: Arc<ChatView>, title: String, window: &mut Window, cx: &mut App) {
         let make = move |window: &mut Window, cx: &mut Context<Self>| {
             let chats = Chats::of(cx);
-            let name = cx.new(|cx| InputState::new(window, cx).placeholder("No name").default_value(title));
-            let picker = cx.new(|cx| EmojiPicker::new(window, cx));
+            let before = title.clone();
+            let name = cx.new(|cx| InputState::new(window, cx).placeholder("(No name)").default_value(before));
+            let emblem = cx.new(|cx| {
+                let mut emblem = EmblemChoice::of(chat.id, &chat.emblem);
+                emblem.set_name(name.read(cx).value().trim(), cx);
+                emblem
+            });
             let changes = [
                 cx.subscribe_in(&name, window, |this: &mut Self, _, event, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.save(window, cx);
+                    match event {
+                        InputEvent::PressEnter { .. } => this.save(window, cx),
+                        InputEvent::Change => {
+                            let name = this.name.read(cx).value();
+                            this.emblem.update(cx, |emblem, cx| emblem.set_name(name.trim(), cx));
+                        }
+                        _ => {}
                     }
-                }),
-                cx.subscribe(&picker, |this: &mut Self, _, PickedEmoji(emoji), cx| {
-                    this.emoji = (*emoji).into();
                     cx.notify();
                 }),
+                cx.observe(&emblem, |_, _, cx| cx.notify()),
             ];
-            Self { chats, chat, name, emoji: emoji.into(), picker, _changes: changes }
+            Self { chats, chat, title, name, emblem, _changes: changes }
         };
         let make = |window: &mut Window, cx: &mut App| {
             let view = cx.new(|cx| make(window, cx));
             let focus = view.read(cx).name.focus_handle(cx);
             Asked::focused(view, focus)
         };
-        open_dialog("Name and picture", px(440.), make, window, cx);
+        open_dialog("Name and picture", px(500.), make, window, cx);
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Only what is different, because somebody else may be changing the rest.
         let title = self.name.read(cx).value().trim().to_owned();
-        let wish = hub_client::messenger::Wish::Describe { title, emoji: self.emoji.to_string() };
-        self.chats.read(cx).change(self.chat, wish);
+        if title != self.title {
+            self.chats.read(cx).change(self.chat.id, hub_client::messenger::Wish::Rename(title));
+        }
+        save_emblem(&self.emblem, self.chat.id, &self.chats, cx);
         close_dialog(window, cx);
     }
 }
 
 impl Render for Describe {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.name.read(cx).value();
-        let picker = self.picker.clone();
-        let emoji = if self.emoji.is_empty() { "💬".into() } else { self.emoji.clone() };
+        let (title, name) = (self.name.read(cx).value(), Field::new(&self.name, "Group name"));
         div()
             .flex()
             .flex_col()
-            .gap(px(18.))
-            .child(div().flex().justify_center().child(emblem(&emoji, &title, px(92.))))
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(12.))
-                    .child(flyout(
-                        "emblem",
-                        Button::new("emblem-button", emoji).large(),
-                        Anchor::TopLeft,
-                        move |_, _| picker.clone(),
-                        cx,
-                    ))
-                    .child(div().flex_1().child(Field::new(&self.name, "What is it called?"))),
-            )
+            .gap(px(24.))
+            .child(choose_emblem(&self.emblem, &title, names_in(&self.chat), name, cx))
             .child(dialog_buttons(
                 Button::new("save", "Save")
                     .primary()
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                Button::new("cancel", "Cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("cancel").kind(Kind::Subtle).on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))
@@ -399,7 +610,7 @@ pub struct SafetyNumber {
 impl SafetyNumber {
     pub fn show(name: &str, number: String, window: &mut Window, cx: &mut App) {
         let view = Self { name: first_name(name).to_owned().into(), number: number.into() };
-        open_dialog("Check that it is them", px(460.), |_, cx| cx.new(|_| view), window, cx);
+        open_dialog("Verify safety number", px(460.), |_, cx| cx.new(|_| view), window, cx);
     }
 }
 
@@ -417,8 +628,8 @@ impl Render for SafetyNumber {
         });
         let name = &self.name;
         let words = format!(
-            "{name} finds the same number under your name. Read it to each other when you meet or on the phone. If it \
-             matches, nobody can listen in, not even somebody who took over the hub."
+            "Compare this number with the one {name} sees for you, in person or on a call. If they match, your chat \
+             is secure and nobody else can read it, even if the hub is compromised."
         );
         div()
             .flex()
@@ -437,7 +648,7 @@ impl Render for SafetyNumber {
                     .border_color(c.selected_border)
                     .font_family(style.mono_font.clone())
                     .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(18.))
+                    .text_as_large_as(pt(18.))
                     .children(lines.collect::<Vec<_>>()),
             )
             .child(dialog_buttons(

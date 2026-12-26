@@ -1,0 +1,265 @@
+//! The tasks in one database, and where they came from.
+
+use hub_home::{Home, HomeConnection, Part};
+use hub_protocol::notices::ThingKind;
+use jiff::civil::Date;
+use jiff_sqlx::{Date as SqlDate, ToSqlx};
+use sqlx::{AssertSqlSafe, Connection, migrate::Migrator};
+use uuid::Uuid;
+
+use crate::{Found, Result, State, Task};
+
+const NEEDED: &[Part] = &[
+    ("to_do_sources", "id", "uuid"),
+    ("to_do_sources", "kind", "text"),
+    ("to_do_sources", "source", "text"),
+    ("to_do_sources", "title", "text"),
+    ("to_do_sources", "name", "text"),
+    ("to_do_sources", "due", "date"),
+    ("to_do_sources", "is_wrong", "boolean"),
+    ("to_do_sources", "found_at", "timestamp with time zone"),
+];
+
+static MIGRATIONS: Migrator = sqlx::migrate!();
+/// Which of them this database has had.
+const DONE: &str = "_to_do_source_migrations";
+
+/// How many mistakes a model gets to read. People change, so the old ones do not matter.
+const MISTAKES: i64 = 12;
+
+/// Where the hub puts what it finds.
+const FIRST_LIST: &str = "select l.id from to_do_lists l join entities e using (id) where l.kind = 'tasks'
+                          order by e.created_at, l.id limit 1";
+
+/// The tables with the tasks belong to the page To-do, so they may not be there. Whoever asks gets to know that.
+#[derive(Clone)]
+pub struct Store(Home);
+
+/// Where a task came from, with what the hub had called it.
+pub struct Source {
+    pub id: Uuid,
+    /// `None` if somebody added the task because of it.
+    pub name: Option<String>,
+    pub due: Option<Date>,
+    is_wrong: bool,
+}
+
+type SourceRow = (Uuid, Option<String>, Option<SqlDate>, bool);
+
+impl From<SourceRow> for Source {
+    fn from((id, name, due, is_wrong): SourceRow) -> Self {
+        Self { id, name, due: due.map(SqlDate::to_jiff), is_wrong }
+    }
+}
+
+impl Source {
+    /// How it is once its task is not on any list.
+    pub fn gone(&self) -> State {
+        if self.is_wrong { State::Wrong } else { State::Removed }
+    }
+}
+
+/// The word for it in the database, which is the one that apps use too.
+fn word(kind: ThingKind) -> String {
+    serde_json::to_value(kind).ok().and_then(|word| word.as_str().map(str::to_owned)).unwrap_or_default()
+}
+
+impl Store {
+    /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
+    /// restore point can take the tables away while the hub runs.
+    pub async fn open(home: Home) -> Result<Self> {
+        /// Only one at a time, so that nobody sees half of it.
+        static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        home.needs(NEEDED);
+        let store = Self(home);
+        if !store.is_ready().await? {
+            let _one = PREPARING.lock().await;
+            if !store.is_ready().await? {
+                store.0.update(sqlx::migrate!(), DONE).await?;
+            }
+        }
+        Ok(store)
+    }
+
+    async fn is_ready(&self) -> Result<bool> {
+        let mut connection = self.connection().await?;
+        let there: bool =
+            sqlx::query_scalar("select to_regclass($1) is not null").bind(DONE).fetch_one(&mut *connection).await?;
+        if !there {
+            return Ok(false);
+        }
+        let newest = format!("select max(version) from {DONE} where success");
+        let done: Option<i64> = sqlx::query_scalar(AssertSqlSafe(newest)).fetch_one(&mut *connection).await?;
+        Ok(done >= MIGRATIONS.iter().map(|migration| migration.version).max())
+    }
+
+    async fn connection(&self) -> Result<HomeConnection> {
+        Ok(self.0.connection().await?)
+    }
+
+    // The tasks
+
+    pub async fn tasks(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, Task)>> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let rows: Vec<(Uuid, String, Option<SqlDate>, bool)> =
+            sqlx::query_as("select id, name, due, done_at is not null from to_dos where id = any($1)")
+                .bind(ids)
+                .fetch_all(&mut *self.connection().await?)
+                .await?;
+        let task = |(id, name, due, is_done): (_, _, Option<SqlDate>, _)| {
+            (id, Task { name, due: due.map(SqlDate::to_jiff), is_done })
+        };
+        Ok(rows.into_iter().map(task).collect())
+    }
+
+    /// Puts it on the first list, and makes one if there is none.
+    pub async fn add(&self, found: &Found) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let list: Option<Uuid> = sqlx::query_scalar(AssertSqlSafe(FIRST_LIST)).fetch_optional(&mut *tx).await?;
+        let list = match list {
+            Some(list) => list,
+            None => {
+                sqlx::query_scalar(
+                    "with made as (insert into entities (kind, name) values ('list', 'Tasks') returning id)
+                     insert into to_do_lists (id, kind) select id, 'tasks' from made returning id",
+                )
+                .fetch_one(&mut *tx)
+                .await?
+            }
+        };
+        let due = found.due.map(|due| due.to_sqlx());
+        sqlx::query("insert into to_dos (id, list, name, due) values ($1, $2, $3, $4) on conflict (id) do nothing")
+            .bind(found.id)
+            .bind(list)
+            .bind(&found.name)
+            .bind(due)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "insert into to_do_sources (id, kind, source, title, name, due) values ($1, $2, $3, $4, $5, $6)
+             on conflict (id) do nothing",
+        )
+        .bind(found.id)
+        .bind(word(found.source.kind))
+        .bind(&found.source.id)
+        .bind(&found.title)
+        .bind(&found.name)
+        .bind(due)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn change(&self, id: Uuid, task: &Task) -> Result<()> {
+        sqlx::query("update to_dos set name = $2, due = $3 where id = $1")
+            .bind(id)
+            .bind(&task.name)
+            .bind(task.due.map(|due| due.to_sqlx()))
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
+    }
+
+    /// `by` is who did it, on a list of several people. One that repeats goes on by itself, because the page sees to it.
+    pub async fn tick(&self, id: Uuid, is_done: bool, by: Option<Uuid>) -> Result<()> {
+        sqlx::query(
+            "update to_dos set done_at = case when $2 then now() end,
+                 done_by = case when $2 then coalesce(who, (select id from people where id = $3)) end
+             where id = $1",
+        )
+        .bind(id)
+        .bind(is_done)
+        .bind(by)
+        .execute(&mut *self.connection().await?)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn remove(&self, ids: &[Uuid]) -> Result<()> {
+        sqlx::query("delete from to_dos where id = any($1)").bind(ids).execute(&mut *self.connection().await?).await?;
+        Ok(())
+    }
+
+    // Where they came from
+
+    pub async fn source(&self, id: Uuid) -> Result<Option<Source>> {
+        let row: Option<SourceRow> = sqlx::query_as("select id, name, due, is_wrong from to_do_sources where id = $1")
+            .bind(id)
+            .fetch_optional(&mut *self.connection().await?)
+            .await?;
+        Ok(row.map(Source::from))
+    }
+
+    /// Of everything that the hub found itself.
+    pub async fn sources(&self, kind: ThingKind) -> Result<Vec<Source>> {
+        let rows: Vec<SourceRow> =
+            sqlx::query_as("select id, name, due, is_wrong from to_do_sources where kind = $1 and name is not null")
+                .bind(word(kind))
+                .fetch_all(&mut *self.connection().await?)
+                .await?;
+        Ok(rows.into_iter().map(Source::from).collect())
+    }
+
+    pub async fn found_again(&self, found: &Found) -> Result<()> {
+        sqlx::query("update to_do_sources set title = $2, name = $3, due = $4 where id = $1")
+            .bind(found.id)
+            .bind(&found.title)
+            .bind(&found.name)
+            .bind(found.due.map(|due| due.to_sqlx()))
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn judge(&self, id: Uuid, is_wrong: bool) -> Result<()> {
+        sqlx::query("update to_do_sources set is_wrong = $2 where id = $1")
+            .bind(id)
+            .bind(is_wrong)
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn forget(&self, ids: &[Uuid]) -> Result<()> {
+        sqlx::query("delete from to_do_sources where id = any($1)")
+            .bind(ids)
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
+    }
+
+    /// Takes away what is still to do, unless somebody has made more of it, such as something that repeats. With `only_same`
+    /// it also stays if they have given it another name or day.
+    pub async fn withdraw(&self, ids: &[Uuid], only_same: bool) -> Result<()> {
+        sqlx::query(
+            "with gone as (
+                 delete from to_dos i using to_do_sources s
+                 where s.id = i.id and i.id = any($1)
+                     and i.done_at is null and i.repeat is null and i.who is null and i.people is null
+                     and (not $2 or i.name = s.name and i.due is not distinct from s.due)
+                 returning i.id
+             )
+             delete from to_do_sources where id in (select id from gone)",
+        )
+        .bind(ids)
+        .bind(only_same)
+        .execute(&mut *self.connection().await?)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn mistakes(&self) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "select s.name from to_do_sources s
+             where s.is_wrong and s.name is not null and not exists (select from to_dos where id = s.id)
+             order by s.found_at desc limit $1",
+        )
+        .bind(MISTAKES)
+        .fetch_all(&mut *self.connection().await?)
+        .await?)
+    }
+}

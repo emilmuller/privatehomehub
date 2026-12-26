@@ -1,23 +1,44 @@
 //! Finds a browser on this computer and starts it.
 
+#[cfg(all(unix, not(target_os = "macos")))]
+use std::collections::HashSet;
 use std::{
+    io,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
+use serde_json::json;
 use tokio::process::{Child, Command};
 use uuid::Uuid;
 
-use crate::{BrowserError, Result, cdp::Connection, gate::Gate};
+use crate::{
+    BrowserError, Result,
+    cdp::Connection,
+    gate::{Gate, Internet, Reach},
+    kept::{self, Profile},
+};
 
-/// Every browser that is built on Chromium will do. One that people use themselves is kept up to date by its maker.
-pub fn find() -> Option<PathBuf> {
-    if let Some(given) = std::env::var_os("HOMEHUB_BROWSER") {
-        return Some(given.into());
-    }
+/// The one that has started before, so that nobody waits for the others again.
+static WORKS: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Every browser that is built on Chromium will do, best first. One that people use themselves is kept up to date by its
+/// maker.
+pub fn find() -> impl Iterator<Item = PathBuf> {
+    let given = std::env::var_os("HOMEHUB_BROWSER").map(PathBuf::from);
+    let found = if given.is_some() { Vec::new() } else { usual_places() };
+    let mut found: Vec<PathBuf> =
+        given.into_iter().chain(found.into_iter().filter(|program| program.is_file())).collect();
+    let works = WORKS.lock().unwrap_or_else(PoisonError::into_inner);
+    found.sort_by_key(|program| Some(program) != works.as_ref());
+    found.into_iter()
+}
+
+fn usual_places() -> Vec<PathBuf> {
     #[cfg(windows)]
-    let found = {
+    {
         let folders = ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"];
         let programs = [
             r"Google\Chrome\Application\chrome.exe",
@@ -26,13 +47,16 @@ pub fn find() -> Option<PathBuf> {
             r"Chromium\Application\chrome.exe",
         ];
         let folders: Vec<PathBuf> = folders.iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
-        programs.iter().flat_map(|program| folders.iter().map(move |folder| folder.join(program))).collect::<Vec<_>>()
-    };
+        programs.iter().flat_map(|program| folders.iter().map(move |folder| folder.join(program))).collect()
+    }
     #[cfg(target_os = "macos")]
-    let found = ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"]
-        .map(|name| PathBuf::from(format!("/Applications/{name}.app/Contents/MacOS/{name}")));
+    {
+        ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"]
+            .map(|name| PathBuf::from(format!("/Applications/{name}.app/Contents/MacOS/{name}")))
+            .into()
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
-    let found = {
+    {
         let names = [
             "chromium",
             "chromium-browser",
@@ -42,79 +66,253 @@ pub fn find() -> Option<PathBuf> {
             "brave-browser",
         ];
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let folders: Vec<PathBuf> = std::env::split_paths(&path).chain([PathBuf::from("/snap/bin")]).collect();
-        names.iter().flat_map(|name| folders.iter().map(move |folder| folder.join(name))).collect::<Vec<_>>()
-    };
-    found.into_iter().find(|program| program.is_file())
+        let mut folders: Vec<PathBuf> = std::env::split_paths(&path).chain([PathBuf::from("/snap/bin")]).collect();
+        // `/bin` is often another name of `/usr/bin`.
+        let mut seen = HashSet::new();
+        folders.retain(|folder| folder.canonicalize().is_ok_and(|folder| seen.insert(folder)));
+        names.iter().flat_map(|name| folders.iter().map(move |folder| folder.join(name))).collect()
+    }
+}
+
+/// The longest that a browser may take to start.
+const LONGEST_START: Duration = Duration::from_secs(30);
+
+/// How a browser starts.
+#[derive(Clone, Copy)]
+pub struct Start<'a> {
+    /// Where it may leave its things until it ends.
+    pub folder: &'a Path,
+    /// How many pixels of the screen show one of a page.
+    pub scale: f32,
+    /// What it remembers from before, and how far its pages may reach. Without it, it remembers nothing, and every
+    /// conversation in it has a way out of its own.
+    pub profile: Option<(&'a Profile, &'a Reach)>,
+    /// Set if it is only for programs of the AI, see [`crate::Sealed`].
+    pub seals: Option<Seals>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Seals {
+    /// Whether people hear them.
+    pub sounds: bool,
 }
 
 /// A running browser. It ends when this is dropped.
 pub struct Program {
     pub connection: Connection,
+    /// The way out of all pages that have none of their own.
+    pub gate: Arc<Gate>,
     child: Child,
     folder: PathBuf,
-    _gate: Gate,
+    profile: Option<Profile>,
 }
 
 impl Program {
-    /// `folder` is where it may leave its things until it ends.
-    pub async fn start(folder: &Path, only_public: bool) -> Result<Self> {
-        let program = find().ok_or(BrowserError::Missing)?;
-        let folder = folder.join(Uuid::now_v7().simple().to_string());
-        let wrong = |error: std::io::Error| BrowserError::Start(error.to_string());
-        tokio::fs::create_dir_all(&folder).await.map_err(wrong)?;
-        let gate = Gate::open(only_public).await.map_err(wrong)?;
-        let mut command = Command::new(&program);
-        command
-            .arg("--headless=new")
-            .arg("--remote-debugging-port=0")
-            .arg(format!("--user-data-dir={}", folder.display()))
-            .arg(format!("--proxy-server=http://{}", gate.address))
-            // Addresses on this computer would go around the proxy otherwise.
-            .arg("--proxy-bypass-list=<-loopback>")
-            // Calls between browsers would look for ways around it too.
-            .arg("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
-            .args(["--disable-quic", "--no-first-run", "--no-default-browser-check", "--disable-extensions"])
-            .args(["--disable-background-networking", "--disable-component-update", "--disable-sync", "--mute-audio"])
-            .args(["--password-store=basic", "--use-mock-keychain", "--hide-scrollbars", "--window-size=1280,900"])
-            .arg("about:blank")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        command.creation_flags(0x0800_0000); // No window flashes up.
-        let mut child = command.spawn().map_err(wrong)?;
-
-        // It writes down where it listens as soon as it does.
-        let place = folder.join("DevToolsActivePort");
-        let mut address = None;
-        for _ in 0..300 {
-            if let Ok(text) = tokio::fs::read_to_string(&place).await
-                && let Some((port, path)) = text.trim().split_once('\n')
-            {
-                address = Some(format!("ws://127.0.0.1:{}{}", port.trim(), path.trim()));
-                break;
-            }
-            if let Ok(Some(status)) = child.try_wait() {
-                return Err(BrowserError::Start(format!("It ended at once with {status}")));
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+    pub async fn start(how: Start<'_>) -> Result<Self> {
+        let mut programs: Vec<PathBuf> = find().collect();
+        if let Some((profile, _)) = how.profile {
+            let used = kept::open(profile, &kept::folder(how.folder, profile.id)).await;
+            // Only the browser that made it surely understands all of it.
+            let used = used.map_err(|error| BrowserError::Start(error.to_string()))?;
+            programs.sort_by_key(|program| Some(program) != used.as_ref());
         }
-        let address = address.ok_or_else(|| BrowserError::Start("It takes too long".into()))?;
-        Ok(Self { connection: Connection::open(&address).await?, child, folder, _gate: gate })
+        Self::start_first(programs.into_iter(), how).await
+    }
+
+    /// Starts the first one that works. Ubuntu, for example, only lets some browsers lock their pages in, and the others
+    /// stop at once.
+    async fn start_first(programs: impl Iterator<Item = PathBuf>, how: Start<'_>) -> Result<Self> {
+        let mut result = Err(BrowserError::Missing);
+        for program in programs {
+            result = Self::start_this(&program, how).await;
+            match &result {
+                Err(error) => tracing::warn!("{}: {error}", program.display()),
+                Ok(_) => {
+                    *WORKS.lock().unwrap_or_else(PoisonError::into_inner) = Some(program);
+                    break;
+                }
+            }
+        }
+        result
+    }
+
+    async fn start_this(program: &Path, how: Start<'_>) -> Result<Self> {
+        let wrong = |error: io::Error| BrowserError::Start(error.to_string());
+        let (folder, reach) = match how.profile {
+            Some((profile, reach)) => (kept::folder(how.folder, profile.id), reach.clone()),
+            // Every conversation has a way out of its own. What the browser itself wants from the internet goes nowhere.
+            None => {
+                let nowhere = Reach { this_computer: false, internet: Internet::Only(Vec::new()) };
+                (how.folder.join(Uuid::now_v7().simple().to_string()), nowhere)
+            }
+        };
+        tokio::fs::create_dir_all(&folder).await.map_err(wrong)?;
+        let gate = Gate::open(reach).await.map_err(wrong)?;
+        let arguments = [
+            "--headless=new".to_owned(),
+            format!("--force-device-scale-factor={}", how.scale),
+            format!("--user-data-dir={}", folder.display()),
+            format!("--proxy-server=http://{}", gate.address),
+        ];
+        let always = [
+            // Addresses on this computer would go around the proxy otherwise.
+            "--proxy-bypass-list=<-loopback>",
+            // Frames from other websites are pages of their own then, also where memory is short, see `Tab::frames`.
+            "--site-per-process",
+            // Browsers ask people before a page may talk to a computer nearby. Here, the gate decides about that.
+            "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets",
+            // Calls between browsers would look for ways around it too.
+            // The first name is the one that newer versions know.
+            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--disable-quic",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-sync",
+            "--password-store=basic",
+            "--use-mock-keychain",
+            "--hide-scrollbars",
+            "--window-size=1280,900",
+            "about:blank",
+        ];
+        let sometimes: &[&str] = match how.seals {
+            // 3D has to work on a computer without a graphics card as well. That is less safe for pages of strangers.
+            Some(Seals { sounds }) => &["--enable-unsafe-swiftshader", "--mute-audio"][..if sounds { 1 } else { 2 }],
+            None => &["--mute-audio"],
+        };
+        let always = sometimes.iter().copied().chain(always).map(str::to_owned);
+        let arguments = arguments.into_iter().chain(always).collect();
+        let (child, connection) = spawn(program, arguments).map_err(wrong)?;
+        let profile = how.profile.map(|(profile, _)| profile.clone());
+        let mut this = Self { connection, gate: Arc::new(gate), child, folder, profile };
+        let ready = this.connection.call(None, "Browser.getVersion", json!({}));
+        tokio::select! {
+            ready = tokio::time::timeout(LONGEST_START, ready) => match ready {
+                Ok(Ok(_)) => {}
+                Ok(Err(_)) => return Err(BrowserError::Start("It stopped immediately".into())),
+                Err(_) => return Err(BrowserError::Start("It took too long to start".into())),
+            },
+            status = this.child.wait() => {
+                let status = status.map_or_else(|error| error.to_string(), |status| status.to_string());
+                return Err(BrowserError::Start(format!("It stopped immediately with {status}")));
+            }
+        }
+        if this.profile.is_some() {
+            kept::note_program(&this.folder, program).await;
+            kept::bring_cookies(&this.connection, &this.folder).await;
+        }
+        Ok(this)
+    }
+
+    /// Writes down what a browser would forget when it ends.
+    pub async fn note_cookies(&self) {
+        if self.profile.is_some() {
+            kept::note_cookies(&self.connection, &self.folder).await;
+        }
     }
 
     pub async fn stop(mut self) {
-        // Asked to close, it takes its helpers along.
-        let _ = self.connection.call(None, "Browser.close", serde_json::json!({})).await;
+        self.note_cookies().await;
+        self.end().await;
+        let Some(profile) = self.profile.take() else {
+            let _ = tokio::fs::remove_dir_all(&self.folder).await;
+            return;
+        };
+        // If it cannot be encrypted, it stays as it is, and the next start of the hub tries again.
+        if let Err(error) = kept::close(&profile, &self.folder).await {
+            tracing::error!("What a browser remembers couldn't be encrypted: {error}");
+        }
+    }
+
+    /// Ends the browser and removes everything it remembers.
+    pub async fn forget(mut self) {
+        self.end().await;
+        let _ = tokio::fs::remove_dir_all(&self.folder).await;
+    }
+
+    async fn end(&mut self) {
+        // Asked to close, it writes everything down and takes its helpers along.
+        let _ = self.connection.call(None, "Browser.close", json!({})).await;
         if tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await.is_err() {
             let _ = self.child.kill().await;
         }
-        let _ = tokio::fs::remove_dir_all(&self.folder).await;
     }
 
     pub fn is_running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+/// Starts a browser that listens to this program and to nobody else. It ends when the pipe does, so none is left behind
+/// by a hub that stops at a bad moment.
+#[cfg(unix)]
+fn spawn(program: &Path, arguments: Vec<String>) -> io::Result<(Child, Connection)> {
+    // Browsers look for the pipe at 3 and 4. The shell puts it there and becomes the browser.
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null"#])
+        .arg(program)
+        .arg("--remote-debugging-pipe")
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let none = || io::Error::other("there is no pipe to it");
+    let (to, from) = (child.stdin.take().ok_or_else(none)?, child.stdout.take().ok_or_else(none)?);
+    Ok((child, Connection::open(to, from)))
+}
+
+#[cfg(windows)]
+fn spawn(program: &Path, arguments: Vec<String>) -> io::Result<(Child, Connection)> {
+    use std::os::windows::io::{AsRawHandle, OwnedHandle};
+
+    use windows::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+
+    let (its_input, to) = io::pipe()?;
+    let (from, its_output) = io::pipe()?;
+    let its_ends = [its_input.as_raw_handle(), its_output.as_raw_handle()];
+    for end in its_ends {
+        // SAFETY: only changes a flag of a handle that is open until the end of this function.
+        #[allow(unsafe_code)]
+        unsafe {
+            SetHandleInformation(HANDLE(end), HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT)?;
+        }
+    }
+    let child = Command::new(program)
+        .arg("--remote-debugging-pipe")
+        // Windows only uses the lower half of a handle.
+        .arg(format!("--remote-debugging-io-pipes={},{}", its_ends[0] as usize as u32, its_ends[1] as usize as u32))
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(0x0800_0000) // No window flashes up.
+        .kill_on_drop(true)
+        .spawn()?;
+    // From here on, only the browser has its ends.
+    drop((its_input, its_output));
+    let file = |end: OwnedHandle| tokio::fs::File::from_std(end.into());
+    Ok((child, Connection::open(file(to.into()), file(from.into()))))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_browser_that_stops_at_once_is_not_the_last_one() {
+        if find().next().is_none() {
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let how = Start { folder: folder.path(), scale: 1., profile: None, seals: None };
+        let programs = [PathBuf::from("/bin/false")].into_iter().chain(find());
+        Program::start_first(programs, how).await.map_err(|error| error.to_string()).unwrap().stop().await;
+        let none = Program::start_first([PathBuf::from("/bin/false")].into_iter(), how).await;
+        assert!(matches!(none, Err(BrowserError::Start(_))));
     }
 }

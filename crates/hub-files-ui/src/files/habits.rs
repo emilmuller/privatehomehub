@@ -3,7 +3,7 @@
 use std::{collections::HashMap, fs, path::PathBuf, time::Duration};
 
 use gpui_kit::{App, Context, Entity, Task};
-use hub_app::{Account, keep};
+use hub_app::{keep, own_folder};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -50,6 +50,9 @@ struct Kept {
     aside: bool,
     /// Whether what is known about a photo is shown next to it.
     about_photos: bool,
+    /// How loud videos are, from 0 to 1, and whether they are silent for now.
+    loudness: Option<f32>,
+    muted: bool,
 }
 
 pub struct Habits {
@@ -129,6 +132,15 @@ impl Habits {
         self.changed(cx);
     }
 
+    pub fn loudness(&self) -> (f32, bool) {
+        (self.kept.loudness.unwrap_or(1.), self.kept.muted)
+    }
+
+    pub fn set_loudness(&mut self, loudness: f32, muted: bool, cx: &mut Context<Self>) {
+        (self.kept.loudness, self.kept.muted) = (Some(loudness), muted);
+        self.changed(cx);
+    }
+
     /// Writes it down once nothing more changes.
     fn changed(&mut self, cx: &mut Context<Self>) {
         cx.notify();
@@ -150,6 +162,5 @@ impl Habits {
 
 /// Everybody who uses this computer has their own.
 fn file(cx: &App) -> Option<PathBuf> {
-    let user = cx.global::<Account>().me.user_id;
-    Some(hub_app::folder()?.join(format!("files-{user}.json")))
+    Some(own_folder(cx)?.join("files.json"))
 }

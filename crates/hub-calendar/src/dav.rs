@@ -16,7 +16,7 @@ use hub_dav::{
     roxmltree::{Document, Node},
     tag,
 };
-use hub_protocol::calendar::{Calendar, CalendarContent};
+use hub_protocol::calendar::Calendar;
 use hub_web::{ApiError, OutsideApp};
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use uuid::Uuid;
@@ -91,23 +91,38 @@ pub async fn dav(
     let me = app.may(AREA.read())?;
     let can_write = app.may(AREA.write()).is_ok();
     let place = path_of(uri.path()).and_then(|path| Place::at(&path)).ok_or_else(ApiError::not_found)?;
-    let shelf = calendars.shelf(Viewer { user: me.user_id, person: me.person_id }, me.private).await?;
-    let desk = Desk { shelf, can_write };
-    let text = || std::str::from_utf8(&body).map_err(|_| ApiError::bad_request("This is not text"));
-    match method.as_str() {
-        "GET" | "HEAD" => desk.get(place).await,
-        "PROPFIND" => desk.find(place, looks_inside(&headers), text()?).await,
-        "REPORT" => desk.report(place, looks_inside(&headers), text()?).await,
-        "PUT" | "DELETE" | "PROPPATCH" => {
-            app.may(AREA.write())?;
-            match method.as_str() {
-                "PUT" => desk.put(place, &headers, text()?).await,
-                "DELETE" => desk.delete(place, &headers).await,
-                _ => desk.restyle(place, text()?).await,
-            }
-        }
-        _ => Ok((StatusCode::METHOD_NOT_ALLOWED, [(ALLOW, METHODS)]).into_response()),
+    if matches!(method.as_str(), "PUT" | "DELETE" | "PROPPATCH") {
+        app.may(AREA.write())?;
     }
+    let shelf = calendars.shelf(Viewer { user: me.user_id, person: me.person_id }, me.private).await?;
+    Desk { shelf, can_write }.answer(place, &method, &headers, &body).await
+}
+
+/// One calendar or something in it, for those who can only see that one.
+pub(crate) struct Inside(Place);
+
+pub(crate) fn one_calendar(path: &str) -> Option<(Uuid, Inside)> {
+    let place = Place::at(&path_of(path)?)?;
+    match &place {
+        Place::Calendar(calendar) | Place::Item(calendar, _) => Some((*calendar, Inside(place))),
+        _ => None,
+    }
+}
+
+/// Answers another home. The shelf has nothing on it but what they may see.
+pub(crate) async fn lent(
+    shelf: Shelf<'_>,
+    can_write: bool,
+    Inside(place): Inside,
+    method: &Method,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<Response> {
+    let allowed: &[&str] = if can_write { &["PUT", "DELETE"] } else { &[] };
+    if !["GET", "HEAD", "PROPFIND", "REPORT"].iter().chain(allowed).any(|allowed| method == *allowed) {
+        return Ok(refusal(StatusCode::FORBIDDEN, Element::new(DAV, "need-privileges")));
+    }
+    Desk { shelf, can_write }.answer(place, method, headers, body).await
 }
 
 struct Desk<'a> {
@@ -116,6 +131,19 @@ struct Desk<'a> {
 }
 
 impl Desk<'_> {
+    async fn answer(&self, place: Place, method: &Method, headers: &HeaderMap, body: &[u8]) -> Result<Response> {
+        let text = || std::str::from_utf8(body).map_err(|_| ApiError::bad_request("This is not text"));
+        match method.as_str() {
+            "GET" | "HEAD" => self.get(place).await,
+            "PROPFIND" => self.find(place, looks_inside(headers), text()?).await,
+            "REPORT" => self.report(place, looks_inside(headers), text()?).await,
+            "PUT" => self.put(place, headers, text()?).await,
+            "DELETE" => self.delete(place, headers).await,
+            "PROPPATCH" => self.restyle(place, text()?).await,
+            _ => Ok((StatusCode::METHOD_NOT_ALLOWED, [(ALLOW, METHODS)]).into_response()),
+        }
+    }
+
     async fn get(&self, place: Place) -> Result<Response> {
         match place {
             Place::Item(calendar, name) => {
@@ -343,7 +371,7 @@ impl Desk<'_> {
                 new(CALDAV, "calendar-data").attribute("content-type", "text/calendar").attribute("version", "2.0"),
             ),
             new(CALDAV, "max-resource-size").text(LARGEST_EVENT.to_string()),
-            privileges(self.can_write && details.content == CalendarContent::Events),
+            privileges(self.can_write && details.content.can_change()),
         ]);
         if wanted.names(CALENDAR_SERVER, "getctag") || wanted.names(DAV, "getetag") {
             let items = self.shelf.items(calendar).await?;
@@ -361,7 +389,7 @@ impl Desk<'_> {
             new(DAV, "getetag").text(item.tag()),
             new(DAV, "getcontenttype").text("text/calendar; charset=utf-8; component=vevent"),
             new(DAV, "current-user-principal").with(Element::href(ME)),
-            privileges(self.can_write && calendar.details.content == CalendarContent::Events),
+            privileges(self.can_write && calendar.details.content.can_change()),
         ];
         if wanted.names(CALDAV, "calendar-data") {
             about.push(new(CALDAV, "calendar-data").text(self.shelf.file(item)?));
@@ -392,7 +420,7 @@ fn privileges(can_write: bool) -> Element {
 }
 
 fn read_xml(text: &str) -> Result<Document<'_>> {
-    Document::parse(text).map_err(|error| ApiError::bad_request(format!("This cannot be read: {error}")))
+    Document::parse(text).map_err(|error| ApiError::bad_request(format!("This can't be read: {error}")))
 }
 
 /// Such as `20270105T000000Z`.

@@ -2,41 +2,86 @@
 //!
 //! This crate does no I/O and knows nothing about encryption, so every other crate can depend on it cheaply.
 
+pub mod about;
+pub mod accounts;
+pub mod activity;
 pub mod ai;
 pub mod apps;
+pub mod arrival;
+mod audience;
+mod away;
 mod bytes;
 pub mod calendar;
+pub mod changes;
 pub mod chats;
+pub mod colors;
+pub mod contacts;
+pub mod customize;
+pub mod day;
+pub mod design;
+mod edit;
+pub mod emergency;
+mod era;
+mod facts;
 mod files;
+pub mod front;
 mod home_photos;
+pub mod homes;
+pub mod house;
 mod key;
 mod link;
 mod live;
+pub mod mail;
+pub mod meet;
 mod messages;
 mod names;
+pub mod notices;
 pub mod papers;
+pub mod passkeys;
 mod place;
+pub mod plugins;
+mod posts;
 mod problem;
+pub mod projects;
 pub mod screens;
+pub mod search;
+pub mod setup;
+pub mod sky;
+pub mod sources;
 mod storage;
+mod talk;
+pub mod updates;
 pub mod weather;
+pub mod wiki;
 
+pub use audience::{Audience, Circle, DeletedCircle, EditCircle, KEEP_DELETED_CIRCLES, NewCircle, NoAudience};
+pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
 pub use bytes::Bytes;
+pub use edit::{Crop, Edit, MOST_TILT};
+pub use era::{Era, PastEra};
+pub use facts::{PhotoFacts, TakenIn};
 pub use files::*;
 pub use home_photos::*;
 pub use key::HubKey;
 pub use link::{HubLink, LinkError};
 pub use live::Changed;
 pub use messages::*;
-pub use names::{NameError, clean_name, normalize_password, normalize_username};
-pub use place::{AllowWeather, Location, NewHubName, Outside, StartByItself, Weather};
+pub use names::{NameError, clean_name, file_name, normalize_password, normalize_username};
+pub use place::{
+    AllowWeather, ChangePlace, FindPlaces, Location, MapArea, MapPlace, NewHubName, NewPlace, Outside, PhotosThere,
+    SavePlace, SavedPlace, StartByItself, Weather,
+};
+pub use posts::*;
 pub use problem::{Problem, ProblemCode};
 pub use storage::*;
+pub use talk::*;
 
 /// Port a hub listens on unless it is told otherwise.
 pub const DEFAULT_PORT: u16 = 7443;
 /// Where the hub for trying things out listens, next to a real one.
 pub const TEST_HOME_PORT: u16 = 7444;
+/// Where the hub of its friends does.
+pub const FRIENDS_HOME_PORT: u16 = 7446;
 
 /// By this name hubs tell other devices on the same network that they are there (DNS-SD, RFC 6763).
 pub const NEARBY: &str = "_privatehomehub._tcp";

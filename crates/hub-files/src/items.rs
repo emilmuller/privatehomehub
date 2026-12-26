@@ -1,21 +1,30 @@
 use std::{collections::HashSet, ops::Range};
 
+use futures::StreamExt;
 use hub_blobs::{BlobId, ByteStream};
-use hub_protocol::{
-    ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, Space, WallPhoto,
-};
+use hub_protocol::{Audience, ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen};
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, types::Json};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer};
+use crate::{
+    Files, FilesError, Result, Viewer,
+    enclosed::{Place, name_outside},
+};
 
 /// How many files one reply holds at most.
 pub(crate) const PAGE: i64 = 500;
 
-#[derive(sqlx::FromRow)]
+pub(crate) struct Motion {
+    pub item: Uuid,
+    pub mime: String,
+    /// Where it is in the content of the item.
+    pub within: Range<u64>,
+}
+
+#[derive(Clone, sqlx::FromRow)]
 pub(crate) struct Item {
     pub id: Uuid,
     pub audience: Uuid,
@@ -29,12 +38,25 @@ pub(crate) struct Item {
     pub height: Option<i32>,
     pub seconds: Option<f32>,
     pub taken_at: SqlTimestamp,
+    /// When its content last changed.
+    pub edited_at: Option<SqlTimestamp>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
+    pub location: Option<String>,
     pub has_preview: bool,
     pub glimpse: Option<Vec<u8>>,
     pub inside: Option<i64>,
     pub out_of_photos: bool,
+    /// Where the video is that shows how the photo moves: in the photo itself, or in another item.
+    pub motion_at: Option<i64>,
+    pub motion_len: Option<i64>,
+    pub motion: Option<Uuid>,
+    /// Turned or cropped here.
+    pub edited: bool,
+    /// The best one of those that are nearly equal to it.
+    pub stack: Option<Uuid>,
+    /// Which document it is in, and where.
+    pub within: Option<Json<Place>>,
     pub uploaded_by: Uuid,
     pub added_at: SqlTimestamp,
     pub trashed_at: Option<SqlTimestamp>,
@@ -44,13 +66,25 @@ pub(crate) struct Item {
 macro_rules! items {
     ($rest:literal) => {
         concat!(
-            "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
-                    i.taken_at, i.latitude, i.longitude, i.uploaded_by, i.added_at, i.trashed_at,
-                    i.out_of_photos,
+            "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, coalesce(i.width, p.width) as width,
+                    coalesce(i.height, p.height) as height, i.seconds,
+                    i.taken_at, i.edited_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
+                    i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
+                    i.edit is not null as edited,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
                         (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
-                    end as inside
+                    end as inside,
+                    case when i.kind = 'enclosed' then
+                        (with recursive up as (
+                             select id, parent, kind from items where id = i.parent
+                             union all select o.id, o.parent, o.kind from items o join up on o.id = up.parent
+                                       where up.kind = 'enclosed')
+                         select jsonb_build_object('document', d.id, 'name', d.name, 'mime', d.mime, 'file', f.id,
+                                                   'folder', f.parent, 'pages', e.pages, 'under', e.under,
+                                                   'about', e.about)
+                         from enclosed e, items d, up f where e.item = i.id and d.id = i.parent and f.kind <> 'enclosed')
+                    end as within
              from items i left join blobs b on b.id = i.blob
              left join previews p on p.source = i.blob and p.size = 'small' ",
             $rest
@@ -75,6 +109,8 @@ pub(crate) fn kind_name(kind: FileKind) -> &'static str {
         FileKind::Photo => "photo",
         FileKind::Video => "video",
         FileKind::File => "file",
+        FileKind::Part => "part",
+        FileKind::Enclosed => "enclosed",
     }
 }
 
@@ -82,12 +118,15 @@ impl Item {
     pub fn show(self, viewer: &Viewer) -> File {
         File {
             id: self.id,
+            home: None,
             space: viewer.space(self.audience),
             parent: self.parent,
             kind: match self.kind.as_str() {
                 "folder" => FileKind::Folder,
                 "photo" => FileKind::Photo,
                 "video" => FileKind::Video,
+                "part" => FileKind::Part,
+                "enclosed" => FileKind::Enclosed,
                 _ => FileKind::File,
             },
             name: self.name,
@@ -98,15 +137,29 @@ impl Item {
             seconds: self.seconds,
             taken_at: self.taken_at.to_jiff(),
             place: self.latitude.zip(self.longitude),
+            location: self.location.unwrap_or_default(),
             has_preview: self.has_preview,
             glimpse: self.glimpse.map(Into::into),
             inside: self.inside.map(|n| n as u64),
             keep_out_of_photos: self.out_of_photos,
+            // The video shows it as it was taken.
+            moves: !self.edited && (self.motion.is_some() || self.motion_at.is_some()),
+            motion: self.motion,
+            within: self.within.map(|Json(place)| place.into()),
             uploaded_by: self.uploaded_by,
             added_at: self.added_at.to_jiff(),
             trashed_at: self.trashed_at.map(SqlTimestamp::to_jiff),
         }
     }
+}
+
+/// Which folder something gets into when other people see it than before.
+enum Lands {
+    In(Option<Uuid>),
+    /// The one that it was in when these people could see it the last time, if there still is one.
+    WhereItWas,
+    /// The same for each photo, and this album comes along.
+    WithAlbum(Uuid),
 }
 
 impl Files {
@@ -120,24 +173,59 @@ impl Files {
     }
 
     pub async fn file(&self, viewer: &Viewer, id: Uuid) -> Result<File> {
-        Ok(self.item(viewer, id).await?.show(viewer))
+        match self.item(viewer, id).await {
+            Err(FilesError::NotFound) => self.file_elsewhere(id).await,
+            item => Ok(item?.show(viewer)),
+        }
     }
 
     /// What is in a folder, folders first. Photos and videos that are in no folder are left out at the top: there can be
     /// a whole life of them, and [`wall`](Self::wall) is their place.
-    pub async fn list(&self, viewer: &Viewer, space: Space, parent: Option<Uuid>, after: i64) -> Result<Vec<File>> {
-        let items: Vec<Item> = sqlx::query_as(items!(
+    /// What other homes share is at the top too, after everything of this home.
+    pub async fn list(&self, viewer: &Viewer, space: Audience, parent: Option<Uuid>, after: i64) -> Result<Vec<File>> {
+        let items = self.items_in(viewer, space, parent, after).await?;
+        let is_last = items.len() < PAGE as usize;
+        let until = after.max(0) + items.len() as i64;
+        let mut files: Vec<File> = items.into_iter().map(|item| item.show(viewer)).collect();
+        match parent {
+            None if is_last && space == Audience::Home => {
+                let ours: i64 = sqlx::query_scalar(
+                    "select count(*) from items where audience = $1 and parent is null and trashed_at is null
+                     and kind not in ('photo', 'video')",
+                )
+                .bind(viewer.audience(space)?)
+                .fetch_one(&self.0.pool)
+                .await?;
+                let known = until.saturating_sub(ours).max(0) as usize;
+                files.extend(self.shared_with_us().await?.into_iter().skip(known));
+            }
+            Some(folder) if files.is_empty() => match self.list_elsewhere(folder, after).await {
+                Err(FilesError::NotFound) => {}
+                elsewhere => return elsewhere,
+            },
+            _ => {}
+        }
+        Ok(files)
+    }
+
+    pub(crate) async fn items_in(
+        &self,
+        viewer: &Viewer,
+        space: Audience,
+        parent: Option<Uuid>,
+        after: i64,
+    ) -> Result<Vec<Item>> {
+        Ok(sqlx::query_as(items!(
             "where i.audience = $1 and i.parent is not distinct from $2 and i.trashed_at is null
                and (i.parent is not null or i.kind not in ('photo', 'video'))
              order by i.kind <> 'folder', lower(i.name), i.id limit $3 offset $4"
         ))
-        .bind(viewer.audience(space))
+        .bind(viewer.audience(space)?)
         .bind(parent)
         .bind(PAGE)
         .bind(after.max(0))
         .fetch_all(&self.0.pool)
-        .await?;
-        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+        .await?)
     }
 
     /// Every folder there is, without what is in them.
@@ -149,14 +237,17 @@ impl Files {
         .bind(viewer.audiences())
         .fetch_all(&self.0.pool)
         .await?;
-        let place = |(id, audience, parent, name)| FolderPlace { id, space: viewer.space(audience), parent, name };
-        Ok(rows.into_iter().map(place).collect())
+        let place =
+            |(id, audience, parent, name)| FolderPlace { id, space: viewer.space(audience), parent, name, home: None };
+        let mut all: Vec<FolderPlace> = rows.into_iter().map(place).collect();
+        all.extend(self.folders_elsewhere().await?);
+        Ok(all)
     }
 
     /// The files that came last. Photos have a wall of their own.
     pub async fn recent(&self, viewer: &Viewer) -> Result<Vec<File>> {
         let items: Vec<Item> = sqlx::query_as(items!(
-            "where i.audience = any($1) and i.trashed_at is null and i.kind <> 'folder'
+            "where i.audience = any($1) and i.trashed_at is null and i.kind not in ('folder', 'part', 'enclosed')
                and (i.parent is not null or i.kind = 'file')
              order by i.added_at desc, i.id desc limit $2"
         ))
@@ -171,11 +262,11 @@ impl Files {
     pub async fn photos(
         &self,
         viewer: &Viewer,
-        space: Option<Space>,
+        space: Option<Audience>,
         before: Option<(Timestamp, Uuid)>,
     ) -> Result<Vec<File>> {
         let audiences = match space {
-            Some(space) => vec![viewer.audience(space)],
+            Some(space) => vec![viewer.audience(space)?],
             None => viewer.audiences().to_vec(),
         };
         let items: Vec<Item> = sqlx::query_as(items!(
@@ -193,40 +284,12 @@ impl Files {
         Ok(items.into_iter().map(|item| item.show(viewer)).collect())
     }
 
-    /// All photos and videos at once, newest first, but only what it takes to lay them out.
-    pub async fn wall(&self, viewer: &Viewer) -> Result<Vec<WallPhoto>> {
-        self.0.eyes.wake();
-        type Row = (Uuid, Uuid, bool, Option<f32>, Option<i32>, Option<i32>, SqlTimestamp, Option<Vec<u8>>);
-        let rows: Vec<Row> = sqlx::query_as(
-            "select i.id, i.audience, i.kind = 'video', i.seconds, i.width, i.height, i.taken_at, p.glimpse
-             from items i left join previews p on p.source = i.blob and p.size = 'small'
-             where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
-               and (i.parent = any(array(select id from out_of_photos))) is not true
-             order by i.taken_at desc, i.id desc",
-        )
-        .bind(viewer.audiences())
-        .fetch_all(&self.0.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, audience, video, seconds, width, height, taken_at, glimpse)| WallPhoto {
-                id,
-                space: viewer.space(audience),
-                video,
-                seconds,
-                width: width.map(|n| n as u32),
-                height: height.map(|n| n as u32),
-                taken_at: taken_at.to_jiff(),
-                glimpse: glimpse.map(Into::into),
-            })
-            .collect())
-    }
-
     /// What was moved to the trash. Things inside a trashed folder are not listed on their own.
     pub async fn trash(&self, viewer: &Viewer) -> Result<Vec<File>> {
         let items: Vec<Item> = sqlx::query_as(items!(
             "where i.audience = any($1) and i.trashed_at is not null
                and not exists (select from items p where p.id = i.parent and p.trashed_at = i.trashed_at)
+               and not exists (select from items p where p.motion = i.id and p.trashed_at = i.trashed_at)
              order by i.trashed_at desc, i.id limit $2"
         ))
         .bind(viewer.audiences())
@@ -238,8 +301,11 @@ impl Files {
 
     pub async fn create_folder(&self, viewer: &Viewer, folder: NewFolder) -> Result<File> {
         let name = clean_file_name(&folder.name)?;
-        let audience = viewer.audience(folder.space);
-        self.check_folder(audience, folder.parent).await?;
+        let audience = viewer.audience(folder.space)?;
+        match (self.check_folder(audience, folder.parent).await, folder.parent) {
+            (Err(FilesError::NotFound), Some(parent)) => return self.create_folder_elsewhere(parent, folder).await,
+            (there, _) => there?,
+        }
         let id: Uuid = sqlx::query_scalar(
             "insert into items (audience, parent, kind, name, uploaded_by, out_of_photos)
              values ($1, $2, 'folder', $3, $4, $5) returning id",
@@ -270,7 +336,10 @@ impl Files {
     }
 
     pub async fn change(&self, viewer: &Viewer, id: Uuid, change: ChangeFile) -> Result<File> {
-        let item = self.item(viewer, id).await?;
+        let item = match self.own_item(viewer, id).await {
+            Err(FilesError::NotFound) => return self.change_elsewhere(id, change).await,
+            item => item?,
+        };
         if let Some(name) = change.name {
             sqlx::query("update items set name = $2 where id = $1")
                 .bind(id)
@@ -280,7 +349,7 @@ impl Files {
         }
         if let Some(keep_out) = change.keep_out_of_photos {
             if item.kind != "folder" {
-                return Err(FilesError::BadRequest("Only a folder can be kept out of Photos".into()));
+                return Err(FilesError::BadRequest("Only folders can be hidden from Photos".into()));
             }
             sqlx::query("update items set out_of_photos = $2 where id = $1")
                 .bind(id)
@@ -290,18 +359,29 @@ impl Files {
             self.0.new_faces.notify_one();
         }
         if let Some(destination) = change.move_to {
+            // Before anything moves, because the two only belong together as long as they are in one place.
+            let video = if change.whole { self.video_of(viewer, &item).await? } else { None };
             self.move_item(viewer, &item, destination).await?;
+            if let Some(video) = video {
+                self.move_item(viewer, &video, destination).await?;
+            }
         }
         self.home_changed();
         self.file(viewer, id).await
     }
 
+    /// The video of a photo that moves, unless it is inside the photo or already goes everywhere with it.
+    async fn video_of(&self, viewer: &Viewer, photo: &Item) -> Result<Option<Item>> {
+        let Some(video) = photo.motion else { return Ok(None) };
+        Ok(Some(self.item(viewer, video).await?).filter(|video| video.kind != "part"))
+    }
+
     async fn move_item(&self, viewer: &Viewer, item: &Item, to: Destination) -> Result<()> {
-        let audience = viewer.audience(to.space);
+        let audience = viewer.audience(to.space)?;
         self.check_folder(audience, to.parent).await?;
-        let inside: Vec<Item> = self.with_contents(item.id).await?;
+        let inside: Vec<Item> = self.with_contents(&[item.id]).await?;
         if inside.iter().any(|i| Some(i.id) == to.parent) {
-            return Err(FilesError::BadRequest("A folder cannot be moved into itself".into()));
+            return Err(FilesError::BadRequest("A folder can't be moved into itself".into()));
         }
         if audience == item.audience {
             sqlx::query("update items set parent = $2 where id = $1")
@@ -311,34 +391,126 @@ impl Files {
                 .await?;
             return Ok(());
         }
-        if to.space == Space::Private && inside.iter().any(|i| i.uploaded_by != viewer.user) {
-            return Err(FilesError::NotAllowed("Only the person who added something can take it away from the others"));
-        }
+        self.show_all_to(viewer, &[item.id], &inside, to.space, Lands::In(to.parent)).await
+    }
 
-        // The other audience has another key, so everything is sealed again first.
-        for blob in inside.iter().filter_map(|i| i.blob.as_deref()) {
-            self.copy_to_audience(blob, item.audience, audience).await?;
+    /// Lets these people see a file, or a folder with everything in it, and nobody else. It goes back to the folder and the
+    /// albums that it was in when they could see it the last time.
+    pub(crate) async fn show_item_to(&self, viewer: &Viewer, id: Uuid, space: Audience) -> Result<()> {
+        let item = self.own_item(viewer, id).await?;
+        if item.audience == viewer.audience(space)? {
+            return Ok(());
         }
+        let video = self.video_of(viewer, &item).await?.map(|video| video.id);
+        let all: Vec<Uuid> = [id].into_iter().chain(video).collect();
+        let inside = self.with_contents(&all).await?;
+        self.show_all_to(viewer, &all, &inside, space, Lands::WhereItWas).await
+    }
+
+    /// The same for an album with all photos in it. They leave the other albums that they are in, because each album belongs
+    /// to the people who see it.
+    pub(crate) async fn show_album_to(&self, viewer: &Viewer, album: Uuid, space: Audience) -> Result<()> {
+        if self.album_audience(viewer, album).await? == viewer.audience(space)? {
+            return Ok(());
+        }
+        let photos: Vec<Item> = sqlx::query_as(items!(
+            "join album_items ai on ai.item = i.id where ai.album = $1 and i.trashed_at is null"
+        ))
+        .bind(album)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let mut all: Vec<Uuid> = Vec::new();
+        for photo in &photos {
+            all.push(photo.id);
+            all.extend(self.video_of(viewer, photo).await?.map(|video| video.id));
+        }
+        let inside = self.with_contents(&all).await?;
+        self.show_all_to(viewer, &all, &inside, space, Lands::WithAlbum(album)).await
+    }
+
+    /// `all` is what moves, and `inside` that together with everything in it. All of it belongs to one audience.
+    async fn show_all_to(
+        &self,
+        viewer: &Viewer,
+        all: &[Uuid],
+        inside: &[Item],
+        space: Audience,
+        lands: Lands,
+    ) -> Result<()> {
+        let audience = viewer.audience(space)?;
+        if inside.iter().any(|i| viewer.takes_away(i.audience, space) && i.uploaded_by != viewer.user) {
+            return Err(FilesError::NotAllowed(match inside {
+                [_] => "Only the person who added this can hide it from others",
+                _ => "Someone else added some of this. Only they can hide it from others",
+            }));
+        }
+        // The other audience has another key, so everything is sealed again first.
+        for i in inside {
+            if let Some(blob) = &i.blob {
+                self.copy_to_audience(blob, i.audience, audience).await?;
+            }
+        }
+        let ids: Vec<Uuid> = inside.iter().map(|i| i.id).collect();
+        let (chosen, folder, album) = match lands {
+            Lands::In(folder) => (true, folder, None),
+            Lands::WhereItWas => (false, None, None),
+            Lands::WithAlbum(album) => (false, None, Some(album)),
+        };
         let mut tx = self.0.pool.begin().await?;
-        for i in &inside {
-            sqlx::query(
-                "update items set audience = $2, parent = case when id = $3 then $4 else parent end,
-                    blob = (select there.id from blobs here join blobs there on there.content = here.content
-                            where here.id = items.blob and there.audience = $2)
-                 where id = $1",
-            )
-            .bind(i.id)
-            .bind(audience)
-            .bind(item.id)
-            .bind(to.parent)
+        sqlx::query(
+            "update items set audience = $2,
+                parent = case when id <> all($3) then parent when $4 then $5 else
+                    (select folder.id from items folder where folder.id = items.came_from
+                        and folder.audience = $2 and folder.kind = 'folder' and folder.trashed_at is null) end,
+                came_from = case when id = any($3) then parent else came_from end,
+                blob = (select there.id from blobs here join blobs there on there.content = here.content
+                        where here.id = items.blob and there.audience = $2)
+             where id = any($1)",
+        )
+        .bind(&ids)
+        .bind(audience)
+        .bind(all)
+        .bind(chosen)
+        .bind(folder)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("update blobs set keep_until = now() where id in (select blob from items where id = any($1))")
+            .bind(&ids)
             .execute(&mut *tx)
             .await?;
-            sqlx::query("update blobs set keep_until = now() where id = (select blob from items where id = $1)")
-                .bind(i.id)
+        // Albums belong to an audience too, and posts to everybody.
+        sqlx::query(
+            "with gone as (
+                delete from album_items where item = any($1) and album is distinct from $2 returning item, album, added_at)
+             insert into left_albums (item, album, added_at) select * from gone on conflict do nothing",
+        )
+        .bind(&ids)
+        .bind(album)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "with back as (
+                delete from left_albums l using albums a
+                where l.item = any($1) and a.id = l.album and a.audience = $2 returning l.item, l.album, l.added_at)
+             insert into album_items (item, album, added_at) select * from back on conflict do nothing",
+        )
+        .bind(&ids)
+        .bind(audience)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("delete from set_items where item = any($1)").bind(&ids).execute(&mut *tx).await?;
+        if let Some(album) = album {
+            sqlx::query("update albums set audience = $2 where id = $1")
+                .bind(album)
+                .bind(audience)
                 .execute(&mut *tx)
                 .await?;
-            // Albums belong to an audience too.
-            sqlx::query("delete from album_items where item = $1").bind(i.id).execute(&mut *tx).await?;
+            // What is in the trash stays with those who saw it.
+            sqlx::query("delete from album_items where album = $1 and item <> all($2)")
+                .bind(album)
+                .bind(&ids)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         self.0.new_pictures.notify_one();
@@ -350,24 +522,32 @@ impl Files {
     pub(crate) async fn copy(&self, viewer: &Viewer, id: Uuid, to: Destination, name: &str) -> Result<Uuid> {
         let name = clean_file_name(name)?;
         let item = self.item(viewer, id).await?;
-        let audience = viewer.audience(to.space);
+        let audience = viewer.audience(to.space)?;
         self.check_folder(audience, to.parent).await?;
         let inside: Vec<Item> =
-            self.with_contents(id).await?.into_iter().filter(|i| i.trashed_at.is_none() || i.id == id).collect();
+            self.with_contents(&[id]).await?.into_iter().filter(|i| i.trashed_at.is_none() || i.id == id).collect();
         for blob in inside.iter().filter_map(|i| i.blob.as_deref()) {
             self.copy_to_audience(blob, item.audience, audience).await?;
         }
         let old: Vec<Uuid> = inside.iter().map(|i| i.id).collect();
         let new: Vec<Uuid> = inside.iter().map(|_| Uuid::now_v7()).collect();
+        // Outside of its document, a picture is a photo like any other.
+        let kind = match item.kind.as_str() {
+            "enclosed" => kind_name(hub_media::kind(&item.mime, &item.name).0),
+            kind => kind,
+        };
+        let mut tx = self.0.pool.begin().await?;
         sqlx::query(
             "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new))
              insert into items (id, audience, parent, kind, name, mime, blob, width, height, seconds, taken_at,
-                                latitude, longitude, uploaded_by, out_of_photos)
-             select c.new, $3, case when i.id = $4 then $5 else p.new end, i.kind,
+                                latitude, longitude, uploaded_by, out_of_photos, live_name, motion_at, motion_len,
+                                edit, edited_from)
+             select c.new, $3, case when i.id = $4 then $5 else p.new end, case when i.id = $4 then $8 else i.kind end,
                     case when i.id = $4 then $6 else i.name end, i.mime,
                     (select there.id from blobs here join blobs there on there.content = here.content
                      where here.id = i.blob and there.audience = $3),
-                    i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7, i.out_of_photos
+                    i.width, i.height, i.seconds, i.taken_at, i.latitude, i.longitude, $7, i.out_of_photos,
+                    i.live_name, i.motion_at, i.motion_len, i.edit, i.edited_from
              from copies c join items i on i.id = c.old left join copies p on p.old = i.parent",
         )
         .bind(&old)
@@ -377,8 +557,22 @@ impl Files {
         .bind(to.parent)
         .bind(name)
         .bind(viewer.user)
-        .execute(&self.0.pool)
+        .bind(kind)
+        .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "with copies as (select * from unnest($1::uuid[], $2::uuid[]) as c (old, new)),
+                  apart as (insert into taken_apart (item, version)
+                            select c.new, t.version from copies c join taken_apart t on t.item = c.old)
+             insert into enclosed (item, nr, pages, under, about, words)
+             select c.new, e.nr, e.pages, e.under, e.about, e.words
+             from copies c join enclosed e on e.item = c.old join items i on i.id = c.new and i.kind = 'enclosed'",
+        )
+        .bind(&old)
+        .bind(&new)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         self.0.new_pictures.notify_one();
         self.home_changed();
         old.iter().position(|old| *old == id).map(|at| new[at]).ok_or(FilesError::NotFound)
@@ -386,20 +580,38 @@ impl Files {
 
     /// The same under its own name, or with a number after it if that is taken.
     pub async fn copy_beside(&self, viewer: &Viewer, id: Uuid, to: Destination) -> Result<File> {
-        let item = self.item(viewer, id).await?;
+        let item = match self.item(viewer, id).await {
+            Err(FilesError::NotFound) => return self.copy_from_elsewhere(viewer, id, to).await,
+            item => item?,
+        };
         if item.trashed_at.is_some() {
             return Err(FilesError::NotFound);
         }
+        if let Some(folder) = to.parent
+            && let Err(FilesError::NotFound) = self.check_folder(viewer.audience(to.space)?, to.parent).await
+        {
+            return self.copy_to_elsewhere(viewer, item, folder).await;
+        }
         let taken: Vec<String> = sqlx::query_scalar(
-            "select lower(name) from items where audience = $1 and parent is not distinct from $2 and trashed_at is null",
+            "select lower(name) from items where audience = $1 and parent is not distinct from $2 and trashed_at is \
+             null",
         )
-        .bind(viewer.audience(to.space))
+        .bind(viewer.audience(to.space)?)
         .bind(to.parent)
         .fetch_all(&self.0.pool)
         .await?;
-        let name = free_name(&item.name, item.kind == "folder", &taken.into_iter().collect());
+        let name = free_name(&name_outside(&item), item.kind == "folder", &taken.into_iter().collect());
         let copy = self.copy(viewer, id, to, &name).await?;
         self.file(viewer, copy).await
+    }
+
+    /// Says that somebody made these who does not live here, see [`Viewer::handing_on`].
+    pub async fn come_from_outside(&self, viewer: &Viewer, ids: &[Uuid]) -> Result<()> {
+        for id in ids {
+            self.item(viewer, *id).await?;
+        }
+        sqlx::query("select comes_from_outside($1)").bind(ids).execute(&self.0.pool).await?;
+        Ok(())
     }
 
     async fn copy_to_audience(&self, blob: &[u8], from: Uuid, to: Uuid) -> Result<()> {
@@ -418,10 +630,14 @@ impl Files {
         let stored = self.0.store.put(&self.key(to).await?, content).await?;
         let mut tx = self.0.pool.begin().await?;
         let added = add_blob(&mut tx, to, &stored).await?;
-        sqlx::query("update blobs set keep_until = now() + interval '1 day' where id = $1")
-            .bind(added.as_bytes())
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "update blobs set keep_until = now() + interval '1 day', outside = from_there.outside
+             from (select outside from blobs where id = $2) from_there where id = $1",
+        )
+        .bind(added.as_bytes())
+        .bind(blob)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "insert into preview_jobs (blob) select $1 where exists (select from previews where source = $2)
                      on conflict do nothing",
@@ -435,29 +651,36 @@ impl Files {
     }
 
     /// The item and everything below it.
-    async fn with_contents(&self, id: Uuid) -> Result<Vec<Item>> {
+    async fn with_contents(&self, ids: &[Uuid]) -> Result<Vec<Item>> {
         Ok(sqlx::query_as(items!(
             "where i.id in (with recursive tree as (
-                 select $1::uuid as id union select c.id from items c join tree on c.parent = tree.id
+                 select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
              ) select id from tree)"
         ))
-        .bind(id)
+        .bind(ids)
         .fetch_all(&self.0.pool)
         .await?)
     }
 
     /// `seen` is what the person thinks they delete. If there is anything else, nothing happens.
-    pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>) -> Result<()> {
-        self.item(viewer, id).await?;
+    ///
+    /// With `whole`, a photo that moves takes its video along.
+    pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>, whole: bool) -> Result<()> {
+        let item = match self.own_item(viewer, id).await {
+            Err(FilesError::NotFound) => return self.remove_elsewhere(id).await,
+            item => item?,
+        };
+        let video = if whole { self.video_of(viewer, &item).await? } else { None };
+        let all: Vec<Uuid> = [id].into_iter().chain(video.map(|video| video.id)).collect();
         // Everything gets the same time, so that bringing it back does not bring back what was trashed earlier.
         let mut tx = self.0.pool.begin().await?;
         let trashed: Vec<(String, i64)> = sqlx::query_as(
             "with recursive tree as (
-                 select $1::uuid as id union select c.id from items c join tree on c.parent = tree.id
+                 select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
              ) update items set trashed_at = now() where id in (select id from tree) and trashed_at is null
                returning kind, old.changed::text::bigint",
         )
-        .bind(id)
+        .bind(all)
         .fetch_all(&mut *tx)
         .await?;
         // The same as the tree shows.
@@ -470,8 +693,16 @@ impl Files {
         Ok(())
     }
 
+    /// The video that went into the trash together with a photo.
+    async fn video_in_trash(&self, viewer: &Viewer, photo: &Item) -> Result<Option<Uuid>> {
+        let video = self.video_of(viewer, photo).await?;
+        let together =
+            |video: &Item| video.trashed_at.map(SqlTimestamp::to_jiff) == photo.trashed_at.map(SqlTimestamp::to_jiff);
+        Ok(video.filter(together).map(|video| video.id))
+    }
+
     pub async fn bring_back(&self, viewer: &Viewer, id: Uuid) -> Result<File> {
-        let item = self.item(viewer, id).await?;
+        let item = self.own_item(viewer, id).await?;
         let Some(trashed_at) = item.trashed_at else { return Ok(item.show(viewer)) };
         let parent = match self.check_folder(item.audience, item.parent).await {
             Ok(()) => item.parent,
@@ -479,13 +710,14 @@ impl Files {
             Err(FilesError::NotFound) => None,
             Err(error) => return Err(error),
         };
+        let all: Vec<Uuid> = [id].into_iter().chain(self.video_in_trash(viewer, &item).await?).collect();
         sqlx::query(
             "with recursive tree as (
-                 select $1::uuid as id union select c.id from items c join tree on c.parent = tree.id
-             ) update items set trashed_at = null, parent = case when id = $1 then $3 else parent end
+                 select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
+             ) update items set trashed_at = null, parent = case when id = any($1) then $3 else parent end
                where id in (select id from tree) and trashed_at = $2",
         )
-        .bind(id)
+        .bind(all)
         .bind(trashed_at)
         .bind(parent)
         .execute(&self.0.pool)
@@ -495,15 +727,16 @@ impl Files {
 
     /// Deletes something in the trash for good, whatever restore points there are, because a person asked for it.
     pub async fn erase(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
-        let item = self.item(viewer, id).await?;
+        let item = self.own_item(viewer, id).await?;
         if item.trashed_at.is_none() {
             return Err(FilesError::BadRequest("Move it to the trash first".into()));
         }
-        let inside = self.with_contents(id).await?;
+        let inside = self.with_contents(&[id]).await?;
         if !viewer.is_owner && inside.iter().any(|i| i.uploaded_by != viewer.user) {
-            return Err(FilesError::NotAllowed("Only the person who added something can delete it for good"));
+            return Err(FilesError::NotAllowed("Only the person who added this can delete it permanently"));
         }
-        sqlx::query("delete from items where id = $1").bind(id).execute(&self.0.pool).await?;
+        let all: Vec<Uuid> = [id].into_iter().chain(self.video_in_trash(viewer, &item).await?).collect();
+        sqlx::query("delete from items where id = any($1)").bind(all).execute(&self.0.pool).await?;
         self.home_changed();
         self.remove_unused_blobs().await
     }
@@ -526,10 +759,37 @@ impl Files {
         Ok(self.0.store.read(&blob, &self.key(item.audience).await?, range).await?)
     }
 
+    /// The video that shows how a photo moves: what kind it is, how long, and part of it.
+    pub(crate) async fn motion(&self, viewer: &Viewer, id: Uuid) -> Result<Motion> {
+        let item = self.item(viewer, id).await?;
+        if let Some(video) = item.motion {
+            let video = self.item(viewer, video).await?;
+            let len = video.len.unwrap_or_default() as u64;
+            return Ok(Motion { item: video.id, mime: video.mime, within: 0..len });
+        }
+        let (at, len) = item.motion_at.zip(item.motion_len).ok_or(FilesError::NotFound)?;
+        Ok(Motion { item: id, mime: "video/mp4".into(), within: at as u64..(at + len) as u64 })
+    }
+
     pub async fn preview(&self, viewer: &Viewer, id: Uuid, size: PreviewSize) -> Result<ByteStream> {
         let item = self.item(viewer, id).await?;
+        if size == PreviewSize::Screen
+            && let Some(jpeg) = self.sharp_preview(&item).await?
+        {
+            return Ok(futures::stream::iter([Ok(jpeg.into())]).boxed());
+        }
+        match self.stored_preview(&item, size).await {
+            Err(FilesError::Storage(hub_blobs::Error::NotFound(_))) => {
+                self.remake_previews(&item).await?;
+                self.stored_preview(&item, size).await
+            }
+            read => read,
+        }
+    }
+
+    async fn stored_preview(&self, item: &Item, size: PreviewSize) -> Result<ByteStream> {
         let blob: Vec<u8> = sqlx::query_scalar("select blob from previews where source = $1 and size = $2")
-            .bind(item.blob)
+            .bind(&item.blob)
             .bind(preview_name(size))
             .fetch_optional(&self.0.pool)
             .await?
@@ -557,7 +817,8 @@ pub(crate) async fn add_blob(tx: &mut PgConnection, audience: Uuid, stored: &hub
 pub(crate) fn preview_name(size: PreviewSize) -> &'static str {
     match size {
         PreviewSize::Small => "small",
-        PreviewSize::Large => "large",
+        // Made from the photo itself, unless there is no more in it than this.
+        PreviewSize::Large | PreviewSize::Screen => "large",
     }
 }
 
@@ -589,7 +850,7 @@ pub(crate) fn clean_file_name(name: &str) -> Result<String> {
         return Err(FilesError::BadRequest("The name is empty or too long".into()));
     }
     if name.chars().all(|c| c == '.') {
-        return Err(FilesError::BadRequest("The name needs a letter or a number".into()));
+        return Err(FilesError::BadRequest("The name needs at least one letter or number".into()));
     }
     Ok(name.into())
 }

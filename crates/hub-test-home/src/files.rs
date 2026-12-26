@@ -1,15 +1,19 @@
 //! The papers of a family.
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 use anyhow::Context;
 use hub_client::{
     Session,
-    protocol::{ChangeFile, Destination, FileKind, NewFolder, Space},
+    protocol::{Audience, ChangeFile, Destination, FileKind, NewFolder},
 };
 use uuid::Uuid;
 
-use crate::family::Family;
+use crate::{family::Family, story};
 
 const PAPERS: &[(&str, &[&str])] = &[
     (
@@ -27,14 +31,37 @@ pub async fn add(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(scratch)?;
     for (n, (name, papers)) in PAPERS.iter().enumerate() {
         let who = if n % 2 == 0 { &family.alice } else { &family.bob };
-        let folder =
-            NewFolder { space: Space::Household, parent: None, name: (*name).into(), keep_out_of_photos: false };
+        let folder = NewFolder { space: Audience::Home, parent: None, name: (*name).into(), keep_out_of_photos: false };
         let folder = who.create_folder(&folder).await?.id;
-        upload(who, scratch, papers, Space::Household, Some(folder)).await?;
+        upload(who, scratch, papers, Audience::Home, Some(folder)).await?;
     }
-    upload(&family.alice, scratch, LOOSE, Space::Household, None).await?;
-    upload(&family.bob, scratch, BOBS, Space::Private, None).await?;
+    upload(&family.alice, scratch, LOOSE, Audience::Home, None).await?;
+    upload(&family.bob, scratch, BOBS, Audience::Private, None).await?;
+    photograph_receipt(&family.bob, scratch).await?;
     collect_garden(&family.alice).await
+}
+
+/// A document with pictures, in the folder for holidays.
+pub async fn tell_story(bob: &Session, data: &Path) -> anyhow::Result<()> {
+    let Some(story) = story::write(&data.join("samples"))? else { return Ok(()) };
+    let folders = bob.files(Audience::Home, None, 0).await?;
+    let holidays = folders.iter().find(|file| file.kind == FileKind::Folder && file.name == "Holidays");
+    let path = data.join("papers").join(story::NAME);
+    fs::create_dir_all(data.join("papers"))?;
+    fs::write(&path, story)?;
+    bob.upload(&path, Audience::Home, holidays.map(|folder| folder.id), |_| {}).await?;
+    Ok(fs::remove_file(&path)?)
+}
+
+/// What most people do with a receipt. Its name says nothing, but the hub can read it.
+async fn photograph_receipt(bob: &Session, scratch: &Path) -> anyhow::Result<()> {
+    let path = scratch.join("IMG_5021.jpg");
+    fs::write(&path, include_bytes!("../papers/dishwasher-receipt.jpg"))?;
+    // The evening of 14 March 2025.
+    let bought = SystemTime::UNIX_EPOCH + Duration::from_secs(1_741_974_300);
+    fs::File::options().write(true).open(&path)?.set_modified(bought)?;
+    bob.upload(&path, Audience::Home, None, |_| {}).await?;
+    Ok(fs::remove_file(&path)?)
 }
 
 /// Photos can be in a folder, too.
@@ -43,9 +70,9 @@ async fn collect_garden(alice: &Session) -> anyhow::Result<()> {
     // Without the internet there are no photos.
     let Some(garden) = albums.iter().find(|album| album.name == "Our garden") else { return Ok(()) };
     let folder =
-        NewFolder { space: Space::Household, parent: None, name: "Garden plans".into(), keep_out_of_photos: false };
+        NewFolder { space: Audience::Home, parent: None, name: "Garden plans".into(), keep_out_of_photos: false };
     let parent = Some(alice.create_folder(&folder).await?.id);
-    let move_to = Some(Destination { space: Space::Household, parent });
+    let move_to = Some(Destination { space: Audience::Home, parent });
     for photo in alice.album(garden.id, 0).await?.iter().filter(|file| file.kind == FileKind::Photo).take(6) {
         alice.change_file(photo.id, &ChangeFile { move_to, ..Default::default() }).await?;
     }
@@ -56,7 +83,7 @@ async fn upload(
     who: &Session,
     scratch: &Path,
     names: &[&str],
-    space: Space,
+    space: Audience,
     parent: Option<Uuid>,
 ) -> anyhow::Result<()> {
     for name in names {
@@ -68,7 +95,21 @@ async fn upload(
     Ok(())
 }
 
+/// Papers people may ask about. What they say is made up, and all the numbers in them are.
+fn written(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "Boiler manual.pdf" => include_bytes!("../papers/boiler-manual.pdf"),
+        "Insurance 2026.pdf" => include_bytes!("../papers/insurance.pdf"),
+        "Paint colours.md" => include_bytes!("../papers/paint-colours.md"),
+        "Wifi for guests.txt" => b"Network: Skogveien guests\nPassword: blueberry-pancakes-7\n",
+        _ => return None,
+    })
+}
+
 fn content(name: &str) -> Vec<u8> {
+    if let Some(written) = written(name) {
+        return written.into();
+    }
     let (title, ending) = name.rsplit_once('.').unwrap_or((name, ""));
     match ending {
         "pdf" => pdf(title),

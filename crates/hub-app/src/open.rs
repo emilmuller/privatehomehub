@@ -1,4 +1,4 @@
-//! Opens a file with whatever program somebody likes to use for it.
+//! Opens a file: a text in the app, and everything else with whatever program somebody likes to use for it.
 
 use std::{
     io,
@@ -8,6 +8,7 @@ use std::{
 
 use gpui_kit::{App, Global, Task};
 use hub_client::Error;
+use hub_ui::is_text;
 use uuid::Uuid;
 
 use crate::{Account, online};
@@ -23,21 +24,34 @@ struct Opened {
 
 impl Global for Opened {}
 
-/// Programs, and what makes them run. Those are saved instead, so that nothing starts with a single click.
+/// Longer texts are for other programs.
+pub const LONGEST_TEXT: u64 = 4 << 20;
+
+/// Shows a text in a window of the app, by an id of its own, its name and where it is on this computer. The app sets it.
+pub struct ShowText(pub fn(Uuid, &str, PathBuf, &mut App));
+
+impl Global for ShowText {}
+
+/// Programs, and what makes them run. The system never gets those to open, so that nothing starts with a single click.
 const PROGRAMS: [&str; 24] = [
     "exe", "com", "bat", "cmd", "msi", "msix", "ps1", "vbs", "js", "jse", "wsf", "hta", "scr", "lnk", "url", "reg",
     "jar", "cpl", "app", "command", "sh", "desktop", "appimage", "run",
 ];
 
+/// Whether the system would run a file with this name instead of showing it.
 pub fn is_program(name: &str) -> bool {
     // Windows leaves out dots and spaces at the end.
     let ending = name.trim_end_matches(['.', ' ']).rsplit_once('.').map_or("", |(_, ending)| ending);
     PROGRAMS.iter().any(|program| ending.eq_ignore_ascii_case(program))
 }
 
-/// Has a file brought here by `fetch` and opens it. Changes to it do not go back to the hub, so it can only be read.
-///
-/// Not for programs. Ask [`is_program`] first.
+/// Whether a file with this name can be opened. Programs can only be saved, but the app shows the text of those that are
+/// one.
+pub fn can_open(name: &str) -> bool {
+    is_text(name) || !is_program(name)
+}
+
+/// Has a file brought here by `fetch` and opens it. Ask [`can_open`] first.
 pub fn open<F>(
     id: Uuid,
     name: &str,
@@ -47,10 +61,51 @@ pub fn open<F>(
 where
     F: Future<Output = Result<(), Error>> + Send + 'static,
 {
+    let show = cx.try_global::<ShowText>().map(|show| show.0).filter(|_| is_text(name));
+    let Some(show) = show else { return open_elsewhere(id, name, fetch, cx) };
+    let (ready, name) = (bring(id, name, fetch, cx), name.to_owned());
+    cx.spawn(async move |cx| {
+        let path = ready.await?;
+        let is_long = std::fs::metadata(&path).is_ok_and(|about| about.len() > LONGEST_TEXT);
+        cx.update(|cx| match is_long && !is_program(&name) {
+            true => cx.open_with_system(&path),
+            false => show(id, &name, path, cx),
+        });
+        Ok(())
+    })
+}
+
+/// The same with the program that this computer has for it. Not for programs, see [`is_program`].
+pub fn open_elsewhere<F>(
+    id: Uuid,
+    name: &str,
+    fetch: impl FnOnce(PathBuf) -> F + Send + 'static,
+    cx: &mut App,
+) -> Task<Result<(), Error>>
+where
+    F: Future<Output = Result<(), Error>> + Send + 'static,
+{
+    let ready = bring(id, name, fetch, cx);
+    cx.spawn(async move |cx| {
+        let path = ready.await?;
+        cx.update(|cx| cx.open_with_system(&path));
+        Ok(())
+    })
+}
+
+/// Has a file brought here. Changes to it do not go back to the hub, so it can only be read.
+fn bring<F>(
+    id: Uuid,
+    name: &str,
+    fetch: impl FnOnce(PathBuf) -> F + Send + 'static,
+    cx: &mut App,
+) -> Task<Result<PathBuf, Error>>
+where
+    F: Future<Output = Result<(), Error>> + Send + 'static,
+{
     let folder = folder(cx).join(id.to_string());
-    let path = folder.join(safe_name(name));
-    let there = path.clone();
-    let ready: Task<Result<(), Error>> = online(cx, async move {
+    let there = folder.join(safe_name(name));
+    online(cx, async move {
         if !there.exists() {
             make_private(folder.parent().expect("it is inside of ours"))?;
             std::fs::create_dir_all(&folder)?;
@@ -59,21 +114,14 @@ where
             rights.set_readonly(true);
             std::fs::set_permissions(&there, rights)?;
         }
-        Ok(())
-    });
-    cx.spawn(async move |cx| {
-        ready.await?;
-        cx.update(|cx| cx.open_with_system(&path));
-        Ok(())
+        Ok(there)
     })
 }
 
 /// Names come from other people, so they must not lead anywhere or mean something to the system.
 pub fn safe_name(name: &str) -> String {
-    let name: String =
-        name.chars().map(|c| if r#"/\:*?"<>|"#.contains(c) || c.is_control() { '_' } else { c }).collect();
-    let name = name.trim_matches(['.', ' ']);
-    if name.is_empty() { "File".into() } else { name.into() }
+    let name = hub_client::protocol::file_name(name);
+    if name.is_empty() { "File".into() } else { name }
 }
 
 fn folder(cx: &mut App) -> PathBuf {
@@ -142,6 +190,7 @@ mod tests {
         assert!(is_program("invoice.pdf.exe. "));
         assert!(!is_program("invoice.exe.pdf"));
         assert!(!is_program("exe"));
+        assert!(can_open("invoice.pdf") && can_open("backup.sh") && !can_open("game.exe") && !can_open("a.sh.lnk"));
     }
 
     #[test]

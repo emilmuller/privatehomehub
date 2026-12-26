@@ -1,148 +1,334 @@
-//! The photo on Home, another one every day.
+//! The photo on Home.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use gpui_kit::{App, Context, Entity, RenderImage, SharedString, Task};
-use hub_app::{Loaded, show};
-use hub_client::protocol::{PreviewSize, WallPhoto};
-use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, Pixels, SharedString, Size, Task, Window,
+    black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
+};
+use hub_app::{Account, Loaded, can_undo, did_not_work, failure, gone, online, show};
+use hub_client::protocol::{HomePhoto, HomePhotos, HomeReason, PreviewSize};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, Scene, StyledText, TILE_RADIUS, menu};
+use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
+use uuid::Uuid;
 
-use crate::{pictures::Pictures, viewer::Viewer};
+use crate::{
+    pictures::{PictureEvent, Pictures},
+    viewer::Viewer,
+};
 
-/// Fills Home with a photo: one from around this day in an earlier year, or else one that goes well behind words.
+/// One photo at a time for Home, of those that the hub finds best for whoever is signed in. Every day it is another one.
 pub struct PhotoOfTheDay {
-    wall: Loaded<Vec<WallPhoto>>,
+    home: Loaded<HomePhotos>,
     pictures: Entity<Pictures>,
-    chosen: Option<Chosen>,
-    /// How often somebody asked for another one.
-    turn: usize,
-    /// What it was chosen for, to choose again tomorrow.
+    chosen: Option<HomePhoto>,
+    /// What it was chosen for. It stays until that is something else.
+    turn: Option<(Option<Uuid>, Date)>,
+    /// How far down the list it is.
+    at: usize,
+    /// The one that somebody took away last, and whether the list came without it since.
+    away: Option<(Uuid, bool)>,
     day: Date,
-    _midnight: Task<()>,
+    _hours: Task<()>,
 }
 
-struct Chosen {
-    photo: WallPhoto,
-    words: SharedString,
+/// What there is to do with it.
+#[derive(Clone, Copy)]
+enum Deed {
+    Open,
+    Another,
+    Never,
+    Keep(Option<Uuid>),
 }
-
-/// Among how many of the best ones it changes.
-const BEST: usize = 40;
 
 impl PhotoOfTheDay {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Loaded::follow(cx, &["files"], |this: &mut Self| &mut this.wall, async |session| session.wall().await);
+        Loaded::follow(
+            cx,
+            &["home_photos", "files"],
+            |this: &mut Self| &mut this.home,
+            async |session| session.home_photos().await,
+        );
         let pictures = Pictures::of(cx);
-        cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&pictures, |this, _, event, cx| {
+            if let PictureEvent::Changed(id) = event
+                && this.chosen.as_ref().is_some_and(|chosen| chosen.photo.id == *id)
+            {
+                cx.notify();
+            }
+        })
+        .detach();
         // Whenever the list arrives. Choosing the same one again changes nothing.
         cx.observe_self(|this, cx| this.choose(cx)).detach();
-        let midnight = cx.spawn(async move |this, cx| {
+        let hours = cx.spawn(async move |this, cx| {
             loop {
-                let now = ZonedDateTime::now();
-                let next = now.start_of_day().and_then(|day| day.checked_add(1.day())).map(|day| day.timestamp());
-                let wait = next.map_or(3600, |next| next.as_second() - now.timestamp().as_second() + 1);
-                cx.background_executor().timer(std::time::Duration::from_secs(wait.max(1) as u64)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let past = ZonedDateTime::now().minute() as u64 * 60 + ZonedDateTime::now().second() as u64;
+                cx.background_executor().timer(Duration::from_secs(3601_u64.saturating_sub(past).max(1))).await;
+                if this.update(cx, Self::an_hour_later).is_err() {
                     break;
                 }
             }
         });
-        Self { wall: Loaded::Loading, pictures, chosen: None, turn: 0, day: Date::default(), _midnight: midnight }
+        Self {
+            home: Loaded::Loading,
+            pictures,
+            chosen: None,
+            turn: None,
+            at: 0,
+            away: None,
+            day: ZonedDateTime::now().date(),
+            _hours: hours,
+        }
     }
 
-    fn choose(&mut self, cx: &mut Context<Self>) {
-        let Some(wall) = self.wall.ready() else { return };
+    fn an_hour_later(&mut self, cx: &mut Context<Self>) {
         let today = ZonedDateTime::now().date();
-        // As long as it is there, it stays for the day, whatever else arrives.
-        let stays = self.day == today
-            && self.chosen.as_ref().is_some_and(|chosen| wall.iter().any(|photo| photo.id == chosen.photo.id));
-        if stays {
-            return;
+        if std::mem::replace(&mut self.day, today) != today {
+            // Another day has other memories.
+            let session = Account::session(cx);
+            Loaded::fetch(cx, |this: &mut Self| &mut this.home, async move { session.home_photos().await });
         }
-        self.day = today;
-        let fits: Vec<&WallPhoto> = wall.iter().filter(|photo| fits(photo)).collect();
-        let around = |photo: &&&WallPhoto| years_since(day(photo.taken_at), today).is_some();
-        let memories: Vec<&WallPhoto> = fits.iter().filter(around).copied().collect();
-        let mut choice = if memories.is_empty() || self.turn > 0 { fits } else { memories };
-        choice.sort_by_cached_key(|photo| (unrest(photo) * 1000.) as u32);
-        choice.truncate(BEST);
-        let index = (i64::from(today.day_of_year()) + self.turn as i64) as usize;
-        let photo = (!choice.is_empty()).then(|| choice[index % choice.len()].clone());
-        self.chosen = photo.map(|photo| Chosen { words: words(&photo, today), photo });
         cx.notify();
     }
 
-    /// The picture, as good as it is there by now.
-    pub fn image(&self, cx: &mut App) -> Option<Arc<RenderImage>> {
-        let photo = &self.chosen.as_ref()?.photo;
-        self.pictures.update(cx, |pictures, cx| {
-            let large = pictures.get(photo.id, PreviewSize::Large, cx).map(|picture| picture.image);
-            large.or_else(|| pictures.glimpse(photo.id, photo.glimpse.as_ref()?.as_ref()))
-        })
+    fn choose(&mut self, cx: &mut Context<Self>) {
+        let Some(home) = self.home.ready() else { return };
+        let turn = Some((home.kept, self.day));
+        if let Some((id, is_gone)) = self.away {
+            match home.photos.iter().position(|photo| photo.photo.id == id) {
+                None => self.away = Some((id, true)),
+                // Whoever takes that back wants to see it again.
+                Some(at) if is_gone => {
+                    (self.away, self.turn, self.at) = (None, turn, at);
+                    return self.show(cx);
+                }
+                Some(_) => {}
+            }
+        }
+        if self.turn != turn {
+            (self.turn, self.at) = (turn, 0);
+        } else if self.chosen.as_ref().is_some_and(|is| home.photos.iter().any(|photo| photo.photo.id == is.photo.id)) {
+            // As long as it is there, it stays, whatever else arrives.
+            return;
+        }
+        self.show(cx);
+    }
+
+    fn show(&mut self, cx: &mut Context<Self>) {
+        let photos = self.home.ready().map(|home| home.photos.as_slice()).unwrap_or_default();
+        let next = (!photos.is_empty()).then(|| photos[self.at % photos.len()].clone());
+        if next != self.chosen {
+            self.chosen = next;
+            cx.notify();
+        }
+    }
+
+    /// The picture, as good as it is there by now, for a window that is this many pixels wide.
+    pub fn scene(&self, pixels: f32, cx: &mut App) -> Option<Scene> {
+        /// As wide as the large preview of a photo that is wider than high.
+        const LARGE: f32 = 1600.;
+        let HomePhoto { photo, faces, .. } = self.chosen.as_ref()?;
+        let has_more = photo.width.max(photo.height).is_some_and(|side| side as f32 > LARGE);
+        let picture = self.pictures.aside(cx, |pictures, cx| {
+            let large = pictures.get(photo.id, PreviewSize::Large, cx);
+            // It takes a moment longer, so it only follows.
+            let sharp = match large.is_some() && has_more && pixels > LARGE {
+                true => pictures.get(photo.id, PreviewSize::Screen, cx),
+                false => None,
+            };
+            let picture = sharp.or(large).map(|picture| picture.image);
+            picture.or_else(|| pictures.glimpse(photo.id, photo.glimpse.as_ref()?.as_ref()))
+        });
+        Some(Scene { photo: photo.id, picture: picture?, people: *faces })
     }
 
     /// When it was taken, seen from today.
     pub fn words(&self) -> Option<SharedString> {
-        Some(self.chosen.as_ref()?.words.clone())
+        let chosen = self.chosen.as_ref()?;
+        let taken = chosen.photo.taken_at.to_zoned_datetime(TimeZone::system()).date();
+        Some(match chosen.reason {
+            Some(HomeReason::YearsAgo(1)) => "1 year ago".into(),
+            Some(HomeReason::YearsAgo(years)) => format!("{years} years ago").into(),
+            _ if taken == self.day => "Today".into(),
+            _ => taken.strftime("%B %Y").to_string().into(),
+        })
     }
 
     /// Opens it in a window of its own.
-    pub fn open(&self, cx: &mut App) {
+    fn open_apart(&self, cx: &mut App) {
         let Some(chosen) = &self.chosen else { return };
-        if let Some(thing) = Viewer::apart(Arc::new(vec![chosen.photo.clone()]), 0, Vec::new()) {
+        if let Some(thing) = Viewer::apart(Arc::new(vec![chosen.photo.clone()]), 0) {
             show(thing, cx);
         }
     }
 
-    pub fn another(&mut self, cx: &mut Context<Self>) {
-        self.turn += 1;
-        self.day = Date::default();
-        self.choose(cx);
+    /// Whether there is none, which is not known at first.
+    pub fn is_empty(&self) -> bool {
+        self.home.ready().is_some_and(|home| home.photos.is_empty())
+    }
+
+    fn another(&mut self, cx: &mut Context<Self>) {
+        self.at += 1;
+        self.show(cx);
+    }
+
+    /// It goes away and never comes back, unless somebody takes that back.
+    fn never(&mut self, cx: &mut Context<Self>) {
+        let Some(chosen) = &self.chosen else { return };
+        let id = chosen.photo.id;
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.never_on_home(id, true).await });
+        self.away = Some((id, false));
+        self.another(cx);
+        cx.spawn(async move |_, cx| {
+            let answer = answer.await;
+            cx.update(|cx| match answer {
+                Ok(()) => {
+                    let back =
+                        move |session: hub_client::Session| async move { session.never_on_home(id, false).await };
+                    gone("This photo won't be shown again", back, cx);
+                }
+                Err(error) => drop(failure(&error, cx)),
+            });
+        })
+        .detach();
+    }
+
+    /// Keeps a photo there, or lets the hub choose again.
+    fn keep(&mut self, photo: Option<Uuid>, cx: &mut Context<Self>) {
+        let Loaded::Ready(home) = &mut self.home else { return };
+        let before = std::mem::replace(&mut home.kept, photo);
+        // Whoever does not want to keep it any more wants to see another one.
+        self.turn = photo.map(|_| (photo, self.day));
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.keep_on_home(photo).await });
+        cx.spawn(async move |_, cx| {
+            let answer = answer.await;
+            cx.update(|cx| match answer {
+                Ok(()) => can_undo(move |session| async move { session.keep_on_home(before).await }, cx),
+                Err(error) => did_not_work("Couldn't change the photo.", &error, cx),
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Everything there is to do with the photo.
+    fn deeds(&self) -> Vec<(Picked, Deed)> {
+        let (Some(home), Some(chosen)) = (self.home.ready(), &self.chosen) else { return vec![] };
+        let mut deeds = vec![(Picked::from("Open photo").icon(Icon::Photos), Deed::Open)];
+        if home.kept.is_some() {
+            deeds.push((Picked::from("Show other photos").icon(Icon::Refresh), Deed::Keep(None)));
+            return deeds;
+        }
+        if home.photos.len() > 1 {
+            deeds.push((Picked::from("Next photo").icon(Icon::Refresh), Deed::Another));
+        }
+        deeds.push((Picked::from("Keep this photo").icon(Icon::Named("pin")), Deed::Keep(Some(chosen.photo.id))));
+        deeds.push((Picked::from("Don't show this photo again").icon(Icon::Close), Deed::Never));
+        deeds
+    }
+
+    fn act(this: &Entity<Self>, deed: Deed, cx: &mut App) {
+        this.update(cx, |photo, cx| match deed {
+            Deed::Open => photo.open_apart(cx),
+            Deed::Another => photo.another(cx),
+            Deed::Never => photo.never(cx),
+            Deed::Keep(id) => photo.keep(id, cx),
+        });
+    }
+
+    /// What there is to do with the photo, behind a button that says when it is from. Without room for that it is only
+    /// a button.
+    pub fn menu(this: &Entity<Self>, has_room: bool, cx: &App) -> Option<impl IntoElement + use<>> {
+        let words = this.read(cx).words()?;
+        let trigger = match has_room {
+            true => Button::new("home-photo", words).kind(Kind::Subtle).small().opens_menu(),
+            false => Button::icon_only("home-photo", Icon::Photos, words),
+        };
+        let (options, deeds): (Vec<_>, Vec<_>) = this.read(cx).deeds().into_iter().unzip();
+        let photo = this.clone();
+        Some(menu("home-photo-menu", trigger, Anchor::TopLeft, options, move |index, _, cx| {
+            Self::act(&photo, deeds[index], cx);
+        }))
+    }
+
+    /// The same for a menu that has more in it: what to offer, and what each of it does.
+    pub fn offers(this: &Entity<Self>, cx: &App) -> (Vec<Picked>, impl Fn(usize, &mut App) + 'static) {
+        let (options, deeds): (Vec<_>, Vec<_>) = this.read(cx).deeds().into_iter().unzip();
+        let photo = this.clone();
+        (options, move |index: usize, cx: &mut App| Self::act(&photo, deeds[index], cx))
+    }
+
+    /// As a tile that is nothing but the picture. A click opens it. None until there is one.
+    pub fn framed(this: &Entity<Self>, room: Size<Pixels>, window: &Window, cx: &mut App) -> Option<AnyElement> {
+        let pixels = room.width.max(room.height).as_f32() * window.scale_factor();
+        let scene = this.update(cx, |photo, cx| photo.scene(pixels, cx))?;
+        let (words, day) = (this.read(cx).words(), this.read(cx).anniversary());
+        let style = cx.style();
+        let open = {
+            let photo = this.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| photo.update(cx, |photo, cx| photo.open_apart(cx))
+        };
+        let shade = linear_gradient(
+            180.,
+            linear_color_stop(black().opacity(0.), 0.),
+            linear_color_stop(black().opacity(0.6), 1.),
+        );
+        let caption = words.map(|words| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(72.).min(room.height))
+                .rounded_b(TILE_RADIUS)
+                .bg(shade)
+                .flex()
+                .flex_col()
+                .justify_end()
+                .px(px(16.))
+                .pb(px(12.))
+                .child(div().truncate().text_strong(&style).text_color(white()).child(words))
+                .children(
+                    day.map(|day| div().truncate().text_caption(&style).text_color(white().opacity(0.82)).child(day)),
+                )
+        });
+        let picture = canvas(|_, _, _| {}, move |bounds, (), window, _| fill(&scene, bounds, TILE_RADIUS, window));
+        Some(
+            div()
+                .id("framed-photo")
+                .role(gpui_kit::Role::Button)
+                .aria_label("Open photo")
+                .relative()
+                .size_full()
+                .on_click(open)
+                .child(picture.absolute().inset_0())
+                .children(caption)
+                .into_any_element(),
+        )
+    }
+
+    /// The day it was taken, if it is there because that was years ago.
+    fn anniversary(&self) -> Option<SharedString> {
+        let chosen = self.chosen.as_ref().filter(|it| matches!(it.reason, Some(HomeReason::YearsAgo(_))))?;
+        let taken = chosen.photo.taken_at.to_zoned_datetime(TimeZone::system());
+        Some(taken.strftime("%-d %B %Y").to_string().into())
     }
 }
 
-/// Wide enough to fill a window, and sharp enough to look at.
-fn fits(photo: &WallPhoto) -> bool {
-    let (Some(width), Some(height)) = (photo.width, photo.height) else { return false };
-    let shape = f64::from(width) / f64::from(height.max(1));
-    !photo.video && photo.glimpse.is_some() && width >= 1000 && (1.25..2.6).contains(&shape)
-}
-
-/// How much goes on where the words are, in the upper left. A calm sky is best.
-fn unrest(photo: &WallPhoto) -> f32 {
-    let glimpse = photo.glimpse.as_ref().and_then(|hash| thumbhash::thumb_hash_to_rgba(hash.as_ref()).ok());
-    let Some((width, height, pixels)) = glimpse else { return 1. };
-    let light: Vec<f32> = (0..height / 2)
-        .flat_map(|y| (0..width * 11 / 20).map(move |x| (y * width + x) * 4))
-        .map(|at| {
-            (0.21 * f32::from(pixels[at]) + 0.72 * f32::from(pixels[at + 1]) + 0.07 * f32::from(pixels[at + 2])) / 255.
-        })
-        .collect();
-    let count = light.len().max(1) as f32;
-    let middle = light.iter().sum::<f32>() / count;
-    let spread = (light.iter().map(|light| (light - middle).powi(2)).sum::<f32>() / count).sqrt();
-    // White words want it a little darker, too.
-    spread + 0.25 * (middle - 0.45).max(0.)
-}
-
-fn day(moment: Timestamp) -> Date {
-    moment.to_zoned_datetime(TimeZone::system()).date()
-}
-
-/// How many years ago it was, if it was around this day.
-fn years_since(day: Date, today: Date) -> Option<i16> {
-    (1..=60).find(|years| {
-        let then = today.checked_sub(i64::from(*years).years());
-        then.is_ok_and(|then| then.until(day).is_ok_and(|away| away.get_days().abs() <= 3))
-    })
-}
-
-fn words(photo: &WallPhoto, today: Date) -> SharedString {
-    let taken = day(photo.taken_at);
-    match years_since(taken, today) {
-        Some(1) => "A year ago around this day".into(),
-        Some(years) => format!("{years} years ago around this day").into(),
-        None if taken == today => "Today".into(),
-        None => taken.strftime("%B %Y").to_string().into(),
+/// Paints as much of a photo as there is room for, with the people in it.
+fn fill(scene: &Scene, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
+    let size = scene.picture.size(0);
+    let (wide, high) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
+    let (width, height) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+    let zoom = (width / wide).max(height / high);
+    let (whole, tall) = (wide * zoom, high * zoom);
+    let up = (scene.people.unwrap_or(0.42) * tall - height * 0.42).clamp(0., (tall - height).max(0.));
+    let origin = bounds.origin - point(px((whole - width) / 2.), px(up));
+    let picture = Bounds { origin, size: gpui_kit::size(px(whole), px(tall)) };
+    if let Err(error) = window.paint_image(bounds, picture, Corners::all(radius), scene.picture.clone(), 0, false) {
+        tracing::warn!(%error, "a photo could not be painted");
     }
 }

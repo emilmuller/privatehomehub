@@ -9,13 +9,13 @@ use axum::{
 use futures::Stream;
 use hub_live::Live;
 use hub_protocol::Changed;
-use hub_vault::Vault;
+use hub_vault::{DEVICES, Vault};
 use hub_web::SignedIn;
 
 use crate::app::App;
 
-/// Said by whatever signs a device in or out.
-pub const DEVICES: &str = "devices";
+/// Said when somebody gets, renames, uses or loses a passkey.
+pub const PASSKEYS: &str = "passkeys";
 /// Said when somebody gets an account, and when the hub gets another name.
 pub const ACCOUNTS: &str = "accounts";
 
@@ -32,7 +32,7 @@ async fn changes(
     State(vault): State<Vault>,
     me: SignedIn,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let mut listening = live.listen(me.user_id);
+    let mut listening = live.listen(me.user_id, Some(me.person_id));
     let device = me.device_id;
     let changes = async_stream::stream! {
         // The app does not know what it missed before this.

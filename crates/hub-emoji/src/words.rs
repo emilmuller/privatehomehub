@@ -202,7 +202,7 @@ pub fn suggest(name: &str, people: &[&str], languages: &Languages) -> Vec<&'stat
     for (emoji, words) in COMMON.iter() {
         for word in words {
             // More words fit less by accident.
-            let more = 0.1 * word.matches(' ').count() as f64;
+            let more = 0.2 * word.matches(' ').count() as f64;
             add(emoji, (1. + more) * fits(name, word));
         }
     }
@@ -234,6 +234,25 @@ pub fn suggest(name: &str, people: &[&str], languages: &Languages) -> Vec<&'stat
     best.into_iter().map(|(_, emoji)| emoji).collect()
 }
 
+/// What stands best for something with this English name. The hub asks for the same few names again and again, such as for
+/// each day that a list has in the calendar, and going through all emoji takes a moment.
+pub fn best(name: &str) -> Option<&'static Emoji> {
+    /// More are not worth the memory.
+    const MOST: usize = 2000;
+    static KNOWN: LazyLock<Mutex<HashMap<String, Option<&'static Emoji>>>> = LazyLock::new(Mutex::default);
+    let known = || KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(emoji) = known().get(name) {
+        return *emoji;
+    }
+    let emoji = suggest(name, &[], &Languages::of("en", None)).first().copied();
+    let mut known = known();
+    if known.len() >= MOST {
+        known.clear();
+    }
+    known.insert(name.to_owned(), emoji);
+    emoji
+}
+
 /// Leaves out what is there for a man, for a woman and for neither, and signs of the zodiac, which are names of people.
 fn is_plain(emoji: &Emoji) -> bool {
     let is_of_one = emoji.as_str().contains(['♂', '♀', '👨', '👩']);
@@ -241,8 +260,16 @@ fn is_plain(emoji: &Emoji) -> bool {
     !is_of_one && !is_zodiac
 }
 
+/// Small words that some emoji are found by, such as an egg that is fried "over easy". They say nothing about an event,
+/// and are the beginning of many words in other languages.
+const SMALL: [&str; 12] =
+    ["over", "under", "with", "from", "down", "into", "onto", "after", "before", "about", "that", "this"];
+
 /// How well a word stands for a text it is in, from 0 to 1.
 fn fits(text: &str, word: &str) -> f64 {
+    if SMALL.contains(&word) {
+        return 0.;
+    }
     let long = word.chars().count();
     if long < 2 && !word.chars().all(is_without_spaces) || long == 0 {
         return 0.;
@@ -320,6 +347,9 @@ mod tests {
             ("Beekeeping", &["🐝"]),
             ("Fishing", &["🎣"]),
             ("Museum", &["🏛️", "🖼️"]),
+            ("Sleepover", &["🛏️"]),
+            ("Overnatting", &["🛏️"]),
+            ("Undertegning", &[]),
             ("Rose Hill", &[]),
             ("Q3 review", &[]),
             ("Anna", &[]),

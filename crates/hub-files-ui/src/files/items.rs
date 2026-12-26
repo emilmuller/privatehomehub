@@ -5,45 +5,42 @@ use std::{collections::HashSet, ops::Range};
 use gpui_kit::component::input::Escape;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, ElementId, Empty, ExternalPaths,
-    MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent,
+    Pixels, Point, Role, SharedString, Stateful, StyledText, Window, div, px, size, uniform_list,
 };
-use hub_app::{DraggedFiles, Loaded, is_anything_done, undo, words};
-use hub_client::protocol::{File, FileKind, Space};
+use hub_app::{
+    DraggedFiles, Loaded, OtherHomes, could_not_load, faces, group_face, is_anything_done, named_group, open_group,
+    things_for, undo, who_can_see, words,
+};
+use hub_client::protocol::{File, FileKind, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Button, Field, FileIcon, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso,
-    lasso, open_menu, progress_ring,
+    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText as _, begin_lasso,
+    behind_lines, choose_button, high, home_sign, lasso, main_row, open_menu, progress_ring, pull_edge, pulled,
+    with_bar,
 };
 use uuid::Uuid;
 
 use super::{
-    Explorer, as_photo,
+    Explorer, as_photo, date_of,
     deeds::{Deed, is_cut},
     grid::Grid,
     habits::{Look, View},
     icon_of,
     keys::keys,
     order::{self, Column},
+    picture_of,
     places::Where,
     things,
 };
 use crate::{
-    chosen::{bar, choose_button},
     cover::photo,
     pick::{self, Wanted},
     uploads::Target,
 };
 
-const HEAD: f32 = 28.;
-
-/// The edge of a column while somebody pulls it.
-struct ColumnDrag(Column);
-
-impl Render for ColumnDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
+const EDGE: &str = "edge-of-column";
+/// What the name keeps, however wide the columns after it are.
+const LEAST_FOR_NAME: f32 = 220.;
 
 impl Lassoed for Explorer {
     type Id = Uuid;
@@ -67,6 +64,9 @@ impl Lassoed for Explorer {
         self.look_aside(cx);
     }
 }
+
+/// The entries of a menu, and what they do.
+pub type Offers = (Vec<Picked>, Box<dyn Fn(usize, &mut Window, &mut App)>);
 
 impl Explorer {
     pub fn look(&self, cx: &App) -> Look {
@@ -104,14 +104,12 @@ impl Explorer {
         let files = match &self.shown {
             Loaded::Ready(files) => files.clone(),
             Loaded::Failed(words) => {
-                let notice = Notice::new(Tone::Critical, "Your files could not be loaded").text(words.clone());
+                let notice = could_not_load("Couldn't load your files", words.clone());
                 return div().p(px(16.)).child(notice).into_any_element();
             }
             Loaded::Loading => {
                 let ring = progress_ring("loading", px(28.), cx);
-                // Most of the time it is there before this can be seen.
-                let shown = self.waiting.at(window, cx).powi(6);
-                return div().flex().justify_center().pt(px(110.)).opacity(shown).child(ring).into_any_element();
+                return div().flex().justify_center().pt(px(110.)).child(ring).into_any_element();
             }
         };
         if files.is_empty() {
@@ -119,9 +117,17 @@ impl Explorer {
         }
         let grid = self.grid(window, cx);
         self.columns = grid.columns;
-        let details = self.look(cx).view == View::Details;
-        let columns = details.then(|| self.columns_for(window, cx));
-        let head = columns.as_ref().map(|columns| self.head(columns, cx));
+        let view = self.look(cx).view;
+        self.order.set(view as usize, grid.columns, files.iter().map(|file| file.id), window, cx);
+        let details = view == View::Details;
+        // One that comes or goes would move the edge away from the pointer.
+        let is_pulled = matches!(pulled(cx), Some(ElementId::NamedInteger(name, _)) if name == EDGE);
+        let columns = match self.with_columns.take().filter(|_| is_pulled && details) {
+            Some(columns) => Some(columns),
+            None => details.then(|| self.columns_for(window, cx)),
+        };
+        self.with_columns = columns.clone();
+        let head = columns.as_ref().map(|columns| self.head(columns, window, cx));
         let rows = cx.processor(move |this: &mut Self, rows: Range<usize>, window, cx| {
             rows.map(|row| this.row(row, &grid, columns.as_deref(), window, cx)).collect()
         });
@@ -133,7 +139,7 @@ impl Explorer {
             .min_h_0()
             .mt(px(if details { 4. } else { 12. }))
             .overflow_hidden()
-            .child(list)
+            .child(with_bar(list, &self.scroll))
             .children(lasso(self.lasso.as_ref(), cx));
         div().size_full().flex().flex_col().children(head).child(area).into_any_element()
     }
@@ -156,7 +162,8 @@ impl Explorer {
                 (View::Large, _) => self.card(index, file, 100., grid, window, cx),
                 (View::Huge, _) => self.card(index, file, 206., grid, window, cx),
             };
-            Some(div().flex_none().w(px(grid.width)).h(px(grid.height)).child(item))
+            let cell = div().flex_none().w(px(grid.width)).h(px(grid.height)).child(item);
+            Some(self.order.cell(&file.id, size(px(grid.width + grid.gap), px(grid.row_height())), cell))
         });
         let cells: Vec<_> = cells.collect();
         div()
@@ -169,8 +176,12 @@ impl Explorer {
             .into_any_element()
     }
 
+    fn is_renamed(&self, file: &File) -> bool {
+        self.renaming.as_ref().is_some_and(|renaming| renaming.id == file.id)
+    }
+
     /// What every file does, whatever it looks like.
-    fn item(&self, index: usize, file: &File, cx: &mut Context<Self>) -> Stateful<gpui_kit::Div> {
+    fn item(&self, index: usize, file: &File, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = cx.style().colors.clone();
         let (id, space) = (file.id, file.space);
         let trash = self.here == Where::Trash;
@@ -181,22 +192,17 @@ impl Explorer {
         div()
             .id(id)
             .role(Role::ListItem)
-            .aria_label(file.name.clone())
+            .aria_label(file.title().to_owned())
             .aria_selected(self.chosen.contains(&id))
             .relative()
             .size_full()
             .border_1()
             .border_color(gpui_kit::transparent_black())
             .rounded(px(6.))
-            .map(|this| match self.chosen.contains(&id) {
-                true => this.bg(c.accent.opacity(0.15)).border_color(c.accent.opacity(0.4)),
-                false => this.hover(|this| this.bg(c.subtle_hover)),
-            })
             .when(is_cut(id, cx), |this| this.opacity(0.5))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.on_item = true;
                     // What is dragged should be what is chosen, so this does not wait for the click.
                     if !event.modifiers.modified() && !this.chosen.contains(&for_press.id) {
                         this.chosen.only(for_press.id);
@@ -221,7 +227,9 @@ impl Explorer {
                     this.open_menu(&for_menu, event.position, window, cx);
                 }),
             )
-            .when(!trash, |this| this.on_drag(self.dragged(file), |dragged, _, _, cx| cx.new(|_| dragged.clone())))
+            .when(!trash, |this| {
+                this.on_drag(self.dragged(file), |dragged, held, _, cx| cx.new(|_| dragged.held(held)))
+            })
             .when(takes, |this| {
                 this.can_drop(move |dragged, _, _| {
                     dragged.is::<ExternalPaths>()
@@ -247,8 +255,24 @@ impl Explorer {
         DraggedFiles::new(ids, icon_of(file), name)
     }
 
+    /// The name on the accent color if the file is selected, and what else there is to say about it.
+    fn title(&self, file: &File, about: String, centered: bool, cx: &mut Context<Self>) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_named = self.chosen.contains(&file.id) && !self.is_renamed(file);
+        let words = StyledText::new(file.title().to_owned());
+        let ground = is_named.then(|| behind_lines(words.layout(), centered, c.accent));
+        let name = main_row(is_named, cx, |cx| self.name(file, words, centered, cx));
+        let name = div().relative().max_w_full().min_w_0().px(px(5.)).children(ground).child(name);
+        let name = name.when(self.is_renamed(file), |this| this.w_full());
+        let about =
+            div().max_w_full().px(px(5.)).truncate().text_caption(&style).text_color(c.accent_text).child(about);
+        let title = div().flex().flex_col().min_w_0();
+        title.map(|this| if centered { this.items_center() } else { this.items_start() }).child(name).child(about)
+    }
+
     /// The name, or the field for another one.
-    fn name(&self, file: &File, centered: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn name(&self, file: &File, words: StyledText, centered: bool, cx: &mut Context<Self>) -> AnyElement {
         match &self.renaming {
             Some(renaming) if renaming.id == file.id => div()
                 .id("renaming")
@@ -262,31 +286,79 @@ impl Explorer {
                 .child(Field::new(&renaming.input, "Name").bare())
                 .into_any_element(),
             _ => {
-                let name = div().text_body(&cx.style()).truncate().child(file.name.clone());
-                if centered { name.text_center().into_any_element() } else { name.into_any_element() }
+                let name = div().text_body(&cx.style()).child(words);
+                match centered {
+                    // There is room for a second line under a large picture.
+                    true => name.text_center().line_clamp(2).text_ellipsis().into_any_element(),
+                    false => name.truncate().into_any_element(),
+                }
             }
         }
     }
 
     /// Small and quiet under a name.
     fn about(&self, file: &File) -> String {
+        if let Some(within) = &file.within {
+            return within.written();
+        }
         match file.kind {
             FileKind::Folder => things(file.inside.unwrap_or_default() as usize),
-            _ => format!("{}, {}", words::size(file.size as i64), words::ago(file.trashed_at.unwrap_or(file.added_at))),
+            _ => {
+                let date = file.trashed_at.unwrap_or_else(|| date_of(file));
+                format!("{}, {}", words::size(file.size as i64), words::ago(date))
+            }
         }
     }
 
-    /// The picture of a file, or a drawing if it has none, in a box of this size.
+    /// The picture of a file, or a drawing if it has none, in a box of this size. With a sign in the corner if another
+    /// home shares it, or can see it.
     pub fn drawing(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(it) = as_photo(file).filter(|_| file.has_preview) {
-            let radius = px(if size > 60. { 5. } else { 3. });
-            let picture = photo(&it, size > 300., radius, 1., &self.pictures, window, cx);
+        let drawing = self.picture(file, size, window, cx);
+        let theirs = file.home.as_ref().filter(|_| file.parent.is_none());
+        let is_seen = file.home.is_none() && !OtherHomes::who_see(FILES, file.id, cx).is_empty();
+        if theirs.is_none() && !is_seen {
+            return drawing;
+        }
+        let c = cx.style().colors.clone();
+        let mark = px((size * 0.3).clamp(12., 26.));
+        let mark_of = match theirs {
+            Some(home) => home_sign(&home.name, mark).into_any_element(),
+            None => div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(mark)
+                .rounded(mark * 0.3)
+                .bg(c.accent)
+                .child(Icon::Named("homes").size(mark * 0.66).text_color(c.on_accent))
+                .into_any_element(),
+        };
+        let corner =
+            div().absolute().right(px(-3.)).bottom(px(-3.)).rounded(mark * 0.36).border_1().border_color(c.card);
+        div().relative().child(drawing).child(corner.child(mark_of)).into_any_element()
+    }
+
+    fn picture(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(it) = picture_of(file) {
+            let is_page = as_photo(file).is_none();
+            let radius = px(match size > 60. {
+                true if !is_page => 5.,
+                true => 3.,
+                false => 2.,
+            });
+            // The words on a page need all the pixels there are.
+            let picture = photo(&it, size > if is_page { 150. } else { 300. }, radius, &self.pictures, window, cx);
             // In its own shape, so that it can be told whether a photo is upright.
             let (width, height) = (file.width.unwrap_or(1).max(1) as f32, file.height.unwrap_or(1).max(1) as f32);
             let fits = size / width.max(height);
             let least = size * 0.4;
             let (width, height) = ((width * fits).max(least), (height * fits).max(least));
-            return div().relative().w(px(width)).h(px(height)).child(picture).into_any_element();
+            let picture = div().relative().w(px(width)).h(px(height)).child(picture);
+            // Paper is white, and so is what it lies on.
+            let line = cx.style().colors.card_border;
+            let edge = div().absolute().inset_0().rounded(radius).border_1().border_color(line);
+            let on_paper = |this: Div| this.rounded(radius).shadow_sm().child(edge);
+            return picture.when(is_page, on_paper).into_any_element();
         }
         // Systems draw their largest ones for this size, and nobody needs larger ones.
         let size = px(size.min(if size > 60. { 128. } else { 32. }));
@@ -308,19 +380,42 @@ impl Explorer {
         let id = file.id;
         let hovered = window.use_keyed_state((ElementId::from(id), "hovered"), cx, |_, _| false);
         let is_hovered = *hovered.read(cx);
-        let (chosen, choosing) = (self.chosen.contains(&id), self.chosen.len() > 1);
-        let size = (picture - 14.).min(grid.width - 16.);
+        let is_chosen = self.chosen.contains(&id);
+        let size = (picture - 18.).min(grid.width - 20.);
+        let drawing = self.drawing(file, size, window, cx);
+        let choose = choose_button(
+            ElementId::from(id),
+            is_chosen,
+            is_hovered,
+            (c.text_tertiary, c.flyout),
+            cx.listener(move |this, event: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.choose(index, event.modifiers().shift, cx);
+            }),
+            cx,
+        );
         let shown = div()
+            .relative()
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
-            .h(px(picture))
-            .pt(px(4.))
-            .child(self.drawing(file, size, window, cx));
+            .size(px(picture))
+            .rounded(px(8.))
+            .when(is_chosen, |this| this.bg(c.here))
+            .child(drawing)
+            .child(choose);
+        // Under a small picture there is no room for when it was changed as well.
+        let about = match file.kind {
+            FileKind::Folder => self.about(file),
+            _ if file.within.is_some() || picture > 150. => self.about(file),
+            _ => words::size(file.size as i64),
+        };
         let is_opening = self.opening == Some(id);
         self.item(index, file, cx)
             .flex()
             .flex_col()
+            .items_center()
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
                     *hovered = *over;
@@ -328,35 +423,15 @@ impl Explorer {
                 })
             })
             .child(shown)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .flex_1()
-                    .px(px(5.))
-                    .child(self.name(file, true, cx))
-                    .child(div().text_center().text_caption(&style).truncate().child(self.about(file))),
-            )
+            .child(self.title(file, about, true, cx).w_full().flex_1().pt(px(4.)))
             .when(is_opening, |this| {
                 this.child(div().absolute().top(px(8.)).right(px(8.)).child(progress_ring("opening", px(16.), cx)))
             })
-            .child(choose_button(
-                ElementId::from(id),
-                chosen,
-                choosing || is_hovered,
-                (c.text_tertiary, c.flyout),
-                cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.choose(index, event.modifiers().shift, cx);
-                }),
-                cx,
-            ))
             .into_any_element()
     }
 
     fn tile(&self, index: usize, file: &File, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
+        let c = cx.style().colors.clone();
         let picture = match self.opening {
             Some(id) if id == file.id => progress_ring("opening", px(18.), cx).into_any_element(),
             _ => self.drawing(file, 36., window, cx),
@@ -364,16 +439,20 @@ impl Explorer {
         self.item(index, file, cx)
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(6.))
-            .child(div().flex().flex_none().items_center().justify_center().size(px(40.)).child(picture))
+            .gap(px(4.))
+            .px(px(4.))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.name(file, false, cx))
-                    .child(div().text_caption(&style).truncate().child(self.about(file))),
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(44.))
+                    .rounded(px(6.))
+                    .when(self.chosen.contains(&file.id), |this| this.bg(c.here))
+                    .child(picture),
             )
+            .child(self.title(file, self.about(file), false, cx).flex_1())
             .into_any_element()
     }
 
@@ -385,6 +464,21 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let c = cx.style().colors.clone();
+        let is_renamed = self.is_renamed(file);
+        let ground = match self.chosen.contains(&file.id) {
+            true if is_renamed => Some(c.here),
+            true => Some(c.accent),
+            // Every other row is a little darker, so that a wide one can be followed to its end.
+            false => (index % 2 == 1).then_some(c.card),
+        };
+        let is_here = self.chosen.contains(&file.id) && !is_renamed;
+        let row = main_row(is_here, cx, |cx| self.cells(file, columns, window, cx));
+        self.item(index, file, cx).when_some(ground, |this, ground| this.bg(ground)).child(row).into_any_element()
+    }
+
+    /// What is in the columns.
+    fn cells(&self, file: &File, columns: &[Column], window: &mut Window, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let picture = match self.opening {
             Some(id) if id == file.id => progress_ring("opening", px(14.), cx).into_any_element(),
@@ -394,7 +488,10 @@ impl Explorer {
         let cells = columns.iter().map(|column| {
             let words: SharedString = match column {
                 Column::Name => "".into(),
-                Column::Folder => self.folders.read(cx).name(&Where::around(file)),
+                Column::Folder => match &file.within {
+                    Some(within) => within.written().into(),
+                    None => self.folders.read(cx).name(&Where::around(file)),
+                },
                 Column::Added => words::ago(file.trashed_at.unwrap_or(file.added_at)).into(),
                 Column::Kind => order::kind(file).into(),
                 Column::Size if file.kind == FileKind::Folder => {
@@ -406,28 +503,33 @@ impl Explorer {
             cell.when(*column == Column::Size, |this| this.text_right()).child(words)
         });
         let cells: Vec<_> = cells.collect();
-        self.item(index, file, cx)
+        div()
             .flex()
             .items_center()
+            .size_full()
             .px(px(7.))
             .child(div().flex().flex_none().items_center().justify_center().w(px(22.)).child(picture))
-            .child(div().flex_1().min_w_0().pl(px(8.)).child(self.name(file, false, cx)))
+            .child(div().flex_1().min_w_0().pl(px(8.)).child(self.name(
+                file,
+                StyledText::new(file.title().to_owned()),
+                false,
+                cx,
+            )))
             .children(cells)
-            .into_any_element()
     }
 
     /// The columns there is room for, after the name.
     fn columns_for(&self, window: &Window, cx: &App) -> Vec<Column> {
-        const NAME: f32 = 220.;
         let habits = self.habits.read(cx);
         let wanted = match self.here.is_mixed() {
             true => vec![Column::Added, Column::Folder, Column::Size, Column::Kind],
             false => vec![Column::Added, Column::Size, Column::Kind],
         };
-        let mut room = self.room(window, cx) - NAME;
+        let mut room = self.room(window, cx) - LEAST_FOR_NAME;
         let fits = wanted.into_iter().filter(|column| {
             let width = habits.width(*column);
-            let fits = width <= room;
+            // One that was pulled as wide as it can be takes exactly what is left.
+            let fits = width <= room + 0.5;
             if fits {
                 room -= width;
             }
@@ -439,17 +541,20 @@ impl Explorer {
     }
 
     /// What the columns are. A click sorts by one, and its edge can be pulled.
-    fn head(&self, columns: &[Column], cx: &mut Context<Self>) -> AnyElement {
+    fn head(&self, columns: &[Column], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = style.colors.clone();
         let look = self.look(cx);
+        let taken: f32 = columns.iter().map(|column| self.habits.read(cx).width(*column)).sum();
+        // Wider than this, one column would push another one out of the list, and jump away from under the pointer.
+        let spare = (self.room(window, cx) - LEAST_FOR_NAME - taken).max(0.);
         let cells = std::iter::once(&Column::Name).chain(columns).map(|&column| {
             let name = match column {
                 Column::Name => "Name",
                 Column::Folder => "Folder",
                 Column::Added if self.here == Where::Trash => "Deleted",
                 Column::Added => "Added",
-                Column::Kind => "Kind",
+                Column::Kind => "Type",
                 Column::Size => "Size",
             };
             let arrow = (look.by == Some(column)).then(|| {
@@ -458,36 +563,19 @@ impl Explorer {
             });
             let width = self.habits.read(cx).width(column);
             let handle = (column != Column::Name).then(|| {
-                let edge = c.divider;
-                div()
-                    .id(("column-edge", column as usize))
-                    .absolute()
-                    .left(px(-3.))
-                    .top(px(6.))
-                    .bottom(px(6.))
-                    .w(px(7.))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .occlude()
-                    .child(div().h_full().w(px(1.)).mx(px(3.)).bg(edge))
-                    .on_drag(ColumnDrag(column), |drag, _, _, cx| {
-                        let column = drag.0;
-                        cx.new(|_| ColumnDrag(column))
-                    })
-                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ColumnDrag>, _, cx| {
-                        if event.drag(cx).0 == column {
-                            let away = (event.bounds.center().x - event.event.position.x).as_f32();
-                            this.habits.update(cx, |habits, cx| {
-                                let width = habits.width(column) + away;
-                                habits.set_width(column, Some(width), cx);
-                            });
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if event.click_count() == 2 {
-                            this.habits.update(cx, |habits, cx| habits.set_width(column, None, cx));
-                        }
-                    }))
+                let habits = self.habits.clone();
+                // The column has its edge on the left, so the name gets what it gives away.
+                pull_edge(
+                    (EDGE, column as usize),
+                    Edge::Right,
+                    width,
+                    move |wanted, _, cx| {
+                        let wanted = wanted.map(|wanted| wanted.min(width + spare));
+                        habits.update(cx, |habits, cx| habits.set_width(column, wanted, cx));
+                    },
+                    cx,
+                )
+                .child(div().absolute().left(px(3.5)).top(px(6.)).bottom(px(6.)).w(px(1.)).bg(c.divider))
             });
             div()
                 .id(("column", column as usize))
@@ -513,7 +601,7 @@ impl Explorer {
         div()
             .flex()
             .flex_none()
-            .h(px(HEAD))
+            .h(high(28.))
             .px(px(16.))
             .border_b_1()
             .border_color(c.divider)
@@ -524,15 +612,36 @@ impl Explorer {
 
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let (icon, title, text) = match &self.here {
-            Where::Found(_) => (Icon::Search, "Nothing found", "Try another word, or a part of the name."),
-            Where::Trash => (Icon::Delete, "The trash is empty", "What you delete waits here for 30 days."),
-            Where::Recent => (Icon::Clock, "Nothing here yet", "The files that came last will be here."),
-            Where::Top(Space::Private) => {
-                (Icon::Lock, "Only yours", "Nobody else at home can see what you put here, not even who runs the hub.")
-            }
-            _ => (Icon::Folder, "This folder is empty", "Drop files or whole folders here, or paste them."),
+        let c = &style.colors;
+        let (title, text): (SharedString, SharedString) = match &self.here {
+            Where::Found(_) => ("No results".into(), "Try a different name.".into()),
+            Where::Trash => ("The trash is empty".into(), "Deleted items stay here for 30 days.".into()),
+            Where::Recent => ("No recent files".into(), "Your latest files show up here.".into()),
+            Where::Top(space) => (things_for(*space, "Files", cx), who_can_see(*space, "files here", cx)),
+            Where::Folder(_) => ("This folder is empty".into(), "Drag files or folders here, or paste them.".into()),
         };
+        let group = match &self.here {
+            Where::Top(space) => named_group(*space, cx).map(|group| (group.id, group_face(group, px(56.), cx))),
+            _ => None,
+        };
+        let faces = match &self.here {
+            Where::Top(space) if group.is_none() => faces(*space, 40., c.pane, cx).map(IntoElement::into_any_element),
+            _ => None,
+        };
+        let (group, picture) = group.unzip();
+        let sign = picture
+            .or(faces)
+            .unwrap_or_else(|| self.here.icon().size(px(40.)).text_color(c.text_tertiary).into_any_element());
+        let upload = self.folders.read(cx).target(&self.here).map(|target| {
+            let uploads = self.uploads.clone();
+            Button::new("upload-first", "Upload files").icon(Icon::Upload).on_click(move |_, window, cx| {
+                pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx);
+            })
+        });
+        let open = group.map(|group| {
+            let open = Button::new("open-group", "Open group").icon(Icon::Named("group"));
+            open.on_click(move |_, window, cx| open_group(group, window, cx))
+        });
         div()
             .size_full()
             .flex()
@@ -540,9 +649,11 @@ impl Explorer {
             .items_center()
             .gap(px(8.))
             .pt(px(110.))
-            .child(icon.size(px(40.)).text_color(style.colors.text_tertiary))
-            .child(div().pt(px(8.)).text_subtitle(&style).child(title))
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
+            .px(px(24.))
+            .child(sign)
+            .child(div().pt(px(8.)).text_subtitle(&style).text_center().child(title))
+            .child(div().text_body(&style).text_center().text_color(c.text_secondary).child(text))
+            .child(div().flex().gap(px(8.)).pt(px(8.)).children(upload).children(open))
             .into_any_element()
     }
 
@@ -569,9 +680,6 @@ impl Explorer {
 
     /// Between the files. A frame begins here.
     pub fn press_on_nothing(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.on_item) {
-            return;
-        }
         self.finish_renaming(true, cx);
         window.focus(&self.focus, cx);
         let more = event.modifiers.secondary(cx) || event.modifiers.shift;
@@ -593,28 +701,47 @@ impl Explorer {
             self.chosen.only(file.id);
             self.look_aside(cx);
         }
+        let (options, pick) = self.offers_of_chosen(cx);
+        open_menu(at, options, pick, window, cx);
+        cx.notify();
+    }
+
+    /// What can be done with what is chosen.
+    pub fn offers_of_chosen(&self, cx: &mut Context<Self>) -> Offers {
         let files = self.all_chosen();
-        let deeds = self.deeds(&files, cx);
-        let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked()).collect();
+        let mut deeds = self.deeds(&files, cx);
+        if files.len() == 1 {
+            // With the other ways to see what is in it.
+            let opens = [Deed::Open, Deed::Tab, Deed::Apart, Deed::Elsewhere, Deed::Document];
+            let after = deeds.iter().take_while(|deed| opens.contains(deed)).count();
+            deeds.insert(after, Deed::Preview);
+        }
+        let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked(cx)).collect();
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.act(deeds[index], &files, window, cx));
         };
+        (options, Box::new(pick))
+    }
+
+    pub fn menu_of_nothing(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.chosen.clear();
+        let (options, pick) = self.offers_of_nothing(cx);
         open_menu(at, options, pick, window, cx);
         cx.notify();
     }
 
     /// What can be done where nothing is.
-    pub fn menu_of_nothing(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn offers_of_nothing(&self, cx: &mut Context<Self>) -> Offers {
         type Act = Box<dyn Fn(&mut Explorer, &mut Window, &mut Context<Explorer>)>;
-        window.focus(&self.focus, cx);
-        self.chosen.clear();
         let mut all: Vec<(Picked, Act)> = Vec::new();
         if let Some(target) = self.folders.read(cx).target(&self.here) {
             all.push((
                 Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
                 Box::new(|this, _, cx| this.make_folder(cx)),
             ));
+            all.push((Picked::from("New note").icon(Icon::Notes), Box::new(|this, _, cx| this.make_note(cx))));
             if self.can_paste(cx) {
                 all.push((
                     Picked::from("Paste").icon(Icon::Named("paste")).keys(keys("Ctrl+V")),
@@ -622,12 +749,16 @@ impl Explorer {
                 ));
             }
             all.push((
-                Picked::from("Add files").icon(Icon::File).divided(),
-                Box::new(move |this, _, cx| pick::ask_for(this.uploads.clone(), target, Wanted::Files, cx)),
+                Picked::from("Upload files").icon(Icon::File).divided(),
+                Box::new(move |this, window, cx| {
+                    pick::ask_for(this.uploads.clone(), target, Wanted::Files, window, cx)
+                }),
             ));
             all.push((
-                Picked::from("Add a folder").icon(Icon::Upload),
-                Box::new(move |this, _, cx| pick::ask_for(this.uploads.clone(), target, Wanted::Folder, cx)),
+                Picked::from("Upload folder").icon(Icon::Upload),
+                Box::new(move |this, window, cx| {
+                    pick::ask_for(this.uploads.clone(), target, Wanted::Folder, window, cx)
+                }),
             ));
         }
         if is_anything_done(cx) {
@@ -637,7 +768,7 @@ impl Explorer {
             ));
         }
         all.push((
-            Picked::from("Choose all").icon(Icon::Check).keys(keys("Ctrl+A")).divided(),
+            Picked::from("Select all").icon(Icon::Check).keys(keys("Ctrl+A")).divided(),
             Box::new(|this, _, cx| {
                 this.chosen.choose_all(this.ids());
                 cx.notify();
@@ -649,35 +780,6 @@ impl Explorer {
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| acts[index](page, window, cx));
         };
-        open_menu(at, options, pick, window, cx);
-        cx.notify();
-    }
-
-    /// What can be done with everything that is chosen.
-    pub fn actions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // While a frame is drawn, it would be in the way.
-        let room = self.room(window, cx);
-        let files = if self.lasso.is_some() { Vec::new() } else { self.all_chosen() };
-        // One can do more, but not with a button for each.
-        let deeds: Vec<Deed> = self.deeds(&files, cx).into_iter().filter(|deed| deed.for_many()).collect();
-        let buttons: Vec<AnyElement> = deeds
-            .into_iter()
-            .map(|deed| {
-                let (icon, text, _) = deed.looks();
-                let files = files.clone();
-                let button =
-                    if room < 640. { Button::icon_only(text, icon, text) } else { Button::new(text, text).icon(icon) };
-                button
-                    .kind(Kind::Subtle)
-                    .on_click(cx.listener(move |this, _, window, cx| this.act(deed, &files, window, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        let none = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.chosen.clear();
-            cx.notify();
-        });
-        // One that was only clicked is no reason to put something in the way.
-        bar(if files.len() > 1 { files.len() } else { 0 }, |_, _| buttons, none, window, cx)
+        (options, Box::new(pick))
     }
 }

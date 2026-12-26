@@ -6,27 +6,45 @@
 //! left out.
 
 mod ai_rooms;
+mod between;
+mod calls;
+mod chats;
 mod error;
 mod files;
+mod forget;
+mod guests;
+mod now;
+mod old_chats;
+mod positions;
 mod routes;
+mod sent;
+mod signals;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
+use hub_guests::Guests;
 use hub_home::Home;
+use hub_homes::Homes;
 use hub_live::{Live, To};
-use hub_protocol::chats::*;
+use hub_protocol::{Era, HubKey, chats::*, meet::Guest};
 use hub_vault::Vault;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{PgConnection, PgPool};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use uuid::Uuid;
 
 pub use ai_rooms::AiRoom;
+pub use between::between_homes;
 pub use error::{MessagesError, Result};
 pub use files::Files;
+pub use guests::GuestWish;
+pub use hub_guests::{RELAYS, SERVERS};
+pub use positions::PositionForAi;
 pub use routes::router;
 
 /// Letters are kept this long, and longer if somebody has not put them into their own archive yet.
@@ -43,69 +61,191 @@ struct Inner {
     pool: PgPool,
     vault: Vault,
     home: Home,
+    homes: Homes,
+    /// The key of this hub, which is how others know this home.
+    key: HubKey,
+    era: Era,
     live: Live,
     files: Files,
+    positions: positions::Positions,
+    signals: signals::Signals,
+    between: between::Between,
+    calls: hub_relay::Calls,
+    far_calls: calls::FarCalls,
+    guests: Guests,
+    /// Who is at the door of other homes, as each of them said it last.
+    far_guests: Mutex<HashMap<Uuid, Vec<Guest>>>,
+    /// The page that guests open, if it is not the usual one.
+    guest_page: Option<String>,
+    renewing_links: tokio::sync::Mutex<()>,
+    /// Which chats have a change in their calls. Only [`Messages::work`] listens.
+    changed_calls: tokio::sync::Mutex<UnboundedReceiver<Uuid>>,
+    /// Which chats have a change among their guests.
+    changed_guests: tokio::sync::Mutex<UnboundedReceiver<Uuid>>,
 }
 
-/// The device that asks.
-#[derive(Debug, Clone, Copy)]
+/// How people without an account reach this hub.
+pub struct ForGuests {
+    /// The key by which relays know this hub.
+    pub key: [u8; 32],
+    /// The relays where they can meet the hub.
+    pub relays: Vec<String>,
+    /// Servers that say how a device looks from outside, as `host:port`.
+    pub servers: Vec<String>,
+    /// The page they open, if it is not the usual one.
+    pub page: Option<String>,
+}
+
+/// The device that asks, of this home or another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sender {
-    pub account: Uuid,
+    pub address: Address,
     pub device: Uuid,
 }
 
+/// Devices and other homes remember up to where they have read something. After a restore the counters would give out the
+/// same numbers again and nobody would look there, so in each era they begin higher than ever before: at the time.
+async fn begin_era(pool: &PgPool, era: Uuid) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let is_new = sqlx::query("insert into eras (id) values ($1) on conflict do nothing").bind(era).execute(&mut *tx);
+    if is_new.await?.rows_affected() > 0 {
+        sqlx::query(
+            "select setval(counter, greatest(nextval(counter), (extract(epoch from clock_timestamp()) * 1000000)::bigint))
+             from (values (pg_get_serial_sequence('archive', 'running')), (pg_get_serial_sequence('files', 'running')))
+                 as counters (counter)",
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+fn hub_key(bytes: Vec<u8>) -> HubKey {
+    // The database only takes keys of the right length.
+    HubKey(bytes.try_into().unwrap_or_default())
+}
+
 impl Messages {
-    pub async fn open(pool: PgPool, vault: Vault, home: Home, live: Live, files: Files) -> anyhow::Result<Self> {
+    pub async fn open(
+        pool: PgPool,
+        vault: Vault,
+        home: Home,
+        homes: Homes,
+        key: HubKey,
+        era: Era,
+        live: Live,
+        files: Files,
+        for_guests: ForGuests,
+    ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        Ok(Self(Arc::new(Inner { pool, vault, home, live, files })))
+        begin_era(&pool, era.id).await?;
+        let (changed, changed_calls) = unbounded_channel();
+        let calls = hub_relay::Calls::start(changed, None)?;
+        let (changed, changed_guests) = unbounded_channel();
+        let ForGuests { key: secret, relays, servers, page } = for_guests;
+        let guests = Guests::start(hub_guests::Setup { secret, relays, servers, calls: calls.clone(), changed });
+        Ok(Self(Arc::new(Inner {
+            pool,
+            vault,
+            home,
+            homes,
+            key,
+            era,
+            live,
+            files,
+            positions: Default::default(),
+            signals: Default::default(),
+            between: Default::default(),
+            calls,
+            far_calls: Default::default(),
+            guests,
+            far_guests: Default::default(),
+            guest_page: page,
+            renewing_links: Default::default(),
+            changed_calls: changed_calls.into(),
+            changed_guests: changed_guests.into(),
+        })))
     }
 
-    /// Throws away what everybody has, for as long as the hub runs.
+    /// Keeps up with other homes, throws away what everybody has, and tells people about calls and guests, for as long
+    /// as the hub runs.
     pub async fn work(self) {
+        tokio::join!(
+            self.clone().follow_calls(),
+            self.clone().follow_guests(),
+            self.clone().follow_homes(),
+            self.clone().fetch_files(),
+            self.throw_away()
+        );
+    }
+
+    async fn throw_away(self) {
         let mut hours = tokio::time::interval(Duration::from_secs(60 * 60));
         loop {
             hours.tick().await;
             if let Err(error) = self.sweep().await {
                 tracing::error!("Old letters could not be thrown away: {error}");
             }
+            if let Err(error) = self.renew_links().await {
+                tracing::error!("Guests cannot join with links: {error}");
+            }
         }
     }
 
     async fn sweep(&self) -> Result<()> {
+        self.forget_old_positions();
         // Changes of the group are of use for as long as an older letter is still there.
         sqlx::query(
             "with wanted as (
                  select l.chat, min(l.number) as number from letters l
                  where l.at > now() - make_interval(days => $1)
                      or l.kind = 'message' and exists (
-                         select from members m where m.chat = l.chat and not exists (
+                         select from members m where m.chat = l.chat and m.home = $2 and not exists (
                              select from archive a
                              where a.account = m.account and a.chat = l.chat and a.letter = l.id))
+                     or exists (select from visitors v where v.chat = l.chat and v.got < l.number)
                  group by l.chat)
              delete from letters l
              where l.at <= now() - make_interval(days => $1)
                  and l.number < coalesce((select number from wanted w where w.chat = l.chat), l.number + 1)",
         )
         .bind(KEEP_DAYS)
+        .bind(&self.0.key.0[..])
         .execute(&self.0.pool)
         .await?;
         Ok(())
     }
 
+    /// Somebody who lives here.
+    pub fn here(&self, account: Uuid) -> Address {
+        Address { home: self.0.key, account }
+    }
+
     // People
 
-    /// Everybody on this hub, with the AI last.
+    /// Everybody on this hub, then those of other homes who can be found from here, and the AI last.
     pub async fn contacts(&self) -> Result<Vec<Contact>> {
-        let rows: Vec<(Uuid, Vec<u8>, Vec<u8>, bool)> =
-            sqlx::query_as("select account, signing, sealing, is_ai from identities").fetch_all(&self.0.pool).await?;
+        let rows: Vec<(Vec<u8>, Uuid, Vec<u8>, Vec<u8>, bool)> =
+            sqlx::query_as("select home, account, signing, sealing, is_ai from identities")
+                .fetch_all(&self.0.pool)
+                .await?;
+        let home = self.0.vault.hub().await?.name;
         let mut ai = None;
         let mut identities = HashMap::new();
-        for (account, signing, sealing, is_ai) in rows {
+        for (at, account, signing, sealing, is_ai) in rows {
+            let address = Address { home: hub_key(at), account };
             let identity = PublicIdentity { signing: signing.into(), sealing: sealing.into() };
             if is_ai {
-                ai = Some(Contact { account, person: None, name: "AI".into(), identity: Some(identity) });
+                ai = Some(Contact {
+                    address,
+                    home: home.clone(),
+                    person: None,
+                    name: self.0.home.assistant().await?.name,
+                    identity: Some(identity),
+                });
             } else {
-                identities.insert(account, identity);
+                identities.insert(address, identity);
             }
         }
         let names: HashMap<Uuid, String> =
@@ -118,343 +258,61 @@ impl Messages {
             .owners()
             .await?
             .into_iter()
-            .map(|(account, person)| Contact {
-                account,
+            .map(|(account, person)| (self.here(account), person))
+            .map(|(address, person)| Contact {
+                address,
+                home: home.clone(),
                 person: Some(person),
                 // The home database may have been taken back to before this person was added.
                 name: names.get(&person).or(accounts.get(&person)).cloned().unwrap_or_default(),
-                identity: identities.remove(&account),
+                identity: identities.remove(&address),
             })
             .collect();
         contacts.sort_by_key(|contact| contact.name.to_lowercase());
+        for (at, person) in self.0.homes.people_elsewhere().await? {
+            // Children without an account have nobody to write to.
+            let Some(account) = person.account else { continue };
+            let address = Address { home: at.key, account };
+            let identity = identities.remove(&address);
+            contacts.push(Contact { address, home: at.name, person: Some(person.id), name: person.name, identity });
+        }
         contacts.extend(ai);
         Ok(contacts)
     }
 
     pub async fn set_identity(&self, account: Uuid, identity: &PublicIdentity, is_ai: bool) -> Result<()> {
         let changed = sqlx::query(
-            "insert into identities (account, signing, sealing, is_ai) values ($1, $2, $3, $4)
-             on conflict (account) do update set signing = $2, sealing = $3, since = now()
+            "insert into identities (account, signing, sealing, is_ai, home) values ($1, $2, $3, $4, $5)
+             on conflict (home, account) do update set signing = $2, sealing = $3, since = now()
              where (identities.signing, identities.sealing) is distinct from ($2, $3)",
         )
         .bind(account)
         .bind(&identity.signing.0)
         .bind(&identity.sealing.0)
         .bind(is_ai)
+        .bind(&self.0.key.0[..])
         .execute(&self.0.pool)
         .await?;
         if changed.rows_affected() > 0 {
             self.0.live.tell(To::Everyone, CONTACTS);
+            for home in self.0.homes.connected() {
+                self.0.homes.tell(home.id, CONTACTS);
+            }
         }
         Ok(())
     }
 
-    /// Devices that are signed in. The AI is always there.
+    /// Devices of this home that are signed in. The AI is always there.
     async fn devices_in_use(&self) -> Result<HashSet<Uuid>> {
         let mut devices: HashSet<Uuid> =
             self.0.vault.all_devices().await?.into_iter().map(|(device, _)| device).collect();
         let ai: Vec<Uuid> = sqlx::query_scalar(
-            "select distinct device from devices where account in (select account from identities where is_ai)",
+            "select distinct d.device from devices d join identities i using (home, account) where i.is_ai",
         )
         .fetch_all(&self.0.pool)
         .await?;
         devices.extend(ai);
         Ok(devices)
-    }
-
-    // Chats
-
-    pub async fn chats(&self, me: Sender) -> Result<Vec<Chat>> {
-        let in_use = self.devices_in_use().await?;
-        let mut tx = self.0.pool.begin().await?;
-        sqlx::query("set transaction isolation level repeatable read, read only").execute(&mut *tx).await?;
-        let chats: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-            "select c.id, c.epoch, c.last from chats c join members m on m.chat = c.id where m.account = $1",
-        )
-        .bind(me.account)
-        .fetch_all(&mut *tx)
-        .await?;
-        let members: Vec<(Uuid, Uuid, i64, Vec<Uuid>)> = sqlx::query_as(
-            "select m.chat, m.account, m.read,
-                 array(select d.device from devices d where d.chat = m.chat and d.account = m.account)
-             from members m where m.chat in (select chat from members where account = $1)
-             order by m.account",
-        )
-        .bind(me.account)
-        .fetch_all(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        let mut chats: HashMap<Uuid, Chat> = chats
-            .into_iter()
-            .map(|(id, epoch, last)| (id, Chat { id, epoch: epoch as u64, last, members: Vec::new() }))
-            .collect();
-        for (chat, account, read, mut devices) in members {
-            devices.retain(|device| in_use.contains(device));
-            if let Some(chat) = chats.get_mut(&chat) {
-                chat.members.push(ChatMember { account, read, devices });
-            }
-        }
-        Ok(chats.into_values().collect())
-    }
-
-    pub async fn letters(&self, me: Sender, chat: Uuid, after: i64) -> Result<Vec<Letter>> {
-        self.require_member(me, chat).await?;
-        let rows: Vec<(i64, Uuid, String, Uuid, SqlTimestamp, Vec<u8>)> = sqlx::query_as(
-            "select number, id, kind, device, at, data from letters where chat = $1 and number > $2
-             order by number limit $3",
-        )
-        .bind(chat)
-        .bind(after)
-        .bind(PAGE)
-        .fetch_all(&self.0.pool)
-        .await?;
-        let letters = rows.into_iter().map(|(number, id, kind, device, at, data)| Letter {
-            number,
-            id,
-            kind: if kind == "change" { LetterKind::Change } else { LetterKind::Message },
-            device,
-            at: at.to_jiff(),
-            data: data.into(),
-        });
-        Ok(letters.collect())
-    }
-
-    async fn require_member(&self, me: Sender, chat: Uuid) -> Result<()> {
-        let is_member: bool =
-            sqlx::query_scalar("select exists (select from members where chat = $1 and account = $2)")
-                .bind(chat)
-                .bind(me.account)
-                .fetch_one(&self.0.pool)
-                .await?;
-        if is_member { Ok(()) } else { Err(MessagesError::NotFound) }
-    }
-
-    pub async fn door(&self, me: Sender, chat: Uuid) -> Result<ChatDoor> {
-        let row: Option<(i64, i64, Vec<u8>, Vec<u8>)> = sqlx::query_as(
-            "select c.epoch, c.last, c.door, m.door_key from chats c join members m on m.chat = c.id
-             where c.id = $1 and m.account = $2",
-        )
-        .bind(chat)
-        .bind(me.account)
-        .fetch_optional(&self.0.pool)
-        .await?;
-        let (epoch, last, data, key) = row.ok_or(MessagesError::NotFound)?;
-        Ok(ChatDoor { epoch: epoch as u64, last, data: data.into(), key: key.into() })
-    }
-
-    pub async fn start(&self, me: Sender, new: &NewChat) -> Result<()> {
-        let mut tx = self.0.pool.begin().await?;
-        let created = sqlx::query("insert into chats (id, door) values ($1, $2) on conflict do nothing")
-            .bind(new.id)
-            .bind(&new.change.door.data.0)
-            .execute(&mut *tx)
-            .await?;
-        if created.rows_affected() == 0 {
-            // Either the answer to the first attempt got lost, or somebody else was faster. Two people who start a chat
-            // with each other choose the same id, and the slower one comes in through the door.
-            let mine: bool = sqlx::query_scalar("select exists (select from devices where chat = $1 and device = $2)")
-                .bind(new.id)
-                .bind(me.device)
-                .fetch_one(&mut *tx)
-                .await?;
-            return if mine { Ok(()) } else { Err(MessagesError::Conflict) };
-        }
-        self.change(&mut tx, me, new.id, &new.change).await?;
-        tx.commit().await?;
-        self.tell(new.change.members.iter().copied(), CHATS);
-        Ok(())
-    }
-
-    /// Notes what a chat is like after a change. Whether the change was allowed is for the members to judge: their
-    /// devices ignore what is not.
-    async fn change(&self, tx: &mut PgConnection, me: Sender, chat: Uuid, change: &Change) -> Result<()> {
-        if !change.members.contains(&me.account) {
-            return Err(MessagesError::BadRequest("Nobody can put themselves out of a chat"));
-        }
-        let known: i64 = sqlx::query_scalar("select count(*) from identities where account = any($1)")
-            .bind(&change.members)
-            .fetch_one(&mut *tx)
-            .await?;
-        let has_key = |account: &Uuid| change.door.keys.iter().any(|key| key.account == *account);
-        if known != change.members.len() as i64 || !change.members.iter().all(has_key) {
-            return Err(MessagesError::BadRequest("Somebody in this chat cannot be reached"));
-        }
-        sqlx::query("update chats set door = $2 where id = $1")
-            .bind(chat)
-            .bind(&change.door.data.0)
-            .execute(&mut *tx)
-            .await?;
-        // Takes the devices of former members along.
-        sqlx::query("delete from members where chat = $1 and account <> all($2)")
-            .bind(chat)
-            .bind(&change.members)
-            .execute(&mut *tx)
-            .await?;
-        for key in change.door.keys.iter().filter(|key| change.members.contains(&key.account)) {
-            // Somebody new has nothing to catch up on.
-            sqlx::query(
-                "insert into members (chat, account, door_key, read)
-                 values ($1, $2, $3, (select last from chats where id = $1))
-                 on conflict (chat, account) do update set door_key = excluded.door_key",
-            )
-            .bind(chat)
-            .bind(key.account)
-            .bind(&key.key.0)
-            .execute(&mut *tx)
-            .await?;
-        }
-        sqlx::query("delete from devices where chat = $1 and device <> all($2)")
-            .bind(chat)
-            .bind(&change.devices)
-            .execute(&mut *tx)
-            .await?;
-        if change.devices.contains(&me.device) {
-            sqlx::query("insert into devices (chat, device, account) values ($1, $2, $3) on conflict do nothing")
-                .bind(chat)
-                .bind(me.device)
-                .bind(me.account)
-                .execute(&mut *tx)
-                .await?;
-        }
-        Ok(())
-    }
-
-    pub async fn post(&self, me: Sender, chat: Uuid, letter: &NewLetter) -> Result<Posted> {
-        let in_use = self.devices_in_use().await?;
-        let mut tx = self.0.pool.begin().await?;
-        // Holds everybody else back, which gives the letters their order.
-        let row: Option<(i64, i64)> = sqlx::query_as(
-            "select epoch, last from chats c where id = $1
-                 and exists (select from members m where m.chat = c.id and m.account = $2) for update",
-        )
-        .bind(chat)
-        .bind(me.account)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let (epoch, last) = row.ok_or(MessagesError::NotFound)?;
-        let earlier: Option<(i64, SqlTimestamp)> =
-            sqlx::query_as("select number, at from letters where chat = $1 and id = $2")
-                .bind(chat)
-                .bind(letter.id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        if let Some((number, at)) = earlier {
-            return Ok(Posted { number, at: at.to_jiff() });
-        }
-        if letter.epoch != epoch as u64 {
-            return Err(MessagesError::Conflict);
-        }
-        let before: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "select m.account, d.device from members m left join devices d using (chat, account)
-             where m.chat = $1 and d.device is not null",
-        )
-        .bind(chat)
-        .fetch_all(&mut *tx)
-        .await?;
-        let members: Vec<Uuid> =
-            sqlx::query_scalar("select account from members where chat = $1").bind(chat).fetch_all(&mut *tx).await?;
-        let is_in = before.iter().any(|(_, device)| *device == me.device);
-        if !is_in && letter.change.is_none() {
-            return Err(MessagesError::Conflict);
-        }
-
-        let (number, kind) = (last + 1, if letter.change.is_some() { "change" } else { "message" });
-        let at: SqlTimestamp = sqlx::query_scalar(
-            "insert into letters (chat, number, id, kind, device, data) values ($1, $2, $3, $4, $5, $6) returning at",
-        )
-        .bind(chat)
-        .bind(number)
-        .bind(letter.id)
-        .bind(kind)
-        .bind(me.device)
-        .bind(&letter.data.0)
-        .fetch_one(&mut *tx)
-        .await?;
-        sqlx::query("update chats set last = $2, epoch = epoch + $3 where id = $1")
-            .bind(chat)
-            .bind(number)
-            .bind(i64::from(letter.change.is_some()))
-            .execute(&mut *tx)
-            .await?;
-        // Whoever writes has read what is above.
-        sqlx::query("update members set read = $3 where chat = $1 and account = $2 and (read = $3 - 1 or $4)")
-            .bind(chat)
-            .bind(me.account)
-            .bind(number)
-            .bind(letter.change.is_none())
-            .execute(&mut *tx)
-            .await?;
-
-        if let Some(change) = &letter.change {
-            self.change(&mut tx, me, chat, change).await?;
-        } else {
-            // Somebody without a device in the chat could never open the letter, so they need a copy.
-            let copies: HashMap<Uuid, &hub_protocol::Bytes> =
-                letter.copy.iter().flat_map(|copy| &copy.keys).map(|key| (key.account, &key.key)).collect();
-            for account in &members {
-                let has_device = before.iter().any(|(owner, device)| owner == account && in_use.contains(device));
-                match (copies.get(account), &letter.copy) {
-                    (Some(key), Some(copy)) => {
-                        sqlx::query(
-                            "insert into archive (account, chat, letter, number, at, data, key, device)
-                             values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing",
-                        )
-                        .bind(account)
-                        .bind(chat)
-                        .bind(letter.id)
-                        .bind(number)
-                        .bind(at)
-                        .bind(&copy.data.0)
-                        .bind(&key.0)
-                        .bind(me.device)
-                        .execute(&mut *tx)
-                        .await?;
-                    }
-                    _ if has_device => {}
-                    _ => return Err(MessagesError::Conflict),
-                }
-            }
-        }
-        tx.commit().await?;
-        let after = letter.change.iter().flat_map(|change| &change.members);
-        self.tell(members.iter().chain(after).copied(), CHATS);
-        Ok(Posted { number, at: at.to_jiff() })
-    }
-
-    pub async fn read(&self, me: Sender, chat: Uuid, number: i64) -> Result<()> {
-        let changed = sqlx::query(
-            "update members m set read = least($3, c.last) from chats c
-             where c.id = m.chat and m.chat = $1 and m.account = $2 and m.read < least($3, c.last)",
-        )
-        .bind(chat)
-        .bind(me.account)
-        .bind(number)
-        .execute(&self.0.pool)
-        .await?;
-        if changed.rows_affected() > 0 {
-            self.tell_chat(chat, CHATS).await?;
-        }
-        Ok(())
-    }
-
-    pub async fn writing(&self, me: Sender, chat: Uuid) -> Result<()> {
-        self.require_member(me, chat).await?;
-        self.tell_chat(chat, &Writing { chat, account: me.account }.topic()).await
-    }
-
-    async fn tell_chat(&self, chat: Uuid, topic: &str) -> Result<()> {
-        let members: Vec<Uuid> = sqlx::query_scalar("select account from members where chat = $1")
-            .bind(chat)
-            .fetch_all(&self.0.pool)
-            .await?;
-        self.tell(members, topic);
-        Ok(())
-    }
-
-    fn tell(&self, accounts: impl IntoIterator<Item = Uuid>, topic: &str) {
-        for account in accounts.into_iter().collect::<HashSet<_>>() {
-            self.0.live.tell(To::User(account), topic);
-        }
     }
 
     // The archive
@@ -466,7 +324,7 @@ impl Messages {
             "select running, chat, letter, number, at, data, key from archive
              where account = $1 and running > $2 and device <> $3 order by running limit $4",
         )
-        .bind(me.account)
+        .bind(me.address.account)
         .bind(running)
         .bind(me.device)
         .bind(PAGE)
@@ -482,20 +340,22 @@ impl Messages {
             data: data.into(),
             key: key.map(Into::into),
         });
-        Ok(ArchivePage { items: items.collect(), next, more })
+        Ok(ArchivePage { era: Some(self.0.era.clone()), items: items.collect(), next, more })
     }
 
     /// Adds messages this device could open. Its own version replaces a copy from somebody else.
     pub async fn put_away(&self, me: Sender, items: &[Archived]) -> Result<()> {
         let mut tx = self.0.pool.begin().await?;
+        chats::hold_archives(&mut tx, vec![me.address.account]).await?;
+        let mut new = 0;
         for item in items {
-            sqlx::query(
+            let put = sqlx::query(
                 "insert into archive (account, chat, letter, number, at, data, device)
                  values ($1, $2, $3, $4, $5, $6, $7)
                  on conflict (account, chat, letter) do update set data = excluded.data, key = null
                  where archive.key is not null",
             )
-            .bind(me.account)
+            .bind(me.address.account)
             .bind(item.chat)
             .bind(item.letter)
             .bind(item.number)
@@ -504,8 +364,13 @@ impl Messages {
             .bind(me.device)
             .execute(&mut *tx)
             .await?;
+            new += put.rows_affected();
         }
         tx.commit().await?;
+        if new > 0 {
+            // Such as a new device, which knows only from the archive what was said before it came.
+            self.0.live.tell(To::User(me.address.account), ARCHIVE);
+        }
         Ok(())
     }
 }

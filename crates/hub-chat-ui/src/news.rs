@@ -1,25 +1,31 @@
-//! What the AI wants somebody to know: a card that appears wherever they are, and a list in the assistant for whoever
-//! was away.
+//! What the AI wants somebody to know: a message in the chat that it is about, a card on the page where people begin
+//! something new, and one for whoever is somewhere else.
 
-use std::{rc::Rc, time::Duration};
+use std::{fs, io, path::PathBuf, rc::Rc, time::Duration};
 
-use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
-use hub_app::{Account, Nudge, failure, go_to_and, nudge, online, set_badge, take_back, words::ago};
+use gpui_kit::{App, Context, SharedString};
+use hub_app::{
+    About, Account, HomeAssistant, Nudge, Says, failure, line, nudge, nudge_all, online, own_folder, take_back,
+};
 use hub_client::protocol::ai::Notification;
-use hub_ui::{ActiveStyle, Button, Icon, StyledText};
+use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::{ASSISTANT, page::Assistant};
+use crate::{
+    assistant::{Assistant, InView},
+    page,
+};
 
-/// More would push the conversations out of view. The others have a light in the list.
-const MOST: usize = 2;
+/// Somebody who has read something may want to see it once more for so long.
+const LATELY: SignedDuration = SignedDuration::from_hours(12);
+/// Whoever opens the app to look at something has it in front of them by then, and needs no notification about it.
+const CATCH_UP: Duration = Duration::from_secs(3);
 
 /// The beginning of a text without its formatting, for three lines.
 ///
 /// It ends with a whole word. `text_ellipsis` counts letters as if every line was full to the end, so with long words
 /// its dots can end up outside the card.
-fn beginning(text: &str) -> SharedString {
+pub fn beginning(text: &str) -> SharedString {
     const SHOWN: usize = 88;
     let words =
         text.split_whitespace().map(|word| word.trim_matches(['*', '_', '`', '#'])).filter(|word| !word.is_empty());
@@ -33,6 +39,51 @@ fn card(id: Uuid) -> SharedString {
     format!("news-{id}").into()
 }
 
+fn about(news: &Notification, cx: &App) -> Nudge {
+    let about = news.conversation;
+    Nudge {
+        id: card(news.id),
+        about: About::Assistant,
+        // Its title says what it is about, so that is not only a name.
+        says: Says {
+            everything: line(news.title.clone(), beginning(&news.text)),
+            ..Says::from(HomeAssistant::name(cx), "", "New message")
+        },
+        open: Rc::new(move |cx| match about {
+            Some(about) => page::show(about, cx),
+            None => page::begin(None, cx),
+        }),
+        or: None,
+    }
+}
+
+/// What came while nothing on this computer listened. `known` is what it has heard of since the app started, and
+/// everything until `old` was there before.
+fn missed(known: &[Notification], all: &[Notification], old: Timestamp) -> Vec<Uuid> {
+    let is_known = |id: Uuid| known.iter().any(|known| known.id == id);
+    let missed = all.iter().filter(|news| !news.read && news.created_at > old && !is_known(news.id));
+    missed.map(|news| news.id).collect()
+}
+
+fn newest(all: &[Notification]) -> Timestamp {
+    all.iter().map(|news| news.created_at).max().unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
+/// When the newest came that this computer knew of the last time. `None` if somebody has just signed in on it, and then
+/// all of it is old.
+pub(crate) fn old_news(cx: &App) -> Option<Timestamp> {
+    fs::read_to_string(file(cx)?).ok()?.trim().parse().ok()
+}
+
+fn keep(newest: Timestamp, cx: &App) -> io::Result<()> {
+    let file = file(cx).ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
+    fs::write(file, newest.to_string())
+}
+
+fn file(cx: &App) -> Option<PathBuf> {
+    Some(own_folder(cx)?.join("assistant-news"))
+}
+
 impl Assistant {
     pub(crate) fn load_news(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
@@ -40,63 +91,78 @@ impl Assistant {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| match answer {
-                Ok(all) => this.set_news(all.into_iter().filter(|news| !news.read).collect(), cx),
+                Ok(all) => {
+                    let old = *this.old_news.get_or_insert_with(|| newest(&all));
+                    let missed = missed(&this.news, &all, old);
+                    this.set_news(all, cx);
+                    this.tell_missed(missed, cx);
+                }
                 Err(error) => drop(failure(&error, cx)),
             })
         })
         .detach();
     }
 
+    /// This computer was off, asleep or without the hub when these came. Whoever waits for an answer from somebody would
+    /// otherwise wait until that person happens to look.
+    fn tell_missed(&self, missed: Vec<Uuid>, cx: &mut Context<Self>) {
+        if missed.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CATCH_UP).await;
+            this.update(cx, |this, cx| {
+                let unseen = this.news.iter().filter(|news| missed.contains(&news.id) && !news.read);
+                let unseen = unseen.filter(|news| !this.is_news_seen(news, cx));
+                let all: Vec<_> = unseen.map(|news| about(news, cx)).collect();
+                cx.defer(move |cx| nudge_all(all, cx));
+            })
+        })
+        .detach();
+    }
+
     fn set_news(&mut self, news: Vec<Notification>, cx: &mut Context<Self>) {
-        if self.listens {
-            for gone in self.news.iter().filter(|old| news.iter().all(|new| new.id != old.id)) {
-                let id = card(gone.id);
-                cx.defer(move |cx| take_back(&id, cx));
-            }
-            set_badge(ASSISTANT.id, news.len(), cx);
+        let is_new = |id: Uuid| news.iter().any(|news| news.id == id && !news.read);
+        for seen in self.news.iter().filter(|old| !old.read && !is_new(old.id)) {
+            let id = card(seen.id);
+            cx.defer(move |cx| take_back(&id, cx));
+        }
+        if self.news.is_empty() || newest(&news) > newest(&self.news) {
+            keep(newest(&news), cx).unwrap_or_else(|error| {
+                tracing::warn!(%error, "what the AI said may come up again when the app starts the next time");
+            });
         }
         self.news = news;
+        self.count(cx);
         cx.notify();
     }
 
     pub(crate) fn hear(&mut self, news: Notification, cx: &mut Context<Self>) {
-        let id = news.id;
-        if self.listens {
-            self.nudge_about(&news, cx);
+        let (id, chat) = (news.id, news.conversation);
+        let is_seen = self.is_news_seen(&news, cx);
+        if !is_seen {
+            let shown = about(&news, cx);
+            cx.defer(move |cx| nudge(shown, cx));
         }
         let mut all = std::mem::take(&mut self.news);
         all.retain(|other| other.id != id);
         all.insert(0, news);
         self.set_news(all, cx);
+        if let Some(chat) = chat.filter(|_| is_seen) {
+            self.read_about(chat, cx);
+        }
     }
 
-    fn nudge_about(&self, news: &Notification, cx: &mut Context<Self>) {
-        let id = news.id;
-        let shown = Nudge {
-            id: card(id),
-            icon: Icon::Sparkle,
-            color: None,
-            title: news.title.clone().into(),
-            words: {
-                let text = beginning(&news.text);
-                Rc::new(move || text.clone())
-            },
-            stays: Duration::from_secs(if news.urgent { 600 } else { 20 }),
-            open: Rc::new(move |cx| {
-                let open = move |window: &mut Window, cx: &mut App| {
-                    Self::of(window, cx).update(cx, |this, cx| this.open_news(id, cx));
-                };
-                go_to_and(ASSISTANT.id, open, cx);
-            }),
-            or: None,
-        };
-        cx.defer(move |cx| nudge(shown, cx));
+    fn is_news_seen(&self, news: &Notification, cx: &App) -> bool {
+        let is_open = news.conversation.is_some_and(|about| self.is_seen(InView::Chat(about), cx));
+        is_open || self.is_seen(InView::News, cx)
     }
 
     pub(crate) fn news_read(&mut self, ids: &[Uuid], cx: &mut Context<Self>) {
-        if self.news.iter().any(|news| ids.contains(&news.id)) {
-            let left = self.news.iter().filter(|news| !ids.contains(&news.id)).cloned().collect();
-            self.set_news(left, cx);
+        let mut news = self.news.clone();
+        news.iter_mut().filter(|news| ids.contains(&news.id)).for_each(|news| news.read = true);
+        if news != self.news {
+            self.set_news(news, cx);
         }
     }
 
@@ -118,68 +184,48 @@ impl Assistant {
 
     /// Whoever sees the conversation has seen what was said about it.
     pub(crate) fn read_about(&mut self, conversation: Uuid, cx: &mut Context<Self>) {
-        let about = self.news.iter().filter(|news| news.conversation == Some(conversation));
+        let about = self.news.iter().filter(|news| !news.read && news.conversation == Some(conversation));
         self.read(about.map(|news| news.id).collect(), cx);
     }
 
-    fn open_news(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let Some(news) = self.news.iter().find(|news| news.id == id) else { return };
-        match news.conversation {
-            Some(conversation) => self.show(conversation, cx),
-            None => self.read(vec![id], cx),
+    /// Whoever sees these cards has read what is on them. What is about no chat stands nowhere else, so it goes with them.
+    pub(crate) fn read_these(&mut self, ids: &[Uuid], cx: &mut Context<Self>) {
+        let is_seen = |news: &&Notification| ids.contains(&news.id) || news.conversation.is_none();
+        let new = self.news.iter().filter(|news| !news.read).filter(is_seen);
+        self.read(new.map(|news| news.id).collect(), cx);
+    }
+
+    /// What it said by itself lately, for whoever begins something new.
+    pub(crate) fn latest_news(&self) -> impl Iterator<Item = &Notification> {
+        const MOST: usize = 5;
+        let since = Timestamp::now() - LATELY;
+        self.news.iter().filter(move |news| !news.repeats && (!news.read || news.created_at > since)).take(MOST)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn news(id: u128, at: i64, read: bool) -> Notification {
+        Notification {
+            id: Uuid::from_u128(id),
+            title: "I need an answer from you".into(),
+            text: "Which day suits you?".into(),
+            urgent: true,
+            conversation: None,
+            repeats: true,
+            created_at: Timestamp::from_second(at).unwrap(),
+            read,
         }
     }
 
-    /// Whether something about this conversation was not seen yet.
-    pub(crate) fn has_news(&self, conversation: Uuid) -> bool {
-        self.news.iter().any(|news| news.conversation == Some(conversation))
-    }
-
-    /// Above the conversations.
-    pub(crate) fn news_list(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        self.news.iter().take(MOST).map(|news| self.one_news(news, cx).into_any_element()).collect()
-    }
-
-    fn one_news(&self, news: &Notification, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let c = &style.colors;
-        let id = news.id;
-        let group = SharedString::from(format!("one-news-{id}"));
-        div()
-            .id(("news", id.as_u64_pair().1))
-            .group(group.clone())
-            .relative()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .mb(px(4.))
-            .px(px(12.))
-            .py(px(10.))
-            .rounded(style.metrics.control_radius + px(2.))
-            .border_1()
-            .border_color(c.selected_border)
-            .bg(c.selected)
-            .cursor_pointer()
-            .hover(|this| this.border_color(c.accent_text.opacity(0.6)))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_news(id, cx)))
-            .child(div().text_body(&style).text_strong(&style).line_clamp(2).text_ellipsis().child(news.title.clone()))
-            .child(div().text_caption(&style).text_color(c.text_secondary).line_clamp(3).child(beginning(&news.text)))
-            .child(div().pt(px(2.)).text_caption(&style).text_color(c.text_tertiary).child(ago(news.created_at)))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(4.))
-                    .right(px(4.))
-                    .opacity(0.)
-                    .group_hover(group, |this| this.opacity(1.))
-                    .child(div().rounded(px(6.)).bg(c.flyout).child(
-                        Button::icon_only(("seen", id.as_u64_pair().1), Icon::Check, "Seen").on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.read(vec![id], cx);
-                            },
-                        )),
-                    )),
-            )
+    #[test]
+    fn what_came_while_the_computer_was_off_is_told_once() {
+        let all = [news(4, 40, false), news(3, 30, true), news(2, 20, false), news(1, 10, false)];
+        let missed = |known: &[Notification], old| missed(known, &all, Timestamp::from_second(old).unwrap());
+        assert_eq!(missed(&[], 10), [4, 2].map(Uuid::from_u128), "whatever they have read somewhere else is no news");
+        assert_eq!(missed(&all[..1], 10), [Uuid::from_u128(2)], "it was heard after something older had been missed");
+        assert!(missed(&[], newest(&all).as_second()).is_empty(), "they have just signed in, or were told already");
     }
 }

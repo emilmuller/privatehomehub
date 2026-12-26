@@ -1,0 +1,25 @@
+[package]
+name = "hub-away"
+description = "The way from a device to its hub when it is not at home"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+hub-protocol.workspace = true
+hub-reach.workspace = true
+iroh.workspace = true
+n0-watcher = "1" # what netwatch and iroh speak
+netwatch = "0.20.3" # the one of iroh
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

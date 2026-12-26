@@ -1,5 +1,9 @@
 //! Calendar files (RFC 5545), as Google, Apple and Outlook write and read them.
 
+pub mod invited;
+pub mod inviting;
+mod revise;
+
 use std::collections::HashMap;
 
 use calcard::{
@@ -19,6 +23,8 @@ use jiff::{
 };
 use uuid::Uuid;
 
+pub use revise::{Aspect, differences, revise};
+
 use crate::{CalendarError, Result, invalid, store::Row};
 
 /// Holds a repeat that iCalendar has no words for, so that a file can come back unchanged. Other programs see dates.
@@ -33,6 +39,10 @@ pub struct File {
     /// What it calls itself.
     pub name: Option<String>,
     pub rows: Vec<Row>,
+    /// Which part of the file each row is from.
+    pub parts: Vec<usize>,
+    /// The parts that only say that an occurrence does not take place, and which one.
+    pub cancelled: Vec<(usize, DateTime)>,
     pub skipped: Vec<String>,
 }
 
@@ -54,19 +64,20 @@ pub fn read(text: &str, calendar: Uuid, person: Uuid, home_zone: &str) -> Result
 pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, repeat: Option<&Repeat>) -> Result<File> {
     time_zone(home_zone)?;
     let Ok(file) = ICalendar::parse(text) else {
-        return invalid("This is not a calendar file");
+        return invalid("This isn't a calendar file");
     };
-    let events: Vec<_> =
-        file.components.iter().filter(|part| part.component_type == ICalendarComponentType::VEvent).collect();
+    let events = file.components.iter().enumerate();
+    let events: Vec<_> = events.filter(|(_, part)| part.component_type == ICalendarComponentType::VEvent).collect();
     if events.len() > MOST_EVENTS {
         return invalid("This calendar file is too large");
     }
     let reader = Reader { file: &file, zones: zones(&file), home_zone, calendar, person, repeat };
-    let mut result = File { name: name(&file), rows: vec![], skipped: vec![] };
-    let is_exception = |event: &&&ICalendarComponent| event.has_property(&ICalendarProperty::RecurrenceId);
+    let mut result = File { name: name(&file), rows: vec![], parts: vec![], cancelled: vec![], skipped: vec![] };
+    let is_exception =
+        |(_, event): &&(usize, &ICalendarComponent)| event.has_property(&ICalendarProperty::RecurrenceId);
 
     let mut series: HashMap<&str, usize> = HashMap::new();
-    for event in events.iter().filter(|event| !is_exception(event)) {
+    for (part, event) in events.iter().filter(|event| !is_exception(event)) {
         match reader.event(event) {
             Ok(rows) => {
                 if let (Some(uid), [row]) = (event.uid(), rows.as_slice())
@@ -74,17 +85,22 @@ pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, rep
                 {
                     series.insert(uid, result.rows.len());
                 }
+                result.parts.extend(rows.iter().map(|_| *part));
                 result.rows.extend(rows);
             }
             Err(error) => result.skipped.push(format!("{}: {error}", title(event))),
         }
     }
     // Changed occurrences can come before the event they belong to, so they are a second round.
-    for event in events.iter().filter(is_exception) {
+    for (part, event) in events.iter().filter(is_exception) {
         let master = event.uid().and_then(|uid| series.get(uid)).copied();
         match reader.exception(event, master.map(|index| &result.rows[index])) {
-            Ok(Exception::Changed(row)) => result.rows.push(*row),
+            Ok(Exception::Changed(row)) => {
+                result.parts.push(*part);
+                result.rows.push(*row);
+            }
             Ok(Exception::Cancelled(start)) => {
+                result.cancelled.push((*part, start));
                 if let Some(index) = master {
                     result.rows[index].skipped.push(start);
                 }
@@ -93,6 +109,12 @@ pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, rep
         }
     }
     Ok(result)
+}
+
+/// What the event in a file is called.
+pub fn name_in(text: &str) -> Option<String> {
+    let file = ICalendar::parse(text).ok()?;
+    file.components.iter().find(|part| part.component_type == ICalendarComponentType::VEvent)?.uid().map(Into::into)
 }
 
 /// Not in the standard, but everybody writes it, and RFC 7986 made it one.
@@ -223,7 +245,9 @@ impl Reader<'_> {
             status,
             reminders: self.reminders(event),
             people: vec![],
+            guests: None,
             about: vec![],
+            meeting: None,
         };
         let mut row = Row::new(details, Some(self.person));
         row.uid = event.uid().map(Into::into);
@@ -305,6 +329,14 @@ fn in_zone_of(row: &Row, stamp: Stamp) -> DateTime {
 
 /// `rows` may come from several calendars. Without a `name` it is a file for one event.
 pub fn write(name: &str, rows: &[Row], viewer: &TimeZone) -> Result<String> {
+    let mut file = build(name, rows, viewer)?;
+    // Some programs do not know time zones by their names.
+    file.add_missing_timezones();
+    Ok(file.to_string())
+}
+
+/// Has one event for each row, in the same order.
+fn build(name: &str, rows: &[Row], viewer: &TimeZone) -> Result<ICalendar> {
     let mut root = ICalendarComponent::new(ICalendarComponentType::VCalendar);
     let text = |value: &str| ICalendarValue::Text(value.into());
     root.add_property(ICalendarProperty::Version, text("2.0"));
@@ -362,10 +394,7 @@ pub fn write(name: &str, rows: &[Row], viewer: &TimeZone) -> Result<String> {
         parts.push(event);
         parts.extend(alarms.into_iter().map(|(_, alarm)| alarm));
     }
-    let mut file = ICalendar { components: parts };
-    // Some programs do not know time zones by their names.
-    file.add_missing_timezones();
-    Ok(file.to_string())
+    Ok(ICalendar { components: parts })
 }
 
 fn write_repeat(event: &mut ICalendarComponent, row: &Row, viewer: &TimeZone) -> Result<()> {

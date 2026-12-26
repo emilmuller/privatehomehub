@@ -5,21 +5,21 @@
 <meta name="color-scheme" content="light dark">
 <title>Connect {{name}}</title>
 <style nonce="{{nonce}}">
-  /* Like the app: the font, the greys and the accent color of the system. */
+  /* Like the app: the font of the system, and the greys and the blue of macOS, see `hub-colors`. */
   :root {
-    --text: #1b1b1b; --quiet: #5f5f5f; --page: #f3f3f3; --card: #fff; --edge: #0000001a; --line: #00000014;
-    --accent: #0067c0; --selected: #0067c014;
+    --text: #262626; --quiet: #616161; --page: #ededee; --card: #fff; --edge: #0000001a; --line: #0000001a;
+    --accent: #0068da; --selected: #007aff1a;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --text: #fff; --quiet: #c8c8c8; --page: #202020; --card: #2b2b2b; --edge: #ffffff1a; --line: #ffffff14;
-      --accent: #4cc2ff; --selected: #4cc2ff1f;
+      --text: #dddddd; --quiet: #a5a5a7; --page: #1e1e1e; --card: #323234; --edge: #ffffff1a; --line: #ffffff1a;
+      --accent: #5cb8ff; --selected: #007aff2e;
     }
   }
   * { box-sizing: border-box; margin: 0; }
   body {
     min-height: 100vh; margin: 0; padding: 24px; display: grid; place-items: center;
-    font: 15px/1.5 system-ui, sans-serif; color: var(--text); background: var(--page);
+    font: 16px/1.5 system-ui, sans-serif; color: var(--text); background: var(--page);
   }
   main {
     width: 100%; max-width: 456px; padding: 32px 32px 22px; border-radius: 8px; border: 1px solid var(--edge);
@@ -27,7 +27,7 @@
   }
   @keyframes arrive { from { opacity: 0; transform: translateY(12px) scale(.985); } }
   h1 { font: 600 28px/1.25 system-ui, sans-serif; overflow-wrap: anywhere; text-wrap: balance; }
-  .quiet { color: var(--quiet); font-size: 14px; }
+  .quiet { color: var(--quiet); font-size: 15px; }
   h1 + .quiet { margin-top: 6px; }
   output { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 28px 0; user-select: all; }
   output b {
@@ -54,16 +54,16 @@
 </style>
 <main>
   <h1>Connect {{name}} to {{hub}}</h1>
-  <p class="quiet">{{website}} is asking.</p>
+  <p class="quiet">{{website}} wants to connect to your hub.</p>
   <output aria-label="{{code}}"></output>
   <ol>
     <li><p>Open <b>Private Home Hub</b>.</p></li>
-    <li><p>Go to <b>Settings</b>, then <b>Connected apps</b>, and type this code.</p></li>
-    <li><p>Choose what {{name}} may do.</p></li>
+    <li><p>Go to <b>Settings</b>, then <b>Connected apps</b>, and enter this code.</p></li>
+    <li><p>Choose what {{name}} can access.</p></li>
   </ol>
-  <footer class="quiet"><i></i><span role="status">Waiting for you. This page continues by itself.</span></footer>
+  <footer class="quiet"><i></i><span role="status">Waiting for approval…</span></footer>
 </main>
-<noscript><p>Your code is {{code}}. This page needs JavaScript to continue by itself.</p></noscript>
+<noscript><p>Your code is {{code}}. Turn on JavaScript to continue automatically.</p></noscript>
 <script nonce="{{nonce}}">
   const code = document.querySelector('output');
   for (const letter of code.getAttribute('aria-label')) {
@@ -76,7 +76,7 @@
   async function look() {
     try {
       const reply = await fetch('/oauth/waiting/{{page}}');
-      if (reply.status === 410) return stop('This code has run out. Start again in the app you came from.');
+      if (reply.status === 410) return stop('This code has expired. Start again in the app you came from.');
       const { goes_on } = await reply.json();
       if (goes_on) {
         stop('Done. You can close this page.');

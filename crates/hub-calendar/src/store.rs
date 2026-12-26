@@ -1,18 +1,25 @@
-//! Calendars and events in one database: the one of the family or the private one of a person.
+//! Calendars and events in one database: the one of the family, or the private one of a person or a circle.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use hub_colors::Hue;
+use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
-use hub_home::{Home, HomeConnection, Part};
-use hub_postgres::quote_name;
-use hub_protocol::calendar::{
-    Audience, Calendar, CalendarContent, CalendarDetails, CalendarProblem, Event, EventDetails, EventStatus,
-    Participant, Repeat, Reply, SeriesPart, When,
+use hub_home::{Home, HomeConnection, Part, Preview};
+use hub_postgres::{quote_name, quote_text};
+use hub_protocol::{
+    Audience,
+    calendar::{
+        Calendar, CalendarContent, CalendarDetails, CalendarProblem, Event, EventDetails, EventStatus, Participant,
+        Repeat, SeriesPart, When,
+    },
 };
 use jiff::{
     Timestamp,
     civil::{Date, DateTime, Time},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator, types::Json};
 use uuid::Uuid;
 
@@ -23,6 +30,7 @@ const NEEDED: &[Part] = &[
     ("calendars", "id", "uuid"),
     ("calendars", "color", "text"),
     ("calendars", "icon", "text"),
+    ("calendars", "people", "ARRAY"),
     ("calendars", "content", "jsonb"),
     ("calendars", "version", "bigint"),
     ("events", "id", "uuid"),
@@ -45,6 +53,7 @@ const NEEDED: &[Part] = &[
     ("events", "uid", "text"),
     ("events", "file", "text"),
     ("events", "created_by", "uuid"),
+    ("events", "meeting", "uuid"),
     ("events", "version", "bigint"),
     ("followed_calendars", "calendar_id", "uuid"),
     ("followed_calendars", "address", "text"),
@@ -53,6 +62,21 @@ const NEEDED: &[Part] = &[
     ("followed_calendars", "checked_at", "timestamp with time zone"),
     ("followed_calendars", "worked_at", "timestamp with time zone"),
     ("followed_calendars", "problem", "text"),
+    ("connected_calendars", "calendar_id", "uuid"),
+    ("connected_calendars", "token", "text"),
+    ("connected_calendars", "worked_at", "timestamp with time zone"),
+    ("connected_calendars", "problem", "text"),
+    ("connected_calendars", "needs_help", "boolean"),
+    ("connected_events", "calendar_id", "uuid"),
+    ("connected_events", "address", "text"),
+    ("connected_events", "tag", "text"),
+    ("connected_events", "file", "text"),
+    ("connected_events", "events", "ARRAY"),
+    ("connected_events", "mark", "text"),
+    ("connected_events", "problem", "text"),
+    ("imported_events", "calendar_id", "uuid"),
+    ("imported_events", "uid", "text"),
+    ("imported_events", "mark", "text"),
     ("people", "birthday", "date"),
     ("links", "from_id", "uuid"),
     ("links", "relation", "text"),
@@ -67,7 +91,7 @@ const DONE: &str = "_calendar_migrations";
 
 #[derive(Clone)]
 pub struct Store {
-    home: Home,
+    pub(crate) home: Home,
     pub audience: Audience,
 }
 
@@ -100,6 +124,7 @@ pub struct Row {
     pub updated_at: Timestamp,
     pub people: Vec<Participant>,
     pub about: Vec<Uuid>,
+    pub meeting: Option<Uuid>,
 }
 
 impl Row {
@@ -130,6 +155,7 @@ impl Row {
             updated_at: Timestamp::now(),
             people: vec![],
             about: vec![],
+            meeting: None,
         };
         row.set(details);
         row
@@ -150,6 +176,7 @@ impl Row {
         self.reminders = details.reminders;
         self.people = details.people;
         self.about = details.about;
+        self.meeting = details.meeting;
     }
 
     pub fn set_when(&mut self, when: When) {
@@ -186,7 +213,9 @@ impl Row {
             status: self.status,
             reminders: self.reminders.clone(),
             people: self.people.clone(),
+            guests: None,
             about: self.about.clone(),
+            meeting: self.meeting,
         }
     }
 
@@ -211,7 +240,8 @@ const EVENT: &str = "select e.id, to_jsonb(e) || jsonb_build_object(
         'people', coalesce((
             select jsonb_agg(jsonb_build_object('person', l.from_id, 'reply', coalesce(l.attributes->>'reply', 'waiting'))
                 order by l.created_at, l.id)
-            from links l where l.to_id = e.id and l.relation = 'attends'), '[]'),
+            from links l join entities p on p.id = l.from_id
+            where l.to_id = e.id and l.relation = 'attends' and p.kind <> 'contact'), '[]'),
         'about', coalesce((
             select jsonb_agg(l.to_id order by l.created_at, l.id)
             from links l where l.from_id = e.id and l.relation = 'is about'), '[]'))
@@ -228,6 +258,8 @@ struct CalendarRow {
     description: String,
     color: String,
     icon: Option<String>,
+    #[serde(default)]
+    people: Vec<Uuid>,
     content: CalendarContent,
     version: i64,
 }
@@ -263,18 +295,27 @@ impl Store {
         /// Only one at a time, so that nobody sees half of it.
         static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         home.needs(NEEDED);
+        home.brings(&["offered_calendars", "world_places"]);
         let store = Self { home, audience };
-        if !store.is_ready().await? {
-            let _one = PREPARING.lock().await;
+        Preview::none(async {
             if !store.is_ready().await? {
-                let is_new = !store.has_table("calendars").await?;
-                store.home.update(sqlx::migrate!(), DONE).await?;
-                if is_new {
-                    store.add_first_calendars().await?;
+                let _one = PREPARING.lock().await;
+                if !store.is_ready().await? {
+                    let is_new = !store.has_table("calendars").await?;
+                    store.home.update(sqlx::migrate!(), DONE).await?;
+                    if is_new {
+                        store.add_first_calendars().await?;
+                    }
                 }
             }
-        }
-        Ok(store)
+            Ok(store)
+        })
+        .await
+    }
+
+    /// Whose calendars these are.
+    pub fn home(&self) -> &Home {
+        &self.home
     }
 
     pub async fn connection(&self) -> Result<HomeConnection> {
@@ -286,8 +327,9 @@ impl Store {
         Ok(self.home.location().await?.and_then(|location| location.country))
     }
 
-    async fn has_table(&self, name: &str) -> Result<bool> {
-        let found = sqlx::query_scalar("select to_regclass($1) is not null").bind(name);
+    /// Whether there is a table or a view with this name.
+    pub async fn has_table(&self, name: &str) -> Result<bool> {
+        let found = sqlx::query_scalar("select to_regclass($1) is not null").bind(quote_name(name));
         Ok(found.fetch_one(&mut *self.connection().await?).await?)
     }
 
@@ -295,31 +337,34 @@ impl Store {
         if !self.has_table(DONE).await? {
             return Ok(false);
         }
-        let newest = format!("select max(version) from {DONE} where success");
-        let done: Option<i64> =
-            sqlx::query_scalar(AssertSqlSafe(newest)).fetch_one(&mut *self.connection().await?).await?;
-        Ok(done >= MIGRATIONS.iter().map(|migration| migration.version).max())
+        // Counted, because parts of the calendar that grow at the same time can get theirs out of order.
+        let done = format!("select count(*) from {DONE} where success");
+        let done: i64 = sqlx::query_scalar(AssertSqlSafe(done)).fetch_one(&mut *self.connection().await?).await?;
+        Ok(usize::try_from(done).unwrap_or_default() >= MIGRATIONS.iter().count())
     }
 
     async fn add_first_calendars(&self) -> Result<()> {
-        let calendar = |name: &str, color: &str, icon: Option<&str>, content| CalendarDetails {
+        let calendar = |name: &str, color: Hue, icon: Option<&str>, content| CalendarDetails {
             name: name.into(),
             description: String::new(),
-            color: color.into(),
+            color: color.hex().into(),
             icon: icon.map(Into::into),
+            people: vec![],
             content,
         };
         match self.audience {
-            Audience::Family => {
+            Audience::Home => {
                 let birthdays = CalendarContent::Live { view: "calendar_birthdays".into() };
-                self.add_calendar(calendar("Family", "#3F7AE0", None, CalendarContent::Events)).await?;
-                self.add_calendar(calendar("Birthdays", "#D9578C", Some("🎂"), birthdays)).await?;
-                let holidays = CalendarContent::Holidays { country: None, region: None };
-                self.add_calendar(calendar("Holidays", "#E5534B", Some("🎉"), holidays)).await?;
+                self.add_calendar(calendar("Family", Hue::Blue, None, CalendarContent::Events)).await?;
+                self.add_calendar(calendar("Birthdays", Hue::Pink, Some("🎂"), birthdays)).await?;
+                let holidays = CalendarContent::Holidays { country: None, region: None, kind: None };
+                self.add_calendar(calendar("Holidays", Hue::Red, Some("🎉"), holidays)).await?;
             }
-            Audience::OnlyMe => {
-                self.add_calendar(calendar("Personal", "#7B61D9", None, CalendarContent::Events)).await?;
+            Audience::Private => {
+                self.add_calendar(calendar("Personal", Hue::Purple, None, CalendarContent::Events)).await?;
             }
+            // Somebody puts one here when they need it.
+            Audience::Circle(_) => {}
         }
         Ok(())
     }
@@ -329,11 +374,13 @@ impl Store {
             id: row.id,
             audience: self.audience,
             version: row.version,
+            to_add: None,
             details: CalendarDetails {
                 name: row.name,
                 description: row.description,
                 color: row.color,
                 icon: row.icon,
+                people: row.people,
                 content: row.content,
             },
         }
@@ -354,28 +401,57 @@ impl Store {
         Ok(readable(row.into_iter().collect()).into_iter().next().map(|row| self.calendar_from(row)))
     }
 
+    /// Whether a calendar that fills itself has not been offered here before. One that is there already takes over a new
+    /// name of what fills it, unless somebody has called it something else.
+    pub async fn is_first_offer(&self, by: &str, name: &str) -> Result<bool> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let query = "insert into offered_calendars (provider, name) values ($1, $2)
+            on conflict (provider) do update set name = excluded.name
+            where offered_calendars.name is distinct from excluded.name
+            returning old.provider is null, old.name";
+        let changed: Option<(bool, Option<String>)> =
+            sqlx::query_as(query).bind(by).bind(name).fetch_optional(&mut *tx).await?;
+        if let Some((false, Some(before))) = &changed {
+            let query = "with renamed as (
+                    update entities e set name = $2, updated_at = now() from calendars c
+                    where e.id = c.id and e.name = $3 and c.content ->> 'by' = $1 returning e.id
+                ) update calendars set version = version + 1 where id in (select id from renamed)";
+            sqlx::query(query).bind(by).bind(name).bind(before).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(changed.is_some_and(|(is_first, _)| is_first))
+    }
+
     pub async fn add_calendar(&self, details: CalendarDetails) -> Result<Calendar> {
-        let id = Uuid::now_v7();
+        self.add_calendar_as(Uuid::now_v7(), details).await
+    }
+
+    /// For one that was somewhere else before.
+    pub async fn add_calendar_as(&self, id: Uuid, details: CalendarDetails) -> Result<Calendar> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         add_entity(&mut tx, id, "calendar", &details.name).await?;
-        sqlx::query("insert into calendars (id, description, color, icon, content) values ($1, $2, $3, $4, $5)")
-            .bind(id)
-            .bind(&details.description)
-            .bind(&details.color)
-            .bind(&details.icon)
-            .bind(Json(&details.content))
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "insert into calendars (id, description, color, icon, content, people) values ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(&details.description)
+        .bind(&details.color)
+        .bind(&details.icon)
+        .bind(Json(&details.content))
+        .bind(&details.people)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
-        Ok(Calendar { id, audience: self.audience, version: 1, details })
+        Ok(Calendar { id, audience: self.audience, version: 1, to_add: None, details })
     }
 
     pub async fn change_calendar(&self, id: Uuid, version: i64, details: CalendarDetails) -> Result<Calendar> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let changed = sqlx::query(
-            "update calendars set description = $3, color = $4, icon = $5, content = $6
+            "update calendars set description = $3, color = $4, icon = $5, content = $6, people = $7
              where id = $1 and version = $2",
         )
         .bind(id)
@@ -384,6 +460,7 @@ impl Store {
         .bind(&details.color)
         .bind(&details.icon)
         .bind(Json(&details.content))
+        .bind(&details.people)
         .execute(&mut *tx)
         .await?;
         if changed.rows_affected() == 0 {
@@ -391,7 +468,7 @@ impl Store {
         }
         rename(&mut tx, id, &details.name).await?;
         tx.commit().await?;
-        Ok(Calendar { id, audience: self.audience, version: version + 1, details })
+        Ok(Calendar { id, audience: self.audience, version: version + 1, to_add: None, details })
     }
 
     /// Deletes a calendar with all its events.
@@ -426,6 +503,15 @@ impl Store {
         Ok(rows.into_iter().filter_map(|(series, original)| Some((series, original.parse().ok()?))).collect())
     }
 
+    /// Every event with a meeting in a chat, and what else belongs to those that repeat.
+    pub async fn with_meetings(&self) -> Result<Vec<Row>> {
+        let rows = sqlx::query_as(AssertSqlSafe(format!(
+            "{EVENT} where e.meeting is not null
+                 or e.series_id in (select id from events where meeting is not null)"
+        )));
+        Ok(readable(rows.fetch_all(&mut *self.connection().await?).await?))
+    }
+
     pub async fn events_of(&self, calendar: Uuid) -> Result<Vec<Row>> {
         let rows = sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.calendar_id = $1 order by e.starts, e.id")))
             .bind(calendar)
@@ -440,6 +526,44 @@ impl Store {
             .fetch_optional(&mut *self.connection().await?)
             .await?;
         Ok(readable(row.into_iter().collect()).into_iter().next())
+    }
+
+    /// Those of them that are here.
+    pub async fn events(&self, ids: &[Uuid]) -> Result<Vec<Row>> {
+        let rows =
+            sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.id = any($1) order by e.starts desc limit 100")))
+                .bind(ids)
+                .fetch_all(&mut *self.connection().await?)
+                .await?;
+        Ok(readable(rows))
+    }
+
+    /// Contacts in this database that somebody has linked with one of these events as if they lived here. The AI does that,
+    /// and whoever sees this event sees the contact as well. Everything else is in [`hub_contacts::Ties`].
+    pub async fn linked_contacts(&self, events: &[Uuid]) -> Result<Vec<Tie>> {
+        let links = "select l.from_id as contact, l.to_id as thing from links l join entities c on c.id = l.from_id
+            where l.to_id = any($1) and l.relation = 'attends' and c.kind = 'contact' order by l.created_at, l.id";
+        let links: Vec<(Uuid, Uuid)> =
+            sqlx::query_as(links).bind(events).fetch_all(&mut *self.connection().await?).await?;
+        Ok(links.into_iter().map(|(contact, event)| Tie::new(contact, event)).collect())
+    }
+
+    pub async fn unlink_contacts(&self, event: Uuid, contacts: &[Uuid]) -> Result<()> {
+        sqlx::query("delete from links where to_id = $1 and relation = 'attends' and from_id = any($2)")
+            .bind(event)
+            .bind(contacts)
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
+    }
+
+    /// Those with these names in calendar files.
+    pub async fn named(&self, names: &[String]) -> Result<Vec<Row>> {
+        let rows = sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.uid = any($1) and e.series_id is null")))
+            .bind(names)
+            .fetch_all(&mut *self.connection().await?)
+            .await?;
+        Ok(readable(rows))
     }
 
     /// The occurrences of a repeating event that were changed on their own.
@@ -471,17 +595,72 @@ impl Store {
             "select e.calendar_id, n.name as title,
                     array(select l.from_id from links l where l.to_id = e.id and l.relation = 'attends') as people
              from events e join entities n on n.id = e.id join calendars c on c.id = e.calendar_id
-             where e.series_id is null and c.content->>'type' = 'events' order by n.created_at desc limit 500",
+             where e.series_id is null and c.content->>'type' in ('events', 'connected') order by n.created_at desc limit 500",
         );
         Ok(rows.fetch_all(&mut *self.connection().await?).await?)
     }
 
-    /// Finds an event by its name in the file it was imported from.
-    pub async fn imported(&self, calendar: Uuid) -> Result<Vec<(String, Uuid)>> {
-        let rows = sqlx::query_as(
-            "select uid, id from events where calendar_id = $1 and uid is not null and series_id is null",
+    /// What the files said that were imported into a calendar, by the names of the events.
+    pub async fn marks(&self, calendar: Uuid) -> Result<HashMap<String, String>> {
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("select uid, mark from imported_events where calendar_id = $1")
+                .bind(calendar)
+                .fetch_all(&mut *self.connection().await?)
+                .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// What events are called that are in calendars from elsewhere, and get here on their own.
+    pub async fn names_from_elsewhere(&self) -> Result<HashSet<String>> {
+        let names: Vec<String> = sqlx::query_scalar(
+            "select distinct coalesce(e.uid, e.id::text) from events e join calendars c on c.id = e.calendar_id
+             where c.content->>'type' in ('connected', 'followed', 'shared') and e.series_id is null",
+        )
+        .fetch_all(&mut *self.connection().await?)
+        .await?;
+        Ok(names.into_iter().collect())
+    }
+
+    /// Calendars that got events out of files.
+    pub async fn with_imports(&self) -> Result<Vec<Uuid>> {
+        let calendars = sqlx::query_scalar("select distinct calendar_id from imported_events");
+        Ok(calendars.fetch_all(&mut *self.connection().await?).await?)
+    }
+
+    /// The calendar that got a file with these events before. An event can be in several calendars, so one or two that
+    /// are the same are no proof.
+    pub async fn imported_into(&self, names: &[String]) -> Result<Option<Uuid>> {
+        let found = sqlx::query_scalar(
+            r#"with counted as (
+                 select calendar_id, count(*) as "all", count(*) filter (where uid = any($1)) as same
+                 from imported_events group by calendar_id)
+             select calendar_id from counted where same > 0 and same * 2 >= least("all", cardinality($1))
+             order by same desc, calendar_id limit 1"#,
         );
-        Ok(rows.bind(calendar).fetch_all(&mut *self.connection().await?).await?)
+        Ok(found.bind(names).fetch_optional(&mut *self.connection().await?).await?)
+    }
+
+    /// Makes the changes a file brings, and remembers what it said.
+    pub async fn take_in(&self, calendar: Uuid, changes: Vec<Change>, marks: &[(String, String)]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        for change in changes {
+            make(&mut tx, &change).await?;
+        }
+        let (names, marks): (Vec<&str>, Vec<&str>) =
+            marks.iter().map(|(name, mark)| (name.as_str(), mark.as_str())).unzip();
+        sqlx::query(
+            "insert into imported_events (calendar_id, uid, mark)
+             select $1, * from unnest($2::text[], $3::text[])
+             on conflict (calendar_id, uid) do update set mark = excluded.mark",
+        )
+        .bind(calendar)
+        .bind(names)
+        .bind(marks)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Followed calendars nobody looked at for an hour, with their address and what was seen there.
@@ -521,11 +700,20 @@ impl Store {
         Ok(())
     }
 
-    /// Followed calendars that did not work for a day. Before that, nobody has to know.
+    /// Calendars from elsewhere that did not work for a day. Before that, nobody has to know, unless only a person can
+    /// do something about it.
     pub async fn out_of_date(&self, calendars: &[Uuid]) -> Result<Vec<CalendarProblem>> {
         let rows: Vec<(Uuid, String)> = sqlx::query_as(
             "select calendar_id, problem from followed_calendars
-             where calendar_id = any($1) and problem is not null and worked_at < now() - interval '1 day'",
+             where calendar_id = any($1) and problem is not null and worked_at < now() - interval '1 day'
+             union all
+             select calendar_id, problem from connected_calendars
+             where calendar_id = any($1) and problem is not null
+                 and (needs_help or worked_at < now() - interval '1 day')
+             union all
+             select calendar_id, case count(*) when 1 then 'One change is only here. ' else count(*) || ' changes are only here. ' end
+                 || min(problem)
+             from connected_events where calendar_id = any($1) and problem is not null group by calendar_id",
         )
         .bind(calendars)
         .fetch_all(&mut *self.connection().await?)
@@ -571,7 +759,7 @@ impl Store {
                         return Err(CalendarError::Conflict);
                     }
                 }
-                Back::Return(row) => update(&mut tx, &row).await?,
+                Back::Return(row) => make(&mut tx, &Change::Update(*row)).await?,
                 Back::Restore(whole) => restore(&mut tx, whole).await?,
             }
         }
@@ -592,7 +780,7 @@ impl Store {
 
     /// Makes sure people can be linked to in this database. Everyone lives in the one of the family.
     pub async fn know_people(&self, family: &Home, people: &[Uuid]) -> Result<()> {
-        if self.audience == Audience::Family {
+        if self.audience == Audience::Home {
             return Ok(());
         }
         for id in people {
@@ -613,6 +801,7 @@ impl Store {
             id,
             name,
             birthday: birthday.and_then(|day| day.parse().ok()),
+            is_contact: false,
         };
         Ok(rows.into_iter().map(person).collect())
     }
@@ -624,6 +813,11 @@ impl Store {
             .execute(&mut *self.connection().await?)
             .await?;
         if changed.rows_affected() == 0 { Err(CalendarError::NotFound) } else { Ok(()) }
+    }
+
+    /// Every table that a view behind a live calendar reads, and at most a few more.
+    pub async fn tables_behind(&self, view: &str) -> Result<BTreeSet<String>> {
+        Ok(hub_home::reads::tables_in(&self.home, view).await?)
     }
 
     /// What a view behind a live calendar shows. The AI writes these views, so they can only read and not take long.
@@ -663,16 +857,81 @@ pub struct Whole {
     links: Value,
 }
 
-async fn make(tx: &mut PgConnection, change: &Change) -> Result<()> {
-    match change {
-        Change::Add(row) => insert(tx, row).await,
-        Change::Update(row) => update(tx, row).await,
-        Change::Delete(id) => {
-            sqlx::query("delete from events where id = $1").bind(id).execute(tx).await?;
-            Ok(())
+pub(crate) async fn make(tx: &mut PgConnection, change: &Change) -> Result<()> {
+    let (statements, given) = steps(change);
+    for (number, statement) in statements.into_iter().enumerate() {
+        let done = sqlx::query(statement).bind(&given).execute(&mut *tx).await?;
+        if number == 0 && matches!(change, Change::Update(_)) && done.rows_affected() == 0 {
+            return Err(CalendarError::Conflict);
         }
     }
+    Ok(())
 }
+
+/// The same as statements that need nothing else, for whoever wants to run them in their own way.
+pub fn written(change: &Change) -> Vec<String> {
+    let (statements, given) = steps(change);
+    let given = quote_text(&given.to_string());
+    statements.into_iter().map(|statement| statement.replace("$1", &given)).collect()
+}
+
+/// What to do, one after another. `$1` is the event in each of them.
+fn steps(change: &Change) -> (Vec<&'static str>, Value) {
+    let (first, row): (&[&str], _) = match change {
+        Change::Add(row) => (&[ADD_NAME, ADD_EVENT], row),
+        Change::Update(row) => (&[CHANGE_EVENT, CHANGE_NAME], row),
+        Change::Delete(id) => return (vec![DELETE_EVENT], json!({ "id": id })),
+    };
+    let is_new = matches!(change, Change::Add(_));
+    let people = if is_new { &[ADD_PEOPLE][..] } else { &[REMOVE_PEOPLE, ADD_PEOPLE] };
+    let things = if is_new { &[ADD_THINGS][..] } else { &[REMOVE_THINGS, ADD_THINGS] };
+    let people = if is_new && row.people.is_empty() { &[] } else { people };
+    let things = if is_new && row.about.is_empty() { &[] } else { things };
+    ([first, people, things].concat(), json!(row))
+}
+
+const ADD_NAME: &str =
+    "insert into entities (id, kind, name) select ($1::jsonb->>'id')::uuid, 'event', $1::jsonb->>'title'";
+
+const ADD_EVENT: &str =
+    "insert into events (id, calendar_id, starts, ends, time_zone, end_time_zone, repeat, skipped, series_id,
+         original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version, meeting)
+     select id, calendar_id, starts, ends, time_zone, end_time_zone, nullif(repeat, 'null'), skipped, series_id,
+         original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version, meeting
+     from jsonb_populate_record(null::events, $1::jsonb)";
+
+const CHANGE_EVENT: &str =
+    "update events e set calendar_id = r.calendar_id, starts = r.starts, ends = r.ends, time_zone = r.time_zone,
+         end_time_zone = r.end_time_zone, repeat = nullif(r.repeat, 'null'), skipped = r.skipped,
+         series_id = r.series_id, original = r.original, location = r.location, notes = r.notes, color = r.color,
+         icon = r.icon, busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid, file = r.file,
+         meeting = r.meeting
+     from jsonb_populate_record(null::events, $1::jsonb) r
+     where e.id = r.id and e.version = r.version";
+
+const CHANGE_NAME: &str =
+    "update entities set name = $1::jsonb->>'title', updated_at = now() where id = ($1::jsonb->>'id')::uuid";
+
+const DELETE_EVENT: &str = "delete from events where id = ($1::jsonb->>'id')::uuid";
+
+// These bring the links of an event in line with it. Links to things that do not exist are left out. Which contacts come is
+// for `guests` to say.
+const REMOVE_PEOPLE: &str = "delete from links where to_id = ($1::jsonb->>'id')::uuid and relation = 'attends'
+         and from_id not in (select id from entities where kind = 'contact')
+         and from_id not in (select (p->>'person')::uuid from jsonb_array_elements($1::jsonb->'people') p)";
+
+const ADD_PEOPLE: &str = "insert into links (from_id, relation, to_id, attributes)
+     select n.id, 'attends', ($1::jsonb->>'id')::uuid, jsonb_build_object('reply', p->>'reply')
+     from jsonb_array_elements($1::jsonb->'people') p join entities n on n.id = (p->>'person')::uuid
+     on conflict (from_id, relation, to_id) do update set attributes = links.attributes || excluded.attributes";
+
+const REMOVE_THINGS: &str = "delete from links where from_id = ($1::jsonb->>'id')::uuid and relation = 'is about'
+         and to_id not in (select a::uuid from jsonb_array_elements_text($1::jsonb->'about') a)";
+
+const ADD_THINGS: &str = "insert into links (from_id, relation, to_id)
+     select ($1::jsonb->>'id')::uuid, 'is about', n.id
+     from jsonb_array_elements_text($1::jsonb->'about') a join entities n on n.id = a::uuid
+     on conflict do nothing";
 
 /// An event and the changed occurrences that would be deleted with it.
 async fn whole(tx: &mut PgConnection, id: Uuid) -> Result<Whole> {
@@ -735,83 +994,4 @@ async fn rename(tx: &mut PgConnection, id: Uuid, name: &str) -> Result<()> {
     let update = sqlx::query("update entities set name = $2, updated_at = now() where id = $1");
     update.bind(id).bind(name).execute(tx).await?;
     Ok(())
-}
-
-async fn insert(tx: &mut PgConnection, row: &Row) -> Result<()> {
-    add_entity(tx, row.id, "event", &row.title).await?;
-    sqlx::query(
-        "insert into events (id, calendar_id, starts, ends, time_zone, end_time_zone, repeat, skipped, series_id,
-             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version)
-         select id, calendar_id, starts, ends, time_zone, end_time_zone, nullif(repeat, 'null'), skipped, series_id,
-             original, location, notes, color, icon, busy, status, reminders, uid, file, created_by, version
-         from jsonb_populate_record(null::events, $1)",
-    )
-    .bind(Json(row))
-    .execute(&mut *tx)
-    .await?;
-    connect(tx, row).await
-}
-
-async fn update(tx: &mut PgConnection, row: &Row) -> Result<()> {
-    let changed = sqlx::query(
-        "update events e set calendar_id = r.calendar_id, starts = r.starts, ends = r.ends, time_zone = r.time_zone,
-             end_time_zone = r.end_time_zone, repeat = nullif(r.repeat, 'null'), skipped = r.skipped,
-             series_id = r.series_id, original = r.original, location = r.location, notes = r.notes, color = r.color, icon = r.icon,
-             busy = r.busy, status = r.status, reminders = r.reminders, uid = r.uid, file = r.file
-         from jsonb_populate_record(null::events, $1) r
-         where e.id = r.id and e.version = r.version",
-    )
-    .bind(Json(row))
-    .execute(&mut *tx)
-    .await?;
-    if changed.rows_affected() == 0 {
-        return Err(CalendarError::Conflict);
-    }
-    rename(tx, row.id, &row.title).await?;
-    connect(tx, row).await
-}
-
-/// Brings the links of an event in line with it. Links to things that do not exist are left out.
-async fn connect(tx: &mut PgConnection, row: &Row) -> Result<()> {
-    let people: Vec<Uuid> = row.people.iter().map(|person| person.person).collect();
-    let replies: Vec<String> = row.people.iter().map(|person| reply_name(person.reply).into()).collect();
-    sqlx::query("delete from links where to_id = $1 and relation = 'attends' and from_id <> all($2)")
-        .bind(row.id)
-        .bind(&people)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "insert into links (from_id, relation, to_id, attributes)
-         select p.id, 'attends', $1, jsonb_build_object('reply', p.reply)
-         from unnest($2::uuid[], $3::text[]) p(id, reply) join entities using (id)
-         on conflict (from_id, relation, to_id) do update set attributes = links.attributes || excluded.attributes",
-    )
-    .bind(row.id)
-    .bind(&people)
-    .bind(&replies)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("delete from links where from_id = $1 and relation = 'is about' and to_id <> all($2)")
-        .bind(row.id)
-        .bind(&row.about)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "insert into links (from_id, relation, to_id)
-         select $1, 'is about', id from unnest($2::uuid[]) a(id) join entities using (id) on conflict do nothing",
-    )
-    .bind(row.id)
-    .bind(&row.about)
-    .execute(&mut *tx)
-    .await?;
-    Ok(())
-}
-
-fn reply_name(reply: Reply) -> &'static str {
-    match reply {
-        Reply::Waiting => "waiting",
-        Reply::Yes => "yes",
-        Reply::Maybe => "maybe",
-        Reply::No => "no",
-    }
 }

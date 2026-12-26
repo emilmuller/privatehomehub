@@ -1,33 +1,39 @@
 use axum::{
     Json, Router,
-    extract::{FromRef, Path, State},
+    extract::{FromRef, Path, Query, State},
     http::StatusCode,
     routing::{get, post},
 };
 use hub_protocol::{
     Destination,
-    papers::{Accept, NewPaper, Paper},
+    notices::Thing,
+    papers::{Accept, NewPaper, Page, Paper},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use uuid::Uuid;
 
 use crate::{Papers, PapersError, Reader};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Papers: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    papers: Papers,
+}
+
+pub fn router(gate: Gate, papers: Papers) -> Router {
     Router::new()
-        .route("/papers", get(papers).post(hand_in))
+        .route("/papers", get(all_papers).post(hand_in))
         .route("/papers/place", post(place))
+        .route("/papers/at", get(at))
         .route("/papers/{id}", get(paper).delete(remove))
+        .route("/papers/{id}/pages", get(pages))
         .route("/papers/{id}/again", post(read_again))
         .route("/papers/{id}/share", post(share))
         .route("/papers/{id}/accept", post(accept))
         .route("/papers/{id}/{proposal}/dismiss", post(dismiss))
         .route("/papers/{id}/{proposal}/take-back", post(take_back))
+        .with_state(RouterState { gate, papers })
 }
 
 impl From<PapersError> for ApiError {
@@ -49,7 +55,7 @@ fn reader(me: &SignedIn) -> Reader {
     Reader { user: me.user_id, person: me.person_id }
 }
 
-async fn papers(State(papers): State<Papers>, me: SignedIn) -> Reply<Vec<Paper>> {
+async fn all_papers(State(papers): State<Papers>, me: SignedIn) -> Reply<Vec<Paper>> {
     Ok(Json(papers.papers(reader(&me)).await?))
 }
 
@@ -57,16 +63,24 @@ async fn place(State(papers): State<Papers>, me: SignedIn) -> Reply<Destination>
     Ok(Json(papers.place(reader(&me)).await?))
 }
 
+async fn at(State(papers): State<Papers>, me: SignedIn, Query(place): Query<Thing>) -> Reply<Option<Uuid>> {
+    Ok(Json(papers.at(reader(&me), &place).await?))
+}
+
 async fn hand_in(
     State(papers): State<Papers>,
     me: SignedIn,
     Body(new): Body<NewPaper>,
 ) -> Result<(StatusCode, Json<Paper>), ApiError> {
-    Ok((StatusCode::CREATED, Json(papers.hand_in(reader(&me), &new.files).await?)))
+    Ok((StatusCode::CREATED, Json(papers.hand_in(reader(&me), &new.files, new.place).await?)))
 }
 
 async fn paper(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Paper> {
     Ok(Json(papers.paper(reader(&me), id).await?))
+}
+
+async fn pages(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<Page>> {
+    Ok(Json(papers.pages(reader(&me), id).await?))
 }
 
 async fn remove(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {

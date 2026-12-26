@@ -9,7 +9,7 @@ use aws_lc_rs::hmac;
 use axum::{
     extract::{FromRef, FromRequestParts, OriginalUri, Request, State},
     http::{
-        HeaderName, HeaderValue,
+        HeaderName, HeaderValue, Method, Uri,
         header::{AUTHORIZATION, HOST},
         request::Parts,
     },
@@ -18,7 +18,8 @@ use axum::{
 };
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
-use hub_protocol::{ProblemCode, Role};
+use hub_home::{Asking, Doer};
+use hub_protocol::{ProblemCode, Role, emergency::EMERGENCY_HEADER};
 use hub_vault::{SignedInDevice, Vault};
 use uuid::Uuid;
 
@@ -26,6 +27,7 @@ use crate::ApiError;
 
 const PROOF: HeaderName = HeaderName::from_static("dpop");
 const NONCE: HeaderName = HeaderName::from_static("dpop-nonce");
+const EMERGENCY: HeaderName = HeaderName::from_static(EMERGENCY_HEADER);
 
 /// A nonce is accepted for at least this long and at most twice as long.
 const NONCE_PERIOD: Duration = Duration::from_secs(5 * 60);
@@ -54,6 +56,11 @@ impl Gate {
         &self.0.vault
     }
 
+    /// Returns once the device behind a request is signed out, for whoever tells it something all the time.
+    pub fn signed_out(&self, who: &SignedIn) -> impl Future<Output = ()> + Send + use<> {
+        self.0.vault.signed_out(who.user_id, who.device_id)
+    }
+
     /// The people who can sign in to this hub.
     pub async fn household(&self) -> Result<Vec<Uuid>, ApiError> {
         Ok(self.0.vault.owners().await?.into_iter().map(|(_, person)| person).collect())
@@ -64,7 +71,12 @@ impl Gate {
         Some(BASE64URL_NOPAD.encode(hmac::sign(&self.0.nonce_key, &period.to_be_bytes()).as_ref()))
     }
 
-    async fn check(&self, parts: &Parts) -> Result<SignedInDevice, ApiError> {
+    async fn check(&self, parts: &Parts) -> Result<SignedIn, ApiError> {
+        // Nothing that comes over the network can carry this.
+        if let Some(FromWithin(who)) = parts.extensions.get() {
+            Doer::is(Some(who.person_id), true);
+            return Ok(SignedIn { device: who.clone(), is_assistant: true });
+        }
         let signed_out = || ApiError::new(ProblemCode::SignedOut, "Please sign in");
         let token =
             header(parts, &AUTHORIZATION).and_then(|value| value.strip_prefix("DPoP ")).ok_or_else(signed_out)?;
@@ -84,7 +96,33 @@ impl Gate {
         if device.key_thumbprint != proof.key.thumbprint() || !self.first_use(proof.id) {
             return Err(signed_out());
         }
-        Ok(device)
+        if device.is_helper && !is_for_helpers(uri(parts).path()) {
+            return Err(ApiError::new(ProblemCode::NotAllowed, "This computer can only work for the assistant"));
+        }
+        let device = match header(parts, &EMERGENCY) {
+            Some(person) => self.in_an_emergency(&device, person, parts).await?,
+            None => device,
+        };
+        Doer::is(Some(device.person_id), false);
+        Ok(SignedIn { device, is_assistant: false })
+    }
+
+    /// A contact who has emergency access reads what is private to somebody else. That is only for a copy of their things,
+    /// so nothing else can be asked this way, and nothing changed.
+    async fn in_an_emergency(
+        &self,
+        contact: &SignedInDevice,
+        person: &str,
+        parts: &Parts,
+    ) -> Result<SignedInDevice, ApiError> {
+        let not_allowed = || ApiError::new(ProblemCode::NotAllowed, "You don't have emergency access");
+        let person = person.parse().map_err(|_| not_allowed())?;
+        let is_for_copy = parts.method == Method::GET && is_in_copy(uri(parts).path());
+        let who = match is_for_copy {
+            true => self.0.vault.in_an_emergency(contact.user_id, person).await?,
+            false => None,
+        };
+        who.ok_or_else(not_allowed)
     }
 
     /// Only called for valid signatures of signed-in devices, so strangers cannot fill the list.
@@ -102,22 +140,63 @@ fn header<'a>(parts: &'a Parts, name: &HeaderName) -> Option<&'a str> {
     parts.headers.get(name)?.to_str().ok()
 }
 
+/// Routers for a part of the site see a shortened address. This is the full one.
+fn uri(parts: &Parts) -> &Uri {
+    parts.extensions.get::<OriginalUri>().map_or(&parts.uri, |uri| &uri.0)
+}
+
 /// The address the app asked for, without the query.
 fn url(parts: &Parts) -> Option<String> {
-    // Routers for a part of the site see a shortened address. This is the full one.
-    let uri = parts.extensions.get::<OriginalUri>().map_or(&parts.uri, |uri| &uri.0);
+    let uri = uri(parts);
     let host = uri.authority().map(|host| host.as_str()).or_else(|| header(parts, &HOST))?;
     Some(format!("https://{host}{}", uri.path()))
 }
 
+/// The helper gets work and says what came of it, finds the hub from elsewhere, and signs itself out. Somebody who gets
+/// into the computer it runs on gets no further.
+fn is_for_helpers(path: &str) -> bool {
+    path.starts_with("/v1/ai/computer/") || matches!(path, "/v1/hub/way" | "/v1/auth/sign-out")
+}
+
+/// What `hub-export` asks for in an emergency: files, calendars, contacts and the wiki. Emails, messages and chats with
+/// the assistant stay private.
+fn is_in_copy(path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').collect();
+    matches!(
+        parts[..],
+        ["", "v1", "files", "tree"]
+            | ["", "v1", "files", _, "content"]
+            | ["", "v1", "calendars"]
+            | ["", "v1", "calendars", _, "export"]
+            | ["", "v1", "contacts", "export", _]
+            | ["", "v1", "wiki"]
+            | ["", "v1", "wiki", _, "pages", _]
+    )
+}
+
+/// Goes along with a request that the assistant makes for somebody who has an account. There is no device behind it, so
+/// only for what does not depend on one.
+#[derive(Clone)]
+pub struct FromWithin(pub SignedInDevice);
+
 /// The signed-in user and device behind a request.
-pub struct SignedIn(pub SignedInDevice);
+pub struct SignedIn {
+    pub device: SignedInDevice,
+    /// The assistant asks for them. It may do what they can, except where they have allowed it less.
+    pub is_assistant: bool,
+}
 
 impl Deref for SignedIn {
     type Target = SignedInDevice;
 
     fn deref(&self) -> &SignedInDevice {
-        &self.0
+        &self.device
+    }
+}
+
+impl From<&SignedIn> for Asking {
+    fn from(who: &SignedIn) -> Self {
+        Self { user: who.user_id, person: who.person_id }
     }
 }
 
@@ -128,11 +207,38 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        Gate::from_ref(state).check(parts).await.map(Self)
+        Gate::from_ref(state).check(parts).await
     }
 }
 
-/// Like [`SignedIn`], but only lets owners of the hub through.
+/// Like [`SignedIn`], but only lets through who takes care of the hub.
+pub struct Administrator(pub SignedInDevice);
+
+impl Deref for Administrator {
+    type Target = SignedInDevice;
+
+    fn deref(&self) -> &SignedInDevice {
+        &self.0
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Administrator
+where
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let SignedIn { device, .. } = SignedIn::from_request_parts(parts, state).await?;
+        if device.role.is_in_charge() {
+            Ok(Self(device))
+        } else {
+            Err(ApiError::new(ProblemCode::NotAllowed, "Only administrators can do this"))
+        }
+    }
+}
+
+/// Only lets the owner of the hub through, for the few things that not even administrators should do.
 pub struct Owner(pub SignedInDevice);
 
 impl Deref for Owner {
@@ -150,13 +256,22 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        let SignedIn(device) = SignedIn::from_request_parts(parts, state).await?;
+        let SignedIn { device, .. } = SignedIn::from_request_parts(parts, state).await?;
         if device.role == Role::Owner {
             Ok(Self(device))
         } else {
-            Err(ApiError::new(ProblemCode::NotAllowed, "Only the owner of the hub can do this"))
+            Err(ApiError::new(ProblemCode::NotAllowed, "Only the hub's owner can do this"))
         }
     }
+}
+
+/// Middleware that lets the databases write down who changes something, as soon as the request says who it is from.
+pub async fn remember_who(request: Request, next: Next) -> Response {
+    // Those only look.
+    if request.method().is_safe() {
+        return next.run(request).await;
+    }
+    Doer::turns_out(next.run(request)).await
 }
 
 /// Middleware that puts the current nonce on every reply, so apps rarely have to sign twice.

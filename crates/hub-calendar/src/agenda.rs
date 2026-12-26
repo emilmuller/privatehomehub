@@ -2,9 +2,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_dates::{Happening, catalogue, day_start, expand, holidays, rule_days, time_zone};
-use hub_protocol::calendar::{
-    Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, When,
+use hub_dates::{
+    Happening, catalogue, day_start, expand,
+    holidays::{self, Holiday},
+    rule_days, time_zone,
+};
+use hub_protocol::{
+    Audience,
+    calendar::{
+        Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, Participant,
+        Reply, When,
+    },
 };
 use jiff::{
     Timestamp, ToSpan,
@@ -14,7 +22,7 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
-    CalendarError, Result, Stores, invalid,
+    CalendarError, Result, Stores, Viewer, invalid,
     provide::{Asked, Provided},
     store::{LiveDay, Row, Store},
 };
@@ -45,6 +53,7 @@ impl Window {
         (first < self.to && after > self.from).then(|| Occurrence {
             calendar,
             event: None,
+            audience: None,
             original: None,
             title,
             when: When::Days { first, last: after.saturating_sub(1.day()) },
@@ -52,94 +61,116 @@ impl Window {
             ends_at: day_start(after, &self.zone),
             moment: None,
             location: String::new(),
+            notes: String::new(),
+            sky: None,
             color: None,
             icon: None,
             look: Look::Event,
+            check: None,
+            to_move: None,
             busy: false,
             status: EventStatus::Confirmed,
             people: vec![],
+            guests: vec![],
             reminders: vec![],
+            meeting: None,
         })
     }
 }
 
-pub(crate) async fn agenda(stores: &Stores, user: Option<Uuid>, request: &AgendaRequest) -> Result<Agenda> {
+pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &AgendaRequest) -> Result<Agenda> {
     let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
     let days = (request.to - request.from).get_days();
     if !(1..=MOST_DAYS).contains(&days) {
-        return invalid("Ask for one day up to two years");
+        return invalid("Select a range of one day to two years");
     }
     let all: HashMap<Uuid, Calendar> = stores.calendars().await?.into_iter().map(|c| (c.id, c)).collect();
     let wanted = if request.calendars.is_empty() { all.keys().copied().collect() } else { request.calendars.clone() };
 
     let mut agenda = Agenda::default();
-    let (mut family, mut private) = (vec![], vec![]);
+    let mut events: HashMap<Audience, Vec<Uuid>> = HashMap::new();
     for calendar in real_calendars(&all, wanted) {
         let id = calendar.id;
         match &calendar.details.content {
             CalendarContent::Combined { .. } => {}
-            CalendarContent::Events | CalendarContent::Followed { .. } => match calendar.audience {
-                hub_protocol::calendar::Audience::Family => family.push(id),
-                hub_protocol::calendar::Audience::OnlyMe => private.push(id),
-            },
+            CalendarContent::Events
+            | CalendarContent::Followed { .. }
+            | CalendarContent::Connected { .. }
+            | CalendarContent::Shared { .. } => events.entry(calendar.audience).or_default().push(id),
             CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
-            CalendarContent::Holidays { country, region } => {
-                let country = match country {
-                    Some(country) => Some(country.clone()),
-                    None => stores.family.country().await?,
-                };
-                let Some(country) = country else { continue };
-                let found = holidays::between(&country, region.as_deref(), window.from, window.to);
-                agenda.occurrences.extend(
-                    found.into_iter().filter_map(|holiday| window.whole_days(id, holiday.local_name, holiday.day, 1)),
-                );
+            CalendarContent::Holidays { country, region, kind } => {
+                let home = stores.family.country().await?;
+                let Some(country) = country.as_ref().or(home.as_ref()) else { continue };
+                let is_home = home.as_ref().is_none_or(|home| home == country);
+                let found = holidays::between(country, region.as_deref(), kind.as_deref(), window.from, window.to);
+                let is_mark = kind.as_deref() == Some("flag-days");
+                agenda
+                    .occurrences
+                    .extend(found.into_iter().filter_map(|found| holiday(id, found, is_home, is_mark, &window)));
             }
             CalendarContent::Provided { by, options } => {
                 let asked = Asked {
-                    user,
+                    viewer,
+                    by: by.clone(),
                     options: options.as_object().cloned().unwrap_or_default(),
                     from: window.from,
                     to: window.to,
                     zone: window.zone.clone(),
                 };
-                match stores.providers.days(by, &asked).await {
+                match stores.providers.days(&asked).await {
                     Ok(found) => {
                         agenda.occurrences.extend(found.into_iter().filter_map(|found| provided(id, found, &window)));
                     }
                     Err(reason) => agenda.problems.push(CalendarProblem { calendar: id, reason }),
                 }
             }
-            CalendarContent::Live { view } => match stores.of(calendar.audience).live_days(view).await {
-                Ok(days) => agenda.occurrences.extend(days.iter().flat_map(|day| live_day(id, day, &window))),
-                // Somebody reshaped what is behind it. The rest of the calendar still works.
-                Err(error) => {
-                    tracing::warn!("The live calendar {view} cannot be read: {error}");
-                    agenda.problems.push(CalendarProblem { calendar: id, reason: in_words(&error) });
+            CalendarContent::Live { view } => {
+                for store in stores.behind(calendar, view, &all, viewer).await? {
+                    let audience = Some(store.audience).filter(|audience| *audience != calendar.audience);
+                    match store.live_days(view).await {
+                        Ok(days) => {
+                            let shown = days.iter().flat_map(|day| live_day(id, day, &window));
+                            agenda.occurrences.extend(shown.map(|shown| Occurrence { audience, ..shown }));
+                        }
+                        // Somebody reshaped what is behind it. The rest of the calendar still works.
+                        Err(error) => {
+                            tracing::warn!("The live calendar {view} cannot be read: {error}");
+                            agenda.problems.push(CalendarProblem { calendar: id, reason: in_words(&error) });
+                        }
+                    }
                 }
-            },
+            }
         }
     }
-    for (store, calendars) in [(&stores.family, family), (&stores.private, private)] {
-        if !calendars.is_empty() {
-            events(store, &calendars, &window, &mut agenda).await?;
-            agenda.problems.extend(store.out_of_date(&calendars).await?);
-        }
+    for (audience, calendars) in events {
+        let store = stores.of(audience)?;
+        stored_events(store, &calendars, &window, &mut agenda).await?;
+        agenda.problems.extend(store.out_of_date(&calendars).await?);
     }
-    agenda
-        .occurrences
-        .sort_by(|a, b| (a.starts_at, b.ends_at, &a.title, a.event).cmp(&(b.starts_at, a.ends_at, &b.title, b.event)));
+    let ids: HashSet<Uuid> = agenda.occurrences.iter().filter_map(|occurrence| occurrence.event).collect();
+    let guests = stores.guests(&ids.into_iter().collect::<Vec<_>>()).await?;
+    for occurrence in &mut agenda.occurrences {
+        occurrence.guests = occurrence.event.and_then(|event| guests.get(&event).cloned()).unwrap_or_default();
+    }
+    // Marks stay in the order their calendar gave them, so that they stand in the same place on every day.
+    let name = |of: &Occurrence| {
+        (of.look == Look::Mark, (of.look != Look::Mark).then(|| of.title.clone()), of.calendar, of.event)
+    };
+    agenda.occurrences.sort_by(|a, b| {
+        a.starts_at.cmp(&b.starts_at).then(b.ends_at.cmp(&a.ends_at)).then_with(|| name(a).cmp(&name(b)))
+    });
     Ok(agenda)
 }
 
 fn in_words(error: &CalendarError) -> String {
     match error {
-        CalendarError::Database(_) => "What this calendar shows is not there any more".into(),
+        CalendarError::Database(_) => "The source of this calendar no longer exists".into(),
         other => other.to_string(),
     }
 }
 
 /// Looks through combined calendars at the ones behind them. Each comes only once, however often it is included.
-fn real_calendars(all: &HashMap<Uuid, Calendar>, wanted: Vec<Uuid>) -> Vec<&Calendar> {
+pub(crate) fn real_calendars(all: &HashMap<Uuid, Calendar>, wanted: Vec<Uuid>) -> Vec<&Calendar> {
     let (mut seen, mut queue, mut found) = (HashSet::new(), wanted, vec![]);
     while let Some(id) = queue.pop() {
         // One that was deleted, or that belongs to somebody else, is simply not there.
@@ -152,11 +183,25 @@ fn real_calendars(all: &HashMap<Uuid, Calendar>, wanted: Vec<Uuid>) -> Vec<&Cale
     found
 }
 
-async fn events(store: &Store, calendars: &[Uuid], window: &Window, agenda: &mut Agenda) -> Result<()> {
+async fn stored_events(store: &Store, calendars: &[Uuid], window: &Window, agenda: &mut Agenda) -> Result<()> {
     // Time zones move an event by up to a day.
     let (from, to) = (window.from.saturating_sub(1.day()), window.to.saturating_add(1.day()));
     let rows = store.events_between(calendars, from, to).await?;
     let replaced: HashSet<(Uuid, DateTime)> = store.replaced(calendars).await?.into_iter().collect();
+    put_on(rows, &replaced, window, agenda)
+}
+
+/// What happens in the time an agenda is for, of events that are not stored anywhere.
+pub(crate) fn of_rows(rows: Vec<Row>, request: &AgendaRequest) -> Result<Vec<Occurrence>> {
+    let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
+    let replaced = rows.iter().filter_map(|row| row.series_id.zip(row.original)).collect();
+    let mut agenda = Agenda::default();
+    put_on(rows, &replaced, &window, &mut agenda)?;
+    agenda.occurrences.sort_by_key(|occurrence| occurrence.starts_at);
+    Ok(agenda.occurrences)
+}
+
+fn put_on(rows: Vec<Row>, replaced: &HashSet<(Uuid, DateTime)>, window: &Window, agenda: &mut Agenda) -> Result<()> {
     for row in rows {
         match expand(&row.when(), row.repeat.as_ref(), window.start(), window.end(), &window.zone) {
             Ok(found) => {
@@ -168,11 +213,11 @@ async fn events(store: &Store, calendars: &[Uuid], window: &Window, agenda: &mut
             }
             Err(error) => agenda.problems.push(CalendarProblem {
                 calendar: row.calendar_id,
-                reason: format!("\"{}\" cannot be shown: {error}", row.title),
+                reason: format!("\"{}\" can't be shown: {error}", row.title),
             }),
         }
         if agenda.occurrences.len() > MOST_OCCURRENCES {
-            return invalid("There is too much going on to show at once. Ask for fewer days");
+            return invalid("There are too many events to show at once. Select fewer days");
         }
     }
     Ok(())
@@ -182,6 +227,7 @@ fn occurrence(row: &Row, happening: Happening) -> Occurrence {
     Occurrence {
         calendar: row.calendar_id,
         event: Some(row.id),
+        audience: None,
         original: row.original.or(row.repeat.as_ref().map(|_| happening.original)),
         title: row.title.clone(),
         when: happening.when,
@@ -189,14 +235,37 @@ fn occurrence(row: &Row, happening: Happening) -> Occurrence {
         ends_at: happening.ends_at,
         moment: happening.moment,
         location: row.location.clone(),
+        notes: String::new(),
+        sky: None,
         color: row.color.clone(),
         icon: row.icon.clone(),
         look: Look::Event,
+        check: None,
+        to_move: None,
         busy: row.busy,
         status: row.status,
         people: row.people.clone(),
+        guests: vec![],
         reminders: row.reminders.clone(),
+        meeting: row.meeting,
     }
+}
+
+/// People know the holidays where they live by the names there. Those of another country may be in a language that they
+/// cannot read, so there the name in English comes first.
+fn holiday(calendar: Uuid, found: Holiday, is_home: bool, is_mark: bool, window: &Window) -> Option<Occurrence> {
+    let today = Timestamp::now().to_zoned_datetime(window.zone.clone()).date();
+    let open = found.depends_on_moon() && found.day > today;
+    let day = found.day;
+    let (title, other) = if is_home || found.local_name == found.english_name {
+        (found.local_name, None)
+    } else {
+        (found.english_name, Some(found.local_name))
+    };
+    let open = open.then(|| "May be a day off, depending on when the new moon is seen".to_owned());
+    let more: Vec<String> = other.into_iter().chain(found.note).chain(open).collect();
+    let shown = window.whole_days(calendar, title, day, 1)?;
+    Some(Occurrence { location: more.join(" · "), look: if is_mark { Look::Mark } else { Look::Event }, ..shown })
 }
 
 fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurrence> {
@@ -204,6 +273,7 @@ fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurren
     Some(Occurrence {
         calendar,
         event: found.opens,
+        audience: None,
         original: None,
         title: found.title,
         when: happening.when,
@@ -211,13 +281,19 @@ fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurren
         ends_at: happening.ends_at,
         moment: found.moment,
         location: found.location,
+        notes: found.notes,
+        sky: found.sky,
         color: None,
         icon: found.icon,
         look: found.look,
+        check: found.check,
+        to_move: found.to_move,
         busy: false,
         status: EventStatus::Confirmed,
-        people: vec![],
+        people: found.people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect(),
+        guests: vec![],
         reminders: vec![],
+        meeting: None,
     })
 }
 

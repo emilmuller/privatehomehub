@@ -1,5 +1,9 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::{Lookup, Price};
 
 /// The language a server speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +26,10 @@ pub struct Endpoint {
     pub base_url: Option<String>,
     #[serde(default)]
     pub api_key: Option<String>,
+    /// The key belongs to somebody's subscription with this provider, such as ChatGPT Plus. Nobody pays for each answer
+    /// then, and not everything else that the provider has is allowed.
+    #[serde(default)]
+    pub plan: bool,
 }
 
 impl std::fmt::Debug for Endpoint {
@@ -34,7 +42,12 @@ impl std::fmt::Debug for Endpoint {
 impl Endpoint {
     /// Whether this is the provider's own service, which has features that compatible servers lack.
     pub fn is_original(&self) -> bool {
-        self.base_url.is_none()
+        self.base_url.is_none() || self.plan
+    }
+
+    /// Whether it runs on a computer at home, so that nothing it reads leaves the house.
+    pub fn is_at_home(&self) -> bool {
+        self.base_url.as_deref().is_some_and(hub_internet::is_at_home)
     }
 }
 
@@ -61,7 +74,7 @@ impl Effort {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub endpoint: Endpoint,
     pub name: String,
@@ -74,15 +87,19 @@ pub struct Model {
     /// Whether to offer the provider's own web search. Only the providers' own services have one.
     #[serde(default)]
     pub web_search: bool,
+    /// What the provider charges, when the owner or the provider said so.
+    #[serde(default)]
+    pub price: Option<Price>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OfferedModel {
     pub name: String,
     /// How the provider writes the name for people.
     pub title: Option<String>,
     pub context_window: Option<u32>,
     pub max_output: Option<u32>,
+    pub price: Option<Price>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -91,29 +108,90 @@ pub struct ToolDefinition {
     pub description: String,
     /// JSON Schema of the input object.
     pub input: Value,
+    /// The model only gets to see it once the result of another tool [opens](Message::Tool) it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_request: bool,
+}
+
+impl ToolDefinition {
+    /// In characters.
+    pub fn size(&self) -> usize {
+        self.name.len() + self.description.len() + self.input.to_string().len()
+    }
 }
 
 /// Everything the model gets to see.
 ///
 /// Providers remember the beginning of a conversation and charge far less for it, and Claude ties its reasoning to it.
 /// So between two requests of a conversation only ever add to the end.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Request<'a> {
     pub system: &'a str,
     pub tools: &'a [ToolDefinition],
     pub messages: &'a [Message],
+    /// So many messages at the beginning are the same in other conversations, so that it is worth to remember them by
+    /// themselves.
+    pub shared: usize,
+    /// What it is for, for the log. The model does not see it.
+    pub job: &'static str,
     /// Stays the same for all requests of a conversation. Helps providers to find the remembered beginning.
     pub conversation: Option<&'a str>,
-    /// Overrides the longest answer of the model.
+    /// Only short titles of what the model thinks about, but while it thinks. Summaries come when a thought is over.
+    pub titles: bool,
+    /// Less than the longest answer of the model, for jobs that need few words.
     pub max_output: Option<u32>,
+    /// The most tokens to think before the answer, and 0 for none. Only models at home get to know it, because small ones
+    /// may not find an end by themselves. The others go by the effort.
+    pub max_thinking: Option<u32>,
+}
+
+impl Request<'_> {
+    /// The tools that the model knows by now, in the order in which they were given.
+    pub fn known_tools(&self) -> impl Iterator<Item = &ToolDefinition> {
+        let opened: HashSet<_> = opened(self.messages).collect();
+        self.tools.iter().filter(move |tool| !tool.on_request || opened.contains(tool.name.as_str()))
+    }
+
+    pub(crate) fn longest(&self, model: &Model) -> u32 {
+        self.max_output.map_or(model.max_output, |most| most.min(model.max_output))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum Message {
-    User { content: Vec<Content> },
+    User {
+        content: Vec<Content>,
+    },
     Assistant(Reply),
-    Tool { call_id: String, name: String, output: String, is_error: bool },
+    Tool {
+        call_id: String,
+        name: String,
+        output: String,
+        is_error: bool,
+        /// Shown to the model together with the output.
+        #[serde(default)]
+        pictures: Vec<Picture>,
+        /// Tools that the model can use from here on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        opens: Vec<String>,
+    },
+}
+
+/// Base64 data of a PNG, JPEG, GIF or WebP.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    pub media_type: String,
+    pub data: String,
+}
+
+/// The names of all tools that were opened in these messages.
+pub fn opened(messages: &[Message]) -> impl Iterator<Item = &str> {
+    let opened = messages.iter().filter_map(|message| match message {
+        Message::Tool { opens, .. } => Some(opens),
+        _ => None,
+    });
+    opened.flatten().map(String::as_str)
 }
 
 impl Message {
@@ -158,8 +236,41 @@ impl Reply {
         texts.join("\n\n")
     }
 
+    /// The call that the model was still writing when its answer became too long.
+    pub fn cut_off(&self) -> Option<&ToolCall> {
+        match self.parts.last() {
+            Some(Part::Call(call)) if self.stop == Stop::Length && call.input.is_string() => Some(call),
+            _ => None,
+        }
+    }
+
+    /// Gives the call that was cut off an input that is complete, as if the model had written just that.
+    pub fn complete(&mut self, input: Value) {
+        let Some(id) = self.cut_off().map(|call| call.id.clone()) else { return };
+        if let Some(original) = &mut self.original {
+            for block in original.content.iter_mut() {
+                match original.protocol {
+                    Protocol::Claude if block["id"] == id => block["input"] = input.clone(),
+                    Protocol::OpenAi if block["call_id"] == id => block["arguments"] = input.to_string().into(),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(Part::Call(call)) = self.parts.last_mut() {
+            call.input = input;
+        }
+    }
+
     pub fn calls(&self) -> impl Iterator<Item = &ToolCall> {
         self.parts.iter().filter_map(|p| if let Part::Call(call) = p { Some(call) } else { None })
+    }
+
+    /// Whether the provider still has something to do for this answer, such as a search that it did not finish. It goes
+    /// on when nothing but the results of the other calls comes after the answer.
+    pub fn waits_for_provider(&self) -> bool {
+        self.original.as_ref().is_some_and(|original| {
+            original.protocol == Protocol::Claude && crate::claude::unfinished(&original.content).next().is_some()
+        })
     }
 
     pub(crate) fn original_for(&self, model: &Model) -> Option<&[Value]> {
@@ -174,6 +285,9 @@ pub struct Original {
     pub protocol: Protocol,
     pub model: String,
     pub content: Vec<Value>,
+    /// Where the provider ran programs for this answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -186,10 +300,9 @@ pub enum Part {
     Text {
         text: String,
     },
-    /// Something the provider did itself, such as a web search.
-    Provider {
-        title: String,
-    },
+    /// Something the provider did on the web by itself.
+    #[serde(alias = "provider")]
+    Web(Lookup),
     Call(ToolCall),
 }
 
@@ -197,6 +310,7 @@ pub enum Part {
 pub struct ToolCall {
     pub id: String,
     pub name: String,
+    /// An object, or a text if what the model wrote is no valid JSON, or not yet.
     pub input: Value,
 }
 
@@ -207,7 +321,7 @@ pub enum Stop {
     Done,
     /// Waits for the results of its tool calls.
     Calls,
-    /// Reached the longest answer allowed. Tool calls in such a message can be incomplete.
+    /// Reached the longest answer allowed. See [`Reply::cut_off`] for what it was writing then.
     Length,
     /// The provider paused a long turn. Sending the conversation again continues it.
     Pause,
@@ -243,8 +357,12 @@ impl std::ops::AddAssign for Usage {
 pub enum Piece {
     Thinking(String),
     Text(String),
-    /// The model starts to write a tool call. The input follows with the finished message.
+    /// The model starts to write a tool call.
     Call(String),
+    /// More of the input of that call, as unfinished JSON. The finished message has all of it.
+    Input(String),
+    /// The provider does something on the web by itself, or knows more about it.
+    Web(Lookup),
 }
 
 /// Removes what only some JSON Schema readers understand.
@@ -259,8 +377,9 @@ pub(crate) fn plain_schema(schema: &Value) -> Value {
 }
 
 /// Reads the input of a tool call. Small models sometimes write broken JSON, which the tool then reports to them.
-pub(crate) fn parse_input(text: &str) -> Value {
-    if text.trim().is_empty() {
+/// Where an answer `is_cut_off`, even an empty input is not finished.
+pub(crate) fn parse_input(text: &str, is_cut_off: bool) -> Value {
+    if text.trim().is_empty() && !is_cut_off {
         return Value::Object(Default::default());
     }
     serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into()))

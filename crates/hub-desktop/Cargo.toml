@@ -10,34 +10,67 @@ publish.workspace = true
 name = "homehub"
 path = "src/main.rs"
 
+[features]
+# Passkeys that agree to everything, to try the pages where there is no Windows Hello. Not in a release.
+pretend-passkeys = ["hub-client/pretend-passkeys"]
+
 [dependencies]
+auto-launch.workspace = true
 dirs.workspace = true
+futures.workspace = true
+global-hotkey.workspace = true
 gpui-kit.workspace = true
+hub-accounts-ui.workspace = true
 hub-app.workspace = true
 hub-apps-ui.workspace = true
+hub-atlas-ui.workspace = true
 hub-calendar-ui.workspace = true
+hub-calls-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
+hub-colors.workspace = true
+hub-day-ui.workspace = true
 hub-elements-ui.workspace = true
+hub-export-ui.workspace = true
+hub-extras.workspace = true
 hub-files-ui.workspace = true
+hub-find-ui.workspace = true
+hub-homes-ui.workspace = true
+hub-house-ui.workspace = true
+hub-import-ui.workspace = true
+hub-keeper.workspace = true
+hub-licenses.workspace = true
+hub-mail-ui.workspace = true
+hub-map-ui.workspace = true
 hub-messages-ui.workspace = true
+hub-posts-ui.workspace = true
+hub-release.workspace = true
+hub-setup.workspace = true
 hub-screens-ui.workspace = true
+hub-sync.workspace = true
 hub-ui.workspace = true
+hub-weather-ui.workspace = true
+hub-widgets-ui.workspace = true
+hub-wiki-ui.workspace = true
+image.workspace = true
 interprocess.workspace = true
 jiff.workspace = true
+notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 zxcvbn.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle.workspace = true
 tray-icon.workspace = true
 
 [build-dependencies]
-embed-resource.workspace = true
+hub-stamp.workspace = true
 
 [lints]
 workspace = true

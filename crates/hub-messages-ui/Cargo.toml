@@ -13,14 +13,21 @@ emojis.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
+hub-calls-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
+hub-elements-ui.workspace = true
+hub-emoji.workspace = true
+hub-files-ui.workspace = true
+hub-map-ui.workspace = true
+hub-position.workspace = true
 hub-ui.workspace = true
 image.workspace = true
 jiff.workspace = true
 thumbhash.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+unicode-segmentation = "1.14.0"
 uuid.workspace = true
 
 [lints]

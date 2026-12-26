@@ -5,22 +5,43 @@
 //!
 //! - [`Live`] is one program that runs on the hub: what it shows, what it remembers, and what happens when somebody
 //!   presses something.
-//! - `draw`, `items`, `chart`, `form` and `drawing` draw the parts.
+//! - `draw`, `items`, `chart`, `form` and `drawing` draw the parts, and `design` what the AI has designed itself.
+//! - `on_device` has programs run here, in a page that reaches nothing.
+//! - [`with_figures`] lets any text show diagrams and formulas, which `larger` opens in a window of their own.
+//! - [`links`] keeps links from running programs.
+//! - [`written`] draws what people write to each other, and [`look`] says how text to read looks everywhere.
+//! - [`Screens`] knows all programs of a home, [`additions`] shows what they add to a page of ours, and [`Gallery`] all
+//!   elements that the AI has saved.
 //! - Events, photos and other things of the home are drawn by the crates they belong to, see [`draws`].
 
+mod additions;
+mod change;
 mod chart;
+mod design;
 mod draw;
 mod drawing;
+mod figures;
 mod form;
+mod gallery;
+mod hug;
 mod items;
+mod larger;
+pub mod links;
 mod live;
+pub mod look;
+mod on_device;
 mod own;
 mod paint;
-mod sure;
+mod screens;
+pub mod written;
 
+pub use additions::{Additions, additions};
+pub use change::{Half, ask_for_change, ask_to_remove};
+pub use figures::{ready, with_figures};
+pub use gallery::Gallery;
 pub use live::{Live, Program, Room};
-pub use own::draws;
-pub use sure::make_sure;
+pub use own::{Pressed, asks, draws, shows_photos};
+pub use screens::{SCREEN, Screens, Whereabouts};
 
 use hub_ui::Icon;
 

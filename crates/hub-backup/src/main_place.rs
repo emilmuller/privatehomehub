@@ -14,7 +14,7 @@ use hub_protocol::{FilesHome, Folder, MoveFiles, Moving, PlaceConfig, clean_name
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use crate::{Backups, TOPIC, disks, settings};
+use crate::{Backups, TOPIC, disks, problem, settings};
 
 /// Next to the settings of the backups, for the same reasons.
 const FILE: &str = "secrets/files.json";
@@ -127,7 +127,7 @@ impl MainPlace {
 }
 
 /// Whether two places are the same, or one is inside of the other.
-fn overlap(one: &PlaceConfig, other: &PlaceConfig) -> bool {
+pub(crate) fn overlap(one: &PlaceConfig, other: &PlaceConfig) -> bool {
     let nested = |a: &str, b: &str| {
         let (a, b) = (format!("{}/", a.trim_matches('/')), format!("{}/", b.trim_matches('/')));
         a == "/" || b == "/" || a.starts_with(&b) || b.starts_with(&a)
@@ -145,6 +145,13 @@ fn overlap(one: &PlaceConfig, other: &PlaceConfig) -> bool {
 }
 
 impl Backups {
+    /// The folders on disks of this computer that the hub cannot do without: its own, and the one with the files if
+    /// that is another one.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        let places = lock(&self.0.main.places);
+        std::iter::once(self.0.data.clone()).chain(places.now.folder().map(Path::to_owned)).collect()
+    }
+
     pub(crate) fn files_home(&self) -> FilesHome {
         let main = &self.0.main;
         let places = lock(&main.places);
@@ -158,9 +165,14 @@ impl Backups {
             moving: places.leaving.as_ref().map(|spot| Moving { from: spot.name.clone(), done, total }),
             problem: match places.now.is_connected() {
                 true => lock(&main.problem).clone(),
-                false => Some("The disk with your files is not connected".into()),
+                false => Some("The disk with your files isn't connected".into()),
             },
         }
+    }
+
+    /// Where files are kept now.
+    pub(crate) fn place_of_files(&self) -> PlaceConfig {
+        lock(&self.0.main.places).now.config(&self.0.data)
     }
 
     pub(crate) fn ensure_main_connected(&self) -> anyhow::Result<()> {
@@ -200,34 +212,35 @@ impl Backups {
             Some(place) => Spot { name: clean_name(&to.name)?, place: Some(place) },
             None => Spot::default(),
         };
+        settings::ensure_secure(&new.config(&self.0.data))?;
         ensure!(
             !new.config(&self.0.data).is_frozen(),
-            "Files take hours to come back from there. It is a good place for a copy, but not for the files themselves"
+            "Restoring files from there takes hours. You can use it for backups, but not as the main storage"
         );
         if let Some(PlaceConfig::Folder(folder)) = &mut new.place {
-            ensure!(folder.path.is_absolute(), "Please give the whole path of the folder");
+            ensure!(folder.path.is_absolute(), "Enter the full path of the folder");
             if !folder.path.ends_with(disks::FILES) {
                 folder.path.push(disks::FILES);
             }
-            ensure!(!folder.path.starts_with(&self.0.data), "That is inside of the hub's own folder");
+            ensure!(!folder.path.starts_with(&self.0.data), "This folder is inside the hub's own folder");
         }
         let config = new.config(&self.0.data);
         let (now, is_moving) = {
             let places = lock(&main.places);
             (places.now.clone(), places.leaving.is_some())
         };
-        ensure!(!overlap(&now.config(&self.0.data), &config), "Your files are there already");
-        ensure!(!is_moving, "Your files are still on their way to {}", now.name);
+        ensure!(!overlap(&now.config(&self.0.data), &config), "Your files are already stored there");
+        ensure!(!is_moving, "Your files are still being moved to {}", now.name);
         for target in &self.settings().targets {
             ensure!(
                 !overlap(&target.place, &config),
-                "Your copy \"{}\" is there. The files themselves have to be somewhere else",
+                "Your backup \"{}\" is there. Choose a different place for your files",
                 target.name
             );
         }
 
         if let PlaceConfig::Folder(folder) = &config {
-            tokio::fs::create_dir_all(&folder.path).await.context("The hub may not write there")?;
+            tokio::fs::create_dir_all(&folder.path).await?;
             let path = folder.path.clone();
             let free = tokio::task::spawn_blocking(move || disks::free(&path)).await??;
             let needed = self.0.files.store().list().await?.iter().map(|(_, len)| len).sum::<u64>();
@@ -235,7 +248,7 @@ impl Backups {
                 let gigabytes = |bytes: u64| bytes.div_ceil(1_000_000_000);
                 ensure!(
                     free > needed + ROOM.min(needed / 10),
-                    "There is not enough room. Your files need {} GB, and {} GB are free",
+                    "There isn't enough space. Your files need {} GB, and {} GB are free",
                     gigabytes(needed),
                     free / 1_000_000_000
                 );
@@ -243,8 +256,11 @@ impl Backups {
         }
         self.try_out(&config).await?;
         if let Some(folder) = new.folder() {
-            tokio::fs::write(folder.join(MARK), "The files of a Private Home Hub. It looks after this folder.\n")
-                .await?;
+            tokio::fs::write(
+                folder.join(MARK),
+                "The files of a Private Home Hub. Don't change anything in this folder.\n",
+            )
+            .await?;
         }
 
         // Written down first. Otherwise nobody would know where new files are if the hub stopped right after this.
@@ -267,8 +283,8 @@ impl Backups {
             let places = lock(&main.places);
             (places.now.clone(), places.leaving.clone())
         };
-        let before = leaving.clone().context("Your files have arrived already")?;
-        ensure!(before.is_connected(), "The disk they come from is not connected");
+        let before = leaving.clone().context("Your files have already been moved")?;
+        ensure!(before.is_connected(), "The disk with your files isn't connected");
         self.settle(Places { now: before.clone(), leaving: Some(now.clone()) })?;
         if let Err(error) = self.0.files.store().move_to(&before.config(&self.0.data)).await {
             self.settle(Places { now, leaving })?;
@@ -283,11 +299,11 @@ impl Backups {
     /// Writes, reads and deletes something, as the hub will do all the time.
     async fn try_out(&self, config: &PlaceConfig) -> anyhow::Result<()> {
         let store = Store::open(config, self.scratch()).await?;
-        let (key, words) = (Key::generate()?, b"Is anybody there?");
+        let (key, words) = (Key::generate()?, b"Is anyone there?");
         let stored = store.put(&key, futures::stream::iter([Ok(words.as_slice().into())]).boxed()).await?;
         let mut read = store.read(&stored.id, &key, 0..u64::MAX).await?;
-        let first = read.next().await.context("What the hub wrote there cannot be read")??;
-        ensure!(first.as_ref() == words, "What the hub wrote there came back different");
+        let first = read.next().await.context("The hub can't read back what it wrote there")??;
+        ensure!(first.as_ref() == words, "The hub read back something different from what it wrote there");
         store.delete(&stored.id).await?;
         Ok(())
     }
@@ -309,12 +325,12 @@ impl Backups {
                 main.wake.notified().await;
                 continue;
             }
-            let problem = self.carry().await.err().map(|error| format!("{error:#}"));
-            let failed = problem.is_some();
-            if let Some(problem) = &problem {
-                tracing::warn!("Moving the files did not finish: {problem}");
-            }
-            *lock(&main.problem) = problem;
+            let error = self.carry().await.err();
+            let failed = error.is_some();
+            *lock(&main.problem) = error.map(|error| {
+                tracing::warn!("Moving the files did not finish: {error:#}");
+                problem(&error, &self.place_of_files())
+            });
             self.0.live.tell(To::Everyone, TOPIC);
             if failed {
                 let _ = tokio::time::timeout(LATER, main.wake.notified()).await;
@@ -328,7 +344,7 @@ impl Backups {
         let main = &self.0.main;
         self.ensure_main_connected()?;
         let is_there = lock(&main.places).leaving.as_ref().is_none_or(Spot::is_connected);
-        ensure!(is_there, "The disk that some of your files are still on is not connected");
+        ensure!(is_there, "The disk that still has some of your files isn't connected");
         let told = Mutex::new(Instant::now());
         let store = self.0.files.store();
         let damaged = store

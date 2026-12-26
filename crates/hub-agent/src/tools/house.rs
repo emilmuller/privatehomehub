@@ -1,0 +1,316 @@
+//! Lamps, heating, locks and whatever else plugins know in the house. See `hub-plugins`.
+
+use std::time::Duration;
+
+use futures::{StreamExt, stream};
+use hub_protocol::{
+    ai::Area,
+    changes::{ChangedThing, How, Said},
+    house::{Command, Device},
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::{Failure, Job, Output, Request, Sent, Work, capital};
+use crate::{account::Account, backs::Back};
+
+pub const USE_DEVICES: &str = "use_devices";
+const AT_ONCE: usize = 8;
+/// Until a device has usually done what it should and said so.
+const A_MOMENT: Duration = Duration::from_millis(1200);
+
+#[derive(Deserialize, JsonSchema)]
+pub struct UseInput {
+    /// What you do, in a few words of the person's language, such as: turning off the lights downstairs. They see it.
+    what: String,
+    orders: Vec<Order>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Order {
+    /// Names or ids of devices. Leave it out for all of a room, a kind or both.
+    #[serde(default)]
+    devices: Vec<String>,
+    #[serde(default)]
+    room: Option<String>,
+    /// light, switch, climate, cover, lock, alarm, media, fan, vacuum, mower, valve, scene or setting.
+    #[serde(default)]
+    kind: Option<String>,
+    /// One of the commands that the device can do.
+    #[serde(rename = "do")]
+    does: String,
+    /// For level a number from 0 to 100, for target a number in its unit, for warmth kelvin, for color such as
+    /// #ffb46b, for mode one of its modes.
+    #[serde(default)]
+    to: Option<To>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum To {
+    Number(f64),
+    Text(String),
+}
+
+fn same(one: &str, other: &str) -> bool {
+    one.trim().to_lowercase() == other.trim().to_lowercase()
+}
+
+/// Which devices should do what. Fails if one of them is not there or cannot do it, before anything happens.
+fn plan(all: &[Device], orders: &[Order]) -> Result<Vec<(Device, Command)>, Failure> {
+    let mut plan: Vec<(Device, Command)> = Vec::new();
+    for order in orders {
+        let to = match &order.to {
+            None => Value::Null,
+            Some(To::Number(number)) => (*number).into(),
+            Some(To::Text(text)) => text.as_str().into(),
+        };
+        let is_there = |device: &&Device| {
+            let kind = serde_json::to_value(device.kind).unwrap_or_default();
+            order.room.as_ref().is_none_or(|room| device.room.as_ref().is_some_and(|known| same(known, room)))
+                && order.kind.as_ref().is_none_or(|wanted| kind.as_str().is_some_and(|kind| same(kind, wanted)))
+        };
+        let place = order.room.as_deref().map(|room| format!(" in {room}")).unwrap_or_default();
+        let mut found: Vec<&Device> = Vec::new();
+        if order.devices.is_empty() {
+            if order.room.is_none() && order.kind.is_none() {
+                return Err(Failure("Say which devices, or a room or kind".into()));
+            }
+            found.extend(all.iter().filter(is_there).filter(|device| !device.hidden && device.can(&order.does)));
+            if found.is_empty() {
+                return Err(Failure(format!("There is nothing{place} that can do “{}”", order.does)));
+            }
+        }
+        for name in &order.devices {
+            let known: Vec<_> = match name.trim().parse::<uuid::Uuid>() {
+                Ok(id) => all.iter().filter(|device| device.id == id).collect(),
+                Err(_) => all.iter().filter(is_there).filter(|device| same(&device.name, name)).collect(),
+            };
+            match known[..] {
+                [one] => found.push(one),
+                [] => {
+                    let small = name.to_lowercase();
+                    let near = all.iter().filter(|device| device.name.to_lowercase().contains(&small)).take(8);
+                    let near = near.map(|device| device.name.as_str()).collect::<Vec<_>>().join(", ");
+                    let near =
+                        if near.is_empty() { "Look into house_devices".into() } else { format!("There is {near}") };
+                    return Err(Failure(format!("There is no device called “{name}”{place}. {near}")));
+                }
+                _ => {
+                    let several = known
+                        .iter()
+                        .map(|device| format!("{} in {}", device.id, device.room.as_deref().unwrap_or("no room")));
+                    let several = several.collect::<Vec<_>>().join(", ");
+                    return Err(Failure(format!("Several are called “{name}”, so use an id: {several}")));
+                }
+            }
+        }
+        for device in found {
+            let command = Command { name: order.does.trim().to_lowercase(), to: to.clone() };
+            plan.push((device.clone(), command.check(device).map_err(Failure)?));
+        }
+    }
+    if plan.is_empty() { Err(Failure("There is nothing to do".into())) } else { Ok(plan) }
+}
+
+/// What brings a device back to how it is now, after this command. None if nothing does.
+fn way_back(device: &Device, command: &Command) -> Option<Vec<Command>> {
+    let to = |name: &str, value: Option<f64>| Some(vec![Command::to(name, value?)]);
+    let old = match command.name.as_str() {
+        "on" | "off" | "level" | "open" | "close" => {
+            let (on, off) = if device.can("open") { ("open", "close") } else { ("on", "off") };
+            match (device.is_on?, device.level.filter(|_| device.can("level"))) {
+                (true, Some(level)) => vec![Command::to("level", level)],
+                (true, None) => vec![Command::new(on)],
+                (false, _) => vec![Command::new(off)],
+            }
+        }
+        "target" => to("target", device.target)?,
+        "warmth" => to("warmth", device.details.warmth)?,
+        "color" => vec![Command::to("color", device.details.color.clone()?)],
+        "mode" => vec![Command::to("mode", device.mode.clone()?)],
+        _ => return None,
+    };
+    let is_possible = |command: &Command| device.can(&command.name) && !device.needs_care(&command.name);
+    old.iter().all(is_possible).then_some(old)
+}
+
+/// Such as "On" or "Level 40", for people.
+fn in_words(command: &Command) -> Said {
+    let name = capital(&command.name.replace('_', " "));
+    match &command.to {
+        Value::Null => name.into(),
+        Value::String(value) => format!("{name} {value}").into(),
+        value => format!("{name} {value}").into(),
+    }
+}
+
+pub struct UseDevices;
+
+impl Job for UseDevices {
+    type Input = UseInput;
+    const NAME: &'static str = USE_DEVICES;
+    const ABOUT: &'static str = "Does something with devices in the house, as many as you like in one call: lamps, \
+        heating, blinds, locks, speakers, scenes. What there is and how it is now is in house_devices in home, together \
+        with entities, and its column can has the commands each one understands. Just do it when someone asks. The hub asks them automatically for what needs care, such as opening a lock. It answers with how the devices are \
+        afterwards. To do something later or when something happens, such as when a door stays open, plan it with \
+        create_schedule.";
+    const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Devices);
+
+    fn title(input: &Self::Input) -> String {
+        input.what.clone()
+    }
+
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        let plan = plan(&work.account.hub.plugins.devices().await?, &input.orders)?;
+        let careful: Vec<_> = plan.iter().filter(|(device, command)| device.needs_care(&command.name)).collect();
+        if careful.is_empty() {
+            return Ok(None);
+        }
+        let key = careful.iter().map(|(device, command)| format!("{}={}", device.id, command.name));
+        let lines = careful.iter().map(|(device, command)| {
+            let room = device.room.as_deref().map(|room| format!(" ({room})")).unwrap_or_default();
+            format!("{}{room}: {}", device.name, command.name)
+        });
+        Ok(Some(Request {
+            keys: vec![format!("house:{}", key.collect::<Vec<_>>().join(","))],
+            question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
+            details: lines.collect::<Vec<_>>().join("\n"),
+            can_always: false,
+            always: None,
+        }))
+    }
+
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let plugins = &work.account.hub.plugins;
+        let abilities = plugins.abilities();
+        let plan = plan(&plugins.devices().await?, &input.orders)?;
+        let sent = plan.iter().filter_map(|(device, command)| {
+            let ability = abilities.iter().find(|ability| ability.plugin == device.plugin)?;
+            let what = format!("{}: {}", device.name, command.name);
+            (!ability.reaches.is_empty()).then(|| Sent { to: ability.reaches.join(", "), what })
+        });
+        Ok(sent.collect())
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        let plugins = &work.account.hub.plugins;
+        let plan = plan(&plugins.devices().await?, &input.orders)?;
+        for (device, command) in &plan {
+            match way_back(device, command) {
+                Some(commands) => {
+                    let (was, now) = (commands.first().map(in_words), in_words(command));
+                    let told =
+                        ChangedThing::new(How::Changed, "device", device.id, &*device.name).with("State", was, now);
+                    work.can_go_back(Back::Device { id: device.id, commands }, vec![told]).await?;
+                }
+                None if work.is_unasked() => {
+                    let what = format!("“{}” cannot be undone for {}", command.name, device.name);
+                    return Err(Failure(format!("{what}, so suggest it instead.")));
+                }
+                None => {}
+            }
+        }
+        let done = stream::iter(plan)
+            .map(|(device, command)| async move {
+                let done = plugins.use_device(device.id, command, true).await;
+                (device, done.map_err(|error| error.to_string()))
+            })
+            .buffered(AT_ONCE)
+            .collect::<Vec<_>>()
+            .await;
+        if done.iter().all(|(_, done)| done.is_err()) {
+            let why =
+                done.iter().filter_map(|(device, done)| Some(format!("{}: {}", device.name, done.as_ref().err()?)));
+            return Err(Failure(why.collect::<Vec<_>>().join("\n")));
+        }
+        tokio::time::sleep(A_MOMENT).await;
+        let now = plugins.devices().await?;
+        let lines = done.iter().map(|(device, done)| match done {
+            Err(why) => format!("{}: failed: {why}", device.name),
+            Ok(()) => describe(now.iter().find(|known| known.id == device.id).unwrap_or(device)),
+        });
+        Ok(lines.collect::<Vec<_>>().join("\n").into())
+    }
+}
+
+/// How it is, on one line.
+fn describe(device: &Device) -> String {
+    let unit = device.unit.as_deref().unwrap_or_default();
+    let known = [
+        (!device.reachable).then(|| "offline".to_owned()),
+        device.state.clone(),
+        device.level.map(|level| format!("level {level}")),
+        device.value.map(|value| format!("is at {value} {unit}")),
+        device.target.map(|target| format!("target {target} {unit}")),
+        device.mode.as_ref().map(|mode| format!("mode {mode}")),
+        device.details.color.clone(),
+        device.details.warmth.map(|warmth| format!("{warmth} K")),
+        device.details.title.as_ref().map(|title| format!("plays “{title}”")),
+    ];
+    let known = known.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    format!("{}: {}", device.name, if known.is_empty() { "done" } else { known.trim_end() })
+}
+
+/// The devices by room, without how they are, because that changes all the time.
+pub async fn known(account: &Account) -> Option<String> {
+    const MOST: usize = 6000;
+    let devices = account.hub.plugins.devices().await.ok()?;
+    let mut rooms = std::collections::BTreeMap::<&str, Vec<String>>::new();
+    for device in devices.iter().filter(|device| !device.hidden && !device.minor) {
+        let kind = serde_json::to_value(device.kind).unwrap_or_default();
+        let kind = device.what.as_deref().or(kind.as_str()).unwrap_or_default().to_owned();
+        rooms.entry(device.room.as_deref().unwrap_or("No room")).or_default().push(format!("{} ({kind})", device.name));
+    }
+    if rooms.is_empty() {
+        return None;
+    }
+    let lines: Vec<_> = rooms.iter().map(|(room, devices)| format!("- {room}: {}", devices.join(", "))).collect();
+    let text = lines.join("\n");
+    Some(if text.len() <= MOST {
+        text
+    } else {
+        let counts = rooms.iter().map(|(room, devices)| format!("{room} ({})", devices.len()));
+        format!("There are many, see house_devices. By room: {}", counts.collect::<Vec<_>>().join(", "))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn house() -> Vec<Device> {
+        let device = |id: u128, name: &str, room: &str, kind: &str, can: &[&str]| {
+            serde_json::from_value(json!({
+                "id": uuid::Uuid::from_u128(id), "plugin": uuid::Uuid::nil(), "name": name, "room": room, "kind": kind,
+                "can": can, "reachable": true, "changed_at": "2026-12-24T12:00:00Z",
+            }))
+            .unwrap()
+        };
+        vec![
+            device(1, "Ceiling", "Kitchen", "light", &["on", "off", "level"]),
+            device(2, "Ceiling", "Hall", "light", &["on", "off"]),
+            device(3, "Blinds", "Kitchen", "cover", &["open", "close"]),
+        ]
+    }
+
+    #[test]
+    fn orders_reach_the_right_devices() {
+        let order = |order: Value| {
+            let orders = [Order::deserialize(order).unwrap()];
+            let plan = plan(&house(), &orders).map_err(|failure| failure.0)?;
+            Ok::<_, String>(plan.iter().map(|(device, _)| device.id.as_u128()).collect::<Vec<_>>())
+        };
+        assert_eq!(order(json!({ "kind": "light", "do": "off" })), Ok(vec![1, 2]));
+        assert_eq!(order(json!({ "room": "kitchen", "do": "off" })), Ok(vec![1]));
+        assert_eq!(order(json!({ "devices": ["ceiling"], "room": "Hall", "do": "off" })), Ok(vec![2]));
+        assert!(order(json!({ "devices": ["Ceiling"], "do": "off" })).unwrap_err().contains("use an id"));
+        assert!(order(json!({ "devices": ["Blind"], "do": "open" })).unwrap_err().contains("There is Blinds"));
+        assert!(order(json!({ "devices": ["Blinds"], "do": "level", "to": 5 })).unwrap_err().contains("cannot do"));
+        assert!(order(json!({ "do": "off" })).is_err());
+    }
+}

@@ -24,6 +24,8 @@ pub struct AppOfUser {
     pub user_id: Uuid,
     pub person_id: Uuid,
     pub username: String,
+    /// What the app is called.
+    pub name: String,
     pub allowed: Allowed,
 }
 
@@ -163,11 +165,11 @@ impl Vault {
 
     /// Finds the app a password or an access token belongs to and notes that it was used.
     pub async fn app_for_secret(&self, secret: &str) -> Result<Option<AppOfUser>> {
-        type Found = (Uuid, Uuid, Uuid, String, Json<Allowed>, bool);
+        type Found = (Uuid, Uuid, Uuid, String, String, Json<Allowed>, bool);
         let row: Option<Found> = sqlx::query_as(
-            "select a.id, a.user_id, u.person_id, u.username, a.allowed,
+            "select a.id, a.user_id, u.person_id, u.username, a.name, a.allowed,
                     coalesce(a.last_used_at > now() - interval '1 minute', false) as used_recently
-             from app_secrets s join apps a on a.id = s.app_id join users u on u.id = a.user_id
+             from app_secrets s join apps a on a.id = s.app_id join accounts u on u.id = a.user_id
              where (s.secret_hash = $1 and s.purpose = 'access' or s.secret_hash = $2 and s.purpose = 'password')
                and (s.expires_at is null or s.expires_at > now())",
         )
@@ -175,12 +177,14 @@ impl Vault {
         .bind(hash_secret(&tidy_password(secret)).as_slice())
         .fetch_optional(&self.pool)
         .await?;
-        let Some((app_id, user_id, person_id, username, Json(allowed), used_recently)) = row else { return Ok(None) };
+        let Some((app_id, user_id, person_id, username, name, Json(allowed), used_recently)) = row else {
+            return Ok(None);
+        };
         if !used_recently {
             sqlx::query("update apps set last_used_at = now() where id = $1").bind(app_id).execute(&self.pool).await?;
             self.apps_changed(user_id);
         }
-        Ok(Some(AppOfUser { app_id, user_id, person_id, username, allowed }))
+        Ok(Some(AppOfUser { app_id, user_id, person_id, username, name, allowed }))
     }
 
     /// Works at once, also for tokens the app already has.

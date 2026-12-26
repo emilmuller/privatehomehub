@@ -3,13 +3,16 @@
 
 mod aside;
 mod bar;
+mod commands;
 mod deeds;
 mod grid;
 pub mod habits;
 mod items;
 mod keys;
 mod order;
+mod pages;
 mod places;
+mod preview;
 mod tree;
 
 use std::{
@@ -26,20 +29,21 @@ use gpui_kit::{
     Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, Hit, Loaded, Section, Thing, failure, keep_in, now_showing, on_change, online, open,
-    open_tab, open_window, show, show_and, words,
+    Account, DraggedFiles, InTab, Loaded, Section, Taker, Thing, failure, keep_in, on_change, online, open, open_tab,
+    open_window, show, show_and, soon, words,
 };
 use hub_client::{
     Error, Session,
-    protocol::{File, FileKind, Space, WallPhoto},
+    protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
-use hub_ui::{ActiveStyle, Icon, Lasso, Notice, Tone, page_width, screen, side_width};
+use hub_ui::{
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Tone, is_text, list_room,
+    on_page, page_width, side_width, smooth, wide, with_list,
+};
 use uuid::Uuid;
 
 use crate::{
-    chosen::Chosen,
-    cover::follow,
-    motion::Rise,
+    bring::save,
     pictures::{Pictures, open_file},
     uploads::Uploads,
     viewer::{Viewer, ViewerEvent},
@@ -47,19 +51,32 @@ use crate::{
 use bar::Typing;
 use habits::{Habits, View};
 use places::{Folders, Where};
+use preview::Preview;
 
 pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window, cx| {
     let page = keep_in(window, cx, Explorer::new);
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
+.about("Documents and folders on your hub")
 .size(SIZE.0, SIZE.1)
-.tabbed()
 .things(thing)
-.creates("Folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
-.finds(find_everywhere);
+.takes(|_, _| {
+    vec![Taker::new(Icon::Folder, "Files", "Upload to your private files", |paths, cx| save(paths, None, cx))]
+})
+.creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
+.opens(|thing, _| {
+    let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
+    Some(Rc::new(move |_, cx| open_by_id(file, cx)))
+});
 
 const SIZE: (f32, f32) = (1100., 740.);
+
+/// Opens the files of a group, or of whoever else can see them.
+pub fn show_files(space: Audience, cx: &mut App) {
+    let place = thing_at(Where::Top(space), cx);
+    show(place, cx);
+}
 
 /// A place in the files, for a window or a tab.
 fn thing(place: &str, cx: &mut App) -> Option<Thing> {
@@ -74,13 +91,13 @@ fn thing_at(place: Where, cx: &mut App) -> Thing {
             keep_in(window, cx, |window, cx| Explorer::at(place.clone(), window, cx))
         }
     };
-    Thing::new(key_of(&place), name, place.icon(), SIZE, make).tabbed()
+    Thing::new(key_of(&place), name, place.icon(), SIZE, make)
 }
 
 /// The household is where the section begins, and nobody comes back to a search.
 fn key_of(place: &Where) -> SharedString {
     match place {
-        Where::Top(Space::Household) | Where::Found(_) => FILES.id.into(),
+        Where::Top(Audience::Home) | Where::Found(_) => FILES.id.into(),
         place => format!("{}:{}", FILES.id, place.key()).into(),
     }
 }
@@ -111,14 +128,21 @@ pub struct Explorer {
     seen: HashMap<Where, Arc<Vec<File>>>,
     loading: bool,
     outdated: bool,
-    arrived: Rise,
-    waiting: Rise,
+    /// To where somebody wants to go, while that is on its way.
+    going: Option<(Where, Task<()>)>,
     folders: Entity<Folders>,
     habits: Entity<Habits>,
     /// The folders whose insides the tree shows.
     unfolded: HashSet<Where>,
+    just_folded: JustClosed<Where>,
+    /// The keys of the tree.
+    tree_keys: ListKeys,
+    /// The folder that was opened with its pin over the tree, and not in the tree.
+    from_pin: Option<Uuid>,
     /// How many are next to each other, for the arrow keys.
     columns: usize,
+    /// What the list says about each file, after its name.
+    with_columns: Option<Vec<order::Column>>,
     chosen: Chosen,
     /// Things to choose as soon as they are here.
     expected: Vec<Uuid>,
@@ -126,20 +150,25 @@ pub struct Explorer {
     unnamed: Option<Uuid>,
     renaming: Option<Renaming>,
     lasso: Option<Lasso<Uuid>>,
-    /// Whether the last press was on something.
-    on_item: bool,
     /// The letters somebody types to get to a file.
     letters: (String, Instant),
     /// The path while somebody types it.
     typing: Option<Typing>,
     /// On its way to be opened by another program.
     opening: Option<Uuid>,
-    /// The first lines of the file that is shown at the side.
-    lines: Option<(Uuid, Option<SharedString>)>,
+    /// The first lines of the file that is shown at the side, with its size and when it was changed.
+    lines: Option<((Uuid, u64, jiff::Timestamp), Option<SharedString>)>,
+    /// What is in the document that is shown at the side, and whether all of it is shown.
+    enclosed: Option<(Uuid, Arc<Vec<File>>)>,
+    all_enclosed: bool,
     viewer: Option<Entity<Viewer>>,
+    /// The file that is shown large above the others.
+    preview: Option<Preview>,
     search: Entity<InputState>,
     searching: Option<Task<()>>,
     scroll: UniformListScrollHandle,
+    /// Where each file goes when the order changes.
+    order: Order<Uuid>,
     pictures: Entity<Pictures>,
     uploads: Entity<Uploads>,
     trouble: Option<SharedString>,
@@ -148,12 +177,15 @@ pub struct Explorer {
     saying: Option<Task<()>>,
     /// What the tab says, so that it hears only of changes.
     told: Option<(SharedString, SharedString)>,
+    /// Whether something was cut or copied that can be put here. Asking the system for that takes time, so it is only
+    /// done when somebody comes back from another program.
+    has_held: bool,
     focus: FocusHandle,
 }
 
 impl Explorer {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::at(Where::Top(Space::Household), window, cx)
+        Self::at(Where::Top(Audience::Home), window, cx)
     }
 
     fn at(here: Where, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -162,7 +194,7 @@ impl Explorer {
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.search_soon(window, cx),
             InputEvent::PressEnter { .. } => window.focus(&this.focus, cx),
-            _ => {}
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
         })
         .detach();
         let uploads = Uploads::of(cx);
@@ -180,34 +212,49 @@ impl Explorer {
             seen: HashMap::new(),
             loading: false,
             outdated: false,
-            arrived: Rise::now(180),
-            waiting: Rise::now(1200),
+            going: None,
             folders,
             habits,
-            unfolded: HashSet::from([Where::Top(Space::Household), Where::Top(Space::Private)]),
+            unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
+            just_folded: JustClosed::default(),
+            tree_keys: ListKeys::new(cx),
+            from_pin: None,
             columns: 1,
+            with_columns: None,
             chosen: Chosen::default(),
             expected: Vec::new(),
             unnamed: None,
             renaming: None,
             lasso: None,
-            on_item: false,
             letters: (String::new(), Instant::now()),
             typing: None,
             opening: None,
             lines: None,
+            enclosed: None,
+            all_enclosed: false,
             viewer: None,
+            preview: None,
             search,
             searching: None,
             scroll: UniformListScrollHandle::new(),
-            pictures: follow(cx),
+            order: Order::default(),
+            pictures: Pictures::of(cx),
             uploads,
             trouble: None,
             said: None,
             saying: None,
             told: None,
+            has_held: false,
             focus,
         };
+        this.has_held = this.can_paste(cx);
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.has_held = this.can_paste(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         this.load(cx);
         on_change(cx, &["files"], |this, cx| this.load(cx));
         this
@@ -315,7 +362,10 @@ impl Explorer {
         // What was found belongs to a word that is gone then.
         if !matches!(self.here, Where::Found(_)) || !matches!(to, Where::Found(_)) {
             let step = self.step_here();
-            self.back.push(step);
+            // They may still be on their way from here to somewhere else.
+            if self.back.last().is_none_or(|last| last.place != step.place) {
+                self.back.push(step);
+            }
         }
         self.ahead.clear();
         // Up, the folder that somebody comes from is chosen.
@@ -347,7 +397,30 @@ impl Explorer {
         }
     }
 
+    /// Goes there as soon as it's known what is there. Until then, everything stays as it is.
     fn arrive(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        if self.seen.contains_key(&step.place) {
+            self.going = None;
+            return self.turn_to(step, window, cx);
+        }
+        let space = self.folders.read(cx).target(&step.place).map(|target| target.space);
+        let answer = online(cx, fetch(Account::session(cx), step.place.clone(), space));
+        let to = step.place.clone();
+        let going = cx.spawn_in(window, async move |this, cx| {
+            let answer = soon(answer, cx).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Ok(Ok(files)) = answer {
+                    this.seen.insert(step.place.clone(), Arc::new(files));
+                }
+                this.turn_to(step, window, cx);
+            });
+        });
+        self.going = Some((to, going));
+        // The tree shows at once where they go.
+        cx.notify();
+    }
+
+    fn turn_to(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_typing(window, cx);
         self.renaming = None;
         self.searching = None;
@@ -356,12 +429,11 @@ impl Explorer {
             self.search.update(cx, |search, cx| search.set_value(word, window, cx));
         }
         self.here = step.place;
+        self.going = None;
         self.trouble = None;
         self.said = None;
         self.lines = None;
         self.chosen.clear();
-        self.arrived = Rise::now(180);
-        self.waiting = Rise::now(1200);
         self.scroll = UniformListScrollHandle::new();
         self.scroll.0.borrow().base_handle.set_offset(step.scrolled);
         // The tree opens up to where somebody is, and leaves open what they opened.
@@ -374,7 +446,10 @@ impl Explorer {
             None => self.shown = Loaded::Loading,
         }
         self.load(cx);
-        window.focus(&self.focus, cx);
+        // Whoever goes through the tree with the keys goes on there.
+        if !self.tree_keys.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 
@@ -397,14 +472,7 @@ impl Explorer {
                     // What was found before stays until there is something new.
                     this.here = Where::Found(text);
                 } else {
-                    let step = this.step_here();
-                    this.back.push(step);
-                    this.ahead.clear();
-                    this.here = Where::Found(text);
-                    this.waiting = Rise::now(1200);
-                    this.shown = Loaded::Loading;
-                    this.scroll = UniformListScrollHandle::new();
-                    this.chosen.clear();
+                    return this.go(Where::Found(text), window, cx);
                 }
                 this.load(cx);
                 cx.notify();
@@ -412,7 +480,8 @@ impl Explorer {
         }));
     }
 
-    /// Opens something: a folder here, a photo large, and everything else in the program somebody likes to use for it.
+    /// Opens something: a folder here, a photo large, a text in a window of its own, and everything else in the program
+    /// somebody likes to use for it.
     fn click(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
         match file.kind {
             // Nothing in the trash opens. The menu says what can be done.
@@ -421,44 +490,39 @@ impl Explorer {
                 self.folders.update(cx, |folders, _| folders.learn(file));
                 self.go(Where::Folder(file.id), window, cx);
             }
-            FileKind::Photo if file.has_preview => self.look_at(file.id, window, cx),
-            _ if open::is_program(&file.name) => self.save(vec![file.clone()], cx),
+            _ if file.is_picture() && file.has_preview => self.look_at(self.files().to_vec(), file.id, window, cx),
+            _ if !open::can_open(&file.name) => self.save(vec![file.clone()], window, cx),
             _ => self.open(file, cx),
         }
     }
 
-    fn look_at(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let photos: Vec<WallPhoto> = self.files().iter().filter_map(as_photo).collect();
+    /// Shows one picture of these large. The others are next to it.
+    fn look_at(&mut self, files: Vec<File>, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let photos: Vec<WallPhoto> = files.iter().filter_map(as_photo).collect();
         let Some(index) = photos.iter().position(|photo| photo.id == id) else { return };
-        let people = online(cx, {
-            let session = Account::session(cx);
-            async move { session.people().await }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let people = people.await.unwrap_or_default().into_iter().map(|person| person.person).collect();
-            this.update_in(cx, |this, window, cx| {
-                let viewer = cx.new(|cx| Viewer::new(Arc::new(photos), index, None, people, window, cx));
-                cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
-                    if matches!(event, ViewerEvent::Closed) {
-                        this.viewer = None;
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    }
-                })
-                .detach();
-                this.viewer = Some(viewer);
+        let viewer = cx.new(|cx| Viewer::new(Arc::new(photos), index, None, window, cx));
+        cx.subscribe_in(&viewer, window, |this, _, event, window, cx| {
+            if matches!(event, ViewerEvent::Closed) {
+                this.viewer = None;
+                window.focus(&this.focus, cx);
                 cx.notify();
-            })
+            }
         })
         .detach();
+        self.viewer = Some(viewer);
+        cx.notify();
     }
 
     fn open(&mut self, file: &File, cx: &mut Context<Self>) {
         if self.opening.is_some() {
             return;
         }
-        self.opening = Some(file.id);
         let opened = open_file(file, cx);
+        self.wait_for(file.id, opened, cx);
+    }
+
+    fn wait_for(&mut self, file: Uuid, opened: Task<Result<(), Error>>, cx: &mut Context<Self>) {
+        self.opening = Some(file);
         cx.spawn(async move |this, cx| {
             let opened = opened.await;
             this.update(cx, |this, cx| {
@@ -492,7 +556,7 @@ impl Explorer {
     }
 
     fn whole_room(&self, window: &Window, cx: &App) -> f32 {
-        page_width(window, cx).as_f32() - side_width(TREE.0, TREE.1, cx)
+        page_width(window, cx).as_f32() - list_room(TREE.0, TREE.1, window, cx)
     }
 
     /// How wide the files can be, next to the tree and to what is shown at the side.
@@ -502,59 +566,61 @@ impl Explorer {
     }
 
     fn has_aside(&self, window: &Window, cx: &App) -> bool {
-        // In a narrow window the files need all there is.
-        self.habits.read(cx).aside() && page_width(window, cx) > px(760.)
+        self.habits.read(cx).aside() && self.can_have_aside(window, cx)
+    }
+
+    /// In a narrow window the files need all there is.
+    fn can_have_aside(&self, window: &Window, cx: &App) -> bool {
+        page_width(window, cx) > wide(760.)
+    }
+}
+
+/// What people look for by date: when it was last changed, or for photos when they came.
+pub(crate) fn date_of(file: &File) -> jiff::Timestamp {
+    match file.kind {
+        FileKind::File | FileKind::Part | FileKind::Enclosed => file.taken_at,
+        FileKind::Folder | FileKind::Photo | FileKind::Video => file.added_at,
     }
 }
 
 pub fn as_photo(file: &File) -> Option<WallPhoto> {
-    matches!(file.kind, FileKind::Photo | FileKind::Video).then(|| WallPhoto {
-        id: file.id,
-        space: file.space,
-        video: file.kind == FileKind::Video,
-        seconds: file.seconds,
-        width: file.width,
-        height: file.height,
-        taken_at: file.taken_at,
-        glimpse: file.glimpse.clone(),
-    })
+    WallPhoto::of(file)
 }
 
-/// For the search for everything: files, and photos by what is on them.
-fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let (session, words) = (Account::session(cx), words.to_owned());
-    let answer = online(cx, async move { session.search(None, &words).await });
-    cx.spawn(async move |_| {
-        let Ok(found) = answer.await else { return Vec::new() };
-        let hits = found.files.into_iter().take(8).map(|file| Hit {
-            icon: icon_of(&file),
-            color: None,
-            title: file.name.clone().into(),
-            note: match file.kind {
-                FileKind::Folder => "Folder".into(),
-                FileKind::File => words::size(file.size as i64).into(),
-                _ => words::ago(file.taken_at).into(),
-            },
-            open: Rc::new(move |_, cx| open_from_anywhere(&file, cx)),
-        });
-        hits.collect()
+/// What stands for a file among others: the photo itself, or the first page of a document.
+fn picture_of(file: &File) -> Option<WallPhoto> {
+    file.has_preview.then(|| WallPhoto::first_page(file))
+}
+
+/// Opens a file of which only the id is known.
+fn open_by_id(file: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.file(file).await });
+    cx.spawn(async move |cx| {
+        if let Ok(file) = answer.await {
+            cx.update(|cx| open_from_anywhere(&file, cx));
+        }
     })
+    .detach();
 }
 
 /// Opens a file from anywhere in the app.
 pub fn open_from_anywhere(file: &File, cx: &mut App) {
-    if file.kind == FileKind::Photo && file.has_preview {
+    if file.is_picture() && file.has_preview {
         return crate::viewer::reopen(&file.id.to_string(), cx);
     }
     if file.kind == FileKind::Folder {
         return show(thing_at(Where::Folder(file.id), cx), cx);
+    }
+    if is_text(&file.name) {
+        return open_file(file, cx).detach();
     }
     let file = file.clone();
     // It is also chosen where it lies, so that somebody sees where that is.
     let around = thing_at(Where::around(&file), cx);
     let open = move |window: &mut Window, cx: &mut App| {
         keep_in(window, cx, Explorer::new).update(cx, |page, cx| {
-            page.expected = vec![file.id];
+            page.expected = vec![file.within.as_ref().map_or(file.id, |within| within.file)];
             page.load(cx);
             page.click(&file, window, cx);
         });
@@ -562,29 +628,64 @@ pub fn open_from_anywhere(file: &File, cx: &mut App) {
     show_and(around, Some(Box::new(open)), cx);
 }
 
+/// Opens the document that something is in.
+pub fn open_document(within: &Within, cx: &mut App) {
+    let (session, document) = (Account::session(cx), within.document);
+    let answer = online(cx, async move { session.file(document).await });
+    cx.spawn(async move |cx| {
+        if let Ok(document) = answer.await {
+            let _ = cx.update(|cx| open_file(&document, cx)).await;
+        }
+    })
+    .detach();
+}
+
+/// Shows where the document lies that something is in.
+pub fn show_document(space: Audience, within: &Within, cx: &mut App) {
+    choose_in(Where::of(space, within.folder), within.file, cx);
+}
+
+/// Shows where a file lies.
+pub fn show_in_folder(file: &File, cx: &mut App) {
+    choose_in(Where::around(file), file.within.as_ref().map_or(file.id, |within| within.file), cx);
+}
+
+fn choose_in(place: Where, file: Uuid, cx: &mut App) {
+    let around = thing_at(place, cx);
+    let choose = move |window: &mut Window, cx: &mut App| {
+        keep_in(window, cx, Explorer::new).update(cx, |page, cx| {
+            page.expected = vec![file];
+            page.load(cx);
+        });
+    };
+    show_and(around, Some(Box::new(choose)), cx);
+}
+
 pub fn icon_of(file: &File) -> Icon {
     match file.kind {
         FileKind::Folder => Icon::Folder,
         FileKind::Photo => Icon::Photos,
         FileKind::Video => Icon::Video,
-        FileKind::File => Icon::File,
+        FileKind::Enclosed if file.is_picture() => Icon::Photos,
+        FileKind::Enclosed if file.is_video() => Icon::Video,
+        FileKind::File | FileKind::Part | FileKind::Enclosed => Icon::File,
     }
 }
 
 fn things(count: usize) -> String {
     match count {
         0 => "Empty".into(),
-        1 => "1 thing".into(),
-        count => format!("{count} things"),
+        1 => "1 item".into(),
+        count => format!("{} items", words::count(count as u64)),
     }
 }
 
 /// `space` is whose folder it is, if that is known.
-async fn fetch(session: Session, place: Where, space: Option<Space>) -> Result<Vec<File>, Error> {
+async fn fetch(session: Session, place: Where, space: Option<Audience>) -> Result<Vec<File>, Error> {
     let (space, parent) = match (place, space) {
         (Where::Trash, _) => return session.trash().await,
         (Where::Recent, _) => return session.recent().await,
-        (Where::Found(text), _) => return Ok(session.search(None, &text).await?.files),
+        (Where::Found(text), _) => return Ok(session.search(None, &text, None).await?.files),
         (Where::Top(space), _) => (space, None),
         (Where::Folder(id), Some(space)) => (space, Some(id)),
         (Where::Folder(id), None) => (session.file(id).await?.space, Some(id)),
@@ -604,21 +705,19 @@ impl Render for Explorer {
         self.name_what_is_new(window, cx);
         let now = (key_of(&self.here), self.folders.read(cx).name(&self.here));
         if self.told.as_ref() != Some(&now) {
-            now_showing(now.0.clone(), now.1.clone(), self.here.icon(), window, cx);
+            InTab::here(window, cx).shows(now.0.clone(), now.1.clone(), self.here.icon(), window, cx);
             self.told = Some(now);
         }
         let style = cx.style();
         let c = style.colors.clone();
-        let arrived = self.arrived.at(window, cx);
+        let preview = self.preview_layer(window, cx);
         let content = self.content(window, cx);
         let target = self.folders.read(cx).target(&self.here);
         let files = div()
             .id("files")
             .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
+            .size_full()
+            .on_background_mouse_down(cx.listener(Self::press_on_nothing))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -637,27 +736,39 @@ impl Render for Explorer {
                         this.drop_on(dragged, target, window, cx);
                     }))
             })
-            .child(div().size_full().opacity(arrived).child(content))
-            .children(self.actions(window, cx));
-        let aside = self.has_aside(window, cx).then(|| self.aside(window, cx));
+            .child(content);
+        let files = match self.has_aside(window, cx) {
+            true => self.aside(window, cx).lay(files, cx),
+            false => div().size_full().child(files),
+        };
         let page = div()
             .id("files-page")
             .relative()
             .size_full()
             .flex()
             .flex_col()
-            .children(self.trouble.clone().map(|words| {
+            .child(smooth("trouble-space").children(self.trouble.clone().map(|words| {
                 let close = cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.trouble = None;
                     cx.notify();
                 });
-                let notice = Notice::new(Tone::Critical, "That did not work").text(words);
+                let notice = Notice::new(Tone::Critical, "Something went wrong").text(words);
                 div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
-            }))
-            .child(div().flex().flex_1().min_h_0().child(files).children(aside))
-            .child(self.status(cx))
-            .child(self.uploads.clone());
-        let screen = screen(self.toolbar(window, cx), page, cx);
+            })))
+            .child(div().flex_1().min_h_0().child(files));
+        let top = self.toolbar(window, cx);
+        let (status, uploads) = (self.status(window, cx), self.uploads.clone());
+        let tree = self.tree(window, cx);
+        let page = div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(top)
+            .child(div().flex_1().min_h_0().w_full().child(page))
+            .child(status)
+            .child(uploads);
+        let whole = with_list(tree, on_page(page), AfterClick::Goes, window, cx);
         div()
             .id("explorer")
             .key_context(keys::CONTEXT)
@@ -685,8 +796,8 @@ impl Render for Explorer {
                     this.go_ahead(window, cx);
                 }),
             )
-            .child(self.tree(window, cx))
-            .child(div().flex_1().min_w_0().h_full().child(screen))
+            .child(whole)
+            .children(preview)
             .children(self.viewer.clone())
     }
 }

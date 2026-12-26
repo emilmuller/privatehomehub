@@ -19,6 +19,10 @@ use crate::{Error, group::SUITE, identity::Identity, state::Member};
 pub enum Purpose {
     Door,
     Copy,
+    /// The key to where somebody is.
+    Position,
+    /// Where somebody is, for the AI of the home.
+    ForAi,
 }
 
 impl Purpose {
@@ -26,6 +30,8 @@ impl Purpose {
         match self {
             Self::Door => b"private home hub chat door v1",
             Self::Copy => b"private home hub chat copy v1",
+            Self::Position => b"private home hub position key v1",
+            Self::ForAi => b"private home hub position for the AI v1",
         }
     }
 }
@@ -46,7 +52,7 @@ pub fn seal<'a>(
             .map_err(|_| Error::Keys)?;
         let mut key = sealed.kem_output.as_slice().to_vec();
         key.extend_from_slice(sealed.ciphertext.as_slice());
-        Ok(SealedKey { account: member.address.account, key: key.into() })
+        Ok(SealedKey { address: member.address, key: key.into() })
     });
     let keys = keys.collect::<Result<_, Error>>()?;
     Ok(Sealed { data: Locker::new(&key).seal(&place, data).into(), keys })

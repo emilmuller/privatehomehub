@@ -1,6 +1,6 @@
 //! Weather calendars. People can have any number of them, each for a place.
 
-use hub_calendar::{Answer, Asked, Provided, Provider};
+use hub_calendar::{Answer, Asked, Provided, Provider, Viewer};
 use hub_dates::sun_on;
 use hub_protocol::{
     Location,
@@ -9,11 +9,10 @@ use hub_protocol::{
 };
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 use crate::WeatherService;
 
-const PLACE: &str = "place";
+pub(crate) const PLACE: &str = "place";
 const SUN: &str = "sun";
 const FROM: &str = "from";
 const UNTIL: &str = "until";
@@ -23,7 +22,7 @@ impl Provider for WeatherService {
         "weather"
     }
 
-    fn about(&self, _: Uuid) -> Answer<'_, ProviderAbout> {
+    fn about(&self, _: Viewer) -> Answer<'_, Vec<ProviderAbout>> {
         let option = |id: &str, name: &str, about: &str, kind| ProviderOption {
             id: id.into(),
             name: name.into(),
@@ -31,38 +30,31 @@ impl Provider for WeatherService {
             kind,
         };
         let options = vec![
-            option(PLACE, "Where", "Such as where you go on holiday", OptionKind::Place { any: "Home".into() }),
-            option(FROM, "From", "Only show it from this day on", OptionKind::Day),
-            option(UNTIL, "Until", "Only show it up to this day", OptionKind::Day),
+            option(PLACE, "Location", "Such as a vacation destination", OptionKind::Place { any: "Home".into() }),
+            option(FROM, "From", "Only show the forecast from this day", OptionKind::Day),
+            option(UNTIL, "Until", "Only show the forecast until this day", OptionKind::Day),
             option(
                 SUN,
                 "Sunrise and sunset",
-                "On every day, also where there is no forecast yet",
+                "For every day, including days without a forecast",
                 OptionKind::Switch { default: false },
             ),
         ];
         let about = ProviderAbout {
             id: "weather".into(),
             name: "Weather".into(),
-            about: "The forecast from Yr, nine days ahead".into(),
+            about: "The nine-day forecast from Yr".into(),
             icon: "🌤".into(),
             options,
+            offer: None,
+            to_add: None,
         };
-        Box::pin(async move { Ok(about) })
+        Box::pin(async move { Ok(vec![about]) })
     }
 
     fn days<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Provided>> {
         Box::pin(async move {
-            let place = match place(&asked.options) {
-                Some(place) => place,
-                None => self
-                    .0
-                    .home
-                    .location()
-                    .await
-                    .map_err(|_| "The hub cannot look up where home is".to_owned())?
-                    .ok_or("Nobody has said yet where home is. The owner can do that under Settings, Your home")?,
-            };
+            let place = self.place_of(&asked.options).await?;
             let day = |id| asked.options.get(id).and_then(Value::as_str).and_then(|day| day.parse::<Date>().ok());
             let from = day(FROM).map_or(asked.from, |from| from.max(asked.from));
             let to = day(UNTIL).map_or(asked.to, |until| until.saturating_add(1.day()).min(asked.to));
@@ -74,9 +66,9 @@ impl Provider for WeatherService {
             let forecast = self.at(place.latitude, place.longitude).await;
             if forecast.is_none() && !wants_sun {
                 return Err(if self.is_allowed().await {
-                    "Yr does not answer right now. The hub keeps trying".into()
+                    "Yr isn't responding right now. The hub will try again".into()
                 } else {
-                    "The hub may not ask for the weather yet. The owner can allow it under Settings, Your home".into()
+                    "Weather is turned off. An administrator can turn it on under Settings, Your home".into()
                 });
             }
             let zone = self.zone(place.latitude, place.longitude).await;
@@ -84,7 +76,12 @@ impl Provider for WeatherService {
             for day in from.series(1.day()).take_while(|day| *day < to) {
                 let sun = sun_on(day, &zone, place.latitude, place.longitude);
                 if let Some(weather) = forecast.as_ref().and_then(|forecast| forecast.day(day)) {
-                    found.push(mark(day, weather.sky.emoji(false), temperatures(weather), words(weather, sun, &zone)));
+                    found.push(mark(
+                        day,
+                        weather.sky.emoji(sun == SunDay::StaysDown),
+                        temperatures(weather),
+                        words(weather, sun, &zone),
+                    ));
                 }
                 if wants_sun {
                     let (icon, title) = match sun {
@@ -100,21 +97,21 @@ impl Provider for WeatherService {
     }
 }
 
-fn place(options: &Map<String, Value>) -> Option<Location> {
-    let place: Location = serde_json::from_value(options.get(PLACE)?.clone()).ok()?;
-    place.is_on_earth().then_some(place)
+impl WeatherService {
+    /// The place that somebody chose for a calendar, or else home.
+    pub(crate) async fn place_of(&self, options: &Map<String, Value>) -> Result<Location, String> {
+        let chosen = options.get(PLACE).and_then(|place| serde_json::from_value::<Location>(place.clone()).ok());
+        if let Some(place) = chosen.filter(Location::is_on_earth) {
+            return Ok(place);
+        }
+        let home = self.0.home.location().await.map_err(|_| "The hub can't look up your home's location".to_owned())?;
+        home.ok_or("Your home's location isn't set. An administrator can set it under Settings, Your home".into())
+    }
 }
 
 fn mark(day: Date, icon: &str, title: String, words: String) -> Provided {
-    Provided {
-        title,
-        when: When::Days { first: day, last: day },
-        icon: Some(icon.into()),
-        location: words,
-        look: Look::Mark,
-        moment: None,
-        opens: None,
-    }
+    let when = When::Days { first: day, last: day };
+    Provided { icon: Some(icon.into()), location: words, look: Look::Mark, ..Provided::new(title, when) }
 }
 
 /// The warmest first, because that is what most people want to know.
@@ -129,14 +126,14 @@ fn temperatures(weather: &WeatherDay) -> String {
 /// Such as `Light snow, 3 mm. Wind 5 m/s. Sun 09:18 to 15:13`.
 fn words(weather: &WeatherDay, sun: SunDay, zone: &TimeZone) -> String {
     let fallen = if weather.sky.is_wet() { format!(", {} mm", weather.precipitation) } else { String::new() };
-    format!("{}{fallen}. Wind {:.0} m/s. {}", weather.sky.words(), weather.wind, sun_words(sun, zone))
+    format!("{}{fallen}. Wind {:.0} m/s. {}", weather.sky.words(), weather.wind.round(), sun_words(sun, zone))
 }
 
 fn sun_words(sun: SunDay, zone: &TimeZone) -> String {
     match sun {
         SunDay::Rises { .. } => format!("Sun {}", sun_hours(sun, zone).replace('–', " to ")),
-        SunDay::StaysUp => "The sun does not set".into(),
-        SunDay::StaysDown => "The sun stays below the horizon".into(),
+        SunDay::StaysUp => "Midnight sun".into(),
+        SunDay::StaysDown => "Polar night".into(),
     }
 }
 

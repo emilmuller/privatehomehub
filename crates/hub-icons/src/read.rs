@@ -53,6 +53,78 @@ pub enum Form {
     },
 }
 
+impl Form {
+    /// What it is drawn around.
+    pub fn middle(&self) -> Point {
+        let points: Vec<Point> = match self {
+            Self::Line { corners, .. } => corners.iter().map(|corner| corner.at).collect(),
+            Self::Curve { start, parts, .. } => parts.iter().map(|part| part[2]).chain([*start]).collect(),
+            Self::Circle { center, .. }
+            | Self::Arc { center, .. }
+            | Self::Gear { center, .. }
+            | Self::Rays { center, .. } => vec![*center],
+        };
+        let between = |along: fn(&Point) -> f32| {
+            let (least, most) = points.iter().map(along).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            (least + most) / 2.
+        };
+        Point { x: between(|point| point.x), y: between(|point| point.y) }
+    }
+
+    /// The same form in another size, seen from the middle of the grid.
+    pub fn scaled(mut self, by: f32) -> Self {
+        let to = |point: &mut Point| *point = Point { x: 12. + (point.x - 12.) * by, y: 12. + (point.y - 12.) * by };
+        match &mut self {
+            Self::Line { corners, .. } => corners.iter_mut().for_each(|corner| {
+                to(&mut corner.at);
+                corner.radius *= by;
+            }),
+            Self::Curve { start, parts, .. } => parts.iter_mut().flatten().chain([start]).for_each(to),
+            Self::Circle { center, radius } | Self::Arc { center, radius, .. } | Self::Gear { center, radius, .. } => {
+                to(center);
+                *radius *= by;
+            }
+            Self::Rays { center, from, to: end, .. } => {
+                to(center);
+                *from *= by;
+                *end *= by;
+            }
+        }
+        self
+    }
+
+    /// The smallest box around it: left, top, right and bottom.
+    pub fn bounds(&self) -> [f32; 4] {
+        let points: Vec<Point> = match self {
+            Self::Line { corners, .. } => corners.iter().map(|corner| corner.at).collect(),
+            Self::Curve { start, parts, .. } => parts.iter().map(|part| part[2]).chain([*start]).collect(),
+            Self::Circle { center, radius: r }
+            | Self::Arc { center, radius: r, .. }
+            | Self::Gear { center, radius: r, .. }
+            | Self::Rays { center, to: r, .. } => {
+                return [center.x - r, center.y - r, center.x + r, center.y + r];
+            }
+        };
+        points.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |[left, top, right, bottom], point| {
+            [left.min(point.x), top.min(point.y), right.max(point.x), bottom.max(point.y)]
+        })
+    }
+
+    /// The same form somewhere else.
+    pub fn moved(mut self, x: f32, y: f32) -> Self {
+        let to = |point: &mut Point| *point = Point { x: point.x + x, y: point.y + y };
+        match &mut self {
+            Self::Line { corners, .. } => corners.iter_mut().for_each(|corner| to(&mut corner.at)),
+            Self::Curve { start, parts, .. } => parts.iter_mut().flatten().chain([start]).for_each(to),
+            Self::Circle { center, .. }
+            | Self::Arc { center, .. }
+            | Self::Gear { center, .. }
+            | Self::Rays { center, .. } => to(center),
+        }
+        self
+    }
+}
+
 /// What a shape is painted with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paint {
@@ -62,6 +134,14 @@ pub enum Paint {
     Accent,
     /// A color by its name in the drawings.
     Color(&'static str),
+    /// White glass, on the tile of an app.
+    Glass,
+    /// The same, but what is behind it shines through a little.
+    Mist,
+    /// Thinner glass, behind the other one.
+    Pane,
+    /// A hole in the glass, through which the tile shows.
+    Hole,
 }
 
 #[derive(Debug, Clone)]
@@ -72,10 +152,8 @@ pub struct Shape {
     pub solid: bool,
     /// `*`: holds the rest, and gets a breath of the accent color.
     pub wash: bool,
-    /// `^`: is in front of the rest, which gets a shadow in a thing, and a gap in an action or in one color.
+    /// `^`: is in front of the rest, which gets a shadow in colors, and a gap in lines.
     pub front: bool,
-    /// `-`: a hole in the rest when everything is in one color, like a light color that is not in front.
-    pub hole: bool,
     /// How wide the line is, for shapes in a color.
     pub width: Option<f32>,
     /// The sizes in pixels at which there is room for it.
@@ -88,12 +166,42 @@ pub struct Shape {
 pub struct Color {
     pub from: &'static str,
     pub to: &'static str,
-    /// It is a hole when everything is drawn in one color.
-    pub is_light: bool,
 }
 
+/// Its lines, and for things also the same in colors.
+#[derive(Default)]
 pub struct Icon {
     pub shapes: Vec<Shape>,
+    pub app: Option<App>,
+}
+
+/// How it looks as the icon of an app.
+pub struct App {
+    /// The color of its tile.
+    pub tile: &'static str,
+    /// What is on the tile. Without any it is the painted version, made of glass.
+    pub shapes: Vec<Shape>,
+}
+
+impl Icon {
+    pub fn has_colors(&self) -> bool {
+        self.painted().next().is_some()
+    }
+
+    /// The shapes of the painted version, each with the name of its color.
+    pub fn painted(&self) -> impl Iterator<Item = (&Shape, &'static str)> {
+        self.shapes.iter().filter_map(|shape| match shape.paint {
+            Paint::Color(color) => Some((shape, color)),
+            _ => None,
+        })
+    }
+}
+
+impl Color {
+    /// What it goes from and to.
+    pub fn both(&self) -> [String; 2] {
+        [self.from, self.to].map(str::to_owned)
+    }
 }
 
 pub struct Icons {
@@ -101,25 +209,33 @@ pub struct Icons {
     /// Every word that means an icon, with its name.
     pub words: HashMap<&'static str, &'static str>,
     pub colors: HashMap<&'static str, Color>,
+    /// The colors of tiles.
+    pub tiles: HashMap<&'static str, Color>,
 }
 
 /// The file is part of the program and a test draws all of it, so mistakes in it are bugs.
 pub fn icons(text: &'static str) -> Icons {
-    let mut icons = Icons { icons: BTreeMap::new(), words: HashMap::new(), colors: HashMap::new() };
+    let mut icons =
+        Icons { icons: BTreeMap::new(), words: HashMap::new(), colors: HashMap::new(), tiles: HashMap::new() };
     let mut name = "";
     for line in text.lines().filter(|line| !line.trim().is_empty() && !line.starts_with('#')) {
-        if let Some(color) = line.strip_prefix("= ") {
+        if let Some((kind @ ("=" | "~"), color)) = line.split_once(' ') {
             let mut words = color.split_whitespace();
             let mut next = || words.next();
             if let (Some(name), Some(from), Some(to)) = (next(), next(), next()) {
-                icons.colors.insert(name, Color { from, to, is_light: next() == Some("light") });
+                let colors = if kind == "=" { &mut icons.colors } else { &mut icons.tiles };
+                colors.insert(name, Color { from, to });
             }
+        } else if let Some(tile) = line.trim().strip_prefix("on ") {
+            assert!(icons.tiles.contains_key(tile), "{name} is on a tile that does not exist: {tile}");
+            icons.icons.entry(name).or_default().app = Some(App { tile, shapes: Vec::new() });
         } else if line.starts_with(' ') {
             let shape = shape(line).unwrap_or_else(|| panic!("{name} has a shape that cannot be read: {line}"));
             if let Paint::Color(color) = shape.paint {
                 assert!(icons.colors.contains_key(color), "{name} has a color that does not exist: {color}");
             }
-            icons.icons.entry(name).or_insert(Icon { shapes: Vec::new() }).shapes.push(shape);
+            let icon = icons.icons.entry(name).or_default();
+            icon.app.as_mut().map_or(&mut icon.shapes, |app| &mut app.shapes).push(shape);
         } else {
             let (own, others) = line.split_once(':').unwrap_or((line, ""));
             name = own.trim();
@@ -140,6 +256,10 @@ fn shape(line: &'static str) -> Option<Shape> {
     let paint = match paint {
         "ink" => Paint::Ink,
         "accent" => Paint::Accent,
+        "glass" => Paint::Glass,
+        "mist" => Paint::Mist,
+        "pane" => Paint::Pane,
+        "hole" => Paint::Hole,
         color => Paint::Color(color),
     };
     let (mut from, mut below, mut width) = (0, u32::MAX, None);
@@ -177,20 +297,17 @@ fn shape(line: &'static str) -> Option<Shape> {
             let parts = points.chunks(3).map(|part| part.try_into().ok()).collect::<Option<Vec<_>>>()?;
             Form::Curve { start, parts, closed: kind == "blob" }
         }
-        // A star with four points, bent inwards.
+        // A star with four round points, bent inwards.
         "spark" => {
             let (c, r) = (point(words.next()?)?, number(words.next()?)?);
-            let to = |x: f32, y: f32| Point { x: c.x + x * r, y: c.y + y * r };
-            let quarter = |x: f32, y: f32, u: f32, v: f32| {
-                [to(x * 0.36 + u * 0.16, y * 0.36 + v * 0.16), to(x * 0.16 + u * 0.36, y * 0.16 + v * 0.36), to(u, v)]
+            // In a quarter whose point is on top: around that point, and then on to the one on the right.
+            let quarter = [[(-0.032, -1.), (0.032, -1.), (0.05, -0.955)], [(0.23, -0.5), (0.5, -0.23), (0.955, -0.05)]];
+            let turned = |turns: usize, (x, y): (f32, f32)| {
+                let (x, y) = (0..turns).fold((x, y), |(x, y), _| (-y, x));
+                Point { x: c.x + x * r, y: c.y + y * r }
             };
-            let parts = vec![
-                quarter(0., -1., 1., 0.),
-                quarter(1., 0., 0., 1.),
-                quarter(0., 1., -1., 0.),
-                quarter(-1., 0., 0., -1.),
-            ];
-            Form::Curve { start: to(0., -1.), parts, closed: true }
+            let parts = (0..4).flat_map(|turns| quarter.map(|curve| curve.map(|point| turned(turns, point)))).collect();
+            Form::Curve { start: turned(0, (-0.05, -0.955)), parts, closed: true }
         }
         "gear" => Form::Gear {
             center: point(words.next()?)?,
@@ -206,7 +323,7 @@ fn shape(line: &'static str) -> Option<Shape> {
         _ => return None,
     };
     let has = |mark| marks.contains(mark);
-    Some(Shape { form, paint, solid: has('!'), wash: has('*'), front: has('^'), hole: has('-'), width, from, below })
+    Some(Shape { form, paint, solid: has('!'), wash: has('*'), front: has('^'), width, from, below })
 }
 
 fn number(text: &str) -> Option<f32> {

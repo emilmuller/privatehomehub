@@ -4,16 +4,18 @@
 //! input of the call that made it, and runs again whenever somebody looks, so what it shows is always what is so now.
 
 use hub_protocol::{
+    Audience,
     ai::ConversationKind,
     screens::{Look, Touch},
 };
-use hub_screens::{PARTS, Reach, Task, Viewer, outline};
+use hub_screens::{Acting, PARTS, Task, Viewer, outline};
 use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, screen, sharing};
+use super::{AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, screen, sharing};
 use crate::{
     account::Account,
     books::{Body, Entry, Talk},
@@ -24,22 +26,33 @@ const COMPLETE: &str = "It is in the conversation now. This was the end of your 
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ShowInput {
-    /// What it shows, in a few words for people, such as "What to pack for the cabin".
+    /// Your answer in words, in Markdown, which stands above the piece: "It is under warranty until 14 March 2028." People
+    /// read it as you write it. What you say before a call instead can get lost.
+    #[serde(default)]
+    #[expect(dead_code, reason = "The conversation takes it from the call while it is still being written")]
+    answer: Option<String>,
+    /// What it shows, in a few words for people, such as "What is left to pack".
     title: String,
-    /// The database that sql works with. home also for what needs none. A private one can also read home with
+    /// The database that sql works with. home also for what needs none. Every other one can also read home with
     /// family_sql.
     place: Place,
     code: String,
-    /// True if your answer ends here, which it usually does. You are not asked again then, so say what you have to say
-    /// before.
+    /// True if your answer ends here, which it usually does. You are not asked again then, so everything you
+    /// have to say is in `answer`.
     last: bool,
 }
+
+/// The name of the tool.
+pub const SHOW: &str = "show";
+
+/// The field with what the AI says.
+pub const ANSWER: &str = "answer";
 
 pub struct Show;
 
 impl Job for Show {
     type Input = ShowInput;
-    const NAME: &'static str = "show";
+    const NAME: &'static str = SHOW;
     const ABOUT: &'static str = include_str!("piece.md");
 
     fn about() -> String {
@@ -57,25 +70,41 @@ impl Job for Show {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         // Looking changes nothing. A press could carry something private into the home, whatever the button says.
-        if input.place == Place::Private || !input.code.contains("actions") {
+        let place = input.place.there(&work.account).await?;
+        let mut there: Vec<Spot> =
+            acting(&work.account, place, &input.code).await?.into_iter().map(|one| one.audience.into()).collect();
+        if input.code.contains("actions") {
+            there.push(place.into());
+        }
+        there.dedup();
+        if there.is_empty() {
             return Ok(None);
         }
-        let question = format!("Let “{}” change what the whole family sees?", input.title);
-        Ok(sharing(work, &question, input.code.clone()))
+        let question = |who: &str| format!("Let “{}” change data that {who} can see?", input.title);
+        sharing(work, &there, question, input.code.clone()).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let viewer = screen::viewer(account).await?;
-        let (reach, task) = (screen::reach(account, input.place), Task::Try(vec![]));
-        let private = input.place == Place::Private;
-        if private {
-            // Also what goes wrong can tell something.
-            work.mark_private().await?;
+        let place = input.place.there(account).await?;
+        // Also what goes wrong can tell something.
+        work.mark(place.into()).await?;
+        let home = account.space(place).await?.home;
+        // Whoever had something against it has said so by now.
+        let elements = acting(account, place, &input.code).await?.into_iter().map(|one| one.version).collect();
+        work.show(|extras| extras.elements = elements);
+        let (reach, task) = (screen::reach_here(account, place, &home), Task::Try(vec![]));
+        let mut ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
+        if !ran.brings.page {
+            return Err(Failure("It needs a view. Additions and rules belong into save_screen".into()));
         }
-        let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
+        if let Some(look) = ran.looks.first() {
+            // Nobody should see something that does nothing.
+            ran.doubts.extend(account.hub.programs.mistakes(look).await);
+        }
         if ran.doubts.is_empty() && input.last {
-            return Ok(Output { text: COMPLETE.into(), private });
+            return Ok(Output::new(COMPLETE, place));
         }
         let look = ran.looks.first().map(outline).unwrap_or_default();
         let mut text = format!("It is in the conversation now:\n{look}");
@@ -86,33 +115,91 @@ impl Job for Show {
             );
             return Err(Failure(text));
         }
-        Ok(Output { text, private })
+        Ok(Output::new(text, place))
     }
 }
 
-/// Runs a piece for whoever looks at the conversation it is in.
-pub async fn touch(account: &Account, input: &Value, touch: Touch) -> Result<Option<Look>, hub_screens::ScreenError> {
+/// The elements in a piece that save something where others than those in the conversation see it.
+async fn acting(account: &Account, place: Audience, code: &str) -> Result<Vec<Acting>, Failure> {
+    let home = account.space(place).await?.home;
+    let reach = screen::reach_here(account, place, &home);
+    let mut all = hub_screens::acting_in(reach, code).await?;
+    all.retain(|one| one.audience != reach.knows);
+    Ok(all)
+}
+
+/// Runs a piece for whoever looks at the conversation it is in, by its call. In a chat, `by` is the person. `allowed` are
+/// the versions of elements that may save what the piece hands them.
+pub async fn touch(
+    account: &Account,
+    (call, input): (&str, &Value),
+    allowed: &[Uuid],
+    touch: Touch,
+    by: Option<Uuid>,
+) -> Result<Option<Look>, hub_screens::ScreenError> {
     let Ok(input) = ShowInput::deserialize(input) else { return Ok(None) };
-    let reach: Reach<'_> = screen::reach(account, input.place);
-    let mut viewer: Viewer =
-        screen::viewer(account).await.map_err(|failure| hub_screens::ScreenError::Broken(failure.0))?;
+    let broken = |failure: Failure| hub_screens::ScreenError::Broken(failure.0);
+    let place = input.place.there(account).await.map_err(broken)?;
+    let home = account.space(place).await?.home;
+    // Everyone in a chat plays their own game.
+    let keeps = by.map_or_else(|| call.to_owned(), |by| format!("{call} {by}"));
+    if let Some(keep) = touch.keep {
+        hub_screens::is_short_enough(&keep)?;
+        account.books.keep_for_program(&keeps, &keep).await?;
+        return Ok(Some(Look::default()));
+    }
+    let reach = screen::reach_here(account, place, &home);
+    if let Some(element) = touch.always
+        && let Some(words) = hub_screens::sharing(reach, element, &input.title).await?
+    {
+        account.books.allow(&hub_screens::permission(call, element, &words), None).await?;
+    }
+    let mut viewer: Viewer = screen::viewer(account).await.map_err(broken)?;
+    if let Some(by) = by
+        && let Some(person) = account.home.home.person(by).await?
+    {
+        (viewer.id, viewer.name) = (person.id, person.name);
+    }
     if let Some(zone) = touch.time_zone.and_then(|zone| TimeZone::get(&zone).ok()) {
         viewer.zone = zone;
     }
     let task = touch.act.map_or(Task::Look, Task::Act);
-    Ok(hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?.looks.pop())
+    let mut ran = hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?;
+    if ran.asks
+        && let Some(look) = ran.looks.last_mut()
+    {
+        let keys = account.books.allowed_beginning_with(&hub_screens::permissions_on(call)).await?;
+        look.may_share = allowed.iter().copied().chain(hub_screens::allowed_elements(&keys)).collect();
+    }
+    let mut look = ran.looks.pop();
+    if let Some(look) = &mut look
+        && hub_screens::has_programs(look)
+    {
+        hub_screens::hand_back(look, account.books.kept_by_programs(&keeps).await?);
+    }
+    Ok(look)
 }
 
-/// Whether the AI ended its answer with a piece, so that there is nothing to ask it.
+/// What the AI says with a call, which stands above what it shows.
+pub fn words<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
+    let words = if name == Show::NAME { input[ANSWER].as_str() } else { None };
+    words.map(str::trim).filter(|words| !words.is_empty())
+}
+
+/// Whether the AI ended its answer with a piece, or an answer is on its way to whoever wanted it, so that there is nothing
+/// to ask the model.
 pub fn is_end(path: &[Entry]) -> bool {
     let mut ended = false;
     for entry in path.iter().rev() {
         match &entry.body {
             Body::Result { output, failed: false, .. } if output == COMPLETE => ended = true,
+            Body::Result { name, output, failed: false, .. } if AnswerFor::is_passed_on(name, output) => ended = true,
+            // What comes after them is a letter.
+            Body::Result { name, failed: false, .. } if [SUGGEST, REPORT].contains(&&**name) => ended = true,
             // Something else was looked up or went wrong at the same time.
             Body::Result { .. } | Body::Person { .. } | Body::Notice { .. } => return false,
             Body::Ai { .. } => return ended,
-            Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } => {}
+            Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } | Body::Pause { .. } => {}
         }
     }
     false

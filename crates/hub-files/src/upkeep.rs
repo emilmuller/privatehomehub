@@ -28,25 +28,56 @@ impl Files {
         })
     }
 
-    /// Makes previews again that are gone, such as after bringing back a hub. `present` is what the store had a moment
+    /// Makes the previews again that are gone, such as after restoring a hub. `present` is what the store had a moment
     /// ago.
     pub async fn redo_previews(&self, present: &HashSet<BlobId>) -> Result<()> {
         let previews: Vec<(Vec<u8>, Vec<u8>)> =
             sqlx::query_as("select source, blob from previews").fetch_all(&self.0.pool).await?;
-        for (source, blob) in previews {
-            let (id, original) = (blob_id(&blob)?, blob_id(&source)?);
+        let mut without = HashSet::new();
+        for (source, blob) in &previews {
+            let (id, original) = (blob_id(blob)?, blob_id(source)?);
             // Without the original there is nothing to make it from yet.
-            if present.contains(&id) || self.0.store.contains(&id).await? || !self.0.store.contains(&original).await? {
-                continue;
+            if !present.contains(&id) && !self.0.store.contains(&id).await? && self.0.store.contains(&original).await? {
+                without.insert(original);
             }
-            let mut tx = self.0.pool.begin().await?;
-            sqlx::query("delete from previews where blob = $1").bind(&blob).execute(&mut *tx).await?;
-            sqlx::query("insert into preview_jobs (blob) values ($1) on conflict (blob) do update set tries = 0")
-                .bind(&source)
-                .execute(&mut *tx)
-                .await?;
-            tx.commit().await?;
         }
+        self.queue_previews(without).await
+    }
+
+    /// These files were missing and are there again. Whatever could not be done with them until now gets another try.
+    pub async fn are_back(&self, blobs: &[BlobId]) -> Result<()> {
+        let sources: Vec<&[u8]> = blobs.iter().map(|id| id.as_bytes().as_slice()).collect();
+        for again in [
+            "update preview_jobs set tries = 0 where blob = any($1)",
+            "update texts set tries = 0 where source = any($1)",
+            "update taken_apart set tries = 0 where item in (select id from items where blob = any($1))",
+        ] {
+            sqlx::query(again).bind(&sources).execute(&self.0.pool).await?;
+        }
+        let previews: Vec<(Vec<u8>, Vec<u8>)> =
+            sqlx::query_as("select source, blob from previews where source = any($1)")
+                .bind(&sources)
+                .fetch_all(&self.0.pool)
+                .await?;
+        let mut without = HashSet::new();
+        for (source, blob) in &previews {
+            if !self.0.store.contains(&blob_id(blob)?).await? {
+                without.insert(blob_id(source)?);
+            }
+        }
+        self.queue_previews(without).await
+    }
+
+    /// What is there now stays until the new previews are made. Its glimpses are still good.
+    async fn queue_previews(&self, of: HashSet<BlobId>) -> Result<()> {
+        let sources: Vec<&[u8]> = of.iter().map(|id| id.as_bytes().as_slice()).collect();
+        sqlx::query(
+            "insert into preview_jobs (blob) select id from blobs where id = any($1)
+             on conflict (blob) do update set tries = 0",
+        )
+        .bind(&sources)
+        .execute(&self.0.pool)
+        .await?;
         self.0.new_pictures.notify_one();
         Ok(())
     }

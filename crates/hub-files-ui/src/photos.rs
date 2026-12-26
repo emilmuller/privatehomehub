@@ -1,3 +1,6 @@
+mod albums;
+mod front;
+
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -6,38 +9,52 @@ use std::{
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Task, Window, div, point, px, size,
-    white,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Task, Window,
+    div, point, px, size,
 };
-use hub_app::{Account, DraggedFiles, Loaded, Section, can_undo, failure, keep_in, on_change, online, show};
+use hub_app::{
+    Account, AddWho, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo,
+    could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
+    offer_access, on_change, online, seen_by, seen_by_icon, seen_by_whom, share, show, soon, who_can_see, words,
+};
 use hub_client::{
-    Error, Session,
+    Error, Session, Topics,
     protocol::{
-        Album, ChangeFile, Destination, Guess, HomeShows, InPhotos, NewTag, Person, PersonSummary, Space, WallPhoto,
+        Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, HomeOf, InPhotos, NewAlbum, NewTag, Person,
+        PersonSummary, PhotoSort, PhotosApart, Tagged, WallPhoto,
+        contacts::CONTACTS,
+        homes::{ALBUMS, FILES},
     },
 };
+use hub_talk_ui::Listener;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone, Toolbar,
-    begin_lasso, give_up_lasso, lasso, on_scrolled, open_menu, page_width, progress_ring, screen, side, side_item,
-    side_title, side_width, switch,
+    ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
+    Notice, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, give_up_lasso, high,
+    is_searching, lasso, list_room, motion::Appears, on_scrolled, open_menu, page_width, progress_ring, pt, screen,
+    side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
-use jiff::{Timestamp, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    chosen::{Chosen, bar, each},
-    cover::{follow, photo, portrait as portrait_of, shade},
-    motion::{Rise, mix},
-    on_home::show_on_home,
+    cover::{portrait, with_missing},
+    files::as_photo,
+    library::Library,
+    on_home::{self, show_on_home},
+    order::{Order, OrderEvent, OrderRow},
     pick,
     pictures::Pictures,
+    shelf::unavailable,
+    slides::can_show,
     tile::{Being, tile},
     uploads::{Uploads, drop_zone},
     viewer::{self, Viewer, ViewerEvent},
     wall::{GAP, Wall, What},
+    when_where,
 };
 
 pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |window, cx| {
@@ -45,15 +62,66 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
+.about("Photos, videos and albums")
 .size(1180., 780.)
-.things(viewer::thing);
+.starts(|cx| {
+    drop(keep(cx, Talk::new));
+    offer_access(PHOTOS.id, |cx| cx.new(OrderRow::new).into(), cx);
+})
+.creates("Upload photos", |window, cx| {
+    let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
+    pick::ask_for_photos(uploads, window, cx);
+})
+.also_creates(&[Create::of("New album", |window, cx| {
+    let at = window.bounds().size.center();
+    keep_in(window, cx, Photos::new).update(cx, |page, cx| page.ask_new_album(at, window, cx));
+})])
+.things(viewer::thing)
+.opens(|thing, _| {
+    let album = thing.is("files", "album")?;
+    Some(Rc::new(move |_, cx| {
+        let show = move |window: &mut Window, cx: &mut App| {
+            keep_in(window, cx, Photos::new).update(cx, |page, cx| page.go(Showing::Album(album), window, cx));
+        };
+        go_to_and(PHOTOS.id, show, cx);
+    }))
+});
+
+/// Hears what people say about photos.
+struct Talk(#[expect(dead_code, reason = "it only has to be there")] Entity<Listener>);
+
+impl Talk {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let open = |photo: Uuid, cx: &mut App| viewer::reopen(&photo.to_string(), cx);
+        Self(cx.new(|cx| Listener::new(Topics::Files, PHOTOS.id, "photo", open, cx)))
+    }
+}
+
+/// Opens the photos, but only some of them, with a name for what they are.
+pub fn show_only(name: impl Into<SharedString>, photos: Arc<HashSet<Uuid>>, cx: &mut App) {
+    let name = name.into();
+    let show = move |window: &mut Window, cx: &mut App| {
+        keep_in(window, cx, Photos::new).update(cx, |page, cx| page.go(Showing::Only(name, photos), window, cx));
+    };
+    go_to_and(PHOTOS.id, show, cx);
+}
+
+type Does = Box<dyn Fn(&mut Photos, &mut Window, &mut Context<Photos>)>;
 
 const EDGE: f32 = 16.;
 /// Room for the years on the right.
 const RAIL: f32 = 56.;
+/// How high the thumb between them is.
+const THUMB: f32 = 32.;
+/// A narrower window has none for them.
+const ROOM_FOR_YEARS: f32 = 640.;
+/// A photo of earlier years is at least this wide, or its words do not fit.
+const MEMORY: f32 = 150.;
 /// How high rows can be.
 const ROWS: [f32; 6] = [96., 132., 176., 228., 300., 400.];
 const MEMORIES: f32 = 196.;
+/// So many of the newest albums of each home are in the list on the left. The page with all of them has the rest.
+const LISTED: usize = 10;
 
 #[derive(Clone, PartialEq)]
 enum Showing {
@@ -65,42 +133,74 @@ enum Showing {
     /// From some years ago, around this day.
     Memory(i16),
     Found(SharedString),
+    /// The ones that another part of the app wants to show, and what it calls them.
+    Only(SharedString, Arc<HashSet<Uuid>>),
+    /// Screenshots or papers.
+    Apart(PhotoSort),
+    /// What the hub did to keep all of this in order.
+    Order,
 }
 
 /// A picture with a title on it, which opens something.
+#[derive(Clone)]
 struct Card {
     title: SharedString,
     text: SharedString,
-    cover: Uuid,
+    /// None as long as it is empty.
+    cover: Option<Uuid>,
+    /// The cover, if it is from another home.
+    front: Option<WallPhoto>,
     opens: Showing,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Everybody {
     people: Vec<PersonSummary>,
     /// How they look in photos, and where.
     known: HashMap<Uuid, InPhotos>,
+    /// Those from outside who are in photos.
+    contacts: Vec<ContactInPhotos>,
 }
 
 pub struct Photos {
     wall: Loaded<Arc<Vec<WallPhoto>>>,
+    /// Where each photo is on it.
+    places: HashMap<Uuid, usize>,
     albums: Loaded<Vec<Album>>,
+    /// How many there are of each.
+    apart: Loaded<PhotosApart>,
+    order: Entity<Order>,
     people: Loaded<Everybody>,
     loading: bool,
     /// Something changed since the last round began.
     outdated: bool,
     showing: Showing,
+    /// How many places somebody has been to. The photos of each fade in once.
+    visit: usize,
     /// What the current place shows, in order. `None` while it is on its way.
     shown: Option<Arc<Vec<WallPhoto>>>,
+    /// Why there is nothing to show.
+    failed: Option<SharedString>,
+    /// Where the keyboard is.
+    at: Option<Uuid>,
     unseen: u64,
     layout: Rc<Wall>,
     /// What the layout was made for.
     laid_out: Option<(f32, f32)>,
-    arrived: Rise,
+    memories: Vec<Card>,
+    /// To where somebody wants to go, while that is on its way.
+    going: Option<Task<()>>,
     row: usize,
     scroll: ScrollHandle,
-    dragging_rail: bool,
+    /// What is free on the right for the years.
+    rail: f32,
+    /// How high that is what is above the wall and scrolls with it.
+    lead: f32,
+    /// How far below the middle of the thumb somebody holds it.
+    dragging_rail: Option<Pixels>,
     chosen: Chosen,
+    /// Says who is in all that are chosen.
+    add_who: Entity<AddWho>,
     lasso: Option<Lasso<Uuid>>,
     /// Guesses that somebody has just said something about.
     answered: HashSet<Uuid>,
@@ -111,38 +211,73 @@ pub struct Photos {
     uploads: Entity<Uploads>,
     trouble: Option<SharedString>,
     focus: FocusHandle,
+    /// Of the list with the albums.
+    keys: ListKeys,
 }
 
 impl Photos {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let pictures = follow(cx);
+        let pictures = with_missing(cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Try “dog in the snow”"));
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.search_soon(cx),
             InputEvent::PressEnter { .. } => window.focus(&this.focus, cx),
-            _ => {}
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
         })
         .detach();
         let uploads = Uploads::of(cx);
         cx.observe(&uploads, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let order = cx.new(Order::new);
+        cx.subscribe_in(&order, window, |this, _, event: &OrderEvent, window, cx| {
+            let to = match event {
+                OrderEvent::Album(album) => Showing::Album(*album),
+                OrderEvent::Screenshots => Showing::Apart(PhotoSort::Screenshot),
+                OrderEvent::Papers => Showing::Apart(PhotoSort::Paper),
+            };
+            this.go(to, window, cx);
+        })
+        .detach();
+        let button = || pick::quiet("chosen-person-button", "Add a person", Icon::Person);
+        let add_who = pick::who(
+            button,
+            Anchor::BottomCenter,
+            |_| Vec::new(),
+            window,
+            cx,
+            |this: &mut Self, who, cx| {
+                let tag =
+                    move |session: Session, id| async move { session.add_tag(id, &NewTag::of(who)).await.map(drop) };
+                this.with_chosen("Couldn't tag every photo.", tag, |_, _| {}, cx);
+            },
+        );
         let mut this = Self {
             wall: Loaded::Loading,
+            places: HashMap::new(),
             albums: Loaded::Loading,
+            apart: Loaded::Loading,
+            order,
             people: Loaded::Loading,
             loading: false,
             outdated: false,
             showing: Showing::Timeline,
             shown: None,
+            failed: None,
+            at: None,
             unseen: 0,
             layout: Rc::default(),
             laid_out: None,
-            arrived: Rise::now(260),
+            memories: Vec::new(),
+            going: None,
             row: 3,
             scroll: ScrollHandle::new(),
-            dragging_rail: false,
+            rail: RAIL,
+            lead: 0.,
+            visit: 0,
+            dragging_rail: None,
             chosen: Chosen::default(),
+            add_who,
             lasso: None,
             answered: HashSet::new(),
             viewer: None,
@@ -152,14 +287,29 @@ impl Photos {
             uploads,
             trouble: None,
             focus,
+            keys: ListKeys::new(cx),
         };
+        let library = Library::of(cx);
+        cx.observe(&library, Self::photos_changed).detach();
+        this.photos_changed(library, cx);
         this.load(cx);
-        on_change(cx, &["files", "albums", "tags", "entities", "people"], |this, cx| this.load(cx));
+        Loaded::follow(
+            cx,
+            &["files"],
+            |this: &mut Self| &mut this.apart,
+            |session| async move { session.count_photos_apart().await },
+        );
+        on_change(cx, &["files", "albums", "tags", "entities", "people", CONTACTS], |this, cx| {
+            this.load(cx);
+            // These are not on the wall, so the library does not say when they change.
+            if matches!(this.showing, Showing::Apart(_)) || this.failed.is_some() {
+                this.refill(cx);
+            }
+        });
         this
     }
 
-    /// Fetches everything again. While somebody adds a thousand photos this is asked for all the time, so it takes one
-    /// round after the other, with a pause in between.
+    /// Albums and people. The photos themselves come from the library.
     fn load(&mut self, cx: &mut Context<Self>) {
         const PAUSE: Duration = Duration::from_millis(400);
         self.outdated = true;
@@ -169,28 +319,28 @@ impl Photos {
         self.loading = true;
         cx.spawn(async move |this, cx| {
             while this.update(cx, |this, _| std::mem::take(&mut this.outdated)).unwrap_or(false) {
-                let Ok((wall, albums, people)) =
-                    this.update(cx, |_, cx| (fetch(cx, wall), fetch(cx, albums), fetch(cx, everybody)))
-                else {
+                let Ok((albums, people)) = this.update(cx, |_, cx| (fetch(cx, albums), fetch(cx, everybody))) else {
                     return;
                 };
-                let wall = wall.await;
-                let _ = this.update(cx, |this, cx| {
-                    let unchanged = matches!((&this.wall, &wall), (Loaded::Ready(old), Ok(new)) if old == new);
-                    put(&mut this.wall, wall, &mut this.trouble, cx);
-                    if !unchanged || !matches!(this.showing, Showing::Timeline) {
-                        this.refill(cx);
-                    }
-                    cx.notify();
-                });
                 let albums = albums.await;
                 let _ = this.update(cx, |this, cx| {
+                    let same = matches!((&this.albums, &albums), (Loaded::Ready(old), Ok(new)) if old == new);
                     put(&mut this.albums, albums, &mut this.trouble, cx);
+                    if !same {
+                        this.memories = this.look_back(cx);
+                        // Photos may have come to the one that is open, or left it.
+                        if matches!(this.showing, Showing::Album(_)) {
+                            this.refill(cx);
+                        }
+                    }
                     cx.notify();
                 });
                 let people = people.await;
                 let _ = this.update(cx, |this, cx| {
                     put(&mut this.people, people, &mut this.trouble, cx);
+                    if matches!(this.showing, Showing::Person(_)) {
+                        this.refill(cx);
+                    }
                     cx.notify();
                 });
                 cx.background_executor().timer(PAUSE).await;
@@ -200,21 +350,61 @@ impl Photos {
         .detach();
     }
 
+    fn photos_changed(&mut self, library: Entity<Library>, cx: &mut Context<Self>) {
+        self.wall = library.read(cx).photos.clone();
+        let wall = self.wall.ready().into_iter().flat_map(|wall| wall.iter());
+        self.places = wall.enumerate().map(|(index, photo)| (photo.id, index)).collect();
+        self.memories = self.look_back(cx);
+        self.refill(cx);
+        cx.notify();
+    }
+
     fn go(&mut self, to: Showing, window: &mut Window, cx: &mut Context<Self>) {
+        self.lead_to(to, window, cx);
+        window.focus(&self.focus, cx);
+    }
+
+    /// Goes there, and leaves the keys to whatever has them.
+    fn lead_to(&mut self, to: Showing, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(to, Showing::Found(_)) && !self.search.read(cx).value().is_empty() {
             self.search.update(cx, |search, cx| search.set_value("", window, cx));
         }
         self.show(to, cx);
-        window.focus(&self.focus, cx);
+        self.keys.reveal();
     }
 
+    /// Goes there as soon as the photos are known. Until then, everything stays as it is.
     fn show(&mut self, to: Showing, cx: &mut Context<Self>) {
+        let Some(answer) = ask(&to, cx) else {
+            self.going = None;
+            self.turn_to(to, cx);
+            return self.refill(cx);
+        };
+        self.going = Some(cx.spawn(async move |this, cx| {
+            let answer = soon(answer, cx).await;
+            let turned = this.update(cx, |this, cx| this.turn_to(to.clone(), cx));
+            let answer = match answer {
+                Ok(answer) => answer,
+                Err(answer) => answer.await,
+            };
+            if turned.is_ok() {
+                let _ = this.update(cx, |this, cx| this.arrived(&to, answer, cx));
+            }
+        }));
+    }
+
+    fn turn_to(&mut self, to: Showing, cx: &mut Context<Self>) {
+        // What was found before stays until there is something new.
+        if !matches!((&self.showing, &to), (Showing::Found(_), Showing::Found(_))) {
+            self.shown = None;
+            self.visit += 1;
+        }
         self.showing = to;
-        self.shown = None;
+        self.failed = None;
+        self.at = None;
+        self.laid_out = None;
         self.chosen.clear();
-        self.arrived = Rise::now(260);
         self.scroll.set_offset(point(px(0.), px(0.)));
-        self.refill(cx);
         cx.notify();
     }
 
@@ -222,70 +412,47 @@ impl Photos {
     fn refill(&mut self, cx: &mut Context<Self>) {
         let Some(wall) = self.wall.ready().cloned() else { return };
         self.laid_out = None;
-        match self.showing.clone() {
-            Showing::Timeline | Showing::Albums | Showing::People => self.shown = Some(wall),
+        match &self.showing {
+            Showing::Timeline | Showing::Albums | Showing::People | Showing::Order => self.shown = Some(wall),
             Showing::Memory(year) => {
                 let today = jiff::ZonedDateTime::now().date();
-                let photos = wall.iter().filter(|photo| is_memory(day(photo.taken_at), today, year));
-                self.shown = Some(Arc::new(photos.cloned().collect()));
+                self.shown = Some(Arc::new(around(&wall, today, *year).to_vec()));
             }
-            Showing::Album(album) => self.fetch(cx, async move |session: Session| {
-                let mut ids = Vec::new();
-                loop {
-                    let page = session.album(album, ids.len()).await?;
-                    if page.is_empty() {
-                        return Ok((ids, 0));
-                    }
-                    ids.extend(page.iter().map(|file| file.id));
-                }
-            }),
-            Showing::Person(person) => self.fetch(cx, async move |session: Session| {
-                let mut ids = Vec::new();
-                loop {
-                    let page = session.photos_of(person, ids.len()).await?;
-                    if page.is_empty() {
-                        return Ok((ids, 0));
-                    }
-                    ids.extend(page.iter().map(|file| file.id));
-                }
-            }),
-            Showing::Found(text) => self.fetch(cx, async move |session: Session| {
-                let found = session.search(None, &text).await?;
-                Ok((found.files.iter().map(|file| file.id).collect(), found.unseen))
-            }),
+            Showing::Only(_, ids) => {
+                self.shown = Some(Arc::new(wall.iter().filter(|photo| ids.contains(&photo.id)).cloned().collect()));
+            }
+            showing => {
+                let showing = showing.clone();
+                let Some(answer) = ask(&showing, cx) else { return };
+                cx.spawn(async move |this, cx| {
+                    let answer = answer.await;
+                    this.update(cx, |this, cx| this.arrived(&showing, answer, cx))
+                })
+                .detach();
+            }
         }
     }
 
-    fn fetch<F>(&mut self, cx: &mut Context<Self>, call: impl FnOnce(Session) -> F)
-    where
-        F: Future<Output = Result<(Vec<Uuid>, u64), Error>> + Send + 'static,
-    {
-        let answer = online(cx, call(Account::session(cx)));
-        let showing = self.showing.clone();
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if this.showing != showing {
-                    return;
-                }
-                match answer {
-                    Ok((ids, unseen)) => {
-                        let wall = this.wall.ready().cloned().unwrap_or_default();
-                        let known: HashMap<Uuid, &WallPhoto> = wall.iter().map(|photo| (photo.id, photo)).collect();
-                        let photos = ids.iter().filter_map(|id| known.get(id).copied().cloned()).collect();
-                        this.shown = Some(Arc::new(photos));
-                        this.unseen = unseen;
-                        this.laid_out = None;
-                    }
-                    Err(error) => {
-                        this.shown = Some(Arc::default());
-                        this.trouble = Some(failure(&error, cx));
-                    }
-                }
-                cx.notify();
-            })
-        })
-        .detach();
+    fn arrived(&mut self, at: &Showing, answer: Result<(Vec<WallPhoto>, u64), Error>, cx: &mut Context<Self>) {
+        if self.showing != *at {
+            return;
+        }
+        match answer {
+            Ok((photos, unseen)) => {
+                // The wall knows a little more about them, but not all of them are on it.
+                let wall = self.wall.ready().cloned().unwrap_or_default();
+                let known: HashMap<Uuid, &WallPhoto> = wall.iter().map(|photo| (photo.id, photo)).collect();
+                let photos = photos.into_iter().map(|it| known.get(&it.id).copied().cloned().unwrap_or(it));
+                self.shown = Some(Arc::new(photos.collect()));
+                (self.failed, self.unseen, self.laid_out) = (None, unseen, None);
+            }
+            // What is there stays.
+            Err(error) => {
+                let why = failure(&error, cx);
+                self.failed = self.shown.is_none().then_some(why);
+            }
+        }
+        cx.notify();
     }
 
     fn search_soon(&mut self, cx: &mut Context<Self>) {
@@ -294,10 +461,7 @@ impl Photos {
             let _ = this.update(cx, |this, cx| {
                 let text = this.search.read(cx).value().trim().to_owned();
                 if !text.is_empty() {
-                    // What was found before stays until there is something new.
-                    let before = matches!(this.showing, Showing::Found(_)).then(|| this.shown.take()).flatten();
                     this.show(Showing::Found(text.into()), cx);
-                    this.shown = before;
                 } else if matches!(this.showing, Showing::Found(_)) {
                     this.show(Showing::Timeline, cx);
                 }
@@ -306,24 +470,26 @@ impl Photos {
     }
 
     fn is_wall(&self) -> bool {
-        !matches!(self.showing, Showing::Albums | Showing::People)
+        !matches!(self.showing, Showing::Albums | Showing::People | Showing::Order)
     }
 
     /// Photos of earlier years around today, and then the newest albums.
-    fn memories(&self) -> Vec<Card> {
+    fn look_back(&self, cx: &App) -> Vec<Card> {
         let (Some(wall), Some(albums)) = (self.wall.ready(), self.albums.ready()) else { return Vec::new() };
         let today = jiff::ZonedDateTime::now().date();
         let mut cards: Vec<Card> = (1..=30)
             .filter_map(|ago| {
                 let year = today.year() - ago;
-                let photos: Vec<_> = wall.iter().filter(|photo| is_memory(day(photo.taken_at), today, year)).collect();
+                let photos = around(wall, today, year);
                 let title = years_ago(ago);
                 let cover = photos.get(photos.len() / 2)?.id;
-                Some(Card { title, text: "Around this day".into(), cover, opens: Showing::Memory(year) })
+                let opens = Showing::Memory(year);
+                Some(Card { title, text: "On this day".into(), cover: Some(cover), front: None, opens })
             })
             .take(2)
             .collect();
-        cards.extend(albums.iter().filter_map(album_card).take(4 - cards.len()));
+        let with_photos = albums.iter().filter(|album| album.cover.is_some());
+        cards.extend(with_photos.map(|album| album_card(album, cx)).take(4 - cards.len()));
         cards
     }
 
@@ -336,9 +502,7 @@ impl Photos {
     fn open(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.clone() else { return };
         let from = self.place_on_window(index);
-        let people: Vec<Person> =
-            self.people.ready().into_iter().flat_map(|all| &all.people).map(|person| person.person.clone()).collect();
-        let viewer = cx.new(|cx| Viewer::new(shown, index, from, people, window, cx));
+        let viewer = cx.new(|cx| Viewer::new(shown, index, from, window, cx));
         cx.subscribe_in(&viewer, window, |this, viewer, event, window, cx| match event {
             ViewerEvent::Turned(photo) => this.reveal(*photo, cx),
             ViewerEvent::Closing(photo) => {
@@ -365,7 +529,7 @@ impl Photos {
     fn place_on_window(&self, index: usize) -> Option<Bounds<Pixels>> {
         let (left, top, width, height) = self.layout.find(index)?;
         let view = self.scroll.bounds();
-        let origin = point(px(left + EDGE), px(top + self.lead())) + self.scroll.offset() + view.origin;
+        let origin = point(px(left + EDGE), px(top + self.lead)) + self.scroll.offset() + view.origin;
         let place = Bounds::new(origin, size(px(width), px(height)));
         place.intersects(&view).then_some(place)
     }
@@ -374,7 +538,7 @@ impl Photos {
     fn reveal(&mut self, photo: Uuid, cx: &mut Context<Self>) {
         if let Some((_, top, _, height)) = self.index_of(photo).and_then(|index| self.layout.find(index)) {
             let view = self.scroll.bounds().size.height.as_f32();
-            let (top, offset) = (top + self.lead(), -self.scroll.offset().y.as_f32());
+            let (top, offset) = (top + self.lead, -self.scroll.offset().y.as_f32());
             if top < offset || top + height > offset + view {
                 self.scroll_to(top - (view - height) / 2.);
             }
@@ -385,11 +549,6 @@ impl Photos {
     fn scroll_to(&self, y: f32) {
         let most = self.scroll.max_offset().y.as_f32();
         self.scroll.set_offset(point(px(0.), px(-y.clamp(0., most.max(0.)))));
-    }
-
-    /// What is above the wall and scrolls with it.
-    fn lead(&self) -> f32 {
-        if self.showing == Showing::Timeline && !self.memories().is_empty() { MEMORIES } else { 0. }
     }
 
     fn resize_rows(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -415,14 +574,20 @@ impl Photos {
             return;
         }
         let keys = &event.keystroke;
+        if self.is_wall() && self.on_wall_key(event, window, cx) {
+            cx.stop_propagation();
+            return cx.notify();
+        }
         match keys.key.as_str() {
+            "f" if keys.modifiers.secondary(cx) => self.search.update(cx, |search, cx| search.focus(window, cx)),
             "escape" if give_up_lasso(self, cx) => {}
             "escape" if !self.chosen.is_empty() => self.chosen.clear(),
             "escape" if self.showing != Showing::Timeline => self.go(self.back(), window, cx),
             "a" if keys.modifiers.secondary(cx) && self.is_wall() => {
                 self.chosen.choose_all(self.shown.iter().flat_map(|shown| shown.iter().map(|photo| photo.id)));
             }
-            "delete" if !self.chosen.is_empty() => self.trash(cx),
+            "delete" if !self.chosen.is_empty() && !self.is_away() => self.trash(cx),
+            "f5" if self.is_wall() => self.show_slides(window, cx),
             "+" | "=" if keys.modifiers.secondary(cx) => self.resize_rows(1, cx),
             "-" if keys.modifiers.secondary(cx) => self.resize_rows(-1, cx),
             _ => return,
@@ -431,15 +596,89 @@ impl Photos {
         cx.notify();
     }
 
+    /// Moves over the photos and does something with the one it is on. With Shift, everything on the way is chosen.
+    fn on_wall_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(shown) = self.shown.clone().filter(|shown| !shown.is_empty()) else { return false };
+        // The field of the search has the same keys.
+        if !self.focus.is_focused(window) || event.keystroke.modifiers.secondary(cx) {
+            return false;
+        }
+        let shift = event.keystroke.modifiers.shift;
+        let here = self.at.and_then(|at| self.index_of(at));
+        let page = self.scroll.bounds().size.height.as_f32() * 0.9;
+        let to = match (event.keystroke.key.as_str(), here) {
+            ("left", Some(here)) => here.saturating_sub(1),
+            ("right", Some(here)) => here + 1,
+            ("up", Some(here)) => self.layout.beyond(here, -1.).unwrap_or(here),
+            ("down", Some(here)) => self.layout.beyond(here, 1.).unwrap_or(here),
+            ("pageup", Some(here)) => self.layout.beyond(here, -page).unwrap_or(0),
+            ("pagedown", Some(here)) => self.layout.beyond(here, page).unwrap_or(shown.len() - 1),
+            ("home", _) => 0,
+            ("end", _) => shown.len() - 1,
+            // The first press goes to what is in view, wherever somebody has scrolled.
+            ("left" | "right" | "up" | "down" | "pageup" | "pagedown", None) => self.first_in_view(),
+            ("enter", Some(here)) => {
+                self.open(here, window, cx);
+                return true;
+            }
+            ("space", Some(here)) => {
+                self.choose(here, shift, cx);
+                return true;
+            }
+            ("menu", Some(here)) | ("f10", Some(here)) if shift || event.keystroke.key == "menu" => {
+                let place = self.place_on_window(here).map_or_else(|| window.mouse_position(), |place| place.center());
+                self.photo_menu(here, shown[here].id, place, window, cx);
+                return true;
+            }
+            _ => return false,
+        };
+        let to = to.min(shown.len() - 1);
+        self.at = Some(shown[to].id);
+        if shift {
+            if self.chosen.last().is_none() {
+                self.chosen.only(shown[here.unwrap_or(to)].id);
+            }
+            self.chosen.reach(to, shown.iter().map(|photo| photo.id));
+        }
+        self.bring_into_view(to);
+        true
+    }
+
+    fn first_in_view(&self) -> usize {
+        let top = -self.scroll.offset().y.as_f32() - self.lead;
+        self.layout.touched((f32::MIN, top), (f32::MAX, f32::MAX)).next().unwrap_or(0)
+    }
+
+    /// Scrolls no further than it takes to see all of a photo.
+    fn bring_into_view(&self, index: usize) {
+        const AIR: f32 = 16.;
+        let Some((_, top, _, height)) = self.layout.find(index) else { return };
+        let (top, view) = (top + self.lead, self.scroll.bounds().size.height.as_f32());
+        let offset = -self.scroll.offset().y.as_f32();
+        if top - AIR < offset {
+            self.scroll_to(top - AIR);
+        } else if top + height + AIR > offset + view {
+            self.scroll_to(top + height + AIR - view);
+        }
+    }
+
     /// Between the photos, next to a month or below the last one, somebody can begin to draw a frame around many.
-    /// With Shift, anywhere.
-    fn press_on_nothing(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// With Shift, on a photo as well: there is little room between them.
+    fn begin_frame(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let at = on_scrolled(&self.scroll, event.position);
-        let on_wall = self.is_wall() && self.shown.is_some() && at.y.as_f32() > self.lead();
-        let spot = Bounds::new(at, size(px(0.), px(0.)));
-        if on_wall && (event.modifiers.shift || self.within(spot, window, cx).is_empty()) {
+        if self.is_wall() && self.shown.is_some() && at.y.as_f32() > self.lead {
             let chosen: Vec<Uuid> = self.chosen.iter().copied().collect();
             begin_lasso(self, &self.scroll.clone(), chosen, event, cx);
+        }
+    }
+
+    /// An album is a story, so it begins with its oldest photo. Everything else begins with the first one.
+    fn show_slides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown.clone().filter(|shown| can_show(shown)) else { return };
+        let is_story = matches!(self.showing, Showing::Album(_));
+        self.open(if is_story { shown.len() - 1 } else { 0 }, window, cx);
+        if let Some(viewer) = &self.viewer {
+            viewer.update(cx, |viewer, cx| viewer.show_slides(is_story, window, cx));
         }
     }
 
@@ -451,27 +690,51 @@ impl Photos {
         }
     }
 
-    /// Does something with all chosen photos, then shows how things are now.
-    fn with_chosen<F>(&mut self, cx: &mut Context<Self>, call: impl Fn(Session, Uuid) -> F + Send + 'static)
-    where
+    /// Does something with all chosen photos, and goes on with those for which it worked, for example to let people undo
+    /// it. The others are chosen again, so that somebody can try once more. `couldnt` is a sentence.
+    fn with_chosen<F>(
+        &mut self,
+        couldnt: &'static str,
+        call: impl Fn(Session, Uuid) -> F + Send + Sync + 'static,
+        then: impl FnOnce(Vec<Uuid>, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
-        let session = Account::session(cx);
-        let answer = online(cx, each(session, self.chosen.take(), call));
-        self.finish(answer, cx);
-    }
-
-    fn finish(&mut self, answer: Task<Result<(), Error>>, cx: &mut Context<Self>) {
+        let ids = self.chosen.take();
+        let answer = online(cx, each_of(Account::session(cx), ids.clone(), call));
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                // What did change is heard from the hub.
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+            let (done, answer) = answer.await;
+            let left: Vec<Uuid> = ids.into_iter().filter(|id| !done.contains(id)).collect();
+            cx.update(|cx| {
+                if !done.is_empty() {
+                    then(done, cx);
+                }
+                let Err(error) = answer else { return };
+                did_not_work(couldnt, &error, cx);
+                let _ = this.update(cx, |this, cx| {
+                    if this.chosen.is_empty() {
+                        this.chosen.choose_all(left);
+                        cx.notify();
+                    }
+                });
+            });
         })
         .detach();
         cx.notify();
+    }
+
+    /// Whether what is shown belongs to another home. It can be looked at and copied, nothing else.
+    fn is_away(&self) -> bool {
+        self.shown.iter().flat_map(|shown| shown.iter()).next().is_some_and(|photo| photo.away)
+    }
+
+    /// Copies photos of another home to this one, where they stay.
+    fn keep(&mut self, space: Audience, cx: &mut Context<Self>) {
+        let copy = move |session: Session, id| async move {
+            session.copy_file(id, Destination { space, parent: None }).await.map(drop)
+        };
+        self.with_chosen("Couldn't save a copy.", copy, |_, _| {}, cx);
     }
 
     /// What can be done with a photo, or with all that are chosen if it is one of them.
@@ -486,46 +749,94 @@ impl Photos {
         if !self.chosen.contains(&photo) {
             self.chosen.clear();
         }
-        let shown = self.shown.iter().flat_map(|shown| shown.iter());
-        let is_private = shown.into_iter().any(|it| it.id == photo && it.space == Space::Private);
-        let (to, words, icon) = match is_private {
-            true => (Space::Household, "Share with everyone at home", Icon::People),
-            false => (Space::Private, "Only for me", Icon::Lock),
-        };
-        let mut options = vec![
-            Picked::from("Open").icon(Icon::Eye),
-            Picked::from("Open in its own window").icon(Icon::Apart),
-            Picked::from("Choose").icon(Icon::Check).divided(),
-            Picked::from(words).icon(icon),
-            Picked::from("Move to the trash").icon(Icon::Delete).divided(),
+        let mut all: Vec<(Picked, Does)> = vec![
+            (Picked::from("Open").icon(Icon::Eye), Box::new(move |this, window, cx| this.open(index, window, cx))),
+            (
+                Picked::from("Open in new window").icon(Icon::Apart),
+                Box::new(move |this, _, cx| this.open_apart(index, cx)),
+            ),
+            (
+                Picked::from("Select").icon(Icon::Check).divided(),
+                Box::new(move |this, _, cx| this.choose(index, false, cx)),
+            ),
         ];
+        // These concern all that are chosen, if it is one of them.
+        let with_all = |does: fn(&mut Photos, &mut Window, &mut Context<Photos>)| -> Does {
+            Box::new(move |this, window, cx| {
+                if !this.chosen.contains(&photo) {
+                    this.chosen.only(photo);
+                }
+                does(this, window, cx);
+            })
+        };
+        if self.is_away() {
+            let mut keep = |words, icon, space| {
+                let does = Box::new(move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                    if !this.chosen.contains(&photo) {
+                        this.chosen.only(photo);
+                    }
+                    this.keep(space, cx);
+                });
+                all.push((Picked::from(words).icon(icon), does as Does));
+            };
+            keep("Save a copy for everyone at home", Icon::People, Audience::Home);
+            keep("Save a private copy", Icon::Lock, Audience::Private);
+            if let Some(album) = self.album_to_fill() {
+                let leave = Picked::from("Remove from album").icon(Icon::Album).divided();
+                all.push((
+                    leave,
+                    Box::new(move |this, _, cx| {
+                        if !this.chosen.contains(&photo) {
+                            this.chosen.only(photo);
+                        }
+                        this.leave_album(album, cx);
+                    }),
+                ));
+            }
+            return self.offer(all, at, window, cx);
+        }
         // A video would not hold still behind words, and there is only one place for a photo.
         let is_video = self.shown.iter().flat_map(|shown| shown.iter()).any(|it| it.id == photo && it.video);
         if !is_video && self.chosen.len() <= 1 {
-            options.push(Picked::from("Show on Home").icon(Icon::Home));
-            let last = options.len() - 1;
-            // Next to who may see it, away from the trash.
-            options.swap(last - 1, last);
+            let show = move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                show_on_home(photo, cx);
+            };
+            let (icon, name) = on_home::offer(cx);
+            all.push((Picked::from(name).icon(icon), Box::new(show)));
         }
-        let on_home = options.len() - 2;
-        let has_home = options.len() == 6;
-        let this = cx.weak_entity();
-        let pick = move |picked: usize, window: &mut Window, cx: &mut App| {
-            if has_home && picked == on_home {
-                return show_on_home(HomeShows::Photo(photo), cx);
-            }
-            let _ = this.update(cx, |this, cx| {
-                if picked >= 3 && !this.chosen.contains(&photo) {
+        if let Showing::Album(album) = self.showing {
+            let leave: Does = Box::new(move |this, _, cx| {
+                if !this.chosen.contains(&photo) {
                     this.chosen.only(photo);
                 }
-                match picked {
-                    0 => this.open(index, window, cx),
-                    1 => this.open_apart(index, cx),
-                    2 => this.choose(index, false, cx),
-                    3 => this.move_chosen(to, cx),
-                    _ => this.trash(cx),
-                }
+                this.leave_album(album, cx);
             });
+            if self.chosen.len() <= 1 {
+                let cover: Does = Box::new(move |this, _, cx| this.choose_cover(album, photo, cx));
+                all.push((Picked::from("Set as album cover").icon(Icon::Photos), cover));
+            }
+            all.push((Picked::from("Remove from album").icon(Icon::Album), leave));
+        }
+        all.push((Picked::from("Share").icon(Icon::Named("share")), with_all(Self::share_chosen)));
+        if matches!(self.showing, Showing::Apart(_)) {
+            let back = Picked::from("Move to main view").icon(Icon::Photos).divided();
+            all.push((back, with_all(|this, _, cx| this.sort_chosen(None, cx))));
+        } else if !is_video {
+            let screen = Picked::from("Move to Screenshots").icon(Icon::Phone).divided();
+            all.push((screen, with_all(|this, _, cx| this.sort_chosen(Some(PhotoSort::Screenshot), cx))));
+            let paper = Picked::from("Move to Documents").icon(Icon::Notes);
+            all.push((paper, with_all(|this, _, cx| this.sort_chosen(Some(PhotoSort::Paper), cx))));
+        }
+        let trash = Picked::from("Move to trash").icon(Icon::Delete).divided();
+        all.push((trash, with_all(|this, _, cx| this.trash(cx))));
+        self.offer(all, at, window, cx);
+    }
+
+    fn offer(&self, all: Vec<(Picked, Does)>, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let (options, does): (Vec<Picked>, Vec<Does>) = all.into_iter().unzip();
+        let this = cx.weak_entity();
+        let pick = move |picked: usize, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| does[picked](this, window, cx));
         };
         open_menu(at, options, pick, window, cx);
         cx.notify();
@@ -533,9 +844,7 @@ impl Photos {
 
     fn open_apart(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.clone() else { return };
-        let people = self.people.ready().into_iter().flat_map(|all| &all.people);
-        let people = people.map(|person| person.person.clone()).collect();
-        if let Some(thing) = Viewer::apart(shown, index, people) {
+        if let Some(thing) = Viewer::apart(shown, index) {
             show(thing, cx);
         }
     }
@@ -548,132 +857,353 @@ impl Photos {
     }
 
     fn trash(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<Uuid> = self.chosen.iter().copied().collect();
-        self.with_chosen(cx, |session, id| async move { session.move_to_trash(id).await });
-        out_of_the_trash(ids, cx);
+        let trash = |session: Session, id| async move { session.move_photo_to_trash(id).await };
+        self.with_chosen("Couldn't move everything to trash.", trash, out_of_the_trash, cx);
     }
 
-    fn move_chosen(&mut self, space: Space, cx: &mut Context<Self>) {
-        self.with_chosen(cx, move |session, id| async move {
-            let change = ChangeFile { move_to: Some(Destination { space, parent: None }), ..Default::default() };
-            session.change_file(id, &change).await.map(drop)
-        });
+    fn sort_chosen(&mut self, sort: Option<PhotoSort>, cx: &mut Context<Self>) {
+        let before = if let Showing::Apart(sort) = self.showing { Some(sort) } else { None };
+        let place = match sort {
+            Some(PhotoSort::Screenshot) => "Moved to Screenshots",
+            Some(PhotoSort::Paper) => "Moved to Documents",
+            None => "Moved to All photos",
+        };
+        let to = move |sort| move |session: Session, id| async move { session.sort_photo(id, sort).await };
+        let then = move |ids, cx: &mut App| gone(place, move |session| each(session, ids, to(before)), cx);
+        self.with_chosen("Couldn't move everything.", to(sort), then, cx);
+    }
+
+    fn leave_album(&mut self, album: Uuid, cx: &mut Context<Self>) {
+        let leave = move |session: Session, id| async move { session.remove_from_album(album, id).await };
+        let back = move |session: Session, id| async move { session.add_to_album(album, id).await };
+        let then = move |ids, cx: &mut App| gone("Removed from album", move |session| each(session, ids, back), cx);
+        self.with_chosen("Couldn't remove everything from the album.", leave, then, cx);
+    }
+
+    fn choose_cover(&mut self, album: Uuid, photo: Uuid, cx: &mut Context<Self>) {
+        let before = self.album(album).and_then(|album| album.cover);
+        let session = Account::session(cx);
+        let change = online(cx, async move { session.choose_cover(album, photo).await });
+        cx.spawn(async move |_, cx| {
+            let answer = change.await;
+            cx.update(|cx| match (answer, before) {
+                (Ok(()), Some(before)) => {
+                    can_undo(async move |session: Session| session.choose_cover(album, before).await, cx);
+                }
+                (Ok(()), None) => {}
+                (Err(error), _) => did_not_work("Couldn't change the album cover.", &error, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Asks who can see them. They stay chosen, for whatever comes next.
+    fn share_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.shown.iter().flat_map(|shown| shown.iter()).filter(|photo| self.chosen.contains(&photo.id));
+        let chosen: Vec<&WallPhoto> = chosen.collect();
+        let what = match chosen.as_slice() {
+            [photo] if photo.video => "video".into(),
+            [_] => "photo".into(),
+            all if all.iter().all(|photo| photo.video) => format!("{} videos", words::count(all.len() as u64)),
+            all if all.iter().any(|photo| photo.video) => {
+                format!("{} photos and videos", words::count(all.len() as u64))
+            }
+            all => format!("{} photos", words::count(all.len() as u64)),
+        };
+        share(ToShare::all(FILES, chosen.iter().map(|photo| (photo.id, photo.space)), what), window, cx);
+    }
+
+    /// The row of the list that this belongs to.
+    fn selected(&self) -> Option<Showing> {
+        match &self.showing {
+            Showing::Memory(_) | Showing::Found(_) => Some(Showing::Timeline),
+            Showing::Person(_) => Some(Showing::People),
+            Showing::Only(..) => None,
+            here => Some(here.clone()),
+        }
+    }
+
+    fn on_list_key(&mut self, key: &ListKey<Showing>, window: &mut Window, cx: &mut Context<Self>) {
+        // What belongs to other homes stays as it is.
+        let album = |to: &Showing| match to {
+            Showing::Album(id) => self.album(*id).filter(|album| album.home.is_none()).cloned(),
+            _ => None,
+        };
+        match key {
+            ListKey::Select(to) => self.lead_to(to.clone(), window, cx),
+            // On to the photos.
+            ListKey::Open(_) => window.focus(&self.focus, cx),
+            ListKey::Rename(to) => {
+                if let Some(album) = album(to) {
+                    rename_album(album.id, album.name.into(), window, cx);
+                }
+            }
+            ListKey::Delete(to) => {
+                if let Some(album) = album(to) {
+                    delete_album(album.id, cx);
+                }
+            }
+            ListKey::Fold(Showing::Album(_)) => self.lead_to(Showing::Albums, window, cx),
+            ListKey::Close if self.showing != Showing::Timeline => self.lead_to(self.back(), window, cx),
+            _ => {}
+        }
     }
 
     /// The places to go: everything over time, everybody, and the albums.
-    fn places(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.wall.ready().map(|wall| SharedString::from(wall.len().to_string()));
-        let at = |is_here: bool, to: Showing, item: gpui_kit::Stateful<gpui_kit::Div>, cx: &mut Context<Self>| {
-            item.when(!is_here, |this| {
-                this.on_click(cx.listener(move |this, _, window, cx| this.go(to.clone(), window, cx)))
-            })
-        };
-        let now = &self.showing;
-        let is_time = matches!(now, Showing::Timeline | Showing::Memory(_) | Showing::Found(_));
-        let is_exactly = |to: &Showing| now == to;
+    fn places(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let here = self.selected();
+        let mut rows: Vec<(Showing, SharedString)> = Vec::new();
+        let mut item =
+            |to: Showing, id: ElementId, icon, name: SharedString, count: Option<u64>, cx: &mut Context<Self>| {
+                rows.push((to.clone(), name.clone()));
+                let is_here = here.as_ref() == Some(&to);
+                let count = count.map(|count| words::count(count).into());
+                let item = self.keys.item_with(id, side_icon(icon, cx), name, count, is_here, cx);
+                item.on_click(cx.listener(move |this, _, window, cx| {
+                    if this.showing != to {
+                        this.lead_to(to.clone(), window, cx);
+                    }
+                }))
+            };
+        let count = self.wall.ready().map(|wall| wall.len() as u64);
+        let albums = self.albums_by_home();
+        let all = Some(albums.len() as u64).filter(|all| *all > 0);
         let mut items = vec![
-            at(
-                is_exactly(&Showing::Timeline),
-                Showing::Timeline,
-                side_item("timeline", Icon::Photos, "All photos", count, is_time, cx),
-                cx,
-            ),
-            at(
-                is_exactly(&Showing::People),
-                Showing::People,
-                side_item(
-                    "people",
-                    Icon::People,
-                    "People",
-                    None,
-                    matches!(now, Showing::People | Showing::Person(_)),
-                    cx,
-                ),
-                cx,
-            ),
-            at(
-                is_exactly(&Showing::Albums),
-                Showing::Albums,
-                side_item("albums", Icon::Album, "Albums", None, is_exactly(&Showing::Albums), cx),
-                cx,
-            ),
+            item(Showing::Timeline, "timeline".into(), Icon::Photos, "All photos".into(), count, cx),
+            item(Showing::People, "people".into(), Icon::People, "People".into(), None, cx),
+            item(Showing::Albums, "albums".into(), Icon::Album, "Albums".into(), all, cx),
         ];
-        for album in self.albums.ready().into_iter().flatten() {
-            let to = Showing::Album(album.id);
-            let icon = if album.space == Space::Private { Icon::Lock } else { Icon::Named("image") };
-            let count = Some(album.count.to_string().into());
-            let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
-            let item = item.on_mouse_down(MouseButton::Right, album_menu(album.id));
-            items.push(at(is_exactly(&to), to, item, cx));
+        let (mut home, mut listed) = (None, 0);
+        // After our own albums, and before those that other homes share.
+        let mut add = Some(self.new_album(cx).pl(px(24.)));
+        for album in &albums {
+            if album.home != home {
+                items.extend(self.rest_of_albums(home.as_ref(), listed, cx));
+                items.extend(add.take());
+                (home, listed) = (album.home.clone(), 0);
+                items.extend(home.as_ref().map(|home| {
+                    let words = div().text_caption(&cx.style()).truncate().child(format!("From {}", home.name));
+                    div().pl(px(24.)).pr(px(8.)).pt(px(10.)).pb(px(4.)).child(words).id(home.id)
+                }));
+            }
+            listed += 1;
+            if listed > LISTED && self.showing != Showing::Album(album.id) {
+                continue;
+            }
+            let icon = match (&album.home, album.space) {
+                (Some(_), _) => Icon::Named("homes"),
+                (None, Audience::Home) => Icon::Named("image"),
+                (None, space) => seen_by_icon(space),
+            };
+            let (id, name) = (album.id, SharedString::from(album.name.clone()));
+            let line = item(Showing::Album(id), id.into(), icon, name.clone(), Some(album.count), cx).pl(px(24.));
+            items.push(match album.home {
+                Some(_) => line.on_mouse_down(MouseButton::Right, menu_of_theirs(id, album.name.clone())),
+                None => line.on_mouse_down(MouseButton::Right, album_menu(id, name)),
+            });
         }
-        let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
-            div()
+        items.extend(self.rest_of_albums(home.as_ref(), listed, cx));
+        items.extend(add);
+        let PhotosApart { screenshots, papers } = self.apart.ready().copied().unwrap_or_default();
+        for (to, id, icon, name, count) in [
+            (Showing::Apart(PhotoSort::Screenshot), "screenshots", Icon::Phone, "Screenshots", screenshots),
+            (Showing::Apart(PhotoSort::Paper), "papers", Icon::Notes, "Documents", papers),
+        ] {
+            if count > 0 || self.showing == to {
+                items.push(item(to, id.into(), icon, name.into(), Some(count.into()), cx));
+            }
+        }
+        items.push(item(Showing::Order, "order".into(), Icon::Assistant, "Auto-organize".into(), None, cx));
+        let on_key = cx.listener(Self::on_list_key);
+        let content = div().size_full().flex().flex_col().child(side_title("Photos", Tools::new(), window, cx)).child(
+            self.keys
+                .over(div(), rows, here.as_ref(), move |key, window, cx| on_key(&key, window, cx), cx)
                 .id("photo-places")
+                .track_scroll(self.keys.scroll())
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .gap(px(1.))
                 .px(px(8.))
                 .pb(px(12.))
                 .children(items),
         );
-        side("photo-places-list", Edge::Left, 208., content, cx)
+        content.into_any_element()
     }
 
-    fn toolbar(&self, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
-        let (title, detail) = self.heading();
-        let mut toolbar = Toolbar::new(title).detail(detail).inner();
-        if self.showing != Showing::Timeline {
-            let back = self.back();
-            let back = Button::icon_only("back", Icon::Back, "Back")
-                .on_click(cx.listener(move |this, _, window, cx| this.go(back.clone(), window, cx)));
-            toolbar = toolbar.lead(div().ml(px(-8.)).occlude().child(back));
+    /// Leads to the albums of a home that are not in the list, if there are any.
+    fn rest_of_albums(&self, home: Option<&HomeOf>, all: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let id = ElementId::from(("all-albums", home.map_or(Uuid::nil(), |home| home.id).as_u128() as usize));
+        let row = side_item(id, Icon::More, format!("Show all {}", words::count(all as u64)), None, false, cx);
+        let row = row.pl(px(24.)).on_click(cx.listener(|this, _, window, cx| {
+            this.lead_to(Showing::Albums, window, cx);
+        }));
+        (all > LISTED).then_some(row)
+    }
+
+    fn new_album(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        side_item("new-album", Icon::Add, "New album", None, false, cx).on_click(cx.listener(
+            |this, event: &ClickEvent, window, cx| {
+                this.ask_new_album(event.position(), window, cx);
+            },
+        ))
+    }
+
+    fn ask_new_album(&self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let made = move |album, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.go(Showing::Album(album), window, cx));
+        };
+        pick::ask_for_album(at, made, window, cx);
+    }
+
+    fn toolbar(&self, room: Pixels, window: &Window, cx: &mut Context<Self>) -> Toolbar {
+        let (title, detail) = self.heading(cx);
+        // In a narrow window the search is a button, and takes the place of the title while somebody uses it.
+        let is_narrow = room < px(640.);
+        let is_searching = is_searching(&self.search, window, cx);
+        let mut toolbar = match is_narrow && is_searching {
+            true => Toolbar::new("").inner(),
+            // What has its name on a cover says the rest there.
+            false if self.has_front() => Toolbar::new(title).inner(),
+            false => Toolbar::new(title).detail(detail).inner(),
+        };
+        if matches!(self.showing, Showing::Album(_) | Showing::Person(_) | Showing::Memory(_) | Showing::Found(_)) {
+            let above = self.back();
+            let name = match above {
+                Showing::Albums => "Albums",
+                Showing::People => "People",
+                _ => "All photos",
+            };
+            toolbar = toolbar.inside(name, cx.listener(move |this, _, window, cx| this.go(above.clone(), window, cx)));
         }
-        if let Some(recognition) = self.recognition(cx) {
-            toolbar = toolbar.right(div().pr(px(8.)).child(recognition));
+        if let Showing::Album(id) = self.showing
+            && let Some(album) = self.album(id).filter(|album| album.home.is_none())
+        {
+            let name = SharedString::from(album.name.clone());
+            let button = Button::new("share-album", "Share").icon(Icon::Named("share")).kind(Kind::Subtle);
+            let button =
+                button.on_click(move |_, window, cx| share(ToShare::new(ALBUMS, id, name.clone()), window, cx));
+            toolbar = toolbar.right(button);
         }
+        // Everywhere else, what is shown has a name that needs the room more. Its photos still change size with the wheel.
+        let has_room = if self.showing == Showing::Timeline { !is_narrow } else { room > px(1080.) };
+        let searches = is_searching || has_room;
         if self.is_wall() && room > px(720.) {
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
             };
-            toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
-                "larger",
-                Icon::Named("zoom-in"),
-                "Larger",
-                1,
-            ));
+            // Always there, because the photos come later than the buttons.
+            let slides = Button::new("slides", "Slideshow")
+                .icon(Icon::Named("play"))
+                .kind(Kind::Subtle)
+                .folds()
+                .disabled(self.shown.as_ref().is_some_and(|shown| !can_show(shown)))
+                .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
+            toolbar = toolbar.right(slides);
+            if searches {
+                toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Zoom out", -1)).right(zoom(
+                    "larger",
+                    Icon::Named("zoom-in"),
+                    "Zoom in",
+                    1,
+                ));
+            }
         }
-        let width = (room - px(560.)).clamp(px(120.), px(260.));
-        let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
-        toolbar
-            .right(div().w(width).px(px(4.)).child(search))
-            .right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone())))
+        toolbar = if searches {
+            let width = if is_narrow { room } else { wide(240.) };
+            toolbar.search(Field::new(&self.search, "Search").in_toolbar().icon(Icon::Search), width)
+        } else {
+            let search = Button::icon_only("search", Icon::Search, "Search all photos").on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.go(Showing::Timeline, window, cx);
+                    this.search.update(cx, |search, cx| search.focus(window, cx));
+                },
+            ));
+            toolbar.right(search)
+        };
+        toolbar.right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone(), cx)))
+    }
+
+    /// Our own first, and then those of each home that shares some.
+    fn albums_by_home(&self) -> Vec<&Album> {
+        let mut albums: Vec<&Album> = self.albums.ready().into_iter().flatten().collect();
+        albums.sort_by(|a, b| {
+            let home = |album: &Album| album.home.as_ref().map(|home| (home.name.to_lowercase(), home.id));
+            home(a).cmp(&home(b))
+        });
+        albums
+    }
+
+    fn album(&self, id: Uuid) -> Option<&Album> {
+        self.albums.ready()?.iter().find(|album| album.id == id)
+    }
+
+    /// The album of another home that is shown, if people here can add to it.
+    fn album_to_fill(&self) -> Option<Uuid> {
+        let Showing::Album(id) = self.showing else { return None };
+        self.album(id).filter(|album| album.home.as_ref().is_some_and(|home| home.can_edit)).map(|album| album.id)
+    }
+
+    /// Why some photos of this album don't come.
+    fn unavailable(&self, cx: &mut App) -> Option<String> {
+        let Showing::Album(id) = self.showing else { return None };
+        let home = self.album(id)?.home.as_ref()?;
+        unavailable(self.shown.as_ref()?, &home.name, &self.pictures, cx)
     }
 
     /// The name of the place, and what is there.
-    fn heading(&self) -> (SharedString, SharedString) {
+    fn heading(&self, cx: &App) -> (SharedString, SharedString) {
         let count = self.shown.as_ref().map_or_else(SharedString::default, |shown| photos(shown.len() as u64));
         match &self.showing {
             Showing::Timeline => ("All photos".into(), count),
             Showing::Albums => ("Albums".into(), "".into()),
             Showing::People => ("People".into(), "".into()),
+            Showing::Apart(PhotoSort::Screenshot) => ("Screenshots".into(), count),
+            Showing::Apart(PhotoSort::Paper) => ("Documents".into(), count),
+            Showing::Order => ("Auto-organize".into(), "".into()),
             Showing::Album(id) => {
-                let album = self.albums.ready().and_then(|all| all.iter().find(|album| album.id == *id));
+                let album = self.album(*id);
                 let name = album.map(|album| album.name.clone()).unwrap_or_default();
-                (name.into(), self.span().unwrap_or(count))
+                let about = self.span().unwrap_or(count);
+                let about = match album.and_then(|album| album.home.as_ref()) {
+                    Some(home) => format!("From {}. {about}", home.name).into(),
+                    None => match OtherHomes::who_see(ALBUMS, *id, cx) {
+                        seen if seen.is_empty() => about,
+                        seen => format!("{about}. Shared with {}", seen.join(", ")).into(),
+                    },
+                };
+                (name.into(), about)
             }
             Showing::Person(id) => {
-                let person = self.people.ready().and_then(|all| all.people.iter().find(|it| it.person.id == *id));
+                let everybody = self.people.ready();
+                if let Some(contact) = everybody.and_then(|all| all.contacts.iter().find(|it| it.contact == *id)) {
+                    let count = format!("{count}. {}", who_can_see(contact.audience, "this contact", cx));
+                    return (contact.name.clone().into(), count.into());
+                }
+                let person = everybody.and_then(|all| all.people.iter().find(|it| it.person.id == *id));
                 (person.map(|person| person.person.name.clone()).unwrap_or_default().into(), count)
             }
-            Showing::Memory(year) => (format!("Around this day in {year}").into(), count),
+            Showing::Memory(year) => (format!("On this day in {year}").into(), count),
             Showing::Found(text) if self.unseen > 0 => {
-                let rest = format!("{count}. Your hub still has to look at {}", photos(self.unseen));
+                let rest = format!("{count}. Still analyzing {}", photos(self.unseen));
                 (format!("“{text}”").into(), rest.into())
             }
             Showing::Found(text) => (format!("“{text}”").into(), count),
+            Showing::Only(name, ids) => {
+                let shown = self.shown.as_ref().map_or(0, |shown| shown.len());
+                let count = match ids.len().saturating_sub(shown) {
+                    0 => count,
+                    // Only the best of several is on the wall, and no screenshots or papers.
+                    others => {
+                        format!("{count}. {} hidden, such as screenshots", words::many(others, "more is", "more are"))
+                            .into()
+                    }
+                };
+                (name.clone(), count)
+            }
         }
     }
 
@@ -682,12 +1212,12 @@ impl Photos {
         let Showing::Person(id) = self.showing else { return None };
         let known = self.known(id)?;
         if !known.may_decide {
-            let words = known.recognised.then_some("Your hub finds them in new photos");
+            let words = known.recognised.then_some("Face recognition is on");
             return words.map(|words| div().text_caption(&cx.style()).child(words).into_any_element());
         }
         let this = cx.entity().downgrade();
         let me = cx.global::<Account>().me.person.id == id;
-        let label = if me { "Find me in new photos" } else { "Find them in new photos" };
+        let label = if me { "Recognize me in new photos" } else { "Recognize in new photos" };
         let on_change = move |yes, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.recognise(id, yes, cx));
         };
@@ -697,8 +1227,8 @@ impl Photos {
     /// The days the shown photos are from.
     fn span(&self) -> Option<SharedString> {
         let shown = self.shown.as_ref()?;
-        let days = || shown.iter().map(|photo| day(photo.taken_at));
-        let (first, last) = (days().min()?, days().max()?);
+        let moments = || shown.iter().map(|photo| photo.taken_at);
+        let (first, last) = (day(moments().min()?), day(moments().max()?));
         let days = match (first == last, first.year() == last.year()) {
             (true, _) => last.strftime("%-d %B %Y").to_string(),
             (_, true) => format!("{} to {}", first.strftime("%-d %B"), last.strftime("%-d %B %Y")),
@@ -707,67 +1237,10 @@ impl Photos {
         Some(format!("{days}, {}", photos(shown.len() as u64)).into())
     }
 
-    fn card(&self, n: usize, card: Card, height: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let radius = style.metrics.card_radius;
-        let cover = self.wall.ready().and_then(|wall| wall.iter().find(|photo| photo.id == card.cover)).cloned();
-        let hovered = window.use_keyed_state(("card", n), cx, |_, _| false);
-        let lift = crate::motion::spring(("card-lift", n), f32::from(*hovered.read(cx)), window, cx);
-        let opens = card.opens;
-        let album = if let Showing::Album(id) = &opens { Some(*id) } else { None };
-        div()
-            .id(("card", n))
-            .role(Role::Button)
-            .aria_label(card.title.clone())
-            .relative()
-            .flex_1()
-            .min_w(px(120.))
-            .h(height)
-            .rounded(radius)
-            .bg(style.colors.control_disabled)
-            .cursor_pointer()
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                })
-            })
-            .on_click(cx.listener(move |this, _, window, cx| this.go(opens.clone(), window, cx)))
-            .when_some(album, |this, album| this.on_mouse_down(MouseButton::Right, album_menu(album)))
-            .children(cover.map(|cover| photo(&cover, false, radius, mix(1., 1.05, lift), &self.pictures, window, cx)))
-            .child(shade(radius, 0.72))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(18.))
-                    .right(px(18.))
-                    .bottom(px(14.))
-                    .child(
-                        div().text_caption(&style).text_color(Hsla { a: 0.82, ..white() }).truncate().child(card.text),
-                    )
-                    .child(div().text_subtitle(&style).text_color(white()).truncate().child(card.title)),
-            )
-            .into_any_element()
-    }
-
-    fn cards(&self, cards: Vec<Card>, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        const LEAST: f32 = 230.;
-        let columns = ((width + 16.) / (LEAST + 16.)).floor().max(1.) as usize;
-        let mut rows = Vec::new();
-        let mut cards = cards.into_iter().enumerate().peekable();
-        while cards.peek().is_some() {
-            let mut row: Vec<AnyElement> =
-                cards.by_ref().take(columns).map(|(n, card)| self.card(n, card, px(168.), window, cx)).collect();
-            row.extend((row.len()..columns).map(|_| div().flex_1().min_w(px(120.)).into_any_element()));
-            rows.push(div().flex().gap(px(12.)).children(row));
-        }
-        div().flex().flex_col().gap(px(12.)).px(px(EDGE)).pt(px(14.)).pb(px(48.)).children(rows).into_any_element()
-    }
-
     fn strips(&self, shown: &Arc<Vec<WallPhoto>>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let style = cx.style();
         let view = self.scroll.bounds().size.height.max(px(400.)).as_f32();
-        let top = -self.scroll.offset().y.as_f32() - self.lead();
+        let top = -self.scroll.offset().y.as_f32() - self.lead;
         // Half a window more on either side, so that pictures are there when they come into view.
         let layout = self.layout.clone();
         let away = self.viewer.as_ref().map(|viewer| viewer.read(cx).current());
@@ -780,16 +1253,18 @@ impl Photos {
                         .absolute()
                         .top(px(strip.top))
                         .left(px(EDGE))
-                        .right(px(RAIL))
+                        .right(px(self.rail))
                         .h(px(strip.height - 14.))
                         .flex()
                         .items_end()
                         .gap(px(10.))
-                        .child(div().text_title(&style).text_size(px(20.)).child(month.strftime("%B").to_string()))
+                        .child(
+                            div().text_title(&style).text_as_large_as(pt(20.)).child(month.strftime("%B").to_string()),
+                        )
                         .child(
                             div()
                                 .text_title(&style)
-                                .text_size(px(20.))
+                                .text_as_large_as(pt(20.))
                                 .font_weight(gpui_kit::FontWeight::LIGHT)
                                 .text_color(style.colors.text_tertiary)
                                 .child(month.strftime("%Y").to_string()),
@@ -805,6 +1280,7 @@ impl Photos {
                             chosen: self.chosen.contains(&photo.id),
                             choosing: !self.chosen.is_empty(),
                             away: away == Some(photo.id),
+                            at: self.at == Some(photo.id) && window.last_input_was_keyboard(),
                         };
                         let place = Bounds::new(
                             point(px(cell.left + EDGE), px(strip.top)),
@@ -831,9 +1307,12 @@ impl Photos {
                         });
                         let tile = tile(photo, place, being, &self.pictures, on_click, window, cx)
                             .on_mouse_down(MouseButton::Right, on_menu)
-                            // With Shift, a frame begins on a photo too: there is little room between them.
-                            .when(!window.modifiers().shift, |tile| {
-                                tile.on_drag(self.dragged(id, &all_chosen), |files, _, _, cx| cx.new(|_| files.clone()))
+                            .map(|tile| match window.modifiers().shift {
+                                true => tile.on_mouse_down(MouseButton::Left, cx.listener(Self::begin_frame)),
+                                false if photo.away => tile,
+                                false => tile.on_drag(self.dragged(id, &all_chosen), |files, held, _, cx| {
+                                    cx.new(|_| files.held(held))
+                                }),
                             });
                         elements.push(tile.into_any_element());
                     }
@@ -844,14 +1323,19 @@ impl Photos {
     }
 
     /// The years on the right. Dragging along them flies through time.
+    fn has_years(&self) -> bool {
+        let (most, height) = (self.scroll.max_offset().y, self.scroll.bounds().size.height);
+        self.showing == Showing::Timeline && most >= px(600.) && height >= px(248.)
+    }
+
     fn rail(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let style = cx.style();
         let most = self.scroll.max_offset().y.as_f32();
         let track = self.scroll.bounds().size.height.as_f32() - 48.;
-        if self.showing != Showing::Timeline || most < 600. || track < 200. {
+        if !self.has_years() {
             return None;
         }
-        let (lead, total) = (self.lead(), self.layout.height + self.lead());
+        let (lead, total) = (self.lead, self.layout.height + self.lead);
         let mut years: Vec<(i16, f32)> = Vec::new();
         for strip in &self.layout.strips {
             if let What::Month(month, _) = strip.what
@@ -871,51 +1355,56 @@ impl Photos {
         let thumb = (offset / most).clamp(0., 1.) * track;
         let month = self.layout.month_at(offset - lead + 100.);
         let origin = self.scroll.bounds().origin.y.as_f32() + 24.;
-        let jump = move |this: &mut Self, y: Pixels, cx: &mut Context<Self>| {
-            this.scroll_to((y.as_f32() - origin) / track * most);
-            cx.notify();
-        };
+        let is_dragged = self.dragging_rail.is_some();
+        let color = if is_dragged { style.colors.accent } else { style.colors.text_disabled };
+        let lit = if is_dragged { color } else { style.colors.text_tertiary };
         Some(
             div()
                 .id("years")
                 .group("years")
                 .absolute()
-                .top(px(24.))
+                // Half of the thumb goes beyond both ends.
+                .top(px(24. - THUMB / 2.))
                 .right_0()
-                .w(px(RAIL + 8.))
-                .h(px(track))
+                .w(px(self.rail + 8.))
+                .h(px(track + THUMB))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, event: &gpui_kit::MouseDownEvent, _, cx| {
-                        this.dragging_rail = true;
-                        jump(this, event.position.y, cx);
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        let from_middle = event.position.y - px(origin + thumb);
+                        // The thumb stays where somebody takes it. Anywhere else it comes to the pointer.
+                        let is_on_thumb = from_middle.abs() <= px(THUMB / 2.);
+                        this.dragging_rail = Some(if is_on_thumb { from_middle } else { px(0.) });
+                        this.drag_rail(event.position.y);
+                        cx.notify();
                     }),
                 )
-                .children(years.into_iter().map(|(year, y)| {
-                    div().absolute().right(px(16.)).top(px(y)).text_caption(&style).child(year.to_string())
+                .children(years.into_iter().filter(|_| self.rail > EDGE).map(|(year, y)| {
+                    div().absolute().right(px(16.)).top(px(y + THUMB / 2.)).text_caption(&style).child(year.to_string())
                 }))
                 .child(
                     div()
                         .absolute()
-                        .right(px(6.))
-                        .top(px(thumb - 16.))
-                        .w(px(4.))
-                        .h(px(32.))
+                        .right(px(4.))
+                        .top(px(thumb))
+                        .w(px(6.))
+                        .h(px(THUMB))
                         .rounded_full()
-                        .bg(if self.dragging_rail { style.colors.accent } else { style.colors.text_disabled }),
+                        .bg(color)
+                        .group_hover("years", move |this| this.bg(lit)),
                 )
-                .children(month.filter(|_| self.dragging_rail).map(|month| {
+                .children(month.filter(|_| is_dragged).map(|month| {
                     div()
                         .absolute()
                         .right(px(22.))
-                        .top(px(thumb - 18.))
+                        .top(px(thumb + THUMB / 2. - 18.))
                         .px(px(14.))
-                        .h(px(36.))
+                        .h(high(36.))
                         .flex()
                         .items_center()
                         .rounded_full()
                         .shadow_lg()
-                        .bg(style.colors.accent)
+                        .bg(style.colors.accent_ground)
                         .text_strong(&style)
                         .text_color(style.colors.on_accent)
                         .whitespace_nowrap()
@@ -924,75 +1413,105 @@ impl Photos {
         )
     }
 
+    /// Goes to where the rail is held.
+    fn drag_rail(&mut self, y: Pixels) {
+        let Some(from_middle) = self.dragging_rail else { return };
+        let view = self.scroll.bounds();
+        let share = (y - from_middle - view.origin.y - px(24.)) / (view.size.height - px(48.));
+        self.scroll_to(share * self.scroll.max_offset().y.as_f32());
+    }
+
     /// What can be done with the chosen photos.
     fn actions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let all_mine = self.shown.iter().flat_map(|shown| shown.iter()).filter(|p| self.chosen.contains(&p.id));
-        let (private, shared): (Vec<_>, Vec<_>) = all_mine.partition(|photo| photo.space == Space::Private);
-        let (to, words, icon) = if shared.is_empty() && !private.is_empty() {
-            (Space::Household, "Share at home", Icon::People)
-        } else {
-            (Space::Private, "Only for me", Icon::Lock)
-        };
-        let this = cx.entity().downgrade();
-        let into_album = pick::album(
-            "chosen-album",
-            pick::quiet("chosen-album-button", "Add to an album", Icon::Album),
-            self.albums.ready().cloned().unwrap_or_default(),
-            if shared.is_empty() { Space::Private } else { Space::Household },
-            {
-                let this = this.clone();
-                move |album, _, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.with_chosen(cx, move |session, id| async move { session.add_to_album(album, id).await })
-                    });
-                }
-            },
-        );
-        let people =
-            self.people.ready().into_iter().flat_map(|all| &all.people).map(|person| person.person.clone()).collect();
-        let person = pick::person(
-            "chosen-person",
-            pick::quiet("chosen-person-button", "Who is it?", Icon::Person),
-            people,
-            move |person, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.with_chosen(cx, move |session, id| {
-                        let tag = NewTag { person: person.id, home: None, name: person.name.clone(), face: None };
-                        async move { session.add_tag(id, &tag).await.map(drop) }
-                    })
-                });
-            },
-        );
-        let space = Button::new("chosen-space", words)
-            .icon(icon)
-            .kind(Kind::Subtle)
-            .on_click(cx.listener(move |this, _, _, cx| this.move_chosen(to, cx)));
-        let trash = Button::icon_only("chosen-trash", Icon::Delete, "Move to the trash")
-            .on_click(cx.listener(|this, _, _, cx| this.trash(cx)));
         let none = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.chosen.clear();
             cx.notify();
         });
+        // While a frame is drawn, it would be in the way.
+        let count = if self.lasso.is_some() { 0 } else { self.chosen.len() };
+        if self.is_away() {
+            let keep = [
+                ("keep-home", "Save a shared copy", Icon::People, Audience::Home),
+                ("keep-mine", "Save a private copy", Icon::Lock, Audience::Private),
+            ];
+            let mut keep = Vec::from(keep.map(|(id, words, icon, space)| {
+                let button = Button::new(id, words).icon(icon).kind(Kind::Subtle);
+                button.on_click(cx.listener(move |this, _, _, cx| this.keep(space, cx))).into_any_element()
+            }));
+            keep.extend(self.album_to_fill().map(|album| {
+                Button::new("leave-album", "Remove from album")
+                    .icon(Icon::Album)
+                    .kind(Kind::Subtle)
+                    .on_click(cx.listener(move |this, _, _, cx| this.leave_album(album, cx)))
+                    .into_any_element()
+            }));
+            return chosen_bar(count, |_: &mut Window, _: &mut App| keep, none, window, cx);
+        }
+        let chosen = self.shown.iter().flat_map(|shown| shown.iter()).filter(|p| self.chosen.contains(&p.id));
+        // An album belongs to those who see it, and so does each photo in it.
+        let mut spaces = chosen.map(|photo| photo.space);
+        let space = spaces.next().filter(|first| spaces.all(|space| space == *first)).unwrap_or_default();
+        let this = cx.entity().downgrade();
+        let into_album = pick::album(
+            "chosen-album",
+            pick::quiet("chosen-album-button", "Add to album", Icon::Album),
+            self.albums.ready().cloned().unwrap_or_default(),
+            space,
+            {
+                let this = this.clone();
+                move |album, _, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        let add = move |session: Session, id| async move { session.add_to_album(album, id).await };
+                        this.with_chosen("Couldn't add everything to the album.", add, |_, _| {}, cx);
+                    });
+                }
+            },
+        );
+        let person = self.add_who.clone();
+        let share = Button::new("chosen-share", "Share")
+            .icon(Icon::Named("share"))
+            .kind(Kind::Subtle)
+            .on_click(cx.listener(|this, _, window, cx| this.share_chosen(window, cx)));
+        let when = Button::icon_only("chosen-when", Icon::Calendar, "Edit date and location").on_click(cx.listener(
+            |this, _, window, cx| {
+                let chosen = this.shown.iter().flat_map(|shown| shown.iter());
+                let chosen: Vec<_> = chosen.filter(|photo| this.chosen.contains(&photo.id)).cloned().collect();
+                when_where::ask(&chosen, None, window, cx);
+            },
+        ));
+        let trash = Button::icon_only("chosen-trash", Icon::Delete, "Move to trash")
+            .on_click(cx.listener(|this, _, _, cx| this.trash(cx)));
         let actions = |_: &mut Window, _: &mut App| {
             vec![
                 into_album.into_any_element(),
                 person.into_any_element(),
-                space.into_any_element(),
+                share.into_any_element(),
+                when.into_any_element(),
                 trash.into_any_element(),
             ]
         };
-        // While a frame is drawn, it would be in the way.
-        let count = if self.lasso.is_some() { 0 } else { self.chosen.len() };
-        bar(count, actions, none, window, cx)
+        chosen_bar(count, actions, none, window, cx)
     }
 
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let (icon, title, text) = match self.showing {
-            Showing::Found(_) => (Icon::Search, "Nothing found", "Try other words, or the name of somebody at home."),
-            Showing::Album(_) => (Icon::Album, "This album is empty", "Choose photos and put them in here."),
-            Showing::Person(_) => (Icon::Person, "Not in any photo yet", "Open a photo to say who is in it."),
-            _ => (Icon::Photos, "Your photos will live here", "Drop some into this window, or use the button above."),
+            Showing::Found(_) => (Icon::Search, "No results", "Try different words or a person's name."),
+            Showing::Album(id)
+                if self.album_to_fill().is_none() && self.album(id).is_some_and(|album| album.home.is_some()) =>
+            {
+                (Icon::Album, "This album is empty", "Photos show up here when the other home adds them.")
+            }
+            Showing::Album(_) => (Icon::Album, "This album is empty", "Select photos and add them to this album."),
+            Showing::Albums => {
+                (Icon::Album, "No albums yet", "Your hub creates albums automatically, for example of trips.")
+            }
+            Showing::People => {
+                (Icon::Person, "No people yet", "People appear here when you add them on the People page.")
+            }
+            Showing::Person(_) => (Icon::Person, "No photos of this person yet", "To tag someone, open a photo."),
+            Showing::Apart(_) => (Icon::Success, "No items", "New ones are added automatically."),
+            _ => (Icon::Photos, "No photos yet", "Drag photos here or select Upload."),
         };
         div()
             .flex()
@@ -1003,109 +1522,183 @@ impl Photos {
             .child(icon.size(px(40.)).text_color(style.colors.text_tertiary))
             .child(div().pt(px(8.)).text_subtitle(&style).child(title))
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
+            .when(self.showing == Showing::Timeline, |this| {
+                let bring = Button::new("bring", "Import photos").icon(Icon::Named("package"));
+                this.child(div().pt(px(12.)).child(bring.on_click(|_, _, cx| go_to(BRING, cx))))
+            })
             .into_any_element()
+    }
+
+    /// Stands in for something that is not there: because it is on its way, because it failed or because there is none.
+    fn missing<T>(&self, what: &Loaded<T>, couldnt: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        match what {
+            Loaded::Failed(why) => failed(couldnt, why),
+            Loaded::Ready(_) if !matches!(self.showing, Showing::Timeline) || self.shown.is_some() => self.nothing(cx),
+            _ => {
+                let ring = progress_ring("loading", px(28.), cx);
+                div().flex().justify_center().pt(px(120.)).child(ring).into_any_element()
+            }
+        }
+    }
+
+    /// The wall, and what lies over it.
+    fn photos(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let content = self.content(width, window, cx);
+        let wall = div()
+            .id("wall")
+            .size_full()
+            .scrolls()
+            .track_scroll(&self.scroll)
+            .bar(!self.has_years())
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                if event.modifiers.secondary(cx) {
+                    let up = event.delta.pixel_delta(px(20.)).y > px(0.);
+                    this.resize_rows(if up { 1 } else { -1 }, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_background_mouse_down(cx.listener(Self::begin_frame))
+            .child(content);
+        let over = div().relative().flex_1().min_h_0().child(wall);
+        over.children(lasso(self.lasso.as_ref(), cx)).children(self.rail(cx))
     }
 
     fn content(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.showing {
             Showing::Albums => {
-                let cards: Vec<Card> = self.albums.ready().into_iter().flatten().filter_map(album_card).collect();
-                return self.cards(cards, width - 2. * EDGE, window, cx);
+                if self.albums.ready().is_none_or(Vec::is_empty) {
+                    return self.missing(&self.albums, "Couldn't load your albums", cx);
+                }
+                return self.all_albums(width, cx);
+            }
+            Showing::People if self.people.ready().is_none_or(|all| all.people.is_empty()) => {
+                return self.missing(&self.people, "Couldn't load people", cx);
             }
             Showing::People => return self.everybody(window, cx),
+            Showing::Order => return self.order.clone().into_any_element(),
             _ => {}
         }
+        let view = self.scroll.bounds().size.height;
+        let front = self.front(width, view, cx);
+        self.lead = front.as_ref().map_or(0., |(height, _)| *height);
+        let front = front.map(|(_, front)| front);
         let Some(shown) = self.shown.clone() else {
-            return match &self.wall {
-                Loaded::Failed(words) => div()
-                    .px(px(EDGE))
-                    .child(Notice::new(Tone::Critical, "Your photos could not be loaded").text(words.clone()))
-                    .into_any_element(),
-                _ => div()
-                    .flex()
-                    .justify_center()
-                    .pt(px(120.))
-                    .child(progress_ring("loading", px(28.), cx))
-                    .into_any_element(),
+            let rest = match &self.failed {
+                Some(why) => failed("Couldn't load these photos", why),
+                None => self.missing(&self.wall, "Couldn't load your photos", cx),
             };
+            return div().children(front).child(rest).into_any_element();
         };
         if shown.is_empty() {
-            return self.nothing(cx);
+            return div().children(front).child(self.nothing(cx)).into_any_element();
         }
         let timeline = self.showing == Showing::Timeline;
-        let inner = width - 2. * EDGE - if timeline { RAIL - EDGE } else { 0. };
+        self.rail = if width < ROOM_FOR_YEARS { EDGE } else { RAIL };
+        let inner = width - EDGE - if timeline { self.rail } else { EDGE };
         let row = ROWS[self.row];
         if self.laid_out != Some((inner, row)) {
             self.layout = Rc::new(Wall::new(&shown, inner, row, timeline, &TimeZone::system()));
             self.laid_out = Some((inner, row));
         }
-        let memories = if timeline { self.memories() } else { Vec::new() };
-        let lead = (!memories.is_empty()).then(|| {
+        let memories = if timeline { self.memories.clone() } else { Vec::new() };
+        if !memories.is_empty() {
+            self.lead = MEMORIES;
+        }
+        let memories = (!memories.is_empty()).then(|| {
             let cards: Vec<AnyElement> = memories
                 .into_iter()
+                .take((inner / MEMORY) as usize)
                 .enumerate()
-                .map(|(n, card)| self.card(n, card, px(MEMORIES - 12.), window, cx))
+                .map(|(n, card)| self.card(n, card, px(MEMORIES - 12.), cx))
                 .collect();
-            div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(RAIL)).flex().gap(px(12.)).pt(px(12.)).children(cards)
+            div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(self.rail)).flex().gap(px(12.)).pt(px(12.)).children(cards)
         });
         let strips = self.strips(&shown, window, cx);
-        div().children(lead).child(div().relative().h(px(self.layout.height + 60.)).children(strips)).into_any_element()
+        let wall = div().relative().h(px(self.layout.height + 60.)).children(strips).appears(("visit", self.visit));
+        div().children(memories.map(IntoElement::into_any_element).or(front)).child(wall).into_any_element()
     }
 
     fn everybody(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let people: Vec<_> = self.people.ready().into_iter().flat_map(|all| &all.people).cloned().collect();
+        let Everybody { people, contacts, .. } = self.people.ready().cloned().unwrap_or_default();
         let people: Vec<AnyElement> = people
             .into_iter()
             .map(|person| {
-                let id = person.person.id;
-                let portrait = self.known(id).and_then(|known| known.portrait);
-                let ring = px(112.);
-                let portrait = match portrait.and_then(|it| Some((self.photo(it.file)?, it.face))) {
-                    Some((of, Some(face))) => {
-                        div().relative().size(ring).child(portrait_of(of, face, ring / 2., &self.pictures, window, cx))
-                    }
-                    Some((of, None)) => {
-                        div().relative().size(ring).child(photo(of, false, ring / 2., 1., &self.pictures, window, cx))
-                    }
-                    None => div().child(Avatar::new(person.person.name.clone()).of(id).size(ring)),
-                };
-                let count = self.known(id).map_or(0, |known| known.count);
-                div()
-                    .id(id)
-                    .role(Role::Button)
-                    .aria_label(person.person.name.clone())
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(12.))
-                    .p(px(12.))
-                    .rounded(style.metrics.card_radius)
-                    .cursor_pointer()
-                    .hover(|this| this.bg(style.colors.subtle_hover))
-                    .active(|this| this.bg(style.colors.subtle_pressed))
-                    .on_click(cx.listener(move |this, _, window, cx| this.go(Showing::Person(id), window, cx)))
-                    .child(portrait)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .child(div().text_strong(&style).child(person.person.name))
-                            .child(div().text_caption(&style).child(photos(count))),
-                    )
-                    .into_any_element()
+                let known = self.known(person.person.id);
+                let (portrait, count) = known.map_or((None, 0), |known| (known.portrait, known.count));
+                self.somebody(person.person.id, person.person.name, portrait, count, None, cx)
             })
             .collect();
+        let contacts: Vec<AnyElement> = contacts
+            .into_iter()
+            .map(|it| self.somebody(it.contact, it.name, Some(it.portrait), it.count, Some(it.audience), cx))
+            .collect();
+        let contacts = (!contacts.is_empty()).then(|| {
+            let heading = div().px(px(EDGE)).text_subtitle(&style).child("Contacts");
+            let all = div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 12.)).children(contacts);
+            div().flex().flex_col().gap(px(8.)).child(heading).child(all)
+        });
         div()
             .flex()
             .flex_col()
             .gap(px(20.))
             .pt(px(16.))
             .pb(px(48.))
-            .children(self.questions(window, cx))
-            .children(self.invitation(cx))
+            .child(smooth("questions-space").in_gap(px(20.)).children(self.questions(window, cx)))
+            .child(smooth("invitation-space").in_gap(px(20.)).children(self.invitation(cx)))
             .child(div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 12.)).children(people))
+            .children(contacts)
+            .into_any_element()
+    }
+
+    /// Somebody as they look in photos, and in how many of them they are. A contact says who can see it.
+    fn somebody(
+        &self,
+        id: Uuid,
+        name: String,
+        portrait: Option<FaceIn>,
+        count: u64,
+        seen_by: Option<Audience>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let style = cx.style();
+        let portrait = self.face(id, &name, portrait, seen_by.is_none());
+        let seen_by = seen_by.map(|audience| {
+            let words = format!("Visible to: {}", seen_by_whom(audience, cx));
+            div()
+                .id("seen-by")
+                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+                .child(seen_by_icon(audience).size(px(13.)).text_color(style.colors.text_secondary))
+        });
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(name.clone())
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(12.))
+            .p(px(12.))
+            .rounded(style.metrics.card_radius)
+            .hover(|this| this.bg(style.colors.subtle_hover))
+            .active(|this| this.bg(style.colors.subtle_pressed))
+            .on_click(cx.listener(move |this, _, window, cx| this.go(Showing::Person(id), window, cx)))
+            .child(portrait)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().text_strong(&style).child(name))
+                            .children(seen_by),
+                    )
+                    .child(div().text_caption(&style).child(photos(count))),
+            )
             .into_any_element()
     }
 
@@ -1114,7 +1707,7 @@ impl Photos {
     }
 
     fn photo(&self, id: Uuid) -> Option<&WallPhoto> {
-        self.wall.ready()?.iter().find(|photo| photo.id == id)
+        self.wall.ready()?.get(*self.places.get(&id)?)
     }
 
     /// Faces that the hub thinks it knows, side by side, to say yes or no to.
@@ -1144,12 +1737,11 @@ impl Photos {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .h(px(36.))
+                    .h(high(36.))
                     .rounded_full()
-                    .cursor_pointer()
                     .child(icon.size(px(16.)))
             };
-            let face = portrait_of(of, guess.face, px(15.), &self.pictures, window, cx);
+            let face = portrait(of, guess.face, px(15.), &self.pictures, window, cx);
             let card = div()
                 .flex()
                 .flex_none()
@@ -1167,14 +1759,14 @@ impl Photos {
                         .flex()
                         .gap(px(6.))
                         .child(
-                            answer("no", Icon::Close, format!("This is not {}", person.name))
+                            answer("no", Icon::Close, format!("Not {}", person.name))
                                 .bg(c.control)
                                 .hover(|this| this.bg(c.control_hover))
                                 .on_click(cx.listener(move |this, _, _, cx| this.answer(&no, false, cx))),
                         )
                         .child(
                             answer("yes", Icon::Check, format!("This is {}", person.name))
-                                .bg(c.accent)
+                                .bg(c.accent_ground)
                                 .text_color(c.on_accent)
                                 .hover(|this| this.opacity(0.88))
                                 .on_click(cx.listener(move |this, _, _, cx| this.answer(&yes, true, cx))),
@@ -1189,11 +1781,21 @@ impl Photos {
                 .flex_col()
                 .gap(px(14.))
                 .child(
-                    div().px(px(EDGE)).child(div().text_subtitle(&style).child("Is it them?")).child(
-                        div().text_caption(&style).child("Every answer helps your hub to be right the next time."),
-                    ),
+                    div()
+                        .px(px(EDGE))
+                        .child(div().text_subtitle(&style).child("Same person?"))
+                        .child(div().text_caption(&style).child("Your answers improve face recognition.")),
                 )
-                .child(div().id("questions").flex().gap(px(12.)).px(px(EDGE)).overflow_x_scroll().children(cards))
+                .child(
+                    div()
+                        .id("questions")
+                        .flex()
+                        .gap(px(12.))
+                        .px(px(EDGE))
+                        .pb(px(14.))
+                        .scrolls_sideways()
+                        .children(cards),
+                )
                 .into_any_element(),
         )
     }
@@ -1202,7 +1804,7 @@ impl Photos {
         // It leaves at once. The hub is told in the meantime.
         self.answered.insert(guess.tag);
         let (session, guess) = (Account::session(cx), *guess);
-        let tag = NewTag { person: person.id, home: None, name: person.name.clone(), face: Some(guess.face) };
+        let tag = NewTag { face: Some(guess.face), ..NewTag::of(Tagged::Person(person.id)) };
         let answer = online(cx, async move {
             if yes {
                 session.add_tag(guess.file, &tag).await.map(drop)
@@ -1210,7 +1812,16 @@ impl Photos {
                 session.remove_tag(guess.file, guess.tag).await
             }
         });
-        self.finish(answer, cx);
+        cx.spawn(async move |this, cx| {
+            let Err(error) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.answered.remove(&guess.tag);
+                did_not_work("Couldn't save your answer.", &error, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Asks whoever is here whether they want to be recognised, until they do.
@@ -1219,9 +1830,9 @@ impl Photos {
         let c = style.colors.clone();
         let me = cx.global::<Account>().me.person.id;
         self.known(me).filter(|known| !known.recognised)?;
-        let words = "It learns your face from photos in which somebody says that it is you. What it learns stays at \
-                     home, and is gone as soon as you change your mind.";
-        let yes = Button::new("recognise-me", "Yes, find me")
+        let words = "Your hub learns your face from photos you're tagged in. Face data stays on your hub and is \
+                     deleted when you turn this off.";
+        let yes = Button::new("recognise-me", "Turn on")
             .primary()
             .on_click(cx.listener(move |this, _, _, cx| this.recognise(me, true, cx)));
         Some(
@@ -1240,7 +1851,7 @@ impl Photos {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_strong(&style).child("Shall your hub find you in new photos?"))
+                        .child(div().text_strong(&style).child("Turn on face recognition?"))
                         .child(div().text_body(&style).text_color(c.text_secondary).child(words)),
                 )
                 .child(yes)
@@ -1256,7 +1867,18 @@ impl Photos {
         }
         let session = Account::session(cx);
         let answer = online(cx, async move { session.recognise(person, yes).await });
-        self.finish(answer, cx);
+        cx.spawn(async move |this, cx| {
+            let Err(error) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(known) = this.people.ready_mut().and_then(|all| all.known.get_mut(&person)) {
+                    known.recognised = !yes;
+                }
+                did_not_work("Couldn't change face recognition.", &error, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 }
 
@@ -1269,17 +1891,14 @@ where
     online(cx, call(Account::session(cx)))
 }
 
-async fn wall(session: Session) -> Result<Arc<Vec<WallPhoto>>, Error> {
-    session.wall().await.map(Arc::new)
-}
-
 async fn albums(session: Session) -> Result<Vec<Album>, Error> {
     session.albums().await
 }
 
 async fn everybody(session: Session) -> Result<Everybody, Error> {
-    let (people, known) = tokio::try_join!(session.people(), session.people_in_photos())?;
-    Ok(Everybody { people, known: known.into_iter().map(|it| (it.person, it)).collect() })
+    let (people, known, contacts) =
+        tokio::try_join!(session.people(), session.people_in_photos(), session.contacts_in_photos())?;
+    Ok(Everybody { people, known: known.into_iter().map(|it| (it.person, it)).collect(), contacts })
 }
 
 /// What was there before stays when something goes wrong.
@@ -1297,10 +1916,8 @@ fn put<T>(place: &mut Loaded<T>, answer: Result<T, Error>, trouble: &mut Option<
 }
 
 fn years_ago(years: i16) -> SharedString {
-    const WORDS: [&str; 9] = ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
     match years {
-        1 => "One year ago".into(),
-        2..=10 => format!("{} years ago", WORDS[years as usize - 2]).into(),
+        1 => "1 year ago".into(),
         _ => format!("{years} years ago").into(),
     }
 }
@@ -1309,29 +1926,35 @@ fn day(moment: Timestamp) -> Date {
     moment.to_zoned_datetime(TimeZone::system()).date()
 }
 
-/// Whether a day of `year` is within three days of today's anniversary.
-fn is_memory(day: Date, today: Date, year: i16) -> bool {
-    let anniversary = today.with().year(year).build().or_else(|_| Date::new(year, 2, 28));
-    anniversary
-        .is_ok_and(|anniversary| (day - anniversary).get_days().abs() <= 3 && (day - anniversary).get_months() == 0)
+/// The photos of `year` from within three days of today's anniversary. `wall` begins with the newest.
+fn around(wall: &[WallPhoto], today: Date, year: i16) -> &[WallPhoto] {
+    let moment = |days: i64| {
+        let day = today.with().year(year).build().or_else(|_| Date::new(year, 2, 28))?.checked_add(days.days())?;
+        TimeZone::system().to_timestamp(day.at(0, 0, 0, 0))
+    };
+    let (Ok(from), Ok(to)) = (moment(-3), moment(4)) else { return &[] };
+    let first = wall.partition_point(|photo| photo.taken_at >= to);
+    let last = wall.partition_point(|photo| photo.taken_at >= from);
+    &wall[first..last]
 }
 
-fn album_card(album: &Album) -> Option<Card> {
-    let text = if album.space == Space::Private {
-        format!("Only you, {}", photos(album.count))
-    } else {
-        photos(album.count).to_string()
+fn album_card(album: &Album, cx: &App) -> Card {
+    let text = match (&album.home, album.space) {
+        (Some(home), _) => format!("From {}, {}", home.name, photos(album.count)),
+        (None, Audience::Home) => photos(album.count).to_string(),
+        (None, space) => format!("{}, {}", seen_by(space, cx), photos(album.count)),
     };
-    Some(Card {
+    Card {
         title: album.name.clone().into(),
         text: text.into(),
-        cover: album.cover?,
+        cover: album.cover,
+        front: album.front.clone(),
         opens: Showing::Album(album.id),
-    })
+    }
 }
 
 fn photos(count: u64) -> SharedString {
-    if count == 1 { "1 photo".into() } else { format!("{count} photos").into() }
+    if count == 1 { "1 photo".into() } else { format!("{} photos", words::count(count)).into() }
 }
 
 impl Lassoed for Photos {
@@ -1344,7 +1967,7 @@ impl Lassoed for Photos {
     fn within(&self, area: Bounds<Pixels>, _: &Window, _: &Context<Self>) -> Vec<Uuid> {
         let Some(shown) = &self.shown else { return Vec::new() };
         let (left, right) = (area.left().as_f32() - EDGE, area.right().as_f32() - EDGE);
-        let (top, bottom) = (area.top().as_f32() - self.lead(), area.bottom().as_f32() - self.lead());
+        let (top, bottom) = (area.top().as_f32() - self.lead, area.bottom().as_f32() - self.lead);
         self.layout.touched((left, top), (right, bottom)).filter_map(|index| Some(shown.get(index)?.id)).collect()
     }
 
@@ -1355,16 +1978,15 @@ impl Lassoed for Photos {
 
 impl Render for Photos {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The first time round the page has not been measured yet.
-        let width = match self.scroll.bounds().size.width.as_f32() {
-            0. => {
-                window.request_animation_frame();
-                800.
-            }
-            width => width,
-        };
-        let arrived = self.arrived.at(window, cx);
-        let content = self.content(width, window, cx);
+        let room = page_width(window, cx) - px(list_room("photo-places-list", 208., window, cx));
+        // The photos are drawn anew for each step of the wheel, and nothing around them has to be.
+        let photos = apart("photos", room.as_f32(), window, cx, |this, width, window, cx| {
+            this.photos(*width, window, cx).into_any_element()
+        });
+        let toolbar = apart("toolbar", room, window, cx, |this, room, window, cx| {
+            this.toolbar(*room, window, cx).into_any_element()
+        });
+        let places = apart("places", (), window, cx, |this, (), window, cx| this.places(window, cx));
         let page = div()
             .id("photos-page")
             .relative()
@@ -1375,13 +1997,10 @@ impl Render for Photos {
             .on_key_down(cx.listener(Self::on_key))
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .on_mouse_move(cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
-                if this.dragging_rail {
-                    if event.pressed_button != Some(MouseButton::Left) {
-                        this.dragging_rail = false;
-                    } else {
-                        let view = this.scroll.bounds();
-                        let share = (event.position.y - view.origin.y - px(24.)) / (view.size.height - px(48.));
-                        this.scroll_to(share * this.scroll.max_offset().y.as_f32());
+                if this.dragging_rail.is_some() {
+                    match event.pressed_button {
+                        Some(MouseButton::Left) => this.drag_rail(event.position.y),
+                        _ => this.dragging_rail = None,
                     }
                     cx.notify();
                 }
@@ -1389,61 +2008,143 @@ impl Render for Photos {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.dragging_rail = false;
+                    this.dragging_rail = None;
                     cx.notify();
                 }),
             )
-            .children(self.trouble.clone().map(|words| {
-                div().px(px(EDGE)).pt(px(12.)).child(Notice::new(Tone::Critical, "That did not work").text(words))
-            }))
+            .child(smooth("trouble").children(self.trouble.clone().map(|words| {
+                div().px(px(EDGE)).pt(px(12.)).child(Notice::new(Tone::Critical, "Something went wrong").text(words))
+            })))
             .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("wall")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                                if event.modifiers.secondary(cx) {
-                                    let up = event.delta.pixel_delta(px(20.)).y > px(0.);
-                                    this.resize_rows(if up { 1 } else { -1 }, cx);
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
-                            .child(div().opacity(arrived).mt(px(14. * (1. - arrived))).child(content)),
-                    )
-                    .children(lasso(self.lasso.as_ref(), cx))
-                    .children(self.rail(cx)),
+                smooth("offline").children(
+                    self.unavailable(cx).map(|words| {
+                        div().px(px(EDGE)).pt(px(12.)).pb(px(4.)).child(Notice::new(Tone::Caution, words))
+                    }),
+                ),
             )
+            .child(photos)
             .children(self.actions(window, cx));
         let page = page.child(self.uploads.clone()).children(self.viewer.clone());
         let page = drop_zone(page, self.uploads.clone(), None, true, cx);
-        let room = page_width(window, cx) - px(side_width("photo-places-list", 208., cx));
-        let screen = screen(self.toolbar(room, cx), page, cx);
-        div().size_full().flex().child(self.places(window, cx)).child(div().flex_1().min_w_0().h_full().child(screen))
+        let places = side("photo-places-list", Edge::Left, 208., places, cx);
+        with_list(places, screen(toolbar, page, cx), AfterClick::Goes, window, cx)
+    }
+}
+
+/// Asks the hub for the photos of a place, and how many of them it hasn't looked at yet. The other places are on the wall
+/// already.
+fn ask(showing: &Showing, cx: &App) -> Option<Task<Result<(Vec<WallPhoto>, u64), Error>>> {
+    async fn all<F>(page: impl Fn(usize) -> F) -> Result<(Vec<WallPhoto>, u64), Error>
+    where
+        F: Future<Output = Result<Vec<File>, Error>>,
+    {
+        let mut files: Vec<File> = Vec::new();
+        loop {
+            let page = page(files.len()).await?;
+            if page.is_empty() {
+                return Ok((files.iter().filter_map(as_photo).collect(), 0));
+            }
+            files.extend(page);
+        }
+    }
+
+    let session = Account::session(cx);
+    Some(match showing.clone() {
+        Showing::Apart(sort) => online(cx, async move { Ok((session.photos_apart(sort).await?, 0)) }),
+        Showing::Album(album) => online(cx, async move { all(|skip| session.album(album, skip)).await }),
+        Showing::Person(person) => online(cx, async move { all(|skip| session.photos_of(person, skip)).await }),
+        Showing::Found(text) => online(cx, async move {
+            let found = session.search(None, &text, Some(true)).await?;
+            Ok((found.files.iter().filter_map(as_photo).collect(), found.unseen))
+        }),
+        _ => return None,
+    })
+}
+
+/// What can be done with an album of another home.
+fn menu_of_theirs(album: Uuid, name: String) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
+    move |event, window, cx| {
+        cx.stop_propagation();
+        let name = name.clone();
+        let hide = move |_: usize, _: &mut Window, cx: &mut App| hide_shared(vec![album], format!("“{name}”"), cx);
+        open_menu(event.position, vec![Picked::from("Hide album").icon(Icon::Named("eye-off"))], hide, window, cx);
     }
 }
 
 /// What can be done with an album.
-fn album_menu(album: Uuid) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
+fn album_menu(album: Uuid, name: SharedString) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
     move |event, window, cx| {
         cx.stop_propagation();
-        let options = vec![Picked::from("Show on Home").icon(Icon::Home)];
-        open_menu(event.position, options, move |_, _, cx| show_on_home(HomeShows::Album(album), cx), window, cx);
+        let options = vec![
+            Picked::from("Share").icon(Icon::Named("share")),
+            Picked::from("Rename").icon(Icon::Edit),
+            Picked::from("Delete album").icon(Icon::Delete).divided(),
+        ];
+        let name = name.clone();
+        let pick = move |picked: usize, window: &mut Window, cx: &mut App| match picked {
+            0 => share(ToShare::new(ALBUMS, album, name.clone()), window, cx),
+            1 => rename_album(album, name.clone(), window, cx),
+            _ => delete_album(album, cx),
+        };
+        open_menu(event.position, options, pick, window, cx);
     }
+}
+
+fn rename_album(album: Uuid, name: SharedString, window: &mut Window, cx: &mut App) {
+    let before = name.to_string();
+    let rename = move |name: String, cx: &mut App| {
+        ask_hub(async move |session: Session| session.rename_album(album, &name).await, cx)
+    };
+    let then = move |_, _: &mut Window, cx: &mut App| {
+        let before = before.clone();
+        can_undo(async move |session: Session| session.rename_album(album, &before).await, cx);
+    };
+    AskName::new("Rename album", "Name", "Rename").now(name).ask(rename, then, window, cx);
+}
+
+fn delete_album(album: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move {
+        let known = session.albums().await?.into_iter().find(|it| it.id == album);
+        let mut files: Vec<Uuid> = Vec::new();
+        loop {
+            let page = session.album(album, files.len()).await?;
+            if page.is_empty() {
+                break;
+            }
+            files.extend(page.iter().map(|file| file.id));
+        }
+        session.delete_album(album).await?;
+        Ok::<_, Error>((known, files))
+    });
+    cx.spawn(async move |cx| {
+        let (known, files) = match answer.await {
+            Ok((Some(known), files)) => (known, files),
+            // Somebody else was faster.
+            Ok((None, _)) => return,
+            Err(error) => return cx.update(|cx| did_not_work("Couldn't delete the album.", &error, cx)),
+        };
+        let words = format!("Album “{}” deleted. Its photos are still in All photos", known.name);
+        let back = async move |session: Session| {
+            let made = session.create_album(&NewAlbum { space: known.space, name: known.name }).await?;
+            each(session, files, move |session, id| async move { session.add_to_album(made.id, id).await }).await
+        };
+        cx.update(|cx| gone(words, back, cx));
+    })
+    .detach();
+}
+
+/// What is on the page instead of photos, albums or people that did not come.
+fn failed(couldnt: &'static str, why: &SharedString) -> AnyElement {
+    div().px(px(EDGE)).pt(px(12.)).child(could_not_load(couldnt, why.clone())).into_any_element()
 }
 
 /// Lets people take back that they moved something to the trash.
 pub fn out_of_the_trash(ids: Vec<Uuid>, cx: &mut App) {
     let words = match ids.len() {
         0 => return,
-        1 => "Moved to the trash".into(),
-        count => format!("{count} moved to the trash"),
+        1 => "Moved to trash".into(),
+        count => format!("Moved {count} to trash"),
     };
     let back = |session: Session| async move {
         for id in ids {
@@ -1451,5 +2152,5 @@ pub fn out_of_the_trash(ids: Vec<Uuid>, cx: &mut App) {
         }
         Ok(())
     };
-    can_undo(words, back, cx);
+    gone(words, back, cx);
 }

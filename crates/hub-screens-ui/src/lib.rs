@@ -1,68 +1,22 @@
 //! The screens that the AI makes, in windows and tabs. What is on them is drawn by `hub-elements-ui`.
 //!
-//! - [`Screens`] knows which ones there are, and [`thing`] shows one of them.
+//! - [`Screens`], which `hub-elements-ui` keeps, knows which ones there are, and [`thing`] shows one of them.
 //! - `page` is one of them: its name, and what can be done with it.
+//! - [`section_thing`] is a page of ours, with what this home has changed about it.
 
+mod ours;
 mod page;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Window, div};
-use hub_app::{Loaded, Thing, close_tab, keep, now_showing, on_any_change};
-use hub_client::protocol::screens::{Glances, Screen};
+use hub_app::{InTab, Thing};
+use hub_client::protocol::screens::Screen;
 use hub_ui::{Icon, Toolbar, screen};
 use uuid::Uuid;
 
-pub use hub_elements_ui::icon;
+pub use hub_elements_ui::{SCREEN, Screens, Whereabouts, icon};
+pub use ours::section_thing;
 pub use page::ScreenPage;
-
-/// All screens this person has, kept up to date for as long as they are signed in.
-pub struct Screens {
-    list: Loaded<Vec<Screen>>,
-    glances: Loaded<Glances>,
-}
-
-impl Screens {
-    pub fn all(cx: &mut App) -> Entity<Self> {
-        keep(cx, |cx| {
-            Loaded::follow(
-                cx,
-                &["screens"],
-                |this: &mut Self| &mut this.list,
-                |session| async move { session.screens().await },
-            );
-            let look = |cx: &mut Context<Self>| {
-                let session = hub_app::Account::session(cx);
-                Loaded::fetch(cx, |this: &mut Self| &mut this.glances, async move { session.glances().await });
-            };
-            look(cx);
-            on_any_change(cx, move |_, cx| look(cx));
-            Self { list: Loaded::Loading, glances: Loaded::Loading }
-        })
-    }
-
-    /// The oldest first, so that they keep their places.
-    pub fn list(&self) -> &[Screen] {
-        self.list.ready().map_or(&[], Vec::as_slice)
-    }
-
-    pub fn get(&self, id: Uuid) -> Option<&Screen> {
-        self.list().iter().find(|screen| screen.id == id)
-    }
-
-    /// The one that people know by this name.
-    pub fn called(&self, name: &str) -> Option<&Screen> {
-        self.list().iter().find(|screen| screen.name.to_lowercase() == name.to_lowercase())
-    }
-
-    /// The ones that have something to say on Home.
-    pub fn glances(&self) -> Vec<(&Screen, &hub_client::protocol::screens::Glance)> {
-        let Some(glances) = self.glances.ready() else { return vec![] };
-        self.list().iter().filter_map(|screen| Some((screen, glances.get(&screen.id)?))).collect()
-    }
-}
-
-/// What the keys of screens begin with, see [`Thing::key`].
-pub const SCREEN: &str = "screen";
 
 /// One of them, for a window or a tab. It may still be on its way, because the AI made it only just now.
 pub fn thing(id: Uuid, cx: &mut App) -> Thing {
@@ -80,6 +34,7 @@ fn name_of(screen: &Screen) -> (SharedString, Icon) {
 /// A screen in a window, from the moment that it is there until somebody removes it.
 struct Shown {
     id: Uuid,
+    tab: InTab,
     page: Option<Entity<ScreenPage>>,
 }
 
@@ -87,7 +42,7 @@ impl Shown {
     fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let screens = Screens::all(cx);
         cx.observe_in(&screens, window, |this, _, window, cx| this.look(window, cx)).detach();
-        let mut this = Self { id, page: None };
+        let mut this = Self { id, tab: InTab::here(window, cx), page: None };
         this.look(window, cx);
         this
     }
@@ -97,13 +52,14 @@ impl Shown {
         match screens.read(cx).get(self.id).cloned() {
             Some(screen) => {
                 let (name, icon) = name_of(&screen);
-                now_showing(format!("{SCREEN}:{}", self.id), name, icon, window, cx);
+                self.tab.shows(format!("{SCREEN}:{}", self.id), name, icon, window, cx);
                 if self.page.is_none() {
-                    self.page = Some(cx.new(|cx| ScreenPage::new(screen, cx)));
+                    let id = self.id;
+                    self.page = Some(cx.new(|cx| ScreenPage::new(screen, id, cx)));
                     cx.notify();
                 }
             }
-            None if self.page.is_some() => close_tab(window, cx),
+            None if self.page.is_some() => self.tab.close(window, cx),
             None => {}
         }
     }

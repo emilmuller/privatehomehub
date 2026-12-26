@@ -1,5 +1,5 @@
 use hub_calendar_ui::layout::{Bar, bars, blocks, days, month_weeks};
-use hub_protocol::calendar::{EventStatus, Occurrence, When};
+use hub_protocol::calendar::{EventStatus, Look, Occurrence, When};
 use jiff::civil::{Weekday, date};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -17,6 +17,7 @@ fn occurrence(when: When) -> Occurrence {
     Occurrence {
         calendar: Uuid::nil(),
         event: None,
+        audience: None,
         original: None,
         title: String::new(),
         when,
@@ -24,11 +25,19 @@ fn occurrence(when: When) -> Occurrence {
         ends_at,
         moment: None,
         location: String::new(),
+        notes: String::new(),
+        sky: None,
         color: None,
+        icon: None,
+        look: Look::Event,
+        check: None,
+        to_move: None,
         busy: true,
         status: EventStatus::Confirmed,
         people: vec![],
+        guests: vec![],
         reminders: vec![],
+        meeting: None,
     }
 }
 

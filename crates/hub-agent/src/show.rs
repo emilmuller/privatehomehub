@@ -1,52 +1,206 @@
 //! How apps see what is in the books.
 
-use hub_ai::{Part, Stop};
-use hub_protocol::ai::{AiPart, Call, Entry as Shown, EntryBody, WaitsFor};
+use hub_ai::{Lookup, LookupKind, Part, Stop};
+use hub_protocol::ai::{
+    AiPart, Call, Content, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
+};
+use jiff::Timestamp;
 
 use crate::{
-    books::{Body, Entry, StoredCall},
-    tools,
+    books::{Body, Entry, Extras, StoredCall},
+    hidden, tasks, tools,
 };
+
+const HELPER: &str = "Helper “";
+const IS_DONE: &str = "” finished.\n\n";
+
+const COMPUTER: &str = "News from the person's computer: ";
+
+/// How the AI hears that something happened on the computer by itself. The first line says what.
+pub fn from_the_computer(news: &str) -> String {
+    format!("{COMPUTER}{news}")
+}
+
+const TASK: &str = "The task “";
+const IS_DUE: &str = "” is due.\n";
+
+const GIVEN: &str = "They have given you a task, in their own words: “";
+const REWORDED: &str = "They have changed the words of your task to: “";
+const END_OF_WORDS: &str = "”\n\n";
+
+/// Goes before what the AI should do about it.
+pub const NOTHING_CHANGED: &str = "This answer says that something was done, but nothing was changed.";
+
+/// How the AI hears that something it said is not true.
+pub fn nothing_changed() -> String {
+    format!(
+        "{NOTHING_CHANGED}\nIf you can do it, do it now with your tools and tell them the result. Otherwise say plainly \
+         that it was not done, and why. Leave out everything else that you have already said."
+    )
+}
+
+/// How the AI hears that it has something to do now. `about` is everything that it needs to know.
+pub fn due(title: &str, about: &str) -> String {
+    format!("{TASK}{title}{IS_DUE}{about}")
+}
+
+/// How the AI hears what somebody has written down for it, and what to do with it.
+pub fn given(words: &str, orders: &str) -> String {
+    format!("{GIVEN}{words}{END_OF_WORDS}{orders}")
+}
+
+/// The same for a task that it has already.
+pub fn reworded(words: &str, orders: &str) -> String {
+    format!("{REWORDED}{words}{END_OF_WORDS}{orders}")
+}
+
+/// What the hub tells the AI, in the way that people want to see it: their own words as if they had said them here, and
+/// everything long behind a line that says what it is.
+fn notice(text: &str) -> EntryBody {
+    if let Some(written) = text.strip_prefix(GIVEN).or_else(|| text.strip_prefix(REWORDED))
+        && let Some((words, _)) = written.split_once(END_OF_WORDS)
+    {
+        return EntryBody::Person { content: vec![Content::Text { text: words.into() }] };
+    }
+    let folded = |headline: String, rest: &str| EntryBody::Notice { text: headline, report: Some(hidden::text(rest)) };
+    if let Some((title, about)) = text.strip_prefix(TASK).and_then(|text| text.split_once(IS_DUE)) {
+        return folded(format!("Task “{title}” started"), about);
+    }
+    if let Some((title, report)) = text.strip_prefix(HELPER).and_then(|text| text.split_once(IS_DONE)) {
+        return folded(format!("{HELPER}{title}” finished"), report);
+    }
+    if let Some(orders) = text.strip_prefix(NOTHING_CHANGED) {
+        return folded(NOTHING_CHANGED.into(), orders.trim_start());
+    }
+    if let Some(news) = text.strip_prefix(COMPUTER) {
+        let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
+        let report = (!rest.trim().is_empty()).then(|| hidden::text(rest.trim_matches('\n')));
+        return EntryBody::Notice { text: hidden::text(headline), report };
+    }
+    EntryBody::Notice { text: text.to_owned(), report: None }
+}
+
+/// Why the AI works on something that nobody asked for right now, in one line for people: what it heard from the hub.
+pub fn reason(text: &str) -> Option<String> {
+    if let Some((title, about)) = text.strip_prefix(TASK).and_then(|text| text.split_once(IS_DUE)) {
+        // The first line of what is new this time, if there is more to say than that it is time.
+        let news = about.split_once(tasks::THIS_TIME).map(|(_, news)| news.trim()).unwrap_or_default();
+        let news =
+            news.lines().next().filter(|line| !line.starts_with("It is time.")).map(|line| line.trim_end_matches(':'));
+        return Some(match news.filter(|news| !news.is_empty()) {
+            Some(news) => format!("Task “{title}”: {}", tools::first_words(&hidden::text(news), 200)),
+            None => format!("Task “{title}”, at the time it is set to"),
+        });
+    }
+    match notice(text) {
+        EntryBody::Notice { text, .. } => Some(tools::first_words(&text, 200)),
+        // Their own words, for a task that they have just written.
+        _ => Some("You asked".into()),
+    }
+}
+
+/// How the AI hears from a helper that is done.
+pub fn report(title: &str, answer: &str) -> String {
+    format!("{HELPER}{title}{IS_DONE}{answer}")
+}
 
 /// None for what is only between the hub and the AI.
 pub fn entry(entry: &Entry) -> Option<Shown> {
     let body = match &entry.body {
-        Body::Setup { .. } | Body::Background { .. } => return None,
+        Body::Setup { .. } | Body::Background { .. } | Body::Pause { .. } => return None,
         Body::Person { content, .. } => EntryBody::Person { content: content.clone() },
-        Body::Notice { text, .. } => EntryBody::Notice { text: text.clone() },
-        Body::Ai { reply } => EntryBody::Ai {
-            parts: reply.parts.iter().map(part).collect(),
+        Body::Notice { text, .. } => notice(text),
+        Body::Ai { reply, made } => EntryBody::Ai {
+            parts: reply.parts.iter().flat_map(|one| said(one).into_iter().chain([part(one)])).collect(),
             interrupted: reply.stop == Stop::Interrupted,
+            made: made.clone(),
         },
-        Body::Result { call, output, failed, .. } => {
-            EntryBody::Result { call: call.clone(), output: output.clone(), failed: *failed }
-        }
+        Body::Result { call, output, failed, extras, .. } => result(call, output, *failed, extras),
         Body::Summary { text, .. } => EntryBody::Summary { text: text.clone() },
     };
     Some(Shown { id: entry.id, created_at: entry.created_at, body })
+}
+
+/// What came out of a call.
+pub fn result(call: &str, output: &str, failed: bool, extras: &Extras) -> EntryBody {
+    let changes = extras.changes.iter();
+    EntryBody::Result {
+        call: call.into(),
+        output: hidden::text(output),
+        failed,
+        pictures: extras.pictures.clone(),
+        changes: changes.map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() }).collect(),
+        changed_on: extras.changed_on.clone(),
+        paper: extras.paper,
+        record: hidden::record(&extras.record),
+        sent: extras.sent.clone(),
+        deed: extras.deed,
+    }
+}
+
+fn looked_up(lookup: &Lookup) -> String {
+    match &lookup.what {
+        LookupKind::Search(queries) if queries.is_empty() => "Searched the web".into(),
+        LookupKind::Search(queries) => format!("Searched the web for {}", queries.join(", ")),
+        LookupKind::Open(address) => format!("Read {address}"),
+        LookupKind::Find { address, text } => format!("Looked for “{text}” on {address}"),
+        LookupKind::Program(_) => "Ran a program".into(),
+    }
+}
+
+/// What the AI says inside of a call looks as if it had said it before.
+fn said(part: &Part) -> Option<AiPart> {
+    let Part::Call(call) = part else { return None };
+    Some(AiPart::Text { text: tools::shown_words(&call.name, &call.input)?.into() })
 }
 
 fn part(part: &Part) -> AiPart {
     match part.clone() {
         Part::Thinking { text } => AiPart::Thinking { text },
         Part::Text { text } => AiPart::Text { text },
-        Part::Provider { title } => AiPart::Provider { title },
+        // From the time when providers searched within the conversation.
+        Part::Web(lookup) => AiPart::Provider { title: hidden::text(&looked_up(&lookup)) },
         Part::Call(call) => AiPart::Call {
-            title: tools::title(&call.name, &call.input),
+            title: hidden::text(&tools::title(&call.name, &call.input)),
             id: call.id,
             name: call.name,
-            input: call.input,
+            input: hidden::value(&call.input),
         },
     }
 }
 
-pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>) -> Call {
+/// A call that is not finished. It runs when it does not wait for a person.
+pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>, record: Record) -> Call {
+    let is_running = matches!(waits_for, None | Some(WaitsFor::Computer { .. }));
     Call {
         id: call.id,
         conversation: call.conversation,
         call: call.call.id.clone(),
         name: call.call.name.clone(),
-        title: tools::title(&call.call.name, &call.call.input),
+        title: hidden::text(&tools::title(&call.call.name, &call.call.input)),
         waits_for,
+        // The caller may only just have started it.
+        began_at: is_running.then(|| call.began_at.unwrap_or_else(Timestamp::now)),
+        record,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn people_see_their_words_and_not_what_the_hub_adds() {
+        for text in [given("Sort all my “mail”", "Set it up."), reworded("Sort all my “mail”", "Change it.")] {
+            let EntryBody::Person { content } = notice(&text) else { panic!("{text}") };
+            assert_eq!(content, [Content::Text { text: "Sort all my “mail”".into() }]);
+        }
+        for (text, headline, rest) in [
+            (due("New mail", "Its id is 1.\nSort it."), "Task “New mail” started", "Its id is 1.\nSort it."),
+            (report("Trains", "At 9."), "Helper “Trains” finished", "At 9."),
+        ] {
+            let EntryBody::Notice { text, report } = notice(&text) else { panic!("{text}") };
+            assert_eq!((&*text, report.as_deref()), (headline, Some(rest)));
+        }
     }
 }

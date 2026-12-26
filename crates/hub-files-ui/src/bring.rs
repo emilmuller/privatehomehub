@@ -1,0 +1,214 @@
+//! Uploads for another part of the app, which has to know what became of them.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+
+use futures::FutureExt;
+use gpui_kit::{App, SharedString, Task};
+use hub_app::{Account, Deed, Front, Live, LiveAbout, Says, failure, online, show_live};
+use hub_client::{
+    Error, Session,
+    protocol::{Audience, NewFolder},
+};
+use hub_ui::Icon;
+use uuid::Uuid;
+
+use crate::{
+    files,
+    uploads::{Target, all_in},
+};
+
+/// Uploads files and folders into the folder that lies there, such as `["Projects", "Garden"]`, and makes it if there is
+/// none. The answer has what lies in it now, without what is in the folders. Folders with nothing in them are left out.
+pub fn upload_into(
+    folder: Vec<String>,
+    space: Audience,
+    paths: Vec<PathBuf>,
+    cx: &App,
+) -> Task<Result<Vec<Uuid>, Error>> {
+    let session = Account::session(cx);
+    online(cx, async move {
+        let mut within = None;
+        for name in folder {
+            within = Some(make(&session, name, space, within, false).await?);
+        }
+        let target = Target { space, folder: within };
+        let mut arrived = Vec::new();
+        for path in paths {
+            if !path.is_dir() {
+                arrived.push(session.upload(&path, space, within, |_| {}).await?.id);
+                continue;
+            }
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let mut found = Vec::new();
+            all_in(&session, path, target, &mut found).await?;
+            if found.is_empty() {
+                continue;
+            }
+            for (path, target) in found {
+                session.upload(&path, target.space, target.folder, |_| {}).await?;
+            }
+            // The hub answers with the one that is there.
+            arrived.push(make(&session, name, space, within, false).await?);
+        }
+        Ok(arrived)
+    })
+}
+
+async fn make(
+    session: &Session,
+    name: String,
+    space: Audience,
+    parent: Option<Uuid>,
+    keep_out_of_photos: bool,
+) -> Result<Uuid, Error> {
+    Ok(session.create_folder(&NewFolder { space, parent, name, keep_out_of_photos }).await?.id)
+}
+
+/// Saves files and folders from this computer in the private files of whoever is signed in, for something that is in no
+/// window. In the pill they see how far that is and where it all is after that. `folder` is made if there is none, and
+/// what is in it is not among the photos.
+pub fn save(paths: Vec<PathBuf>, folder: Option<&'static str>, cx: &mut App) {
+    let Some(first) = paths.first().cloned() else { return };
+    let id = SharedString::from(format!("save {}", first.display()));
+    let name = if paths.len() == 1 { name_of(&first) } else { format!("{} files", paths.len()) };
+    let session = Account::session(cx);
+    let user = cx.global::<Account>().me.user_id;
+    let is_theirs = move |cx: &App| Account::is_in(cx) && cx.global::<Account>().me.user_id == user;
+    let (sent, total) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let mut answer = online(cx, {
+        let (sent, total, paths) = (sent.clone(), total.clone(), paths.clone());
+        async move { bring(&session, paths, folder, &sent, &total).await }
+    });
+    cx.spawn(async move |cx| {
+        loop {
+            let (sent, total) = (sent.load(Ordering::Relaxed), total.load(Ordering::Relaxed));
+            let share = (total > 0).then(|| (sent as f32 / total as f32).min(1.));
+            let live = Live {
+                short: share.map_or_else(|| "…".into(), |share| format!("{:.0} %", share * 100.).into()),
+                stays: true,
+                ..Live::new(
+                    id.clone(),
+                    LiveAbout::Progress,
+                    Front::Share(share),
+                    Says::openly("Uploading", &name),
+                    |_| {},
+                )
+            };
+            let goes_on = cx.update(|cx| {
+                let is_theirs = is_theirs(cx);
+                if is_theirs {
+                    show_live(live, cx);
+                }
+                is_theirs
+            });
+            // Whoever left takes their files along.
+            if !goes_on {
+                return;
+            }
+            let wait = cx.background_executor().timer(Duration::from_millis(150));
+            futures::select_biased! {
+                answer = (&mut answer).fuse() => {
+                    return cx.update(|cx| {
+                        if is_theirs(cx) {
+                            show_live(ended(id, name, paths, folder, answer, cx), cx);
+                        }
+                    });
+                }
+                () = wait.fuse() => {}
+            }
+        }
+    })
+    .detach();
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// What the pill says once it has ended, one way or the other.
+fn ended(
+    id: SharedString,
+    name: String,
+    paths: Vec<PathBuf>,
+    folder: Option<&'static str>,
+    answer: Result<Option<Uuid>, Error>,
+    cx: &mut App,
+) -> Live {
+    match answer {
+        Ok(saved) => {
+            let place = folder.map_or_else(|| name.clone(), |folder| format!("{folder} › {name}"));
+            let open = move |cx: &mut App| {
+                if let Some(saved) = saved {
+                    open_by_id(saved, cx);
+                }
+            };
+            let says = Says::openly("Saved to Files", place);
+            Live { stage: 1, ..Live::new(id, LiveAbout::Progress, Front::Icon(Icon::Success), says, open) }
+        }
+        Err(error) => {
+            let says = Says::openly(format!("Couldn't upload {name}"), failure(&error, cx));
+            let again = {
+                let paths = paths.clone();
+                move |cx: &mut App| save(paths.clone(), folder, cx)
+            };
+            Live {
+                stage: 2,
+                short: "Failed".into(),
+                stays: true,
+                deeds: vec![Deed { name: "Try again".into(), icon: None, then: std::rc::Rc::new(again.clone()) }],
+                ..Live::new(id, LiveAbout::Progress, Front::Icon(Icon::Error), says, again)
+            }
+        }
+    }
+}
+
+/// Uploads all of it and answers with what to show: the only file, or where they are.
+async fn bring(
+    session: &Session,
+    paths: Vec<PathBuf>,
+    folder: Option<&str>,
+    sent: &AtomicU64,
+    total: &AtomicU64,
+) -> Result<Option<Uuid>, Error> {
+    let space = Audience::Private;
+    let within = match folder {
+        Some(name) => Some(make(session, name.to_owned(), space, None, true).await?),
+        None => None,
+    };
+    let mut found = Vec::new();
+    for path in paths {
+        let target = Target { space, folder: within };
+        if path.is_dir() { all_in(session, path, target, &mut found).await? } else { found.push((path, target)) }
+    }
+    for (path, _) in &found {
+        total.fetch_add(tokio::fs::metadata(path).await.map_or(0, |about| about.len()), Ordering::Relaxed);
+    }
+    let (mut before, mut saved) = (0, Vec::new());
+    for (path, target) in found {
+        let progress = |progress: hub_client::Progress| sent.store(before + progress.sent, Ordering::Relaxed);
+        saved.push(session.upload(&path, target.space, target.folder, progress).await?.id);
+        before += tokio::fs::metadata(&path).await.map_or(0, |about| about.len());
+    }
+    Ok(if saved.len() == 1 { saved.pop() } else { within })
+}
+
+/// Opens a file, a photo or a folder of the hub from anywhere in the app.
+pub fn open_by_id(id: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.file(id).await });
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(file) => files::open_from_anywhere(&file, cx),
+            Err(error) => drop(failure(&error, cx)),
+        });
+    })
+    .detach();
+}

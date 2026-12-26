@@ -1,9 +1,7 @@
-use std::time::Duration;
-
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::ago};
+use hub_app::{Account, Loaded, every_minute, failure, online, words::ago};
 use hub_client::{
     Error,
     protocol::{
@@ -11,15 +9,12 @@ use hub_client::{
         apps::{AreaInfo, ConnectedApp, ConnectedApps},
     },
 };
-use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, paper, screen,
-};
+use hub_ui::{ActiveStyle, Button, Card, Copyable, Field, Icon, Kind, Notice, StyledText, Tone, page, paper, smooth};
 use uuid::Uuid;
 
 use crate::{
-    constellation::{HEIGHT, constellation},
     decide::{About, Decide},
-    look::{Copyable, permissions, tile},
+    look::{permissions, tile},
 };
 
 /// Letters in the code of an app that wants to connect.
@@ -53,16 +48,7 @@ impl Page {
             _ => {}
         })
         .detach();
-        // "Used a minute ago" has to grow older by itself.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        every_minute(cx);
         Self { connected: Loaded::Loading, code, looking: false, wrong_code: None, asking: None, trouble: None }
     }
 
@@ -99,7 +85,7 @@ impl Page {
                         this.decide(About::Asking { code, request }, window, cx);
                     }
                     Err(Error::Refused(problem)) if problem.code == ProblemCode::NotFound => {
-                        let words = "No app is waiting with this code. Codes work for ten minutes.";
+                        let words = "No app is waiting for this code. Codes expire after ten minutes.";
                         this.wrong_code = Some(words.into());
                     }
                     Err(error) => this.wrong_code = Some(failure(&error, cx)),
@@ -150,9 +136,16 @@ impl Page {
                 .child(Copyable::new(("address", index), area.name.clone(), format!("{hub}{path}")))
         });
         let text = if hub.starts_with("http://") {
-            "For apps that ask where your hub is. These only work on the computer that runs it, until it has a secure address."
+            "Enter these in apps that ask for your hub's address. They only work on the hub's computer until HTTPS is \
+             set up."
         } else {
-            "For apps that ask where your hub is."
+            "Enter these in apps that ask for your hub's address."
+        };
+        // Windows has the files in File Explorer already, without an app or a password.
+        let text = if cfg!(windows) {
+            format!("{text} To see your hub's files in Windows, use File Explorer in Settings instead.")
+        } else {
+            text.to_owned()
         };
         Some(
             div()
@@ -164,7 +157,7 @@ impl Page {
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .child(div().text_strong(&style).child("Addresses"))
+                        .child(div().text_strong(&style).child("Server addresses"))
                         .child(div().text_caption(&style).child(text)),
                 )
                 .child(Card::new().flush().child(div().flex().flex_wrap().children(rows))),
@@ -175,7 +168,13 @@ impl Page {
     fn connect(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let ready = self.connected.ready().is_some();
         let has_code = self.has_code(cx);
-        let code = way(Icon::Sparkle, "The app shows a code", "As newer apps and AI assistants do.", cx).child(
+        let code = way(
+            Icon::Named("key"),
+            "Connect with a code",
+            "Enter the code the app shows. For newer apps and AI assistants.",
+            cx,
+        )
+        .child(
             div()
                 .flex()
                 .items_start()
@@ -193,22 +192,28 @@ impl Page {
                             .primary()
                             .large()
                             .busy(self.looking)
-                            .disabled(!has_code || !ready)
+                            .disabled(!ready)
+                            .needs((!has_code).then_some("Enter the code"))
                             .on_click(cx.listener(|this, _, window, cx| this.look(window, cx))),
                     ),
                 ),
         );
-        let password = way(Icon::Key, "The app asks for a password", "As calendar programs and most others do.", cx)
-            .child(div().flex_1())
-            .child(
-                div().flex().child(
-                    Button::new("new", "Make a password")
-                        .icon(Icon::Add)
-                        .large()
-                        .disabled(!ready)
-                        .on_click(cx.listener(|this, _, window, cx| this.decide(About::New, window, cx))),
-                ),
-            );
+        let password = way(
+            Icon::Key,
+            "Connect with a password",
+            "Create a password and enter it in the app. For calendar apps and most others.",
+            cx,
+        )
+        .child(div().flex_1())
+        .child(
+            div().flex().child(
+                Button::new("new", "Create app password")
+                    .icon(Icon::Add)
+                    .large()
+                    .disabled(!ready)
+                    .on_click(cx.listener(|this, _, window, cx| this.decide(About::New, window, cx))),
+            ),
+        );
         div().flex().flex_wrap().gap(px(16.)).child(code).child(password)
     }
 
@@ -223,18 +228,18 @@ impl Page {
         let id = app.id;
         let asking = self.asking == Some(id);
         let used = match app.last_used_at {
-            Some(moment) => format!("used {}", ago(moment)),
-            None => "not used yet".into(),
+            Some(moment) => format!("last used {}", ago(moment)),
+            None => "never used".into(),
         };
         let text = match (&app.website, asking) {
-            (_, true) => "It stops working right away. What it already copied stays there.".to_owned(),
+            (_, true) => "It loses access immediately. Data it already downloaded isn't deleted.".to_owned(),
             (Some(website), _) => format!("{website}, {used}"),
-            (None, _) => format!("With a password, {used}"),
+            (None, _) => format!("App password, {used}"),
         };
         let title = if asking { format!("Disconnect {}?", app.name) } else { app.name.clone() };
         let buttons = if asking {
             vec![
-                Button::new("keep", "Keep").on_click(cx.listener(|this, _, _, cx| {
+                Button::cancel("keep").on_click(cx.listener(|this, _, _, cx| {
                     this.asking = None;
                     cx.notify();
                 })),
@@ -245,18 +250,15 @@ impl Page {
         } else {
             let known = app.clone();
             vec![
-                Button::new(SharedString::from(format!("change-{id}")), "Change").on_click(
+                Button::new(SharedString::from(format!("change-{id}")), "Edit").on_click(
                     cx.listener(move |this, _, window, cx| this.decide(About::Known(known.clone()), window, cx)),
                 ),
-                Button::icon_only(
-                    SharedString::from(format!("disconnect-{id}")),
-                    Icon::Close,
-                    format!("Disconnect {}", app.name),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.asking = Some(id);
-                    cx.notify();
-                })),
+                Button::new(SharedString::from(format!("disconnect-{id}")), "Disconnect").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.asking = Some(id);
+                        cx.notify();
+                    },
+                )),
             ]
         };
         div()
@@ -294,12 +296,11 @@ impl Page {
                 .items_center()
                 .gap(px(4.))
                 .py(px(32.))
-                .child(div().text_subtitle(&style).child("Nothing connected yet"))
+                .child(div().text_subtitle(&style).child("No connected apps"))
                 .child(
-                    div()
-                        .text_body(&style)
-                        .text_color(style.colors.text_secondary)
-                        .child("Your home lives in your hub. How you look at it is up to you."),
+                    div().text_body(&style).text_color(style.colors.text_secondary).child(
+                        "Use your favorite calendar and AI apps with your hub, or open its files in other apps.",
+                    ),
                 )
                 .into_any_element();
         }
@@ -364,37 +365,19 @@ impl Render for Page {
             Loaded::Ready(connected) => self.list(connected, cx),
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let text = "They work for you alone, and get only what you allow.";
-        let style = cx.style();
-        let known = self.connected.ready().map(|connected| connected.apps.as_slice());
-        let header = div()
+        let body = div()
             .flex()
-            .items_center()
-            .justify_between()
-            .h(px(HEIGHT))
+            .flex_col()
+            .gap(px(22.))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .max_w(px(400.))
-                    .child(div().text_title(&style).child("Your favorite apps, with your home in them"))
-                    .child(div().pt(px(6.)).text_body(&style).text_color(style.colors.text_secondary).child(text)),
+                smooth("trouble")
+                    .in_gap(px(22.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
-            .child(constellation(known, cx));
-        let body = div().id("apps").size_full().overflow_y_scroll().px(px(28.)).pb(px(36.)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(18.))
-                .max_w(PAGE_WIDTH)
-                .child(header)
-                .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
-                .child(self.connect(cx))
-                .child(list)
-                .children(self.connected.ready().and_then(|connected| self.addresses(connected, cx))),
-        );
-        screen(Toolbar::new("Connected apps"), body, cx)
+            .child(self.connect(cx))
+            .child(list)
+            .children(self.connected.ready().and_then(|connected| self.addresses(connected, cx)));
+        let words = "Use other apps with your hub. They only get the access you allow, and only to your account.";
+        page("apps", "Connected apps", words, body, cx)
     }
 }

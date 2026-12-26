@@ -1,0 +1,25 @@
+[package]
+name = "hub-audio"
+description = "Microphones and loudspeakers of the computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpal = "0.18.2"
+hub-extras.workspace = true
+hub-sound.workspace = true
+# For microphones that do not record 48,000 times a second.
+rubato = "5.1.1"
+# Passes sound to the thread that plays it, without ever making that wait.
+rtrb = "0.3.6"
+thiserror.workspace = true
+tracing.workspace = true
+
+[target."cfg(windows)".dependencies]
+# What single programs play, which cpal does not know.
+wasapi = "0.28.0"
+
+[lints]
+workspace = true

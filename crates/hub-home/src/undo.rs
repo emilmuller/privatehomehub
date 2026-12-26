@@ -1,0 +1,378 @@
+//! Undoing changes to the rows of a database, whoever made them and whatever tables they are in.
+//!
+//! While a transaction [records](record), a trigger on every table writes down each row before and after a change.
+//! [`undo`] goes through them backwards. A restore point would do the same for the whole database, but it also takes
+//! away what everybody else has done since, and it disconnects everybody for a moment.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{AssertSqlSafe, FromRow, PgConnection};
+use uuid::Uuid;
+
+use crate::sql::starts_with;
+
+/// More than that is not a small change any more. It would take as long to undo as a restore point.
+const MOST_ROWS: usize = 2000;
+const MOST_LETTERS: usize = 4_000_000;
+
+/// Everything that a piece of work has changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recorded {
+    /// The tables it created.
+    pub tables: Vec<String>,
+    /// In the order in which it happened.
+    pub rows: Vec<Change>,
+}
+
+impl Recorded {
+    /// The first thing that was there before and is now gone or different, for whoever may only add. Rows that were made
+    /// here or in `earlier` do not count, and filling in what was empty replaces nothing.
+    pub fn replaces(&self, earlier: &[Self]) -> Option<String> {
+        let mut made: HashSet<&str> = HashSet::new();
+        let mut first = None;
+        for (change, is_here) in earlier
+            .iter()
+            .flat_map(|one| &one.rows)
+            .map(|row| (row, false))
+            .chain(self.rows.iter().map(|row| (row, true)))
+        {
+            let is_ours = change.was.as_deref().is_none_or(|was| made.remove(was));
+            if is_ours {
+                made.extend(change.became.as_deref());
+            } else if is_here && first.is_none() {
+                first = change.replaced();
+            }
+        }
+        first
+    }
+
+    /// The ids of the things that it is about.
+    pub fn things(&self) -> impl Iterator<Item = Uuid> {
+        let id = |row: &Change| -> Option<Uuid> {
+            let row: Value = serde_json::from_str(row.became.as_ref().or(row.was.as_ref())?).ok()?;
+            row["id"].as_str()?.parse().ok()
+        };
+        self.rows.iter().filter_map(id)
+    }
+}
+
+/// Columns that only say when a row was changed.
+pub(crate) const STAMPS: &[&str] = &["updated_at", "changed_at", "edited_at", "modified_at"];
+
+/// One row, in the JSON of the database, which knows best how exact a number is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
+pub struct Change {
+    #[sqlx(rename = "tab")]
+    pub table: String,
+    /// None for a new one.
+    pub was: Option<String>,
+    /// None for one that was deleted.
+    pub became: Option<String>,
+}
+
+/// Writes down rows for [`record`], and puts one back. JSON shows times in the zone of the connection, so all of them use
+/// the same one. Otherwise a row looks as if somebody has changed it.
+///
+/// A row that somebody else has changed since stays as it is, apart from the columns in which nothing has happened. It
+/// answers with null if another row has to be back first, or gone.
+pub(crate) const FUNCTIONS: &str = "
+    create or replace function hub.record_row() returns trigger language plpgsql set timezone = 'UTC' as $$
+    begin
+        if tg_op = 'UPDATE' and old is not distinct from new then
+            return null;
+        end if;
+        insert into pg_temp.hub_recorded (tab, was, became) values (tg_table_name,
+            case when tg_op <> 'INSERT' then to_jsonb(old) end, case when tg_op <> 'DELETE' then to_jsonb(new) end);
+        return null;
+    end
+    $$;
+    create or replace function hub.record_table(tab text) returns void language plpgsql set timezone = 'UTC' as $$
+    begin
+        delete from pg_temp.hub_recorded r where r.tab = record_table.tab;
+        execute format('insert into pg_temp.hub_recorded (tab, became) select %1$L, to_jsonb(t) from public.%1$I t', tab);
+    end
+    $$;
+    create or replace function hub.put_back(tab text, was jsonb, became jsonb) returns boolean language plpgsql
+    set timezone = 'UTC' as $$
+    declare
+        target regclass := to_regclass(format('public.%I', tab));
+        names text;
+        same text;
+        key text;
+        is_there boolean;
+        done bigint;
+    begin
+        if target is null then
+            return false;
+        end if;
+        if became is null then
+            select string_agg(quote_ident(a.attname), ', ') into names from pg_attribute a
+            where a.attrelid = target and a.attnum > 0 and not a.attisdropped and a.attgenerated = '' and was ? a.attname;
+            execute format('insert into %1$s (%2$s) overriding system value '
+                'select %2$s from jsonb_populate_record(null::%1$s, $1) on conflict do nothing', target, names) using was;
+            get diagnostics done = row_count;
+            return done > 0;
+        end if;
+        -- It is found by its key and by the columns that were changed. Without a key, all of them have to be the same.
+        select string_agg(format('to_jsonb(t) -> %1$L is not distinct from $2 -> %1$L', a.attname), ' and ') into same
+        from pg_attribute a
+        where a.attrelid = target and a.attnum > 0 and not a.attisdropped and became ? a.attname and (
+            was is null or was -> a.attname is distinct from became -> a.attname
+            or not exists (select from pg_index i where i.indrelid = target and i.indisprimary)
+            or exists (select from pg_index i where i.indrelid = target and i.indisprimary and a.attnum = any(i.indkey)));
+        if was is null then
+            execute format('delete from %1$s where ctid = (select t.ctid from %1$s t where %2$s limit 1)', target, same) using was, became;
+            get diagnostics done = row_count;
+            -- It went together with what it belonged to, or somebody has deleted it.
+            select string_agg(format('to_jsonb(t) -> %1$L = $1 -> %1$L', a.attname), ' and ') into key
+            from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
+            where i.indrelid = target and i.indisprimary;
+            if done = 0 and key is not null then
+                execute format('select exists (select from %1$s t where %2$s)', target, key) into is_there using became;
+                return not is_there;
+            end if;
+            return done > 0;
+        else
+            select string_agg(format('%1$I = r.%1$I', a.attname), ', ') into names from pg_attribute a
+            where a.attrelid = target and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''
+                and was -> a.attname is distinct from became -> a.attname;
+            if names is null then
+                return true;
+            end if;
+            execute format('update %1$s set %2$s from jsonb_populate_record(null::%1$s, $1) r '
+                'where %1$s.ctid = (select t.ctid from %1$s t where %3$s limit 1)', target, names, same) using was, became;
+        end if;
+        get diagnostics done = row_count;
+        return done > 0;
+    exception
+        when foreign_key_violation then
+            return null;
+        when unique_violation or check_violation or not_null_violation then
+            return false;
+    end
+    $$;
+";
+
+/// Costs next to nothing while nobody records.
+pub(crate) const TRIGGERS: &str = "
+    do $$
+    declare silent regclass;
+    begin
+        for silent in
+            select c.oid from pg_class c
+            where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relispartition
+              and pg_has_role(c.relowner, 'usage')
+              and not exists (select from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'hub_rows_recorded')
+        loop
+            execute format('create trigger hub_rows_recorded after insert or update or delete on %s for each row '
+                'when (current_setting(''hub.records'', true) = ''on'') execute function hub.record_row()', silent);
+        end loop;
+    end
+    $$;
+";
+
+const TABLES: &str = "select relname::text from pg_class
+    where relnamespace = 'public'::regnamespace and relkind in ('r', 'p') and not relispartition order by oid";
+
+/// What is there before the work begins.
+pub struct Recording {
+    tables: Vec<String>,
+}
+
+/// Whether these changes can be undone row by row. What changes the shape of the database cannot, except for new tables,
+/// and neither can programs, because nobody knows what they do.
+pub fn can_undo(statement: &str) -> bool {
+    const ROWS: &[&str] = &["insert", "update", "delete", "merge", "with", "select"];
+    const NEW: &[&str] = &["create table", "create index", "create unique index", "comment on"];
+    starts_with(statement, ROWS) || starts_with(statement, NEW)
+}
+
+/// Writes down everything that this transaction changes from now on.
+pub async fn record(tx: &mut PgConnection) -> sqlx::Result<Recording> {
+    let tables = sqlx::query_scalar(TABLES).fetch_all(&mut *tx).await?;
+    sqlx::raw_sql(
+        "create temp table hub_recorded
+            (id bigint generated always as identity, tab text not null, was jsonb, became jsonb) on commit drop;
+         set local hub.records = 'on'",
+    )
+    .execute(tx)
+    .await?;
+    Ok(Recording { tables })
+}
+
+impl Recorded {
+    /// What undoes this. Undoing that makes the changes again.
+    pub(crate) fn turned_around(&self) -> Self {
+        let turned = |change: &Change| Change {
+            table: change.table.clone(),
+            was: change.became.clone(),
+            became: change.was.clone(),
+        };
+        Self { tables: vec![], rows: self.rows.iter().rev().map(turned).collect() }
+    }
+}
+
+impl Recording {
+    /// What was changed. Call it before the end of the transaction. None if that is too much to keep.
+    pub async fn end(self, tx: &mut PgConnection) -> sqlx::Result<Option<Recorded>> {
+        sqlx::raw_sql("set local hub.records = 'off'").execute(&mut *tx).await?;
+        let mut tables: Vec<String> = sqlx::query_scalar(TABLES).fetch_all(&mut *tx).await?;
+        tables.retain(|table| !self.tables.contains(table));
+        for table in &tables {
+            // It had no trigger while it was filled.
+            sqlx::query("select hub.record_table($1)").bind(table).execute(&mut *tx).await?;
+        }
+        let (count, letters): (i64, i64) = sqlx::query_as(
+            "select count(*), coalesce(sum(length(concat(was, became))), 0)::bigint from pg_temp.hub_recorded",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if count as usize > MOST_ROWS || letters as usize > MOST_LETTERS {
+            return Ok(None);
+        }
+        let rows = sqlx::query_as("select tab, was::text, became::text from pg_temp.hub_recorded order by id");
+        Ok(Some(Recorded { tables, rows: rows.fetch_all(tx).await? }))
+    }
+}
+
+/// Puts everything back in one transaction. Returns how many changes had to stay, because somebody has changed the same
+/// things since, and drops new tables only when nobody uses them.
+pub async fn undo(tx: &mut PgConnection, recorded: &Recorded) -> sqlx::Result<usize> {
+    let mut stayed = 0;
+    let keys = keys(tx).await?;
+    let mut left: Vec<(&Change, String)> = Vec::new();
+    for change in recorded.rows.iter().rev() {
+        left.push((change, format!("{} {}", change.table, change.key(keys.get(&change.table)))));
+    }
+    // When something is deleted together with what belongs to it, it is not certain what was written down first.
+    while !left.is_empty() {
+        let before = left.len();
+        let mut has_to_wait = HashSet::new();
+        let mut later = Vec::new();
+        for (change, row) in left {
+            // What happened to one row is only undone in the right order.
+            let is_back = match has_to_wait.contains(&row) {
+                true => None,
+                false => put_back(tx, change).await?,
+            };
+            match is_back {
+                Some(is_back) => stayed += usize::from(!is_back),
+                None => {
+                    has_to_wait.insert(row.clone());
+                    later.push((change, row));
+                }
+            }
+        }
+        if later.len() == before {
+            stayed += before;
+            break;
+        }
+        left = later;
+    }
+    for table in recorded.tables.iter().rev() {
+        let drop = "
+            do $$
+            declare is_used boolean;
+            begin
+                if to_regclass({table}) is not null then
+                    execute format('select exists (select from %s)', to_regclass({table})) into is_used;
+                    if not is_used then
+                        execute format('drop table %s', to_regclass({table}));
+                    end if;
+                end if;
+            exception when dependent_objects_still_exist then
+                null;
+            end
+            $$";
+        let name: String = sqlx::query_scalar("select quote_literal(format('public.%I', $1::text))")
+            .bind(table)
+            .fetch_one(&mut *tx)
+            .await?;
+        sqlx::raw_sql(AssertSqlSafe(drop.replace("{table}", &name))).execute(&mut *tx).await?;
+        let is_there: bool = sqlx::query_scalar("select to_regclass(format('public.%I', $1::text)) is not null")
+            .bind(table)
+            .fetch_one(&mut *tx)
+            .await?;
+        stayed += usize::from(is_there);
+    }
+    Ok(stayed)
+}
+
+async fn put_back(tx: &mut PgConnection, Change { table, was, became }: &Change) -> sqlx::Result<Option<bool>> {
+    let back = sqlx::query_scalar("select hub.put_back($1, $2::text::jsonb, $3::text::jsonb)");
+    back.bind(table).bind(was).bind(became).fetch_one(tx).await
+}
+
+/// The columns that name a row, for every table that has some.
+pub(crate) async fn keys(tx: &mut PgConnection) -> sqlx::Result<HashMap<String, Vec<String>>> {
+    let keys: Vec<(String, Vec<String>)> = sqlx::query_as(
+        "select c.relname::text, array_agg(a.attname::text) from pg_index i
+             join pg_class c on c.oid = i.indrelid and c.relnamespace = 'public'::regnamespace
+             join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
+         where i.indisprimary group by c.oid, c.relname",
+    )
+    .fetch_all(tx)
+    .await?;
+    Ok(keys.into_iter().collect())
+}
+
+impl Change {
+    /// What stood in this row and does not any more.
+    fn replaced(&self) -> Option<String> {
+        let row = |text: &Option<String>| serde_json::from_str::<Value>(text.as_deref()?).ok();
+        let (was, became) = (row(&self.was)?, row(&self.became));
+        let is_empty = |value: &Value| match value {
+            Value::Null => true,
+            Value::String(text) => text.trim().is_empty(),
+            Value::Array(all) => all.is_empty(),
+            Value::Object(all) => all.is_empty(),
+            Value::Bool(_) | Value::Number(_) => false,
+        };
+        let Some(became) = became else { return Some(format!("a row of {}", self.table)) };
+        let is_replaced = |(column, value): &(&String, &Value)| {
+            !is_empty(value) && became[column.as_str()] != **value && !STAMPS.contains(&column.as_str())
+        };
+        was.as_object()?.iter().find(is_replaced).map(|(column, _)| format!("{column} in {}", self.table))
+    }
+
+    /// The same for every change of one row, unless it has no key.
+    fn key(&self, columns: Option<&Vec<String>>) -> String {
+        let row = self.became.as_ref().or(self.was.as_ref()).map_or("", String::as_str);
+        let Some(columns) = columns else { return row.into() };
+        let row: Value = serde_json::from_str(row).unwrap_or_default();
+        columns.iter().map(|column| format!("{} ", row[column])).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(was: Option<&str>, became: Option<&str>) -> Change {
+        Change { table: "events".into(), was: was.map(Into::into), became: became.map(Into::into) }
+    }
+
+    fn recorded(rows: impl IntoIterator<Item = Change>) -> Recorded {
+        Recorded { tables: Vec::new(), rows: rows.into_iter().collect() }
+    }
+
+    #[test]
+    fn it_knows_what_was_there_before() {
+        let dinner = r#"{"id": 1, "notes": "Pesto", "place": null, "tags": [], "done": false, "updated_at": "1"}"#;
+        let replaces = |became: Option<&str>| recorded([change(Some(dinner), became)]).replaces(&[]);
+        let filled = r#"{"id": 1, "notes": "Pesto", "place": "Oslo", "tags": ["a"], "done": false, "updated_at": "2"}"#;
+        assert_eq!(replaces(Some(filled)), None);
+        assert_eq!(replaces(Some(&dinner.replace("Pesto", "Pesto, without nuts"))).unwrap(), "notes in events");
+        assert_eq!(replaces(Some(&dinner.replace("false", "true"))).unwrap(), "done in events");
+        assert_eq!(replaces(None).unwrap(), "a row of events");
+
+        // What it made itself, it can also change, also in a later step.
+        let [first, second] = [r#"{"id": 2, "notes": "a"}"#, r#"{"id": 2, "notes": "b"}"#];
+        let made = recorded([change(None, Some(first))]);
+        let corrected = recorded([change(Some(first), Some(second)), change(Some(second), None)]);
+        assert_eq!(corrected.replaces(&[made]), None);
+        assert_eq!(corrected.replaces(&[]).unwrap(), "notes in events");
+    }
+}

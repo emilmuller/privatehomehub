@@ -31,6 +31,26 @@ pub fn video_still(video: impl Read + Seek) -> Result<(DynamicImage, f64)> {
     Ok((picture, video.seconds()))
 }
 
+/// Up to `most` pictures from all over a video, the right way up, each with the second at which it is shown.
+pub fn video_stills(video: impl Read + Seek, most: usize) -> Result<Vec<(DynamicImage, f64)>> {
+    let mut video = Video::open(video)?;
+    let whole: Vec<Sample> = video.track().samples.iter().filter(|sample| sample.is_sync).copied().collect();
+    let count = most.min(whole.len());
+    let mut trouble = MediaError::Video("there are no pictures in it".into());
+    let mut stills = Vec::new();
+    // The middle of each part, because many videos begin and end in the dark.
+    for sample in (0..count).map(|part| &whole[(2 * part + 1) * whole.len() / (2 * count)]) {
+        match video.picture(sample) {
+            Ok(mut picture) => {
+                picture.apply_orientation(video.turn);
+                stills.push((picture, sample.composition_timestamp as f64 / sample.timescale.max(1) as f64));
+            }
+            Err(error) => trouble = error,
+        }
+    }
+    if stills.is_empty() { Err(trouble) } else { Ok(stills) }
+}
+
 /// How much brighter some parts of a picture are than others.
 fn contrast(picture: &DynamicImage) -> f32 {
     let small = picture.thumbnail(64, 64).to_luma8();
@@ -42,6 +62,8 @@ fn contrast(picture: &DynamicImage) -> f32 {
 pub(crate) struct Video<R> {
     file: R,
     len: u64,
+    /// The index as it is in the file.
+    head: Vec<u8>,
     mp4: Mp4,
     track: u32,
     turn: Orientation,
@@ -50,7 +72,7 @@ pub(crate) struct Video<R> {
 impl<R: Read + Seek> Video<R> {
     pub fn open(mut file: R) -> Result<Self> {
         let len = file.seek(SeekFrom::End(0))?;
-        check_index(&mut file, len)?;
+        let head = check_index(&mut file, len)?;
         file.rewind()?;
         let mp4 = Mp4::read(&mut file, len).map_err(|error| MediaError::Video(error.to_string()))?;
         let track =
@@ -65,10 +87,26 @@ impl<R: Read + Seek> Video<R> {
             _ => Orientation::NoTransforms,
         };
         let track = track.track_id;
-        Ok(Self { file, len, mp4, track, turn })
+        Ok(Self { file, len, head, mp4, track, turn })
     }
 
-    fn track(&self) -> &Track {
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn head(&self) -> &[u8] {
+        &self.head
+    }
+
+    pub fn index(&self) -> &Mp4 {
+        &self.mp4
+    }
+
+    pub fn turn(&self) -> Orientation {
+        self.turn
+    }
+
+    pub fn track(&self) -> &Track {
         &self.mp4.tracks()[&self.track]
     }
 
@@ -139,8 +177,9 @@ impl<R: Read + Seek> Video<R> {
 }
 
 /// The index of a video is read into memory as a whole, so its size must make sense. Everything else is skipped.
-fn check_index(file: &mut (impl Read + Seek), len: u64) -> Result<()> {
-    let mut at = 0;
+/// Gives the index.
+pub(crate) fn check_index(file: &mut (impl Read + Seek), len: u64) -> Result<Vec<u8>> {
+    let (mut at, mut index) = (0, Vec::new());
     while at + 8 <= len {
         file.seek(SeekFrom::Start(at))?;
         let mut head = [0; 16];
@@ -160,9 +199,13 @@ fn check_index(file: &mut (impl Read + Seek), len: u64) -> Result<()> {
         if size < 8 || (&kind != b"mdat" && size > MAX_INDEX) {
             return Err(MediaError::Video("its index makes no sense".into()));
         }
+        if &kind == b"moov" && index.is_empty() {
+            file.seek(SeekFrom::Start(at))?;
+            file.take(size).read_to_end(&mut index)?;
+        }
         at = at.saturating_add(size);
     }
-    Ok(())
+    Ok(index)
 }
 
 fn h264(setup: &[u8], data: &[u8]) -> Result<DynamicImage> {
@@ -260,6 +303,15 @@ mod tests {
         // It is brighter than ordinary ones and made to fit, so it looks a little different.
         let difference = difference(&hevc, &preview("hlg.mov"));
         assert!(difference < 40., "{difference}");
+    }
+
+    #[test]
+    fn stills_come_from_all_over_a_video() {
+        let stills = |most| video_stills(File::open("tests/samples/turned.mov").unwrap(), most).unwrap();
+        let (picture, _) = stills(1).pop().unwrap();
+        assert!(picture.height() > picture.width(), "it is turned");
+        let times: Vec<f64> = stills(4).into_iter().map(|(_, at)| at).collect();
+        assert!(!times.is_empty() && times.len() <= 4 && times.is_sorted(), "{times:?}");
     }
 
     #[test]

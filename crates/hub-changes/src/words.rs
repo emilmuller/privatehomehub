@@ -1,0 +1,520 @@
+//! Rows of any table as things that people know.
+//!
+//! Most things have their name in `entities` and the rest in a table of their own, so rows are put together by the thing
+//! they are about. A table that the assistant made works the same way.
+
+use std::collections::{HashMap, HashSet};
+
+use hub_protocol::{
+    calendar::TaskRepeat,
+    changes::{ChangedThing, Field, How, Said},
+};
+use jiff::{
+    Timestamp,
+    civil::{Date, DateTime, Time},
+    tz::TimeZone,
+};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+/// What the database knows about the things in some rows.
+#[derive(Default)]
+pub struct Names {
+    /// Their kind and their name.
+    pub of: HashMap<Uuid, (String, String)>,
+    /// The first versions of pages. Every version is a row.
+    pub first_versions: HashSet<Uuid>,
+}
+
+type Columns = Map<String, Value>;
+
+/// Longer texts are cut.
+const LONGEST: usize = 200;
+
+/// A row that somebody has changed.
+pub struct Row {
+    pub table: String,
+    was: Option<Columns>,
+    became: Option<Columns>,
+}
+
+/// Nobody reads these.
+const HIDDEN: &[&str] = &[
+    "id",
+    "kind",
+    "version",
+    "uid",
+    "file",
+    "created_at",
+    "updated_at",
+    "added_by",
+    "changed_at",
+    "edited_at",
+    "modified_at",
+    "added_at",
+    "created_by",
+    "made_by",
+    "by_assistant",
+    "original",
+    "series_id",
+    "first_due",
+    "moved_from",
+    "repeat_of",
+    "copy_of",
+    "screen",
+    "brings",
+    "code",
+    "removed",
+    "undone_at",
+];
+
+/// What the hub remembers for itself about something. It is undone with the rest, but tells people nothing.
+const UNSAID: &[&str] = &["followed_calendars", "imported_events", "connected_calendars", "connected_events"];
+
+/// The page for documents has its own way to delete them, and does so with what came out of them.
+const ELSEWHERE: &str = "paper";
+
+/// What says most about something, in this order. When it is new or gone, nothing else is said about it.
+const TELLING: &[&str] = &["starts", "due", "birthday", "phones", "calendar_id", "list", "who"];
+
+/// How people call what is in these columns. Others are called what they are called.
+const FIELDS: &[(&str, &str)] = &[
+    ("about", "Description"),
+    ("busy", "Busy"),
+    ("calendar_id", "Calendar"),
+    ("content", "Contents"),
+    ("done_at", "Completed"),
+    ("done_by", "Completed by"),
+    ("emails", "Email"),
+    ("ends", "End"),
+    ("end_time_zone", "Time zone"),
+    ("every", "Repeats"),
+    ("links", "Website"),
+    ("people", "Assignees"),
+    ("phones", "Phone"),
+    ("addresses", "Address"),
+    ("repeat", "Repeats"),
+    ("skipped", "Deleted occurrences"),
+    ("starts", "Start"),
+    ("who", "Assigned to"),
+    ("why", "Reason"),
+];
+
+/// Tables whose rows have no kind in `entities`.
+const KINDS: &[(&str, &str)] = &[("to_dos", "task"), ("screens", "page"), ("customizations", "app menu")];
+
+/// What the rows of one deed that belong together are about.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum About {
+    Thing(Uuid),
+    /// A row with a name of its own.
+    Row(Uuid),
+    Table,
+}
+
+impl Row {
+    pub fn read(change: &hub_home::undo::Change) -> Self {
+        let columns = |text: &Option<String>| serde_json::from_str(text.as_deref()?).ok();
+        Self { table: change.table.clone(), was: columns(&change.was), became: columns(&change.became) }
+    }
+
+    /// The row as it is now, or as it was in the end.
+    fn last(&self) -> Option<&Columns> {
+        self.became.as_ref().or(self.was.as_ref())
+    }
+
+    /// Whatever may have a name.
+    pub fn mentions(&self) -> impl Iterator<Item = Uuid> + '_ {
+        let values = [&self.was, &self.became].into_iter().flatten().flat_map(Map::values);
+        // Several can be in one column, such as those who take turns.
+        values.flat_map(|value| value.as_array().map_or(std::slice::from_ref(value), Vec::as_slice)).filter_map(id)
+    }
+
+    /// All days that it says something about, before and after.
+    pub fn days(&self, zone: &TimeZone) -> impl Iterator<Item = Date> {
+        let columns = [&self.was, &self.became].into_iter().flatten().flatten();
+        columns.filter(|(column, _)| !HIDDEN.contains(&column.as_str())).filter_map(|(_, value)| {
+            let text = value.as_str()?;
+            text.parse().ok().filter(|_| text.len() == 10).or_else(|| Some(moment(text, zone)?.date()))
+        })
+    }
+
+    fn about(&self, names: &Names) -> About {
+        let Some(columns) = self.last() else { return About::Table };
+        let of = |column: &str| columns.get(column).and_then(id);
+        let is_person = |id: Uuid| names.of.get(&id).is_some_and(|(kind, _)| kind == "person");
+        match self.table.as_str() {
+            // Somebody attends an event, and that is a change of the event.
+            "links" => match (of("from_id"), of("to_id")) {
+                (Some(from), Some(to)) if is_person(from) => About::Thing(to),
+                (Some(from), _) => About::Thing(from),
+                _ => About::Table,
+            },
+            "screens" => of("screen").map_or(About::Table, About::Row),
+            "entities" => of("id").map_or(About::Table, About::Thing),
+            _ => match of("id") {
+                Some(id) if names.of.contains_key(&id) => About::Thing(id),
+                Some(id) => About::Row(id),
+                // Such as what belongs to a project.
+                None => {
+                    let mut ids = of("thing_id").into_iter().chain(columns.values().filter_map(id));
+                    let known = ids.find(|id| names.of.contains_key(id));
+                    known.map_or(About::Table, About::Thing)
+                }
+            },
+        }
+    }
+}
+
+fn id(value: &Value) -> Option<Uuid> {
+    value.as_str().filter(|text| text.len() == 36)?.parse().ok()
+}
+
+/// All that these rows are about, with what matters most in front. Nothing if people would not recognize any of it.
+pub fn things(rows: &[Row], names: &Names, zone: &TimeZone) -> Vec<ChangedThing> {
+    let mut order: Vec<(String, About)> = Vec::new();
+    let mut of: HashMap<(String, About), Vec<&Row>> = HashMap::new();
+    for row in rows.iter().filter(|row| !UNSAID.contains(&row.table.as_str())) {
+        let about = row.about(names);
+        // The rows of a thing are in several tables, and those of a table are not all the same thing.
+        let key = match about {
+            About::Thing(_) => (String::new(), about),
+            _ => (row.table.clone(), about),
+        };
+        if !of.contains_key(&key) {
+            order.push(key.clone());
+        }
+        of.entry(key).or_default().push(row);
+    }
+    let things = order.iter().filter_map(|key| thing(&key.0, &key.1, &of[key], names, zone));
+    let mut things: Vec<ChangedThing> = things.collect();
+    // A new list matters more than what is on it.
+    things.sort_by_key(|thing| {
+        let is_part = KINDS.iter().any(|(_, kind)| *kind == thing.kind);
+        (thing.how == How::Changed, is_part)
+    });
+    things
+}
+
+fn thing(table: &str, about: &About, rows: &[&Row], names: &Names, zone: &TimeZone) -> Option<ChangedThing> {
+    let text = |columns: &Columns, column: &str| columns.get(column).and_then(Value::as_str).map(str::to_owned);
+    let (id, is_main): (Option<Uuid>, fn(&Row) -> bool) = match about {
+        About::Thing(id) => (Some(*id), |row| row.table == "entities"),
+        About::Row(id) => (Some(*id), |_| true),
+        About::Table => (None, |_| false),
+    };
+    let main: Vec<&&Row> = rows.iter().filter(|row| is_main(row)).collect();
+    let last = main.last().and_then(|row| row.last());
+    let known = id.and_then(|id| names.of.get(&id));
+    let kind = match KINDS.iter().find(|(known, _)| *known == table) {
+        Some((_, kind)) => (*kind).to_owned(),
+        None => {
+            let own = last.filter(|_| table.is_empty()).and_then(|columns| text(columns, "kind"));
+            own.or_else(|| known.map(|(kind, _)| kind.clone())).unwrap_or_else(|| singular(table))
+        }
+    };
+    if kind == ELSEWHERE {
+        return None;
+    }
+    let named = |columns: &Columns| ["name", "title", "what", "text"].iter().find_map(|column| text(columns, column));
+    let name = last.and_then(named).or_else(|| known.map(|(_, name)| name.clone())).unwrap_or_default();
+    let how = match (main.first(), main.last()) {
+        (Some(first), Some(last)) => match (&first.was, &last.became) {
+            (None, None) => return None,
+            // One occurrence of an event that repeats is a row of its own.
+            (None, Some(_)) if rows.iter().any(|row| is_occurrence(row)) => How::Changed,
+            (None, Some(_)) => How::Added,
+            (Some(_), None) => How::Deleted,
+            (Some(_), Some(_)) => How::Changed,
+        },
+        _ => How::Changed,
+    };
+    let is_taken_out =
+        |row: &Row| row.became.as_ref().is_some_and(|columns| columns.get("removed") == Some(&true.into()));
+    let how = match (table, main.last()) {
+        // Every version of a page is a row.
+        ("screens", Some(row)) if is_taken_out(row) => How::Deleted,
+        ("screens", _) if !is_first_version(rows, names) => How::Changed,
+        // The apps show all of them together.
+        ("customizations", _) => How::Changed,
+        _ => how,
+    };
+    let fields = fields(id, rows, how, names, zone);
+    // Such as the time at which something was looked at.
+    if how == How::Changed && fields.is_empty() {
+        return None;
+    }
+    // Without a name, nobody knows what it is, unless its kind says so.
+    let is_unnamed = name.trim().is_empty() && kind.trim().is_empty();
+    (!is_unnamed).then(|| ChangedThing { id, kind, name: cut(name.trim()), how, fields })
+}
+
+fn is_occurrence(row: &Row) -> bool {
+    row.table == "events" && row.last().is_some_and(|columns| columns.get("series_id").is_some_and(|id| !id.is_null()))
+}
+
+fn is_first_version(rows: &[&Row], names: &Names) -> bool {
+    let id = |row: &&Row| row.last()?.get("id").and_then(id);
+    rows.iter().filter_map(id).any(|id| names.first_versions.contains(&id))
+}
+
+/// What is different in all of these rows together, which are about the thing with this id.
+fn fields(about: Option<Uuid>, rows: &[&Row], how: How, names: &Names, zone: &TimeZone) -> Vec<Field> {
+    let mut all: Vec<Field> = Vec::new();
+    let nothing = Columns::new();
+    for row in rows {
+        if row.table == "links" {
+            let other = |columns: &Columns| {
+                let ends = ["from_id", "to_id"].map(|column| columns.get(column).and_then(id));
+                let known = ends.into_iter().flatten().filter_map(|id| names.of.get(&id));
+                known.min_by_key(|(kind, _)| kind != "person").cloned()
+            };
+            let Some((kind, name)) = row.last().and_then(other) else { continue };
+            let label = if kind == "person" { "People" } else { "Linked to" };
+            let said = Some(Said::Text(name));
+            let (was, became) = if row.became.is_some() { (None, said) } else { (said, None) };
+            all.push(Field { name: label.into(), was, became });
+            continue;
+        }
+        let (was, became) = (row.was.as_ref().unwrap_or(&nothing), row.became.as_ref().unwrap_or(&nothing));
+        let mut columns: Vec<&String> =
+            was.keys().chain(became.keys().filter(|column| !was.contains_key(*column))).collect();
+        columns.retain(|column| {
+            let is_hidden = HIDDEN.contains(&column.as_str()) || column.as_str() == "name" && how != How::Changed;
+            let counts = how == How::Changed || TELLING.contains(&column.as_str());
+            let [was, became] = [was, became].map(|columns| columns.get(*column).unwrap_or(&Value::Null));
+            // Such as the file in the row that says to which project it belongs.
+            let is_itself = [was, became].into_iter().filter_map(id).any(|id| Some(id) == about);
+            !is_hidden && counts && !is_itself && was != became && !(is_empty(was) && is_empty(became))
+        });
+        // What says most comes first.
+        columns.sort_by_key(|column| TELLING.iter().position(|one| one == column).unwrap_or(TELLING.len()));
+        for column in columns {
+            let say = |columns: &Columns| match columns.get(column)? {
+                value @ Value::Object(_) if column == "repeat" => how_often(value, columns).map(Said::Text),
+                value => said(column, value, names, zone),
+            };
+            let field = Field { name: label(column), was: say(was), became: say(became) };
+            // Two versions of the same thing are one change.
+            match all.iter_mut().find(|known| known.name == field.name && row.table != "links") {
+                Some(known) if known.name != "People" => known.became = field.became,
+                _ => all.push(field),
+            }
+        }
+    }
+    all.retain(|field| field.was.is_none() && field.became.is_none() || field.was != field.became);
+    all
+}
+
+/// Such as `Every Saturday`, for something that begins on one of the days in this row.
+fn how_often(repeat: &Value, row: &Columns) -> Option<String> {
+    let day = |column: &str| row.get(column)?.as_str()?.get(..10)?.parse::<Date>().ok();
+    let first = day("starts").or_else(|| day("due"))?;
+    Some(hub_dates::describe_task(&TaskRepeat::deserialize(repeat).ok()?, first))
+}
+
+/// A text that was never filled in and one that is empty are the same to people.
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.trim().is_empty(),
+        Value::Array(all) => all.is_empty(),
+        Value::Object(all) => all.is_empty(),
+        Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+fn said(column: &str, value: &Value, names: &Names, zone: &TimeZone) -> Option<Said> {
+    let text = match value {
+        Value::Null | Value::Object(_) => return (column == "done_at").then(|| Said::Text("No".into())),
+        _ if column == "done_at" => "Yes".into(),
+        Value::Bool(is_so) => if *is_so { "Yes" } else { "No" }.into(),
+        Value::Number(number) => number.to_string(),
+        Value::Array(all) => {
+            // Such as phone numbers with what they are.
+            let one = |value: &Value| match value {
+                value if id(value).is_some() => Some(names.of.get(&id(value)?)?.1.clone()),
+                Value::String(text) => {
+                    Some(moment(text, zone).map_or_else(|| text.clone(), |time| time.date().to_string()))
+                }
+                value => value.get("value")?.as_str().map(str::to_owned),
+            };
+            all.iter().filter_map(one).collect::<Vec<_>>().join(", ")
+        }
+        Value::String(text) => match id(value) {
+            Some(id) => names.of.get(&id)?.1.clone(),
+            None => {
+                if let Ok(day) = text.parse::<Date>()
+                    && text.len() == 10
+                {
+                    return Some(Said::Day(day));
+                }
+                match moment(text, zone) {
+                    // Whole days begin at midnight.
+                    Some(time) if time.time() == Time::midnight() => return Some(Said::Day(time.date())),
+                    Some(time) => return Some(Said::Time(time)),
+                    None => text.trim().to_owned(),
+                }
+            }
+        },
+    };
+    (!text.is_empty()).then(|| Said::Text(cut(&text)))
+}
+
+/// The way the database writes a time, with or without a time zone.
+fn moment(text: &str, zone: &TimeZone) -> Option<DateTime> {
+    if text.len() < 19 || text.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    let exact = text.parse::<Timestamp>().map(|at| zone.to_datetime(at));
+    exact.or_else(|_| text.parse::<DateTime>()).ok()
+}
+
+/// Such as `Time zone` for `time_zone`.
+fn label(column: &str) -> String {
+    if let Some((_, label)) = FIELDS.iter().find(|(name, _)| *name == column) {
+        return (*label).into();
+    }
+    let words = column.trim_end_matches("_id").replace('_', " ");
+    let mut letters = words.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+/// Such as `wine cellar` for `wine_cellars`.
+fn singular(table: &str) -> String {
+    let words = table.replace('_', " ");
+    match words.strip_suffix("ies") {
+        Some(rest) => format!("{rest}y"),
+        None => words.strip_suffix('s').filter(|rest| !rest.ends_with('s')).unwrap_or(&words).to_owned(),
+    }
+}
+
+fn cut(text: &str) -> String {
+    match text.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_home::undo::Change;
+    use serde_json::json;
+
+    use super::*;
+
+    fn row(table: &str, was: Value, became: Value) -> Row {
+        let text = |value: Value| (!value.is_null()).then(|| value.to_string());
+        Row::read(&Change { table: table.into(), was: text(was), became: text(became) })
+    }
+
+    fn names(all: &[(u128, &str, &str)]) -> Names {
+        let of = all.iter().map(|(id, kind, name)| (Uuid::from_u128(*id), ((*kind).into(), (*name).into())));
+        Names { of: of.collect(), ..Names::default() }
+    }
+
+    fn id(number: u128) -> Value {
+        Uuid::from_u128(number).to_string().into()
+    }
+
+    /// Such as `added event Dentist, Start: 2027-01-06T14:15:00`.
+    fn told(rows: &[Row], names: &Names) -> Vec<String> {
+        let said = |said: &Option<Said>| match said {
+            None => String::new(),
+            Some(Said::Text(text)) => text.clone(),
+            Some(Said::Day(day)) => day.to_string(),
+            Some(Said::Time(time)) => time.to_string(),
+        };
+        let field = |field: &Field| format!(", {}: {}>{}", field.name, said(&field.was), said(&field.became));
+        let zone = TimeZone::get("Europe/Oslo").unwrap();
+        let told = |thing: ChangedThing| {
+            let how = format!("{:?}", thing.how).to_lowercase();
+            format!("{how} {} {}{}", thing.kind, thing.name, thing.fields.iter().map(field).collect::<String>())
+        };
+        things(rows, names, &zone).into_iter().map(told).collect()
+    }
+
+    #[test]
+    fn a_task_says_how_it_repeats_and_who_takes_turns() {
+        let names = names(&[(3, "person", "Leo"), (4, "person", "Emma")]);
+        let task = |more: Value| {
+            let mut task = json!({ "id": id(5), "name": "Bins", "due": "2027-01-02", "people": null, "repeat": null });
+            task.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            task
+        };
+        let weekly = json!({ "type": "rule", "rule": "FREQ=WEEKLY;BYDAY=SA", "after_done": true });
+        let changed = task(json!({ "people": [id(3), id(4)], "repeat": weekly, "moved_from": "2027-01-01" }));
+        assert_eq!(
+            told(&[row("to_dos", task(json!({})), changed)], &names),
+            ["changed task Bins, Assignees: >Leo, Emma, Repeats: >1 week after completion"]
+        );
+    }
+
+    #[test]
+    fn an_event_is_one_thing_in_several_tables() {
+        let names = names(&[(1, "event", "Dentist"), (2, "calendar", "Family"), (3, "person", "Leo")]);
+        let entity =
+            json!({ "id": id(1), "kind": "event", "name": "Dentist", "created_at": "2027-01-02T10:00:00+00:00" });
+        let event = json!({ "id": id(1), "calendar_id": id(2), "starts": "2027-01-06T14:15:00", "notes": "" });
+        let link = json!({ "id": id(9), "from_id": id(3), "relation": "attends", "to_id": id(1) });
+        let added = [
+            row("entities", Value::Null, entity.clone()),
+            row("events", Value::Null, event.clone()),
+            row("links", Value::Null, link),
+        ];
+        assert_eq!(
+            told(&added, &names),
+            ["added event Dentist, Start: >2027-01-06T14:15:00, Calendar: >Family, People: >Leo"]
+        );
+
+        let mut later = event.clone();
+        later["starts"] = "2027-01-07T00:00:00".into();
+        later["version"] = 2.into();
+        assert_eq!(
+            told(&[row("events", event.clone(), later)], &names),
+            ["changed event Dentist, Start: 2027-01-06T14:15:00>2027-01-07"]
+        );
+        let mut counted = event.clone();
+        counted["version"] = 3.into();
+        assert!(told(&[row("events", event.clone(), counted)], &names).is_empty());
+        let mut unfilled = event.clone();
+        unfilled["notes"] = Value::Null;
+        assert!(told(&[row("events", event, unfilled)], &names).is_empty());
+        // It was there only for a moment.
+        assert!(
+            told(&[row("entities", Value::Null, entity.clone()), row("entities", entity, Value::Null)], &names)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn lists_come_before_what_is_on_them() {
+        let names = names(&[(1, "list", "Groceries"), (4, "person", "Anna")]);
+        let task = |name: &str, done: Value| json!({ "id": id(5), "list": id(1), "name": name, "who": id(4), "done_at": done });
+        let list = json!({ "id": id(1), "kind": "list", "name": "Groceries" });
+        let all = [row("to_dos", task("Milk", Value::Null), Value::Null), row("entities", list, Value::Null)];
+        assert_eq!(
+            told(&all, &names),
+            ["deleted list Groceries", "deleted task Milk, List: Groceries>, Assigned to: Anna>"]
+        );
+        let done = row("to_dos", task("Milk", Value::Null), task("Milk", "2027-01-02T10:00:00+00:00".into()));
+        assert_eq!(told(&[done], &names), ["changed task Milk, Completed: No>Yes"]);
+    }
+
+    #[test]
+    fn tables_of_the_assistant_work_too() {
+        let cellar = |bottles: u32| json!({ "id": id(7), "name": "Barolo", "bottles_left": bottles, "opened": "2027-01-02T23:30:00+00:00" });
+        assert_eq!(
+            told(&[row("wine_bottles", cellar(3), cellar(2))], &Names::default()),
+            ["changed wine bottle Barolo, Bottles left: 3>2"]
+        );
+        let names_of_projects = names(&[(1, "file", "Plan.pdf"), (2, "project", "Bathroom")]);
+        let member = json!({ "project_id": id(2), "thing_id": id(1), "added_at": "2027-01-02T10:00:00+00:00" });
+        let told_of_it = told(&[row("project_things", Value::Null, member)], &names_of_projects);
+        assert_eq!(told_of_it, ["changed file Plan.pdf, Project: >Bathroom"]);
+        let phones = |number: &str| json!({ "id": id(8), "phones": [{ "label": "Work", "value": number }] });
+        let names = names(&[(8, "contact", "Dr. Moe")]);
+        assert_eq!(told(&[row("contacts", phones("1"), phones("2"))], &names), ["changed contact Dr. Moe, Phone: 1>2"]);
+    }
+}

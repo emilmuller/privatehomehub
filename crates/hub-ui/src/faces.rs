@@ -33,12 +33,13 @@ impl Face {
     }
 
     /// The smallest picture that is still sharp when it covers `side` pixels of the screen.
-    fn at(&self, side: f32) -> Arc<RenderImage> {
+    pub(crate) fn at(&self, side: f32) -> Arc<RenderImage> {
         let large_enough = |image: &&Arc<RenderImage>| image.size(0).width.0 as f32 >= side;
         self.sizes.iter().rev().find(large_enough).unwrap_or(&self.sizes[0]).clone()
     }
 
-    fn icon(&self, side: u32) -> RgbaImage {
+    /// For the icon of a window: round, exactly `side` pixels wide, and clear in the corners.
+    pub(crate) fn icon(&self, side: u32) -> RgbaImage {
         let mut icon = image::imageops::resize(&*self.whole, side, side, FilterType::Lanczos3);
         let radius = side as f32 / 2.;
         for (x, y, pixel) in icon.enumerate_pixels_mut() {
@@ -50,7 +51,7 @@ impl Face {
     }
 }
 
-/// Everybody whose picture is known. Observe it to draw again when somebody chooses another one, although pages do not
+/// Everybody whose picture is known, and groups with a photo, by the id of their chat. Observe it to draw again when somebody chooses another one, although pages do not
 /// have to: every window is drawn again when it changes.
 ///
 /// People are found by their id and never by their name, because somebody in another home may have the same name.
@@ -77,6 +78,10 @@ impl Faces {
         cx.global::<Self>().0.contains_key(&person)
     }
 
+    pub(crate) fn whole(&self, person: Uuid) -> Option<Arc<RgbaImage>> {
+        Some(self.0.get(&person)?.whole.clone())
+    }
+
     /// Everybody with a picture.
     pub fn people(cx: &App) -> Vec<Uuid> {
         cx.global::<Self>().0.keys().copied().collect()
@@ -88,9 +93,9 @@ pub(crate) fn face(person: Uuid, side: f32, cx: &App) -> Option<Arc<RenderImage>
     Some(cx.global::<Faces>().0.get(&person)?.at(side))
 }
 
-/// The picture of a person as an icon for a window: round, exactly `side` pixels wide, and clear in the corners.
-pub fn face_icon(person: Uuid, side: u32, cx: &App) -> Option<RgbaImage> {
-    Some(cx.global::<Faces>().0.get(&person)?.icon(side))
+/// All sizes of the picture of a person.
+pub(crate) fn whole_face(person: Uuid, cx: &App) -> Option<Face> {
+    cx.global::<Faces>().0.get(&person).cloned()
 }
 
 /// The graphics card wants blue first.

@@ -1,0 +1,122 @@
+//! What people and the assistant have changed lately.
+
+use jiff::{
+    Timestamp,
+    civil::{Date, DateTime},
+};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{Audience, Person};
+
+/// What an app hears of in [`crate::Changed`] when there is a new one.
+pub const CHANGES: &str = "changes";
+
+/// A part of all changes, with the newest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changes {
+    pub changes: Vec<Change>,
+    /// Ask for the ones before this. `None` if there are no more.
+    pub next: Option<Timestamp>,
+}
+
+/// Everything that somebody changed at once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    pub id: Uuid,
+    pub at: Timestamp,
+    /// Who did it, or for whom the assistant did it. `None` for somebody in another home, and for what the assistant does
+    /// for everyone.
+    pub by: Option<Person>,
+    pub by_assistant: bool,
+    /// What their home is called, for somebody in another one.
+    #[serde(default)]
+    pub home: Option<String>,
+    /// Whether only this person sees it.
+    pub audience: Audience,
+    /// What matters most comes first.
+    pub things: Vec<ChangedThing>,
+    /// How many there are besides those.
+    pub more: usize,
+    pub undone: Option<UndoneBy>,
+    /// Whether this person can undo it, or do it again.
+    pub can_undo: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndoneBy {
+    pub by: Option<Person>,
+    pub at: Timestamp,
+}
+
+/// Something that is there now, or was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedThing {
+    pub id: Option<Uuid>,
+    /// Such as `event`, or whatever the assistant made up.
+    pub kind: String,
+    /// Empty if it has none.
+    pub name: String,
+    pub how: How,
+    pub fields: Vec<Field>,
+}
+
+impl ChangedThing {
+    pub fn new(how: How, kind: &str, id: Uuid, name: impl Into<String>) -> Self {
+        Self { id: Some(id), kind: kind.into(), name: name.into(), how, fields: Vec::new() }
+    }
+
+    /// What is different about it, unless nothing is.
+    pub fn with(mut self, name: &str, was: impl Into<Option<Said>>, became: impl Into<Option<Said>>) -> Self {
+        let field = Field { name: name.into(), was: was.into(), became: became.into() };
+        self.fields.extend((field.was != field.became).then_some(field));
+        self
+    }
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    Added,
+    Changed,
+    Deleted,
+}
+
+/// What it says now, and what it said before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Field {
+    /// For people, such as `Start`.
+    pub name: String,
+    pub was: Option<Said>,
+    /// Neither is there if it cannot be said in a few words.
+    pub became: Option<Said>,
+}
+
+/// Something that people can read, the way they want to see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum Said {
+    Text(String),
+    Day(Date),
+    /// In the time zone of whoever asked.
+    Time(DateTime),
+}
+
+/// What came of undoing something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reverted {
+    /// How many parts of it stayed, because somebody has changed them since.
+    pub stayed: usize,
+}

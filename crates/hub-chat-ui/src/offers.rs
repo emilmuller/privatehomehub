@@ -1,6 +1,6 @@
 //! Which of the many models of a provider are worth showing, and which one to suggest.
 
-use hub_client::protocol::ai::{AiEmbeddings, AiModel, AiOffer, AiProtocol, AiProvider, AiSettings};
+use hub_client::protocol::ai::{AiModel, AiOffer, AiProtocol, AiProvider, AiSettings};
 
 /// The AI reads everything again at every step. More than this costs more than it helps, so the oldest part of a
 /// conversation is summed up from there on.
@@ -11,7 +11,12 @@ const LONGEST_ANSWER: u32 = 64_000;
 const ROOM_ONLINE: u32 = 256_000;
 
 /// The models somebody can talk to, best first.
-pub fn to_talk(protocol: AiProtocol, offers: &[AiOffer]) -> Vec<AiOffer> {
+pub fn to_talk(provider: &AiProvider, offers: &[AiOffer]) -> Vec<AiOffer> {
+    // A subscription only lists what people can talk to, best first.
+    if provider.account.is_some() {
+        return offers.to_vec();
+    }
+    let protocol = provider.protocol;
     let mut models: Vec<_> = offers.iter().filter(|offer| talks(protocol, &offer.model)).cloned().collect();
     // Claude and programs at home have a good order of their own.
     if protocol == AiProtocol::OpenAi {
@@ -31,9 +36,15 @@ fn talks(protocol: AiProtocol, model: &str) -> bool {
     }
 }
 
-fn is_for_meaning(model: &str) -> bool {
+/// Whether it turns texts into numbers and does not talk.
+pub fn is_for_meaning(model: &str) -> bool {
     let model = model.to_lowercase();
     ["embed", "bge-", "minilm"].iter().any(|part| model.contains(part))
+}
+
+/// Whether it puts texts in the order in which they answer a question.
+pub fn is_reranker(model: &str) -> bool {
+    model.to_lowercase().contains("rerank")
 }
 
 /// 6.2 for `gpt-6.2-sol`.
@@ -81,9 +92,27 @@ pub fn title(offer: &AiOffer) -> String {
     hub_app::words::capital(name)
 }
 
-/// Adds a model to the settings and makes it the one that is used. `room` is for when the provider does not say how
-/// much the model can read.
-pub fn add(settings: &mut AiSettings, provider: &AiProvider, offers: &[AiOffer], chosen: &AiOffer, room: Option<u32>) {
+/// What a new model is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// It answers unless somebody picks another one. The one that did so far steps in for it.
+    First,
+    /// It steps in when others do not answer.
+    Standin,
+    /// People can pick it.
+    Choice,
+}
+
+/// Adds a model to the settings. `room` is for when the provider does not say how much the model can read.
+pub fn add(
+    settings: &mut AiSettings,
+    provider: &AiProvider,
+    offers: &[AiOffer],
+    chosen: &AiOffer,
+    room: Option<u32>,
+    purpose: Purpose,
+) {
+    let purpose = if settings.models.is_empty() { Purpose::First } else { purpose };
     let mut provider = provider.clone();
     // Two programs may have the same name, such as Ollama on two computers.
     let taken = |name: &str| {
@@ -96,7 +125,7 @@ pub fn add(settings: &mut AiSettings, provider: &AiProvider, offers: &[AiOffer],
     settings.providers.retain(|other| other.name != provider.name);
     settings.providers.push(provider.clone());
 
-    let models = to_talk(provider.protocol, offers);
+    let models = to_talk(&provider, offers);
     let model = |offer: &AiOffer| {
         let known = offer.context_window.or(room).unwrap_or(ROOM_ONLINE);
         let context_window = known.min(MOST_ROOM);
@@ -108,48 +137,62 @@ pub fn add(settings: &mut AiSettings, provider: &AiProvider, offers: &[AiOffer],
             context_window,
             max_output: offer.max_output.map_or(most, |max| max.min(most)),
             effort: Default::default(),
-            web_search: provider.protocol != AiProtocol::OpenAiChat,
+            // Only the providers' own services have one.
+            web_search: provider.protocol != AiProtocol::OpenAiChat && provider.address.is_none(),
+            price: offer.price,
         }
     };
     let mut new = model(chosen);
     if settings.models.iter().any(|other| other.name == new.name && other.provider != new.provider) {
         new.name = format!("{} ({})", new.name, new.provider);
     }
-    settings.models.retain(|other| other.name != new.name);
-    settings.models.insert(0, new);
+    let name = new.name.clone();
+    let known = settings.models.iter().position(|other| other.name == name);
+    let first = settings.models.first().map(|model| model.name.clone()).filter(|first| *first != name);
+    settings.models.retain(|other| other.name != name);
+    match purpose {
+        Purpose::First => settings.models.insert(0, new),
+        // One that is set up again stays where it was.
+        _ => settings.models.insert(known.unwrap_or(settings.models.len()).min(settings.models.len()), new),
+    }
+    match purpose {
+        Purpose::First => {
+            settings.standins.retain(|standin| *standin != name);
+            settings.standins.splice(0..0, first.filter(|first| !settings.standins.contains(first)));
+        }
+        Purpose::Standin => step_in(settings, name),
+        Purpose::Choice => {}
+    }
     if settings.small_model.is_none()
         && let Some(small) = small(provider.protocol, &models).and_then(|index| models.get(index))
     {
         let small = model(small);
         settings.small_model = Some(small.name.clone());
         if !settings.models.iter().any(|other| other.name == small.name) {
+            step_in(settings, small.name.clone());
             settings.models.push(small);
         }
     }
-    if settings.embeddings.is_none() {
-        let wanted = |offer: &&AiOffer| match provider.protocol {
-            AiProtocol::Claude => false,
-            AiProtocol::OpenAi => offer.model == "text-embedding-3-small",
-            AiProtocol::OpenAiChat => is_for_meaning(&offer.model),
-        };
-        settings.embeddings = offers
-            .iter()
-            .find(wanted)
-            .map(|offer| AiEmbeddings { provider: provider.name.clone(), model: offer.model.clone() });
+}
+
+/// Lets a model step in for others, after those that already do. The one for small jobs is not as good as the others, so
+/// it stays the last one.
+pub fn step_in(settings: &mut AiSettings, name: String) {
+    if settings.standins.contains(&name) {
+        return;
     }
+    let small = settings.standins.iter().position(|standin| Some(standin) == settings.small_model.as_ref());
+    settings.standins.insert(small.unwrap_or(settings.standins.len()), name);
 }
 
 /// Takes a model out, and everything that only it needed.
 pub fn remove(settings: &mut AiSettings, name: &str) {
     settings.models.retain(|model| model.name != name);
+    settings.standins.retain(|standin| standin != name);
+    settings.uses.retain(|_, model| model != name);
     if settings.small_model.as_deref() == Some(name) {
         settings.small_model = None;
     }
     let models = &settings.models;
     settings.providers.retain(|provider| models.iter().any(|model| model.provider == provider.name));
-    let providers = &settings.providers;
-    if settings.embeddings.as_ref().is_some_and(|used| providers.iter().all(|provider| provider.name != used.provider))
-    {
-        settings.embeddings = None;
-    }
 }

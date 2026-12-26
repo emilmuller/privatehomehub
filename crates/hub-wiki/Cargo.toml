@@ -1,0 +1,40 @@
+[package]
+name = "hub-wiki"
+description = "What the family and each person know, in pages whose every line says where it is known from"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+blake3.workspace = true
+futures.workspace = true
+hub-home.workspace = true
+hub-homes.workspace = true
+hub-index.workspace = true
+hub-internet.workspace = true
+hub-live.workspace = true
+hub-postgres.workspace = true
+hub-protocol.workspace = true
+hub-search.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+markdown.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+strsim.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+unicode-normalization.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

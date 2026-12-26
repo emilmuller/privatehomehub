@@ -1,0 +1,103 @@
+name: Main
+
+# One small look at main in the background, at most once an hour: do the programs build, does a hub start, and would a home
+# take this version as an update. Everything else is tested for a release, see tests.yml. Nobody has to wait for this.
+#
+# It begins with a push, because GitHub does not run what is on a schedule if nobody with an account there wrote it down.
+#
+# What came out is a mark at the commit. The run itself never fails, and no run takes the place of another one, because
+# GitHub would send an email each time.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: write
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  news:
+    name: Has it been an hour
+    runs-on: ubuntu-24.04
+    outputs:
+      marks: ${{ steps.marks.outputs.marks }}
+    steps:
+      # A look marks its commit when it begins. Commits can be older than their push, so this goes by the marks.
+      - id: marks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUERY: >-
+            query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { object(expression: "main") {
+              ... on Commit { history(first: 100) { nodes { status { contexts { createdAt } } } } } } } }
+        run: |
+          marks=0
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            marks=$(gh api graphql -f query="$QUERY" -f owner="$GITHUB_REPOSITORY_OWNER" -f name="${GITHUB_REPOSITORY#*/}" \
+              --jq '[.data.repository.object.history.nodes[].status.contexts[]?.createdAt | fromdate | select(now - . < 3600)] | length')
+            [ "$marks" != 0 ] || gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context=Linux -f state=pending \
+              -f description="Being checked" > /dev/null
+          fi
+          echo "marks=$marks" >> "$GITHUB_OUTPUT"
+
+  look:
+    needs: news
+    if: needs.news.outputs.marks == '0'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Linux, on: ubuntu-24.04 }
+          - { system: Windows, on: windows-2025 }
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get the libraries for the app, and PostgreSQL
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig-dev libasound2-dev libgdk-pixbuf-2.0-dev
+          .github/get-postgres.sh
+
+      # What comes from elsewhere rarely changes and is most of the work.
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the hub and the app, start a hub, and ask it what a new version asks
+        id: linux
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          cargo build --locked --workspace --bins --test updates
+          cargo test --locked --workspace --test updates
+
+      - name: Check the hub and the app
+        id: windows
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: cargo check --locked --workspace --bins
+
+      - name: Mark the commit
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKS: ${{ steps.linux.outcome == 'success' || steps.windows.outcome == 'success' }}
+        run: |
+          case "$WORKS" in
+            true) state=success said="It builds and works" ;;
+            *) state=failure said="It does not build, or the hub does not work" ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context="${{ matrix.system }}" -f state="$state" \
+            -f description="$said" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null

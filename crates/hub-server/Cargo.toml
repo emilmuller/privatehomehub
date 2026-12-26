@@ -10,15 +10,11 @@ publish.workspace = true
 name = "homehub-server"
 path = "src/main.rs"
 
-[[bin]]
-name = "homehub-background"
-path = "src/bin/background.rs"
-
 [dependencies]
 anyhow.workspace = true
 async-stream.workspace = true
-auto-launch.workspace = true
-axum = { workspace = true, features = ["macros"] }
+axum.workspace = true
+base64.workspace = true
 axum-server.workspace = true
 clap.workspace = true
 dirs.workspace = true
@@ -26,54 +22,101 @@ futures.workspace = true
 gethostname.workspace = true
 hub-backup.workspace = true
 hub-blobs.workspace = true
+hub-emoji.workspace = true
 hub-calendar.workspace = true
+hub-accounts.workspace = true
 hub-agent.workspace = true
+hub-ai.workspace = true
 hub-apps.workspace = true
+hub-autostart.workspace = true
+hub-away.workspace = true
+hub-atlas.workspace = true
 hub-crypto.workspace = true
+hub-day.workspace = true
 hub-files.workspace = true
+hub-front.workspace = true
+hub-changes.workspace = true
+hub-contacts.workspace = true
+hub-facts.workspace = true
 hub-home.workspace = true
+hub-homes.workspace = true
+hub-keeper.workspace = true
+hub-licenses.workspace = true
+hub-release.workspace = true
+hub-to-dos.workspace = true
+hub-updates.workspace = true
+hub-index.workspace = true
+hub-search-models.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
+hub-mail.workspace = true
 hub-media.workspace = true
 hub-chat-ai.workspace = true
 hub-messages.workspace = true
+hub-notice.workspace = true
 hub-papers.workspace = true
+hub-plugins.workspace = true
+hub-posts.workspace = true
 hub-postgres.workspace = true
+hub-projects.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true
+hub-sources.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true
 hub-weather.workspace = true
 hub-web.workspace = true
+hub-wiki.workspace = true
+hyper = { workspace = true, features = ["http2"] }
+hyper-util = { workspace = true, features = ["http2", "server-auto"] }
 if-addrs.workspace = true
 interprocess.workspace = true
 jiff.workspace = true
 mdns-sd.workspace = true
 reqwest.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
+tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+webauthn-rs.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [build-dependencies]
-embed-resource.workspace = true
+hub-stamp.workspace = true
 
 [dev-dependencies]
+url.workspace = true
+zeroize.workspace = true
 blake3.workspace = true
 aws-lc-rs.workspace = true
 data-encoding.workspace = true
 hub-browser.workspace = true
+hub-call-in.workspace = true
+hub-calls.workspace = true
 hub-client.workspace = true
+hub-export.workspace = true
+hub-import.workspace = true
+hub-line.workspace = true
 hub-local.workspace = true
+hub-passkey = { workspace = true, features = ["pretend"] }
+hub-pretend-mail.workspace = true
+hub-pretend-storage.workspace = true
+hub-sync = { workspace = true, features = ["pretend"] }
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }
-tempfile.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

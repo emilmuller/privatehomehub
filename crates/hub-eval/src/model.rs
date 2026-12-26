@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
-use hub_client::protocol::ai::{AiEffort, AiEmbeddings, AiModel, AiProtocol, AiProvider, AiSettings};
+use hub_client::protocol::ai::{AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
 
 #[derive(clap::Args)]
 pub struct ModelArgs {
@@ -15,7 +15,7 @@ pub struct ModelArgs {
     judge: Option<String>,
 
     /// The model for small jobs, such as deciding whether to speak up in a chat. The one that does the tasks when left
-    /// out. What it costs is not counted, because it costs next to nothing.
+    /// out.
     #[arg(long)]
     small: Option<String>,
 
@@ -37,20 +37,22 @@ pub struct ModelArgs {
     #[arg(long, value_enum, default_value = "medium")]
     effort: HowMuch,
 
-    #[arg(long, default_value_t = 200_000)]
+    /// The same as in a hub that was set up in the app.
+    #[arg(long, default_value_t = 300_000)]
     window: u32,
 
-    #[arg(long, default_value_t = 32_000)]
+    /// The same as in a hub that was set up in the app.
+    #[arg(long, default_value_t = 64_000)]
     max_output: u32,
-
-    /// A model at the same address that turns texts into vectors.
-    #[arg(long)]
-    embeddings: Option<String>,
 
     /// Dollars per million tokens: read, read again from the provider's memory, written. Known for current Claude
     /// models, free for models at an address of your own.
     #[arg(long, num_args = 3, value_names = ["INPUT", "CACHED", "OUTPUT"])]
     price: Option<Vec<f64>>,
+
+    /// The search only finds words. For a computer that cannot download the embedding model.
+    #[arg(long)]
+    no_search_model: bool,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -74,10 +76,13 @@ pub struct Models {
     pub price: Price,
     pub judge: Model,
     pub judge_price: Price,
+    /// Folder for the models that run on the hub itself.
+    pub at_home: PathBuf,
+    pub no_search_model: bool,
 }
 
 impl ModelArgs {
-    pub fn read(&self) -> anyhow::Result<Models> {
+    pub fn read(&self, at_home: PathBuf) -> anyhow::Result<Models> {
         let key = match &self.key_file {
             Some(file) => {
                 let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
@@ -106,6 +111,7 @@ impl ModelArgs {
                 address: self.address.clone(),
                 has_key: key.is_some(),
                 key: key.clone(),
+                account: None,
             }],
             models: std::iter::once(("Tested", &self.model))
                 .chain(self.small.as_ref().map(|small| ("Small", small)))
@@ -117,24 +123,27 @@ impl ModelArgs {
                     max_output: self.max_output,
                     effort,
                     web_search: self.web_search,
+                    price: None,
                 })
                 .collect(),
             small_model: self.small.is_some().then(|| "Small".into()),
-            embeddings: self.embeddings.clone().map(|model| AiEmbeddings { provider, model }),
             ..AiSettings::default()
         };
         let judge = self.judge.as_ref().unwrap_or(&self.model);
         Ok(Models {
             settings,
+            at_home,
+            no_search_model: self.no_search_model,
             price: self.price(&self.model)?,
             judge_price: self.price(judge)?,
             judge: Model {
-                endpoint: Endpoint { protocol: asks, base_url: self.address.clone(), api_key: key },
+                endpoint: Endpoint { protocol: asks, base_url: self.address.clone(), api_key: key, plan: false },
                 name: judge.clone(),
                 context_window: self.window,
                 max_output: 4000,
                 effort: Effort::Low,
                 web_search: false,
+                price: None,
             },
         })
     }

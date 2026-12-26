@@ -1,4 +1,4 @@
-//! Lets another program of the same user ask a running hub to stop, such as an update.
+//! Lets another program of the same user ask a running hub to stop, such as an update, or to start over.
 
 use std::path::Path;
 
@@ -10,6 +10,17 @@ use interprocess::local_socket::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const STOP: u8 = b's';
+/// Only answered by a hub that is ready.
+const READY: u8 = b'r';
+const START_OVER: u8 = b'o';
+
+/// What another program wants from the hub.
+pub enum Asked {
+    /// They see that the hub has stopped when this goes away.
+    Stop(Stream),
+    /// There is a restored home to start with.
+    StartOver,
+}
 
 /// There is only one for every hub, so it also keeps two programs from running the same one.
 pub struct Control(Listener);
@@ -29,13 +40,16 @@ impl Control {
         )))
     }
 
-    /// Waits until somebody asks. They see that the hub has stopped when what this returns goes away.
-    pub async fn asked_to_stop(&self) -> Stream {
+    /// Waits until somebody asks.
+    pub async fn asked(&self) -> Asked {
         loop {
             let Ok(mut stream) = self.0.accept().await else { continue };
             let mut asked = [0];
-            if stream.read_exact(&mut asked).await.is_ok() && asked[0] == STOP {
-                return stream;
+            match stream.read_exact(&mut asked).await.map(|_| asked[0]) {
+                Ok(STOP) => return Asked::Stop(stream),
+                Ok(START_OVER) => return Asked::StartOver,
+                Ok(READY) => drop(stream.write_all(&asked).await),
+                _ => {}
             }
         }
     }
@@ -48,6 +62,22 @@ pub async fn stop(data: &Path) -> anyhow::Result<bool> {
     // The hub never answers. This ends together with it, with an error on Windows.
     let _ = stream.read_to_end(&mut Vec::new()).await;
     Ok(true)
+}
+
+/// Lets the hub that runs with this data start over, and waits until it is there again. False if it does not come back.
+pub async fn start_over(data: &Path) -> bool {
+    let ask = async { Stream::connect(name(data)?).await?.write_all(&[START_OVER]).await };
+    ask.await.is_ok() && is_ready(data).await
+}
+
+/// Whether the hub with this data is there for everybody. While it still starts, this waits.
+pub async fn is_ready(data: &Path) -> bool {
+    let ask = async {
+        let mut stream = Stream::connect(name(data)?).await?;
+        stream.write_all(&[READY]).await?;
+        stream.read_exact(&mut [0]).await
+    };
+    ask.await.is_ok()
 }
 
 /// Only the user who started the hub can write to it.

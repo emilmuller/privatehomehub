@@ -1,0 +1,85 @@
+# How things move
+
+Everything moves as it does in the newest macOS. This page has what we measured, and which part of `hub-ui` does it. Take the numbers from here and not from memory: a lot is faster than people think, and much of it doesn't move at all.
+
+## Where the numbers come from
+
+`tools/mac-motion` is a small program that opens windows, sheets, menus, popovers and controls on a real Mac, and goes through Calendar, Finder and System Settings. GitHub lends us one with macOS 27.0.1, and `.github/workflows/mac-motion.yml` runs the program there. It notes where each layer is with every picture of the screen, takes pictures of the screen as well, and writes both into the log. We measured on 2026-12-26 with 60 pictures per second.
+
+To measure something new, add a step to `main.swift` and push it to a branch.
+
+## The rules behind it
+
+- **What somebody does shows at once.** Hover, press, letting go, selecting a row, choosing a tab, opening a page: the next picture has it. Nothing fades in under the pointer.
+- **What opens a place of its own moves for about a quarter of a second.** Sheets, alerts, popovers, sidebars.
+- **What goes is not faster than what comes**, but nobody waits for it: clicks already go to what is below.
+- **What makes room glides, and what is new fades in.** Nothing rises, bounces or comes one after the other.
+
+## What we measured
+
+A curve has four numbers, as in CSS. A spring has its response in seconds and its damping, where 1 doesn't go too far. The last column has the name in `motion.rs`. Where it's empty, the look of the control does it, or nothing has to move.
+
+### Controls
+
+| What | How it moves | Name |
+| --- | --- | --- |
+| Buttons, checkboxes, radio buttons, segments: hover, press, let go | At once | |
+| Row in a sidebar, a list or a menu, chosen or under the pointer | At once | |
+| Glass button and what shares a piece of glass in a toolbar, pressed | The glass gets 2.5 points wider whatever its size, and higher by the same share, spring 0.24 / 0.65. It lights up from where it is pressed | `swells` |
+| The same, let go | Goes back on the same spring, and the light fades in 300 ms | `swells` |
+| Window buttons, pointer comes | Colors at once, signs fade in within 100 ms | |
+| Window button, pressed | Grows to 1.14 of its size | |
+| Switch | The knob glides on a spring 0.46 / 0.7, and the color changes in 250 ms | `KNOB`, `TINT` |
+| Switch, pressed | The knob turns to clear glass, 1.6 times as large, in 125 ms, and back to white in 230 ms | `PRESS` |
+| Slider, pressed | The same, but from 20 × 16 points to 25 × 20 | `PRESS` |
+| Focus ring | Closes in around the field in 250 ms | `FOCUS` |
+| Text cursor | Shown for 0.65 s, away for 0.35 s, and fades for 150 ms in between | |
+| Progress bar | 500 ms, curve 0.42 0 0.58 1 | `PROGRESS` |
+| Icon in the Dock, pointer comes | Grows within 150 ms, and then follows the pointer at once. Its name is there at once | |
+| Icon in the Dock, pointer leaves | Shrinks in 150 ms, and the name is gone after 290 ms | |
+
+### What opens above a window
+
+| What | Comes | Goes | Name |
+| --- | --- | --- | --- |
+| Menu | At once | Fades, 250 ms, curve 0.25 0.1 0.25 1 | `fades_out` |
+| Row in a menu, chosen | Off after 30 ms, on again after 180 ms, and the menu goes after 310 ms | | |
+| Popover | Grows from nothing out of what opened it and fades in, spring 0.3 / 0.79 | Shrinks to nothing into it, spring 0.35 / 0.86 | `pops_out_of` |
+| Sheet | Fades in and moves down a little, 250 ms | Fades out, 260 ms, evenly | |
+| Alert on a window | Fades in and grows from 0.9 of its size, 250 ms | Fades out, 200 ms | `alerts` |
+| The window behind a sheet or an alert | Gets darker by a fifth, 250 ms, evenly | The same back | `DIMS` |
+| Photo | Grows out of its small picture, 250 ms, slower at the end | Goes back into it, 230 ms, curve 0.42 0 0.58 1 | `zooms_out_of` |
+| Tooltip | At once, after 1.5 s | After 0.6 s, fades for 400 ms. With a press at once | `TOOLTIPS` |
+| Tooltip of the next button, while the last one is there | At once, after 350 ms, and the last one is there until then | | `TOOLTIPS` |
+
+### Lists and pages
+
+| What | How it moves | Name |
+| --- | --- | --- |
+| Row comes, goes or makes room | 200 ms, curve 0 0 0.58 1. The new one fades in meanwhile | `ROOM` |
+| Row moves to another place | 400 ms, curve 0 0 0.58 1 | `MOVES` |
+| Group in a sidebar opens or closes | 210 ms, curve 0 0 0.58 1 | `ROOM` |
+| Group in a form opens or closes, and something comes or goes in a page | Spring 0.5 / 1, and the content fades with it | `USUAL`, `appears`, `shown` |
+| Sidebar comes or goes | 250 ms, curve 0.42 0 0.58 1 | `SIDEBAR` |
+| Inspector comes or goes | 220 ms, curve 0.42 0 0.58 1 | `INSPECTOR` |
+| Tab, or page in a window, also in System Settings | At once | |
+| Other days in Calendar, and from the week to the month | At once | |
+| Folder in Finder, up or back, and from the list to the icons | At once | |
+
+### Windows
+
+| What | How it moves |
+| --- | --- |
+| Window opens | At once, and grows from 0.98 to its size in 100 ms |
+| Window closes | Fades and shrinks a little, 130 ms |
+| Panel closes | Fades, 150 ms, evenly |
+| Window zooms | 350 ms, curve 0.42 0 0.58 1 |
+| Window goes to the Dock | 370 ms, slowly at first |
+| Window comes from the Dock | 390 ms, curve 0.25 0.1 0.25 1 |
+| Full screen | Spring, there after 500 ms |
+
+On Windows the system itself moves the windows of the app.
+
+## What is only ours
+
+The icon of the assistant moves in its own way, because it shows what the assistant does: listen, think, speak or rest. `hub-glass/src/spark/moves.rs` has its springs and paths, and [architecture.md](architecture.md) explains it under "The assistant".

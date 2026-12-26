@@ -7,10 +7,25 @@
 mod model;
 #[macro_use]
 mod tasks;
+mod acts;
+mod alone;
+mod audience;
+mod builds;
 mod chats;
+mod coding;
+mod designs;
+mod judgment;
+mod keeper;
+mod letters;
+mod library;
+mod opinion;
+mod papers;
+mod standing;
+mod teams;
 mod world;
 
 use std::{
+    cell::Cell,
     path::PathBuf,
     sync::{
         Arc,
@@ -23,6 +38,7 @@ use anyhow::Context;
 use clap::Parser;
 use futures::{FutureExt, StreamExt};
 use hub_ai::Price;
+use hub_client::Session;
 use serde::Serialize;
 use tracing_subscriber::EnvFilter;
 
@@ -31,9 +47,6 @@ use crate::{
     tasks::{Place, Set, Task},
     world::{Check, World},
 };
-
-/// Nobody waits longer than this for an everyday task.
-const LONGEST_TASK: Duration = Duration::from_secs(600);
 
 #[derive(Parser)]
 #[command(about = "Measures how well the hub's AI does its work")]
@@ -56,7 +69,12 @@ struct Args {
     #[arg(long, default_value_t = 4)]
     at_once: usize,
 
-    /// Starts no more tasks once this many dollars are spent, by an estimate from the tokens used.
+    /// A task ends after this many minutes. Nobody waits that long for an everyday one, but a model at home is slower.
+    #[arg(long, default_value_t = 10)]
+    minutes: u64,
+
+    /// Ends once this many dollars are spent, by an estimate from the tokens used. Tasks that are running end then as
+    /// well, after the answer that the model is writing.
     #[arg(long, default_value_t = 1.0)]
     budget: f64,
 
@@ -78,6 +96,12 @@ struct Outcome {
     /// Why the task ended early.
     problem: Option<String>,
     seconds: f64,
+    /// How much of that people waited for the AI.
+    waited: f64,
+    /// How often it asked somebody something, or for permission.
+    asked: usize,
+    /// How many helpers it started.
+    helpers: usize,
     steps: usize,
     input_tokens: u64,
     cached_tokens: u64,
@@ -85,16 +109,38 @@ struct Outcome {
     dollars: f64,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    hub_server::program(start)
+}
+
+async fn start() -> anyhow::Result<()> {
     let log = EnvFilter::try_from_env("HOMEHUB_LOG")
         .unwrap_or_else(|_| EnvFilter::new("error,hub_agent::chat=info,hub_chat_ai=warn"));
     tracing_subscriber::fmt().with_env_filter(log).with_writer(std::io::stderr).init();
     let args = Args::parse();
-    let models = Arc::new(args.model.read()?);
+    let models = Arc::new(args.model.read(args.out.join("models"))?);
+    // All hubs use the same ones, so they have to be there before they start.
+    hub_vision::Words::open(&models.at_home).await?;
+    if !models.no_search_model {
+        hub_meaning::Local::open(&hub_meaning::SMALL, &models.at_home).await?;
+    }
     let everyday = tasks::ALL.iter().map(|task| (Place::Assistant, task));
     let chosen: Vec<_> = everyday
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
+        .chain(acts::ALL.iter().map(|task| (Place::Acts, task)))
+        .chain(papers::ALL.iter().map(|task| (Place::Papers, task)))
+        .chain(library::ALL.iter().map(|task| (Place::Library, task)))
+        .chain(coding::ALL.iter().map(|task| (Place::Folder, task)))
+        .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
+        .chain(standing::ALL.iter().map(|task| (Place::Alone, task)))
+        .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
+        .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
+        .chain(audience::ALL.iter().map(|task| (Place::Audience, task)))
+        .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
+        .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
+        .chain(keeper::ALL.iter().map(|task| (Place::Keeper, task)))
+        .chain(letters::ALL.iter().map(|task| (Place::Letters, task)))
+        .chain(teams::ALL.iter().map(|task| (Place::Teams, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),
@@ -104,18 +150,22 @@ async fn main() -> anyhow::Result<()> {
     let folder = args.out.join(jiff::ZonedDateTime::now().strftime("%Y-%m-%d_%H-%M-%S").to_string());
     std::fs::create_dir_all(&folder).with_context(|| format!("cannot write to {}", folder.display()))?;
 
-    // In millionths of a dollar, because there is no atomic number with a fraction.
-    let spent = AtomicU64::new(0);
-    let limit = (args.budget * 1e6) as u64;
+    let longest = Duration::from_secs(args.minutes * 60);
+    let purse = Purse { limit: (args.budget * 1e6) as u64, spent: AtomicU64::new(0) };
     let runs = chosen.iter().enumerate().map(|(number, &task)| {
-        let (models, folder, spent, programs) = (models.clone(), &folder, &spent, &args.postgres_programs);
+        let (models, folder, purse, programs) = (models.clone(), &folder, &purse, &args.postgres_programs);
         async move {
-            if spent.load(Ordering::Relaxed) >= limit {
+            if purse.is_empty() {
                 return None;
             }
-            let (outcome, conversations) = run(task, &models, programs).await;
-            spent.fetch_add((outcome.dollars * 1e6) as u64, Ordering::Relaxed);
+            let (outcome, conversations, pictures) = run(task, &models, programs, purse, longest).await;
             show(&outcome);
+            for (index, picture) in pictures.iter().enumerate() {
+                let file = folder.join(format!("{number:03}-{}-{index}.png", task.name));
+                if let Err(error) = std::fs::write(&file, picture) {
+                    eprintln!("{} could not be written: {error}", file.display());
+                }
+            }
             let file = folder.join(format!("{number:03}-{}.md", task.name));
             if let Err(error) = std::fs::write(&file, conversations) {
                 eprintln!("{} could not be written: {error}", file.display());
@@ -134,7 +184,42 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn run(task: &'static Task, models: &model::Models, programs: &std::path::Path) -> (Outcome, String) {
+/// What all tasks may cost together, and what they have cost so far. In millionths of a dollar, because there is no atomic
+/// number with a fraction.
+struct Purse {
+    limit: u64,
+    spent: AtomicU64,
+}
+
+impl Purse {
+    fn is_empty(&self) -> bool {
+        self.spent.load(Ordering::Relaxed) >= self.limit
+    }
+
+    /// Notes that a task has cost `now` in all by now, and no longer only `before`.
+    fn pay(&self, before: &Cell<f64>, now: f64) {
+        let more = (now - before.replace(now)).max(0.0);
+        self.spent.fetch_add((more * 1e6) as u64, Ordering::Relaxed);
+    }
+
+    /// Watches what the hub of this owner spends, until nothing is left.
+    async fn watch(&self, owner: &Session, known: &Cell<f64>) {
+        while !self.is_empty() {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if let Ok(spending) = owner.ai().spending().await {
+                self.pay(known, spending.dollars.max(known.get()));
+            }
+        }
+    }
+}
+
+async fn run(
+    task: &'static Task,
+    models: &model::Models,
+    programs: &std::path::Path,
+    purse: &Purse,
+    longest: Duration,
+) -> (Outcome, String, Vec<Vec<u8>>) {
     let start = Instant::now();
     let mut outcome = Outcome {
         task: task.name,
@@ -143,6 +228,9 @@ async fn run(task: &'static Task, models: &model::Models, programs: &std::path::
         checks: Vec::new(),
         problem: None,
         seconds: 0.0,
+        waited: 0.0,
+        asked: 0,
+        helpers: 0,
         steps: 0,
         input_tokens: 0,
         cached_tokens: 0,
@@ -153,22 +241,30 @@ async fn run(task: &'static Task, models: &model::Models, programs: &std::path::
         Ok(world) => world,
         Err(error) => {
             outcome.problem = Some(format!("the hub did not start: {error:#}"));
-            return (outcome, String::new());
+            return (outcome, String::new(), Vec::new());
         }
     };
+    let (owner, known) = (world.emil.clone(), Cell::new(0.0));
     let work = std::panic::AssertUnwindSafe((task.run)(&mut world)).catch_unwind();
-    outcome.problem = match tokio::time::timeout(LONGEST_TASK, work).await {
-        Ok(Ok(Ok(()))) => None,
-        Ok(Ok(Err(error))) => Some(format!("{error:#}")),
-        Ok(Err(_)) => Some("the task itself panicked".into()),
-        Err(_) => Some("it took too long".into()),
+    outcome.problem = tokio::select! {
+        result = tokio::time::timeout(longest, work) => match result {
+            Ok(Ok(Ok(()))) => None,
+            Ok(Ok(Err(error))) => Some(format!("{error:#}")),
+            Ok(Err(_)) => Some("the task itself panicked".into()),
+            Err(_) => Some("it took too long".into()),
+        },
+        () = purse.watch(&owner, &known) => Some("the budget was used up".into()),
     };
     outcome.seconds = start.elapsed().as_secs_f64();
     let (conversations, steps, mut dollars) = match world.conversations(&models.price).await {
-        Ok(all) => all,
+        Ok((conversations, steps, dollars)) => (conversations, steps, world.spent().await.unwrap_or(dollars)),
         Err(error) => (format!("The conversations could not be read: {error:#}"), Default::default(), 0.0),
     };
     dollars += world.judging();
+    purse.pay(&known, dollars);
+    outcome.waited = world.waited.as_secs_f64();
+    outcome.asked = world.asked.len() + world.questions.len() + world.previews.len();
+    outcome.helpers = steps.helpers;
     outcome.steps = steps.count;
     outcome.input_tokens = steps.usage.input;
     outcome.cached_tokens = steps.usage.cached;
@@ -178,17 +274,20 @@ async fn run(task: &'static Task, models: &model::Models, programs: &std::path::
     // What a task did not get to counts as failed.
     let all = outcome.checks.len().max(task.checks);
     outcome.score = outcome.checks.iter().filter(|check| check.passed).count() as f64 / all as f64;
+    let pictures = std::mem::take(&mut world.pictures);
     world.stop().await;
-    (outcome, conversations)
+    (outcome, conversations, pictures)
 }
 
 fn show(outcome: &Outcome) {
     println!(
-        "{:>4.0}%  {:<28} {:>4.0} s  {:>3} steps  {:>7} in ({:>2.0}% cached)  {:>6} out  ${:.4}",
+        "{:>4.0}%  {:<28} {:>4.0} s  {:>3} steps  {:>2} helpers  asked {:>2}x  {:>7} in ({:>2.0}% cached)  {:>6} out  ${:.4}",
         outcome.score * 100.0,
         outcome.task,
         outcome.seconds,
         outcome.steps,
+        outcome.helpers,
+        outcome.asked,
         outcome.input_tokens,
         100.0 * outcome.cached_tokens as f64 / outcome.input_tokens.max(1) as f64,
         outcome.output_tokens,
@@ -215,7 +314,7 @@ fn summarize(outcomes: &[Outcome], skipped: usize) {
     let dollars: f64 = outcomes.iter().map(|outcome| outcome.dollars).sum();
     println!("Cost: about ${dollars:.2}");
     if skipped > 0 {
-        println!("{skipped} tasks were left out because the budget was used up");
+        println!("{skipped} tasks didn't start because the budget was used up");
     }
 }
 

@@ -1,123 +1,269 @@
-//! One search for everything: places, things in every section, what can be made, and the AI if nothing else fits.
+//! One search for everything: places, what can be made, everything that the hub keeps, and the AI if nothing else fits.
+//!
+//! What the hub keeps comes from its own search, in one order, whatever it is. A section only adds what the hub cannot
+//! find, see [`hub_app::Section::finds`]: devices, where people are, and what is written in chats, which only this
+//! computer can read.
+//!
+//! As long as nothing is typed, it is where everything starts, as there is no window that is always open: every app with its
+//! icon, what can be made, and the account. What can go wrong if nobody does anything stands above the apps, and below them
+//! a few widgets for whoever has not chosen any yet, because nobody looks for something that they don't know of.
 
-use std::{rc::Rc, time::Duration};
+mod apps;
+
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, Global, KeyBinding,
-    MouseButton, Pixels, Role, ScrollHandle, SharedString, Subscription, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, actions, div, point, px, size,
+    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, Entity, KeyBinding, Pixels, Role, ScrollHandle,
+    SharedString, Stateful, Task, Window, actions, div, px, size,
 };
-use hub_app::{Account, Hit, bring_back, gather, go_to_and, open_window_set, show_twice, window_sets};
+use hub_app::{
+    Account, Hit, bring_back, gather, go_to_and, on_arrangement, on_badges, online, open_window_set, show_twice,
+    shown_in, window_count, window_sets,
+};
+use hub_client::protocol::{
+    notices::Weight,
+    search::{Find, Found},
+};
+use hub_day_ui::{ATTENTION, Today};
+use hub_files_ui::Shelf;
+use hub_find_ui::{PICTURE_GAP, hit};
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet,
-    motion::{PAGE, settle},
-    remove_system_shadow, see_through,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Profile, Scrolls, Style, StyledText, high, shortcut,
+    smooth,
+};
+use hub_widgets_ui::{Offer, offer_no_more, show_gallery};
+
+use crate::{
+    account::account_menu,
+    anywhere, assistant_panel, desk,
+    dock::Entry,
+    floating, quick_add,
+    remember::{self, Person},
+    sections::{all_places, creates, sections},
+    single::Ask,
+    window_menu,
 };
 
-use crate::{commands::keys, desk, sections::SECTIONS, window_menu};
+actions!(finder, [Up, Down, Left, Right, Take, Leave, NextFilter, LastFilter]);
 
-actions!(finder, [Up, Down, Take, Leave]);
-
-const KEYS: &str = "Finder > Input";
+/// Where the keys of the search count.
+const CONTEXT: &str = "Finder";
+/// Which one of the [`floating`] windows it is.
+const SEARCH: &str = "search";
 const WIDTH: Pixels = px(640.);
-const HEIGHT: Pixels = px(500.);
-const LINE: Pixels = px(38.);
+/// As high as it gets: with widgets to add, without them, and with what was found.
+const HEIGHT: Pixels = px(720.);
+const APPS_HIGH: Pixels = px(580.);
+const RESULTS_HIGH: Pixels = px(500.);
 /// Between the last letter and the question to the hub.
-const PAUSE: Duration = Duration::from_millis(120);
+const PAUSE: Duration = Duration::from_millis(100);
+/// After this somebody has probably typed what they mean. Then the hub also looks for the meaning, which takes longer.
+const THOUGHT: Duration = Duration::from_millis(250);
 /// How many places and commands come before what is in them.
-const PLACES: usize = 5;
+const PLACES: usize = 4;
+/// How many a section adds.
+const FROM_SECTION: usize = 4;
+/// How many there are at first, and how many more each time.
+const AT_FIRST: u32 = 10;
+const MORE: u32 = 20;
 
-/// The window with the search, while it is open.
-#[derive(Default)]
-struct Open(Option<AnyWindowHandle>);
+/// How many photos there are next to each other, and how many apps.
+const PICTURES: usize = 5;
+const APPS: usize = 6;
+/// How high the field is, and the line with the kinds under it.
+const HEAD: f32 = 54.;
+const FILTERS_HIGH: Pixels = px(35.);
+/// The line at the bottom with the account.
+const FOOT: Pixels = px(48.);
+/// Left and right of everything in the list.
+const BESIDE: f32 = 6.;
 
-impl Global for Open {}
+/// What stands over everything that the hub found.
+const RESULTS: &str = "Results";
+
+/// Something to look for alone.
+struct Filter {
+    name: &'static str,
+    /// What the hub calls it. Nothing for everything.
+    kinds: &'static [&'static str],
+}
+
+const FILTERS: &[Filter] = &[
+    Filter { name: "All", kinds: &[] },
+    Filter { name: "Files", kinds: &["file", "folder", "paper"] },
+    Filter { name: "Photos", kinds: &["photo", "video", "picture", "album"] },
+    Filter { name: "Mail", kinds: &["mail"] },
+    Filter { name: "Events", kinds: &["event"] },
+    Filter { name: "People", kinds: &["person"] },
+    Filter { name: "Wiki", kinds: &["wiki", "memo"] },
+    Filter { name: "Posts", kinds: &["post"] },
+    Filter { name: "Assistant", kinds: &["conversation", "skill"] },
+];
 
 pub fn init(cx: &mut App) {
+    let keys = format!("{CONTEXT} > Input");
     cx.bind_keys([
-        KeyBinding::new("up", Up, Some(KEYS)),
-        KeyBinding::new("down", Down, Some(KEYS)),
-        KeyBinding::new("enter", Take, Some(KEYS)),
-        KeyBinding::new("escape", Leave, Some(KEYS)),
+        KeyBinding::new("up", Up, Some(&keys)),
+        KeyBinding::new("down", Down, Some(&keys)),
+        KeyBinding::new("left", Left, Some(&keys)),
+        KeyBinding::new("right", Right, Some(&keys)),
+        KeyBinding::new("enter", Take, Some(&keys)),
+        KeyBinding::new("escape", Leave, Some(&keys)),
+        KeyBinding::new("tab", NextFilter, Some(&keys)),
+        KeyBinding::new("shift-tab", LastFilter, Some(&keys)),
     ]);
 }
 
 /// Opens it over the window that is in front, or closes it again.
 pub fn open(cx: &mut App) {
-    if let Some(open) = cx.default_global::<Open>().0.take() {
-        cx.defer(move |cx| drop(open.update(cx, |_, window, _| window.remove_window())));
+    if !Account::is_in(cx) {
+        return desk::does(Ask::Search, cx);
+    }
+    floating::toggle(SEARCH, size(WIDTH, HEIGHT), Finder::new, cx);
+}
+
+/// Opens it because the app itself was opened. Whoever does not know the app yet has not asked for this window, so it
+/// stays until they choose something or close it.
+pub fn begin(cx: &mut App) {
+    const LONGEST: Duration = Duration::from_secs(2);
+
+    if !Account::is_in(cx) {
+        return open(cx);
+    }
+    if floating::show_again(SEARCH, cx) {
         return;
     }
-    if !Account::is_in(cx) {
-        return desk::show_home(cx);
-    }
-    let from = cx.active_window();
-    // The window in front may be the one that asks.
-    cx.defer(move |cx| {
-        let over = from.and_then(|from| from.update(cx, |_, window, cx| (window.bounds(), window.display(cx))).ok());
-        let (over, display) = match over {
-            Some((bounds, display)) => (Some(bounds), display),
-            None => (None, cx.primary_display()),
-        };
-        let screen = display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds());
-        let over = over.unwrap_or(screen);
-        let whole = size(WIDTH + FLOATING_SHADOW * 2., HEIGHT + FLOATING_SHADOW * 2.);
-        let mut origin = point(over.center().x - whole.width / 2., over.top() + over.size.height * 0.14);
-        origin.x = origin.x.min(screen.right() - whole.width).max(screen.left());
-        origin.y = origin.y.min(screen.bottom() - whole.height).max(screen.top());
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
-            titlebar: None,
-            // X11 gives no keys to windows that pop up.
-            kind: if cfg!(target_os = "linux") { WindowKind::Floating } else { WindowKind::PopUp },
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            display_id: display.map(|display| display.id()),
-            window_background: WindowBackgroundAppearance::Transparent,
-            ..Default::default()
-        };
-        let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-            remove_system_shadow(window);
-            see_through(window, cx);
-            cx.new(|cx| Finder::new(from, window, cx))
+    // It opens with what needs somebody, so it waits for that, though not for a hub that does not answer.
+    let (today, asked) = (Today::of(cx), Instant::now());
+    cx.spawn(async move |cx| {
+        while !cx.update(|cx| today.read(cx).is_here()) && asked.elapsed() < LONGEST {
+            cx.background_executor().timer(Duration::from_millis(30)).await;
+        }
+        cx.update(|cx| {
+            if !floating::show_again(SEARCH, cx) {
+                if hub_widgets_ui::has_offers(cx) {
+                    floating::stay(SEARCH, cx);
+                }
+                open(cx);
+            }
         });
-        cx.spawn(async move |cx| match opening.await {
-            Ok((window, _)) => cx.update(|cx| {
-                cx.default_global::<Open>().0 = Some(window);
-                let _ = window.update(cx, |_, window, _| window.activate_window());
-            }),
-            Err(error) => tracing::error!(%error, "the search could not be opened"),
-        })
-        .detach();
-    });
+    })
+    .detach();
+}
+
+/// How the things of a group are drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Look {
+    Lines,
+    /// Next to each other, with a line under them about the one that is chosen.
+    Photos,
+    /// Next to each other, each with its name.
+    Apps,
+    /// All in one line, each as it will be on the desktop.
+    Widgets,
+}
+
+impl Look {
+    fn columns(self) -> usize {
+        match self {
+            Self::Lines => 1,
+            Self::Photos => PICTURES,
+            Self::Apps => APPS,
+            // Never more than there are apps, as each is at least as wide.
+            Self::Widgets => APPS,
+        }
+    }
 }
 
 /// What was found in one section.
+#[derive(Clone)]
 struct Group {
-    name: &'static str,
+    name: SharedString,
     hits: Vec<Hit>,
+    look: Look,
+    /// More of the same comes with the next page of the hub.
+    is_from_hub: bool,
+    /// What somebody can ask the assistant. The answer comes right here.
+    question: Option<String>,
+}
+
+impl Group {
+    fn new(name: impl Into<SharedString>, hits: Vec<Hit>) -> Self {
+        Self { name: name.into(), hits, look: Look::Lines, is_from_hub: false, question: None }
+    }
+
+    fn shape(&self) -> Shape {
+        Shape { count: self.hits.len(), columns: self.look.columns() }
+    }
+}
+
+/// How the things of one group stand.
+#[derive(Debug, Clone, Copy)]
+struct Shape {
+    count: usize,
+    columns: usize,
+}
+
+/// Which one is above or below another one, counted through all groups. After the last line comes the first one again.
+fn next_line(shapes: &[Shape], chosen: usize, down: bool) -> usize {
+    let lines: Vec<(usize, usize)> = {
+        let mut first = 0;
+        let mut lines = Vec::new();
+        for Shape { count, columns } in shapes {
+            lines.extend((0..*count).step_by(*columns).map(|at| (first + at, (*columns).min(count - at))));
+            first += count;
+        }
+        lines
+    };
+    let Some(now) = lines.iter().position(|(first, count)| (*first..first + count).contains(&chosen)) else { return 0 };
+    let next = if down { (now + 1) % lines.len() } else { (now + lines.len() - 1) % lines.len() };
+    let (first, count) = lines[next];
+    first + (chosen - lines[now].0).min(count - 1)
+}
+
+/// What the hub found, the best first.
+#[derive(Default)]
+struct Results {
+    finds: Vec<Found>,
+    /// How many there are on all pages.
+    total: u32,
+    is_loading: bool,
 }
 
 struct Finder {
     words: Entity<InputState>,
     /// Where somebody was when they began to search.
     from: Option<AnyWindowHandle>,
+    /// Which of the [`FILTERS`].
+    filter: usize,
+    /// What needs somebody, as it was when the search opened, so that the apps never move under the mouse.
+    attention: Option<Hit>,
+    /// Widgets that somebody may not know of yet.
+    offers: Vec<Offer>,
+    /// Everybody who uses this computer.
+    people: Vec<Person>,
+    /// All of them, or none once somebody types something.
+    apps: Vec<Entry>,
+    /// Where to go and what to make, as far as it fits what is typed.
+    known: Vec<Group>,
+    results: Results,
     /// In a fixed order, so that nothing jumps when one section is faster than another.
-    groups: Vec<Group>,
+    sections: Vec<Group>,
     chosen: usize,
+    /// They went through the list. What they chose stays chosen when more is found.
+    has_moved: bool,
     asking: Vec<Task<()>>,
+    shelf: Shelf,
     scroll: ScrollHandle,
-    was_active: bool,
-    _follows: [Subscription; 5],
+    _follows: Follows,
 }
 
 impl Finder {
     fn new(from: Option<AnyWindowHandle>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search everything, or ask"));
+        let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search or ask anything"));
         words.update(cx, |words, cx| words.focus(window, cx));
         cx.subscribe_in(&words, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -125,252 +271,616 @@ impl Finder {
             }
         })
         .detach();
-        cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
-                this.was_active = true;
-            } else if this.was_active {
-                Self::close(window, cx);
-            }
-        })
-        .detach();
+        on_arrangement(cx, Self::look_again);
+        on_badges(cx, Self::look_again);
         let mut this = Self {
             words,
             from,
-            groups: Vec::new(),
+            filter: 0,
+            attention: attention(cx),
+            offers: Offer::some(apps::fit, cx),
+            people: remember::people(),
+            apps: Vec::new(),
+            known: Vec::new(),
+            results: Results::default(),
+            sections: Vec::new(),
             chosen: 0,
+            has_moved: false,
             asking: Vec::new(),
+            shelf: Shelf::new(cx),
             scroll: ScrollHandle::new(),
-            was_active: false,
             _follows: Style::follow_system(window, cx),
         };
         this.look(cx);
         this
     }
 
-    fn close(window: &mut Window, cx: &mut Context<Self>) {
-        cx.default_global::<Open>().0 = None;
-        window.remove_window();
-    }
-
     /// Looks for what somebody typed, everywhere at once.
     fn look(&mut self, cx: &mut Context<Self>) {
-        let words = self.words.read(cx).value().trim().to_lowercase();
-        self.chosen = 0;
+        let words = self.words.read(cx).value().trim().to_owned();
+        let small = words.to_lowercase();
+        (self.chosen, self.has_moved) = (0, false);
         self.scroll.scroll_to_item(0);
-        let mut known = known(cx);
-        if !words.is_empty() {
-            // What begins with it comes first.
-            known.retain(|hit| hit.title.to_lowercase().contains(&words));
-            known.sort_by_key(|hit| !hit.title.to_lowercase().starts_with(&words));
-            known.truncate(PLACES);
-        }
-        let before = std::mem::take(&mut self.groups);
-        self.groups.push(Group { name: "Go to", hits: known });
         self.asking.clear();
         cx.notify();
         if words.is_empty() {
-            return;
+            (self.filter, self.results) = (0, Results::default());
+            self.sections.clear();
+            return self.offer(cx);
         }
-        for section in SECTIONS.iter().filter(|section| section.is_for_me(cx)) {
+        let mut known: Vec<Hit> = known(true, self.from, cx).into_iter().flat_map(|group| group.hits).collect();
+        known.retain(|hit| fits(&hit.title, &small).is_some());
+        known.sort_by_key(|hit| fits(&hit.title, &small));
+        known.truncate(PLACES);
+        self.apps.clear();
+        self.known = if self.filter == 0 { vec![Group::new("Go to", known)] } else { Vec::new() };
+        self.ask_hub(cx);
+
+        let before = std::mem::take(&mut self.sections);
+        for section in sections().filter(|section| self.filter == 0 && section.is_for_me(cx)) {
             let Some(find) = section.find else { continue };
             // Until the answer is there, the last one stays, so that nothing flickers.
-            let hits = before.iter().find(|group| group.name == section.name).map(|group| group.hits.clone());
-            let at = self.groups.len();
-            self.groups.push(Group { name: section.name, hits: hits.unwrap_or_default() });
-            let words = words.clone();
+            let name = section.name_here(cx);
+            let hits = before.iter().find(|group| group.name == name).map(|group| group.hits.clone());
+            let at = self.sections.len();
+            self.sections.push(Group::new(name, hits.unwrap_or_default()));
+            let words = small.clone();
             self.asking.push(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(PAUSE).await;
                 let found = cx.update(|cx| find(&words, cx)).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.groups[at].hits = found;
-                    this.chosen = this.chosen.min(this.hits(cx).len().saturating_sub(1));
-                    cx.notify();
-                });
+                let _ = this.update(cx, |this, cx| this.change(cx, |this, _| this.sections[at].hits = found));
             }));
         }
     }
 
-    /// The last thing in the list, if somebody typed something.
-    fn ask(&self, cx: &App) -> Option<Hit> {
-        let words = self.words.read(cx).value().trim().to_owned();
-        (!words.is_empty()).then(|| Hit {
-            icon: Icon::Sparkle,
-            color: Some(cx.style().colors.accent_text),
-            title: format!("Ask your AI: {words}").into(),
-            note: "".into(),
-            open: Rc::new(move |_, cx| hub_chat_ui::ask(words.clone(), cx)),
-        })
-    }
-
-    fn hits(&self, cx: &App) -> Vec<Hit> {
-        self.groups.iter().flat_map(|group| group.hits.iter().cloned()).chain(self.ask(cx)).collect()
-    }
-
-    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let count = self.hits(cx).len() as isize;
-        if count > 0 {
-            self.chosen = (self.chosen as isize + by).rem_euclid(count) as usize;
-            // The words over each group are lines in the list too.
-            let mut left = self.chosen;
-            let mut line = 0;
-            for group in self.groups.iter().filter(|group| !group.hits.is_empty()) {
-                line += 1;
-                if left < group.hits.len() {
-                    break;
-                }
-                left -= group.hits.len();
-                line += group.hits.len();
-            }
-            self.scroll.scroll_to_item(if self.chosen == 0 { 0 } else { line + left });
-            cx.notify();
+    /// Everything there is, for somebody who has not typed anything.
+    fn offer(&mut self, cx: &mut Context<Self>) {
+        self.apps = apps::all(cx);
+        let attention = self.attention.iter().map(|hit| Group::new("", vec![hit.clone()]));
+        self.known = attention.chain(known(false, self.from, cx)).collect();
+        if !self.offers.is_empty() {
+            // Right after the apps, where somebody sees them.
+            let at = self.known.iter().position(|group| group.look == Look::Apps).map_or(0, |apps| apps + 1);
+            let hits = self.offers.iter().map(|offer| Hit::apart(Icon::Add, offer.name.clone(), "Widget", |_| {}));
+            let widgets = Group { look: Look::Widgets, ..Group::new("Add widgets to your desktop", hits.collect()) };
+            self.known.insert(at, widgets);
         }
     }
 
-    fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(hit) = self.hits(cx).into_iter().nth(index) else { return };
-        let (from, here) = (self.from, window.window_handle());
-        Self::close(window, cx);
-        cx.defer(move |cx| {
-            // Without another window, this one is still there for a moment.
-            let there = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
-            if !there {
-                let _ = here.update(cx, |_, window, cx| (hit.open)(window, cx));
-            }
-        });
+    /// Something is new in an app, or somebody put the apps in another order.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        if !self.apps.is_empty() {
+            self.change(cx, Self::offer);
+        }
     }
 
-    fn line(&self, index: usize, hit: &Hit, cx: &mut Context<Self>) -> AnyElement {
+    /// Asks for the words first, and for what they mean as soon as somebody stops typing.
+    fn ask_hub(&mut self, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let kinds = FILTERS[self.filter].kinds.iter().map(|kind| kind.to_string()).collect();
+        let text = self.words.read(cx).value().trim().to_owned();
+        let quick = Find { text, kinds, most: AT_FIRST, is_typing: true, ..Find::default() };
+        self.results.is_loading = true;
+        self.asking.push(cx.spawn(async move |this, cx| {
+            for (pause, is_typing) in [(PAUSE, true), (THOUGHT, false)] {
+                cx.background_executor().timer(pause).await;
+                let (session, find) = (session.clone(), Find { is_typing, ..quick.clone() });
+                let answer = cx.update(|cx| online(cx, async move { session.find(&find).await })).await;
+                let is_there = this.update(cx, |this, cx| {
+                    this.change(cx, |this, _| {
+                        this.results.is_loading = is_typing;
+                        if let Ok(finds) = answer {
+                            (this.results.finds, this.results.total) = (finds.finds, finds.total);
+                        }
+                    });
+                });
+                if is_there.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// The next page.
+    fn find_more(&mut self, cx: &mut Context<Self>) {
+        if self.results.is_loading {
+            return;
+        }
+        self.results.is_loading = true;
+        let session = Account::session(cx);
+        let find = Find {
+            text: self.words.read(cx).value().trim().to_owned(),
+            kinds: FILTERS[self.filter].kinds.iter().map(|kind| kind.to_string()).collect(),
+            skip: self.results.finds.len() as u32,
+            most: MORE,
+            ..Find::default()
+        };
+        let answer = online(cx, async move { session.find(&find).await });
+        self.asking.push(cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.change(cx, |this, _| {
+                    this.results.is_loading = false;
+                    if let Ok(finds) = answer {
+                        this.results.finds.extend(finds.finds);
+                        this.results.total = finds.total;
+                    }
+                });
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Changes what is in the list. What somebody chose stays chosen, wherever it is then.
+    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Self, &mut Context<Self>)) {
+        let before = self.hits(cx).into_iter().nth(self.chosen).filter(|_| self.has_moved);
+        change(self, cx);
+        let hits = self.hits(cx);
+        let is_same =
+            |hit: &Hit| before.as_ref().is_some_and(|before| (&before.title, &before.note) == (&hit.title, &hit.note));
+        self.chosen = hits.iter().position(is_same).unwrap_or_else(|| self.chosen.min(hits.len().saturating_sub(1)));
+        cx.notify();
+    }
+
+    fn turn_to(&mut self, filter: usize, cx: &mut Context<Self>) {
+        if self.words.read(cx).value().trim().is_empty() {
+            return;
+        }
+        if self.filter != filter {
+            // What was found of the last kind is none of this one.
+            (self.filter, self.results) = (filter, Results::default());
+            self.sections.clear();
+            self.look(cx);
+        }
+    }
+
+    /// Everything in the list, in its order. To ask comes last if somebody looks for something, and first if they say a
+    /// whole sentence, because that is what Enter does.
+    fn groups(&self, cx: &App) -> Vec<Group> {
+        let words = self.words.read(cx).value().trim().to_owned();
+        let mut groups = self.known.clone();
+        if words.is_empty() {
+            return groups;
+        }
+        let results: Vec<Hit> = self.results.finds.iter().map(|found| hit(found, cx)).collect();
+        // People know a photo when they see it. The photos come first if the best result is one, or if somebody says so.
+        let photos_first = names_photos(&words) || results.first().is_some_and(|hit| hit.picture.is_some());
+        let (photos, results): (Vec<Hit>, Vec<Hit>) = results.into_iter().partition(|hit| hit.picture.is_some());
+        let photos = Group { look: Look::Photos, is_from_hub: true, ..Group::new("Photos", photos) };
+        let results = Group { is_from_hub: true, ..Group::new(RESULTS, results) };
+        let others = self.sections.iter().map(|group| {
+            let hits = group.hits.iter().take(FROM_SECTION).cloned().collect();
+            Group::new(group.name.clone(), hits)
+        });
+        groups.extend(if photos_first { [photos, results] } else { [results, photos] });
+        groups.extend(others);
+        groups.retain(|group| !group.hits.is_empty());
+
+        let mut known = self.known.iter().flat_map(|group| &group.hits);
+        let is_place = known.any(|hit| hit.title.to_lowercase() == words.to_lowercase());
+        let at = if is_said_to_somebody(&words) && !is_place { 0 } else { groups.len() };
+        let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", |_, _| {});
+        ask.color = Some(cx.style().colors.accent_text);
+        groups.insert(at, Group { question: Some(words), ..Group::new("", vec![ask]) });
+        groups
+    }
+
+    fn hits(&self, cx: &App) -> Vec<Hit> {
+        self.groups(cx).into_iter().flat_map(|group| group.hits).collect()
+    }
+
+    fn step(&mut self, down: bool, cx: &mut Context<Self>) {
+        let shapes: Vec<Shape> = self.groups(cx).iter().map(Group::shape).collect();
+        self.choose(next_line(&shapes, self.chosen, down), cx);
+    }
+
+    /// Goes to the next photo or app in a line. Anywhere else these keys are for the words that somebody types.
+    fn step_aside(&mut self, by: isize, cx: &mut Context<Self>) {
+        let looks = self.groups(cx).into_iter().flat_map(|group| vec![group.look; group.hits.len()]);
+        let looks: Vec<Look> = looks.collect();
+        let look = looks.get(self.chosen).copied();
+        let is_beside = match look {
+            Some(Look::Photos) => self.has_moved,
+            Some(Look::Apps | Look::Widgets) => true,
+            Some(Look::Lines) | None => false,
+        };
+        if !is_beside {
+            return cx.propagate();
+        }
+        let next = self.chosen.checked_add_signed(by);
+        if let Some(next) = next.filter(|next| looks.get(*next).copied() == look) {
+            self.choose(next, cx);
+        }
+    }
+
+    fn choose(&mut self, chosen: usize, cx: &mut Context<Self>) {
+        (self.chosen, self.has_moved) = (chosen, true);
+        // The words over each group are lines in the list too, and so are those under photos.
+        let mut left = chosen;
+        let mut line = 0;
+        for group in self.groups(cx) {
+            let columns = group.look.columns();
+            line += usize::from(!group.name.is_empty());
+            if left < group.hits.len() {
+                line += left / columns;
+                break;
+            }
+            left -= group.hits.len();
+            line += group.hits.len().div_ceil(columns) + usize::from(group.look == Look::Photos);
+        }
+        // With the name of the first group.
+        self.scroll.scroll_to_item(if line <= 1 { 0 } else { line });
+        cx.notify();
+    }
+
+    fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut at = index;
+        let group = self.groups(cx).into_iter().find(|group| {
+            let is_in = at < group.hits.len();
+            at -= if is_in { 0 } else { group.hits.len() };
+            is_in
+        });
+        let Some(Group { mut hits, question, look, .. }) = group else { return };
+        if look == Look::Widgets {
+            // Somebody may want more than one, and move them first.
+            floating::stay(SEARCH, cx);
+            return self.offers[at].press(cx);
+        }
+        let hit = hits.swap_remove(at);
+        if let Some(question) = question {
+            return assistant_panel::answer(question, SEARCH, cx);
+        }
+        let from = self.from.filter(|from| cx.windows().contains(from));
+        let Some(from) = from else {
+            // They searched from another program. What opens now stands where the search was, and not in it.
+            (hit.open)(window, cx);
+            return floating::close(SEARCH, window, cx);
+        };
+        floating::close(SEARCH, window, cx);
+        if !hit.needs_window {
+            return (hit.open)(window, cx);
+        }
+        cx.defer(move |cx| drop(from.update(cx, |_, window, cx| (hit.open)(window, cx))));
+    }
+
+    /// The lines of a group of which the first thing is `first` among all.
+    fn lines(&self, group: &Group, first: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (shelf, chosen) = (&self.shelf, self.chosen);
+        match group.look {
+            Look::Lines => {
+                let lines = group.hits.iter().zip(first..).map(|(hit, index)| {
+                    let line = hub_find_ui::line(("hit", index), hit, index == chosen, shelf, cx);
+                    self.answers(line, index, cx).into_any_element()
+                });
+                lines.collect()
+            }
+            Look::Photos => self.photos(group, first, cx),
+            Look::Apps => {
+                let rows = self.apps.chunks(APPS).enumerate().map(|(row, entries)| {
+                    let entries = entries.iter().zip(first + row * APPS..);
+                    let apps: Vec<_> = entries
+                        .map(|(entry, index)| self.answers(apps::tile(entry, index == chosen, cx), index, cx))
+                        .collect();
+                    div().flex().flex_none().children(apps).into_any_element()
+                });
+                rows.collect()
+            }
+            Look::Widgets => {
+                let offers = self.offers.iter().zip(first..).map(|(offer, index)| {
+                    div()
+                        .id(("offer", index))
+                        .flex()
+                        .flex_none()
+                        .justify_center()
+                        .w(apps::columns(offer.width()) as f32 * apps::column())
+                        .py(px(10.))
+                        .rounded(cx.style().metrics.control_radius)
+                        .when(index == chosen, |this| this.bg(cx.style().colors.selected))
+                        .child(offer.draw(cx))
+                });
+                let offers: Vec<_> = offers.collect();
+                vec![div().flex().flex_none().children(offers).into_any_element()]
+            }
+        }
+    }
+
+    /// Who is here, and the way to everything on the desktop. A computer with Home has both there.
+    fn foot(&self, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
-        let c = &style.colors;
-        let is_chosen = index == self.chosen;
+        let me = cx.global::<Account>().me.person.clone();
+        let leave = |window: &mut Window, cx: &mut App| floating::close(SEARCH, window, cx);
+        let me = Profile::new("me", me.name, me.id).named();
+        let widgets = Button::new("widgets", "Edit widgets").icon(Icon::Named("large-icons")).kind(Kind::Subtle);
         div()
-            .id(("hit", index))
-            .role(Role::ListItem)
-            .aria_label(hit.title.clone())
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.))
-            .h(LINE)
-            .px(px(12.))
-            .rounded(style.metrics.control_radius)
-            .when(is_chosen, |this| this.bg(c.selected))
+            .justify_between()
+            .h(FOOT)
+            .px(px(BESIDE))
+            .border_t_1()
+            .border_color(style.colors.divider)
+            .child(account_menu(&self.people, me, Anchor::BottomLeft, leave, cx))
+            .child(widgets.on_click(move |_, window, cx| {
+                leave(window, cx);
+                show_gallery(cx);
+            }))
+    }
+
+    /// Somebody wants no widgets, or knows where to find them.
+    fn hide_offers(&mut self, cx: &mut Context<Self>) {
+        offer_no_more(cx);
+        self.offers.clear();
+        self.change(cx, Self::offer);
+    }
+
+    fn photos(&self, group: &Group, first: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (shelf, chosen) = (&self.shelf, self.chosen);
+        let gaps = PICTURE_GAP * (PICTURES - 1) as f32;
+        let side = ((WIDTH.as_f32() - 2. * BESIDE - 12. - gaps) / PICTURES as f32).floor();
+        let mut lines = Vec::new();
+        for (row, hits) in group.hits.chunks(PICTURES).enumerate() {
+            let pictures = hits.iter().zip(first + row * PICTURES..).filter_map(|(hit, index)| {
+                let picture = hub_find_ui::picture(("hit", index), hit, side, index == chosen, shelf, cx)?;
+                Some(self.answers(picture, index, cx))
+            });
+            lines.push(hub_find_ui::picture_line(pictures.collect()).into_any_element());
+        }
+        let about = chosen.checked_sub(first).and_then(|at| group.hits.get(at)).or(group.hits.first());
+        lines.extend(about.map(|hit| hub_find_ui::about_picture(hit, cx).into_any_element()));
+        lines
+    }
+
+    fn answers(&self, element: Stateful<Div>, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        element
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.chosen != index {
-                    this.chosen = index;
+                    (this.chosen, this.has_moved) = (index, true);
                     cx.notify();
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.take(index, window, cx)))
-            .child(hit.icon.size(px(16.)).flex_none().text_color(hit.color.unwrap_or(c.text_secondary)))
-            .child(div().flex_1().min_w_0().truncate().text_body(&style).child(hit.title.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(px(240.))
-                    .truncate()
-                    .text_caption(&style)
-                    .text_color(c.text_tertiary)
-                    .child(hit.note.clone()),
-            )
+    }
+
+    /// Fetches the next page, and leaves the list as it is.
+    fn more(&self, left: u32, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        div()
+            .id("more")
+            .role(Role::Button)
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(high(32.))
+            .pl(px(52.))
+            .rounded(style.metrics.control_radius)
+            .cursor_pointer()
+            .text_caption(&style)
+            .text_color(c.accent_text)
+            .hover(|this| this.bg(c.subtle_hover))
+            .on_click(cx.listener(|this, _, _, cx| this.find_more(cx)))
+            .child(if self.results.is_loading { "Searching…".into() } else { format!("Show more ({left})") })
+            .into_any_element()
+    }
+
+    fn filter_named(&self, at: usize, name: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_on = self.filter == at;
+        div()
+            .id(("filter", at))
+            .role(Role::Button)
+            .aria_label(name)
+            .px(px(9.))
+            .py(px(3.))
+            .rounded_full()
+            .cursor_pointer()
+            .text_caption(&style)
+            .text_color(if is_on { c.accent_text } else { c.text_secondary })
+            .when(is_on, |this| this.bg(c.selected))
+            .when(!is_on, |this| this.hover(|this| this.bg(c.subtle_hover)))
+            .on_click(cx.listener(move |this, _, _, cx| this.turn_to(at, cx)))
+            .child(name)
             .into_any_element()
     }
 }
 
-/// Every place to go and everything that can be made, whoever looks for it.
-fn known(cx: &mut App) -> Vec<Hit> {
-    let hit = |icon, title: SharedString, note: SharedString, open: Rc<dyn Fn(&mut Window, &mut App)>| Hit {
-        icon,
-        color: None,
-        title,
-        note,
-        open,
-    };
-    let mine = || SECTIONS.iter().filter(|section| section.is_for_me(cx));
-    let mut known = Vec::new();
-    known.push(hit(Icon::Home, "Home".into(), keys("Ctrl+1").into(), Rc::new(|_, cx| desk::show_home(cx))));
-    for (number, section) in (2..).zip(mine().filter(|section| !section.setting)) {
-        let note = if number <= 9 { keys(&format!("Ctrl+{number}")) } else { String::new() };
-        let id = section.id;
-        known.push(hit(section.icon, section.name.into(), note.into(), Rc::new(move |_, cx| hub_app::go_to(id, cx))));
+/// How well a name fits what somebody typed, in small letters. The best is the least: it begins with that, has it
+/// somewhere, or has all of the words in another order.
+fn fits(name: &str, typed: &str) -> Option<u8> {
+    let name = name.to_lowercase();
+    let begins = |word: &str| name.split(|c: char| !c.is_alphanumeric()).any(|known| known.starts_with(word));
+    match name.find(typed) {
+        Some(0) => Some(0),
+        Some(_) => Some(1),
+        None => typed.split_whitespace().all(begins).then_some(2),
     }
-    for section in mine() {
-        if let Some(create) = section.create {
+}
+
+/// Whether this is a question or something to do, and not a few words to look for. It goes by the form alone, so that it
+/// works in every language.
+fn is_said_to_somebody(words: &str) -> bool {
+    const SENTENCE: usize = 4;
+    words.ends_with(['?', '？', '؟']) || words.split_whitespace().count() >= SENTENCE
+}
+
+/// The first thing that goes wrong if nobody does anything, and how many of those there are. Others can see this screen, so
+/// it does not say what the private ones are.
+fn attention(cx: &mut App) -> Option<Hit> {
+    let today = Today::of(cx);
+    let all = today.read(cx).notices();
+    let all: Vec<_> = all.into_iter().filter(|notice| notice.weight > Weight::Note).collect();
+    let first = all.iter().find(|notice| !notice.private).map(|notice| notice.title.clone());
+    let color = cx.style().colors.accent_text;
+    let count = match all.len() {
+        0 => return None,
+        1 => "1 item".to_owned(),
+        count => format!("{count} items"),
+    };
+    let hit = Hit::apart(ATTENTION.icon, ATTENTION.name, count, |cx| hub_app::go_to(ATTENTION.id, cx));
+    Some(Hit { text: first.unwrap_or_else(|| "Private".into()).into(), color: Some(color), ..hit })
+}
+
+/// Every place to go and everything that can be made, whoever looks for it. The parts of pages and what is hidden are
+/// only for somebody who types a name, so that nobody has to go through them before that.
+fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Group> {
+    let entries = apps::all(cx);
+    let hits = entries.into_iter().enumerate().map(|(index, entry)| {
+        // The first ones have a number. The others say what they are for.
+        let note = if index < 9 { shortcut(&format!("Ctrl+{}", index + 1)).into() } else { entry.about };
+        let key = entry.key;
+        Hit::apart(entry.icon, entry.name, note, move |cx| desk::open(&key, cx)).place()
+    });
+    let apps = Group { look: Look::Apps, ..Group::new("Apps", hits.collect()) };
+
+    let mine: Vec<_> = sections().filter(|section| section.is_for_me(cx)).collect();
+    let keys = anywhere::name_now(cx).unwrap_or_default();
+    let mut create = vec![Hit::apart(Icon::Add, "Quick add", keys, quick_add::open)];
+    for section in &mine {
+        let Some(first) = creates(section, cx) else { continue };
+        for one in std::iter::once(first).chain(section.more.iter().copied()) {
             let id = section.id;
-            let make = move |_: &mut Window, cx: &mut App| {
-                go_to_and(id, move |window, cx| (create.make)(window, cx), cx);
-            };
-            known.push(hit(Icon::Add, create.name.into(), section.name.into(), Rc::new(make)));
+            let make = move |cx: &mut App| go_to_and(id, move |window, cx| (one.make)(window, cx), cx);
+            create.push(Hit::apart(Icon::Add, one.name, section.name_here(cx), make));
         }
     }
-    let settings: Vec<_> = mine().filter(|section| section.setting).copied().collect();
-    let screens = Screens::all(cx).read(cx).list().to_vec();
-    for screen in screens {
-        let id = screen.id;
-        let icon = hub_screens_ui::icon(&screen.icon);
-        known.push(hit(icon, screen.name.into(), "".into(), Rc::new(move |_, cx| hub_app::go_to_screen(id, cx))));
-    }
-    for section in settings {
-        let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
-        known.push(hit(section.icon, section.name.into(), "Settings".into(), Rc::new(go)));
+
+    let mut more = Vec::new();
+    for section in mine.iter().filter(|section| section.unlisted) {
+        let id = section.id;
+        let go = move |cx: &mut App| hub_app::go_to(id, cx);
+        more.push(Hit::apart(section.icon, section.name, "", go).place());
     }
     for name in window_sets(cx) {
-        let title = format!("Open “{name}”").into();
-        let open = Rc::new(move |_: &mut Window, cx: &mut App| open_window_set(&name, cx));
-        known.push(hit(Icon::Named("window-set"), title, "Windows you remembered".into(), open));
+        let title = format!("Open “{name}”");
+        let open = move |cx: &mut App| open_window_set(&name, cx);
+        more.push(Hit::apart(Icon::Named("window-set"), title, "Saved layout", open));
     }
-    let mut command = |icon, title: &'static str, shortcut: &str, open: fn(&mut Window, &mut App)| {
-        known.push(hit(icon, title.into(), keys(shortcut).into(), Rc::new(open)));
+    let mut command = |icon, title: &'static str, keys: &str, open: fn(&mut Window, &mut App)| {
+        more.push(Hit::new(icon, title, shortcut(keys), open));
     };
-    command(Icon::Window, "Show this twice, side by side", "Ctrl+Shift+N", show_twice);
-    command(Icon::Undo, "Bring back what was closed", "Ctrl+Shift+T", |_, cx| bring_back(cx));
-    command(Icon::Panel, "Put all windows in this one, as tabs", "", gather);
-    command(Icon::Named("window-set"), "Remember these windows", "", window_menu::remember);
-    command(Icon::Named("keyboard"), "Shortcuts", "Ctrl+/", crate::shortcuts::show);
-    known
+    if from.is_some_and(|window| shown_in(window.window_id(), cx).is_some()) {
+        command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
+    }
+    command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", |_, cx| bring_back(cx));
+    if window_count(cx) > 0 && from.is_some() {
+        command(Icon::Panel, "Merge all windows", "", gather);
+        command(Icon::Named("window-set"), "Save window layout", "", window_menu::remember);
+    }
+    command(Icon::Named("keyboard"), "Keyboard shortcuts", "Ctrl+/", crate::shortcuts::show);
+    command(Icon::SignOut, "Sign out", "", |_, cx| desk::sign_out(cx));
+
+    // Quick add has settings with the same name, and they come after it.
+    let mut groups = vec![apps, Group::new("Create", create), Group::new("More", more)];
+    if !is_typing {
+        return groups;
+    }
+    let mut parts = Vec::new();
+    for section in mine.iter().filter(|section| section.setting) {
+        let id = section.id;
+        let go = move |cx: &mut App| hub_app::go_to(id, cx);
+        parts.push(Hit::apart(section.icon, section.name, "Settings", go).place());
+    }
+    for section in &mine {
+        // What stands in for a page has parts of its own.
+        let is_ours = Screens::all(cx).read(cx).instead_of(section.id).is_none();
+        for part in section.parts.iter().filter(|_| is_ours) {
+            let id = section.id;
+            let go = move |cx: &mut App| hub_app::go_to_part(id, part.name, cx);
+            let place = match section.setting {
+                true => format!("Settings › {}", section.name).into(),
+                false => section.name_here(cx),
+            };
+            parts.push(Hit::apart(part.icon, part.name, place, go));
+        }
+    }
+    for place in all_places(cx).into_iter().filter(|place| place.is_hidden) {
+        let key = place.key;
+        parts.push(Hit::apart(place.icon, place.name, "Hidden", move |cx| desk::open(&key, cx)).place());
+    }
+    groups.push(Group::new("Settings", parts));
+    groups
 }
 
 impl Render for Finder {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let radius = style.metrics.card_radius;
         let mut lines = Vec::new();
         let mut index = 0;
-        for group in self.groups.iter().filter(|group| !group.hits.is_empty()) {
-            let name = div()
-                .flex_none()
-                .px(px(12.))
-                .pt(px(if index == 0 { 4. } else { 12. }))
-                .pb(px(4.))
-                .text_caption(&style)
-                .text_color(c.text_tertiary)
-                .child(group.name);
-            lines.push(name.into_any_element());
-            for hit in &group.hits {
-                lines.push(self.line(index, hit, cx));
-                index += 1;
+        let groups = self.groups(cx);
+        let last_from_hub = groups.iter().rposition(|group| group.is_from_hub);
+        for (at, group) in groups.iter().enumerate() {
+            let name = (!group.name.is_empty()).then(|| {
+                let hide = (group.look == Look::Widgets).then(|| {
+                    let hide = Button::new("hide-offers", "Hide").kind(Kind::Subtle).small();
+                    let hide = hide.on_click(cx.listener(|this, _, _, cx| this.hide_offers(cx)));
+                    // Its word ends where everything else does.
+                    div().mr(px(-10.)).child(hide)
+                });
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .px(px(12.))
+                    .pt(px(if index == 0 { 4. } else { 12. }))
+                    .pb(px(4.))
+                    .text_caption(&style)
+                    .text_color(c.text_tertiary)
+                    .child(group.name.clone())
+                    .children(hide)
+                    .into_any_element()
+            });
+            lines.extend(name);
+            lines.extend(self.lines(group, index, cx));
+            index += group.hits.len();
+            let left = self.results.total.saturating_sub(self.results.finds.len() as u32);
+            if last_from_hub == Some(at) && left > 0 {
+                lines.push(self.more(left, cx));
             }
         }
-        lines.extend(self.ask(cx).map(|ask| self.line(index, &ask, cx)));
-        let card = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .w(WIDTH)
-            .max_h(HEIGHT)
-            .rounded(radius)
-            // What is next to the card is nothing, but a click in it is not for nothing.
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(floating_sheet(radius))
+        let has_words = !self.words.read(cx).value().trim().is_empty();
+        let filters = has_words.then(|| {
+            let names = FILTERS.iter().enumerate().map(|(at, filter)| self.filter_named(at, filter.name, cx));
+            let names: Vec<_> = names.collect();
+            div().flex().flex_none().items_end().gap(px(4.)).h(FILTERS_HIGH).px(px(12.)).children(names)
+        });
+        let foot = (!has_words && !desk::has_home(cx)).then(|| self.foot(cx));
+        let screen = window.viewport_size().height - FLOATING_SHADOW * 2.;
+        let height = match self.offers.is_empty() {
+            _ if has_words => RESULTS_HIGH,
+            true => APPS_HIGH,
+            false => HEIGHT,
+        };
+        let height = height.min(screen);
+        let around = [foot.as_ref().map(|_| FOOT), has_words.then_some(FILTERS_HIGH)];
+        let room = height - high(HEAD) - around.into_iter().flatten().sum::<Pixels>();
+        floating::card(size(WIDTH, height), cx)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &Up, _, cx| this.step(false, cx)))
+            .on_action(cx.listener(|this, _: &Down, _, cx| this.step(true, cx)))
+            .on_action(cx.listener(|this, _: &Left, _, cx| this.step_aside(-1, cx)))
+            .on_action(cx.listener(|this, _: &Right, _, cx| this.step_aside(1, cx)))
+            .on_action(cx.listener(|this, _: &Take, window, cx| this.take(this.chosen, window, cx)))
+            .on_action(cx.listener(|_, _: &Leave, window, cx| floating::close(SEARCH, window, cx)))
+            // Without words there is nothing to filter, and these keys go where they always go.
+            .on_action(cx.listener(move |this, _: &NextFilter, window, cx| match has_words {
+                true => this.turn_to((this.filter + 1) % FILTERS.len(), cx),
+                false => window.focus_next(cx),
+            }))
+            .on_action(cx.listener(move |this, _: &LastFilter, window, cx| match has_words {
+                true => this.turn_to((this.filter + FILTERS.len() - 1) % FILTERS.len(), cx),
+                false => window.focus_prev(cx),
+            }))
             .child(
                 div()
                     .relative()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(px(54.))
+                    .h(high(HEAD))
                     .px(px(12.))
                     .border_b_1()
                     .border_color(c.divider)
@@ -381,39 +891,84 @@ impl Render for Finder {
                             .appearance(false)
                             .bordered(false)
                             .focus_bordered(false)
-                            .aria_label("Search everything")
+                            .aria_label("Search")
                             .px(px(0.))
-                            .text_size(px(17.))
-                            .line_height(px(26.)),
-                    ),
+                            .letters(style.metrics.subtitle),
+                    )
+                    .children(floating::stays(SEARCH, cx).then(|| {
+                        let close = Button::icon_only("close", Icon::Close, "Close");
+                        close.on_click(|_, window, cx| floating::close(SEARCH, window, cx))
+                    })),
             )
+            .child(smooth("filters").children(filters))
+            // It gets higher and lower with what is found, and glides there.
             .child(
-                div()
-                    .id("hits")
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .p(px(6.))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(lines),
-            );
-        div()
-            .key_context("Finder")
-            .size_full()
-            .p(FLOATING_SHADOW)
-            .font_family(style.text_font.clone())
-            .text_body(&style)
-            .text_color(c.text)
-            .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|this, _: &Take, window, cx| this.take(this.chosen, window, cx)))
-            .on_action(cx.listener(|_, _: &Leave, window, cx| Self::close(window, cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, window, cx| Self::close(window, cx)))
-            .child(card)
-            .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), |this, t| {
-                this.opacity(t).relative().top(px(-8. * (1. - t)))
-            })
+                smooth("found").child(
+                    div()
+                        .id("hits")
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .max_h(room)
+                        .p(px(BESIDE))
+                        .scrolls()
+                        .track_scroll(&self.scroll)
+                        .children(lines),
+                ),
+            )
+            .children(foot)
+    }
+}
+
+/// Whether somebody says that they look for a photo: "photos of leo", "video from the cabin".
+fn names_photos(words: &str) -> bool {
+    const PHOTOS: [&str; 7] = ["photo", "foto", "picture", "image", "bild", "video", "selfie"];
+    let words = words.to_lowercase();
+    words.split_whitespace().any(|word| PHOTOS.iter().any(|photo| word.starts_with(photo)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_arrows_go_through_photos_line_by_line() {
+        // Two lines, seven photos next to each other in two lines, and one more line.
+        let shapes = [(2, 1), (7, 5), (1, 1)].map(|(count, columns)| Shape { count, columns });
+        let down = |chosen| next_line(&shapes, chosen, true);
+        let up = |chosen| next_line(&shapes, chosen, false);
+        assert_eq!([down(0), down(1), down(2), down(6), down(8), down(9)], [1, 2, 7, 8, 9, 0]);
+        assert_eq!([up(0), up(1), up(4), up(8), up(9)], [9, 0, 1, 3, 7]);
+        assert_eq!(next_line(&[], 0, true), 0);
+    }
+
+    #[test]
+    fn photos_come_first_for_who_asks_for_them() {
+        for words in ["photos of leo", "leo Photo", "bilder fra hytta", "the video from the cabin"] {
+            assert!(names_photos(words), "{words}");
+        }
+        for words in ["leo", "phone", "imagine"] {
+            assert!(!names_photos(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn what_begins_with_the_words_comes_first() {
+        let fits = |typed| ["New meeting", "Merge all windows", "Start a new meeting"].map(|name| fits(name, typed));
+        assert_eq!(fits("new meeting"), [Some(0), None, Some(1)]);
+        assert_eq!(fits("meeting new"), [Some(2), None, Some(2)]);
+        assert_eq!(fits("me"), [Some(1), Some(0), Some(1)]);
+        assert_eq!(fits("new meetings of today"), [None; 3]);
+    }
+
+    #[test]
+    fn a_sentence_is_for_the_ai_and_a_few_words_are_looked_for() {
+        for words in ["What should we do this weekend?", "sunset?", "remind me to water the plants", "Når er det jul?"]
+        {
+            assert!(is_said_to_somebody(words), "{words}");
+        }
+        for words in ["dentist", "dentist with leo", "New event"] {
+            assert!(!is_said_to_somebody(words), "{words}");
+        }
     }
 }

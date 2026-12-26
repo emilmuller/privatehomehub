@@ -3,7 +3,7 @@ use std::ops::Range;
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::{
         HeaderMap, HeaderValue, StatusCode,
         header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE},
@@ -12,28 +12,44 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
+use hub_blobs::ByteStream;
+use hub_homes::{FromHome, Homes};
 use hub_protocol::{
-    Album, Bytes, ChangeFile, Comment, Destination, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PreviewSize, Role, Seen, Space, Tag,
-    Tree, UploadState, WallPhoto,
+    Album, Audience, Bytes, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace,
+    Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload,
+    PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState,
+    WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Files, Viewer};
+use crate::{
+    Files, FilesError, Viewer,
+    elsewhere::{Lent, LentPhoto, Want},
+    lending::{LentChange, LentFolder, LentUpload},
+};
 
 type Reply<T> = Result<Json<T>, ApiError>;
 type Sent<T> = Result<Json<T>, JsonRejection>;
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    files: Files,
+}
+
+/// What the routes for other homes work with.
+#[derive(Clone, FromRef)]
+struct BetweenHomesState {
+    files: Files,
+    homes: Homes,
+}
+
 /// Everything under `/v1` that has to do with files.
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Files: FromRef<S>,
-    Gate: FromRef<S>,
-{
+pub fn router(gate: Gate, files: Files) -> Router {
     let sending = Router::new()
         .route("/uploads/{id}", get(upload_state).patch(receive).delete(cancel_upload))
         // As large as it takes. What was announced is the limit.
@@ -45,20 +61,35 @@ where
         .route("/files/tree", get(tree))
         .route("/files/{id}/copy", post(copy))
         .route("/files/{id}/content", get(content))
+        .route("/files/{id}/motion", get(motion))
         .route("/files/{id}/preview/{size}", get(preview))
+        .route("/files/{id}/pages", get(pages))
+        .route("/files/{id}/pages/{page}", get(page))
         .route("/files/{id}/details", get(details))
-        .route("/files/{id}/comments", post(add_comment))
-        .route("/files/{id}/comments/{comment}", axum::routing::delete(remove_comment))
-        .route("/files/{id}/heart", put(add_heart).delete(remove_heart))
+        .route("/files/{id}/edit", put(edit))
         .route("/files/{id}/tags", get(tags).post(add_tag))
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
         .route("/files/{id}/faces", get(faces))
         .route("/photos/people", get(people_in_photos))
+        .route("/photos/contacts", get(contacts_in_photos))
         .route("/people/{id}/face", put(recognise).delete(forget_face))
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
-        .route("/photos/home", get(home_photos).put(choose_for_home))
+        .route("/photos/map", get(photos_on_map))
+        .route("/photos/map/all", get(photos_from))
+        .route("/photos/facts", put(set_facts))
+        .route("/photos/towns", get(find_towns))
+        .route("/photos/apart", get(count_apart))
+        .route("/photos/apart/{sort}", get(set_apart))
+        .route("/photos/order", get(deeds))
+        .route("/photos/order/spaces", get(orders).put(set_orders))
+        .route("/photos/order/waiting/{space}", post(show_waiting))
+        .route("/photos/order/{id}", put(do_again).delete(undo))
+        .route("/photos/order/{id}/copies", axum::routing::delete(clear_copies))
+        .route("/files/{id}/sort", put(sort_by_hand))
+        .route("/files/{id}/alike", get(alike).put(choose_best).delete(stand_alone))
+        .route("/photos/home", get(home_photos).put(keep_on_home))
         .route("/photos/home/never/{id}", put(never_on_home).delete(allow_on_home))
         .route("/search", get(search))
         .route("/people/{id}/photos", get(photos_of))
@@ -68,10 +99,13 @@ where
         .route("/uploads", post(begin_upload))
         .route("/uploads/{id}/finish", post(finish_upload))
         .route("/albums", get(albums).post(create_album))
-        .route("/albums/{id}", get(album).delete(delete_album))
+        .route("/albums/{id}", get(album).patch(rename_album).delete(delete_album))
         .route("/albums/{id}/files/{file}", put(add_to_album).delete(remove_from_album))
+        .route("/albums/{id}/cover/{file}", put(choose_cover))
+        .merge(hub_talk::router::<Files, RouterState>("/files"))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .merge(sending)
+        .with_state(RouterState { gate, files })
 }
 
 /// The person asking, and the files service. Every handler takes this, so none can forget to ask who it is.
@@ -87,14 +121,14 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         let device = SignedIn::from_request_parts(parts, state).await?;
         let files = Files::from_ref(state);
-        let viewer = files.viewer(device.user_id, device.person_id, device.role == Role::Owner).await?;
+        let viewer = files.viewer(device.user_id, device.person_id, device.role.is_in_charge()).await?;
         Ok(Self(files, viewer))
     }
 }
 
 #[derive(Deserialize)]
 struct ListQuery {
-    space: Space,
+    space: Audience,
     parent: Option<Uuid>,
     #[serde(default)]
     after: i64,
@@ -129,27 +163,27 @@ async fn file(As(files, me): As, Path(id): Path<Uuid>) -> Reply<File> {
     Ok(Json(files.file(&me, id).await?))
 }
 
+async fn edit(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Edit>) -> Reply<File> {
+    Ok(Json(files.edit(&me, id, body?.0).await?))
+}
+
+async fn set_facts(As(files, me): As, body: Sent<Vec<PhotoFacts>>) -> Reply<Vec<PhotoFacts>> {
+    Ok(Json(files.set_facts(&me, body?.0).await?))
+}
+
+#[derive(Deserialize)]
+struct TownQuery {
+    #[serde(default)]
+    q: String,
+    near: Option<Timestamp>,
+}
+
+async fn find_towns(As(files, me): As, Query(q): Query<TownQuery>) -> Reply<Vec<Location>> {
+    Ok(Json(files.find_towns(&me, &q.q, q.near).await?))
+}
+
 async fn details(As(files, me): As, Path(id): Path<Uuid>) -> Reply<FileDetails> {
     Ok(Json(files.details(&me, id).await?))
-}
-
-async fn add_comment(As(files, me): As, Path(id): Path<Uuid>, body: Sent<NewComment>) -> Reply<Comment> {
-    Ok(Json(files.add_comment(&me, id, &body?.text).await?))
-}
-
-async fn remove_comment(As(files, me): As, Path((id, comment)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
-    files.remove_comment(&me, id, comment).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn add_heart(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    files.add_heart(&me, id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn remove_heart(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    files.remove_heart(&me, id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn change(As(files, me): As, Path(id): Path<Uuid>, body: Sent<ChangeFile>) -> Reply<File> {
@@ -160,6 +194,9 @@ async fn change(As(files, me): As, Path(id): Path<Uuid>, body: Sent<ChangeFile>)
 struct TrashQuery {
     things: Option<u64>,
     latest: Option<u64>,
+    /// See [`hub_protocol::ChangeFile::whole`].
+    #[serde(default)]
+    whole: bool,
 }
 
 async fn move_to_trash(
@@ -168,7 +205,7 @@ async fn move_to_trash(
     Query(q): Query<TrashQuery>,
 ) -> Result<StatusCode, ApiError> {
     let seen = q.things.zip(q.latest).map(|(things, latest)| Seen { things, latest });
-    files.move_to_trash(&me, id, seen).await?;
+    files.move_to_trash(&me, id, seen, q.whole).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -178,7 +215,7 @@ async fn create_folder(As(files, me): As, body: Sent<NewFolder>) -> Reply<File> 
 
 #[derive(Deserialize)]
 struct PhotosQuery {
-    space: Option<Space>,
+    space: Option<Audience>,
     before: Option<Timestamp>,
     before_id: Option<Uuid>,
 }
@@ -187,8 +224,22 @@ async fn photos(As(files, me): As, Query(q): Query<PhotosQuery>) -> Reply<Vec<Fi
     Ok(Json(files.photos(&me, q.space, q.before.zip(q.before_id)).await?))
 }
 
-async fn wall(As(files, me): As) -> Reply<Vec<WallPhoto>> {
-    Ok(Json(files.wall(&me).await?))
+#[derive(Deserialize)]
+struct WallQuery {
+    since: Option<String>,
+    newest: Option<u32>,
+}
+
+async fn wall(As(files, me): As, Query(q): Query<WallQuery>) -> Reply<Photos> {
+    Ok(Json(files.wall(&me, q.since.as_deref(), q.newest).await?))
+}
+
+async fn photos_from(As(files, me): As, Query(area): Query<MapArea>) -> Reply<Vec<WallPhoto>> {
+    Ok(Json(files.photos_from(&me, area).await?))
+}
+
+async fn photos_on_map(As(files, me): As, Query(area): Query<MapArea>) -> Reply<Vec<PhotosThere>> {
+    Ok(Json(files.photos_on_map(&me, area).await?))
 }
 
 #[derive(Deserialize)]
@@ -201,8 +252,8 @@ async fn home_photos(As(files, me): As, Query(q): Query<DayQuery>) -> Reply<Home
     Ok(Json(files.home_photos(&me, q.today).await?))
 }
 
-async fn choose_for_home(As(files, me): As, body: Sent<HomeChoice>) -> Result<StatusCode, ApiError> {
-    files.choose_for_home(&me, body?.0).await?;
+async fn keep_on_home(As(files, me): As, body: Sent<KeepPhoto>) -> Result<StatusCode, ApiError> {
+    files.keep_on_home(&me, body?.photo).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -228,12 +279,13 @@ async fn photos_of(As(files, me): As, Path(person): Path<Uuid>, Query(q): Query<
 
 #[derive(Deserialize)]
 struct SearchQuery {
-    space: Option<Space>,
+    space: Option<Audience>,
     text: String,
+    photos: Option<bool>,
 }
 
 async fn search(As(files, me): As, Query(q): Query<SearchQuery>) -> Reply<Found> {
-    Ok(Json(files.search(&me, q.space, &q.text).await?))
+    Ok(Json(files.search(&me, q.space, &q.text, q.photos).await?))
 }
 
 async fn trash(As(files, me): As) -> Reply<Vec<File>> {
@@ -299,26 +351,52 @@ async fn content(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let file = files.file(&me, id).await?;
+    if file.home.is_some() {
+        return Ok(files.fetch(id, Want::Content, &headers).await?);
+    }
+    let of = q.of.as_ref().map(AsRef::as_ref);
+    send(&file.mime, 0..file.size, &headers, |range| files.content(&me, id, range, of)).await
+}
+
+async fn motion(As(files, me): As, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let motion = match files.motion(&me, id).await {
+        Err(FilesError::NotFound) => return Ok(files.fetch(id, Want::Motion, &headers).await?),
+        motion => motion?,
+    };
+    send(&motion.mime, motion.within, &headers, |range| files.content(&me, motion.item, range, None)).await
+}
+
+/// Sends what is `within` the content of a file, or the range of it that was asked for.
+async fn send<F>(
+    kind: &str,
+    within: Range<u64>,
+    headers: &HeaderMap,
+    read: impl FnOnce(Range<u64>) -> F,
+) -> Result<Response, ApiError>
+where
+    F: Future<Output = crate::Result<ByteStream>>,
+{
+    let size = within.end - within.start;
     let asked = headers.get(RANGE).and_then(|range| range.to_str().ok());
-    let range = match asked.map(|range| parse_range(range, file.size)) {
+    let range = match asked.map(|range| parse_range(range, size)) {
         Some(Asked::Part(range)) => Some(range),
         Some(Asked::Outside) => {
-            let all = HeaderValue::from_str(&format!("bytes */{}", file.size)).map_err(ApiError::internal)?;
+            let all = HeaderValue::from_str(&format!("bytes */{size}")).map_err(ApiError::internal)?;
             return Ok((StatusCode::RANGE_NOT_SATISFIABLE, [(CONTENT_RANGE, all)]).into_response());
         }
         Some(Asked::Everything) | None => None,
     };
-    let sent = range.clone().unwrap_or(0..file.size);
-    let body = files.content(&me, id, sent.clone(), q.of.as_ref().map(AsRef::as_ref)).await?;
+    let sent = range.clone().unwrap_or(0..size);
+    let body = read(within.start + sent.start..within.start + sent.end).await?;
 
     let mut response = Body::from_stream(body).into_response();
     let headers = response.headers_mut();
-    headers.insert(CONTENT_TYPE, mime(&file.mime));
+    headers.insert(CONTENT_TYPE, mime(kind));
     headers.insert(CONTENT_LENGTH, (sent.end - sent.start).into());
     headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
     if range.is_some() {
-        let part = format!("bytes {}-{}/{}", sent.start, sent.end - 1, file.size);
+        let part = format!("bytes {}-{}/{size}", sent.start, sent.end - 1);
         headers.insert(CONTENT_RANGE, HeaderValue::from_str(&part).map_err(ApiError::internal)?);
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
     }
@@ -350,22 +428,174 @@ fn parse_range(text: &str, size: u64) -> Asked {
     if range.start < range.end { Asked::Part(range) } else { Asked::Outside }
 }
 
-async fn preview(
-    As(files, me): As,
-    Path((id, size)): Path<(Uuid, PreviewSize)>,
-) -> Result<impl IntoResponse, ApiError> {
-    let body = files.preview(&me, id, size).await?;
+async fn preview(As(files, me): As, Path((id, size)): Path<(Uuid, PreviewSize)>) -> Result<Response, ApiError> {
+    match files.preview(&me, id, size).await {
+        Err(FilesError::NotFound) => Ok(files.preview_elsewhere(id, size).await?),
+        body => Ok(picture(body?)),
+    }
+}
+
+/// How large each page of a PDF is.
+async fn pages(As(files, me): As, Path(id): Path<Uuid>) -> Result<Json<Vec<(u32, u32)>>, ApiError> {
+    Ok(Json(files.pages(&me, id).await?))
+}
+
+async fn page(As(files, me): As, Path((id, page)): Path<(Uuid, u32)>) -> Result<Response, ApiError> {
+    /// Sharp enough for a whole window.
+    const SIDE: u32 = 2000;
+    Ok(jpeg(files.page(&me, id, page, SIDE).await?))
+}
+
+pub(crate) fn picture(body: ByteStream) -> Response {
+    jpeg(Body::from_stream(body))
+}
+
+fn jpeg(body: impl Into<Body>) -> Response {
     let headers = [
         (CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
         (CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400")),
     ];
-    Ok((headers, Body::from_stream(body)))
+    (headers, body.into()).into_response()
+}
+
+// For other homes
+
+/// What hubs of other homes can ask for under `/v1`. They only ever see albums, folders, files and other sets that
+/// somebody shared with them. Each of these is a `thing`, and everything else is something in it.
+pub fn between_homes(files: Files, homes: Homes) -> Router {
+    Router::new()
+        .route("/albums", get(lent))
+        .route("/lent/{thing}", get(lent_photos))
+        .route("/lent/{thing}/folders", post(lent_folder))
+        .route("/lent/{thing}/files/{file}", get(lent_file).patch(lent_change).delete(lent_remove))
+        .route("/lent/{thing}/files/{file}/inside", get(lent_inside))
+        .route("/lent/{thing}/files/{file}/content", get(lent_content))
+        .route("/lent/{thing}/files/{file}/motion", get(lent_motion))
+        .route("/lent/{thing}/files/{file}/preview/{size}", get(lent_preview))
+        .merge(hub_talk::between_homes::<Files, BetweenHomesState>(ALBUMS))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        // As large as it takes. What was announced is the limit.
+        .route("/lent/{thing}/files", post(lent_upload).layer(DefaultBodyLimit::disable()))
+        .with_state(BetweenHomesState { files, homes })
+}
+
+async fn lent(State(files): State<Files>, home: FromHome) -> Reply<Vec<Lent>> {
+    Ok(Json(files.lent(home.id).await?))
+}
+
+async fn lent_photos(
+    State(files): State<Files>,
+    home: FromHome,
+    Path(album): Path<Uuid>,
+    Query(q): Query<AfterQuery>,
+) -> Reply<Vec<LentPhoto>> {
+    Ok(Json(files.lent_photos(home.id, album, q.after).await?))
+}
+
+async fn lent_file(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
+) -> Reply<LentPhoto> {
+    let (guest, item) = files.lent_file(home.id, thing, id).await?;
+    Ok(Json(LentPhoto::new(item, &guest.viewer)))
+}
+
+async fn lent_inside(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, folder)): Path<(Uuid, Uuid)>,
+    Query(q): Query<AfterQuery>,
+) -> Reply<Vec<LentPhoto>> {
+    Ok(Json(files.lent_inside(home.id, thing, folder, q.after).await?))
+}
+
+async fn lent_change(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
+    body: Sent<LentChange>,
+) -> Reply<LentPhoto> {
+    Ok(Json(files.lent_change(home.id, thing, id, body?.0).await?))
+}
+
+async fn lent_remove(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    files.lent_remove(home.id, thing, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn lent_folder(
+    State(files): State<Files>,
+    home: FromHome,
+    Path(thing): Path<Uuid>,
+    body: Sent<LentFolder>,
+) -> Reply<LentPhoto> {
+    Ok(Json(files.lent_folder(home.id, thing, body?.0).await?))
+}
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    /// A [`LentUpload`] as JSON.
+    about: String,
+}
+
+async fn lent_upload(
+    State(files): State<Files>,
+    home: FromHome,
+    Path(thing): Path<Uuid>,
+    Query(q): Query<UploadQuery>,
+    body: Body,
+) -> Reply<LentPhoto> {
+    let about: LentUpload = serde_json::from_str(&q.about).map_err(|error| ApiError::bad_request(error.to_string()))?;
+    Ok(Json(files.lent_upload(&home, thing, about, body.into_data_stream()).await?))
+}
+
+async fn lent_content(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (guest, item) = files.lent_content(home.id, thing, id).await?;
+    let is_picture = matches!(item.kind.as_str(), "photo" | "video");
+    let size = item.len.unwrap_or_default() as u64;
+    send(&item.mime, 0..size, &headers, async |range| match is_picture {
+        true => files.unplaced(&guest.viewer, id, range).await,
+        false => files.content(&guest.viewer, id, range, None).await,
+    })
+    .await
+}
+
+async fn lent_motion(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (guest, _) = files.lent_content(home.id, thing, id).await?;
+    let motion = files.motion(&guest.viewer, id).await?;
+    send(&motion.mime, motion.within, &headers, |range| files.unplaced(&guest.viewer, motion.item, range)).await
+}
+
+async fn lent_preview(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, id, size)): Path<(Uuid, Uuid, PreviewSize)>,
+) -> Result<Response, ApiError> {
+    let (guest, _) = files.lent_content(home.id, thing, id).await?;
+    Ok(picture(files.preview(&guest.viewer, id, size).await?))
 }
 
 // Albums and tags
 
 async fn albums(As(files, me): As) -> Reply<Vec<Album>> {
-    Ok(Json(files.albums(&me).await?))
+    let mut albums = files.albums(&me).await?;
+    albums.extend(files.albums_elsewhere().await?);
+    Ok(Json(albums))
 }
 
 async fn create_album(As(files, me): As, body: Sent<NewAlbum>) -> Reply<Album> {
@@ -374,6 +604,80 @@ async fn create_album(As(files, me): As, body: Sent<NewAlbum>) -> Reply<Album> {
 
 async fn album(As(files, me): As, Path(id): Path<Uuid>, Query(q): Query<AfterQuery>) -> Reply<Vec<File>> {
     Ok(Json(files.album(&me, id, q.after).await?))
+}
+
+async fn rename_album(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Rename>) -> Result<StatusCode, ApiError> {
+    files.rename_album(&me, id, &body?.name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_apart(As(files, me): As, Path(sort): Path<PhotoSort>) -> Reply<Vec<WallPhoto>> {
+    Ok(Json(files.set_apart(&me, sort).await?))
+}
+
+async fn count_apart(As(files, me): As) -> Reply<PhotosApart> {
+    Ok(Json(files.count_apart(&me).await?))
+}
+
+async fn alike(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<WallPhoto>> {
+    Ok(Json(files.alike(&me, id).await?))
+}
+
+async fn choose_best(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.choose_best(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stand_alone(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.stand_alone(&me, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn sort_by_hand(
+    As(files, me): As,
+    Path(id): Path<Uuid>,
+    body: Sent<Option<PhotoSort>>,
+) -> Result<StatusCode, ApiError> {
+    files.sort_by_hand(&me, id, body?.0).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn deeds(As(files, me): As) -> Reply<Vec<Deed>> {
+    Ok(Json(files.deeds(&me).await?))
+}
+
+async fn undo(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.undo_deed(&me, id, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clear_copies(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Uuid>> {
+    Ok(Json(files.clear_copies(&me, id).await?))
+}
+
+async fn do_again(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    files.undo_deed(&me, id, false).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn orders(As(files, me): As) -> Reply<Vec<KeepsOrder>> {
+    Ok(Json(files.orders(&me).await?))
+}
+
+async fn set_orders(As(files, me): As, body: Sent<KeepsOrder>) -> Result<StatusCode, ApiError> {
+    let KeepsOrder { space, on, .. } = body?.0;
+    files.set_orders(&me, space, on).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn show_waiting(As(files, me): As, Path(space): Path<Audience>) -> Result<StatusCode, ApiError> {
+    files.show_waiting(&me, space).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn choose_cover(As(files, me): As, Path((album, file)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
+    files.choose_cover(&me, album, file).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn delete_album(As(files, me): As, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
@@ -406,6 +710,10 @@ async fn remove_tag(As(files, me): As, Path((id, tag)): Path<(Uuid, Uuid)>) -> R
 
 async fn faces(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Face>> {
     Ok(Json(files.faces(&me, id).await?))
+}
+
+async fn contacts_in_photos(As(files, me): As) -> Reply<Vec<ContactInPhotos>> {
+    Ok(Json(files.contacts_in_photos(&me).await?))
 }
 
 async fn people_in_photos(As(files, me): As) -> Reply<Vec<InPhotos>> {

@@ -1,0 +1,21 @@
+[package]
+name = "hub-player"
+description = "Plays videos of any length, reading only what it needs of them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-audio.workspace = true
+hub-media.workspace = true
+hub-sound.workspace = true
+hub-soundtrack.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+hub-video.workspace = true
+
+[lints]
+workspace = true

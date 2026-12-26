@@ -9,11 +9,14 @@ use std::{
 
 use anyhow::{Context, bail};
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
-use tokio::process::Command;
+use tokio::{net::TcpStream, process::Command};
 
 use crate::install;
 
 const ADMIN: &str = "hub_admin";
+/// How PostgreSQL makes long values smaller. Left alone, it takes lz4 where it was built with that, and a hub from
+/// Windows could not be restored on a computer with Linux. This one is part of every PostgreSQL.
+const COMPRESSION: &str = "pglz";
 
 /// A running PostgreSQL that belongs to this hub.
 pub struct Engine {
@@ -79,6 +82,25 @@ impl Engine {
         Ok(())
     }
 
+    /// Ends whatever PostgreSQL still runs in this folder, also one of another version. Afterwards its files can be moved.
+    /// Nothing is lost, but the next start takes longer.
+    pub async fn halt(folder: &Path, programs: Option<&Path>) -> anyhow::Result<()> {
+        let Ok(entries) = fs::read_dir(folder) else { return Ok(()) };
+        for data in entries.flatten().map(|entry| entry.path()).filter(|path| path.join("postmaster.pid").exists()) {
+            let version = fs::read_to_string(data.join("PG_VERSION"))?;
+            let home = match programs {
+                Some(programs) => programs.to_owned(),
+                None => install::installed(&folder.join("programs"), version.trim())
+                    .with_context(|| format!("PostgreSQL {} is not here any more", version.trim()))?,
+            };
+            let engine = Self { home, data, admin: PgConnectOptions::new_without_pgpass(), stops: false };
+            if engine.running_port().await?.is_some() {
+                engine.pg_ctl(&["stop", "--mode=immediate", "--wait", "--timeout=60"]).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn initialize(&self, password: &str) -> anyhow::Result<()> {
         tracing::info!("Creating the database");
         // Left over from an attempt that was interrupted. There is no PG_VERSION, so it never held any data.
@@ -102,6 +124,7 @@ impl Engine {
             // Sorting rules that are part of PostgreSQL. The ones from the operating system change with updates, which
             // damages indexes, and some Windows languages have names that PostgreSQL cannot handle.
             .args(["--encoding=UTF8", "--locale=C", "--locale-provider=builtin", "--builtin-locale=C.UTF-8"])
+            .args(["--set", &format!("default_toast_compression={COMPRESSION}")])
             .arg("--pwfile")
             .arg(password_file.path())
             .output()
@@ -110,10 +133,6 @@ impl Engine {
         if !output.status.success() {
             bail!("the database could not be created: {}", String::from_utf8_lossy(&output.stderr).trim());
         }
-        let mut config = fs::OpenOptions::new().append(true).open(staging.join("postgresql.conf"))?;
-        writeln!(config, "\ninclude 'hub.conf' # written by Private Home Hub at every start")?;
-        fs::write(staging.join("hub.conf"), "")?;
-        drop(config);
         fs::rename(&staging, &self.data)?;
         Ok(())
     }
@@ -123,17 +142,23 @@ impl Engine {
         // track_activities would show statements to everyone with the same role. The AIs of all people share the one of
         // the home database, and a statement can contain something private.
         // wal_keep_size makes sure that the changes made during a snapshot are still there at its end.
+        // This replaces what initdb has written for the computer it ran on. After a restore, that may have been another
+        // one with another system, and PostgreSQL would not start here.
         let config = format!(
-            "listen_addresses = '127.0.0.1'\n\
+            "# Written by Private Home Hub at every start\n\
+             listen_addresses = '127.0.0.1'\n\
              port = {port}\n\
              unix_socket_directories = ''\n\
-             max_connections = 200\n\
+             max_connections = 400\n\
              track_activities = off\n\
              shared_buffers = '256MB'\n\
              wal_keep_size = '256MB'\n\
+             lc_messages = 'C'\n\
+             default_text_search_config = 'pg_catalog.english'\n\
+             default_toast_compression = '{COMPRESSION}'\n\
              password_encryption = 'scram-sha-256'\n"
         );
-        fs::write(self.data.join("hub.conf"), config)?;
+        fs::write(self.data.join("postgresql.conf"), config)?;
         let log = self.data.with_extension("log");
         // Checked before starting: pg_ctl appends, and the log would otherwise grow for years.
         if fs::metadata(&log).is_ok_and(|file| file.len() > 10_000_000) {
@@ -149,13 +174,30 @@ impl Engine {
 
     /// The port of a PostgreSQL that is already running on our data.
     async fn running_port(&self) -> anyhow::Result<Option<u16>> {
+        // Of a process that no system has.
+        const NOBODY: &str = "2147483647";
         if self.pg_ctl(&["status"]).await.is_err() {
             return Ok(None);
         }
-        // Written by PostgreSQL itself. The fourth line is the port.
-        let pid_file = fs::read_to_string(self.data.join("postmaster.pid"))?;
+        // Written by PostgreSQL itself. The first line is the number of its process and the fourth is the port.
+        let path = self.data.join("postmaster.pid");
+        let Ok(pid_file) = fs::read_to_string(&path) else { return Ok(None) };
         let port = pid_file.lines().nth(3).and_then(|line| line.trim().parse().ok());
-        port.map(Some).context("PostgreSQL is running, but its port is unknown")
+        let port: u16 = port.context("PostgreSQL is running, but its port is unknown")?;
+        // It listens from its first moment on.
+        for _ in 0..10 {
+            if TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_ok() {
+                return Ok(Some(port));
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        // After a power cut, the file is still there, and by now something else can have that number. Neither pg_ctl nor
+        // PostgreSQL would notice, and the hub would never start again. The rest of the file has to stay, because with
+        // it PostgreSQL makes sure that nothing else uses the data.
+        tracing::warn!("PostgreSQL was not stopped properly the last time");
+        let rest = pid_file.split_once('\n').map_or("", |(_, rest)| rest);
+        fs::write(&path, format!("{NOBODY}\n{rest}"))?;
+        Ok(None)
     }
 
     async fn pg_ctl(&self, arguments: &[&str]) -> anyhow::Result<()> {
@@ -186,6 +228,14 @@ impl Engine {
         }
         #[cfg(windows)]
         {
+            // The libraries that it needs come with the hub, for a Windows without them.
+            if let Ok(this) = std::env::current_exe() {
+                let others = std::env::var_os("PATH").unwrap_or_default();
+                let folders = std::env::split_paths(&others).chain(this.parent().map(Into::into));
+                if let Ok(path) = std::env::join_paths(folders) {
+                    command.env("PATH", path);
+                }
+            }
             // Without a console of its own, PostgreSQL would be hit by Ctrl+C at the same moment as the hub.
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);

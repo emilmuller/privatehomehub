@@ -1,11 +1,12 @@
 use hub_protocol::{
-    Destination, File,
-    papers::{Accept, NewPaper, Paper},
+    Destination,
+    notices::Thing,
+    papers::{Accept, NewPaper, Page, Paper},
 };
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, Session, hub::read};
 
 impl Session {
     /// What was handed in by whoever is signed in, newest first.
@@ -13,8 +14,18 @@ impl Session {
         self.get("/papers").await
     }
 
+    /// The newest one that somebody finds in this place, such as a conversation by mail.
+    pub async fn paper_at(&self, place: &Thing) -> Result<Option<Uuid>, Error> {
+        read(self.send(Method::GET, "/papers/at", |request| request.query(place)).await?).await
+    }
+
     pub async fn paper(&self, id: Uuid) -> Result<Paper, Error> {
         self.get(&format!("/papers/{id}")).await
+    }
+
+    /// What a paper looks like, whatever kind of file it is.
+    pub async fn paper_pages(&self, id: Uuid) -> Result<Vec<Page>, Error> {
+        self.get(&format!("/papers/{id}/pages")).await
     }
 
     /// Where to upload the originals to before [`hand_in`](Self::hand_in).
@@ -23,8 +34,8 @@ impl Session {
     }
 
     /// Has the hub read files that belong together, such as photos of the pages of one letter.
-    pub async fn hand_in(&self, files: &[File]) -> Result<Paper, Error> {
-        self.post("/papers", &NewPaper { files: files.iter().map(|file| file.id).collect() }).await
+    pub async fn hand_in(&self, files: &[Uuid]) -> Result<Paper, Error> {
+        self.post("/papers", &NewPaper { files: files.to_vec(), place: None }).await
     }
 
     pub async fn read_paper_again(&self, id: Uuid) -> Result<Paper, Error> {

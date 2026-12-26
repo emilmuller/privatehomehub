@@ -1,233 +1,383 @@
-mod climate;
-mod frost;
-mod plants;
-mod scene;
+mod cover;
+mod earth;
 mod sky;
 mod weather;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, Global, ObjectFit, Pixels, RenderImage, Size, Subscription, Task,
-    Window, WindowId, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Animation, AnimationExt, App, Context, Entity, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription, Task,
+    Window, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
+use hub_earth::Earth;
+use uuid::Uuid;
 
-pub use scene::Frame;
+pub use earth::expect_earth;
 pub use sky::{Place, Sky};
 pub use weather::Weather;
 
 use crate::{
     ActiveStyle,
-    style::{self, ActiveStyleGlobal, Outside},
+    live::{Began, Live, NewStill},
+    style::Outside,
+    watch::mark,
 };
-use frost::{Frost, Lie, frost};
+use cover::{Cover, Lie, TITLE_BAR, shade};
+use earth::Down;
 
-/// The picture that a window is about: a photo of the family, or as long as there is none, the land around the home
-/// under the sky that is outside right now.
+/// A photo for a [`Backdrop`].
+#[derive(Clone)]
+pub struct Scene {
+    /// Which photo it is. The same one can come again when a sharper picture of it is there.
+    pub photo: Uuid,
+    pub picture: Arc<RenderImage>,
+    /// How far down in it the people are, from 0 to 1. They stay in view, whatever shape the window has.
+    pub people: Option<f32>,
+}
+
+/// The picture that a window is about: a photo of the family, or as long as there is none, the earth. It can also be
+/// [clear](Self::clear), and then the window looks like all others.
 pub struct Backdrop {
-    window: WindowId,
-    photo: Option<Arc<RenderImage>>,
-    /// The view from the window, for when there is no photo.
-    view: Option<Arc<RenderImage>>,
-    /// What was shown before, until the new one is there.
-    before: Option<Arc<RenderImage>>,
+    photo: Option<Scene>,
+    /// The earth, while it is to be seen.
+    earth: Option<Shown>,
+    /// The one that was close before somebody left, until the one far away covers it.
+    last_earth: Option<Shown>,
+    /// Whether nothing is behind the page.
+    is_clear: bool,
+    /// Whether something else than the earth is about to come, see [`Self::wait_for_photo`].
+    waits_long: bool,
+    /// Whether somebody is in, so that the earth is close.
+    is_home: bool,
+    /// The photo that was shown before.
+    before: Option<Scene>,
     /// Counts the pictures, so that each one fades in once.
     turn: usize,
-    /// How much of the window is below the picture.
-    foot: Pixels,
-    brightness: f32,
+    /// Whether the photo has been drawn once. That can take a moment, so only then it begins to fade in.
+    is_drawn: bool,
+    /// When the photo is there in full, once it has been drawn.
+    there: Instant,
+    /// How long the photo waits before it fades in.
+    wait: Duration,
+    /// Lies over the top of the picture, so that the words in the title bar read well.
+    shade: Hsla,
     size: Size<Pixels>,
-    dark: bool,
-    painting: Task<()>,
-    _subscriptions: [Subscription; 3],
+    shading: Task<()>,
+    turning: Task<()>,
+    _subscriptions: [Subscription; 2],
 }
 
-/// The picture out of focus, for whatever is made of glass.
-pub(crate) struct Glazed {
-    pub picture: Arc<RenderImage>,
-    /// How large the picture is in the window.
-    pub size: Size<Pixels>,
+/// The earth in a backdrop.
+struct Shown {
+    live: Entity<Live<Earth>>,
+    down: Down,
+    /// Tells one from the next, so that each one fades in once.
+    turn: usize,
+    /// Whether there is a picture of it yet.
+    is_there: bool,
+    _subscriptions: [Subscription; 2],
 }
 
-/// By window. Windows without a picture have plain glass.
-#[derive(Default)]
-pub(crate) struct Frosted(pub HashMap<WindowId, Glazed>);
+impl Shown {
+    fn come_down(&self, cx: &mut App) {
+        self.down.begin();
+        self.live.update(cx, |live, _| live.liven());
+    }
 
-impl Global for Frosted {}
+    /// How long until it is close enough for something else to take over.
+    fn until_close(&self, cx: &App) -> Duration {
+        if self.live.read(cx).is_moving() { self.down.until_close() } else { Duration::ZERO }
+    }
+}
 
-/// How often the sky is painted again.
-const REPAINT: Duration = Duration::from_secs(5 * 60);
 /// Somebody who changes the size of the window is not done yet.
 const STILL_RESIZING: Duration = Duration::from_millis(90);
-/// More than this nobody sees, because everything in the view is soft.
-const SHARPEST: f32 = 2560.;
 const ARRIVE: Duration = Duration::from_millis(450);
+/// How long the earth takes to come out of the dark, or out of the one before.
+const UNVEIL: Duration = Duration::from_millis(650);
+/// Until then a photo is there, or somebody who stays signed in is inside, and nobody needs the earth.
+const PATIENCE: Duration = Duration::from_millis(900);
+/// So long somebody can wait for a photo that is sure to come. After that, the earth is better than nothing.
+const LONG_PATIENCE: Duration = Duration::from_secs(5);
 
 impl Backdrop {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = [
             cx.observe_window_bounds(window, |this, window, cx| {
                 if this.size != window.viewport_size() {
-                    this.paint(STILL_RESIZING, window, cx);
+                    this.shade_title(STILL_RESIZING, window, cx);
                 }
             }),
-            cx.observe_global_in::<Outside>(window, |this, window, cx| {
-                if this.photo.is_none() {
-                    this.paint(Duration::ZERO, window, cx);
-                }
-            }),
-            cx.observe_global_in::<ActiveStyleGlobal>(window, |this, window, cx| {
-                if this.photo.is_none() && this.dark != cx.style().dark {
-                    this.paint(Duration::ZERO, window, cx);
+            // The home may be somewhere else than the app thought.
+            cx.observe_global_in::<Outside>(window, |this, _, cx| {
+                if let Some(shown) = &this.earth {
+                    shown.live.read(cx).wake();
                 }
             }),
         ];
-        let id = window.window_handle().window_id();
-        cx.on_release(move |_, cx| {
-            if let Some(old) = cx.default_global::<Frosted>().0.remove(&id) {
-                cx.drop_image(old.picture, None);
-            }
-        })
-        .detach();
-        let mut this = Self {
-            window: id,
+        let turning = Self::earth_after(PATIENCE, window, cx);
+        Self {
             photo: None,
-            view: None,
+            earth: None,
+            last_earth: None,
+            is_clear: false,
+            waits_long: false,
+            is_home: false,
             before: None,
             turn: 0,
-            foot: px(0.),
-            brightness: 0.5,
+            is_drawn: false,
+            there: Instant::now(),
+            wait: Duration::ZERO,
+            shade: black().opacity(0.14),
             size: Size::default(),
-            dark: cx.style().dark,
-            painting: Task::ready(()),
+            shading: Task::ready(()),
+            turning,
             _subscriptions: subscriptions,
-        };
-        this.paint(Duration::ZERO, window, cx);
-        this
+        }
     }
 
-    /// Shows a photo. Without one, it is the view.
-    pub fn show(&mut self, photo: Option<Arc<RenderImage>>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows a photo. Without one, it is the earth.
+    pub fn show(&mut self, photo: Option<Scene>, window: &mut Window, cx: &mut Context<Self>) {
         let is_same = match (&self.photo, &photo) {
-            (Some(now), Some(new)) => Arc::ptr_eq(now, new),
-            (None, None) => true,
+            (Some(now), Some(new)) => Arc::ptr_eq(&now.picture, &new.picture),
+            (None, None) => self.earth.is_some(),
             _ => false,
         };
-        if !is_same {
-            self.before = self.photo.take().or_else(|| self.view.clone());
+        if is_same && !std::mem::take(&mut self.is_clear) {
+            return;
+        }
+        let is_sharper = self.photo.as_ref().zip(photo.as_ref()).is_some_and(|(now, new)| now.photo == new.photo);
+        if is_sharper && (!self.is_drawn || Instant::now() < self.there) {
+            // It takes over where the soft one is on its way. The one before still fades below them.
             self.photo = photo;
-            self.turn += 1;
-            self.paint(Duration::ZERO, window, cx);
-            cx.notify();
+            return cx.notify();
         }
-    }
-
-    /// Leaves this much at the bottom to a sheet of glass, so that the picture stays whole.
-    pub fn end_above(&mut self, foot: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        if (self.foot - foot).abs() > px(0.5) {
-            self.foot = foot;
-            self.paint(Duration::ZERO, window, cx);
-            cx.notify();
-        }
-    }
-
-    /// How dark it has to be under words to read them, from 0 to 1.
-    fn veil(&self) -> f32 {
-        (0.16 + 0.5 * self.brightness).min(0.62)
-    }
-
-    /// Prepares the glass, and the view when there is no photo. That one follows the light outside.
-    fn paint(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
-        let renderer = cx.svg_renderer();
-        self.painting = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            loop {
-                let asked = this.update_in(cx, |this, window, cx| {
-                    // The sun may have gone down in the meantime.
-                    style::apply(window.appearance(), cx);
-                    this.dark = cx.style().dark;
-                    this.size = window.viewport_size();
-                    (this.photo.clone(), this.size, this.foot, window.scale_factor(), Outside::get(cx), this.dark)
-                });
-                let Ok((photo, size, foot, scale, outside, dark)) = asked else { break };
-                let is_view = photo.is_none();
-                let renderer = renderer.clone();
-                let painted: Task<gpui_kit::Result<_>> = cx.background_executor().spawn(async move {
-                    let (width, height) = (size.width.as_f32().max(1.), size.height.as_f32().max(1.));
-                    let end = (height - foot.as_f32()).max(1.);
-                    let picture = match photo {
-                        Some(photo) => photo,
-                        None => {
-                            let sky = Sky::now(outside).for_app(dark);
-                            let svg = scene::scene(&sky, &Frame { width: f64::from(width), height: f64::from(end) });
-                            let detail = scale.min(SHARPEST / width.max(end)) / gpui_kit::SMOOTH_SVG_SCALE_FACTOR;
-                            renderer.render_single_frame(svg.as_bytes(), detail)?
-                        }
-                    };
-                    let frost = frost(&picture, Lie { width, height, end });
-                    Ok((picture, frost))
-                });
-                let shown = match painted.await {
-                    Ok((picture, Frost { picture: glazed, brightness })) => this.update(cx, |this, cx| {
-                        this.brightness = brightness;
-                        if is_view && let Some(old) = this.view.replace(picture) {
-                            cx.drop_image(old, None);
-                        }
-                        let glazed = Glazed { picture: glazed, size };
-                        if let Some(old) = cx.default_global::<Frosted>().0.insert(this.window, glazed) {
-                            cx.drop_image(old.picture, None);
-                        }
-                        cx.notify();
-                    }),
-                    Err(error) => {
-                        tracing::error!(%error, "the view could not be drawn");
-                        Ok(())
-                    }
-                };
-                if shown.is_err() || !is_view {
-                    break;
-                }
-                cx.background_executor().timer(REPAINT).await;
+        self.before = std::mem::replace(&mut self.photo, photo);
+        self.turn += 1;
+        self.wait = Duration::ZERO;
+        if self.photo.is_some() {
+            mark("there is a photo to draw");
+            self.is_drawn = false;
+            // Whatever is there stays until the photo comes.
+            self.turning = Task::ready(());
+            if let Some(shown) = &self.earth {
+                shown.come_down(cx);
             }
+        } else {
+            self.show_earth(window, cx);
+        }
+        if !is_sharper {
+            self.shade_title(Duration::ZERO, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The photo has been drawn once, without anybody seeing it. Now it comes.
+    fn fade_in(&mut self, turn: usize, cx: &mut Context<Self>) {
+        if self.is_drawn || self.turn != turn {
+            return;
+        }
+        mark("the photo begins to fade in");
+        self.is_drawn = true;
+        self.wait = self.earth.as_ref().map_or(Duration::ZERO, |shown| shown.until_close(cx));
+        let whole = self.wait + ARRIVE;
+        self.there = Instant::now() + whole;
+        // Once the photo hides the earth, nobody has to draw it any more.
+        self.turning = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(whole).await;
+            this.update(cx, |this, cx| {
+                (this.earth, this.last_earth) = (None, None);
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    /// A photo is about to come, or nothing at all, so nobody needs the earth until then.
+    pub fn wait_for_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // One that nobody has seen yet does not have to come either.
+        if self.earth.as_ref().is_some_and(|shown| shown.is_there) || std::mem::replace(&mut self.waits_long, true) {
+            return;
+        }
+        self.earth = None;
+        self.turning = Self::earth_after(LONG_PATIENCE, window, cx);
+    }
+
+    /// Shows the earth if there is nothing else by then.
+    fn earth_after(patience: Duration, window: &Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(patience).await;
+            this.update_in(cx, |this, window, cx| {
+                if this.photo.is_none() && !this.is_clear {
+                    this.show_earth(window, cx);
+                }
+            })
+            .ok();
+        })
+    }
+
+    /// Takes everything away, so that the window looks like all others.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.is_clear, true) {
+            return;
+        }
+        self.before = self.photo.take();
+        self.turn += 1;
+        self.turning = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ARRIVE).await;
+            this.update(cx, |this, cx| {
+                (this.before, this.earth, this.last_earth) = (None, None, None);
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    /// Shows the earth at once, until there is a photo.
+    pub fn show_earth(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_clear = false;
+        self.turning = Task::ready(());
+        let is_right = |shown: &Shown| shown.down.is_down() == self.is_home;
+        if self.earth.as_ref().is_some_and(is_right) {
+            // Nobody is left to take it away once the new one has covered it.
+            self.last_earth = None;
+            return;
+        }
+        // The one that is there stays below the new one until that has covered it.
+        let before = self.earth.take().filter(|shown| shown.is_there);
+        let turn = before.as_ref().or(self.last_earth.as_ref()).map_or(0, |shown| shown.turn + 1);
+        self.last_earth = before.or(self.last_earth.take());
+        let down = if self.is_home { Down::already() } else { Down::default() };
+        let live = earth::show(down.clone(), window, cx);
+        let begins = cx.subscribe_in(&live, window, move |this, _, _: &Began, _, cx| {
+            let Some(shown) = this.earth.as_mut().filter(|shown| shown.turn == turn) else { return };
+            shown.is_there = true;
+            this.turning = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(UNVEIL).await;
+                this.update(cx, |this, _| this.last_earth = None).ok();
+            });
+            cx.notify();
+        });
+        let changes = cx.subscribe_in(&live, window, move |this, _, _: &NewStill, window, cx| {
+            if this.earth.as_ref().is_some_and(|shown| shown.turn == turn) {
+                this.shade_title(Duration::ZERO, window, cx);
+            }
+        });
+        self.earth = Some(Shown { live, down, turn, is_there: false, _subscriptions: [begins, changes] });
+        cx.notify();
+    }
+
+    /// Somebody comes in, so the earth comes closer.
+    pub fn come_down(&mut self, cx: &mut App) {
+        self.is_home = true;
+        if let Some(shown) = &self.earth {
+            shown.come_down(cx);
+        }
+    }
+
+    /// Somebody leaves. Their photos are nobody else's business, and the earth is far away again.
+    pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_home = false;
+        self.show(None, window, cx);
+        self.show_earth(window, cx);
+    }
+
+    /// How a photo lies in the window.
+    fn lie(&self, people: Option<f32>) -> Lie {
+        Lie { width: self.size.width.as_f32().max(1.), height: self.size.height.as_f32().max(1.), people }
+    }
+
+    /// Finds out what the title bar needs on what there is to see.
+    fn shade_title(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
+        self.shading = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let asked = this.update_in(cx, |this, window, cx| {
+                this.size = window.viewport_size();
+                let scene = this.photo.as_ref().map(|scene| (scene.picture.clone(), scene.people));
+                let still = || Some((this.earth.as_ref()?.live.read(cx).still()?, None));
+                let (picture, people) = scene.or_else(still)?;
+                Some((picture, this.lie(people)))
+            });
+            let Ok(Some((picture, lie))) = asked else { return };
+            let shade = cx.background_executor().spawn(async move { shade(&picture, lie) }).await;
+            this.update(cx, |this, cx| {
+                this.shade = shade;
+                cx.notify();
+            })
+            .ok();
         });
     }
 }
 
 impl Render for Backdrop {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sky = Sky::now(Outside::get(cx)).for_app(cx.style().dark);
-        let [top, _, low] = scene::air(&sky);
-        let fill = |picture: Arc<RenderImage>| -> AnyElement {
-            div().absolute().inset_0().child(img(picture).size_full().object_fit(ObjectFit::Cover)).into_any_element()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.size = window.viewport_size();
+        let night = cx.style().by_night(cx).colors.window;
+        let fill = |Scene { picture, people, .. }: Scene| {
+            let size = picture.size(0);
+            let (wide, high) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
+            let Cover { zoom, left, top } = self.lie(people).cover((wide, high));
+            let picture = img(picture).object_fit(ObjectFit::Fill);
+            let picture = picture.absolute().left(px(-left)).top(px(-top)).w(px(wide * zoom)).h(px(high * zoom));
+            div().absolute().inset_0().overflow_hidden().bg(night).child(picture)
         };
-        let now = self.photo.clone().or_else(|| self.view.clone()).map(|picture| {
-            div().absolute().inset_0().child(fill(picture)).with_animation(
-                ("picture", self.turn),
-                Animation::new(ARRIVE).with_easing(ease_in_out),
-                |this, t| this.opacity(t),
-            )
+        let (whole, wait) = (self.wait + ARRIVE, self.wait.as_secs_f32() / (self.wait + ARRIVE).as_secs_f32());
+        let comes = move |t: f32| ease_in_out(((t - wait) / (1. - wait)).max(0.));
+        let photo = self.photo.clone().map(|photo| {
+            if !self.is_drawn {
+                let turn = self.turn;
+                cx.on_next_frame(window, move |this, _, cx| this.fade_in(turn, cx));
+                return fill(photo).opacity(0.).into_any_element();
+            }
+            let comes = Animation::new(whole).with_easing(comes);
+            fill(photo).with_animation(("photo", self.turn), comes, |this, t| this.opacity(t)).into_any_element()
         });
-        let veil = self.veil();
-        let shade = |angle, from: f32, reach| {
-            div().absolute().inset_0().bg(linear_gradient(
-                angle,
-                linear_color_stop(black().opacity(from), 0.),
-                linear_color_stop(black().opacity(0.), reach),
-            ))
-        };
+        let has_photo = photo.is_some();
+        // A photo stays until the next one covers it, and otherwise it goes together with whoever it belongs to.
+        let before = self.before.clone().map(|before| {
+            fill(before).with_animation(("before", self.turn), Animation::new(ARRIVE), move |this, t| {
+                this.opacity(if has_photo { 1. } else { 1. - t })
+            })
+        });
+        let earths = self.last_earth.iter().chain(&self.earth).map(|Shown { live, turn, is_there, .. }| {
+            let layer = div().absolute().inset_0().child(live.clone());
+            match is_there {
+                true => {
+                    let comes = Animation::new(UNVEIL).with_easing(ease_in_out);
+                    layer.with_animation(("earth", *turn), comes, |this, t| this.opacity(t)).into_any_element()
+                }
+                // It has to be there to be drawn at all.
+                false => layer.opacity(0.).into_any_element(),
+            }
+        });
+        if self.is_clear {
+            let goes = move |this: gpui_kit::Div, t: f32| this.opacity(1. - t);
+            let last = div().absolute().inset_0().overflow_hidden().children(earths).children(before);
+            return last.with_animation(("clear", self.turn), Animation::new(ARRIVE), goes).into_any_element();
+        }
+        // So that the words in the title bar read well.
+        const SHADE: f32 = 128.;
+        let shade = div().absolute().top_0().left_0().right_0().h(px(SHADE)).bg(linear_gradient(
+            180.,
+            linear_color_stop(self.shade, TITLE_BAR / SHADE * 0.6),
+            linear_color_stop(self.shade.opacity(0.), 1.),
+        ));
         div()
             .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom(self.foot)
+            .inset_0()
             .overflow_hidden()
-            .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(low, 0.8)))
-            .children(self.before.clone().map(fill))
-            .children(now)
-            // Words lie on the left of the picture and in the title bar. These make sure that they read well.
-            .when(self.foot > px(0.), |this| this.child(shade(90., veil, 0.62)))
-            .child(shade(180., veil * 0.8, 0.45))
+            // The earth takes a moment.
+            .bg(night)
+            .child(div().absolute().inset_0().overflow_hidden().children(earths))
+            .children(before)
+            .children(photo)
+            .child(shade)
+            .into_any_element()
     }
 }

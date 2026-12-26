@@ -11,6 +11,7 @@ use axum::{
     extract::{Request, State},
     response::Response,
 };
+use hub_home::Entry;
 use hub_protocol::ai::{Content, Conversation, ConversationKind, ConversationState};
 use hub_web::{ApiError, AppUser, Area, OutsideApp};
 use jiff::Timestamp;
@@ -34,8 +35,9 @@ use crate::{
     Agents,
     account::Account,
     books::{Books, NewLetter, Origin, Talk},
-    chat,
-    tools::{self, Failure, Work},
+    chat, hidden,
+    secrecy::Secrecy,
+    tools::{self, Failure, Place, USE_DEVICES, Work},
 };
 
 pub const PATH: &str = "/mcp";
@@ -43,21 +45,24 @@ pub const PATH: &str = "/mcp";
 pub const AREA: Area = Area {
     id: "ai",
     name: "AI and data",
-    about: "Look up and change what your home keeps, and ask your hub's AI to do things",
+    about: "View and change the data in your home, and give tasks to your hub's AI",
     can_write: true,
     path: Some(PATH),
 };
 
 /// Those that work without one of the hub's own conversations, and whether they need access to private things.
-const OFFERED: [(&str, bool); 8] = [
+const OFFERED: [(&str, bool); 11] = [
+    ("search", false),
     ("describe_data", false),
     ("query", false),
     ("change_data", false),
     ("agenda", false),
-    ("recall", true),
-    ("read_page", true),
+    ("save_event", false),
+    ("delete_event", false),
+    (tools::OPEN, true),
     ("remember", true),
     ("notify", true),
+    (USE_DEVICES, false),
 ];
 
 const ASK: &str = "ask_hub_ai";
@@ -66,17 +71,18 @@ const ASK: &str = "ask_hub_ai";
 const PATIENCE: Duration = Duration::from_secs(4 * 60);
 
 const ABOUT: &str = "\
-This is a private home hub: a computer in somebody's home that keeps the family's calendar, people, photos, files, \
+This is a private home hub: a computer in someone's home that keeps the family's calendar, people, photos, files, \
 lists and whatever else matters to them, in PostgreSQL.
 
-The database “home” is shared: everybody in the household sees what is in it. Every thing is a row in the table \
+The database “home” is shared: everyone in the household sees what is in it. Every thing is a row in the table \
 entities, whatever its kind, and links connects any two of them. Kinds with details of their own have a table whose id \
 refers to entities. Call describe_data once before you write SQL, so that you know the tables. When you create a table, \
 describe it with COMMENT ON.";
 
 const WITH_PRIVATE: &str = "\
-The database “private” belongs only to the person you work for. Do not put anything from it into home unless they \
-want that. recall and read_page show what the hub's own AI has learned about them.";
+The database “private” belongs only to the person you work for. What they share with only some of the people at home, such \
+as “Anna” or “Anna, Ben”, is in a database with that name. Do not put anything from these into home unless they \
+want that. search and open show what the hub's own AI has learned about them.";
 
 const WITHOUT_PRIVATE: &str = "You have no access to private things, so always use the database “home”.";
 
@@ -98,6 +104,7 @@ struct AskInput {
 #[derive(Clone)]
 struct Server {
     account: Arc<Account>,
+    app: String,
     user: AppUser,
     can_write: bool,
 }
@@ -105,7 +112,8 @@ struct Server {
 pub async fn answer(State(agents): State<Agents>, app: OutsideApp, request: Request) -> Result<Response, ApiError> {
     let user = app.may(AREA.read())?;
     let can_write = app.may(AREA.write()).is_ok();
-    let server = Server { account: agents.account(user.user_id, user.person_id).await?, user, can_write };
+    let account = agents.account(user.user_id, user.person_id).await?;
+    let server = Server { account, app: app.name().into(), user, can_write };
     let config = StreamableHttpServerConfig::default()
         // Every request says who it is from, so there is nothing to remember in between.
         .with_legacy_session_mode(false)
@@ -123,6 +131,9 @@ impl Server {
             // It can reach private things and change what it likes, so an app needs both to use it.
             return self.user.private && self.can_write;
         }
+        if name == USE_DEVICES && self.account.hub.plugins.is_empty() {
+            return false;
+        }
         let Some((_, is_private)) = OFFERED.iter().find(|(offered, _)| *offered == name) else { return false };
         let changes = tools::find(name).is_none_or(|tool| tool.changes()) || name == "remember";
         (self.user.private || !is_private) && (self.can_write || !changes)
@@ -130,10 +141,14 @@ impl Server {
 
     fn tools(&self) -> Vec<McpTool> {
         let offered = OFFERED.iter().filter(|(name, _)| self.is_offered(name));
+        let places = tools::places(&self.account, &self.work().talk);
         let mut all: Vec<_> = offered
             .filter_map(|(name, _)| tools::find(name))
             .map(|tool| {
-                let definition = tool.definition();
+                let mut definition = tool.definition();
+                if tool.name() == tools::OPEN {
+                    definition.description.push_str(&places);
+                }
                 described(tool.name(), definition.description, definition.input, tool.changes())
             })
             .collect();
@@ -147,22 +162,47 @@ impl Server {
         all
     }
 
-    async fn call(&self, name: &str, input: Value) -> Result<String, Failure> {
+    async fn call(&self, name: &str, input: Value) -> Result<Vec<ContentBlock>, Failure> {
         if !self.is_offered(name) {
             return Err(Failure(format!("There is no tool called {name}, or this app may not use it")));
         }
         if name == ASK {
-            return self.ask(serde_json::from_value(input)?).await;
+            let output = self.ask(serde_json::from_value(input)?).await?;
+            self.note(vec![], None, "Answers of the assistant").await;
+            return Ok(vec![ContentBlock::text(output)]);
         }
-        if !self.user.private && input["database"] == "private" {
+        let is_open =
+            |database: &Value| database.as_str().is_none_or(|name| Place::from(name.to_owned()) == Place::Home);
+        if !self.user.private && !is_open(&input["database"]) {
             return Err(Failure("This app has no access to private things. Use the database home.".into()));
         }
         let tool = tools::find(name).ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
-        let output = tool.run(&self.work(), &input).await?;
-        if output.private && !self.user.private {
+        let work = self.work();
+        if name == USE_DEVICES && tool.permission(&work, &input).await?.is_some() {
+            return Err(Failure("This needs the person's approval, which only works in the hub's own app".into()));
+        }
+        let output = tools::CALL.scope(String::new(), work.doer.does(tool.run(&work, &input))).await;
+        if tool.changes() {
+            self.account.show_changes();
+        }
+        let output = output?;
+        if !output.secrecy.is_open() && !self.user.private {
             return Err(Failure("This app has no access to private things.".into()));
         }
-        Ok(output.text)
+        let title = hidden::text(&tool.title(&input));
+        let deeds = if tool.changes() { vec![work.doer.deed] } else { vec![] };
+        self.note(deeds, Some(title.clone()).filter(|_| !tool.changes()), &title).await;
+        let pictures = work.extras_of("").pictures.into_iter();
+        let pictures = pictures.map(|picture| ContentBlock::image(picture.data, picture.media_type));
+        Ok(std::iter::once(ContentBlock::text(output.text)).chain(pictures).collect())
+    }
+
+    /// Lets the person read in Activity what the app looked at and changed. All of that has left the home with it.
+    async fn note(&self, deeds: Vec<Uuid>, source: Option<String>, what: &str) {
+        let entry = Entry::hub(format!("app:{}", self.user.app_id), format!("{} used the hub", self.app))
+            .because("You connected this app")
+            .sent(&self.app, what);
+        self.account.note(Entry { deeds, sources: source.into_iter().collect(), ..entry }).await;
     }
 
     /// The tools expect a conversation. This one is not written down anywhere, because it happens in the other app.
@@ -175,21 +215,40 @@ impl Server {
             parent: None,
             state: ConversationState::Working,
             problem: None,
+            asks: None,
             model: None,
+            project: None,
             computer: None,
+            call: None,
+            task: None,
             archived: false,
             created_at: now,
             updated_at: now,
         };
         // Whatever the app writes down may repeat something private it has seen.
-        Work::new(self.account.clone(), Talk { shown, head: None, private: true }, Origin::Person)
+        let mut work = Work::new(
+            self.account.clone(),
+            Talk {
+                shown,
+                head: None,
+                secrecy: Secrecy::Own,
+                asks_first: false,
+                about: vec![],
+                used: vec![],
+                is_in_a_folder: false,
+                written_on: None,
+            },
+            Origin::Person,
+        );
+        work.is_outside = !self.user.private;
+        work
     }
 
     async fn ask(&self, input: AskInput) -> Result<String, Failure> {
         let books = &self.account.books;
         let id = match input.conversation {
             Some(id) => books.talk(id).await?.ok_or_else(|| Failure("There is no such conversation".into()))?.shown.id,
-            None => books.new_talk(ConversationKind::Chat, None, "", None, None, false).await?.shown.id,
+            None => books.new_talk(ConversationKind::Chat, None, "", None, None, &Secrecy::Open).await?.shown.id,
         };
         match input.task.filter(|task| !task.trim().is_empty()) {
             Some(task) => {
@@ -254,7 +313,7 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         let input = request.arguments.map_or_else(|| json!({}), Value::Object);
         Ok(match self.call(&request.name, input).await {
-            Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+            Ok(content) => CallToolResult::success(content),
             Err(failure) => CallToolResult::error(vec![ContentBlock::text(failure.0)]),
         }
         .into())

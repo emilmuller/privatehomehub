@@ -11,7 +11,7 @@ use jiff::{
     tz::TimeZone,
 };
 
-use crate::{drag::Landing, page::CalendarPage, week::HOUR};
+use crate::{drag::Landing, page::CalendarPage, week::hour_high};
 
 /// Everything snaps to a quarter of an hour.
 pub const STEP: i64 = 15;
@@ -121,9 +121,11 @@ impl Landing {
                 .overflow_hidden()
                 .text_caption(&style)
                 .text_color(c.accent_text)
-                .children(self.title.clone().map(|title| {
-                    div().truncate().text_size(px(12.5)).font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title)
-                }))
+                .children(
+                    self.title
+                        .clone()
+                        .map(|title| div().truncate().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title)),
+                )
                 .when(!self.lasts_days, |this| this.child(format!("{} to {}", time(self.from), time(self.to))))
                 .into_any_element(),
         )
@@ -138,7 +140,7 @@ impl CalendarPage {
     fn pull_to(&mut self, pointer: Pixels, cx: &mut Context<Self>) {
         let top = self.hours.bounds().top() + self.hours.offset().y;
         let Some(pull) = &mut self.pull else { return };
-        let minutes = f32::from(pointer - top) / HOUR * 60.;
+        let minutes = f32::from(pointer - top) / hour_high() * 60.;
         let at = Some(((minutes / STEP as f32).round() as i64 * STEP).clamp(0, 24 * 60));
         if pull.at != at {
             pull.at = at;

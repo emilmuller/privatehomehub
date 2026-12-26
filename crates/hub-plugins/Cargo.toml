@@ -1,0 +1,43 @@
+[package]
+name = "hub-plugins"
+description = "Plugins: small programs that connect the hub with something else, and the devices of the house that they bring"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+futures.workspace = true
+hub-front.workspace = true
+hub-home.workspace = true
+hub-icons.workspace = true
+hub-internet.workspace = true
+hub-live.workspace = true
+hub-notice.workspace = true
+hub-postgres.workspace = true
+hub-protocol.workspace = true
+hub-safe.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
+rquickjs.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

@@ -3,9 +3,11 @@
 use std::cell::Cell;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, DragMoveEvent, Pixels, Point, Render, SharedString, Stateful, WeakEntity, Window, div, px};
+use gpui_kit::{
+    App, Context, DragMoveEvent, Pixels, Point, Render, SharedString, Stateful, WeakEntity, Window, div, px,
+};
 use hub_client::protocol::calendar::{Occurrence, When};
-use hub_ui::{ActiveStyle, StyledText};
+use hub_ui::{ActiveStyle, Picture, Settling, StyledText, settling};
 use jiff::{
     ToSpan, Unit,
     civil::{Date, DateTime},
@@ -16,7 +18,7 @@ use crate::{
     page::CalendarPage,
     pull::{STEP, minute},
     tint::Tint,
-    week::{HOUR, LABELS},
+    week::{hour_high, labels},
 };
 
 const DAY: i64 = 24 * 60;
@@ -68,6 +70,7 @@ impl Dragged {
 /// What is under the pointer while it is on its way.
 pub struct Ghost {
     pub title: SharedString,
+    pub icon: Option<SharedString>,
     pub tint: Tint,
     pub page: WeakEntity<CalendarPage>,
 }
@@ -88,8 +91,11 @@ impl Render for Ghost {
             .shadow_lg()
             .text_caption(&style)
             .text_color(self.tint.on_solid)
-            .truncate()
-            .child(self.title.clone())
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .children(self.icon.as_ref().map(|icon| Picture::new(icon).size(px(14.))))
+            .child(div().min_w_0().truncate().child(self.title.clone()))
     }
 }
 
@@ -104,6 +110,27 @@ pub struct Landing {
 }
 
 impl CalendarPage {
+    /// Lets the events on this page glide to where they are now. `keys` are those of `shown`.
+    pub fn settling<'a>(
+        &self,
+        shown: impl IntoIterator<Item = &'a Occurrence>,
+        keys: &[u64],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Settling {
+        let spots = settling("spots", (self.view as usize, self.range().0), window, cx);
+        let dropped = self.dropped.take().and_then(|(dropped, pointer)| {
+            let is_it = |it: &Occurrence| {
+                (it.event, it.original, &it.title) == (dropped.event, dropped.original, &dropped.title)
+            };
+            Some((keys[shown.into_iter().position(is_it)?], pointer))
+        });
+        match dropped {
+            Some((key, pointer)) => spots.dropped(key, pointer),
+            None => spots,
+        }
+    }
+
     /// The moment under the pointer in the week or the day.
     fn moment_at(&self, pointer: Point<Pixels>) -> Option<DateTime> {
         let shown = self.hours.bounds();
@@ -112,10 +139,10 @@ impl CalendarPage {
         }
         let (from, to) = self.range();
         let days = (to - from).get_days();
-        let across = f32::from(pointer.x - shown.left()) - LABELS;
-        let column = (across / (f32::from(shown.size.width) - LABELS) * days as f32).floor() as i32;
+        let across = f32::from(pointer.x - shown.left()) - labels(self);
+        let column = (across / (f32::from(shown.size.width) - labels(self)) * days as f32).floor() as i32;
         let down = f32::from(pointer.y - shown.top() - self.hours.offset().y);
-        let minutes = (down / HOUR * 60.).round() as i64;
+        let minutes = (down / hour_high() * 60.).round() as i64;
         (0..days).contains(&column).then(|| minute(crate::words::days_after(from, column), minutes.clamp(0, DAY - 1)))
     }
 
@@ -149,6 +176,7 @@ pub fn take(hours: Stateful<gpui_kit::Div>, cx: &mut Context<CalendarPage>) -> S
         .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
             this.drag_to(None, cx);
             if let Some(landing) = this.landing(dragged, window.mouse_position()) {
+                this.dropped.set(Some((dragged.occurrence.clone(), None)));
                 this.move_to(&dragged.occurrence, landing.from, window, cx);
             }
         }))

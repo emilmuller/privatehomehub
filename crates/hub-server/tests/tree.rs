@@ -6,8 +6,10 @@ mod common;
 use common::{TestHub, family, refusal};
 use futures::TryStreamExt;
 use hub_client::{
-    Error, Session, fingerprint,
-    protocol::{ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Space, Tree},
+    Error, Session, Topic, fingerprint,
+    protocol::{
+        Audience, ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Tree, TreeItem,
+    },
 };
 
 fn print(content: &[u8]) -> hub_client::protocol::Bytes {
@@ -25,7 +27,7 @@ async fn send(session: &Session, content: &[u8], new: NewUpload) -> Result<File,
 
 fn new(name: &str, content: &[u8], replaces: Option<Replaces>) -> NewUpload {
     NewUpload {
-        space: Space::Household,
+        space: Audience::Home,
         parent: None,
         name: name.into(),
         mime: String::new(),
@@ -33,13 +35,16 @@ fn new(name: &str, content: &[u8], replaces: Option<Replaces>) -> NewUpload {
         content: print(content),
         modified_at: None,
         replaces,
+        history: None,
     }
 }
 
 async fn names(session: &Session, tree: &Tree) -> (Vec<String>, usize) {
     let new = session.tree(Some(&tree.cursor)).await.unwrap();
     assert!(!new.complete);
-    let mut names: Vec<_> = new.items.into_iter().map(|item| item.name).collect();
+    // While the hub does other things it may say something again, but then it is still the same.
+    let is_new = |item: &TreeItem| !tree.items.iter().any(|old| (old.id, old.revision) == (item.id, item.revision));
+    let mut names: Vec<_> = new.items.into_iter().filter(is_new).map(|item| item.name).collect();
     names.sort();
     (names, new.gone.len())
 }
@@ -48,9 +53,9 @@ async fn names(session: &Session, tree: &Tree) -> (Vec<String>, usize) {
 async fn only_what_changed() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let folder = |space, parent, name: &str| NewFolder { space, parent, name: name.into() };
-    let taxes = emil.create_folder(&folder(Space::Household, None, "Taxes")).await.unwrap();
-    let diary = emil.create_folder(&folder(Space::Private, None, "Diary")).await.unwrap();
+    let folder = |space, parent, name: &str| NewFolder { space, parent, name: name.into(), keep_out_of_photos: false };
+    let taxes = emil.create_folder(&folder(Audience::Home, None, "Taxes")).await.unwrap();
+    let diary = emil.create_folder(&folder(Audience::Private, None, "Diary")).await.unwrap();
     let letter = send(&emil, b"Dear", NewUpload { parent: Some(taxes.id), ..new("letter.txt", b"Dear", None) });
     let letter = letter.await.unwrap();
 
@@ -62,8 +67,8 @@ async fn only_what_changed() {
     assert_eq!((seen.size, seen.parent, seen.content.clone()), (4, Some(taxes.id), Some(print(b"Dear"))));
 
     // Nothing is new, and hearts and comments don't change the tree. What is somebody's own is nobody else's news.
-    anna.set_heart(letter.id, true).await.unwrap();
-    anna.add_comment(letter.id, "Nice").await.unwrap();
+    anna.set_heart(Topic::File(letter.id), true).await.unwrap();
+    anna.add_comment(Topic::File(letter.id), "Nice").await.unwrap();
     assert_eq!(names(&anna, &annas).await, (vec![], 0));
     let rename = ChangeFile { name: Some("Secrets".into()), ..Default::default() };
     emil.change_file(diary.id, &rename).await.unwrap();
@@ -72,10 +77,10 @@ async fn only_what_changed() {
 
     // What becomes private is gone for the others, with everything in it, and comes back when it is shared again.
     let to = |space, parent| ChangeFile { move_to: Some(Destination { space, parent }), ..Default::default() };
-    emil.change_file(taxes.id, &to(Space::Private, Some(diary.id))).await.unwrap();
+    emil.change_file(taxes.id, &to(Audience::Private, Some(diary.id))).await.unwrap();
     assert_eq!(names(&anna, &annas).await, (vec![], 2));
     assert_eq!(names(&emil, &emils).await, (vec!["Secrets".into(), "Taxes".into(), "letter.txt".into()], 0));
-    emil.change_file(taxes.id, &to(Space::Household, None)).await.unwrap();
+    emil.change_file(taxes.id, &to(Audience::Home, None)).await.unwrap();
     assert_eq!(names(&anna, &annas).await, (vec!["Taxes".into(), "letter.txt".into()], 0));
 
     // Trash and back, and gone for good.
@@ -122,7 +127,7 @@ async fn nobody_overwrites_somebody_else() {
     assert_eq!(refusal(old), ProblemCode::Conflict);
 
     // Deleting a folder only deletes what was seen in it.
-    let folder = NewFolder { space: Space::Household, parent: None, name: "Lists".into() };
+    let folder = NewFolder { space: Audience::Home, parent: None, name: "Lists".into(), keep_out_of_photos: false };
     let folder = emil.create_folder(&folder).await.unwrap();
     let tree = emil.tree(None).await.unwrap();
     let latest = tree.items.iter().find(|item| item.id == folder.id).unwrap().revision;

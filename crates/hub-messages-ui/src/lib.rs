@@ -1,39 +1,83 @@
 //! The screens for chats between people.
 //!
 //! - `chats` keeps up with the hub, wherever in the app people are.
-//! - What the lines of a chat are is worked out in `hub_messenger::rows`, for all kinds of apps.
-//! - `conversation` draws one chat, `bubble` what its messages are written on, `composer` where people write.
+//! - [`rows`] turns a chat into the lines people see. It draws nothing, so it can be tested without a window.
+//! - `conversation` draws one chat, `composer` where people write.
+//! - `assistants` is about those of the homes in a chat: who they are, and who wants them there.
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
-//! - `glance` is what Home shows.
+//! - `how_long` asks for how long to share where somebody is, and `whereabouts` is everybody who does. `hub-atlas-ui`
+//!   puts them on the map.
+//! - `group` is the dialog about a group, and what the rest of the app gets to know about its chat.
+//! - `person` is what the window of a person shows of it.
+//! - `places` is where everybody is, apart from the chats because it changes all the time.
+//! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files.
 
-mod bubble;
+mod assistants;
 mod chats;
 mod composer;
 mod conversation;
+mod deeds;
 mod details;
-mod emoji;
+mod emblem;
 mod faces;
-mod glance;
+mod group;
+mod group_photos;
+mod how_long;
+mod old;
 mod page;
+mod person;
 mod photo;
 mod pictures;
+mod places;
+pub mod rows;
+mod sent;
+mod share_where;
 mod start;
+mod voices;
+mod whereabouts;
 
-/// The lines of a chat, which phones show as well.
-use hub_client::messenger::{rows, words};
+pub use group::{GroupTalk, message_group};
+pub use page::{Friend, begin_message, can_write_to, friends, write_to};
+pub use person::{ShareWith, WhereIs};
+pub use places::{InShort, Steady, where_people_are};
+pub use share_where::ShareWhere;
+pub use whereabouts::{OnSharer, Sharers, SharingPill, Somebody, find_everywhere as find_people_on_map};
 
-use gpui_kit::prelude::*;
-use hub_app::Section;
+use std::sync::Arc;
+
+use gpui_kit::App;
+use hub_app::{Create, Section};
+use hub_client::messenger::ChatView;
 use hub_ui::Icon;
+
+/// Every chat as this device knows it, for whoever makes a copy. `None` while something may still be missing.
+pub fn all_chats(cx: &mut App) -> Option<Vec<Arc<ChatView>>> {
+    let chats = chats::Chats::of(cx);
+    let chats = chats.read(cx);
+    (chats.is_open() && !chats.is_catching_up()).then(|| chats.view().chats.clone())
+}
 
 /// Stays open while people go to other places in the app, so that half a sentence is still there later.
 pub const MESSAGES: Section =
     Section::new("messages", "Messages", Icon::Named("messages"), |window, cx| page::Messages::of(window, cx).into())
+        .about("Chats and calls")
         .size(980., 720.)
+        .comes_back()
         .things(page::thing)
+        .opens(page::opens)
         .finds(page::find_everywhere)
+        .takes(page::takers)
         .creates("New chat", |window, cx| {
-            page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));
+            page::Messages::of(window, cx).update(cx, |page, cx| page.start(None, window, cx));
         })
-        .glance(|_, cx| cx.new(glance::Glance::new).into())
-        .starts(|cx| drop(chats::Chats::of(cx)));
+        .also_creates(&[
+            Create::of("New meeting", |window, cx| start::NewMeeting::ask(window, cx)),
+            Create::of("New group", |window, cx| {
+                page::Messages::of(window, cx).update(cx, |page, cx| page.start_group(window, cx));
+            }),
+        ])
+        .starts(|cx| {
+            cx.set_global(group::WAYS);
+            chats::Chats::of(cx);
+            whereabouts::say_while_shared(cx);
+        });

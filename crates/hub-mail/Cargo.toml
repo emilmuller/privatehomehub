@@ -1,0 +1,64 @@
+[package]
+name = "hub-mail"
+description = "The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ammonia.workspace = true
+anyhow.workspace = true
+async-imap.workspace = true
+axum.workspace = true
+bytes.workspace = true
+css-inline.workspace = true
+data-encoding.workspace = true
+futures.workspace = true
+htmd.workspace = true
+hub-accounts.workspace = true
+hub-ai.workspace = true
+hub-calendar.workspace = true
+hub-files.workspace = true
+hub-format.workspace = true
+hub-contacts.workspace = true
+hub-home.workspace = true
+hub-index.workspace = true
+hub-internet.workspace = true
+hub-live.workspace = true
+hub-notice.workspace = true
+hub-papers.workspace = true
+hub-postgres.workspace = true
+hub-media.workspace = true
+hub-protocol.workspace = true
+hub-reader.workspace = true
+hub-sites.workspace = true
+hub-search.workspace = true
+hub-to-dos.workspace = true
+hub-web.workspace = true
+hub-wiki.workspace = true
+image.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+blake3.workspace = true
+mail-builder.workspace = true
+mail-parser.workspace = true
+markdown.workspace = true
+mail-send.workspace = true
+regex-lite.workspace = true
+roxmltree.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

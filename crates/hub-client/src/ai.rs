@@ -1,20 +1,25 @@
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use hub_protocol::{
     RestorePoint,
+    activity::ModelRequest,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ComputerCall, ComputerReady,
-        ComputerResult, Content, Conversation, ConversationChange, ConversationDetails, Found, Memory, NewConversation,
-        NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Placed, Queued,
-        Schedule, ScheduleChange,
+        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
+        BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation, ConversationChange,
+        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LookedAround, MyAiSpending, NewConversation,
+        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
+        SkillName, SkillVersion, Undone, Website,
+        browser::{BrowserNews, Glimpse, Hand, Unpack},
     },
+    projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
 };
+use jiff::Timestamp;
 use reqwest::Method;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Error, Session, hub::read, time_zone};
+use crate::{Error, Session, calendar::here, hub::read, time_zone};
 
 /// Talks to the hub's AI, see [`Session::ai`].
 #[derive(Clone)]
@@ -28,6 +33,20 @@ impl Session {
 }
 
 impl Ai {
+    /// Which model does what for the person who asks.
+    pub async fn uses(&self) -> Result<AiUses, Error> {
+        self.get("/uses").await
+    }
+
+    pub async fn choose_for_use(&self, choice: &ChooseForUse) -> Result<AiUses, Error> {
+        self.with(Method::PUT, "/uses", choice).await
+    }
+
+    /// Chooses the model for everything the AI does for this person. The default one when there is no name.
+    pub async fn choose_model(&self, model: Option<String>) -> Result<(), Error> {
+        self.with(Method::PUT, "/model", &ChooseModel { model }).await
+    }
+
     pub async fn status(&self) -> Result<AiStatus, Error> {
         self.get("/status").await
     }
@@ -41,7 +60,7 @@ impl Ai {
         self.with(Method::PUT, "/settings", settings).await
     }
 
-    /// What the AI has cost this month. Only for the owner.
+    /// What the AI has cost this month. Only for administrators.
     pub async fn spending(&self) -> Result<AiSpending, Error> {
         self.get("/spending").await
     }
@@ -49,6 +68,40 @@ impl Ai {
     /// What a provider offers. An error means that the address or the key is wrong.
     pub async fn models(&self, provider: &AiProvider) -> Result<Vec<AiOffer>, Error> {
         self.post("/models", provider).await
+    }
+
+    /// The models that this person brought for themselves, with only the fields that go for one person.
+    pub async fn own_settings(&self) -> Result<AiSettings, Error> {
+        self.get("/own/settings").await
+    }
+
+    /// The hub adds to the name of a model if the home has one that is called the same.
+    pub async fn change_own_settings(&self, settings: &AiSettings) -> Result<AiSettings, Error> {
+        self.with(Method::PUT, "/own/settings", settings).await
+    }
+
+    /// Like [`Self::models`], for a provider that is only for this person.
+    pub async fn own_models(&self, provider: &AiProvider) -> Result<Vec<AiOffer>, Error> {
+        self.post("/own/models", provider).await
+    }
+
+    pub async fn own_troubles(&self) -> Result<Vec<AiTrouble>, Error> {
+        self.get("/own/troubles").await
+    }
+
+    /// What this person has cost the home and themselves this month.
+    pub async fn my_spending(&self) -> Result<MyAiSpending, Error> {
+        self.get("/own/spending").await
+    }
+
+    /// What is wrong with the models right now. Only for administrators.
+    pub async fn troubles(&self) -> Result<Vec<AiTrouble>, Error> {
+        self.get("/troubles").await
+    }
+
+    /// Asks every model again, for when somebody has done something about it.
+    pub async fn forget_troubles(&self) -> Result<(), Error> {
+        self.with(Method::DELETE, "/troubles", &()).await
     }
 
     /// Programs on the hub's own computer that run a model.
@@ -71,11 +124,73 @@ impl Ai {
         self.get(&format!("/conversations/{id}")).await
     }
 
+    /// What a model got to read in this time, the newest first.
+    pub async fn model_requests(
+        &self,
+        conversation: Uuid,
+        since: Timestamp,
+        until: Option<Timestamp>,
+    ) -> Result<Vec<ModelRequest>, Error> {
+        let until = until.map(|until| format!("&until={until}")).unwrap_or_default();
+        self.get(&format!("/conversations/{conversation}/requests?since={since}{until}")).await
+    }
+
+    /// Exactly what a model got to read for one answer.
+    pub async fn model_request(&self, conversation: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
+        self.get(&format!("/conversations/{conversation}/answers/{answer}/request")).await
+    }
+
+    /// The page that the assistant has open for this conversation, live. It ends when its browser is closed, and is not
+    /// found as long as there is none.
+    pub async fn browser(&self, conversation: Uuid) -> Result<impl Stream<Item = Glimpse> + Send + use<>, Error> {
+        let path = format!("/ai/conversations/{conversation}/browser");
+        // A copy for later would wait for the end.
+        let bytes = self.0.send_large(Method::GET, &path, |request| request).await?.bytes_stream();
+        let begin = (Box::pin(bytes), Unpack::default());
+        Ok(futures::stream::unfold(begin, |(mut bytes, mut unpack)| async move {
+            loop {
+                match unpack.take() {
+                    Some(Glimpse::News(BrowserNews::Gone)) => return None,
+                    Some(glimpse) => return Some((glimpse, (bytes, unpack))),
+                    None => unpack.push(&bytes.next().await?.ok()?),
+                }
+            }
+        }))
+    }
+
+    /// Something large that a step in a conversation put aside, see
+    /// [`Kept`](hub_protocol::ai::record::Kept).
+    pub async fn kept(&self, conversation: Uuid, kept: Uuid) -> Result<Vec<u8>, Error> {
+        self.bytes(&format!("/ai/conversations/{conversation}/kept/{kept}")).await
+    }
+
+    /// The same for a chat between people, with the same limits as for [`Ai::chat_step`].
+    pub async fn chat_kept(&self, chat: Uuid, kept: Uuid) -> Result<Vec<u8>, Error> {
+        self.bytes(&format!("/chats/{chat}/ai/kept/{kept}")).await
+    }
+
     /// Shows a piece of an answer, after doing something with it if there is something to do. It is known by the call
     /// that made it.
     pub async fn piece(&self, conversation: Uuid, call: &str, touch: &Touch) -> Result<Look, Error> {
         let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
         self.post(&format!("/conversations/{conversation}/pieces/{call}"), &touch).await
+    }
+
+    /// What went into a step of an answer in a chat between people, and what came out. Only for chats in this home, and
+    /// not found once somebody has joined who was not there for it.
+    pub async fn chat_step(&self, chat: Uuid, call: &str) -> Result<ChatStep, Error> {
+        self.0.get(&format!("/chats/{chat}/ai/steps/{call}")).await
+    }
+
+    /// Like [`Ai::model_request`], for an answer in a chat between people. The same limits as for [`Ai::chat_step`].
+    pub async fn chat_model_request(&self, chat: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
+        self.0.get(&format!("/chats/{chat}/ai/answers/{answer}/request")).await
+    }
+
+    /// Like [`Ai::piece`], for an answer in a chat between people. The same limits as for [`Ai::chat_step`].
+    pub async fn chat_piece(&self, chat: Uuid, call: &str, touch: &Touch) -> Result<Look, Error> {
+        let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
+        self.0.post(&format!("/chats/{chat}/ai/pieces/{call}"), &touch).await
     }
 
     pub async fn start(&self, new: &NewConversation) -> Result<Conversation, Error> {
@@ -101,9 +216,41 @@ impl Ai {
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
     }
 
-    /// Says something in the one long chat with the AI. The hub finds out which conversation it belongs to.
-    pub async fn say_anywhere(&self, message: &NewMessage) -> Result<Placed, Error> {
-        self.post("/messages", message).await
+    /// Begins a new conversation with a message.
+    pub async fn begin(&self, conversation: NewConversation, message: NewMessage) -> Result<Begun, Error> {
+        self.post("/messages", &FirstWords { conversation, message }).await
+    }
+
+    /// Those of the family and those that only this person has, the newest first.
+    pub async fn projects(&self) -> Result<Vec<Project>, Error> {
+        self.get("/projects").await
+    }
+
+    pub async fn make_project(&self, new: &NewProject) -> Result<Project, Error> {
+        self.post("/projects", new).await
+    }
+
+    pub async fn change_project(&self, id: Uuid, change: &ProjectChange) -> Result<Project, Error> {
+        self.with(Method::PATCH, &format!("/projects/{id}"), change).await
+    }
+
+    /// Its conversations stay, and so does everything that belonged to it.
+    pub async fn remove_project(&self, id: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/projects/{id}"), &()).await
+    }
+
+    pub async fn project_things(&self, project: Uuid) -> Result<Vec<ProjectThing>, Error> {
+        self.get(&format!("/projects/{project}/things")).await
+    }
+
+    /// Returns everything that belongs to it now.
+    pub async fn add_to_project(&self, project: Uuid, things: Vec<Uuid>) -> Result<Vec<ProjectThing>, Error> {
+        self.post(&format!("/projects/{project}/things"), &AddThings { things }).await
+    }
+
+    /// The thing itself stays.
+    pub async fn take_out_of_project(&self, project: Uuid, thing: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/projects/{project}/things/{thing}"), &()).await
     }
 
     /// Takes back a message the AI has not seen yet.
@@ -125,17 +272,23 @@ impl Ai {
         self.post(&format!("/calls/{call}/answer"), answer).await
     }
 
-    /// Says that this computer can work, and returns what is waiting for it.
-    pub async fn computer_ready(&self, running: Vec<Uuid>) -> Result<Vec<ComputerCall>, Error> {
-        self.post("/computer/ready", &ComputerReady { running }).await
-    }
-
-    pub async fn computer_result(&self, call: Uuid, result: &ComputerResult) -> Result<(), Error> {
-        self.post(&format!("/calls/{call}/result"), result).await
+    /// What a change that waits for an answer would do by now. `clock_24` says how whoever looks writes times.
+    pub async fn preview(&self, call: Uuid, clock_24: bool) -> Result<Preview, Error> {
+        self.get(&format!("{}&clock_24={clock_24}", here(&format!("/calls/{call}/preview")))).await
     }
 
     pub async fn schedules(&self) -> Result<Vec<Schedule>, Error> {
         self.get("/schedules").await
+    }
+
+    /// Tells the AI what to keep doing. It sets up the task by itself.
+    pub async fn add_task(&self, task: &NewTask) -> Result<Schedule, Error> {
+        self.post("/schedules", task).await
+    }
+
+    /// Undoes what a task did in this conversation.
+    pub async fn undo_run(&self, conversation: Uuid) -> Result<Undone, Error> {
+        self.post(&format!("/conversations/{conversation}/undo"), &()).await
     }
 
     pub async fn change_schedule(&self, id: Uuid, change: &ScheduleChange) -> Result<Schedule, Error> {
@@ -144,6 +297,35 @@ impl Ai {
 
     pub async fn remove_schedule(&self, id: Uuid) -> Result<(), Error> {
         self.with(Method::DELETE, &format!("/schedules/{id}"), &()).await
+    }
+
+    /// What the AI noticed by itself, and how much of that this person wants.
+    pub async fn ideas(&self) -> Result<Ideas, Error> {
+        self.get("/ideas").await
+    }
+
+    /// How much the AI does without being asked in this person's own things.
+    pub async fn choose_autonomy(&self, settings: &AutonomySettings) -> Result<(), Error> {
+        self.with(Method::PUT, "/autonomy", settings).await
+    }
+
+    /// What the owner decides about that for everyone.
+    pub async fn choose_household_autonomy(&self, household: &HouseholdAutonomy) -> Result<(), Error> {
+        self.with(Method::PUT, "/autonomy/household", household).await
+    }
+
+    pub async fn answer_idea(&self, id: Uuid, answer: &Answer) -> Result<(), Error> {
+        self.post(&format!("/ideas/{id}/answer"), answer).await
+    }
+
+    /// Undoes everything that the AI did for this idea.
+    pub async fn undo_idea(&self, id: Uuid) -> Result<Undone, Error> {
+        self.post(&format!("/ideas/{id}/undo"), &()).await
+    }
+
+    /// Lets the AI look now whether there is something to do. It takes as long as a small model needs.
+    pub async fn look_around(&self) -> Result<LookedAround, Error> {
+        self.post("/ideas/look", &()).await
     }
 
     /// Newest first.
@@ -155,38 +337,34 @@ impl Ai {
         self.post("/notifications/read", &json!({ "ids": ids })).await
     }
 
-    pub async fn memories(&self) -> Result<Vec<Memory>, Error> {
-        self.get("/memories").await
+    /// Says which conversation somebody has in front of them here, or that it is none. The hub forgets it when the
+    /// connection of [`events`](Self::events) ends.
+    pub async fn looks_at(&self, conversation: Option<Uuid>) -> Result<(), Error> {
+        self.with(Method::PUT, "/in-view", &InView { conversation }).await
     }
 
-    pub async fn add_memory(&self, text: &str) -> Result<Memory, Error> {
-        self.post("/memories", &NewMemory { text: text.into() }).await
-    }
-
-    pub async fn forget(&self, memory: Uuid) -> Result<(), Error> {
-        self.with(Method::DELETE, &format!("/memories/{memory}"), &()).await
-    }
-
-    pub async fn pages(&self) -> Result<Vec<Page>, Error> {
-        self.get("/pages").await
+    /// How the AI does things, and how it behaves.
+    pub async fn skills(&self) -> Result<Vec<Skill>, Error> {
+        self.get("/skills").await
     }
 
     /// Every version there ever was, newest first.
-    pub async fn page_history(&self, page: &PageName) -> Result<Vec<PageVersion>, Error> {
-        self.post("/pages/history", page).await
+    pub async fn skill_history(&self, skill: &SkillName) -> Result<Vec<SkillVersion>, Error> {
+        self.post("/skills/history", skill).await
     }
 
-    pub async fn page_go_back(&self, to: &PageGoBack) -> Result<(), Error> {
-        self.post("/pages/go-back", to).await
+    pub async fn skill_go_back(&self, to: &SkillGoBack) -> Result<(), Error> {
+        self.post("/skills/go-back", to).await
     }
 
-    /// Lets the AI put in order what it learned, instead of waiting until it does that by itself.
-    pub async fn tidy_pages(&self) -> Result<(), Error> {
-        self.post("/pages/tidy", &()).await
+    pub async fn remove_skill(&self, skill: &SkillName) -> Result<(), Error> {
+        self.post("/skills/remove", skill).await
     }
 
-    pub async fn remove_page(&self, page: &PageName) -> Result<(), Error> {
-        self.post("/pages/remove", page).await
+    /// Lets the AI put the wikis in order now, the one of this person and the one of the family, instead of waiting until it
+    /// does that by itself.
+    pub async fn tidy(&self) -> Result<(), Error> {
+        self.post("/tidy", &()).await
     }
 
     /// What this person allowed the AI for good.
@@ -198,9 +376,34 @@ impl Ai {
         self.post("/permissions/remove", &json!({ "key": key })).await
     }
 
-    /// Searches all conversations, by words and by meaning.
-    pub async fn search(&self, query: &str) -> Result<Vec<Found>, Error> {
-        self.post("/search", &json!({ "query": query })).await
+    /// The websites that this person has signed in to for the AI.
+    pub async fn websites(&self) -> Result<Vec<Website>, Error> {
+        self.get("/websites").await
+    }
+
+    /// Opens a page to sign in on. It is used like the one of a conversation, under the id of the website.
+    pub async fn begin_sign_in(&self, address: &str) -> Result<Website, Error> {
+        self.post("/websites", &BeginSignIn { address: address.into() }).await
+    }
+
+    /// The person is done, so the AI can use the website as them from now on.
+    pub async fn end_sign_in(&self, website: Uuid) -> Result<Website, Error> {
+        self.post(&format!("/websites/{website}/done"), &()).await
+    }
+
+    /// Closes the page. Everything stays as it was before.
+    pub async fn cancel_sign_in(&self, website: Uuid) -> Result<(), Error> {
+        self.post(&format!("/websites/{website}/cancel"), &()).await
+    }
+
+    /// Signs out of a website and removes everything that is left of it on the hub.
+    pub async fn forget_website(&self, website: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/websites/{website}"), &()).await
+    }
+
+    /// Uses the page that is open in a conversation, or to sign in, in this order. Wait for it before sending more.
+    pub async fn use_page(&self, conversation: Uuid, hands: &[Hand]) -> Result<(), Error> {
+        self.post(&format!("/conversations/{conversation}/browser"), &hands).await
     }
 
     /// Earlier versions of this person's private data.
@@ -212,11 +415,16 @@ impl Ai {
         self.post(&format!("/restore-points/{restore_point}/restore"), &()).await
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         self.0.get(&format!("/ai{path}")).await
     }
 
-    async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+    async fn bytes(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let response = self.0.send(Method::GET, path, |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
         self.0.post(&format!("/ai{path}"), body).await
     }
 

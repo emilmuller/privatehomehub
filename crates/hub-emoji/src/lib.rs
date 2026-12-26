@@ -2,8 +2,7 @@
 //! other program and the AI knows what it is. How it looks comes from here, so that it is the same everywhere and sharp
 //! at small sizes: Fluent Emoji by Microsoft, and round flags.
 
-use emojis::Emoji;
-pub use emojis::Group;
+pub use emojis::{Emoji, Group};
 
 #[cfg(feature = "pictures")]
 mod pictures;
@@ -11,9 +10,9 @@ mod pictures;
 mod words;
 
 #[cfg(feature = "pictures")]
-pub use pictures::{has_picture, svg};
+pub use pictures::{has_picture, svg, svg_on_dark};
 #[cfg(feature = "pictures")]
-pub use words::{Languages, search, suggest};
+pub use words::{Languages, best, search, suggest};
 
 /// The one way to write an emoji, if this is one and nothing else.
 pub fn find(text: &str) -> Option<&'static Emoji> {

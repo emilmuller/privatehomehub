@@ -2,7 +2,11 @@
 
 use croner::parser::CronParser;
 use hub_protocol::ai::When;
-use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::TimeZone};
+use jiff::{
+    SignedDuration, Timestamp,
+    civil::{DateTime, Time},
+    tz::TimeZone,
+};
 
 pub fn zone(name: &str) -> TimeZone {
     TimeZone::get(name).unwrap_or(TimeZone::UTC)
@@ -24,13 +28,19 @@ pub fn written(at: Timestamp, zone: &TimeZone) -> String {
     format!("{} ({name})", at.to_zoned_datetime(zone.clone()).strftime("%A, %Y-%m-%d %H:%M"))
 }
 
+/// Like [`written`]. Midnight stands for a whole day, because hardly anything else begins then.
+pub fn written_briefly(at: Timestamp, zone: &TimeZone) -> String {
+    let local = zone.to_datetime(at);
+    if local.time() == Time::midnight() { local.strftime("%A, %Y-%m-%d").to_string() } else { written(at, zone) }
+}
+
 /// Reads a local time such as `2026-12-24T08:00`, or one with an offset.
 pub fn read(text: &str, zone: &TimeZone) -> Result<Timestamp, String> {
     let text = text.trim();
     if let Ok(at) = text.parse::<Timestamp>() {
         return Ok(at);
     }
-    let local: DateTime = text.parse().map_err(|_| format!("{text} is not a time such as 2026-12-24T08:00"))?;
+    let local: DateTime = text.parse().map_err(|_| format!("{text} isn't a time such as 2026-12-24T08:00"))?;
     Ok(local.to_zoned_datetime(zone.clone()).map_err(|error| error.to_string())?.timestamp())
 }
 

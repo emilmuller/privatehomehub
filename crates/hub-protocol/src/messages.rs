@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -13,12 +13,33 @@ pub struct HubInfo {
     pub claimed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What somebody may do on the hub. None of them lets anybody see what is private to somebody else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    /// Runs the hub: invites people and manages restore points.
+    /// Whoever set the hub up. An administrator whom nobody can remove, and who says who the others are.
     Owner,
+    /// Takes care of the hub: invites people, and manages its settings, updates, backups and connections.
+    Administrator,
+    /// A child whose parents look after the account. They decide who can find the child from other homes and whether
+    /// photos are searched for their face, and help when the password is lost.
+    Child,
+    /// Also what only a later hub knows about, so that an older app never offers too much.
+    #[serde(other)]
     Member,
+}
+
+impl Role {
+    /// Whether they take care of the hub.
+    pub fn is_in_charge(self) -> bool {
+        matches!(self, Self::Owner | Self::Administrator)
+    }
+}
+
+/// Makes somebody an administrator, or a member again.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct ChangeRole {
+    pub role: Role,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +67,9 @@ pub struct LinkDetails {
     pub person_name: Option<String>,
     /// Set when the link recovers an existing account.
     pub username: Option<String>,
+    /// The names of those who look after the account, if it is a child's.
+    #[serde(default)]
+    pub managed_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +80,9 @@ pub struct NewDevice {
     pub platform: String,
     /// Uncompressed P-256 public key. Every later request is signed with its private half.
     pub public_key: Bytes,
+    /// What the network layer calls it when it is not at home, so that it finds its way back from the first moment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<Bytes>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +123,31 @@ pub struct LoginStarted {
     pub response: Bytes,
 }
 
+/// How somebody begins to choose a code that gets in on this device, in place of their password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeStart {
+    pub request: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeStarted {
+    pub response: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeFinish {
+    pub upload: Bytes,
+}
+
+/// The answer to a [`LoginStart`] with a code.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeLoginStarted {
+    #[serde(flatten)]
+    pub login: LoginStarted,
+    /// How many tries are left if this code is wrong. The app finds that out by itself.
+    pub left: u8,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LoginFinish {
     pub login_id: Uuid,
@@ -106,6 +158,9 @@ pub struct LoginFinish {
 pub struct SignedIn {
     pub token: String,
     pub wrapped_account_key: Bytes,
+    /// Whether this user still has a code on this device.
+    #[serde(default)]
+    pub has_code: bool,
     pub me: Me,
 }
 
@@ -142,6 +197,32 @@ pub struct PersonSummary {
     #[serde(flatten)]
     pub person: Person,
     pub account: Option<Account>,
+    /// The day they were born, if somebody has said so.
+    #[serde(default)]
+    pub birthday: Option<Date>,
+    /// Who looks after them. Without an account, administrators can as well.
+    #[serde(default)]
+    pub carers: Vec<Uuid>,
+    /// Their account, if it was removed and can still be restored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<AccountRemoved>,
+}
+
+/// An account that nobody can sign in to any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRemoved {
+    pub username: String,
+    pub at: Timestamp,
+}
+
+impl AccountRemoved {
+    /// For so long, all that anybody can do is to restore it.
+    const DAYS: i64 = 30;
+
+    /// From then on, an administrator can delete it for good. It stays as long as nobody does.
+    pub fn can_be_deleted_from(&self) -> Timestamp {
+        self.at.saturating_add(SignedDuration::from_hours(Self::DAYS * 24)).unwrap_or(Timestamp::MAX)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +236,19 @@ pub struct NewPerson {
     pub name: String,
 }
 
+/// Everybody who looks after somebody from now on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Carers {
+    pub people: Vec<Uuid>,
+}
+
+/// Makes a link for somebody to create an account with.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct NewInvite {
+    /// Whether whoever looks after them goes on doing that.
+    pub is_child: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InviteCreated {
     pub link: String,
@@ -166,6 +260,9 @@ pub struct Device {
     pub id: Uuid,
     pub name: String,
     pub platform: String,
+    /// It only works for the assistant on its computer.
+    #[serde(default)]
+    pub is_helper: bool,
     pub signed_in_at: Timestamp,
     pub last_seen_at: Timestamp,
     /// True for the device asking.

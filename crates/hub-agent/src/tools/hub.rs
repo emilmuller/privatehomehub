@@ -1,0 +1,234 @@
+//! Does what people do in the app, see [`deeds`].
+
+use hub_protocol::{Audience, ai::Area};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+use super::{
+    Failure, Job, Output, Request, Sent, Work,
+    consent::{self, Plan},
+    cut,
+    place::{Place, Spot},
+};
+use crate::{
+    account::{Account, WorksFor},
+    deeds::{self, Deed, Effect, HubRequest, Tells},
+    secrecy::Secrecy,
+};
+
+const LONGEST_ANSWER: usize = 24_000;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct UseHubInput {
+    /// What you do, in a few words of the person's language, such as: adding Leo's football calendar. They see it.
+    what: String,
+    /// One of the names in the list.
+    action: String,
+    /// What the action takes, by name.
+    #[serde(default)]
+    input: Map<String, Value>,
+}
+
+fn deed(input: &UseHubInput) -> Result<&'static Deed, Failure> {
+    let found = deeds::find(&input.action);
+    found.ok_or_else(|| Failure(format!("There is no action called {}. Take one from the list", input.action)))
+}
+
+/// One of the [`deeds::PARTS`].
+pub struct Use<const PART: usize>;
+
+impl<const PART: usize> Job for Use<PART> {
+    type Input = UseHubInput;
+    const NAME: &'static str = deeds::PARTS[PART].tool;
+    const ABOUT: &'static str = "";
+    const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Plans);
+
+    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+        let is_open = deeds::find(&input.action).is_none_or(|deed| deed.is_harmless);
+        (!is_open).then(|| format!("The hub cannot undo {}", input.action))
+    }
+
+    fn about() -> String {
+        let part = &deeds::PARTS[PART];
+        format!(
+            "Does what people do in the app with {}, by the same rules. Use it instead of SQL. Ids come from other \
+             actions, the databases or the calendar.\n{}",
+            part.about,
+            part.list()
+        )
+    }
+
+    fn title(input: &Self::Input) -> String {
+        input.what.clone()
+    }
+
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        let deed = deed(input)?;
+        let account = &work.account;
+        let to = audience(work, &input.input).await?.map(|(_, spot)| spot);
+        let told = match &to {
+            Some(to) => Some(to.clone()),
+            None => told(work, deed, &input.input).await?,
+        };
+        // Whether it asks in any case, or only if nobody wanted it.
+        let is_sure = match (deed.effect, &told) {
+            (Effect::Looks | Effect::Mine, _) => return Ok(None),
+            // They see something that is there already and was not for them.
+            (Effect::Shared, Some(told)) => !told.may_know(account, &so_far(work, deed, &input.input).await?),
+            (Effect::Shared, None) => work.is_private(),
+            (Effect::Final, _) => true,
+        };
+        let question = format!("{}?", input.what.trim_end_matches(['.', '?', '!']));
+        let details = details(account, deed, &input.input).await?;
+        if !is_sure {
+            let knows_more = told.as_ref().is_some_and(|told| !told.may_know(account, &work.secrecy()));
+            let is_news = |told: &Spot| knows_more || !told.may_know(account, &consent::of_the_talk(account));
+            let Some(told) = told.filter(is_news) else { return Ok(None) };
+            let (who, what) = (told.who(account).await?, format!("{question}\n{details}"));
+            let plan = Plan { who: &who, what: &what, is_question: false, knows_more };
+            if consent::is_wanted(work, &[told], &plan).await? {
+                return Ok(None);
+            }
+        }
+        // Whoever says yes to showing something to one person has not said yes to showing it to everyone.
+        let to = to.map(|to| match to {
+            Spot::There(audience) => audience.to_string(),
+            new @ Spot::New(_) => new.key(account),
+        });
+        let keys = vec![["hub", deed.name].into_iter().chain(to.as_deref()).collect::<Vec<_>>().join(":")];
+        Ok(Some(Request { keys, question, details, can_always: false, always: None }))
+    }
+
+    /// Other homes keep copies of what they get to see.
+    async fn sent(_: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let deed = deed(input)?;
+        let is_about_homes = deed.name.starts_with("homes.");
+        let names_homes = input.input.get("homes").and_then(Value::as_array).is_some_and(|homes| !homes.is_empty());
+        let is_sent = deed.effect != Effect::Looks && (is_about_homes || names_homes);
+        let sent = || Sent { to: "Connected homes".into(), what: input.what.clone() };
+        Ok(if is_sent { vec![sent()] } else { vec![] })
+    }
+
+    async fn run(work: &Work, mut input: Self::Input) -> Result<Output, Failure> {
+        let deed = deed(&input)?;
+        if let Some((name, spot)) = audience(work, &input.input).await? {
+            input.input.insert(name.into(), spot.made(&work.account).await?.to_string().into());
+        }
+        let WorksFor::Person { user, .. } = &work.account.works_for else { return Err(Failure("Not here".into())) };
+        let zone = work.account.time_zone().await?;
+        if let Some(path) = deed.onto {
+            let now = look(work, deed, path, &input.input).await?.ok_or("There is no such thing")?;
+            let Value::Object(now) = now else { return Err(did_not_work(&now)) };
+            input.input = now.into_iter().chain(input.input).collect();
+        }
+        let request = deed.request(input.input, &zone).map_err(Failure)?;
+        let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
+        let (status, answer) = hands.ask(*user, request).await?;
+        if !(200..300).contains(&status) {
+            return Err(did_not_work(&answer));
+        }
+        let secrecy = match deed.private {
+            true if deed.says_who => known_to(&answer),
+            private => private.into(),
+        };
+        let answer = deed.shorten.map_or_else(|| answer.clone(), |shorten| shorten(answer.clone()));
+        let text = if answer.is_null() && deed.effect != Effect::Looks { "Done.".into() } else { answer.to_string() };
+        Ok(Output::new(cut(&text, LONGEST_ANSWER), secrecy))
+    }
+}
+
+/// Who gets to see what a deed is about, if it says so. The AI can name people and groups here as everywhere else.
+async fn audience(work: &Work, input: &Map<String, Value>) -> Result<Option<(&'static str, Spot)>, Failure> {
+    for name in ["audience", "space"] {
+        if let Some(place) = input.get(name).and_then(|who| Place::deserialize(who).ok()) {
+            return Ok(Some((name, place.find(&work.account).await?)));
+        }
+    }
+    Ok(None)
+}
+
+fn did_not_work(answer: &Value) -> Failure {
+    let why = answer["title"].as_str().or(answer.as_str()).map_or_else(|| answer.to_string(), str::to_owned);
+    Failure(format!("That failed: {why}"))
+}
+
+/// Who gets to read what the AI writes with this, if the input does not say so.
+async fn told(work: &Work, deed: &Deed, input: &Map<String, Value>) -> Result<Option<Spot>, Failure> {
+    Ok(match deed.tells {
+        Tells::Nobody => None,
+        Tells::Home => Some(Spot::HOME),
+        Tells::HomeIf(name) => {
+            let is_for_all = input.get(name).and_then(Value::as_bool).unwrap_or_default();
+            Some(if is_for_all { Spot::HOME } else { Audience::Private.into() })
+        }
+        Tells::WhoeverSeesIt(path) => {
+            let seen_by = look(work, deed, path, input).await?.as_ref().and_then(audience_of);
+            Some(seen_by.map_or(Spot::HOME, Spot::from))
+        }
+    })
+}
+
+/// Who sees something that this would show to others.
+async fn so_far(work: &Work, deed: &Deed, input: &Map<String, Value>) -> Result<Secrecy, Failure> {
+    let Some(path) = deed.so_far else { return Ok(Secrecy::Open) };
+    // Without it there is nothing to show either.
+    Ok(look(work, deed, path, input).await?.map_or(Secrecy::Open, |answer| known_to(&answer)))
+}
+
+/// What the hub answers this person there. Nothing if there is no such thing.
+async fn look(
+    work: &Work,
+    deed: &Deed,
+    path: &'static str,
+    input: &Map<String, Value>,
+) -> Result<Option<Value>, Failure> {
+    let WorksFor::Person { user, .. } = &work.account.works_for else { return Ok(None) };
+    let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
+    let look = Deed { method: "GET", path, ..*deed };
+    let request = HubRequest { body: None, ..look.request(input.clone(), "UTC").map_err(Failure)? };
+    let (status, answer) = hands.ask(*user, request).await?;
+    match status {
+        200..300 => Ok(Some(answer)),
+        404 => Ok(None),
+        _ => Err(did_not_work(&answer)),
+    }
+}
+
+/// Who sees something, if it says so.
+fn audience_of(one: &Value) -> Option<Audience> {
+    ["audience", "space"].iter().find_map(|name| one[*name].as_str()?.parse().ok())
+}
+
+/// Who may know an answer in which each thing says who sees it.
+fn known_to(answer: &Value) -> Secrecy {
+    let all = match answer {
+        Value::Array(all) => all.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    let audiences: Option<Vec<Audience>> = all.iter().map(audience_of).collect();
+    audiences.map_or(Secrecy::Own, |all| all.into_iter().collect())
+}
+
+/// What exactly would happen, for whoever has to say yes. The AI wrote the question, and the hub writes this.
+async fn details(account: &Account, deed: &Deed, input: &Map<String, Value>) -> Result<String, Failure> {
+    let (people, groups) = (account.home.home.people().await?, account.groups.names().await?);
+    // An id says nothing to them.
+    let named = |text: &str| {
+        let id: Uuid = text.parse().ok()?;
+        let person = people.iter().find(|person| person.id == id).map(|person| person.name.clone());
+        person.or_else(|| groups.all().iter().any(|group| group.id == id).then(|| groups.who(Audience::Circle(id))))
+    };
+    let mut lines = vec![format!("{} ({})", deed.about, deed.name)];
+    lines.extend(input.iter().map(|(name, value)| {
+        let texts: Option<Vec<String>> = match value {
+            Value::String(text) => Some(vec![named(text).unwrap_or_else(|| text.clone())]),
+            Value::Array(all) => all.iter().map(|one| named(one.as_str()?)).collect(),
+            _ => None,
+        };
+        format!("{name}: {}", texts.map_or_else(|| value.to_string(), |texts| texts.join(", ")))
+    }));
+    Ok(lines.join("\n"))
+}

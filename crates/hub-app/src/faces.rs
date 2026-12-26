@@ -1,7 +1,7 @@
 //! Keeps the pictures of people as they are on the hub.
 //!
 //! The pictures of the people who use this computer are also in a folder, so that the page to sign in can show them.
-//! Those of everybody else are only in memory, and go when whoever is signed in leaves.
+//! Those of everybody else, also of people in other homes, are only in memory, and go when whoever is signed in leaves.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -13,7 +13,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Global};
 use hub_client::{
     Error,
-    protocol::{HubKey, PersonPicture},
+    protocol::{
+        HubKey, PersonPicture,
+        homes::{HOMES, Homes},
+    },
 };
 use hub_ui::{Face, Faces};
 use uuid::Uuid;
@@ -23,6 +26,8 @@ use crate::{Account, Loaded, folder, online};
 /// The pictures on the hub of whoever is signed in.
 struct Looks {
     pictures: Loaded<Vec<PersonPicture>>,
+    /// With the people of other homes, whom the hub knows by ids of its own.
+    homes: Loaded<Homes>,
     /// Which version of whose picture is shown, or on its way.
     shown: HashMap<Uuid, String>,
 }
@@ -60,8 +65,14 @@ pub(crate) fn follow(cx: &mut App) {
             |this: &mut Looks| &mut this.pictures,
             |session| async move { session.pictures().await },
         );
+        Loaded::follow(
+            cx,
+            &[HOMES],
+            |this: &mut Looks| &mut this.homes,
+            |session| async move { session.homes().await },
+        );
         cx.observe_self(Looks::show).detach();
-        Looks { pictures: Loaded::Loading, shown: HashMap::new() }
+        Looks { pictures: Loaded::Loading, homes: Loaded::Loading, shown: HashMap::new() }
     });
     cx.set_global(TheLooks(looks));
 }
@@ -90,7 +101,13 @@ impl Looks {
         let Account { session, me } = cx.global::<Account>().clone();
         let hub = session.hub().key();
 
-        let have: HashSet<Uuid> = pictures.iter().map(|picture| picture.person).collect();
+        let homes = self.homes.ready().map(|homes| homes.homes.as_slice()).unwrap_or_default();
+        let elsewhere = homes
+            .iter()
+            .flat_map(|home| &home.people)
+            .filter_map(|person| Some((PersonPicture { person: person.id, version: person.picture.clone()? }, true)));
+        let pictures: Vec<_> = pictures.into_iter().map(|picture| (picture, false)).chain(elsewhere).collect();
+        let have: HashSet<Uuid> = pictures.iter().map(|(picture, _)| picture.person).collect();
         let kept = on_this_computer().into_iter().filter(|(person, _)| file(hub, *person).is_some_and(|f| f.exists()));
         let known: HashSet<Uuid> = kept.map(|(person, _)| person).chain(self.shown.keys().copied()).collect();
         for person in known.difference(&have) {
@@ -99,7 +116,7 @@ impl Looks {
             Faces::set(*person, None, cx);
         }
 
-        for PersonPicture { person, version } in pictures {
+        for (PersonPicture { person, version }, is_elsewhere) in pictures {
             if self.shown.get(&person) == Some(&version) {
                 continue;
             }
@@ -107,7 +124,10 @@ impl Looks {
             let session = session.clone();
             let keep = file(hub, person).filter(|file| person == me.person.id || file.exists());
             let answer = online(cx, async move {
-                let picture = session.picture(person).await?;
+                let picture = match is_elsewhere {
+                    true => session.picture_elsewhere(person).await?,
+                    false => session.picture(person).await?,
+                };
                 let read = move || {
                     let face = Face::new(&picture).map_err(io::Error::other)?;
                     if let Some(file) = keep

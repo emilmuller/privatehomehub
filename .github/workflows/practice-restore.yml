@@ -1,0 +1,95 @@
+name: Practice restore
+
+# Loses a made-up home on one system and restores it on another, because a family rarely buys the same computer again.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nobody builds here twice, and all of it has to fit on the disk.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  lose:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows, on: windows-2025 }
+          - { system: linux, on: ubuntu-24.04 }
+          - { system: linux-arm, on: ubuntu-24.04-arm }
+    name: lose a home on ${{ matrix.system }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get PostgreSQL
+        run: .github/get-postgres.sh
+
+      - name: Build a hub with a made-up family
+        run: |
+          cargo build --locked --bin homehub-test-home
+          mkdir program
+          cp target/debug/homehub-test-home* program/
+          rm -f program/*.d program/*.pdb
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-${{ matrix.system }}
+          path: program
+          retention-days: 1
+
+      - name: Back up the home
+        run: program/homehub-test-home --data home --practice-backup lost
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lost-on-${{ matrix.system }}
+          path: lost
+          include-hidden-files: true
+          retention-days: 1
+
+  restore:
+    needs: lose
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { from: windows, system: linux, on: ubuntu-24.04 }
+          - { from: windows, system: linux-arm, on: ubuntu-24.04-arm }
+          - { from: linux, system: windows, on: windows-2025 }
+          - { from: linux-arm, system: linux, on: ubuntu-24.04 }
+    name: restore from ${{ matrix.from }} on ${{ matrix.system }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get PostgreSQL
+        run: .github/get-postgres.sh
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: program-${{ matrix.system }}
+          path: program
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: lost-on-${{ matrix.from }}
+          path: lost
+
+      - name: Restore the home and compare everything
+        run: |
+          chmod +x program/homehub-test-home*
+          program/homehub-test-home --data home --practice-restore-from lost

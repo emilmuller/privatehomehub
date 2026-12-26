@@ -7,96 +7,132 @@ use crate::{
     read::{Color, Corner, Form, Icon, Paint, Point, Shape},
 };
 
-/// How opaque the breath of color in an action is.
+/// How opaque the breath of color in the lines is.
 const WASH: f32 = 0.16;
+/// The middle of the grid, across and down.
+pub const MIDDLE: f32 = 12.;
 
 pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, layer: Layer) -> String {
-    let shapes: Vec<_> = icon.shapes.iter().filter(|shape| (shape.from..shape.below).contains(&pixels)).collect();
+    let has_room = |shape: &&Shape| (shape.from..shape.below).contains(&pixels);
     let mut canvas = Canvas { pixels, defs: String::new(), drawn: String::new() };
-    // The parts of an action hang together, so they share a grid. Those of a thing lie on top of each other.
-    let actions: Vec<_> = shapes.iter().copied().filter(|shape| !matches!(shape.paint, Paint::Color(_))).collect();
-    let action = Grid::new(&actions, pixels, line(pixels));
-    let mut behind = String::new();
-    for (number, shape) in shapes.iter().enumerate() {
-        match shape.paint {
-            Paint::Color(name) => {
-                let color = colors[name];
-                let closed = shape.form.is_closed();
-                let wide = match shape.width {
-                    Some(wide) => stroke(wide * pixels as f32 / 24.),
-                    None if closed => 0.,
-                    None => stroke(1.5 * pixels as f32 / 24.),
-                };
-                let path = Grid::new(&[shape], pixels, wide).path(&shape.form);
-                let outline = if wide > 0. {
-                    format!(r#"<path d="{path}" fill="none" stroke-width="{wide}" "#)
-                } else {
-                    format!(r#"<path d="{path}" stroke="none" "#)
-                };
-                let kind = if wide > 0. { "stroke" } else { "fill" };
-                match layer {
-                    Layer::Colors => {
-                        // Too small a shadow only looks like dirt.
-                        if shape.front && pixels >= 20 {
-                            canvas.shadow(number, &behind, &outline, kind);
-                        }
-                        canvas.color(number, color, &outline, kind);
-                        let _ = write!(behind, r##"{outline}{kind}="#fff"/>"##);
-                    }
-                    Layer::Shape if (shape.hole || color.is_light && !shape.front) && !behind.is_empty() => {
-                        canvas.cut(number, &format!(r##"{outline}{kind}="#000"/>"##));
-                    }
-                    Layer::Shape => {
-                        if shape.front {
-                            let gap = wide + 2. * (pixels as f32 / 16.).round().max(1.);
-                            let filled = if wide > 0. { "none" } else { "#000" };
-                            canvas.cut(
-                                number,
-                                &format!(r##"<path d="{path}" fill="{filled}" stroke="#000" stroke-width="{gap}"/>"##),
-                            );
-                        }
-                        let _ = write!(canvas.drawn, r##"{outline}{kind}="#000"/>"##);
-                        behind.push_str(&outline);
-                    }
-                    Layer::Ink | Layer::Accent => {}
-                }
-            }
-            paint => {
-                let filled = shape.solid && shape.form.is_closed();
-                let path = match shape.form {
-                    Form::Circle { center, radius } if filled => action.dot(center, radius),
-                    _ => action.path(&shape.form),
-                };
-                if shape.front {
-                    let gap = action.line + 2. * (action.line * 0.9).max(1.).round();
-                    let filled = if shape.form.is_closed() { "#000" } else { "none" };
-                    canvas.cut(
-                        number,
-                        &format!(r##"<path d="{path}" fill="{filled}" stroke="#000" stroke-width="{gap}"/>"##),
-                    );
-                }
-                if shape.wash && layer == Layer::Accent {
-                    let _ =
-                        write!(canvas.drawn, r##"<path d="{path}" fill="#000" fill-opacity="{WASH}" stroke="none"/>"##);
-                }
-                let is_here = match layer {
-                    Layer::Ink => paint == Paint::Ink,
-                    Layer::Accent => paint == Paint::Accent,
-                    Layer::Shape | Layer::Colors => true,
-                };
-                if is_here {
-                    // Something filled is as large as it was drawn, so it has no line around it.
-                    let look = if filled { r##"fill="#000" stroke="none""## } else { "" };
-                    let _ = write!(canvas.drawn, r#"<path d="{path}" {look}/>"#);
-                }
+    let mut wide = 0.;
+    match layer {
+        Layer::Colors if icon.has_colors() => {
+            in_colors(icon.painted().filter(|(shape, _)| has_room(shape)), colors, &mut canvas);
+        }
+        Layer::Part(number) | Layer::PartLight(number) => {
+            if let Some((shape, _)) = icon.painted().nth(number).filter(|(shape, _)| has_room(shape)) {
+                let middle = shape.form.middle();
+                let form = shape.form.clone().moved(MIDDLE - middle.x, MIDDLE - middle.y);
+                let outline = Outline::of(&Shape { form, ..shape.clone() }, pixels);
+                canvas.mask(&outline, matches!(layer, Layer::PartLight(_)));
             }
         }
+        _ => wide = in_lines(&icon.shapes.iter().filter(has_room).collect::<Vec<_>>(), layer, &mut canvas),
     }
     let Canvas { defs, drawn, .. } = canvas;
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}" viewBox="0 0 {pixels} {pixels}" fill="none" stroke="#000" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"><defs>{defs}</defs>{drawn}</svg>"##,
-        action.line
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}" viewBox="0 0 {pixels} {pixels}" fill="none" stroke="#000" stroke-width="{wide}" stroke-linecap="round" stroke-linejoin="round"><defs>{defs}</defs>{drawn}</svg>"##,
     )
+}
+
+/// The painted version, for places where an icon is large.
+fn in_colors<'a>(
+    shapes: impl Iterator<Item = (&'a Shape, &'static str)>,
+    colors: &HashMap<&'static str, Color>,
+    canvas: &mut Canvas,
+) {
+    let pixels = canvas.pixels;
+    let mut behind = String::new();
+    for (number, (shape, color)) in shapes.enumerate() {
+        let outline = Outline::of(shape, pixels);
+        // Too small a shadow only looks like dirt.
+        if shape.front && pixels >= 20 {
+            canvas.shadow(number, &behind, &outline);
+        }
+        canvas.color(number, &colors[color].both(), &outline);
+        behind.push_str(&outline.in_color("#fff"));
+    }
+}
+
+/// A painted shape without its color.
+pub struct Outline {
+    /// Whether the color goes on its line or on what is in it.
+    is_line: bool,
+    wide: f32,
+    /// Where it goes.
+    form: String,
+    /// The beginning of its drawing, without a color.
+    path: String,
+}
+
+impl Outline {
+    pub fn of(shape: &Shape, pixels: u32) -> Self {
+        let wide = match shape.width {
+            Some(wide) => stroke(wide * pixels as f32 / 24.),
+            None if shape.form.is_closed() => 0.,
+            None => stroke(1.5 * pixels as f32 / 24.),
+        };
+        // Shapes lie on top of each other, so each goes to whole pixels by itself.
+        let path = Grid::new(&[shape], pixels, wide).path(&shape.form);
+        let is_line = wide > 0.;
+        let look =
+            if is_line { format!(r#"fill="none" stroke-width="{wide}""#) } else { r#"stroke="none""#.to_owned() };
+        Self { is_line, wide, path: format!(r#"<path d="{path}" {look}"#), form: path }
+    }
+
+    pub fn in_color(&self, color: &str) -> String {
+        format!(r#"{} {}="{color}"/>"#, self.path, if self.is_line { "stroke" } else { "fill" })
+    }
+
+    pub fn is_line(&self) -> bool {
+        self.is_line
+    }
+
+    /// Only the line around it.
+    pub fn edge(&self, color: &str, wide: f32) -> String {
+        format!(r#"<path d="{}" stroke="{color}" stroke-width="{wide}"/>"#, self.form)
+    }
+
+    /// The same shape in black, larger by half of this on all sides.
+    pub fn wider(&self, more: f32) -> String {
+        let fill = if self.is_line { "none" } else { "#000" };
+        format!(r##"<path d="{}" fill="{fill}" stroke="#000" stroke-width="{}"/>"##, self.form, self.wide + more)
+    }
+}
+
+/// The version of lines, for places next to words. Returns how wide the lines are.
+fn in_lines(shapes: &[&Shape], layer: Layer, canvas: &mut Canvas) -> f32 {
+    let shapes: Vec<_> =
+        shapes.iter().copied().filter(|shape| matches!(shape.paint, Paint::Ink | Paint::Accent)).collect();
+    // The parts hang together, so they share a grid.
+    let grid = Grid::new(&shapes, canvas.pixels, line(canvas.pixels));
+    for (number, shape) in shapes.iter().enumerate() {
+        let filled = shape.solid && shape.form.is_closed();
+        let path = match shape.form {
+            Form::Circle { center, radius } if filled => grid.dot(center, radius),
+            _ => grid.path(&shape.form),
+        };
+        if shape.front {
+            let gap = grid.line + 2. * (grid.line * 0.9).max(1.).round();
+            let inside = if shape.form.is_closed() { "#000" } else { "none" };
+            canvas.cut(number, &format!(r##"<path d="{path}" fill="{inside}" stroke="#000" stroke-width="{gap}"/>"##));
+        }
+        if shape.wash && layer == Layer::Accent {
+            let _ = write!(canvas.drawn, r##"<path d="{path}" fill="#000" fill-opacity="{WASH}" stroke="none"/>"##);
+        }
+        let is_here = match layer {
+            Layer::Ink => shape.paint == Paint::Ink,
+            Layer::Accent => shape.paint == Paint::Accent,
+            Layer::Shape | Layer::Colors | Layer::Part(_) | Layer::PartLight(_) => true,
+        };
+        if is_here {
+            // Something filled is as large as it was drawn, so it has no line around it.
+            let look = if filled { r##"fill="#000" stroke="none""## } else { "" };
+            let _ = write!(canvas.drawn, r#"<path d="{path}" {look}/>"#);
+        }
+    }
+    grid.line
 }
 
 struct Canvas {
@@ -117,8 +153,9 @@ impl Canvas {
     }
 
     /// Lets a shape throw a soft shadow, but only on what is behind it.
-    fn shadow(&mut self, number: usize, behind: &str, outline: &str, kind: &str) {
+    fn shadow(&mut self, number: usize, behind: &str, outline: &Outline) {
         let pixels = self.pixels;
+        let outline = outline.in_color("#0b1630");
         let (soft, down) = (pixels as f32 / 28., pixels as f32 / 40.);
         let _ = write!(
             self.defs,
@@ -126,22 +163,33 @@ impl Canvas {
         );
         let _ = write!(
             self.drawn,
-            r##"<g mask="url(#s{number})"><g filter="url(#b{number})" opacity=".42"><g transform="translate(0 {down})">{outline}{kind}="#0a1a4a"/></g></g></g>"##,
+            r##"<g mask="url(#s{number})"><g filter="url(#b{number})" opacity=".3"><g transform="translate(0 {down})">{outline}</g></g></g>"##,
         );
     }
 
-    fn color(&mut self, number: usize, color: Color, outline: &str, kind: &str) {
+    fn color(&mut self, number: usize, [from, to]: &[String; 2], outline: &Outline) {
+        let stops = format!(r#"<stop stop-color="{from}"/><stop offset="1" stop-color="{to}"/>"#);
+        self.gradient(number, &stops, outline);
+    }
+
+    /// Draws a shape without a color, for whoever gives it one. If it `fades`, there is less of it where its first color
+    /// gives way to the second.
+    fn mask(&mut self, outline: &Outline, fades: bool) {
+        if fades {
+            self.gradient(0, r#"<stop/><stop offset="1" stop-opacity="0"/>"#, outline);
+        } else {
+            self.drawn.push_str(&outline.in_color("#000"));
+        }
+    }
+
+    fn gradient(&mut self, number: usize, stops: &str, outline: &Outline) {
         // A straight line has no height of its own, so its color goes over the whole icon.
-        let across = match kind {
-            "stroke" => format!(r#"gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="{0}" y2="{0}""#, self.pixels),
-            _ => r#"x1=".15" y1="0" x2=".85" y2="1""#.to_owned(),
+        let across = match outline.is_line {
+            true => format!(r#"gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="{0}" y2="{0}""#, self.pixels),
+            false => r#"x1=".15" y1="0" x2=".85" y2="1""#.to_owned(),
         };
-        let Color { from, to, .. } = color;
-        let _ = write!(
-            self.defs,
-            r#"<linearGradient id="c{number}" {across}><stop stop-color="{from}"/><stop offset="1" stop-color="{to}"/></linearGradient>"#,
-        );
-        let _ = write!(self.drawn, r#"{outline}{kind}="url(#c{number})"/>"#);
+        let _ = write!(self.defs, r#"<linearGradient id="c{number}" {across}>{stops}</linearGradient>"#);
+        self.drawn.push_str(&outline.in_color(&format!("url(#c{number})")));
     }
 }
 
@@ -167,7 +215,7 @@ struct Grid {
 
 impl Grid {
     fn new(shapes: &[&Shape], pixels: u32, line: f32) -> Self {
-        let is_action = shapes.iter().all(|shape| !matches!(shape.paint, Paint::Color(_)));
+        let is_action = shapes.iter().all(|shape| matches!(shape.paint, Paint::Ink | Paint::Accent));
         // The area that is used is as wide as needed for a line in its middle to begin where a pixel begins. Shapes in
         // a color have an edge there instead.
         let used = pixels as f32 - if is_action { (pixels as f32 - line).rem_euclid(2.) } else { (pixels % 2) as f32 };
@@ -324,7 +372,7 @@ fn round_shape(center: Point, r: f32) -> String {
 }
 
 impl Form {
-    fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         match self {
             Self::Line { closed, .. } | Self::Curve { closed, .. } => *closed,
             Self::Circle { .. } | Self::Gear { .. } => true,

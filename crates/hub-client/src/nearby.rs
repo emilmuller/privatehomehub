@@ -3,37 +3,22 @@
 //! Anybody on the network can claim to be a hub. That does no harm: a hub proves with every connection that it holds
 //! its key, and signing in proves that it is the right one.
 
-use std::{
-    collections::HashSet,
-    sync::{Mutex, OnceLock},
-    time::Duration,
-};
+use std::{collections::HashSet, sync::Mutex, time::Duration};
 
-use futures::{Stream, StreamExt, stream::BoxStream};
+use futures::{Stream, StreamExt};
 use hub_protocol::HubKey;
 
 use crate::Hub;
 
 /// Somebody who says that they are a hub.
-#[derive(Debug, Clone)]
-pub struct Sighting {
-    key: HubKey,
-    addresses: Vec<String>,
-}
-
-/// Looks for hubs, for as long as the stream is read.
-type Search = Box<dyn Fn() -> BoxStream<'static, Sighting> + Send + Sync>;
-
-static SEARCH: OnceLock<Search> = OnceLock::new();
-
-/// Phones only let their own search look around the network. An app on one passes it on with this, once, at its start.
-pub fn look_around_with(search: impl Fn() -> BoxStream<'static, Sighting> + Send + Sync + 'static) {
-    let _ = SEARCH.set(Box::new(search));
+pub(crate) struct Sighting {
+    pub key: HubKey,
+    pub addresses: Vec<String>,
 }
 
 impl Sighting {
-    /// `key` is what they publish next to their addresses, as [`NEARBY_KEY`](hub_protocol::NEARBY_KEY).
-    pub fn new(key: &str, addresses: impl IntoIterator<Item = String>, port: u16) -> Option<Self> {
+    /// `key` is what they publish next to their addresses.
+    fn new(key: &str, addresses: impl IntoIterator<Item = String>, port: u16) -> Option<Self> {
         let addresses: Vec<_> = addresses.into_iter().map(|address| format!("{address}:{port}")).collect();
         (!addresses.is_empty()).then_some(Self { key: key.parse().ok()?, addresses })
     }
@@ -57,27 +42,14 @@ pub(crate) async fn whereabouts(key: HubKey, patience: Duration) -> Option<Vec<S
     Some(sighting.addresses)
 }
 
-fn sightings() -> BoxStream<'static, Sighting> {
-    if let Some(search) = SEARCH.get() {
-        return search();
-    }
+fn sightings() -> impl Stream<Item = Sighting> + Send {
     system::sightings().unwrap_or_else(|error| {
         tracing::warn!(%error, "hubs on this network cannot be found");
         futures::stream::empty().boxed()
     })
 }
 
-/// See [`look_around_with`].
-#[cfg(any(target_os = "android", target_os = "ios"))]
-mod system {
-    use futures::stream::BoxStream;
-
-    pub fn sightings() -> Result<BoxStream<'static, super::Sighting>, &'static str> {
-        Err("the app has to look around with the search of the phone")
-    }
-}
-
-#[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
+#[cfg(not(windows))]
 mod system {
     use futures::{StreamExt, stream::BoxStream};
     use hub_protocol::{NEARBY, NEARBY_KEY};

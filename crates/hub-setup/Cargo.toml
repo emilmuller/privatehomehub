@@ -1,0 +1,32 @@
+[package]
+name = "hub-setup"
+description = "Puts the app and the hub onto computers, and takes them away again"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+dirs.workspace = true
+flate2.workspace = true
+hub-keeper.workspace = true
+hub-protocol.workspace = true
+hub-release.workspace = true
+russh.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+self-replace.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
+    "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging",
+] }
+windows-registry.workspace = true
+
+[lints]
+workspace = true

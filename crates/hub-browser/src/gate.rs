@@ -1,10 +1,14 @@
 //! The only way out for the browser.
 //!
 //! The hub stands inside the home network, and a web page could send the browser to the router or to other devices at
-//! home. So the browser does not look up names or open connections by itself. It asks this proxy, which only leads to
-//! the public internet.
+//! home. So the browser does not look up names or open connections by itself. It asks this proxy, which knows how far
+//! the pages of one conversation may reach.
 
-use std::{io, net::SocketAddr};
+use std::{
+    io,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use hub_internet::find_public;
 use tokio::{
@@ -16,8 +20,48 @@ use url::Url;
 
 const LONGEST_HEAD: usize = 64 * 1024;
 
+/// How far pages may reach. Other devices at home are never part of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// Programs that run on this very computer, for somebody who is making a website on it.
+    pub this_computer: bool,
+    pub internet: Internet,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Internet {
+    Everywhere,
+    /// Only these hosts.
+    Only(Vec<String>),
+}
+
+impl Reach {
+    /// Everything on the public internet, and nothing at home.
+    pub const PUBLIC: Self = Self { this_computer: false, internet: Internet::Everywhere };
+
+    fn allows(&self, host: &str) -> bool {
+        match &self.internet {
+            Internet::Everywhere => true,
+            Internet::Only(hosts) => hosts.iter().any(|known| known.eq_ignore_ascii_case(host)),
+        }
+    }
+}
+
+/// Whether this leads to the computer it is asked on. Browsers send every name under `localhost` there.
+pub fn is_this_computer(host: &str) -> bool {
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost" || host.ends_with(".localhost") || host.parse().is_ok_and(|ip: IpAddr| ip.is_loopback())
+}
+
+struct Rules {
+    reach: Reach,
+    /// Hosts that a page asked for and did not get, since somebody last looked.
+    refused: Vec<String>,
+}
+
 pub struct Gate {
     pub address: SocketAddr,
+    rules: Arc<Mutex<Rules>>,
     task: JoinHandle<()>,
 }
 
@@ -28,27 +72,41 @@ impl Drop for Gate {
 }
 
 impl Gate {
-    /// `only_public` is only ever false in tests, which run their web server on the same computer.
-    pub async fn open(only_public: bool) -> io::Result<Self> {
+    pub async fn open(reach: Reach) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
+        let rules = Arc::new(Mutex::new(Rules { reach, refused: Vec::new() }));
+        let mine = rules.clone();
         let task = tokio::spawn(async move {
             loop {
                 if let Ok((stream, _)) = listener.accept().await {
+                    let rules = mine.clone();
                     tokio::spawn(async move {
-                        if let Err(error) = lead(stream, only_public).await {
+                        if let Err(error) = lead(stream, &rules).await {
                             tracing::debug!("The browser could not open something: {error}");
                         }
                     });
                 }
             }
         });
-        Ok(Self { address, task })
+        Ok(Self { address, rules, task })
+    }
+
+    pub fn reach(&self) -> Reach {
+        self.rules.lock().unwrap_or_else(PoisonError::into_inner).reach.clone()
+    }
+
+    pub fn set_reach(&self, reach: Reach) {
+        self.rules.lock().unwrap_or_else(PoisonError::into_inner).reach = reach;
+    }
+
+    pub fn take_refused(&self) -> Vec<String> {
+        std::mem::take(&mut self.rules.lock().unwrap_or_else(PoisonError::into_inner).refused)
     }
 }
 
 /// Connects one request with where it wants to go.
-async fn lead(mut browser: TcpStream, only_public: bool) -> io::Result<()> {
+async fn lead(mut browser: TcpStream, rules: &Mutex<Rules>) -> io::Result<()> {
     let mut head = Vec::new();
     let end = loop {
         if browser.read_buf(&mut head).await? == 0 {
@@ -58,7 +116,7 @@ async fn lead(mut browser: TcpStream, only_public: bool) -> io::Result<()> {
             break end + 4;
         }
         if head.len() > LONGEST_HEAD {
-            return refuse(browser, "431 Request Header Fields Too Large").await;
+            return refuse(browser, "431 Request Header Fields Too Large", "").await;
         }
     };
     let rest = head.split_off(end);
@@ -66,15 +124,16 @@ async fn lead(mut browser: TcpStream, only_public: bool) -> io::Result<()> {
     let (first, headers) = text.split_once("\r\n").unwrap_or((&text, ""));
     let mut words = first.split(' ');
     let (Some(method), Some(target)) = (words.next(), words.next()) else {
-        return refuse(browser, "400 Bad Request").await;
+        return refuse(browser, "400 Bad Request", "").await;
     };
 
     if method == "CONNECT" {
         let Ok(url) = Url::parse(&format!("https://{target}")) else {
-            return refuse(browser, "400 Bad Request").await;
+            return refuse(browser, "400 Bad Request", "").await;
         };
-        let Some(mut site) = connect(&url, only_public).await else {
-            return refuse(browser, "502 Bad Gateway").await;
+        let mut site = match connect(&url, rules).await {
+            Ok(site) => site,
+            Err(why) => return refuse(browser, "502 Bad Gateway", &why).await,
         };
         browser.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await?;
         site.write_all(&rest).await?;
@@ -84,10 +143,11 @@ async fn lead(mut browser: TcpStream, only_public: bool) -> io::Result<()> {
 
     // Without encryption the whole address stands in the first line, and the website expects only its path.
     let Some(url) = Url::parse(target).ok().filter(|url| url.scheme() == "http") else {
-        return refuse(browser, "400 Bad Request").await;
+        return refuse(browser, "400 Bad Request", "").await;
     };
-    let Some(mut site) = connect(&url, only_public).await else {
-        return refuse(browser, "502 Bad Gateway").await;
+    let mut site = match connect(&url, rules).await {
+        Ok(site) => site,
+        Err(why) => return refuse(browser, "502 Bad Gateway", &why).await,
     };
     let query = url.query().map(|query| format!("?{query}")).unwrap_or_default();
     // One request for each connection, because the next one may be for somewhere else.
@@ -103,18 +163,32 @@ async fn lead(mut browser: TcpStream, only_public: bool) -> io::Result<()> {
     Ok(())
 }
 
-async fn connect(url: &Url, only_public: bool) -> Option<TcpStream> {
-    let host = url.host_str()?.trim_matches(['[', ']']);
-    let port = url.port_or_known_default()?;
-    let found: Vec<SocketAddr> = if only_public {
-        find_public(host, port).await.ok()?
-    } else {
-        tokio::net::lookup_host((host, port)).await.ok()?.collect()
-    };
+/// Says in words what is wrong when it does not work.
+async fn connect(url: &Url, rules: &Mutex<Rules>) -> Result<TcpStream, String> {
+    let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+    let port = url.port_or_known_default().unwrap_or(80);
+    let reach = rules.lock().unwrap_or_else(PoisonError::into_inner).reach.clone();
+    if reach.this_computer && is_this_computer(host) {
+        // Some programs only listen on one of the two.
+        let both =
+            [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port))];
+        let nobody =
+            |_| format!("Connection refused by {host}:{port}. The program isn't running, or hasn't started yet.");
+        return TcpStream::connect(both.as_slice()).await.map_err(nobody);
+    }
+    if !reach.allows(host) {
+        let mut rules = rules.lock().unwrap_or_else(PoisonError::into_inner);
+        if !rules.refused.iter().any(|known| known == host) {
+            rules.refused.push(host.into());
+        }
+        return Err(format!("Access to {host} isn't allowed on this page."));
+    }
+    let found = find_public(host, port).await.map_err(|_| format!("{host} can't be found on the internet."))?;
     // The address that was checked is the one that is used, so a name cannot lead somewhere else a moment later.
-    TcpStream::connect(found.as_slice()).await.ok()
+    TcpStream::connect(found.as_slice()).await.map_err(|_| format!("{host} isn't responding."))
 }
 
-async fn refuse(mut browser: TcpStream, why: &str) -> io::Result<()> {
-    browser.write_all(format!("HTTP/1.1 {why}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await
+async fn refuse(mut browser: TcpStream, status: &str, why: &str) -> io::Result<()> {
+    let head = format!("HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n");
+    browser.write_all(format!("{head}Content-Length: {}\r\n\r\n{why}", why.len()).as_bytes()).await
 }

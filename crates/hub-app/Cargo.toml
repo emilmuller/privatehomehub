@@ -11,13 +11,22 @@ dirs.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-client.workspace = true
+hub-colors.workspace = true
+hub-extras.workspace = true
+hub-release.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true
+keepawake.workspace = true
+rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_UI_Shell"] }
+windows-registry.workspace = true
 
 [lints]
 workspace = true

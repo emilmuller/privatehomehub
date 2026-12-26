@@ -1,27 +1,32 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Section, failure, online};
+use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Part, Section, failure, online};
 use hub_client::{
     Error,
-    protocol::{Role, StartByItself, clean_name},
+    protocol::{AWAY, StartByItself, clean_name},
 };
-use hub_ui::{
-    ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, Segmented, StyledText, Tone, page, row, switch,
-};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth};
 
-use crate::{locate, look};
+use crate::locate;
 
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
-        .setting();
+        .setting()
+        .parts(&[
+            Part::of("Remote access", Icon::Home),
+            Part::of("Weather", Icon::Home),
+            Part::of("Start with the computer", Icon::Home),
+        ]);
 
-/// What the home is called, where it is, and how the app looks.
+/// What the home is called, where it is, and what else is the same for everybody in it.
 pub struct YourHome {
     name: Entity<InputState>,
     saving: bool,
-    /// Whether the hub starts with its computer. The owner knows, if the hub can do that at all.
+    /// Whether the hub starts with its computer. Administrators know, if the hub can do that at all.
     starts: Loaded<Option<StartByItself>>,
+    /// Whether devices find the hub when they are not at home. Administrators decide that.
+    from_anywhere: Loaded<bool>,
     trouble: Option<SharedString>,
 }
 
@@ -38,15 +43,21 @@ impl YourHome {
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeWeather>(|_, cx| cx.notify()).detach();
-        if cx.global::<Account>().me.role == Role::Owner {
+        if cx.global::<Account>().me.role.is_in_charge() {
             Loaded::follow(
                 cx,
                 &["start-by-itself"],
                 |this: &mut Self| &mut this.starts,
                 |session| async move { session.starts_by_itself().await },
             );
+            Loaded::follow(
+                cx,
+                &[AWAY],
+                |this: &mut Self| &mut this.from_anywhere,
+                |session| async move { session.is_open_from_anywhere().await },
+            );
         }
-        Self { name, saving: false, starts: Loaded::Loading, trouble: None }
+        Self { name, saving: false, starts: Loaded::Loading, from_anywhere: Loaded::Loading, trouble: None }
     }
 
     /// The new name, if there is one.
@@ -72,13 +83,13 @@ impl YourHome {
         cx.notify();
     }
 
-    /// What only the owner can change, and everybody can see.
+    /// What only administrators can change, and everybody can see.
     fn home(&self, cx: &mut Context<Self>) -> Card {
         let style = cx.style();
         let me = cx.global::<Account>().me.clone();
-        let owner = me.role == Role::Owner;
+        let is_in_charge = me.role.is_in_charge();
         let front = |icon: Icon| icon.size(px(24.)).text_color(style.colors.text_secondary);
-        let name = if owner {
+        let name = if is_in_charge {
             let changed = self.new_name(cx).is_some() || self.saving;
             div()
                 .flex()
@@ -97,28 +108,52 @@ impl YourHome {
                     )
                 })
         } else {
-            row(front(Icon::Home), me.hub.name, "Only the owner can change the name.", Vec::new(), true, cx)
+            row(front(Icon::Home), me.hub.name, "Only administrators can change this.", Vec::new(), true, cx)
         };
         let location = HomeLocation::get(cx).map(|location| location.address.clone());
-        let action = if location.is_some() { "Change" } else { "Say where" };
-        let actions = owner.then(|| {
+        let action = if location.is_some() { "Change" } else { "Set location" };
+        let actions = is_in_charge.then(|| {
             Button::new("locate", action).on_click(|_, window, cx| locate::ask(window, cx)).into_any_element()
         });
-        let words = "The assistant, the calendar and the light in the picture go by it. It stays on your hub.";
+        let words = "Used for the calendar, weather and assistant. Stored on your hub.";
         let known = location.is_some();
         Card::new()
             .flush()
             .child(name)
             .child(row(
                 front(Icon::Place),
-                location.unwrap_or_else(|| "Nobody has said where it is yet".into()),
+                location.unwrap_or_else(|| "No location set".into()),
                 words,
                 actions.into_iter().collect(),
                 false,
                 cx,
             ))
-            .when(owner && known, |this| this.child(self.weather(cx)))
+            .when(is_in_charge && known, |this| this.child(self.weather(cx)))
+            .children(self.from_anywhere.ready().map(|on| self.away_from_home(*on, cx)))
             .children(self.starts.ready().copied().flatten().map(|starts| self.starts_by_itself(starts.on, cx)))
+    }
+
+    fn away_from_home(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let turn = cx.listener(|this, on: &bool, _, cx| {
+            let (session, on) = (Account::session(cx), *on);
+            this.change(async move { session.open_from_anywhere(on).await }, cx);
+        });
+        // Both take as much room, so that nothing moves when it is switched.
+        let words = if on {
+            "Signed-in devices and people you invite can connect from anywhere. The connection is end-to-end encrypted."
+        } else {
+            "Use the app from anywhere and invite people outside your home. Only signed-in devices can connect, and \
+             the connection is end-to-end encrypted."
+        };
+        let pick = on_off("from-anywhere", "Remote access", on, cx, move |on, window, cx| turn(&on, window, cx));
+        row(
+            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            "Remote access",
+            words,
+            vec![pick.into_any_element()],
+            false,
+            cx,
+        )
     }
 
     fn starts_by_itself(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -126,11 +161,11 @@ impl YourHome {
             let (session, on) = (Account::session(cx), *on);
             this.change(async move { session.start_by_itself(on).await }, cx);
         });
-        let pick = switch("starts", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
+        let pick = on_off("starts", "Start with the computer", on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
             Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Start with the computer",
-            "Your hub is there as soon as you sign in to the computer it runs on.",
+            "The hub starts when you sign in to the computer it runs on.",
             vec![pick.into_any_element()],
             false,
             cx,
@@ -150,60 +185,29 @@ impl YourHome {
         .detach();
     }
 
-    /// The hub asks somebody else for it, so it is up to the owner.
+    /// The hub asks somebody else for it, so it is up to administrators.
     fn weather(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let outside = cx.global::<HomeWeather>().get();
         let words = if outside.allowed && outside.weather.is_none() {
-            "Yr doesn't answer right now. Your hub keeps trying."
+            "Yr isn't available right now. Your hub will keep trying."
         } else {
-            "The forecast, weather calendars, and the sky as it is outside. Your hub asks Yr, the Norwegian weather service, \
-             about the area to about a kilometre, never with your address or name."
+            "Forecasts from Yr, the Norwegian weather service. Your hub sends an approximate location (about 1 km), \
+             never your address or name."
         };
         let allow = cx.listener(|this, allowed: &bool, _, cx| {
             let (session, allowed) = (Account::session(cx), *allowed);
             this.change(async move { session.allow_weather(allowed).await }, cx);
         });
-        let pick = switch(
-            "weather",
-            if outside.allowed { "On" } else { "Off" },
-            outside.allowed,
-            cx,
-            move |on, window, cx| allow(&on, window, cx),
-        );
+        let pick = on_off("weather", "Weather", outside.allowed, cx, move |on, window, cx| allow(&on, window, cx));
         row(
             Icon::Cloud.size(px(24.)).text_color(style.colors.text_secondary),
-            "The weather",
+            "Weather",
             words,
             vec![pick.into_any_element()],
             false,
             cx,
         )
-    }
-
-    fn look(&self, cx: &mut Context<Self>) -> Card {
-        const LOOKS: [Appearance; 4] = [Appearance::System, Appearance::Sky, Appearance::Light, Appearance::Dark];
-        let style = cx.style();
-        let current = *cx.global::<Appearance>();
-        let words = match current {
-            Appearance::System => "Light or dark, like the rest of this computer.",
-            Appearance::Sky => "Light by day, and dark once the sun is down where you live.",
-            Appearance::Light => "Always light, whatever the sun does.",
-            Appearance::Dark => "Always dark, whatever the sun does.",
-        };
-        let selected = LOOKS.iter().position(|look| *look == current).unwrap_or(0);
-        let pick =
-            Segmented::new("look", &["Like the system", "With the sun", "Light", "Dark"], selected, |index, _, cx| {
-                look::set_appearance(LOOKS[index], cx);
-            });
-        Card::new().flush().child(row(
-            Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
-            "Look on this computer",
-            words,
-            vec![pick.into_any_element()],
-            true,
-            cx,
-        ))
     }
 }
 
@@ -213,15 +217,18 @@ impl Render for YourHome {
         page(
             "your-home",
             "Your home",
-            "What it is called, where it is, and how the app looks.",
+            "Name, location and remote access.",
             div()
                 .flex()
                 .flex_col()
                 .gap(px(16.))
                 .text_body(&style)
-                .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
-                .child(self.home(cx))
-                .child(self.look(cx)),
+                .child(
+                    smooth("trouble")
+                        .in_gap(px(16.))
+                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+                )
+                .child(self.home(cx)),
             cx,
         )
     }

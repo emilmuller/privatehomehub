@@ -3,28 +3,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>This app cannot be connected</title>
+<title>This app can't be connected</title>
 <style nonce="{{nonce}}">
-  /* Like the app: the font and the greys of the system. */
+  /* Like the app: the font of the system, and the greys of macOS, see `hub-colors`. */
   :root {
-    --text: #1b1b1b; --quiet: #5f5f5f; --page: #f3f3f3; --card: #fff; --edge: #0000001a;
+    --text: #262626; --quiet: #616161; --page: #ededee; --card: #fff; --edge: #0000001a;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --text: #fff; --quiet: #c8c8c8; --page: #202020; --card: #2b2b2b; --edge: #ffffff1a;
+      --text: #dddddd; --quiet: #a5a5a7; --page: #1e1e1e; --card: #323234; --edge: #ffffff1a;
     }
   }
   * { box-sizing: border-box; }
   body {
     min-height: 100vh; margin: 0; padding: 24px; display: grid; place-items: center;
-    font: 15px/1.5 system-ui, sans-serif; color: var(--text); background: var(--page);
+    font: 16px/1.5 system-ui, sans-serif; color: var(--text); background: var(--page);
   }
   main { max-width: 456px; padding: 32px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); }
   h1 { font: 600 28px/1.25 system-ui, sans-serif; margin: 0 0 10px; text-wrap: balance; }
   p { margin: 0; }
 </style>
 <main>
-  <h1>This app cannot be connected</h1>
+  <h1>This app can't be connected</h1>
   <p>{{words}}</p>
 </main>
 </html>

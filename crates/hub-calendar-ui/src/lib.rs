@@ -1,45 +1,100 @@
 //! The screens of the calendar.
 //!
-//! [`page`] holds what is shown and fetches it. The views next to it only draw: [`month`], [`week`], [`agenda`] and
-//! the panel on the [`side`]. [`layout`] works out where events go and draws nothing.
+//! [`page`] holds what is shown and fetches it. The views next to it only draw: [`month`], [`week`], [`agenda`],
+//! [`family`] with the [`board`], and the panel on the [`side`]. [`layout`] works out where events go and draws nothing.
 
 mod agenda;
+mod ahead;
+pub mod board;
 mod details;
 mod drag;
 mod editor;
 mod element;
+mod elsewhere;
+mod family;
+mod file;
+mod guests;
+mod holidays;
+mod hours;
+mod inviting;
 pub mod layout;
 mod manage;
+mod marks;
 mod month;
-mod motion;
 mod next;
+mod on_home;
+mod open;
 mod page;
+mod person;
+mod photos;
+mod provided;
 mod pull;
 mod quick;
 mod reminders;
 mod side;
-mod sky;
-mod special;
-mod tint;
+mod tasks;
+mod ticks;
 mod week;
+mod which;
+mod widget;
 mod words;
+mod world;
+
+use std::rc::Rc;
 
 pub use element::element;
-use gpui_kit::prelude::*;
-use hub_app::Section;
+use hub_accounts_ui::offer_part;
+use hub_app::{Create, Part, Section, tint};
+use hub_client::protocol::accounts;
 use hub_ui::Icon;
+use jiff::{ZonedDateTime, tz::TimeZone};
+pub use on_home::{has_tasks, to_do, upcoming};
+pub use open::{open_event, open_event_of, open_event_on};
+pub use page::{fill_in, new_event_for, show_day, show_family};
+pub use person::{
+    Birthday, Everybody, Plan, With, birthdays, next_for_everybody, next_in, next_with, read_birthday, set_birthday,
+};
+pub use quick::{Quick, QuickEvent};
+pub use tasks::{done, tick};
+pub use tint::Tint;
+pub use widget::events_widget;
+pub use words::{day, here, when};
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.
-const TOPICS: &[&str] = &["calendars", "events", "entities", "links", "people", "places", "followed_calendars"];
+const TOPICS: &[&str] = &[
+    "calendars",
+    "events",
+    "entities",
+    "links",
+    "people",
+    "contacts",
+    "places",
+    "followed_calendars",
+    "connected_calendars",
+];
 
 pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calendar, |window, cx| {
     let page = page::CalendarPage::of(window, cx);
     page.update(cx, |page, cx| page.focus_days(window, cx));
     page.into()
 })
-.glance(|_, cx| cx.new(next::Next::new).into())
-.starts(reminders::start)
-.finds(page::find_everywhere)
+.about("Events and birthdays")
+.starts(|cx| {
+    reminders::start(cx);
+    ahead::start(cx);
+    offer_part(accounts::Part::Calendars, which::Which::new, cx);
+})
+.opens(|thing, _| {
+    let (event, at) = (thing.is("home", "event")?, thing.at);
+    let day = at.map_or_else(ZonedDateTime::now, |at| at.to_zoned_datetime(TimeZone::system())).date();
+    Some(Rc::new(move |window, cx| open_event_of(event, day, window, cx)))
+})
+.parts(&[Part::of("Family schedule", Icon::People)
+    .entered(|window, cx| page::enter_family(ZonedDateTime::now().date(), window, cx))])
+.handles(file::HANDLES)
 .creates("New event", |window, cx| {
     page::CalendarPage::of(window, cx).update(cx, |page, cx| page.new_event_soon(cx));
-});
+})
+.also_creates(&[Create::of("Add calendar", |window, cx| {
+    page::CalendarPage::of(window, cx).update(cx, |page, cx| page.add_calendar(window, cx));
+})]);

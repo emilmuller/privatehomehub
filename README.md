@@ -1,76 +1,167 @@
 # Private Home Hub
 
-A home for your family's digital life that runs on your own computer: calendar, messages, photos, posts and an AI that helps, without handing any of it to a company. This repository holds the server and the apps.
+Private Home Hub keeps your family's calendar, messages, photos, files, posts and mail on your own computer, with an AI assistant that can work with all of it. This repository contains the server and the apps.
 
-It is at the very beginning. Today you can run a hub, set it up, sign in, invite people, and go back to an earlier version of the shared data. The family calendar is there too: type an event the way you would say it, or let it follow Easter, the full moon or another day that moves around. The hub also keeps photos and files, whose screens are on their way.
+The project is in early development.
 
-## Run it
+## Get started
 
-You need [Rust](https://rustup.rs), and on Windows the C++ build tools of Visual Studio. The right Rust version installs itself.
+You need [Rust](https://rustup.rs), and on Windows the C++ build tools of Visual Studio. The right Rust version is installed automatically.
 
 ```
 cargo server
 ```
 
-The first start downloads PostgreSQL 19 and sets everything up. Then start the app in another terminal:
+The first start downloads PostgreSQL 19 and sets up the database. Then start the app in another terminal:
 
 ```
 cargo desktop
 ```
 
-The app finds the hub by itself, on the same computer and on others at home, and keeps finding it when its address changes. From elsewhere, use an invitation link or type an address.
+The app finds the hub automatically on the same computer and on your home network, even when its address changes. From other networks, use an invitation link or enter an address.
 
-On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libfontconfig-dev` and `libgdk-pixbuf-2.0-dev`. The server refuses to run as root, because PostgreSQL does.
+On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`, `libfontconfig-dev`, `libasound2-dev` and `libgdk-pixbuf-2.0-dev`. The server doesn't run as root, because PostgreSQL doesn't.
 
-### Keep it on Windows
+### Install on Windows
 
 ```
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-This installs what you have in this folder for your Windows user, or updates it. The app is then in the Start menu, and the hub runs without a window from the moment you sign in to Windows. The owner can switch that off in the app, under Settings, Your home. Its log is in the `logs` folder of its data. Add `-NoAutomaticStart` if you would rather start the hub yourself, with "Start the hub" in the Start menu, `-AppOnly` on a computer that uses the hub of another one, and `-Remove` to take the programs away again. Your data stays where it is either way.
+This installs or updates the version in this folder for your Windows user. The app appears in the Start menu, and the hub runs in the background as soon as you sign in to Windows. The owner can turn that off in the app under **Settings**, then **Your home**. The log is in the `logs` folder of the hub's data.
 
-On Linux and on a Mac, build with `cargo build --release` and run `homehub-server start-by-itself on` from where you keep the programs.
+| Option | Effect |
+|---|---|
+| `-NoAutomaticStart` | The hub only starts when you start it in the app |
+| `-AppOnly` | Installs the app without a hub, for a computer that uses a hub on another one |
+| `-Remove` | Uninstalls the programs and keeps your data |
 
-## Try things out
+You can also uninstall the app in the Windows settings.
+
+There is no public release yet. Releases will come with an installer, `PrivateHomeHubSetup.exe`, and update automatically. See [Updates](docs/architecture.md#updates).
+
+### Install on a small server
+
+The hub needs no screen and no fast computer. With its database it uses about 450 MB of memory, plus more if photo search is turned on. A 64-bit Raspberry Pi or a small PC is enough. Build on a faster computer, for example on Ubuntu or Debian for 64-bit ARM:
+
+```
+rustup target add aarch64-unknown-linux-gnu
+sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+cargo build --release --target aarch64-unknown-linux-gnu --bin homehub-server --bin homehub-background
+```
+
+Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder on the device and run `./homehub-server install` there as a regular user, not as root. The hub then starts with the device, and you get a link to set it up. To move an existing hub, restore its backup there with `homehub-server restore`.
+
+## Test home
 
 ```
 cargo test-home
 ```
 
-This runs a hub with a family in it instead: sign in as `bob`, `alice`, `emma` or `rose` with the password `123`. Bob owns the hub. Only this computer can reach it, and it runs next to a real hub, with data and a port (7444) of its own. Add `--fresh` to start again with a new family; apps keep recognising the hub. With `HOMEHUB_SIGN_IN=bob:123` the app goes there and signs in by itself, and leaves the people that the real app knows alone.
+This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose` with the password `123`. Bob is the owner, and Alice is an administrator. The test home is only available on this computer. It has its own data and port (7444), so it can run next to a real hub.
 
-A feature that wants something to show adds a module to `crates/hub-test-home`.
+- `--fresh` starts again with new data.
+- `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
+- `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
+- `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
+- With `HOMEHUB_SIGN_IN=bob:123` the app signs in to the test home automatically and leaves the accounts of the real app unchanged.
 
-## Use the apps you already like
+To add sample data for a feature, add a module to `crates/hub-test-home`.
 
-Open **Settings**, then **Connected apps**, in Private Home Hub, make a password for a program such as Thunderbird, and enter it there with the address you are shown. Calendar programs that speak CalDAV can also add and change events, if you let them. Each app may only do what you allow, and you can disconnect it at any time.
+## Features
 
-Files and photos open as a normal network drive in Windows Explorer, Finder, file managers and apps that upload the photos of a phone (WebDAV). Explorer and Finder only accept an address that starts with `https://`.
+### Projects
 
-An AI app that speaks MCP only needs the address ending in `/mcp`. It opens a page with a code, which you type in under **Connected apps**.
+Open **Assistant** to ask about anything. For something that takes longer, such as a holiday or a new bathroom, create a **project**. It has its own chats, instructions that the assistant follows in all of them, and files and photos. A project is private, or shared with everyone at home. Your chats in a shared project stay private.
 
-These addresses work on the computer that runs the hub. To use them on other devices, let something with a certificate lead there, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. An AI app that runs on somebody else's servers, such as Claude or ChatGPT on the web, can only reach an address that is open to the whole internet, for example with `tailscale funnel 7480`.
+### Previews
 
-## Look after it
+For a change that affects other plans, the assistant shows a **preview** with what the change leads to, such as a schedule conflict or a child that nobody can pick up. It updates when something changes, and nothing happens until you select **Apply**.
+
+### Projects with a folder
+
+Connect a project to a folder on your computer, and the assistant works there. Describe what you want, such as a birthday page, a game for the kids or a program that sorts your invoices. The assistant writes the files, tests them and shows a preview next to the chat. It also works with existing code: it follows the rules in `AGENTS.md` and runs the tests.
+
+For each folder you choose the assistant's permissions, from read only to full access. You can view and undo every change. The assistant runs on the hub, so it continues when you leave the page, and your data is only sent to the AI provider you chose.
+
+### Connected apps
+
+To use a program such as Thunderbird, open **Settings**, then **Connected apps**, create an app password and enter it in the program with the address shown there. Calendar programs with CalDAV support can also add and change events if you allow it. Each app only has the permissions you give it, and you can disconnect it at any time.
+
+To see your files in File Explorer, open **Settings**, then **File Explorer**, and turn on **Show in File Explorer**. Files are downloaded when you open them, and changes sync to everyone with access.
+
+On a Mac, on Linux and on a phone, files and photos are available as a network drive (WebDAV) for Finder, file managers and apps that upload photos. Finder only accepts addresses that start with `https://`.
+
+AI apps that support MCP need the address that ends in `/mcp`. The app opens a page with a code. Enter the code under **Connected apps**.
+
+These addresses only work on the hub's computer. To use them on other devices, put a proxy with a certificate in front, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. AI apps that run on external servers, such as Claude or ChatGPT on the web, need an address that is reachable from the internet, for example with `tailscale funnel 7480`.
+
+### Other calendars
+
+To add an external calendar, select **+** in the calendar. Paste the link of a published calendar, such as a school calendar, or sign in to iCloud, Google, Fastmail, Yahoo, Zoho or another CalDAV provider. Changes sync both ways. Only you can see the calendar until you share it. Outlook calendars are read-only and use their published link.
+
+### Mail
+
+Open **Mail** and add a mailbox from Gmail, Outlook, iCloud or another IMAP provider. Your mail stays with your provider, and changes sync both ways, drafts included. If you want your calendars from the same account as well, turn on **Calendar** when you sign in. **Settings**, then **Accounts** shows all your accounts and what each is used for. The assistant sorts newsletters, summarizes messages, drafts replies and adds dates and bills to your calendar. Nobody else at home can see your mail, not even through the assistant.
+
+### Plugins
+
+To connect Home Assistant, open **Settings**, then **Plugins**, and enter its address, username and password. Its lamps, heating, locks and sensors appear under **Smart home** for everyone at home, and the assistant can control them. Opening a lock or a garage door always needs a person's approval.
+
+To connect anything else, describe it on the same page. The AI writes the plugin, and you see what it can access before you add it.
+
+### Groups
+
+A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
+
+### Meeting links
+
+Select **New meeting** in **Messages**, or turn on **Video meeting** in a calendar event, and copy the meeting link. Whoever has the link can ask to join in a browser, without an account. Someone in the call has to admit them. In Chrome, Edge and Firefox, guests can keep the call in a mini window while they use or share another tab.
+
+Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/meet.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
+
+### Remote access
+
+To use the app away from home, open **Settings**, then **Your home**, and turn on **Remote access**. It works without changes to the router and without another account. Devices that are signed in can then connect from anywhere, and people in other places can join with an invitation. Remote access is off by default.
+
+### Connected homes
+
+Open **People**, then **Other homes**, and invite another home. You get an invitation to send to your friends, and they paste it in the same place in their app. Connected homes only see the people who chose to be found, and what someone shares with them. The owner can disconnect a home at any time.
+
+Connected homes can message and call each other, share albums, and see the posts you share with them.
+
+Hubs and remote devices connect through a relay, which only sees encrypted data. The default is the public relays of [iroh](https://www.iroh.computer), which are meant for testing. To use your own, run `iroh-relay` on a server and start the hub with `--relay https://relay.example.com`. If remote access is off and no home is connected, the hub only uses a relay for meeting links.
+
+## Manage the hub
 
 | Task | Command |
 |---|---|
-| Someone forgot their password | `cargo server recover <username>` |
-| See restore points of the shared data | `cargo server restore-points` |
-| Make one | `cargo server restore-points create "Before the big change"` |
-| Go back to one | `cargo server restore-points restore <id>` |
-| Stop the hub that runs in the background | `cargo server stop` |
-| All settings | `cargo server --help` |
+| Reset a password | `cargo server recover <username>` |
+| List restore points of the shared data | `cargo server restore-points` |
+| Create a restore point | `cargo server restore-points create "Before the big change"` |
+| Restore one | `cargo server restore-points restore <id>` |
+| Stop the hub in the background | `cargo server stop` |
+| Show all options | `cargo server --help` |
 
-Everything the hub stores is in one folder: `%LOCALAPPDATA%\PrivateHomeHub\server` on Windows, `~/.local/share/PrivateHomeHub/server` on Linux, `~/Library/Application Support/PrivateHomeHub/server` on a Mac. Stop the hub before you copy that folder as a backup. The `secrets` folder in it is as valuable as the data: without it, nobody can sign in with their password any more.
+The hub stores all its data in one folder: `%LOCALAPPDATA%\PrivateHomeHub\server` on Windows, `~/.local/share/PrivateHomeHub/server` on Linux and `~/Library/Application Support/PrivateHomeHub/server` on macOS. Stop the hub before you copy this folder. Keep its `secrets` folder as safe as the data itself: without it, nobody can sign in with their password.
 
-## Work on it
+## Development
 
-[docs/architecture.md](docs/architecture.md) explains how the parts fit together and the rules that keep the hub safe. To test only what you are changing, name the crate:
+[docs/architecture.md](docs/architecture.md) describes how the parts fit together and the security rules. [docs/wording.md](docs/wording.md) has the rules for all text in the app. To test only what you change, name the crate:
 
 ```
 cargo test -p hub-crypto
 ```
 
+On Linux or a Mac, `scripts/check-windows.sh -p hub-desktop` checks whether the app also compiles for Windows.
+
+After a push to `main`, but at most once an hour, GitHub checks in the background that the programs build and a hub starts. The result is shown next to the commit. All tests run only for a release.
+
 The tests of `hub-server` run complete hubs. They download PostgreSQL for each one, unless `HOMEHUB_POSTGRES_PROGRAMS` points to a folder that already has it, such as `postgres/programs/19.0.0` in a hub's data folder.
+
+## License
+
+Private Home Hub is licensed under the [GNU Affero General Public License, version 3](LICENSE). You can use, change and share it for free. If you share a changed version or offer it to others as a service, you have to publish its source code under the same license.
+
+Software, fonts, models and data made by others keep their own licenses. The app lists them under **Settings**, then **Updates**, and `homehub-server licenses` prints them. In this repository, they are in the files called `LICENSES.md` and in `vendor`.

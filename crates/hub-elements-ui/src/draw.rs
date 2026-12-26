@@ -2,26 +2,26 @@
 
 use std::sync::Arc;
 
-use gpui_kit::component::{
-    highlighter::HighlightTheme,
-    text::{TextView, TextViewStyle},
-};
+use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, SharedString, SpringAnimation, Window, div,
     linear_color_stop, linear_gradient, px, relative,
 };
-use hub_client::protocol::screens::{Act, Button as ButtonPart, Color, Part, Size, TableColumn, TableRow};
+use hub_app::HomePeople;
+use hub_client::protocol::screens::{Act, Button as ButtonPart, Choice, Color, Part, Size, TableColumn, TableRow};
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, Style, StyledText, Tile, Tone,
-    motion::{GLIDE, Rise},
-    paper,
+    ActiveStyle, Avatar, Button, Card, FaceTab, FaceTabs, Field, Icon, Kind, Notice, Segmented, Slider, Style,
+    StyledText, Tile, Tone, code_colors,
+    motion::{Appears, USUAL_SPRING},
+    paper, pt,
 };
-use serde_json::Map;
+use serde_json::{Map, Value};
 
 use crate::{
-    chart,
+    chart, design,
     drawing::Drawing,
+    figures::{ready, with_figures},
     form::FormView,
     icon,
     live::{Live, Room},
@@ -65,26 +65,26 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         drawn
     }
 
-    fn part(&mut self, part: &Part, path: &str) -> AnyElement {
+    pub fn part(&mut self, part: &Part, path: &str) -> AnyElement {
         let style = self.style.clone();
         let c = &style.colors;
         match part {
+            // The same as the headings that stand there already.
+            Part::Text { text, size: Size::Heading, color: None } if self.page.room() == Room::Added => {
+                div().text_strong(&style).text_color(c.text).child(text.clone()).into_any_element()
+            }
             Part::Text { text, size, color } => words(text, *size, *color, &style).into_any_element(),
             Part::Markdown { text } => {
                 let look = TextViewStyle {
-                    highlight_theme: if style.dark {
-                        HighlightTheme::default_dark()
-                    } else {
-                        HighlightTheme::default_light()
-                    },
+                    highlight_theme: code_colors(style.dark),
                     is_dark: style.dark,
                     ..TextViewStyle::default()
                 };
-                let text = TextView::markdown(SharedString::from(path.to_owned()), text.clone())
+                let text = SharedString::from(ready(text).into_owned());
+                let text = with_figures(TextView::markdown(SharedString::from(path.to_owned()), text))
                     .selectable(true)
                     .style(look)
-                    .text_size(style.metrics.body)
-                    .line_height(px(22.));
+                    .letters(style.metrics.body);
                 div().w_full().child(text).into_any_element()
             }
             Part::Row { parts } => {
@@ -132,7 +132,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                                     .child(label.clone()),
                             ),
                     )
-                    .child(div().heading(&style, px(34.)).truncate().child(value.clone()))
+                    .child(div().heading(&style, pt(34.)).truncate().child(value.clone()))
                     .children(note.as_ref().map(|note| div().text_caption(&style).child(note.clone())));
                 self.surface(inside, path)
             }
@@ -172,6 +172,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 div().w_full().child(view).into_any_element()
             }
             Part::Tabs { name, options, value } => {
+                // What was picked a moment ago shows before the hub has answered.
+                let value = self.page.remembered(name).and_then(Value::as_str).unwrap_or(value);
                 let selected = options.iter().position(|option| option.value == *value).unwrap_or(0);
                 let names = options.iter().map(|option| option.label.clone().into()).collect();
                 let (name, values) = (name.clone(), options.iter().map(|o| o.value.clone()).collect::<Vec<_>>());
@@ -180,6 +182,19 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     page.remember([(name.clone(), value.into())].into_iter().collect(), cx);
                 });
                 let id = SharedString::from(path.to_owned());
+                if options.iter().any(|option| option.person.is_some()) {
+                    let tab = |option: &Choice| FaceTab {
+                        name: option.label.clone().into(),
+                        face: option
+                            .person
+                            .as_ref()
+                            .map(|name| Avatar::new(name.clone()).of(HomePeople::called(name, self.cx))),
+                        progress: option.progress,
+                    };
+                    let tabs = options.iter().map(tab).collect();
+                    let tabs = FaceTabs::new(id, tabs, selected, move |index, window, cx| pick(&index, window, cx));
+                    return div().w_full().child(tabs).into_any_element();
+                }
                 let tabs = Segmented::of(id, names, selected, move |index, window, cx| pick(&index, window, cx));
                 div().flex().child(tabs).into_any_element()
             }
@@ -207,16 +222,37 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 };
                 self.surface(drawing, path)
             }
-            Part::Event { .. } | Part::Agenda { .. } | Part::Photos { .. } | Part::Files { .. } => {
+            Part::Event { .. }
+            | Part::Agenda { .. }
+            | Part::Photos { .. }
+            | Part::Files { .. }
+            | Part::Devices { .. } => {
                 match self.page.own(path, part, self.window, self.cx) {
-                    // Photos are enough by themselves. Everything else is on paper.
-                    Some(view) if self.on_card || matches!(part, Part::Photos { .. }) => {
+                    // Photos are enough by themselves, and devices bring their own paper. Everything else needs some.
+                    Some(view) if self.on_card || matches!(part, Part::Photos { .. } | Part::Devices { .. }) => {
                         div().w_full().child(view).into_any_element()
                     }
                     Some(view) => Card::new().flush().child(view).into_any_element(),
                     None => too_new(),
                 }
             }
+            Part::Slider { name, label, value, least, most, step, unit } => {
+                let value = self.page.remembered(name).and_then(Value::as_f64).unwrap_or(*value);
+                let (least, most) = (*least, most.max(*least));
+                let step = step.filter(|step| *step > 0.).unwrap_or_else(|| usual_step(most - least));
+                let share = if most > least { ((value - least) / (most - least)) as f32 } else { 0. };
+                let (page, key) = (self.cx.weak_entity(), name.clone());
+                let slide = move |share: f32, _: &mut Window, cx: &mut gpui_kit::App| {
+                    let value = stepped(least + (most - least) * f64::from(share), least, step).min(most);
+                    let _ = page.update(cx, |page, cx| page.slide(key.clone(), value, cx));
+                };
+                let title = label.clone().unwrap_or_else(|| name.clone());
+                let words = hub_design::number(value, unit.as_deref());
+                let slider = Slider::new(SharedString::from(path.to_owned()), title, share, slide).words(words);
+                if self.on_card { div().w_full().child(slider).into_any_element() } else { self.surface(slider, path) }
+            }
+            Part::Design(node) => design::draw(self, node, path),
+            Part::OnDevice(piece) => div().w_full().child(self.page.runner(piece, self.cx)).into_any_element(),
             Part::Unknown => too_new(),
         }
     }
@@ -231,7 +267,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             .flex()
             .w_full()
             .child(Card::new().child(inside))
-            .rise(SharedString::from(format!("{path} rises")), 0)
+            .appears(SharedString::from(format!("{path} rises")))
             .into_any_element()
     }
 
@@ -271,16 +307,23 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     }
 
     pub fn button(&mut self, button: &ButtonPart, path: &str) -> Button {
-        let press = button.press.clone();
+        let pressed = button.clone();
+        let answer = self.page.answer();
+        // Once the conversation went on, one of them is what somebody chose, and none asks for attention any more.
+        let is_chosen = matches!((answer, &button.press), (Some(said), Act::Ask(words)) if said.trim() == words.trim());
+        let is_past = answer.is_some();
         let kind = match (button.primary, button.danger) {
             (_, true) => Kind::Danger,
-            (true, _) => Kind::Primary,
+            (true, _) if !is_past => Kind::Primary,
             _ => Kind::Standard,
         };
         let drawn = Button::new(SharedString::from(format!("{path} {}", button.label)), button.label.clone());
+        if is_chosen {
+            return drawn.icon(Icon::Check).disabled(true);
+        }
         let drawn = drawn.kind(kind).on_click(self.cx.listener(move |page, _, window, cx| {
             cx.stop_propagation();
-            page.press(&press, Map::new(), window, cx);
+            page.press_button(&pressed, window, cx);
         }));
         match &button.icon {
             Some(name) => drawn.icon(icon(name)),
@@ -334,14 +377,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 .border_color(c.divider)
                 .text_body(&style)
                 .children(cells.collect::<Vec<_>>());
-            let line = match row.press.clone() {
-                Some(press) => line
-                    .cursor_pointer()
-                    .hover(|this| this.bg(c.subtle_hover))
-                    .on_click(self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx))),
-                None => line,
-            };
-            lines.push(line.into_any_element());
+            let name = row.cells.first().map_or("", |cell| &cell.0);
+            lines.push(self.pressable(line, name, row.press.as_ref()).into_any_element());
         }
         self.sheet(div().flex().flex_col().w_full().pb(px(4.)).child(head).children(lines), path)
     }
@@ -359,14 +396,30 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             .rounded(radius)
             .child(paper(radius))
             .child(div().relative().w_full().rounded(radius).overflow_hidden().child(inside))
-            .rise(SharedString::from(format!("{path} rises")), 0)
+            .appears(SharedString::from(format!("{path} rises")))
             .into_any_element()
     }
 }
 
+/// How far a slider goes at once if nobody says it: about a hundredth, and something people would count in.
+fn usual_step(range: f64) -> f64 {
+    if range <= 0. {
+        return 1.;
+    }
+    let exact = range / 100.;
+    let ten = 10_f64.powf(exact.log10().floor());
+    [1., 2., 5., 10.].into_iter().map(|times| times * ten).find(|step| *step >= exact * 0.999).unwrap_or(ten)
+}
+
+/// The closest step, without the noise that adding fractions brings.
+fn stepped(value: f64, least: f64, step: f64) -> f64 {
+    let value = least + ((value - least) / step).round() * step;
+    (value * 1e6).round() / 1e6
+}
+
 /// For a part that a newer hub made and this app cannot draw.
 fn too_new() -> AnyElement {
-    Notice::new(Tone::Info, "Update the app to see this part").into_any_element()
+    Notice::new(Tone::Info, "Update the app to see this").into_any_element()
 }
 
 fn kind_of(part: &Part) -> &'static str {
@@ -392,7 +445,11 @@ fn kind_of(part: &Part) -> &'static str {
         Part::Agenda { .. } => "agenda",
         Part::Photos { .. } => "photos",
         Part::Files { .. } => "files",
+        Part::Devices { .. } => "devices",
         Part::Drawing { .. } => "drawing",
+        Part::Slider { .. } => "slider",
+        Part::Design(_) => "design",
+        Part::OnDevice(_) => "on device",
         Part::Unknown => "unknown",
     }
 }
@@ -402,7 +459,7 @@ fn words(text: &str, size: Size, color: Option<Color>, style: &Style) -> Div {
     let text = text.to_owned();
     let drawn = match size {
         Size::Small => div().text_caption(style),
-        Size::Normal => div().text_body(style).line_height(px(22.)),
+        Size::Normal => div().text_body(style),
         Size::Heading => div().pt(px(10.)).text_subtitle(style),
         Size::Big => div().text_title(style),
     };
@@ -414,7 +471,7 @@ fn words(text: &str, size: Size, color: Option<Color>, style: &Style) -> Div {
 fn progress(path: &str, value: f32, color: Option<Hsla>, style: &Style) -> impl IntoElement {
     let c = &style.colors;
     let color = color.unwrap_or(c.accent);
-    let filled = SpringAnimation::new(GLIDE).to(value.clamp(0., 1.));
+    let filled = SpringAnimation::new(USUAL_SPRING).to(value.clamp(0., 1.));
     div().relative().w_full().h(px(10.)).rounded_full().bg(c.field).border_1().border_color(c.field_edge).child(
         div()
             .absolute()
@@ -456,10 +513,22 @@ fn empty(title: &str, name: Option<&str>, text: Option<&str>, style: &Style) -> 
                 .border_1()
                 .border_color(c.selected_border)
                 .shadow(vec![BoxShadow::new(px(0.), px(0.), c.selected).blur_radius(px(38.))])
-                .child(icon(name.unwrap_or("sparkles")).size(px(32.)).text_color(c.accent_text)),
+                .child(icon(name.unwrap_or("layout-grid")).size(px(32.)).text_color(c.accent_text)),
         )
         .child(div().text_subtitle(style).text_center().child(title.to_owned()))
         .children(text.map(|text| {
             div().max_w(px(400.)).text_center().text_body(style).text_color(c.text_secondary).child(text.to_owned())
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slider_stops_at_numbers_that_people_count_in() {
+        assert_eq!((usual_step(100.), usual_step(1.), usual_step(5000.), usual_step(24.)), (1., 0.01, 50., 0.5));
+        assert_eq!(stepped(0.30000000004, 0., 0.1), 0.3);
+        assert_eq!(stepped(17.4, 5., 5.), 15.);
+    }
 }

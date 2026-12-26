@@ -1,65 +1,74 @@
-//! What there is to know and to change about a chat, on its right side.
+//! Who is in a chat, in a small window of its own next to it.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, FontWeight, Window, div, px};
-use hub_client::messenger::{Address, ChatKind, ChatView, Content, MemberRole, Wish};
-use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, Sure, menu};
+use gpui_kit::{Anchor, App, Context, Entity, FontWeight, SharedString, Window, div, px};
+use hub_app::{edit_group, remove_from_group, show, thing};
+use hub_calls_ui::MeetingLink;
+use hub_client::{
+    messenger::{Address, ChatKind, ChatView, HomeView, MemberRole, MemberView, Reach, Wish},
+    protocol::Circle,
+};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Kind, Picked, RightClickMenu, StyledText, Sure, dialog_content, menu, open_one_beside,
+};
 use uuid::Uuid;
 
 use crate::{
+    assistants,
     chats::Chats,
-    faces::{face, member_face},
-    page::Messages,
-    start::{AddPeople, Describe, SafetyNumber, ai_switch},
+    deeds::{describe, group_of, leave},
+    faces::{face, member_face, others},
+    group::not_there,
+    page::window_of,
+    start::{AddPeople, SafetyNumber, ai_switch},
 };
 
-pub const WIDTH: f32 = 288.;
+pub struct Details {
+    chats: Entity<Chats>,
+    chat: Uuid,
+}
 
-pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement {
-    let style = cx.style();
-    let c = &style.colors;
-    let id = chat.id;
-    let is_group = chat.kind == ChatKind::Group;
-    let can_change = !chat.gone;
-    let is_admin = chat.me().is_some_and(|me| me.role == MemberRole::Admin);
+impl Details {
+    pub fn show(chat: Uuid, window: &mut Window, cx: &mut App) {
+        let chats = Chats::of(cx);
+        let Some(view) = chats.read(cx).view().chat(chat).cloned() else { return };
+        let title: SharedString = match others(&view).next().filter(|_| view.kind == ChatKind::Direct) {
+            Some(_) => "Contact info".into(),
+            None => "Members".into(),
+        };
+        let make = move |_: &mut Window, cx: &mut App| {
+            cx.new(|cx| {
+                cx.observe(&chats, |_, _, cx| cx.notify()).detach();
+                Self { chats, chat }
+            })
+        };
+        open_one_beside(window_of(chat), title, px(400.), make, window, cx);
+    }
 
-    let members = chat.members.iter().enumerate().map(|(index, member)| {
-        let words = match (member.role, member.is_me) {
-            (MemberRole::Ai, _) => "Reads along and helps",
-            (MemberRole::Admin, _) if is_group => "Looks after this chat",
+    fn member(&self, index: usize, member: &MemberView, chat: &ChatView, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        // Everyone at home can change a group, so there is nobody to point out.
+        let has_admins = chat.kind == ChatKind::Group && chat.group.is_none() && chat.guest_of.is_none();
+        let words = match member.role {
+            MemberRole::Admin if has_admins => "Admin",
             _ => "",
         };
+        let words = [member.home.as_deref().unwrap_or_default(), words];
+        let words = words.into_iter().filter(|words| !words.is_empty()).collect::<Vec<_>>().join(" · ");
         let name = if member.is_me { format!("{} (you)", member.name) } else { member.name.clone() };
-        let mut options = vec![Picked::from("Check that it is them").icon(Icon::Shield)];
-        let mut acts = vec![Act::Check];
-        if is_group && is_admin && member.role != MemberRole::Ai {
-            if member.role == MemberRole::Member {
-                options.push(Picked::from("Let them look after the chat").icon(Icon::Key));
-                acts.push(Act::MakeAdmin);
-            }
-            options.push(Picked::from("Take out of the chat").icon(Icon::Close).divided());
-            acts.push(Act::Remove);
-        }
-        let (address, full_name) = (member.address, member.name.clone());
-        let more = (!member.is_me && member.role != MemberRole::Ai && can_change).then(|| {
-            menu(
-                ("member-menu", index),
-                Button::icon_only(("member", index), Icon::More, format!("More about {}", member.name)),
-                gpui_kit::Anchor::TopRight,
-                options,
-                move |picked, window, cx| {
-                    if let Some(act) = acts.get(picked) {
-                        act.run(id, address, &full_name, window, cx);
-                    }
-                },
-            )
+        let (options, run) = acts(member, chat, cx);
+        let more = (!options.is_empty()).then(|| {
+            let trigger = Button::icon_only(("member", index), Icon::More, format!("Options for {}", member.name));
+            menu(("member-menu", index), trigger, Anchor::TopRight, options.clone(), run.clone())
         });
+        let face = member_face(index as u64, member, px(36.), cx);
         div()
             .flex()
             .items_center()
             .gap(px(12.))
             .py(px(6.))
-            .child(member_face(index as u64, member, px(36.)))
+            .right_click_menu(move |_, _| (options.clone(), run.clone()))
+            .child(div().when(member.reach != Reach::Here, |this| this.opacity(0.5)).child(face))
             .child(
                 div()
                     .flex_1()
@@ -68,109 +77,169 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
                     .when(!words.is_empty(), |this| this.child(div().text_caption(&style).truncate().child(words))),
             )
             .children(more)
-    });
+    }
 
-    let describe = {
-        let title = if is_group && has_own_title(chat) { chat.title.clone() } else { String::new() };
-        let emoji = chat.emoji.clone();
-        Button::new("describe", "Name and picture")
-            .icon(Icon::Edit)
-            .on_click(move |_, window, cx| Describe::ask(id, title.clone(), emoji.clone(), window, cx))
-    };
-    div()
-        .id("details")
-        .w(px(WIDTH))
-        .h_full()
-        .overflow_y_scroll()
-        .bg(c.side)
-        .border_l_1()
-        .border_color(c.divider)
-        .p(px(18.))
-        .flex()
-        .flex_col()
-        .gap(px(18.))
-        .child(
+    /// Whoever somebody writes with alone. What can be done is there as buttons, because there is only this one.
+    fn contact(&self, member: &MemberView, chat: &ChatView, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let (options, run) = acts(member, chat, cx);
+        let buttons = options.into_iter().enumerate().map(|(index, option)| {
+            let run = run.clone();
+            option.button(("act", index)).on_click(move |_, window, cx| run(index, window, cx))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(member_face(0, member, px(84.), cx))
+            .child(div().pt(px(12.)).max_w_full().truncate().text_title(&style).child(member.name.clone()))
+            .children(member.home.clone().map(|home| div().text_caption(&style).truncate().child(home)))
+            .child(div().pt(px(14.)).flex().flex_wrap().justify_center().gap(px(8.)).children(buttons))
+    }
+}
+
+impl Render for Details {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let Some(chat) = self.chats.read(cx).view().chat(self.chat).cloned() else {
+            return div().text_body(&style).child("This chat no longer exists.");
+        };
+        let id = chat.id;
+        let is_group = chat.kind == ChatKind::Group;
+        let can_change = !chat.gone;
+        let group = group_of(&chat, cx);
+        // The people of the home whose group it is look after it.
+        let is_theirs = chat.guest_of.is_some();
+        let who = match others(&chat).next().filter(|_| !is_group) {
+            Some(other) => self.contact(other, &chat, cx).into_any_element(),
+            None => {
+                // Those of a chat between homes have a list of their own below.
+                let is_here = |member: &&MemberView| member.role != MemberRole::Ai;
+                let members = chat.members.iter().filter(is_here).enumerate();
+                let members: Vec<_> =
+                    members.map(|(index, member)| self.member(index, member, &chat, cx).into_any_element()).collect();
+                div().flex().flex_col().children(members).into_any_element()
+            }
+        };
+        let head = is_group.then(|| {
+            let rename = Button::new("describe", "Edit").icon(Icon::Edit);
+            let rename = rename.on_click(move |_, window, cx| describe(id, window, cx));
             div()
                 .flex()
-                .flex_col()
                 .items_center()
-                .pt(px(10.))
-                .gap(px(12.))
-                .child(face(chat, px(72.), cx))
-                .child(div().text_subtitle(&style).text_center().child(chat.title.clone()))
-                .when(is_group && can_change, |this| this.child(describe)),
-        )
-        .when(can_change, |this| {
-            this.child(ai_switch(chat.has_ai(), cx, move |this: &mut Messages, on, cx| {
-                this.chats().read(cx).change(id, Wish::Ai(on));
-            }))
-        })
-        .child(
+                .gap(px(14.))
+                .child(face(&chat, px(52.), cx))
+                .child(div().flex_1().min_w_0().truncate().text_subtitle(&style).child(chat.title.clone()))
+                .children((can_change && !is_theirs).then_some(rename))
+        });
+        let not_there = not_there(&chat, cx);
+        let content = div().flex().flex_col().gap(px(18.)).children(head).child(who).children(not_there).when(
+            can_change,
+            |this| {
+                let assistants = match chat.homes.as_slice() {
+                    &[HomeView { key: home, .. }] => {
+                        let change = move |this: &mut Self, on, cx: &mut Context<Self>| {
+                            this.chats.read(cx).change(id, Wish::Ai { home, on });
+                        };
+                        ai_switch(chat.has_ai(), group.is_some(), cx, change).into_any_element()
+                    }
+                    _ => assistants::list(&chat, cx),
+                };
+                this.child(assistants).child(MeetingLink::new(&chat))
+            },
+        );
+        let below = (is_group && can_change).then(|| {
+            let is_ours = group.is_some();
+            let add = Button::new("add-people", if is_ours { "Add or remove people" } else { "Add people" });
+            let add = add.icon(Icon::PersonAdd).on_click(move |_, window, cx| match group.clone() {
+                Some(group) => edit_group(group, window, cx),
+                None => AddPeople::ask(id, window, cx),
+            });
+            let go = Button::new("leave", if is_ours { "Leave group" } else { "Leave chat" });
+            let go = go.icon(Icon::SignOut).kind(Kind::Subtle);
             div()
                 .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .pb(px(4.))
-                        .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(
-                            match chat.members.len() {
-                                1 => "Only you".to_owned(),
-                                count => format!("{count} in this chat"),
-                            },
-                        ))
-                        .when(is_group && can_change, |this| {
-                            this.child(
-                                Button::icon_only("add-people", Icon::PersonAdd, "Add people")
-                                    .on_click(move |_, window, cx| AddPeople::ask(id, window, cx)),
-                            )
-                        }),
-                )
-                .children(members.collect::<Vec<_>>()),
-        )
-        .when(is_group && can_change, |this| {
-            this.child(Button::new("leave", "Leave this chat").icon(Icon::SignOut).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    let chats = this.chats().clone();
-                    let leave = move |cx: &mut App| chats.read(cx).say(id, Content::Leave);
-                    let words = "The others see that you left, and only they can add you again. You can still \
-                                         look back at what was said until then.";
-                    Sure::ask("Leave this chat?", words, "Leave", "Stay", leave, window, cx);
-                },
-            )))
-        })
-        .into_any_element()
+                .items_center()
+                .pt(px(18.))
+                .children((!is_theirs).then_some(add))
+                .child(div().flex_1())
+                .child(go.on_click(move |_, window, cx| leave(id, window, cx)))
+        });
+        div().flex().flex_col().child(dialog_content(content, window, cx)).children(below)
+    }
 }
 
-/// Whether somebody named the group, instead of it being called after those in it.
-fn has_own_title(chat: &ChatView) -> bool {
-    let names: Vec<&str> = crate::faces::others(chat).map(|member| crate::words::first_name(&member.name)).collect();
-    chat.title != names.join(", ") && !names.is_empty()
-}
-
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Act {
+    Person,
     Check,
     MakeAdmin,
     Remove,
+    /// Out of the group at home whose chat it is.
+    TakeOut(Circle),
+}
+
+/// What can be done about somebody in a chat.
+fn acts(
+    member: &MemberView,
+    chat: &ChatView,
+    cx: &App,
+) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + 'static + use<>) {
+    let mut all = Vec::new();
+    if member.person.is_some() {
+        all.push((Picked::from("View profile").icon(Icon::Person), Act::Person));
+    }
+    if !member.is_me && !chat.gone {
+        all.push((Picked::from("Verify safety number").icon(Icon::Shield), Act::Check));
+        let is_admin = chat.me().is_some_and(|me| me.role == MemberRole::Admin);
+        if chat.kind == ChatKind::Group && is_admin {
+            // Who is in a group at home is the same everywhere, so somebody is taken out of all of it.
+            let is_in_group = chat.group.is_some() && member.home.is_none();
+            if let Some(group) = group_of(chat, cx).filter(|_| is_in_group) {
+                all.push((Picked::from("Remove from group").icon(Icon::Close).divided(), Act::TakeOut(group)));
+            } else if chat.group.is_none() && member.role == MemberRole::Member {
+                all.push((Picked::from("Make admin").icon(Icon::Key), Act::MakeAdmin));
+            }
+            if !is_in_group {
+                all.push((Picked::from("Remove from chat").icon(Icon::Close).divided(), Act::Remove));
+            }
+        }
+    }
+    let (options, acts): (Vec<_>, Vec<Act>) = all.into_iter().unzip();
+    let (id, address, name, person) = (chat.id, member.address, member.name.clone(), member.person);
+    let run = move |picked: usize, window: &mut Window, cx: &mut App| {
+        if let Some(act) = acts.get(picked).cloned() {
+            act.run(id, address, person, &name, window, cx);
+        }
+    };
+    (options, run)
 }
 
 impl Act {
-    fn run(self, chat: Uuid, who: Address, name: &str, window: &mut Window, cx: &mut App) {
+    fn run(self, chat: Uuid, who: Address, person: Option<Uuid>, name: &str, window: &mut Window, cx: &mut App) {
         let chats = Chats::of(cx);
         match self {
+            Self::Person => {
+                if let Some(person) = person.and_then(|person| thing(&format!("people:{person}"), cx)) {
+                    show(person, cx);
+                }
+            }
             Self::Check => {
-                if let Some(number) = chats.read(cx).safety_number(who.account) {
+                if let Some(number) = chats.read(cx).safety_number(who) {
                     SafetyNumber::show(name, number, window, cx);
+                }
+            }
+            Self::TakeOut(group) => {
+                if let Some(person) = person {
+                    remove_from_group(&group, person, window, cx);
                 }
             }
             Self::MakeAdmin => chats.read(cx).change(chat, Wish::MakeAdmin(who)),
             Self::Remove => {
                 let remove = move |cx: &mut App| chats.read(cx).change(chat, Wish::Remove(who));
-                let words = "What was said before stays on their devices, but nothing new gets there.";
-                let title = format!("Take {name} out of the chat?");
-                Sure::ask(title, words, "Take out", "Cancel", remove, window, cx);
+                let words = "They keep the messages they've already received, but won't get new ones.";
+                let title = format!("Remove {name} from this chat?");
+                Sure::ask(title, words, "Remove", "Cancel", remove, window, cx);
             }
         }
     }

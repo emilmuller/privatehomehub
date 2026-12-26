@@ -1,11 +1,8 @@
-use gpui_kit::component::input::{Input, InputContentType, InputState};
+use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Entity, Focusable, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{App, Context, ElementId, Entity, Focusable, Pixels, SharedString, Window, div, px, transparent_black};
 
-use crate::{
-    ActiveStyle, Icon, StyledText,
-    motion::{Warm, blend},
-};
+use crate::{ActiveStyle, Icon, OnGlass, Style, StyledText, focus::field_ring, glass::capsule, motion::Late, smooth};
 
 /// A text field with its label, and a hint or an error under it.
 #[derive(IntoElement)]
@@ -19,6 +16,9 @@ pub struct Field {
     password: bool,
     disabled: bool,
     bare: bool,
+    large: bool,
+    in_toolbar: bool,
+    on_photo: Option<SharedString>,
 }
 
 impl Field {
@@ -33,6 +33,9 @@ impl Field {
             password: false,
             disabled: false,
             bare: false,
+            large: false,
+            in_toolbar: false,
+            on_photo: None,
         }
     }
 
@@ -44,6 +47,25 @@ impl Field {
     /// Slim and without its label, which only a screen reader still says. For where a placeholder is enough.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// As high as a large button, for one that stands beside it.
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+
+    /// For the search on a [`Toolbar`](crate::Toolbar). It floats there like the tools beside it.
+    pub fn in_toolbar(mut self) -> Self {
+        self.in_toolbar = true;
+        self.bare()
+    }
+
+    /// For a page that is dark by day too, because it shows a photo. `placeholder` stands there while it is empty, in place
+    /// of that of the state, which has the colour for other pages.
+    pub fn on_photo(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.on_photo = Some(placeholder.into());
         self
     }
 
@@ -77,31 +99,52 @@ impl Field {
 
 impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let style = cx.style();
+        let mut style = Style::clone(&cx.style());
+        if self.on_photo.is_some() {
+            style.colors = style.colors.on_photo();
+        }
+        let placeholder = self.on_photo.filter(|_| self.state.read(cx).value().is_empty());
         let c = &style.colors;
-        let focused = self.state.focus_handle(cx).is_focused(window) && !self.disabled;
+        let focused = self.state.focus_handle(cx).is_focused(window);
         let failed = self.error.is_some();
-        let height = style.metrics.control_height + if self.bare { px(0.) } else { px(4.) };
-        let radius = style.metrics.control_radius;
+        let height = match () {
+            () if self.in_toolbar => style.metrics.tool_height,
+            () if self.bare && !self.large => style.metrics.control_height,
+            () => style.metrics.control_height + px(4.),
+        };
+        // Whoever has found something wants to see everything again.
+        let is_search = self.icon == Some(Icon::Search);
+        // A place to search is round at both ends, so that it is told from a field of a form.
+        let radius = if is_search || self.in_toolbar { height / 2. } else { style.metrics.control_radius };
+        if is_search {
+            self.state.update(cx, |state, _| state.set_clean_on_escape(true));
+        }
         let state = self.state.clone();
         let id = ElementId::from(("field", self.state.entity_id()));
         let line = if failed { c.critical } else { c.accent };
-        let (rest, lit) = ((c.field, c.field_edge), (c.field_focused, line));
+        let (rest, lit) = match self.in_toolbar {
+            // The glass is its ground.
+            true => ((transparent_black(), transparent_black()), (transparent_black(), line)),
+            false => ((c.field, c.field_edge), (c.field_focused, line)),
+        };
 
         let input = Input::new(&self.state)
             .appearance(false)
             .bordered(false)
             .focus_bordered(false)
             .aria_label(self.label.clone())
-            .disabled(self.disabled)
+            .readonly(self.disabled)
+            .cleanable(is_search)
             .when(self.password, |this| this.mask_toggle())
             .when_some(self.content_type, |this, kind| this.content_type(kind))
             .px(px(0.))
             .py(px(0.))
-            .text_color(if self.disabled { c.text_disabled } else { c.text })
-            .text_size(style.metrics.body)
-            .line_height(px(20.));
+            .text_color(c.text)
+            .letters(style.metrics.body);
 
+        let glass = self.in_toolbar.then(|| capsule(radius));
+        let is_lit = focused || failed;
+        let (ground, edge) = if is_lit { lit } else { rest };
         let control = div()
             .id(id.clone())
             .relative()
@@ -110,58 +153,121 @@ impl RenderOnce for Field {
             .gap(px(8.))
             .h(height)
             .w_full()
-            .px(px(10.))
+            .px(px(if self.in_toolbar { 12. } else { 10. }))
             .rounded(radius)
+            .when_some(glass, |this, glass| this.on_glass(glass))
             .border_1()
+            .bg(ground)
+            .border_color(edge)
             .text_body(&style)
             .on_click(move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx)))
-            .children(
-                self.icon
-                    .map(|icon| icon.size(px(16.)).text_color(if focused { c.accent_text } else { c.text_secondary })),
-            )
-            .child(div().flex().items_center().flex_1().min_w_0().h_full().child(input))
-            .warm(&id, focused || failed, move |this, t| {
-                // Light spills over the edge of the field you are typing in.
-                let spill = px(3.5 * t);
-                this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)).when(t > 0.01, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .inset(-spill - px(1.))
-                            .rounded(radius + spill)
-                            .border(spill)
-                            .border_color(line.opacity(0.24 * t)),
-                    )
-                })
-            });
+            .children(self.icon.map(|icon| icon.size(px(16.)).relative().plain().text_color(c.text_secondary)))
+            .child(div().relative().flex().items_center().flex_1().min_w_0().h_full().child(input).children(
+                placeholder.map(|words| {
+                    let words = div().truncate().text_color(c.text_tertiary).child(words);
+                    div().absolute().inset_0().flex().items_center().child(words)
+                }),
+            ))
+            .children(is_lit.then(|| field_ring("field-ring", radius, line)));
+
+        let words = match (self.error, self.hint) {
+            (Some(error), _) => Some(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .text_caption(&style)
+                    .text_color(c.critical)
+                    .child(Icon::Error.size(px(14.)).mt(px(1.)))
+                    .child(div().flex_1().min_w_0().child(error)),
+            ),
+            (None, hint) => hint.map(|hint| div().text_caption(&style).child(hint)),
+        };
 
         div()
             .flex()
             .flex_col()
             .w_full()
             .gap(px(5.))
-            .when(!self.bare, |this| {
-                this.child(
-                    div()
-                        .text_body(&style)
-                        .font_weight(FontWeight::MEDIUM)
-                        .when(self.disabled, |this| this.text_color(c.text_disabled))
-                        .child(self.label),
-                )
+            .when(!self.bare && !self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label)))
+            .child(match self.disabled {
+                // Usually only while something is saved, which is over before anybody could read that.
+                true => div().child(control).late("disabled", |this, t| this.opacity(1. - 0.55 * t)).into_any_element(),
+                false => control.into_any_element(),
             })
-            .child(control)
-            .map(|this| match (self.error, self.hint) {
-                (Some(error), _) => this.child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .text_caption(&style)
-                        .text_color(c.critical)
-                        .child(Icon::Error.size(px(14.)).mt(px(1.)))
-                        .child(div().flex_1().min_w_0().child(error)),
-                ),
-                (None, Some(hint)) => this.child(div().text_caption(&style).child(hint)),
-                (None, None) => this,
-            })
+            .child(smooth(("field-words", self.state.entity_id())).in_gap(px(5.)).children(words))
+    }
+}
+
+/// Whether somebody searches in this field: they are in it, or have written something. Until then it can be a button
+/// where there is little room.
+pub fn is_searching(search: &Entity<InputState>, window: &Window, cx: &App) -> bool {
+    let search = search.read(cx);
+    search.focus_handle(cx).is_focused(window) || !search.value().is_empty()
+}
+
+/// Fills a field with words that somebody goes on writing, so they are behind the last one.
+pub fn go_on_with(
+    words: impl Into<SharedString>,
+    field: &mut TextareaState,
+    window: &mut Window,
+    cx: &mut Context<TextareaState>,
+) {
+    field.set_value(words.into(), window, cx);
+    let end = field.value().len();
+    field.set_selected_range(end..end, cx);
+}
+
+/// A field for more than a line, with its label.
+#[derive(IntoElement)]
+pub struct LongField {
+    state: Entity<TextareaState>,
+    label: SharedString,
+    height: Pixels,
+}
+
+impl LongField {
+    pub fn new(state: &Entity<TextareaState>, label: impl Into<SharedString>) -> Self {
+        Self { state: state.clone(), label: label.into(), height: px(90.) }
+    }
+
+    /// For a text that people write in peace, such as in a dialog of its own.
+    pub fn height(mut self, height: Pixels) -> Self {
+        self.height = height;
+        self
+    }
+}
+
+impl RenderOnce for LongField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let focused = self.state.focus_handle(cx).is_focused(window);
+        let id = ElementId::from(("long-field", self.state.entity_id()));
+        let (ground, edge) = if focused { (c.field_focused, c.accent) } else { (c.field, c.field_edge) };
+        let radius = style.metrics.control_radius;
+        let text = Textarea::new(&self.state)
+            .appearance(false)
+            .h(self.height)
+            .px(px(0.))
+            .py(px(0.))
+            .letters(style.metrics.body)
+            .aria_label(self.label.clone());
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(5.))
+            .when(!self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label)))
+            // The text has room of its own around it.
+            .child(
+                div()
+                    .relative()
+                    .rounded(radius)
+                    .border_1()
+                    .bg(ground)
+                    .border_color(edge)
+                    .child(text)
+                    .children(focused.then(|| field_ring(id, radius, c.accent))),
+            )
     }
 }

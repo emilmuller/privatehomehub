@@ -1,13 +1,45 @@
-use hub_protocol::calendar::*;
-use jiff::{civil::Date, tz::TimeZone};
+use std::sync::Arc;
+
+use hub_protocol::{Audience, Location, calendar::*};
+use jiff::{ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use reqwest::Method;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Error, Session, hub::read};
+use crate::{Error, Session, copies::Copies, hub::read};
 
 /// Where this device is, such as `Europe/Copenhagen`.
 pub fn time_zone() -> String {
     TimeZone::system().iana_name().unwrap_or("UTC").to_owned()
+}
+
+/// The name of the copy of what is on.
+const COPIED: &str = "agenda";
+
+#[derive(Serialize, Deserialize)]
+struct CopiedAgenda {
+    request: AgendaRequest,
+    agenda: Agenda,
+}
+
+impl CopiedAgenda {
+    /// `None` if the copy does not have everything of this. Only the hub knows what is in a calendar that combines others.
+    fn part(self, asked: &AgendaRequest) -> Option<Agenda> {
+        let is_complete = self.request.from <= asked.from && asked.to <= self.request.to && asked.calendars.is_empty();
+        let mut agenda = is_complete.then_some(self.agenda)?;
+        let zone = TimeZone::get(&asked.time_zone).ok()?;
+        let start = |day: Date| Some(day.to_zoned_datetime(zone.clone()).ok()?.timestamp());
+        let (from, to) = (start(asked.from)?, start(asked.to)?);
+        // Whole days begin when they do where somebody is now, which can be elsewhere than when this was kept.
+        for one in &mut agenda.occurrences {
+            if let When::Days { first, last } = one.when {
+                (one.starts_at, one.ends_at) = (start(first)?, start(last.tomorrow().ok()?)?);
+            }
+        }
+        // What takes no time is there at the moment it starts.
+        agenda.occurrences.retain(|one| one.starts_at < to && (one.ends_at > from || one.starts_at >= from));
+        Some(agenda)
+    }
 }
 
 /// Everything here that depends on where you are uses the time zone of this device.
@@ -25,13 +57,52 @@ impl Session {
         self.put(&format!("/calendars/{id}"), edit).await
     }
 
+    /// Shows a calendar to the family, or keeps it to this person again.
+    pub async fn share_calendar(&self, id: Uuid, audience: Audience) -> Result<Calendar, Error> {
+        self.post(&format!("/calendars/{id}/share"), &ShareCalendar { audience }).await
+    }
+
+    /// Finds out what somebody typed or pasted to add a calendar that is elsewhere.
+    pub async fn find_calendar(&self, text: &str) -> Result<FoundCalendar, Error> {
+        self.post(&here("/calendar/find"), &FindCalendar { text: text.into() }).await
+    }
+
+    /// What is in an account right now. The hub asks the service.
+    pub async fn calendars_in(&self, account: Uuid) -> Result<AccountCalendars, Error> {
+        self.get(&format!("/calendar/accounts/{account}/calendars")).await
+    }
+
+    /// Connects some calendars of an account. Their events arrive a moment later.
+    pub async fn connect_calendars(&self, account: Uuid, wanted: &ConnectCalendars) -> Result<Vec<Calendar>, Error> {
+        self.post(&format!("/calendar/accounts/{account}/calendars"), wanted).await
+    }
+
     /// Deletes a calendar with everything in it.
     pub async fn delete_calendar(&self, id: Uuid) -> Result<(), Error> {
         self.send(Method::DELETE, &format!("/calendars/{id}"), |request| request).await.map(drop)
     }
 
     pub async fn agenda(&self, request: &AgendaRequest) -> Result<Agenda, Error> {
-        self.post("/calendar/agenda", request).await
+        let copy = |copies: Arc<Copies>| {
+            let request = request.clone();
+            move || copies.remembered::<CopiedAgenda>(COPIED)?.part(&request)
+        };
+        self.unless_silent(self.ask("/calendar/agenda", request), copy).await
+    }
+
+    /// Keeps what is on from last month until a year from now on this device, so that people can look at any part of it
+    /// while the hub cannot be reached. Only for a session [with copies](Self::with_copies).
+    pub async fn copy_agenda(&self) -> Result<(), Error> {
+        let month = ZonedDateTime::now().date().first_of_month();
+        let request = AgendaRequest {
+            from: month.saturating_sub(1.month()),
+            to: month.saturating_add(13.months()),
+            time_zone: time_zone(),
+            calendars: Vec::new(),
+        };
+        let agenda = self.post("/calendar/agenda", &request).await?;
+        self.copy(COPIED, CopiedAgenda { request, agenda });
+        Ok(())
     }
 
     pub async fn event(&self, id: Uuid) -> Result<Event, Error> {
@@ -54,6 +125,12 @@ impl Session {
     pub async fn delete_event(&self, id: Uuid, delete: &DeleteEvent) -> Result<(), Error> {
         let path = here(&format!("/calendar/events/{id}/delete"));
         self.send(Method::POST, &path, |request| request.json(delete)).await.map(drop)
+    }
+
+    /// Somebody at home knows whether a guest comes.
+    pub async fn say_guest_reply(&self, event: Uuid, contact: Uuid, reply: Reply) -> Result<Guest, Error> {
+        let path = format!("/calendar/events/{event}/guests/{contact}/reply");
+        Ok(self.send(Method::PUT, &path, |request| request.json(&reply)).await?.json().await?)
     }
 
     /// Takes back a change that was given this name, see [`EditEvent::undo`].
@@ -80,6 +157,25 @@ impl Session {
         self.get(&here("/calendar/providers")).await
     }
 
+    /// Ticks off or moves something that another part of the hub put into this calendar.
+    pub async fn touch_provided(&self, calendar: Uuid, touch: &TouchProvided) -> Result<(), Error> {
+        let path = format!("/calendars/{calendar}/touch");
+        self.send(Method::POST, &path, |request| request.json(touch)).await.map(drop)
+    }
+
+    /// The places elsewhere that this person sees next to their own hours.
+    pub async fn world_places(&self) -> Result<Vec<WorldPlace>, Error> {
+        self.get("/calendar/places").await
+    }
+
+    pub async fn add_world_place(&self, location: &Location) -> Result<(), Error> {
+        self.send(Method::POST, "/calendar/places", |request| request.json(location)).await.map(drop)
+    }
+
+    pub async fn remove_world_place(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/calendar/places/{id}"), |request| request).await.map(drop)
+    }
+
     /// The countries whose public holidays the hub knows.
     pub async fn holiday_countries(&self) -> Result<Vec<Country>, Error> {
         self.get("/calendar/countries").await
@@ -90,7 +186,21 @@ impl Session {
         self.send(Method::PUT, &path, |request| request.json(&birthday)).await.map(drop)
     }
 
-    /// Adds the events of an iCalendar file. Doing it again with a newer version of the file updates them.
+    /// Gives an iCalendar file a private calendar of its own, or updates the one it got the last time.
+    pub async fn bring_calendar(&self, name: &str, file: &str) -> Result<Imported, Error> {
+        let query = [("name", name), ("time_zone", &time_zone())];
+        let send = |request: reqwest::RequestBuilder| request.query(&query).body(file.to_owned());
+        read(self.send(Method::POST, "/calendar/bring", send).await?).await
+    }
+
+    /// What is in an iCalendar file, before anybody adds it.
+    pub async fn look_into_events(&self, file: &str) -> Result<CalendarFile, Error> {
+        let path = here("/calendar/look");
+        read(self.send(Method::POST, &path, |request| request.body(file.to_owned())).await?).await
+    }
+
+    /// Adds the events of an iCalendar file. Doing it again with a newer version of the file updates those that nobody
+    /// changed here.
     pub async fn import_events(&self, calendar: Uuid, file: &str) -> Result<Imported, Error> {
         let path = here(&format!("/calendars/{calendar}/import"));
         read(self.send(Method::POST, &path, |request| request.body(file.to_owned())).await?).await
@@ -103,7 +213,7 @@ impl Session {
     }
 }
 
-fn here(path: &str) -> String {
+pub(crate) fn here(path: &str) -> String {
     // Names of time zones only have letters, digits and `/_+-`. Of those, a `+` would become a space.
     format!("{path}?time_zone={}", time_zone().replace('+', "%2B"))
 }

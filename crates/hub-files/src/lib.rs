@@ -6,27 +6,52 @@
 
 mod access;
 mod albums;
+mod contacts;
 mod drive;
+mod edits;
+mod elsewhere;
+mod enclosed;
 mod error;
 mod faces;
+mod facts;
+mod findable;
+mod for_home;
+mod history;
 mod home_photos;
 mod homes;
 mod items;
+mod kept;
+mod lending;
+mod meanings;
 mod news;
+mod on_calendar;
+mod order;
+pub mod passages;
+mod places;
 mod previews;
 mod routes;
 mod search;
+mod seen;
+mod sets;
 mod sweep;
 mod talk;
+mod texts;
 mod tree;
 mod upkeep;
 mod uploads;
+mod wall;
 
-use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashSet, panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
 
+use futures::FutureExt;
 use hub_blobs::{Key, Store};
-use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_contacts::Contacts;
+use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
+use hub_homes::Homes;
+use hub_index::Index;
 use hub_live::Live;
+use hub_protocol::homes::ALBUMS;
+use hub_talk::Books;
 use hub_vault::Vault;
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -34,8 +59,13 @@ use uuid::Uuid;
 
 pub use access::Viewer;
 pub use drive::{AREA, outside_router};
+pub use elsewhere::LentPhoto;
 pub use error::{FilesError, Result};
-pub use routes::router;
+pub use lending::{Reach, SharedAlbums, SharedFiles};
+pub use order::{Diary, DiaryDay, Form, Judge, Judging, Look, Shown, Verdict};
+pub use routes::{between_homes, router};
+pub use seen::{Closely, Loose, Seen, Shows};
+pub use texts::{FileText, LooseText, TextPage};
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]
@@ -43,53 +73,100 @@ pub struct Files(Arc<Inner>);
 
 struct Inner {
     pool: PgPool,
+    /// The one this hub is in, see [`hub_protocol::Era`].
+    era: Uuid,
     live: Live,
+    /// Where files are found together with everything else.
+    index: Index,
     vault: Vault,
     store: Store,
+    /// Previews of photos from other homes, see [`kept`].
+    from_others: Store,
     /// Seals the keys of all audiences. It lies with the hub's other secrets, not in the database.
     key: Key,
     home: Home,
+    homes: Homes,
+    /// Who else can be in a photo. Not everybody who sees the photo sees them.
+    contacts: Contacts,
+    /// What people say about files.
+    said: Books,
     private_homes: PrivateHomes,
+    journal: Journal,
     restore_points: RestorePoints,
     eyes: search::Eyes,
     new_pictures: Notify,
     new_previews: Notify,
     new_faces: Notify,
+    new_texts: Notify,
+    new_documents: Notify,
+    /// Photos have arrived, and the model has seen them.
+    new_order: Notify,
+    order: order::Order,
     home_changed: Notify,
+    /// Another home shares something else than before.
+    shared_otherwise: Notify,
     drive: drive::Shared,
     /// Uploads that are receiving or finishing right now, because two requests must not write to one file.
     busy: std::sync::Mutex<HashSet<Uuid>>,
 }
 
+/// The models that look at pictures. Each is downloaded once there is something to look at.
+pub struct Models {
+    pub folder: PathBuf,
+    /// Find pictures by what they show, and people in them.
+    pub search: bool,
+    /// Read what is written in them.
+    pub read: bool,
+}
+
 impl Files {
-    /// `models` is where the model that looks at pictures is kept. Without it, files are only found by their names.
     #[allow(clippy::too_many_arguments)]
     pub async fn open(
         pool: PgPool,
         vault: Vault,
         store: Store,
+        from_others: Store,
         key: Key,
         home: Home,
+        homes: Homes,
         private_homes: PrivateHomes,
+        contacts: Contacts,
         restore_points: RestorePoints,
-        models: Option<PathBuf>,
+        models: Models,
+        index: Index,
         live: Live,
+        era: Uuid,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
+        tree::begin_era(&pool, era).await?;
+        let said = Books::open(pool.clone(), homes.clone(), live.clone(), ALBUMS).await?;
+        let journal = Journal::new(home.clone(), private_homes.clone());
         Ok(Self(Arc::new(Inner {
             pool,
+            era,
             live,
+            index,
             vault,
             store,
+            from_others,
             key,
+            contacts,
             home,
+            homes,
+            said,
             private_homes,
+            journal,
             restore_points,
             eyes: search::Eyes::new(models),
             new_pictures: Notify::new(),
             new_previews: Notify::new(),
             new_faces: Notify::new(),
+            new_texts: Notify::new(),
+            new_documents: Notify::new(),
+            new_order: Notify::new(),
+            order: Default::default(),
             home_changed: Notify::new(),
+            shared_otherwise: Notify::new(),
             drive: Default::default(),
             busy: Default::default(),
         })))
@@ -100,18 +177,35 @@ impl Files {
         const MINUTE: Duration = Duration::from_secs(60);
         let never = Notify::new();
         tokio::join!(
-            news::pass_on(&self.0.pool, &self.0.live),
-            repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || async {
+            async {
+                let (changed, changes) = tokio::sync::mpsc::unbounded_channel();
+                tokio::join!(
+                    news::pass_on(&self.0.pool, &self.0.live, &changed),
+                    on_calendar::pass_on(changes, &self.0.live),
+                );
+            },
+            self.keep_findable(),
+            self.hear_from_homes(),
+            hub_talk::work(self.clone()),
+            repeat("Creating previews", 10 * MINUTE, &self.0.new_pictures, || async {
+                // Only pictures wait for a preview, and everything new comes past here.
+                self.0.new_documents.notify_one();
+                self.0.new_texts.notify_one();
+                self.name_places().await?;
                 self.make_previews().await?;
                 self.measure_pictures().await
             }),
-            repeat("Looking at pictures", MINUTE, &self.0.new_previews, || {
+            repeat("Analyzing pictures", MINUTE, &self.0.new_previews, || {
                 self.0.eyes.rest();
                 self.look_at_pictures()
             }),
-            repeat("Recognising people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
-            repeat("Updating the home databases", MINUTE, &self.0.home_changed, || self.update_homes()),
+            repeat("Recognizing people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
+            repeat("Processing documents", 10 * MINUTE, &self.0.new_documents, || self.take_documents_apart()),
+            repeat("Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
+            repeat("Organizing photos", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
+            repeat("Backing up the databases", MINUTE, &self.0.home_changed, || self.update_homes()),
             repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
+            repeat("Removing previews from other homes", 60 * MINUTE, &self.0.shared_otherwise, || self.tidy_kept()),
         );
     }
 }
@@ -124,7 +218,11 @@ where
     // Repeating the same complaint every minute would hide everything else.
     let mut last = None;
     loop {
-        let error = work().await.err().map(|error| error.to_string());
+        // A picture that makes one of these crash must not take the others along.
+        let error = match AssertUnwindSafe(async { work().await }).catch_unwind().await {
+            Ok(done) => done.err().map(|error| error.to_string()),
+            Err(_) => Some("it crashed".into()),
+        };
         if let Some(error) = error.as_ref().filter(|_| error != last) {
             tracing::error!("{what} failed: {error}");
         }

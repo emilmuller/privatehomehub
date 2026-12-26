@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use hub_calendar::{Calendars, Viewer};
 use hub_protocol::{
-    calendar::{AgendaRequest, EventDetails, Occurrence, When},
-    papers::{ProposalState, Suggested},
+    calendar::{AgendaRequest, CalendarContent, EventDetails, Occurrence, When},
+    papers::Suggested,
 };
 use jiff::{ToSpan, tz::TimeZone};
 
@@ -18,9 +18,7 @@ pub struct Already(Vec<Occurrence>);
 
 fn details(proposal: &ProposalRow) -> Option<&EventDetails> {
     match &proposal.what.0 {
-        Suggested::Event(details) | Suggested::Reminder(details) if proposal.state() == ProposalState::Waiting => {
-            Some(details)
-        }
+        Suggested::Event(details) | Suggested::Reminder(details) if proposal.is_open() => Some(details),
         _ => None,
     }
 }
@@ -35,13 +33,22 @@ impl Already {
     ) -> Result<Self> {
         let days = proposals.iter().filter_map(details).map(|details| details.when.start().date());
         let (Some(first), Some(last)) = (days.clone().min(), days.max()) else { return Ok(Self(vec![])) };
+        // What the hub works out itself, such as the weather, takes a while and is never what a letter is about.
+        let mut there = calendars.calendars(viewer).await?;
+        there.retain(|calendar| {
+            !matches!(calendar.details.content, CalendarContent::Provided { .. } | CalendarContent::Combined { .. })
+        });
+        // Without any, it would mean all of them.
+        if there.is_empty() {
+            return Ok(Self(vec![]));
+        }
         // What is long over does not matter any more.
         let from = first.max(last.saturating_sub(FURTHEST.days()));
         let request = AgendaRequest {
             from,
             to: last.saturating_add(1.day()),
             time_zone: zone.iana_name().unwrap_or("UTC").into(),
-            calendars: vec![],
+            calendars: there.iter().map(|calendar| calendar.id).collect(),
         };
         Ok(Self(calendars.agenda(viewer, &request).await?.occurrences))
     }

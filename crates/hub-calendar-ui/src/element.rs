@@ -7,10 +7,10 @@ use gpui_kit::{AnyElement, AnyView, ClickEvent, Context, Div, FontWeight, Role, 
 use hub_app::Loaded;
 use hub_client::{
     Error, Session,
-    protocol::{Person, ProblemCode, calendar::*, screens::Part},
+    protocol::{Person, ProblemCode, calendar::*, colors::GRAY, screens::Part},
 };
 use hub_elements_ui::Live;
-use hub_ui::{ActiveStyle, Icon, Style, StyledText, region};
+use hub_ui::{ActiveStyle, Icon, Style, StyledText, pt, region};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -85,6 +85,7 @@ async fn fetch(session: Session, what: What) -> Result<Seen, Error> {
         },
         What::Days { from, until, calendars, text } => {
             let mut found = session.agenda(&ask(from, words::days_after(until, 1), calendars)).await?.occurrences;
+            found.retain(|one| one.look.is_happening());
             if let Some(text) = text {
                 found.retain(|one| {
                     one.title.to_lowercase().contains(&text) || one.location.to_lowercase().contains(&text)
@@ -103,14 +104,12 @@ impl Seen {
     fn tint(&self, occurrence: &Occurrence, style: &Style) -> Tint {
         let calendar = self.known.calendar(occurrence.calendar);
         let color = occurrence.color.as_deref().or_else(|| Some(&calendar?.details.color));
-        Tint::of(color.unwrap_or("#7A8794"), style)
+        Tint::of(color.unwrap_or(GRAY), style)
     }
 
     fn open(&self, occurrence: &Occurrence) -> impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + use<> {
         let (occurrence, known) = (occurrence.clone(), self.known.clone());
-        move |_, window, cx| {
-            Details::open(occurrence.clone(), known.is_editable(&occurrence), known.clone(), window, cx)
-        }
+        move |_, window, cx| Details::open_from_elsewhere(occurrence.clone(), known.clone(), window, cx)
     }
 
     /// One event with room around it: the day like on a leaf of a calendar, and next to it everything else.
@@ -128,7 +127,7 @@ impl Seen {
             .rounded(px(12.))
             .bg(tint.soft)
             .text_color(tint.text)
-            .child(div().heading(style, px(22.)).text_color(tint.text).child(day.day().to_string()))
+            .child(div().heading(style, pt(22.)).text_color(tint.text).child(day.day().to_string()))
             .child(div().text_caption(style).text_color(tint.text).child(day.strftime("%b").to_string()));
         let is_off = occurrence.status == EventStatus::Cancelled;
         let when = words::when(&occurrence.when, self.known.today);
@@ -213,11 +212,11 @@ impl Seen {
             lines.push(self.line(index, day, one, style));
         }
         if left > 0 {
-            let more = format!("and {left} more in the calendar");
+            let more = format!("{left} more in the calendar");
             lines.push(div().px(px(10.)).py(px(6.)).text_caption(style).child(more).into_any_element());
         }
         if lines.is_empty() {
-            return nothing("Nothing planned", style).into_any_element();
+            return nothing("No events", style).into_any_element();
         }
         div().flex().flex_col().p(px(8.)).children(lines).into_any_element()
     }
@@ -238,7 +237,7 @@ impl Seen {
             .gap(px(10.))
             .min_h(px(34.))
             .px(px(10.))
-            .child(div().flex_none().w(px(4.)).h(px(20.)).rounded_full().bg(self.tint(occurrence, style).solid))
+            .child(div().flex_none().w(px(4.)).h(px(20.)).rounded_full().bg(self.tint(occurrence, style).plain))
             .child(div().flex_none().w(px(68.)).text_caption(style).child(when))
             .child(
                 div()
@@ -264,7 +263,6 @@ fn pressable(id: impl Into<gpui_kit::ElementId>, title: &str, style: &Style) -> 
         .aria_label(title.to_owned())
         .w_full()
         .rounded(style.metrics.control_radius)
-        .cursor_pointer()
         .hover(move |this| this.bg(hover))
 }
 
@@ -287,7 +285,7 @@ impl Render for Events {
             What::Days { from, until, .. } => seen.days(*from, *until, &style),
             What::Event { .. } => match seen.occurrences.first() {
                 Some(occurrence) => seen.single(occurrence, &style),
-                None => nothing("This event is not in the calendar any more", &style).into_any_element(),
+                None => nothing("This event was deleted", &style).into_any_element(),
             },
         })
     }

@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{Account, keep, on_change, online};
-use hub_client::protocol::{File, FileKind, FolderPlace, Space};
+use hub_app::{Account, Circles, HomePeople, audiences, keep, on_change, online, seen_by, seen_by_icon};
+use hub_client::protocol::{Audience, File, FileKind, FolderPlace};
 use hub_ui::Icon;
 use uuid::Uuid;
 
@@ -14,7 +14,7 @@ use crate::uploads::Target;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Where {
     /// What is in no folder.
-    Top(Space),
+    Top(Audience),
     Folder(Uuid),
     /// What came last, wherever it is.
     Recent,
@@ -22,22 +22,24 @@ pub enum Where {
     Found(String),
 }
 
+const TOP: &str = "in-";
+
 impl Where {
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
-            "household" => Some(Self::Top(Space::Household)),
-            "private" => Some(Self::Top(Space::Private)),
             "recent" => Some(Self::Recent),
             "trash" => Some(Self::Trash),
-            id => id.parse().ok().map(Self::Folder),
+            _ => match key.strip_prefix(TOP) {
+                Some(space) => space.parse().ok().map(Self::Top),
+                None => key.parse().ok().map(Self::Folder),
+            },
         }
     }
 
     /// To remember it by, also after the app was closed.
     pub fn key(&self) -> String {
         match self {
-            Self::Top(Space::Household) => "household".into(),
-            Self::Top(Space::Private) => "private".into(),
+            Self::Top(space) => format!("{TOP}{space}"),
             Self::Folder(id) => id.to_string(),
             Self::Recent => "recent".into(),
             Self::Trash => "trash".into(),
@@ -48,8 +50,7 @@ impl Where {
     /// For its tab, and in front of its path.
     pub fn icon(&self) -> Icon {
         match self {
-            Self::Top(Space::Private) => Icon::Lock,
-            Self::Top(_) => Icon::People,
+            Self::Top(space) => seen_by_icon(*space),
             Self::Recent => Icon::Clock,
             Self::Trash => Icon::Delete,
             Self::Found(_) => Icon::Search,
@@ -62,26 +63,21 @@ impl Where {
         matches!(self, Self::Recent | Self::Trash | Self::Found(_))
     }
 
-    fn of(space: Space, folder: Option<Uuid>) -> Self {
+    pub fn of(space: Audience, folder: Option<Uuid>) -> Self {
         folder.map_or(Self::Top(space), Self::Folder)
     }
 
-    /// Where a file is.
+    /// Where a file is. For something in a document, where the document is.
     pub fn around(file: &File) -> Self {
-        Self::of(file.space, file.parent)
-    }
-}
-
-pub fn name_of(space: Space) -> &'static str {
-    match space {
-        Space::Household => "For everyone",
-        Space::Private => "Only me",
+        Self::of(file.space, file.within.as_ref().map_or(file.parent, |within| within.folder))
     }
 }
 
 /// All folders there are. Every window shares them, so that the tree and the path are there at once.
 #[derive(Default)]
 pub struct Folders {
+    /// Who this person shares files with, by the names that the folders at the top have.
+    tops: Vec<(Audience, SharedString)>,
     all: HashMap<Uuid, FolderPlace>,
     inside: HashMap<Where, Vec<Uuid>>,
     pub ready: bool,
@@ -93,10 +89,23 @@ impl Folders {
     pub fn of(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
             let mut this = Self::default();
+            this.name_tops(cx);
+            cx.observe_global::<Circles>(Self::name_tops).detach();
+            cx.observe_global::<HomePeople>(Self::name_tops).detach();
             this.load(cx);
             on_change(cx, &["files"], |this: &mut Self, cx| this.load(cx));
             this
         })
+    }
+
+    fn name_tops(&mut self, cx: &mut Context<Self>) {
+        self.tops = audiences(cx).into_iter().map(|space| (space, seen_by(space, cx))).collect();
+        cx.notify();
+    }
+
+    /// The folders at the top, that of the home first.
+    pub fn tops(&self) -> impl DoubleEndedIterator<Item = Where> + '_ {
+        self.tops.iter().map(|(space, _)| Where::Top(*space))
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -145,7 +154,7 @@ impl Folders {
     pub fn learn(&mut self, file: &File) {
         if file.kind == FileKind::Folder && file.trashed_at.is_none() && !self.all.contains_key(&file.id) {
             let (id, space, parent, name) = (file.id, file.space, file.parent, file.name.clone());
-            self.all.insert(id, FolderPlace { id, space, parent, name });
+            self.all.insert(id, FolderPlace { id, space, parent, name, home: file.home.clone() });
             self.sort();
         }
     }
@@ -161,7 +170,10 @@ impl Folders {
 
     pub fn name(&self, place: &Where) -> SharedString {
         match place {
-            Where::Top(space) => name_of(*space).into(),
+            Where::Top(space) => {
+                let top = self.tops.iter().find(|(there, _)| there == space);
+                top.map_or("Folder".into(), |(_, name)| name.clone())
+            }
             Where::Folder(id) => self.get(*id).map_or("Folder".into(), |folder| folder.name.clone().into()),
             Where::Recent => "Recent".into(),
             Where::Trash => "Trash".into(),
@@ -187,9 +199,24 @@ impl Folders {
     pub fn target(&self, place: &Where) -> Option<Target> {
         match place {
             Where::Top(space) => Some(Target { space: *space, folder: None }),
-            Where::Folder(id) => self.get(*id).map(|folder| Target { space: folder.space, folder: Some(*id) }),
+            Where::Folder(id) => {
+                let folder = self.get(*id).filter(|folder| folder.home.as_ref().is_none_or(|home| home.can_edit))?;
+                Some(Target { space: folder.space, folder: Some(*id) })
+            }
             _ => None,
         }
+    }
+
+    /// The folder of another home that one is in or is itself. Things can only be moved within that.
+    pub fn share_of(&self, folder: Option<Uuid>) -> Option<Uuid> {
+        let folder = self.get(folder?).filter(|folder| folder.home.is_some())?;
+        folder.parent.map_or(Some(folder.id), |parent| self.share_of(Some(parent)))
+    }
+
+    /// The name of the other home, if this is what it shares and not only something in that.
+    pub fn shared_by(&self, folder: Uuid) -> Option<SharedString> {
+        let folder = self.get(folder).filter(|folder| folder.parent.is_none())?;
+        folder.home.as_ref().map(|home| home.name.clone().into())
     }
 
     /// A place as text, the way people type it. No name has a slash in it.
@@ -202,15 +229,19 @@ impl Folders {
         let text = text.trim();
         let mut steps = text.split(['/', '\\']).map(str::trim).filter(|step| !step.is_empty());
         let first = steps.next()?;
-        let starts = match (first, first.to_lowercase().as_str()) {
-            (_, "for everyone" | "everyone") => vec![Where::Top(Space::Household)],
-            (_, "only me" | "me") => vec![Where::Top(Space::Private)],
-            (_, "recent") => vec![Where::Recent],
-            (_, "trash") => vec![Where::Trash],
-            _ => {
-                let from = [here.clone(), Where::Top(Space::Household), Where::Top(Space::Private)];
-                from.iter().filter_map(|from| self.step(from, first)).collect()
-            }
+        let small = first.to_lowercase();
+        let starts = match small.as_str() {
+            "everyone" => vec![Where::Top(Audience::Home)],
+            "me" => vec![Where::Top(Audience::Private)],
+            "recent" => vec![Where::Recent],
+            "trash" => vec![Where::Trash],
+            _ => match self.tops.iter().find(|(_, name)| name.to_lowercase() == small) {
+                Some((space, _)) => vec![Where::Top(*space)],
+                None => {
+                    let from = std::iter::once(here.clone()).chain(self.tops());
+                    from.filter_map(|from| self.step(&from, first)).collect()
+                }
+            },
         };
         let rest: Vec<&str> = steps.collect();
         starts.into_iter().find_map(|start| rest.iter().try_fold(start, |place, step| self.step(&place, step)))
@@ -241,11 +272,10 @@ impl Folders {
             None if text.contains(['/', '\\']) => Vec::new(),
             // Any folder will do as long as nobody said where it is.
             None => {
-                let tops = [Where::Top(Space::Household), Where::Top(Space::Private)];
                 let mut folders: Vec<&FolderPlace> =
                     if name.is_empty() { Vec::new() } else { self.all.values().collect() };
                 folders.sort_by_cached_key(|folder| natural(&folder.name));
-                tops.into_iter().chain(folders.into_iter().map(|folder| Where::Folder(folder.id))).collect()
+                self.tops().chain(folders.into_iter().map(|folder| Where::Folder(folder.id))).collect()
             }
         };
         let fits = |starts: bool| {
@@ -269,14 +299,16 @@ mod tests {
             space,
             parent: (parent > 0).then(|| Uuid::from_u128(parent)),
             name: name.into(),
+            home: None,
         };
-        let mut folders = Folders::default();
+        let top = |space: Audience| (space, space.label(Uuid::nil(), &[], &[]).into());
+        let mut folders = Folders { tops: vec![top(Audience::Home), top(Audience::Private)], ..Folders::default() };
         folders.set(vec![
-            folder(1, 0, "Trips", Space::Household),
-            folder(2, 1, "Italy 10", Space::Household),
-            folder(3, 1, "Italy 9", Space::Household),
-            folder(4, 3, "Maps", Space::Household),
-            folder(5, 0, "Taxes", Space::Private),
+            folder(1, 0, "Trips", Audience::Home),
+            folder(2, 1, "Italy 10", Audience::Home),
+            folder(3, 1, "Italy 9", Audience::Home),
+            folder(4, 3, "Maps", Audience::Home),
+            folder(5, 0, "Taxes", Audience::Private),
         ]);
         folders
     }
@@ -288,11 +320,11 @@ mod tests {
     #[test]
     fn paths_lead_where_they_say() {
         let folders = folders();
-        assert_eq!(folders.written(&at(4)), "For everyone/Trips/Italy 9/Maps");
-        for place in [at(4), at(5), Where::Top(Space::Private), Where::Trash] {
+        assert_eq!(folders.written(&at(4)), "Everyone at home/Trips/Italy 9/Maps");
+        for place in [at(4), at(5), Where::Top(Audience::Private), Where::Trash] {
             assert_eq!(folders.find(&folders.written(&place), &Where::Recent), Some(place));
         }
-        let top = Where::Top(Space::Household);
+        let top = Where::Top(Audience::Home);
         assert_eq!(folders.find(r"trips\ITALY 10\", &top), Some(at(2)));
         assert_eq!(folders.find("maps", &at(3)), Some(at(4)));
         assert_eq!(folders.find("../Italy 10", &at(3)), Some(at(2)));
@@ -304,7 +336,7 @@ mod tests {
     #[test]
     fn what_is_typed_finds_folders() {
         let folders = folders();
-        assert_eq!(folders.suggest("For everyone/Trips/", &at(5)), [at(3), at(2)]);
+        assert_eq!(folders.suggest("Everyone at home/Trips/", &at(5)), [at(3), at(2)]);
         assert_eq!(folders.suggest("trips/italy 1", &at(5)), [at(2)]);
         assert_eq!(folders.suggest("ta", &at(1)), [at(5), at(3), at(2)]);
         assert_eq!(folders.suggest("nowhere/x", &at(1)), []);

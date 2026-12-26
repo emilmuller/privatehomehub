@@ -1,27 +1,42 @@
-//! Where copies of everything are kept, for the owner of the hub.
+//! Where copies of everything are kept, for whoever takes care of the hub.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, SharedString, WeakEntity, Window, div, linear_color_stop,
+    AnyElement, ClipboardItem, Context, Entity, Pixels, SharedString, WeakEntity, Window, div, linear_color_stop,
     linear_gradient, px,
 };
 use gpui_kit::{App, Focusable};
-use hub_app::{Account, Loaded, Section, failure, on_change, online, words};
+use hub_app::{Account, Loaded, Part, Section, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig},
+    protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig, Role},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Rise, open_dialog, page, paper, progress_ring, row,
+    ActiveStyle, Button, Card, DetailRows, Details, Field, Icon, Kind, Notice, Segmented, StyledText, Tone,
+    close_dialog, dialog_buttons, dialog_content, in_order, motion::Appears, open_dialog, page, page_width, paper,
+    progress_ring, pt, row, smooth,
 };
 use uuid::Uuid;
 
-use crate::services::{SERVICES, Service};
+use crate::{
+    restore_points::RestorePoints,
+    services::{SERVICES, Service},
+};
 
-pub const BACKUPS: Section =
-    Section::new("backups", "Storage", Icon::Server, |_, cx| cx.new(BackupsPage::new).into()).setting().for_owners();
+pub const BACKUPS: Section = Section::new("backups", "Storage and backup", Icon::Server, |window, cx| {
+    cx.new(|cx| BackupsPage::new(window, cx)).into()
+})
+.parts(&[
+    Part::of("Restore points", Icon::History),
+    Part::of("Recovery key", Icon::Key),
+    Part::of("Backups", Icon::Server),
+])
+.setting()
+.for_administrators();
+
+/// With less room than this the places are below each other.
+const THREE_BESIDE_EACH_OTHER: Pixels = px(620.);
 
 struct BackupsPage {
     overview: Loaded<BackupOverview>,
@@ -32,10 +47,11 @@ struct BackupsPage {
     /// The one somebody wants to stop using, until they are sure.
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
+    restore_points: Entity<RestorePoints>,
 }
 
 impl BackupsPage {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
             &["backups"],
@@ -62,6 +78,7 @@ impl BackupsPage {
             copied: false,
             leaving: None,
             trouble: None,
+            restore_points: cx.new(|cx| RestorePoints::new(window, cx)),
         }
     }
 
@@ -91,7 +108,7 @@ impl BackupsPage {
 
     fn choose_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         open_dialog(
-            "A copy on another disk",
+            "Back up to another disk",
             px(540.),
             move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Copy, window, cx)),
             window,
@@ -102,7 +119,7 @@ impl BackupsPage {
     fn choose_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.overview.ready().map_or(0, |overview| overview.bytes);
         open_dialog(
-            "A copy somewhere else",
+            "Back up to the cloud",
             px(600.),
             move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Copy, now, cx)),
             window,
@@ -114,7 +131,7 @@ impl BackupsPage {
         let Some(overview) = self.overview.ready() else { return };
         let (own, now) = (overview.home.own, overview.bytes);
         let form = HomeForm { own, now, busy: false, trouble: None };
-        open_dialog("Where should your files live?", px(540.), |_, cx| cx.new(|_| form), window, cx);
+        open_dialog("Move your files", px(540.), |_, cx| cx.new(|_| form), window, cx);
     }
 
     /// The first thing to know: is everything safe?
@@ -126,55 +143,71 @@ impl BackupsPage {
         let home = &overview.home;
         if let Some(problem) = &home.problem {
             let (title, text) = match home.moving {
-                Some(_) => ("Your files are stuck on their way", "The hub tries again every minute."),
-                None => ("Your files are out of reach", "They show up again as soon as it is back."),
+                Some(_) => ("Moving your files is paused", "The hub retries every minute."),
+                None => ("Can't access your files", "They'll be available when it's connected again."),
             };
             return (Icon::Warning, false, title, format!("{}. {text}", words::capital(problem)));
         }
+        if let Some(returning) = &overview.returning {
+            let text = format!(
+                "{} of {} restored. You can keep using the hub.",
+                words::count(returning.done),
+                files(returning.total)
+            );
+            return (Icon::Download, true, "Restoring your files", text);
+        }
         if overview.lost > 0 {
-            let text = "They are broken or missing at home. If one of the copies has them, you can bring them back.";
-            return (Icon::Warning, false, "Some files are damaged", format!("{}. {text}", files(overview.lost)));
+            let text = match overview.backups.iter().any(|it| it.frozen) {
+                true => "A backup may have them.",
+                false => "No connected backup has them. If you have another disk with a backup, connect it.",
+            };
+            return (
+                Icon::Warning,
+                false,
+                "Some files are damaged or missing",
+                format!("{}. {text}", files(overview.lost)),
+            );
         }
         if troubled {
-            let text = "Everything at home is fine, but one copy is no longer kept up to date. See below.";
-            return (Icon::Warning, false, "A copy needs your attention", text.into());
+            let text = "Your files are fine, but a backup isn't up to date. See below.";
+            return (Icon::Warning, false, "A backup needs attention", text.into());
         }
         match (good(true), good(false)) {
             (true, true) => {
-                let text = "Everything is in three places. Even if the house burns down, nothing is lost.";
-                (Icon::Shield, true, "As safe as it gets", text.into())
+                let text = "Your data is on the hub, on another disk and in the cloud.";
+                (Icon::Shield, true, "Fully backed up", text.into())
             }
             (true, false) => {
-                let text = "A copy somewhere else would also survive a fire or a burglary.";
-                (Icon::Shield, true, "Safe if the hub breaks", text.into())
+                let text = "Add a cloud backup to protect against fire and theft.";
+                (Icon::Shield, true, "Backed up to a disk", text.into())
             }
             (false, true) => {
-                let text = "There is a copy far away from here. One on a second disk would be quicker to get back.";
-                (Icon::Shield, true, "Safe whatever happens here", text.into())
+                let text = "Add a backup on another disk to restore files faster.";
+                (Icon::Shield, true, "Backed up to the cloud", text.into())
             }
             _ if overview.backups.iter().any(|it| it.beside_the_hub && is_good(it)) => {
-                let text =
-                    "That helps against mistakes, but when the disk breaks, both are gone. Another disk is better.";
-                (Icon::Shield, false, "The copy is on the same disk", text.into())
+                let text = "It won't help if the disk fails. Use a separate disk.";
+                (Icon::Shield, false, "The backup is on the same disk", text.into())
             }
             _ if !overview.backups.is_empty() => {
-                let text = "This can take a while. Everybody can go on using the hub, and so can you.";
-                (Icon::Upload, true, "Making the first copy", text.into())
+                let text = "This can take a while. You can keep using the hub.";
+                (Icon::Upload, true, "Creating the first backup", text.into())
             }
             _ if !home.on_a_disk => {
-                let text = "Your files are safe if the hub breaks, but names, albums, chats and calendars are only here. \
-                            A copy holds those as well.";
-                (Icon::Shield, false, "Half of the way there", text.into())
+                let text = "Your files are in the cloud, but names, albums, chats and calendars are only on the hub. \
+                            A backup includes them.";
+                (Icon::Shield, false, "Partly backed up", text.into())
             }
             _ => {
-                let text = "If the hub breaks or gets stolen, everything on it goes too. A copy takes two minutes \
-                            to set up, and after that the hub looks after it by itself.";
-                (Icon::Shield, false, "Everything is in one place", text.into())
+                let text = "If the hub breaks or gets stolen, you lose everything on it. Setting up a backup takes \
+                            two minutes.";
+                (Icon::Shield, false, "No backup", text.into())
             }
         }
     }
 
-    fn station(&self, place: Station, cx: &mut Context<Self>) -> AnyElement {
+    /// One of the places. In a narrow window it is a line, with a line for each of the others below it.
+    fn station(&self, place: Station, is_line: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let radius = style.metrics.card_radius;
@@ -204,6 +237,21 @@ impl BackupsPage {
                     .border_color(c.control_border)
                     .child(place.icon.size(px(24.)).text_color(c.text_tertiary)),
             });
+        let progress = place.progress.map(|share| {
+            let bar = div().h_full().rounded_full().bg(c.accent).w(gpui_kit::relative(share.clamp(0.02, 1.)));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .pt(px(12.))
+                .child(div().flex_1().h(px(6.)).rounded_full().bg(c.control_border).child(bar))
+                .child(div().text_caption(&style).child(format!("{:.0} %", (share * 100.).floor())))
+        });
+        let words = div()
+            .child(div().text_subtitle(&style).child(place.title))
+            .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(place.text))
+            .children(progress);
+        let action = place.action.map(|action| div().flex().flex_none().child(action));
         div()
             .relative()
             .flex_1()
@@ -217,45 +265,43 @@ impl BackupsPage {
                     linear_color_stop(c.selected.opacity(0.), 0.7),
                 )))
             })
-            .child(
-                div()
+            .child(match is_line {
+                true => div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .p(px(16.))
+                    .child(window)
+                    .child(div().flex_1().min_w_0().child(words))
+                    .children(action),
+                false => div()
                     .relative()
                     .flex()
                     .flex_col()
-                    .h(px(232.))
+                    .h_full()
+                    .min_h(px(232.))
                     .p(px(20.))
                     .child(window)
-                    .child(div().pt(px(16.)).text_subtitle(&style).child(place.title))
-                    .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(place.text))
-                    .children(place.progress.map(|share| {
-                        let bar =
-                            div().h_full().rounded_full().bg(c.accent).w(gpui_kit::relative(share.clamp(0.02, 1.)));
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .pt(px(12.))
-                            .child(div().flex_1().h(px(6.)).rounded_full().bg(c.control_border).child(bar))
-                            .child(div().text_caption(&style).child(format!("{:.0} %", (share * 100.).floor())))
-                    }))
+                    .child(words.py(px(16.)))
                     .child(div().flex_1())
-                    .children(place.action.map(|action| div().flex().child(action))),
-            )
+                    .children(action),
+            })
             .into_any_element()
     }
 
-    fn stations(&self, overview: &BackupOverview, cx: &mut Context<Self>) -> AnyElement {
+    fn stations(&self, overview: &BackupOverview, room: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let of = |on_a_disk: bool| overview.backups.iter().filter(|it| it.on_a_disk == on_a_disk).collect::<Vec<_>>();
         let text = |backups: &[&Backup], none: String| match backups {
             [] => none,
             [one] => one.name.clone(),
-            more => format!("In {} places", more.len()),
+            more => format!("{} backups", more.len()),
         };
         let cheapest = self.offers.ready().and_then(|offers| offers.iter().find(|offer| offer.id != "home"));
         let (mut disks, clouds) = (of(true), of(false));
         disks.retain(|it| !it.beside_the_hub);
-        let none = cheapest.map_or("Survives a fire and burglars.".to_owned(), |offer| {
-            format!("Survives a fire and burglars. {} for what you have now.", capital_price(offer))
+        let none = cheapest.map_or("Protects against fire and theft.".to_owned(), |offer| {
+            format!("Protects against fire and theft. {} for your current files.", capital_price(offer))
         });
         let place = &overview.home;
         let home = Station {
@@ -265,29 +311,29 @@ impl BackupsPage {
                 (false, false) => Icon::Cloud,
             },
             lit: place.problem.is_none(),
-            title: if place.own { "At home".into() } else { place.name.clone() },
+            title: if place.own { "On the hub".into() } else { place.name.clone() },
             text: match &place.moving {
-                Some(moving) => format!("Coming over from {}", moving.from),
+                Some(moving) => format!("Moving from {}", moving.from),
                 None => format!("{}, {}", files(overview.files), words::size(overview.bytes as i64)),
             },
             // Until it knows how much there is, nothing has arrived.
             progress: place.moving.as_ref().map(|it| it.done as f32 / it.total.max(1) as f32),
             action: Some(match place.moving {
-                Some(_) => Button::new("turn-around", "Turn around").on_click(cx.listener(|this, _, _, cx| {
+                Some(_) => Button::new("turn-around", "Cancel move").on_click(cx.listener(|this, _, _, cx| {
                     this.call(cx, async move |session: Session| session.turn_files_around().await, |_, ()| {});
                 })),
-                None => Button::new("choose-home", "Move them")
+                None => Button::new("choose-home", "Move files")
                     .on_click(cx.listener(|this, _, window, cx| this.choose_home(window, cx))),
             }),
         };
         let disk = Station {
             icon: Icon::Disk,
             lit: disks.iter().any(|it| is_good(it) && !it.beside_the_hub),
-            title: "On another disk".into(),
+            title: "Another disk".into(),
             progress: None,
-            text: text(&disks, "A USB disk, or a second one in the computer.".into()),
+            text: text(&disks, "A USB disk or a second internal disk.".into()),
             action: disks.is_empty().then(|| {
-                Button::new("choose-disk", "Choose a disk")
+                Button::new("choose-disk", "Choose disk")
                     .primary()
                     .on_click(cx.listener(|this, _, window, cx| this.choose_disk(window, cx)))
             }),
@@ -295,7 +341,7 @@ impl BackupsPage {
         let cloud = Station {
             icon: Icon::Cloud,
             lit: clouds.iter().any(|it| is_good(it)),
-            title: "Somewhere else".into(),
+            title: "Cloud".into(),
             progress: None,
             text: text(&clouds, none),
             action: clouds.is_empty().then(|| {
@@ -303,13 +349,17 @@ impl BackupsPage {
                     .on_click(cx.listener(|this, _, window, cx| this.choose_service(window, cx)))
             }),
         };
+        let is_line = room < THREE_BESIDE_EACH_OTHER;
         let stations = [home, disk, cloud].into_iter().enumerate();
         let stations: Vec<_> = stations
             .map(|(turn, station)| {
-                div().flex().flex_1().min_w_0().child(self.station(station, cx)).rise(("station", turn), turn + 1)
+                let station = self.station(station, is_line, cx);
+                let place = div().flex().min_w_0().when(!is_line, |this| this.flex_1()).child(station);
+                place.appears(("station", turn))
             })
             .collect();
-        div().flex().gap(px(16.)).children(stations).into_any_element()
+        let places = div().flex().gap(if is_line { px(12.) } else { px(16.) });
+        places.when(is_line, |this| this.flex_col()).children(stations).into_any_element()
     }
 
     fn backup(&self, backup: &Backup, first: bool, running: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -319,24 +369,24 @@ impl BackupsPage {
         let state = &backup.state;
         if self.leaving == Some(id) {
             let actions = vec![
-                Button::new("leave", "Stop copying")
+                Button::new("leave", "Stop backup")
                     .primary()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.leaving = None;
                         this.call(cx, async move |session| session.remove_backup(id).await, |_, ()| {});
                     }))
                     .into_any_element(),
-                Button::new("stay", "Cancel")
+                Button::cancel("stay")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.leaving = None;
                         cx.notify();
                     }))
                     .into_any_element(),
             ];
-            let text = "What is there stays there, and the recovery key still opens it.";
+            let text = "Existing backup files aren't deleted, and the recovery key still opens them.";
             return row(
                 Icon::Warning.size(px(20.)).text_color(c.waiting_text),
-                format!("Stop copying to {}?", backup.name),
+                format!("Stop backing up to {}?", backup.name),
                 text,
                 actions,
                 first,
@@ -344,13 +394,30 @@ impl BackupsPage {
             )
             .into_any_element();
         }
-        let text = match (&state.problem, state.succeeded_at) {
-            (Some(problem), Some(then)) => format!("{problem}. Last complete {}", words::ago(then)),
+        // Restoring brings back everything as it was then.
+        let text = match (&state.problem, state.databases_at) {
+            _ if let Some(from) = state.waits_until => format!(
+                "The next backup is on {}, in case the old hub is still on. If you've turned it off, select Back up now",
+                words::until(from)
+            ),
+            (Some(problem), Some(then)) if state.waiting > 0 => {
+                let left = match state.waiting {
+                    1 => "1 file isn't".into(),
+                    many => format!("{} files aren't", words::count(many)),
+                };
+                format!("{left} backed up. {problem}. Last backup {}", words::ago(then))
+            }
+            (Some(problem), Some(then)) => format!("{problem}. Last backup {}", words::ago(then)),
             (Some(problem), None) => problem.clone(),
             (None, Some(then)) if state.waiting > 0 => {
-                format!("{}, {} more soon. Last checked {}", copied(state.files), state.waiting, words::ago(then))
+                format!(
+                    "{}, {} pending. Last backup {}",
+                    copied(state.files),
+                    words::count(state.waiting),
+                    words::ago(then)
+                )
             }
-            (None, Some(then)) => format!("{}. Last checked {}", copied(state.files), words::ago(then)),
+            (None, Some(then)) => format!("{}. Last backup {}", copied(state.files), words::ago(then)),
             (None, None) => format!("{} so far", copied(state.files)),
         };
         let front = match (&state.problem, running) {
@@ -358,7 +425,7 @@ impl BackupsPage {
             (_, true) => progress_ring(("copying", id.as_u128() as usize), px(20.), cx).into_any_element(),
             _ => Icon::Success.size(px(20.)).text_color(c.text_secondary).into_any_element(),
         };
-        let more = Button::icon_only(("remove", id.as_u128() as usize), Icon::Delete, "Stop copying to this place")
+        let more = Button::icon_only(("remove", id.as_u128() as usize), Icon::Delete, "Remove backup")
             .kind(Kind::Subtle)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.leaving = Some(id);
@@ -381,47 +448,93 @@ impl BackupsPage {
             .px(px(20.))
             .pt(px(16.))
             .pb(px(6.))
-            .child(div().flex_1().text_subtitle(&style).child("Your copies"))
+            .child(div().flex_1().text_subtitle(&style).child("Backups"))
             .child(
-                Button::new("another-disk", "Another disk")
+                Button::new("another-disk", "Add disk")
                     .kind(Kind::Subtle)
                     .icon(Icon::Disk)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_disk(window, cx))),
             )
             .child(
-                Button::new("another-service", "Another service")
+                Button::new("another-service", "Add cloud service")
                     .kind(Kind::Subtle)
                     .icon(Icon::Cloud)
                     .on_click(cx.listener(|this, _, window, cx| this.choose_service(window, cx))),
             )
-            .child(Button::new("run", "Copy now").icon(Icon::Refresh).busy(running).on_click(cx.listener(
+            .child(Button::new("run", "Back up now").icon(Icon::Refresh).busy(running).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.call(cx, async move |session: Session| session.run_backups().await, |_, ()| {});
                 },
             )));
-        let rows: Vec<_> =
-            overview.backups.iter().enumerate().map(|(n, it)| self.backup(it, n == 0, running, cx)).collect();
-        Some(Card::new().flush().child(head).children(rows).into_any_element())
+        let rows = overview.backups.iter().enumerate();
+        let rows: Vec<_> = rows.map(|(n, it)| (it.id, self.backup(it, n == 0, running, cx))).collect();
+        let rows = in_order("backups", px(0.), rows);
+        // A disk at home belongs to nobody else.
+        let is_away = overview.backups.iter().any(|it| !it.on_a_disk);
+        let details = DetailRows::new()
+            .lines("Schedule", ["Every 6 hours, and within an hour after files are added or deleted"])
+            .lines("Includes", ["Files, photos, chats, calendars, emails and accounts of everyone at home"])
+            .lines(
+                "Encryption",
+                ["Encrypted on the hub before anything is copied. Only the recovery key opens a backup"],
+            )
+            .lines("Checks", ["Every file is read once a month. Damaged files are repaired from another copy"])
+            .lines(
+                "Provider",
+                is_away.then_some("Sees the number, size and date of the encrypted files, and nothing else"),
+            );
+        Some(Card::new().flush().child(head).child(rows).child(Details::new("details", details)).into_any_element())
+    }
+
+    /// What happens to every file, wherever it is.
+    fn storage(overview: &BackupOverview) -> impl IntoElement + use<> {
+        let home = &overview.home;
+        let details = DetailRows::new()
+            .lines("Location", [home.place.clone()])
+            .lines("Encryption", ["Every file is encrypted with its own key before it's stored, on the hub too"])
+            .lines("Checks", ["Every file is read once a month. Damaged files are repaired from a backup"])
+            .lines("Trash", ["Deleted files are kept for 30 days"])
+            .lines(
+                "Provider",
+                (!home.on_a_disk).then_some("Sees the number, size and date of the encrypted files, and nothing else"),
+            );
+        Card::new().flush().child(Details::new("storage", details).alone("File storage"))
     }
 
     fn recovery_key(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let words = "It opens every copy, also when the hub is gone. Write it down and keep it with your \
-                     passports. Without it nobody can read the copies, not even you.";
+        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        let mut words = if is_owner {
+            "You need this key to restore a backup if the hub is lost. Write it down and keep it somewhere safe. \
+             Without it, nobody can open your backups."
+        } else {
+            "This key is needed to restore a backup if the hub is lost. It opens everyone's private data too, so only \
+             the hub's owner can see it."
+        }
+        .to_owned();
+        let elsewhere = self.overview.ready().and_then(|all| all.backups.iter().find(|backup| !backup.on_a_disk));
+        if let Some(backup) = elsewhere.filter(|_| is_owner) {
+            words += &format!(" Write down your sign-in details for {}, too.", backup.name);
+        }
         let button = match &self.key {
-            None => Button::new("show-key", "Show it").icon(Icon::Eye).on_click(cx.listener(|this, _, _, cx| {
-                this.call(
-                    cx,
-                    async move |session: Session| session.recovery_key().await,
-                    |this, key| this.key = Some(key.key.expose().to_owned().into()),
-                );
-            })),
-            Some(_) => Button::new("hide-key", "Hide it").icon(Icon::Lock).on_click(cx.listener(|this, _, _, cx| {
-                this.key = None;
-                this.copied = false;
-                cx.notify();
-            })),
+            None if !is_owner => None,
+            None => {
+                Some(Button::new("show-key", "Show key").icon(Icon::Eye).on_click(cx.listener(|this, _, _, cx| {
+                    this.call(
+                        cx,
+                        async move |session: Session| session.recovery_key().await,
+                        |this, key| this.key = Some(key.key.expose().to_owned().into()),
+                    );
+                })))
+            }
+            Some(_) => {
+                Some(Button::new("hide-key", "Hide key").icon(Icon::Lock).on_click(cx.listener(|this, _, _, cx| {
+                    this.key = None;
+                    this.copied = false;
+                    cx.notify();
+                })))
+            }
         };
         let head = div()
             .flex()
@@ -432,10 +545,10 @@ impl BackupsPage {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_subtitle(&style).child("Your recovery key"))
+                    .child(div().text_subtitle(&style).child("Recovery key"))
                     .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(words)),
             )
-            .child(button);
+            .children(button);
         let key = self.key.clone().map(|key| {
             let groups: Vec<SharedString> = key.split('-').map(|group| group.to_owned().into()).collect();
             let group = |group: SharedString| {
@@ -449,7 +562,7 @@ impl BackupsPage {
                     .border_1()
                     .border_color(c.control_border)
                     .font_family(style.mono_font.clone())
-                    .text_size(px(16.))
+                    .text_as_large_as(pt(16.))
                     .child(group)
             };
             div()
@@ -472,7 +585,7 @@ impl BackupsPage {
                                     cx.notify();
                                 })),
                         )
-                        .child(div().text_caption(&style).child("Better on paper than in a mail or a cloud.")),
+                        .child(div().text_caption(&style).child("Keep it on paper, not in an email or in the cloud.")),
                 )
         });
         Card::new().child(head).children(key).into_any_element()
@@ -499,7 +612,7 @@ fn files(count: u64) -> String {
 }
 
 fn copied(count: u64) -> String {
-    if count == 1 { "1 file copied".into() } else { format!("{count} files copied") }
+    if count == 1 { "1 file backed up".into() } else { format!("{count} files backed up") }
 }
 
 /// Money with its sign, never less than there is to pay.
@@ -524,12 +637,11 @@ fn capital_price(offer: &Offer) -> String {
 }
 
 impl Render for BackupsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let purpose =
-            "Where your files live, and where copies are. Everything is sealed, so others see nothing but noise.";
+        let purpose = "Where your files and backups are stored. Everything is encrypted.";
         let Some(overview) = self.overview.ready().cloned() else {
-            return page("backups", "Storage", purpose, self.overview.show(cx, |_| div().into_any_element()), cx);
+            return page("backups", BACKUPS.name, purpose, self.overview.show(cx, |_| div().into_any_element()), cx);
         };
         let (icon, good, title, text) = self.verdict(&overview);
         let color = if good { style.colors.text_secondary } else { style.colors.waiting_text };
@@ -554,34 +666,36 @@ impl Render for BackupsPage {
                     .child(div().text_title(&style).child(title))
                     .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text)),
             )
-            .rise("verdict", 0);
+            .appears("verdict");
         let lost = overview.lost > 0;
         let frozen = overview.backups.iter().find(|it| it.frozen).filter(|_| lost).map(|backup| {
             let id = backup.id;
-            Notice::new(Tone::Caution, format!("{} may still have them", backup.name))
-                .text("It charges for getting files out, usually a few cents, and takes up to two days.")
-                .child(div().flex().pt(px(8.)).child(Button::new("bring-back", "Bring them back").on_click(
-                    cx.listener(move |this, _, _, cx| {
+            Notice::new(Tone::Caution, format!("{} may still have these files", backup.name))
+                .text("Restoring from this service usually costs a few cents and takes up to two days.")
+                .child(div().flex().pt(px(8.)).child(Button::new("bring-back", "Restore files").on_click(cx.listener(
+                    move |this, _, _, cx| {
                         this.call(cx, async move |session: Session| session.bring_back_from(id).await, |_, ()| {});
-                    }),
-                )))
+                    },
+                ))))
         });
         page(
             "backups",
-            "Storage",
+            BACKUPS.name,
             purpose,
             div()
                 .flex()
                 .flex_col()
                 .gap(px(20.))
-                .children(
-                    self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
-                )
+                .child(smooth("trouble").in_gap(px(20.)).children(
+                    self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words)),
+                ))
                 .child(verdict)
                 .children(frozen)
-                .child(self.stations(&overview, cx))
+                .child(self.stations(&overview, page_width(window, cx), cx))
                 .children(self.places(&overview, cx))
-                .child(self.recovery_key(cx)),
+                .child(self.recovery_key(cx))
+                .child(self.restore_points.clone())
+                .child(Self::storage(&overview)),
             cx,
         )
     }
@@ -680,22 +794,22 @@ impl Render for HomeForm {
                 .child(Icon::ChevronRight.size(px(16.)).text_color(c.text_tertiary))
         };
         let now = self.now;
-        let disk = choice(1, Icon::Disk, "On another disk", "A larger one, or a drive in your network").on_click(
-            cx.listener(|_, _, window, cx| {
+        let disk = choice(1, Icon::Disk, "Another disk", "A larger disk or a network drive").on_click(cx.listener(
+            |_, _, window, cx| {
                 open_dialog(
-                    "Your files on another disk",
+                    "Move files to another disk",
                     px(540.),
                     move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Home, window, cx)),
                     window,
                     cx,
                 );
                 close_dialog(window, cx);
-            }),
-        );
-        let service = choice(2, Icon::Cloud, "With a service", "Never full, but you pay for it every month").on_click(
+            },
+        ));
+        let service = choice(2, Icon::Cloud, "Cloud service", "Unlimited space for a monthly fee").on_click(
             cx.listener(move |_, _, window, cx| {
                 open_dialog(
-                    "Your files with a service",
+                    "Move files to a cloud service",
                     px(600.),
                     move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx)),
                     window,
@@ -705,7 +819,7 @@ impl Render for HomeForm {
             }),
         );
         let home = (!self.own).then(|| {
-            choice(0, Icon::Home, "On the hub itself", "Next to everything else it looks after")
+            choice(0, Icon::Home, "This hub", "The disk the hub is installed on")
                 .on_click(cx.listener(|this, _, window, cx| this.come_home(window, cx)))
         });
         div()
@@ -713,12 +827,14 @@ impl Render for HomeForm {
             .flex_col()
             .gap(px(16.))
             .child(div().text_body(&style).text_color(c.text_secondary).child(
-                "This moves all photos, videos and files, and those from chats. Everybody can go on using them \
-                 meanwhile. They are sealed wherever they are, so nobody else can look at them.",
+                "This moves all photos, videos and files, including those in chats. You can keep using them during \
+                 the move. They're always stored encrypted.",
             ))
             .child(div().flex().flex_col().gap(px(8.)).children(home).child(disk).child(service))
             .children(self.busy.then(|| progress_ring("coming-home", px(20.), cx)))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)))
+            .child(smooth("trouble").in_gap(px(8.)).children(
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words)),
+            ))
     }
 }
 
@@ -808,9 +924,8 @@ fn option(id: (&'static str, usize), chosen: bool, style: &hub_ui::Style) -> gpu
         .gap(px(14.))
         .px(px(16.))
         .py(px(12.))
-        .rounded(px(14.))
+        .rounded(style.metrics.card_radius)
         .border_1()
-        .cursor_pointer()
         .border_color(if chosen { c.accent } else { c.control_border })
         .bg(if chosen { c.selected } else { c.control })
         .when(!chosen, |this| this.hover(|this| this.bg(c.control_hover)))
@@ -822,27 +937,28 @@ impl DiskForm {
         let style = cx.style();
         let c = style.colors.clone();
         let chosen = self.chosen == Some(Spot::Folder);
-        let row =
-            option(("other-folder", 0), chosen, &style)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if this.chosen != Some(Spot::Folder) {
-                        this.chosen = Some(Spot::Folder);
-                        window.focus(&this.folder.focus_handle(cx), cx);
-                        cx.notify();
-                    }
-                }))
-                .child(Icon::Folder.size(px(20.)).text_color(c.text_secondary))
-                .child(
-                    div().flex_1().min_w_0().child(div().text_strong(&style).child("Another folder")).child(
-                        div().text_caption(&style).child("On a network drive, or one that another program copies"),
-                    ),
-                );
+        let row = option(("other-folder", 0), chosen, &style)
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.chosen != Some(Spot::Folder) {
+                    this.chosen = Some(Spot::Folder);
+                    window.focus(&this.folder.focus_handle(cx), cx);
+                    cx.notify();
+                }
+            }))
+            .child(Icon::Folder.size(px(20.)).text_color(c.text_secondary))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_strong(&style).child("Other folder"))
+                    .child(div().text_caption(&style).child("Such as a network drive or a synced folder")),
+            );
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(row)
-            .when(chosen, |this| this.child(Field::new(&self.folder, "Its whole path on the computer the hub runs on")))
+            .when(chosen, |this| this.child(Field::new(&self.folder, "Full path on the hub's computer")))
     }
 }
 
@@ -852,14 +968,14 @@ impl Render for DiskForm {
         let c = style.colors.clone();
         let (words, button) = match self.purpose {
             Purpose::Copy => (
-                "The hub makes a folder of its own on it and touches nothing else. You can unplug the disk whenever \
-                 you like. The hub catches up when it is back.",
-                "Copy it here",
+                "The hub creates its own folder and doesn't change anything else on the disk. You can unplug the disk \
+                 at any time. The backup continues when you reconnect it.",
+                "Back up here",
             ),
             Purpose::Home => (
-                "The hub makes a folder of its own on it and touches nothing else. The disk has to stay connected, \
-                 because without it nobody can open a photo or a file.",
-                "Move them here",
+                "The hub creates its own folder and doesn't change anything else on the disk. Keep the disk \
+                 connected, or your photos and files won't open.",
+                "Move here",
             ),
         };
         let list = match self.disks.ready() {
@@ -874,7 +990,11 @@ impl Render for DiskForm {
                         "{} free of {}{}",
                         words::size(disk.free as i64),
                         words::size(disk.bytes as i64),
-                        if disk.holds_the_hub { ". The hub itself is on it, so both could break at once" } else { "" }
+                        if disk.holds_the_hub {
+                            ". The hub is on this disk, so this won't help if it fails"
+                        } else {
+                            ""
+                        }
                     );
                     option(("disk", index), self.chosen == Some(Spot::Disk(index)), &style)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -908,9 +1028,12 @@ impl Render for DiskForm {
                                 .pt(px(6.))
                                 .child(progress_ring("waiting", px(16.), cx))
                                 .child(
-                                    div().flex_1().min_w_0().text_body(&style).text_color(c.text_secondary).child(
-                                        "Plug a USB disk into the computer the hub runs on, and it shows up here.",
-                                    ),
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_body(&style)
+                                        .text_color(c.text_secondary)
+                                        .child("Connect a USB disk to the hub's computer to see it here."),
                                 ),
                         )
                     })
@@ -923,16 +1046,16 @@ impl Render for DiskForm {
             .gap(px(16.))
             .child(div().text_body(&style).text_color(c.text_secondary).child(words))
             .child(div().flex().flex_col().gap(px(8.)).child(list).child(self.other_folder(cx)))
-            .children(
-                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This place does not work").text(words)),
-            )
+            .child(smooth("trouble").in_gap(px(8.)).children(
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Can't use this location").text(words)),
+            ))
             .child(dialog_buttons(
                 Button::new("use-disk", button)
                     .primary()
                     .busy(self.busy)
                     .disabled(self.place(cx).is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
-                Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))
@@ -1022,8 +1145,8 @@ impl ServiceForm {
             .enumerate()
             .map(|(index, (service, offer))| {
                 let back = match offer.full_restore {
-                    0.0 => "Getting it all back is free.".to_owned(),
-                    amount => format!("Getting it all back costs {}.", money(amount, &offer.currency)),
+                    0.0 => "Free to restore.".to_owned(),
+                    amount => format!("{} for a full restore.", money(amount, &offer.currency)),
                 };
                 let price = money(offer.per_month, &offer.currency);
                 let (name, frozen, costs) = (offer.name.clone(), offer.frozen, offer.per_month > 0.0);
@@ -1050,7 +1173,7 @@ impl ServiceForm {
                                                 .bg(c.selected)
                                                 .text_caption(&style)
                                                 .text_color(c.accent_text)
-                                                .child("Frozen"),
+                                                .child("Archive storage"),
                                         )
                                     }),
                             )
@@ -1075,18 +1198,13 @@ impl ServiceForm {
                 div()
                     .text_body(&style)
                     .text_color(c.text_secondary)
-                    .child("You pay them and only for what you use. These are their prices without tax."),
+                    .child("You pay the provider directly, only for what you use. Prices exclude tax."),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(div().text_body(&style).child("What it costs for"))
-                    .child(Segmented::new("amount", AMOUNT_NAMES, self.amount, move |index, _, cx| {
-                        let _ = this.update(cx, |this, cx| this.ask(index, cx));
-                    })),
-            )
+            .child(div().flex().items_center().gap(px(12.)).child(div().text_body(&style).child("Price for")).child(
+                Segmented::new("amount", AMOUNT_NAMES, self.amount, move |index, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.ask(index, cx));
+                }),
+            ))
             .child(dialog_content(div().flex().flex_col().gap(px(8.)).children(rows), window, cx))
             .into_any_element()
     }
@@ -1121,21 +1239,20 @@ impl Render for ServiceForm {
                             .child(service.steps),
                     )
                     .child(
-                        Button::new("site", "Go there").icon(Icon::Globe).on_click(move |_, _, cx| cx.open_url(site)),
+                        Button::new("site", "Open website")
+                            .icon(Icon::Globe)
+                            .on_click(move |_, _, cx| cx.open_url(site)),
                     ),
             )
             .child(dialog_content(fields, window, cx))
-            .children(
-                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This does not work yet").text(words)),
-            )
+            .child(smooth("trouble").in_gap(px(16.)).children(
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Couldn't connect").text(words)),
+            ))
             .child(dialog_buttons(
-                Button::new(
-                    "use-service",
-                    if self.purpose == Purpose::Copy { "Start copying" } else { "Start moving" },
-                )
-                .primary()
-                .busy(self.busy)
-                .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
+                Button::new("use-service", if self.purpose == Purpose::Copy { "Start backup" } else { "Start move" })
+                    .primary()
+                    .busy(self.busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
                 Button::new("back", "Back").on_click(cx.listener(|this, _, _, cx| {
                     this.chosen = None;
                     this.trouble = None;

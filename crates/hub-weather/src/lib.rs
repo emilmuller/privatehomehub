@@ -3,15 +3,26 @@
 //! [`WeatherService`] asks Yr, and only once the owner has allowed it, because the hub then tells a service on the
 //! internet about the area. Everybody shares what it answered, and it is kept in files, so that a restart asks for
 //! nothing, and days that are over stay on the calendar. Places nobody looks at any more are forgotten.
+//!
+//! The forecast itself comes first. What is only known in some places ([`around`]) and what the whole country is told at
+//! once ([`alerts`]) arrive a moment later, as news, so that nobody waits for them.
 
+mod alerts;
 mod area;
+mod around;
 mod calendar;
 mod days;
+mod for_home;
+mod met;
+mod night_sky;
+mod noticing;
+mod radar;
 mod routes;
 mod yr;
 
+pub use met::Services;
+pub use night_sky::NightSky;
 pub use routes::router;
-pub use yr::YR;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -20,16 +31,18 @@ use std::{
     time::Duration,
 };
 
-use hub_home::Home;
+use hub_home::{Home, Journal};
 use hub_live::{Live, To};
-use hub_protocol::weather::{Forecast, WeatherDay, WeatherHour};
+use hub_protocol::weather::{Forecast, LaterDay, More, WeatherDay, WeatherHour};
 use hub_vault::Vault;
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::Mutex;
 
+use alerts::Alerts;
 use area::Area;
-use yr::{Answer, Yr};
+use around::Around;
+use met::{Met, Part};
 
 /// Said when there is news about the weather anywhere, or the owner allows or forbids asking.
 pub(crate) const WEATHER: &str = "weather";
@@ -38,13 +51,14 @@ pub(crate) const CALENDARS: &str = "calendars";
 
 /// A place stays up to date for this long after somebody looked at it.
 const LOOKED_AT: SignedDuration = SignedDuration::from_hours(24);
+/// The rain of the next minutes only matters to somebody who is there now, or looks at it.
+const WATCHED: SignedDuration = SignedDuration::from_hours(2);
 /// And is forgotten after this, with the days that were kept. A calendar for a holiday is looked at more often.
 const FORGOTTEN: SignedDuration = SignedDuration::from_hours(120 * 24);
-const TRY_AGAIN: SignedDuration = SignedDuration::from_mins(5);
 /// So long somebody waits for a place nobody has looked at before. The answer still arrives, as news.
 const PATIENCE: Duration = Duration::from_secs(4);
-/// After it said no. Asking again soon would only make that worse.
-const REFUSED: SignedDuration = SignedDuration::from_hours(3);
+/// The service says itself when it has a new forecast, which is about every half hour. Never sooner than this.
+const LEAST: SignedDuration = SignedDuration::from_mins(10);
 /// Days that are over.
 const KEPT_DAYS: i32 = 400;
 /// Far more than a household needs, and few enough to be a good guest.
@@ -54,12 +68,14 @@ const MOST_PLACES: usize = 60;
 pub struct WeatherService(Arc<Inner>);
 
 struct Inner {
-    yr: Yr,
+    met: Met,
     home: Home,
     vault: Vault,
     live: Live,
     folder: PathBuf,
     places: QuickMutex<HashMap<Area, Arc<Place>>>,
+    alerts: QuickMutex<Alerts>,
+    asking_alerts: Mutex<()>,
     /// Reading the map of time zones takes a moment.
     zones: QuickMutex<HashMap<Area, TimeZone>>,
 }
@@ -69,29 +85,44 @@ struct Place {
     kept: QuickMutex<Kept>,
     /// Held while asking, so that several apps at once make one request.
     asking: Mutex<()>,
+    asking_around: Mutex<()>,
 }
 
 /// Everything known about one place, as it is in its file.
 #[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Kept {
-    #[serde(default)]
-    forecast: Option<Forecast>,
-    #[serde(default)]
-    last_modified: Option<String>,
-    /// When to ask again.
-    #[serde(default)]
-    next: Timestamp,
-    #[serde(default)]
+    forecast: Part<Forecast>,
+    around: Around,
     looked_at: Timestamp,
+    /// When that was last written down. Once an hour is enough to know which places are still wanted.
+    #[serde(skip)]
+    noted_at: Timestamp,
 }
 
 impl WeatherService {
-    /// `address` is [`YR`], except in tests and for trying things out.
-    pub fn open(folder: PathBuf, address: String, home: Home, vault: Vault, live: Live) -> anyhow::Result<Self> {
+    pub fn open(
+        folder: PathBuf,
+        services: Services,
+        home: Home,
+        vault: Vault,
+        live: Live,
+        journal: Journal,
+    ) -> anyhow::Result<Self> {
         std::fs::create_dir_all(&folder)?;
-        let places = std::fs::read_dir(&folder)?.flatten().filter_map(|file| read(&file.path())).collect();
-        let (places, zones) = (QuickMutex::new(places), QuickMutex::default());
-        Ok(Self(Arc::new(Inner { yr: Yr::new(address)?, home, vault, live, folder, places, zones })))
+        let places = std::fs::read_dir(&folder)?.flatten().filter_map(|file| place(&file.path())).collect();
+        let alerts = read(&folder.join(ALERTS)).unwrap_or_default();
+        Ok(Self(Arc::new(Inner {
+            met: Met::new(services, journal)?,
+            home,
+            vault,
+            live,
+            folder,
+            places: QuickMutex::new(places),
+            alerts: QuickMutex::new(alerts),
+            asking_alerts: Mutex::default(),
+            zones: QuickMutex::default(),
+        })))
     }
 
     /// The weather around a place. `None` when the owner does not want the hub to ask, or when nobody answers.
@@ -105,26 +136,51 @@ impl WeatherService {
         let area = Area::around(latitude, longitude);
         let place = self.place(area)?;
         let now = Timestamp::now();
-        let (known, is_due, noted) = {
+        let (is_known, is_due, noted) = {
             let mut kept = place.kept.lock().unwrap();
-            // Written down once an hour is enough to know which places are still wanted.
-            let noted = (now.duration_since(kept.looked_at) > SignedDuration::from_hours(1)).then(|| {
-                kept.looked_at = now;
+            kept.looked_at = now;
+            let noted = (now.duration_since(kept.noted_at) > SignedDuration::from_hours(1)).then(|| {
+                kept.noted_at = now;
                 kept.clone()
             });
-            (kept.forecast.clone(), kept.next <= now, noted)
+            (kept.forecast.value.is_some(), kept.forecast.next <= now, noted)
         };
-        if is_due {
-            let (this, asked) = (self.clone(), place.clone());
-            let asking = tokio::spawn(async move { this.renew(area, &asked).await });
-            if known.is_none() {
-                let _ = tokio::time::timeout(PATIENCE, asking).await;
-                return place.kept.lock().unwrap().forecast.clone();
-            }
-        } else if let Some(kept) = noted {
-            self.write(area, &kept);
+        if let Some(kept) = noted {
+            self.write(&area.file(), &kept);
         }
-        known
+        if is_due {
+            let (this, place) = (self.clone(), place.clone());
+            let asking = tokio::spawn(async move { this.renew(area, &place).await });
+            if !is_known {
+                let _ = tokio::time::timeout(PATIENCE, asking).await;
+            }
+        }
+        let (this, asked) = (self.clone(), place.clone());
+        tokio::spawn(async move { tokio::join!(this.renew_around(area, &asked), this.renew_alerts()) });
+        self.known(area, &place, now)
+    }
+
+    /// Everything that is known about a place without asking anybody.
+    fn known(&self, area: Area, place: &Place, now: Timestamp) -> Option<Forecast> {
+        let kept = place.kept.lock().unwrap();
+        let mut forecast = kept.forecast.value.clone()?;
+        let Around { soon, weeks, air, sea } = &kept.around;
+        let today = TimeZone::get(&forecast.time_zone).unwrap_or(TimeZone::UTC).to_datetime(now).date();
+        let since = now - SignedDuration::from_hours(6);
+        let soon = soon.value.clone().filter(|soon| soon.until() > now);
+        if let Some(soon) = &soon {
+            radar::correct(&mut forecast.hours, soon);
+        }
+        let alerts = self.0.alerts.lock().unwrap();
+        forecast.more = More {
+            soon,
+            warnings: alerts.warnings(area, now),
+            lights: alerts.lights(area, now),
+            weeks: weeks.value.iter().flatten().filter(|day| day.day >= today).take(LaterDay::AHEAD).cloned().collect(),
+            air: air.value.iter().flatten().filter(|air| air.from >= since).copied().collect(),
+            sea: sea.value.iter().flatten().filter(|sea| sea.from >= since).copied().collect(),
+        };
+        Some(forecast)
     }
 
     /// Whose clocks people have at a place.
@@ -152,19 +208,23 @@ impl WeatherService {
             if !self.is_allowed().await {
                 continue;
             }
-            let places: Vec<_> =
-                self.0.places.lock().unwrap().iter().map(|(area, place)| (*area, place.clone())).collect();
-            for (area, place) in places {
+            for (area, place) in self.places() {
                 let looked_at = place.kept.lock().unwrap().looked_at;
                 let quiet = Timestamp::now().duration_since(looked_at);
                 if quiet > FORGOTTEN {
                     self.0.places.lock().unwrap().remove(&area);
-                    let _ = std::fs::remove_file(self.file(area));
+                    let _ = std::fs::remove_file(self.0.folder.join(area.file()));
                 } else if quiet < LOOKED_AT {
                     self.renew(area, &place).await;
+                    self.renew_around(area, &place).await;
                 }
             }
+            self.renew_alerts().await;
         }
+    }
+
+    fn places(&self) -> Vec<(Area, Arc<Place>)> {
+        self.0.places.lock().unwrap().iter().map(|(area, place)| (*area, place.clone())).collect()
     }
 
     fn place(&self, area: Area) -> Option<Arc<Place>> {
@@ -176,55 +236,88 @@ impl WeatherService {
         Some(places.entry(area).or_default().clone())
     }
 
-    /// Asks again if it is time to.
+    /// Asks for a new forecast if it is time to.
     async fn renew(&self, area: Area, place: &Place) {
         let _alone = place.asking.lock().await;
-        let mut kept = place.kept.lock().unwrap().clone();
+        let mut forecast = place.kept.lock().unwrap().forecast.clone();
         let now = Timestamp::now();
-        if kept.next > now {
+        if forecast.next > now {
             return;
         }
-        let answer = self.0.yr.ask(area, kept.last_modified.as_deref()).await;
-        let mut is_new = false;
-        match answer {
-            Ok(Answer::New { hours, made_at, last_modified, next }) => {
-                let zone = self.zone(area.latitude(), area.longitude()).await;
-                kept.next = yr::sensible(next, now);
-                kept.last_modified = last_modified;
-                kept.forecast = Some(merge(kept.forecast.take(), hours, made_at, &zone, now));
-                is_new = true;
-            }
-            Ok(Answer::Same { next }) => kept.next = yr::sensible(next, now),
-            Ok(Answer::Refused(status)) => {
-                tracing::warn!(%status, "Yr does not want to answer");
-                kept.next = now + REFUSED;
-            }
-            Err(error) => {
-                // Without the address, which says where somebody is.
-                tracing::warn!(error = %error.without_url(), "Yr does not answer");
-                kept.next = now + TRY_AGAIN;
-            }
-        }
-        {
-            let mut place = place.kept.lock().unwrap();
-            kept.looked_at = place.looked_at;
-            *place = kept.clone();
-        }
-        self.write(area, &kept);
+        let zone = self.zone(area.latitude(), area.longitude()).await;
+        let before = forecast.value.clone();
+        let read = move |reply| {
+            let (hours, made_at) = yr::read(reply);
+            Some(merge(before, hours, made_at, &zone, now))
+        };
+        let address = format!("{}/{}", self.0.met.services.met, yr::PATH);
+        let is_new = forecast.renew(&self.0.met, address, Some(area), LEAST, read).await;
+        self.keep(area, place, |kept| kept.forecast = forecast);
         if is_new {
             self.0.live.tell(To::Everyone, WEATHER);
             self.0.live.tell(To::Everyone, CALENDARS);
         }
     }
 
-    fn file(&self, area: Area) -> PathBuf {
-        self.0.folder.join(area.name()).with_extension("json")
+    /// The same for what is only known in some places.
+    async fn renew_around(&self, area: Area, place: &Place) {
+        let _alone = place.asking_around.lock().await;
+        let now = Timestamp::now();
+        let (mut around, is_watched) = {
+            let kept = place.kept.lock().unwrap();
+            (kept.around.clone(), now.duration_since(kept.looked_at) < WATCHED)
+        };
+        if !around.is_due(now, is_watched) {
+            return;
+        }
+        let is_new = around.renew(&self.0.met, area, is_watched).await;
+        // The radar has a new picture all the time. It stays dry on most of them, and that is no news.
+        let seen = || {
+            let mut forecast = self.known(area, place, now)?;
+            forecast.more.soon.take_if(|soon| soon.is_dry());
+            Some(forecast)
+        };
+        let before = seen();
+        self.keep(area, place, |kept| kept.around = around);
+        if is_new && seen() != before {
+            self.0.live.tell(To::Everyone, WEATHER);
+        }
+    }
+
+    /// The same for what the whole country is told.
+    async fn renew_alerts(&self) {
+        let _alone = self.0.asking_alerts.lock().await;
+        let now = Timestamp::now();
+        let is_wanted = |place: &Place| now.duration_since(place.kept.lock().unwrap().looked_at) < LOOKED_AT;
+        let areas: Vec<Area> =
+            self.places().iter().filter(|(_, place)| is_wanted(place)).map(|(area, _)| *area).collect();
+        let mut alerts = self.0.alerts.lock().unwrap().clone();
+        if !alerts.is_due(&areas, now) {
+            return;
+        }
+        let is_new = alerts.renew(&self.0.met, &areas).await;
+        self.write(ALERTS, &alerts);
+        *self.0.alerts.lock().unwrap() = alerts;
+        if is_new {
+            self.0.live.tell(To::Everyone, WEATHER);
+        }
+    }
+
+    fn keep(&self, area: Area, place: &Place, change: impl FnOnce(&mut Kept)) {
+        let kept = {
+            let mut kept = place.kept.lock().unwrap();
+            change(&mut kept);
+            kept.clone()
+        };
+        self.write(&area.file(), &kept);
     }
 
     /// Small enough to be written on the spot. Losing it costs one more question.
-    fn write(&self, area: Area, kept: &Kept) {
-        let (file, new) = (self.file(area), self.file(area).with_extension("new"));
-        let written = serde_json::to_vec(kept).map_err(std::io::Error::from);
+    fn write(&self, name: &str, what: &impl Serialize) {
+        let file = self.0.folder.join(name);
+        // Two can write about the same place at once.
+        let new = file.with_extension(format!("{}.new", uuid::Uuid::new_v4()));
+        let written = serde_json::to_vec(what).map_err(std::io::Error::from);
         let written = written.and_then(|bytes| std::fs::write(&new, bytes)).and_then(|()| std::fs::rename(&new, file));
         if let Err(error) = written {
             tracing::warn!(%error, "the weather cannot be kept");
@@ -232,10 +325,16 @@ impl WeatherService {
     }
 }
 
-fn read(file: &Path) -> Option<(Area, Arc<Place>)> {
+/// The file with what the whole country is told. It is no name of an area.
+const ALERTS: &str = "alerts.json";
+
+fn read<T: DeserializeOwned>(file: &Path) -> Option<T> {
+    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+}
+
+fn place(file: &Path) -> Option<(Area, Arc<Place>)> {
     let area = file.file_name()?.to_str()?.strip_suffix(".json")?.parse().ok()?;
-    let kept: Kept = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-    Some((area, Arc::new(Place { kept: QuickMutex::new(kept), ..Place::default() })))
+    Some((area, Arc::new(Place { kept: QuickMutex::new(read(file)?), ..Place::default() })))
 }
 
 /// The service only looks ahead. What it said before about hours and days that are over by now is kept, so that the
@@ -267,34 +366,18 @@ fn merge(
             by_day.entry(day.day).or_insert(day);
         }
     }
-    let time_zone = zone.iana_name().unwrap_or("UTC").to_owned();
-    Forecast { time_zone, made_at, hours: all, days: by_day.into_values().collect() }
+    Forecast::new(zone.iana_name().unwrap_or("UTC"), made_at, all, by_day.into_values().collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::weather::{Conditions, Sky, Strength};
+    use hub_protocol::weather::Sky;
 
     use super::*;
 
     fn hours(from: &str, count: i64, temperature: f64) -> Vec<WeatherHour> {
         let from: Timestamp = from.parse().unwrap();
-        let hour = |ahead| WeatherHour {
-            from: from + SignedDuration::from_hours(ahead),
-            hours: 1,
-            sky: Conditions { kind: Sky::Clear, strength: Strength::Normal, showers: false, thunder: false },
-            night: false,
-            temperature,
-            precipitation: 0.0,
-            chance: None,
-            wind: 1.0,
-            gusts: None,
-            wind_from: None,
-            clouds: 0.0,
-            humidity: None,
-            uv: None,
-            range: None,
-        };
+        let hour = |ahead| WeatherHour::new(from + SignedDuration::from_hours(ahead), 1, Sky::Clear, temperature);
         (0..count).map(hour).collect()
     }
 

@@ -1,7 +1,9 @@
+use serde::{Deserialize, Serialize};
+
 use crate::{Model, Protocol, Usage};
 
 /// What a provider charges, in dollars for a million tokens.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Price {
     pub input: f64,
     /// What it remembered from an earlier request.
@@ -37,13 +39,13 @@ const CLAUDE: &[(&str, [f64; 3])] = &[
 ];
 
 impl Price {
-    /// A model at an address of one's own that wants no key is free.
+    /// A model at an address of one's own that wants no key is free, and so is one that belongs to a subscription.
     pub fn of(model: &Model) -> Option<Self> {
         let endpoint = &model.endpoint;
-        if endpoint.base_url.is_some() && endpoint.api_key.is_none() {
+        if endpoint.plan || endpoint.base_url.is_some() && endpoint.api_key.is_none() {
             return None;
         }
-        Some(Self::known(&model.name).unwrap_or(UNKNOWN))
+        Some(model.price.or_else(|| Self::known(&model.name)).unwrap_or(UNKNOWN))
     }
 
     pub fn known(model: &str) -> Option<Self> {
@@ -73,6 +75,7 @@ mod tests {
             protocol: Protocol::Claude,
             base_url: base_url.map(Into::into),
             api_key: key.then(|| "key".into()),
+            plan: false,
         };
         Model {
             endpoint,
@@ -81,6 +84,7 @@ mod tests {
             max_output: 8000,
             effort: Effort::Low,
             web_search: false,
+            price: None,
         }
     }
 

@@ -3,7 +3,7 @@
 
 use axum::{
     Extension, Json, Router,
-    extract::{FromRef, Path, Query, State},
+    extract::{Path, Query, State},
     http::{
         HeaderName, StatusCode,
         header::{CONTENT_SECURITY_POLICY, LOCATION, REFERRER_POLICY},
@@ -19,12 +19,8 @@ use serde::Serialize;
 
 use crate::{Apps, door::Reached, requests::Wish};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Apps: FromRef<S>,
-{
-    Router::new().route("/oauth/authorize", get(ask)).route("/oauth/waiting/{page}", get(waiting))
+pub fn router(apps: Apps) -> Router {
+    Router::new().route("/oauth/authorize", get(ask)).route("/oauth/waiting/{page}", get(waiting)).with_state(apps)
 }
 
 /// The query as pairs, because some of it may be there more than once.
@@ -53,7 +49,7 @@ async fn ask(
     };
     // Until this is certain, nobody is sent anywhere.
     let Some(redirect_uri) = asked.get("redirect_uri").filter(|to| client.may_return_to(to)) else {
-        return stop(&format!("{} wants to continue at an address that does not belong to it.", client.name));
+        return stop(&format!("{} wants to continue at an address that doesn't belong to it.", client.name));
     };
     let mut wish = Wish {
         client_id: client_id.into(),
@@ -86,7 +82,7 @@ async fn ask(
     let (name, website) = (wish.name.clone(), wish.website.clone());
     match apps.0.requests.add(wish) {
         Some((page, code)) => show_code(&hub, &name, &website, &code, &page),
-        None => stop("Too many apps are waiting to be let in. Try again in ten minutes."),
+        None => stop("Too many apps are waiting for approval. Try again in ten minutes."),
     }
 }
 

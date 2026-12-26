@@ -1,7 +1,10 @@
 //! Papers in the private database of one person.
 
 use hub_home::{Home, HomeConnection, Part};
-use hub_protocol::papers::{PaperState, ProposalState, Suggested};
+use hub_protocol::{
+    notices::Thing,
+    papers::{PaperState, ProposalState, Suggested},
+};
 use jiff::{Timestamp, civil::Date};
 use jiff_sqlx::ToSqlx;
 use sqlx::{AssertSqlSafe, Connection, migrate::Migrator, types::Json};
@@ -19,6 +22,7 @@ const NEEDED: &[Part] = &[
     ("papers", "content", "text"),
     ("papers", "written", "date"),
     ("papers", "added_at", "timestamp with time zone"),
+    ("papers", "place", "jsonb"),
     ("paper_proposals", "id", "uuid"),
     ("paper_proposals", "paper_id", "uuid"),
     ("paper_proposals", "what", "jsonb"),
@@ -47,6 +51,7 @@ pub struct PaperRow {
     pub summary: String,
     written: Option<jiff_sqlx::Date>,
     added_at: jiff_sqlx::Timestamp,
+    pub place: Option<Json<Thing>>,
 }
 
 impl PaperRow {
@@ -86,12 +91,18 @@ impl ProposalRow {
             _ => ProposalState::Waiting,
         }
     }
+
+    /// Whether somebody still has to decide, and has not just done so.
+    pub fn is_open(&self) -> bool {
+        self.state == "waiting"
+    }
 }
 
 macro_rules! papers {
     ($rest:literal) => {
         concat!(
-            "select p.id, e.name as title, p.files, p.state, p.problem, p.sender, p.summary, p.written, p.added_at
+            "select p.id, e.name as title, p.files, p.state, p.problem, p.sender, p.summary, p.written, p.added_at,
+                    p.place
              from papers p join entities e on e.id = p.id ",
             $rest
         )
@@ -131,7 +142,7 @@ impl Store {
         Ok(self.0.connection().await?)
     }
 
-    pub async fn add(&self, title: &str, files: &[Uuid]) -> Result<Uuid> {
+    pub async fn add(&self, title: &str, files: &[Uuid], place: Option<&Thing>) -> Result<Uuid> {
         let id = Uuid::now_v7();
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
@@ -140,9 +151,32 @@ impl Store {
             .bind(title)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("insert into papers (id, files) values ($1, $2)").bind(id).bind(files).execute(&mut *tx).await?;
+        sqlx::query("insert into papers (id, files, place) values ($1, $2, $3)")
+            .bind(id)
+            .bind(files)
+            .bind(place.map(Json))
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(id)
+    }
+
+    /// The paper that consists of these files, if somebody handed them in before.
+    pub async fn made_of(&self, files: &[Uuid]) -> Result<Option<Uuid>> {
+        let query = sqlx::query_scalar("select id from papers where files = $1 order by added_at desc limit 1");
+        Ok(query.bind(files).fetch_optional(&mut *self.connection().await?).await?)
+    }
+
+    /// The newest one that somebody finds there.
+    pub async fn at(&self, place: &Thing) -> Result<Option<Uuid>> {
+        let query = sqlx::query_scalar("select id from papers where place = $1 order by added_at desc limit 1");
+        Ok(query.bind(Json(place)).fetch_optional(&mut *self.connection().await?).await?)
+    }
+
+    pub async fn move_to(&self, paper: Uuid, place: &Thing) -> Result<()> {
+        let query = sqlx::query("update papers set place = $2 where id = $1").bind(paper).bind(Json(place));
+        query.execute(&mut *self.connection().await?).await?;
+        Ok(())
     }
 
     /// The newest first.
@@ -234,20 +268,34 @@ impl Store {
         Ok(tx.commit().await?)
     }
 
-    /// Takes a waiting proposal, so that pressing twice adds it once. False if it does not wait any more.
-    pub async fn take(&self, proposal: Uuid) -> Result<bool> {
-        let query = sqlx::query("update paper_proposals set state = 'adding' where id = $1 and state = 'waiting'");
-        Ok(query.bind(proposal).execute(&mut *self.connection().await?).await?.rows_affected() == 1)
+    /// Takes those that still wait, so that pressing twice adds them once. All at the same moment, because everybody who
+    /// looks at the paper sees every step.
+    pub async fn take(&self, proposals: &[Uuid]) -> Result<Vec<Uuid>> {
+        let query = sqlx::query_scalar(
+            "update paper_proposals set state = 'adding' where id = any($1) and state = 'waiting' returning id",
+        );
+        Ok(query.bind(proposals).fetch_all(&mut *self.connection().await?).await?)
     }
 
-    pub async fn added(&self, proposal: Uuid, what: &Suggested, thing: Uuid) -> Result<()> {
-        sqlx::query("update paper_proposals set state = 'added', what = $2, thing = $3, doubt = null where id = $1")
+    /// Says what became of those that were taken. The others wait again.
+    pub async fn settle(&self, taken: &[Uuid], added: &[(Uuid, Suggested, Uuid)]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        for (proposal, what, thing) in added {
+            sqlx::query(
+                "update paper_proposals set state = 'added', what = $2, thing = $3, doubt = null where id = $1",
+            )
             .bind(proposal)
             .bind(Json(what))
             .bind(thing)
-            .execute(&mut *self.connection().await?)
+            .execute(&mut *tx)
             .await?;
-        Ok(())
+        }
+        sqlx::query("update paper_proposals set state = 'waiting' where id = any($1) and state = 'adding'")
+            .bind(taken)
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx.commit().await?)
     }
 
     pub async fn set_waiting(&self, proposal: Uuid) -> Result<()> {

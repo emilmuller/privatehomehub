@@ -1,6 +1,6 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, SharedString, Window};
+use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window};
 use zxcvbn::{Score, zxcvbn};
 
 /// Every field the way in ever asks for.
@@ -12,9 +12,30 @@ pub enum Ask {
     Name,
     Username,
     Password,
+    /// The name or address of a small computer that gets the hub.
+    Computer,
+    /// Who may use that one.
+    Login,
+    /// What the family calls the AI of its home.
+    Assistant,
+    /// Where a backup is on the computer of the hub.
+    Folder,
+    /// What opens it.
+    RecoveryKey,
 }
 
-const ALL: [Ask; 5] = [Ask::Place, Ask::HubName, Ask::Name, Ask::Username, Ask::Password];
+const ALL: [Ask; 10] = [
+    Ask::Place,
+    Ask::HubName,
+    Ask::Name,
+    Ask::Username,
+    Ask::Password,
+    Ask::Computer,
+    Ask::Login,
+    Ask::Assistant,
+    Ask::Folder,
+    Ask::RecoveryKey,
+];
 
 pub struct Form([Entity<InputState>; ALL.len()]);
 
@@ -30,6 +51,9 @@ impl Form {
             let example = match ask {
                 Ask::Place => "homehub://join/…",
                 Ask::HubName => "Our home",
+                Ask::Computer => "raspberrypi.local",
+                Ask::Assistant => "Assistant",
+                Ask::RecoveryKey => "XXXX-XXXX-XXXX-…",
                 _ => "",
             };
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(example).masked(ask == Ask::Password));
@@ -60,6 +84,10 @@ impl Form {
         self.state(ask).update(cx, |state, cx| state.set_value(text, window, cx));
     }
 
+    pub fn is_focused(&self, ask: Ask, window: &Window, cx: &App) -> bool {
+        self.state(ask).focus_handle(cx).is_focused(window)
+    }
+
     pub fn focus(&self, ask: Ask, window: &mut Window, cx: &mut App) {
         self.state(ask).update(cx, |state, cx| state.focus(window, cx));
     }
@@ -87,10 +115,10 @@ impl Strength {
 
     pub fn words(self) -> &'static str {
         match self {
-            Self::Weak => "Easy to guess. A few random words work well.",
-            Self::Fair => "Fine. Longer is better.",
-            Self::Good => "Good password.",
-            Self::Strong => "Strong password.",
+            Self::Weak => "Weak. Try a few random words.",
+            Self::Fair => "Good. Longer is better.",
+            Self::Good => "Strong password.",
+            Self::Strong => "Very strong password.",
         }
     }
 }

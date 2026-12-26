@@ -1,16 +1,13 @@
 //! The menu in the corner of every window: what somebody can do with the window, and with all of them together.
 
-use gpui_kit::{App, Context, Pixels, Point, SharedString, Window};
+use gpui_kit::{App, Pixels, Point, SharedString, Task, Window};
 use hub_app::{
     bring_back, can_bring_back, forget_window_set, gather, is_on_top, new_tab, open_window_set, save_window_set,
     show_twice, shown_in, stay_on_top, tab_count, tab_to_window, window_count, window_sets,
 };
-use hub_ui::{CAN_STAY_ON_TOP, Icon, NameForm, Picked, WindowMenu, ask_name, close_dialog, open_menu};
+use hub_ui::{AskName, CAN_STAY_ON_TOP, Icon, Picked, WindowMenu, open_menu, shortcut};
 
-use crate::{
-    commands::{self, keys},
-    desk, search, shortcuts,
-};
+use crate::{commands, desk, search, shortcuts};
 
 type Deed = Box<dyn Fn(&mut Window, &mut App)>;
 
@@ -20,7 +17,7 @@ pub fn init(cx: &mut App) {
 
 fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let is_home = shown_in(id, cx).is_none();
+    let (is_home, has_home) = (shown_in(id, cx).is_none(), desk::has_home(cx));
     let mut options: Vec<Picked> = Vec::new();
     let mut deeds: Vec<Deed> = Vec::new();
     let mut add = |option: Picked, deed: Deed| {
@@ -28,29 +25,29 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         deeds.push(deed);
     };
     if !is_home {
-        add(Picked::from("Home").icon(Icon::Home).keys(keys("Ctrl+1")), Box::new(|_, cx| desk::show_home(cx)));
-        add(Picked::from("New tab").icon(Icon::Add).keys(keys("Ctrl+T")).divided(), Box::new(new_tab));
-        add(
-            Picked::from("Show this twice, side by side").icon(Icon::Window).keys(keys("Ctrl+Shift+N")),
-            Box::new(show_twice),
-        );
+        let new = Picked::from("New tab").icon(Icon::Add).keys(shortcut("Ctrl+T"));
+        if has_home {
+            add(Picked::from("Home").icon(Icon::Home).keys(shortcut("Ctrl+1")), Box::new(|_, cx| desk::open_hub(cx)));
+        }
+        add(if has_home { new.divided() } else { new }, Box::new(new_tab));
+        add(Picked::from("Duplicate window").icon(Icon::Window).keys(shortcut("Ctrl+Shift+N")), Box::new(show_twice));
         if tab_count(id, cx) > 1 {
             add(
-                Picked::from("Give this tab its own window").icon(Icon::Apart).keys(keys("Ctrl+Shift+D")),
+                Picked::from("Move tab to new window").icon(Icon::Apart).keys(shortcut("Ctrl+Shift+D")),
                 Box::new(tab_to_window),
             );
         }
         if CAN_STAY_ON_TOP {
-            let words = if is_on_top(id, cx) { "No longer keep on top" } else { "Keep on top" };
-            add(Picked::from(words).icon(Icon::Named("pin")).keys(keys("Ctrl+Shift+P")), Box::new(stay_on_top));
+            let words = if is_on_top(id, cx) { "Turn off always on top" } else { "Always on top" };
+            add(Picked::from(words).icon(Icon::Named("pin")).keys(shortcut("Ctrl+Shift+P")), Box::new(stay_on_top));
         }
         if window_count(cx) > 1 {
-            add(Picked::from("Put all windows in this one, as tabs").icon(Icon::Panel), Box::new(gather));
+            add(Picked::from("Merge all windows").icon(Icon::Panel), Box::new(gather));
         }
     }
     if can_bring_back(cx) {
         add(
-            Picked::from("Bring back what was closed").icon(Icon::Undo).keys(keys("Ctrl+Shift+T")).divided(),
+            Picked::from("Reopen closed tab").icon(Icon::Undo).keys(shortcut("Ctrl+Shift+T")).divided(),
             Box::new(|_, cx| bring_back(cx)),
         );
     }
@@ -62,36 +59,37 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         is_first = false;
     }
     if window_count(cx) > 0 {
-        let option = Picked::from("Remember these windows…").icon(Icon::Named("window-set"));
+        let option = Picked::from("Save window layout…").icon(Icon::Named("window-set"));
         add(if is_first { option.divided() } else { option }, Box::new(remember));
     }
     if !is_first {
-        add(Picked::from("Forget windows…"), Box::new(move |window, cx| forget(at, window, cx)));
+        add(Picked::from("Delete window layout…"), Box::new(move |window, cx| forget(at, window, cx)));
     }
     add(
-        Picked::from("Search everything").icon(Icon::Search).keys(keys("Ctrl+K")).divided(),
+        Picked::from("Search").icon(Icon::Search).keys(shortcut("Ctrl+K")).divided(),
         Box::new(|_, cx| search::open(cx)),
     );
-    add(Picked::from("Shortcuts").icon(Icon::Named("keyboard")).keys(keys("Ctrl+/")), Box::new(shortcuts::show));
     add(
-        Picked::from("Settings").icon(Icon::Settings).keys(keys("Ctrl+,")),
+        Picked::from("Keyboard shortcuts").icon(Icon::Named("keyboard")).keys(shortcut("Ctrl+/")),
+        Box::new(shortcuts::show),
+    );
+    add(
+        Picked::from("Settings").icon(Icon::Settings).keys(shortcut("Ctrl+,")),
         Box::new(|_, cx| desk::open_settings(None, cx)),
     );
     if is_home {
-        add(Picked::from("Close the app").icon(Icon::Power).divided(), Box::new(|_, cx| commands::quit(cx)));
+        add(Picked::from("Quit").icon(Icon::Power).divided(), Box::new(|_, cx| commands::quit(cx)));
     }
     open_menu(at, options, move |index, window, cx| deeds[index](window, cx), window, cx);
 }
 
 /// Asks for a name for the windows that are open now.
 pub fn remember(window: &mut Window, cx: &mut App) {
-    let form = |window: &mut Window, cx: &mut Context<NameForm>| {
-        NameForm::new("What are they for? Such as “Morning”", "Remember", window, cx, |name, window, cx| {
-            save_window_set(&name, cx);
-            close_dialog(window, cx);
-        })
+    let save = |name: String, cx: &mut App| {
+        save_window_set(&name, cx);
+        Task::ready(Ok(()))
     };
-    ask_name("Remember these windows", form, window, cx);
+    AskName::new("Save window layout", "Name, such as “Morning”", "Save").ask(save, |(), _, _| {}, window, cx);
 }
 
 fn forget(at: Point<Pixels>, window: &mut Window, cx: &mut App) {

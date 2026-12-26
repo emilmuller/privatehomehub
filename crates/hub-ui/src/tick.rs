@@ -1,32 +1,51 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnimationExt, App, ElementId, Role, SharedString, SpringAnimation, Toggled, Window, div, px, transparent_black,
-};
+use gpui_kit::{App, ElementId, Hsla, Pixels, Role, SharedString, Toggled, Window, div, px};
 
-use crate::{
-    ActiveStyle, Icon,
-    focus::KeyboardFocus,
-    motion::{GLIDE, blend},
-};
+use crate::{ActiveStyle, Cheer, Icon, cheer, focus::KeyboardFocus};
 
 type OnTick = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// A round box to tick, which fills with light. For things that get done, where a [`switch`](crate::switch) is for
-/// what is on or off.
+/// A round box to tick, which fills with light, and with a few sparks for whoever ticks it. For things that get done,
+/// where a [`switch`](crate::switch) is for what is on or off.
 #[derive(IntoElement)]
 pub struct Tick {
     id: ElementId,
     label: SharedString,
     on: bool,
+    size: Pixels,
+    /// Of the edge, of what it fills with, and of the check.
+    colors: Option<(Hsla, Hsla, Hsla)>,
+    sparks: Option<Hsla>,
     on_change: Option<OnTick>,
 }
 
 impl Tick {
     /// `label` is what a screen reader says.
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Self {
-        Self { id: id.into(), label: label.into(), on, on_change: None }
+        Self { id: id.into(), label: label.into(), on, size: px(23.), colors: None, sparks: None, on_change: None }
+    }
+
+    pub fn size(mut self, size: Pixels) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// In the color of the calendar or the list that it belongs to, and `on` is for what is written on that color.
+    pub fn color(self, color: Hsla, on: Hsla) -> Self {
+        self.colors(color, color, on)
+    }
+
+    /// Where the box is pale once it's ticked, the sparks still have all of its color.
+    pub fn sparks(mut self, color: Hsla) -> Self {
+        self.sparks = Some(color);
+        self
+    }
+
+    pub fn colors(mut self, edge: Hsla, fill: Hsla, on: Hsla) -> Self {
+        self.colors = Some((edge, fill, on));
+        self
     }
 
     pub fn on_change(mut self, on_change: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
@@ -37,27 +56,19 @@ impl Tick {
 
 impl RenderOnce for Tick {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const SIZE: f32 = 23.;
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let (on, colors) = (self.on, style.colors.clone());
-        let fill = SpringAnimation::new(GLIDE).to(if on { 1.0_f32 } else { 0.0 });
-        let round = div()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(SIZE))
-            .rounded_full()
-            .border_color(colors.text_disabled)
-            .with_spring("fill", fill, move |this, t: f32| {
-                let light = t.clamp(0., 1.);
-                this.border(px(1.6))
-                    .border_color(blend(colors.text_disabled, colors.accent, light))
-                    .bg(blend(transparent_black(), colors.accent, light))
-                    // The check grows a little further than it has to and comes back.
-                    .child(Icon::Check.size(px((15. * t).max(0.))).text_color(colors.on_accent))
-            });
+        let (on, size, c) = (self.on, self.size, &style.colors);
+        let (edge, light, ink) = self.colors.unwrap_or((c.text_disabled, c.accent, c.on_accent));
+        // Small ones have a finer edge, and need less room around them to be easy to hit.
+        let (line, room) = if size < px(20.) { (1.5, size * 0.3) } else { (1.6, size * 0.3) };
+        let ticked = window.use_keyed_state((self.id.clone(), "ticked"), cx, |_, _| 0_usize);
+        let times = if on { *ticked.read(cx) } else { 0 };
+        let round = div().relative().flex().items_center().justify_center().size(size).rounded_full().border(px(line));
+        let round = match on {
+            true => round.border_color(light).bg(light).child(Icon::Check.size(size * 0.65).text_color(ink)),
+            false => round.border_color(edge),
+        };
         div()
             .id(self.id)
             .role(Role::CheckBox)
@@ -66,17 +77,22 @@ impl RenderOnce for Tick {
             .relative()
             .flex_none()
             // Larger than it looks, so that nobody has to aim.
-            .p(px(7.))
-            .m(px(-7.))
+            .p(room)
+            .m(-room)
             .rounded_full()
             .track_focus(&focus.handle)
             .when_some(self.on_change, |this, on_change| {
-                this.cursor_pointer().on_click(move |_, window, cx| {
+                this.on_click(move |_, window, cx| {
                     cx.stop_propagation();
+                    ticked.update(cx, |ticked, _| *ticked += usize::from(!on));
                     on_change(!on, window, cx);
                 })
             })
             .child(round)
-            .children(focus.ring(px(SIZE / 2. + 7.), &style))
+            .children(
+                cheer(Cheer::Sparks(self.sparks.unwrap_or(light)), times, size)
+                    .map(|sparks| div().absolute().top(room).left(room).child(sparks)),
+            )
+            .children(focus.ring(size / 2. + room, &style))
     }
 }

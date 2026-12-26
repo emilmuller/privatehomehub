@@ -3,21 +3,39 @@ use std::time::Duration;
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     /// The provider or the way to it has a problem that usually passes.
-    #[error("the AI is not available right now: {message}")]
+    #[error("the AI isn't available right now: {message}")]
     Unavailable { message: String, retry_after: Option<Duration> },
+    /// Nothing answers at the address of the provider, whichever model is asked.
+    #[error("there is no response: {0}")]
+    Unreachable(String),
+    /// The account is empty, or its owner has set a limit with the provider that is reached.
+    #[error("the account with the AI provider is out of credit: {0}")]
+    NoCredit(String),
     #[error("the conversation is too long for this model")]
     TooLong,
-    #[error("the AI provider did not accept the key: {0}")]
+    #[error("the AI provider rejected the API key: {0}")]
     NotAllowed(String),
     /// Repeating the request would fail again.
-    #[error("the AI provider did not accept the request: {0}")]
+    #[error("the AI provider rejected the request: {0}")]
     Rejected(String),
     /// Nothing here says this. It is for whoever counts what the answers cost.
-    #[error("this month's limit for the AI is used up")]
+    #[error("this month's AI budget is used up")]
     LimitReached,
 }
 
 impl Error {
+    /// What the provider said. Empty if there is nothing to add.
+    pub fn said(&self) -> &str {
+        match self {
+            Self::Unavailable { message, .. }
+            | Self::Unreachable(message)
+            | Self::NoCredit(message)
+            | Self::NotAllowed(message)
+            | Self::Rejected(message) => message,
+            Self::TooLong | Self::LimitReached => "",
+        }
+    }
+
     pub(crate) fn unavailable(message: impl ToString) -> Self {
         Self::Unavailable { message: message.to_string(), retry_after: None }
     }
@@ -27,10 +45,11 @@ impl Error {
         let message: String = message.chars().take(600).collect();
         match status {
             _ if says_too_long(&message) && !matches!(status, 429 | 500..) => Self::TooLong,
+            _ if status == 402 || (matches!(status, 0 | 400 | 403 | 429) && says_no_credit(&message)) => {
+                Self::NoCredit(message)
+            }
             413 => Self::TooLong,
-            401..=403 => Self::NotAllowed(message),
-            // OpenAI uses the status for "slow down" also when the account has run out of money.
-            429 if message.contains("insufficient_quota") => Self::NotAllowed(message),
+            401 | 403 => Self::NotAllowed(message),
             0 | 408 | 409 | 425 | 429 | 500.. => Self::Unavailable { message, retry_after },
             _ => Self::Rejected(message),
         }
@@ -55,6 +74,27 @@ fn says_too_long(message: &str) -> bool {
     .any(|wording| message.contains(wording))
 }
 
+/// Several providers use the status for "slow down", or for a wrong request, also when the account has run out of money.
+/// These are the codes of Claude and OpenAI, and the words of Claude and Gemini where they have no code for it.
+fn says_no_credit(message: &str) -> bool {
+    let message = message.to_lowercase();
+    [
+        "insufficient_quota",
+        "credit_balance_exhausted",
+        "spend_limit_exceeded",
+        "usage_limit_exceeded",
+        "billing_hard_limit_reached",
+        "enforced_spend_limit_reached",
+        "billing_error",
+        "credit balance is too low",
+        "specified api usage limits",
+        "exceeded your current quota",
+        "insufficient balance",
+    ]
+    .iter()
+    .any(|wording| message.contains(wording))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,7 +108,16 @@ mod tests {
             Error::TooLong
         ));
         assert!(matches!(sort(529, "Overloaded"), Error::Unavailable { .. }));
-        assert!(matches!(sort(429, "insufficient_quota"), Error::NotAllowed(_)));
+        for (status, text) in [
+            (429, "You have no credits (insufficient_quota)"),
+            (429, "Project limit (project_spend_limit_exceeded)"),
+            (429, "Limit (enforced_spend_limit_reached)"),
+            (400, "Your credit balance is too low to access the Anthropic API."),
+            (402, "Insufficient Balance"),
+        ] {
+            assert!(matches!(sort(status, text), Error::NoCredit(_)), "{text}");
+        }
+        assert!(matches!(sort(429, "Rate limit reached for requests"), Error::Unavailable { .. }));
         assert!(matches!(sort(401, "invalid x-api-key"), Error::NotAllowed(_)));
         assert!(matches!(sort(400, "tools.0: bad schema"), Error::Rejected(_)));
     }

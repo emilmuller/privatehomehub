@@ -29,6 +29,21 @@
         return element.getAttribute('aria-hidden') !== 'true';
     };
 
+    // Only people type here, and nobody else reads it. Many forms do not say what a field is for, but its name does.
+    const SECRET = /(^|\s)(current-password|new-password|one-time-code|cc-(number|csc|exp|exp-month|exp-year))(\s|$)/;
+    const CARD = /card[-_ ]?(number|num|no)\b|cardnumber|\bcc[-_]?(num|number|csc|cvc)|\b(cvc|cvv|csc)\d?\b|security[-_ ]?code/i;
+    const is_card = element => /(^|\s)cc-/.test(element.autocomplete ?? '')
+        || element.tagName === 'INPUT' && CARD.test([element.name, element.id, element.placeholder, element.getAttribute('aria-label')].join(' '));
+    const is_secret = element => element.type === 'password' || SECRET.test(element.autocomplete ?? '') || is_card(element);
+
+    // Whether somebody pays with what this belongs to. The number of a card is often in a frame of a payment company.
+    const pays = element => {
+        const form = element.form ?? element.closest('form') ?? element.ownerDocument;
+        const has_room = e => { const { width, height } = e.getBoundingClientRect(); return width > 1 && height > 1; };
+        return [...form.querySelectorAll('input')].some(field => is_card(field) && is_seen(field))
+            || [...form.querySelectorAll('iframe[allow*="payment"]')].some(has_room);
+    };
+
     const label = element => {
         const from = (element.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
             .map(id => element.getRootNode().getElementById?.(id)?.textContent);
@@ -71,7 +86,7 @@
         switch (what) {
             case 'link': return about ? `[${n}: ${about}]` : '';
             case 'field': {
-                const secret = element.type === 'password';
+                const secret = is_secret(element);
                 const value = secret ? (element.value ? '•••' : '') : clean(element.value ?? element.innerText);
                 const type = element.type && !['text', 'textarea', 'search'].includes(element.type) ? ` ${element.type}` : '';
                 return `[${n}${type} field: ${about}${value ? ` = "${short(value)}"` : ''}${element.required ? ' (needed)' : ''}${off}]`;
@@ -120,10 +135,19 @@
                 }
                 case 'svg': case 'SVG': return;
                 // What it says is the name of the field already.
-                case 'LABEL': if (node.control && is_seen(node.control)) {
-                    if (inside(node.control, node)) walk(node.control, depth + 1);
+                case 'LABEL': {
+                    const field = node.control;
+                    if (!field) break;
+                    if (is_seen(field)) {
+                        if (inside(field, node)) walk(field, depth + 1);
+                        return;
+                    }
+                    // Pages hide these and draw their own in the label, which does the same when it is clicked.
+                    if (!['checkbox', 'radio', 'file'].includes(field.type)) break;
+                    say(` ${words(field, kind(field))} `);
+                    if (is_block) end();
                     return;
-                } break;
+                }
                 case 'BR': return end();
                 case 'HR': return end();
                 case 'IFRAME': case 'FRAME': {
@@ -140,7 +164,7 @@
                 case 'LI': say('- '); break;
                 case 'TD': case 'TH': for (const child of children(node)) walk(child, depth + 1); say(' | '); return;
             }
-            if (node.tagName === 'DIALOG' || node.getAttribute('aria-modal') === 'true') { end(); say('A window on top of the page:'); end(); }
+            if (node.tagName === 'DIALOG' || node.getAttribute('aria-modal') === 'true') { end(); say('Dialog:'); end(); }
             const before = lines.length;
             if (node.tagName === 'TR') {
                 // A row is one line, whatever its cells look like.
@@ -158,7 +182,7 @@
 
     const find = n => {
         const element = things[n - 1]?.deref();
-        if (!element?.isConnected) throw new Error(`Number ${n} is not on the page any more. Look at the page again`);
+        if (!element?.isConnected) throw new Error(`Number ${n} is no longer on the page. Look at the page again`);
         return element;
     };
 
@@ -192,15 +216,75 @@
     };
 
     const kind_of_field = element => {
-        if (element.type === 'password' || /(^|\s)(current|new)-password|one-time-code|cc-(number|csc)/.test(element.autocomplete ?? '')) return 'secret';
+        if (is_secret(element)) return 'secret';
         return kind(element);
     };
 
+    const about = element => {
+        const what = kind(element) ?? '';
+        const sends = element.type === 'submit' || element.type === 'image' || element.tagName === 'BUTTON' || what === 'field';
+        const goes = what === 'link' && !element.hasAttribute('onclick') && /^https?:$/.test(element.protocol ?? '')
+            && element.href.split('#')[0] !== location.href.split('#')[0];
+        return {
+            kind: what, name: short(label(element), 120), leads_to: goes ? element.href : null,
+            pays: (sends || !goes && what !== 'checkbox' && what !== 'radio') && pays(element), is_secret: is_secret(element),
+        };
+    };
+
+    // The part of the page that somebody has to see before they agree to press something: what it is about and what it
+    // costs. That is the smallest part with enough in it.
+    const around = element => {
+        const body = element.ownerDocument.body;
+        let part = element;
+        while (part !== body && part.parentElement) {
+            const words = clean(part.innerText);
+            const is_whole = part.matches('form, dialog, [role=dialog], [aria-modal=true], article');
+            if (is_whole && (words.length > 60 || /\d/.test(words)) || words.length > 400) break;
+            part = part.parentElement;
+        }
+        const text = (part.innerText ?? '').split('\n').map(clean).filter(Boolean).join('\n');
+        if (text.length <= 1500) return text;
+        // What stands right before the button says the most about it, such as the total.
+        const name = clean(element.innerText);
+        const at = name ? text.lastIndexOf(name) : text.length;
+        const from = Math.max(0, Math.min(at + name.length + 300, text.length) - 1500);
+        return (from ? '…\n' : '') + text.slice(from, from + 1500);
+    };
+
+    const focused = () => {
+        let element = document.activeElement;
+        while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+        return element && element !== document.body ? element : null;
+    };
+
     globalThis.__hub = {
+        about: n => about(find(n)),
+        around: n => around(n === null ? focused() ?? document.body : find(n)),
+
+        // What a key would go to. A form is sent with its first button.
+        about_focused() {
+            const element = focused();
+            if (!element) return null;
+            const it = about(element);
+            const button = it.kind === 'field' && element.tagName !== 'TEXTAREA'
+                && element.form?.querySelector('button:not([type]), [type=submit], [type=image]');
+            return button ? { ...it, name: `${it.name} → ${short(label(button), 80)}` } : it;
+        },
+
+        // Pictures show what is in a field, so they get the same dots as a password.
+        cover() {
+            for (const field of document.querySelectorAll('input')) {
+                if (is_secret(field) && field.type !== 'password') field.style.setProperty('-webkit-text-security', 'disc', 'important');
+            }
+            return true;
+        },
+
         read: () => ({ title: document.title, address: location.href, text: read() }),
 
         // Resolves once nothing has moved for a while. Some pages never rest.
+        // Says no when another page is about to take the place of this one.
         settle: (quiet, longest) => new Promise(resolve => {
+            if (globalThis.__hub.leaves) return resolve(false);
             const start = performance.now();
             const look = () => {
                 const now = performance.now();
@@ -212,36 +296,48 @@
 
         async target(n) {
             const element = find(n);
-            element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+            const has_room = e => { const { width, height } = e.getBoundingClientRect(); return width > 1 && height > 1; };
+            const shown = [element, ...element.labels ?? [], ...element.children].find(has_room);
+            if (!shown) throw new Error(`Number ${n} is not visible`);
+            shown.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
             await new Promise(done => setTimeout(done, 60));
-            let spot = place(element);
-            if (spot.width < 1 || spot.height < 1) {
-                const seen = [...element.labels ?? [], ...element.children].find(e => e.getBoundingClientRect().width > 1);
-                if (!seen) throw new Error(`Number ${n} cannot be seen`);
-                spot = place(seen);
-            }
+            const spot = place(shown);
             if (element.ownerDocument === document) {
                 const top = at(spot.x, spot.y);
                 const its = [element, ...element.labels ?? []];
                 if (top && !its.some(e => inside(top, e) || inside(e, top))) {
                     let cover = top;
                     while (cover && !kind(cover) && !cover.innerText?.trim()) cover = cover.parentElement;
-                    throw new Error(`Something lies on top of number ${n}: ${short(clean(cover?.innerText) || cover?.tagName || '')}`);
+                    throw new Error(`Number ${n} is covered by: ${short(clean(cover?.innerText) || cover?.tagName || '')}`);
                 }
             }
             return spot;
         },
 
-        // Gets a field ready to be typed into.
-        focus(n) {
+        // Gets a field ready to be typed into. Fields for a day, a time or a color take what they should say at once, and
+        // then nothing is left to type.
+        focus(n, text, may_be_secret) {
             const element = find(n);
             const what = kind_of_field(element);
-            if (what === 'secret') {
-                throw new Error('Passwords, codes and card numbers are only for the person. Ask them to do this part themselves');
+            if (what === 'secret' && !may_be_secret) {
+                throw new Error('Passwords, codes and card numbers must be entered by the person. Ask them to do this step');
             }
-            if (what === 'file') throw new Error('Files cannot be handed to a website');
+            if (what === 'file') throw new Error("Files can't be uploaded to websites");
             element.scrollIntoView({ block: 'center', behavior: 'instant' });
             element.focus();
+            const example = {
+                date: '2026-05-17', time: '18:30', 'datetime-local': '2026-05-17T18:30', month: '2026-05', week: '2026-W20',
+                color: '#3f7ae0', range: '5',
+            }[element.tagName === 'INPUT' ? element.type : ''];
+            if (example) {
+                // The way of the browser itself, because some pages put their own in front of it.
+                Object.getOwnPropertyDescriptor(element.ownerDocument.defaultView.HTMLInputElement.prototype, 'value').set.call(element, text);
+                const same = element.type === 'range' ? Number(element.value) === Number(text) : element.value.toLowerCase() === text.toLowerCase();
+                if (!same) throw new Error(`Number ${n} rejected “${short(text)}”. Use the format ${example}`);
+                element.dispatchEvent(new Event('input', { bubbles: true }));
+                element.dispatchEvent(new Event('change', { bubbles: true }));
+                return false;
+            }
             if (element.select) element.select();
             else element.ownerDocument.getSelection().selectAllChildren(element);
             return true;
@@ -249,12 +345,12 @@
 
         choose(n, option) {
             const element = find(n);
-            if (element.tagName !== 'SELECT') throw new Error(`Number ${n} is not a choice. Click it instead`);
+            if (element.tagName !== 'SELECT') throw new Error(`Number ${n} is not a dropdown. Click it instead`);
             const wanted = clean(option).toLowerCase();
             const all = [...element.options];
             const found = all.find(o => clean(o.label).toLowerCase() === wanted || o.value.toLowerCase() === wanted)
                 ?? all.find(o => clean(o.label).toLowerCase().includes(wanted));
-            if (!found) throw new Error(`There is no “${option}”. There is: ${short(all.map(o => clean(o.label)).join(' | '), 1500)}`);
+            if (!found) throw new Error(`No option “${option}”. Options: ${short(all.map(o => clean(o.label)).join(' | '), 1500)}`);
             element.focus();
             if (element.multiple) found.selected = true; else element.value = found.value;
             element.dispatchEvent(new Event('input', { bubbles: true }));

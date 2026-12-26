@@ -13,17 +13,20 @@ use uuid::Uuid;
 
 use crate::{Apps, authorize, client::destination};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Apps: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    apps: Apps,
+}
+
+pub fn router(gate: Gate, apps: Apps) -> Router {
     Router::new()
         .route("/apps", get(list).post(connect_with_password))
         .route("/apps/{id}", put(change).delete(disconnect))
         .route("/apps/request", post(look))
         .route("/apps/request/answer", post(answer))
+        .with_state(RouterState { gate, apps })
 }
 
 impl Apps {
@@ -44,10 +47,10 @@ impl Apps {
     /// What a person decided, as long as it makes sense.
     fn check(&self, allowed: Allowed) -> Result<Allowed> {
         if allowed.areas.is_empty() {
-            return Err(ApiError::bad_request("Choose at least one thing this app may use"));
+            return Err(ApiError::bad_request("Select at least one permission"));
         }
         if self.within_reach(allowed.clone()) != allowed {
-            return Err(ApiError::bad_request("This hub cannot allow that"));
+            return Err(ApiError::bad_request("This hub can't allow that"));
         }
         Ok(allowed)
     }
@@ -87,7 +90,7 @@ async fn disconnect(State(apps): State<Apps>, me: SignedIn, Path(id): Path<Uuid>
 }
 
 fn no_such_code() -> ApiError {
-    ApiError::new(ProblemCode::NotFound, "No app is waiting with this code")
+    ApiError::new(ProblemCode::NotFound, "This code is invalid or expired")
 }
 
 async fn look(State(apps): State<Apps>, _: SignedIn, Body(typed): Body<ConnectCode>) -> Result<Json<AppRequest>> {

@@ -7,20 +7,42 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
+blake3.workspace = true
+dirs.workspace = true
+encoding_rs.workspace = true
 futures.workspace = true
 gethostname.workspace = true
+grep-matcher = "0.1.10"
+grep-regex = "0.1.15"
+grep-searcher = "0.1.18"
+http-body-util.workspace = true
+hub-browser.workspace = true
 hub-client.workspace = true
+hub-python.workspace = true
+hub-sandbox.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 ignore.workspace = true
+image.workspace = true
+imara-diff.workspace = true
+jiff.workspace = true
+mime_guess.workspace = true
+percent-encoding.workspace = true
 process-wrap.workspace = true
+redb.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
+sysinfo = { workspace = true, features = ["system"] }
+thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true
+url.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
+which = "8.0.7"
+zstd.workspace = true
 
 [lints]
 workspace = true

@@ -11,6 +11,7 @@
 mod already;
 mod form;
 mod letter;
+mod noticing;
 mod pay;
 mod routes;
 mod settle;
@@ -21,16 +22,19 @@ pub use letter::{Letter, LetterError, Sheet};
 pub use routes::router;
 pub use understand::{Ask, Found, Known, Understood, takes_events, understand};
 
-use std::{sync::Arc, time::Duration};
+use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
-use futures::{StreamExt, TryStreamExt, stream::FuturesUnordered};
+use anyhow::anyhow;
+use futures::{FutureExt, StreamExt, TryStreamExt, stream::FuturesUnordered};
+use hub_ai::{Message, Reply, ToolDefinition};
 use hub_calendar::{CalendarError, Calendars, Viewer};
 use hub_files::{Files, FilesError};
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_protocol::{
-    ChangeFile, Destination, FileKind, NewFolder, Space,
-    calendar::{Audience, DeleteEvent, EditEvent, EventDetails, Scope},
-    papers::{Accept, NewChore, Original, Paper, Proposal, ProposalState, Suggested},
+    Audience, ChangeFile, Destination, FileKind, NewFolder,
+    calendar::{DeleteEvent, EditEvent, EventDetails, Scope},
+    notices::Thing,
+    papers::{Accept, NewChore, Original, Page, Paper, PaperState, Proposal, ProposalState, Suggested},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use sqlx::Connection;
@@ -51,12 +55,16 @@ const AT_ONCE: usize = 2;
 
 /// Prepares a private database for papers, so that the AI of its owner knows from the beginning that they exist.
 pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home).await.map(drop)
+    Store::open(home.clone()).await?;
+    // What it proposes is said on the paper as well.
+    home.leave_out_of_search(&[("papers", &["state", "problem"]), ("paper_proposals", &["*"])]).await?;
+    // What comes of a letter is a change of its own, such as the event it is about.
+    Ok(home.leave_out_of_changes(&["papers", "paper_proposals"]).await?)
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum PapersError {
-    #[error("there is no such paper")]
+    #[error("there is no such document")]
     NotFound,
     #[error("{0}")]
     Invalid(String),
@@ -86,6 +94,16 @@ impl Reader {
 }
 
 /// Everything about papers. Cheap to clone.
+/// Asks a model once for whoever handed in the letter, because nobody else can see it: instructions, tools and messages.
+pub type AskFor = dyn for<'a> Fn(
+        Reader,
+        &'a str,
+        &'a [ToolDefinition],
+        &'a [Message],
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<Reply>>
+    + Send
+    + Sync;
+
 #[derive(Clone)]
 pub struct Papers(Arc<Inner>);
 
@@ -94,7 +112,7 @@ struct Inner {
     private: PrivateHomes,
     files: Files,
     calendars: Calendars,
-    ask: Box<Ask>,
+    ask: Box<AskFor>,
     jobs: mpsc::UnboundedSender<Job>,
     waiting: Mutex<mpsc::UnboundedReceiver<Job>>,
 }
@@ -106,7 +124,7 @@ enum Job {
 }
 
 impl Papers {
-    pub fn new(home: Home, private: PrivateHomes, files: Files, calendars: Calendars, ask: Box<Ask>) -> Self {
+    pub fn new(home: Home, private: PrivateHomes, files: Files, calendars: Calendars, ask: Box<AskFor>) -> Self {
         let (jobs, waiting) = mpsc::unbounded_channel();
         Self(Arc::new(Inner { home, private, files, calendars, ask, jobs, waiting: Mutex::new(waiting) }))
     }
@@ -123,10 +141,10 @@ impl Papers {
 
     /// Where an app puts the originals before it hands them in.
     pub async fn place(&self, reader: Reader) -> Result<Destination> {
-        self.folder(reader, Space::Private).await
+        self.folder(reader, Audience::Private).await
     }
 
-    async fn folder(&self, reader: Reader, space: Space) -> Result<Destination> {
+    async fn folder(&self, reader: Reader, space: Audience) -> Result<Destination> {
         let files = &self.0.files;
         let me = files.viewer(reader.user, reader.person, false).await?;
         let known = files.folders(&me).await?;
@@ -146,9 +164,11 @@ impl Papers {
         Ok(Destination { space, parent: Some(parent) })
     }
 
-    pub async fn hand_in(&self, reader: Reader, files: &[Uuid]) -> Result<Paper> {
+    /// Has files that belong together read. Handing in the same ones again only brings the paper to another `place`, with
+    /// everything that was decided about it.
+    pub async fn hand_in(&self, reader: Reader, files: &[Uuid], place: Option<Thing>) -> Result<Paper> {
         if files.is_empty() || files.len() > MOST_FILES {
-            return Err(PapersError::Invalid(format!("One letter can have up to {MOST_FILES} files")));
+            return Err(PapersError::Invalid(format!("A document can have up to {MOST_FILES} files")));
         }
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
         let mut size = 0;
@@ -156,7 +176,7 @@ impl Papers {
         for id in files {
             let file = self.0.files.file(&me, *id).await?;
             if matches!(file.kind, FileKind::Folder | FileKind::Video) {
-                return Err(PapersError::Invalid(format!("{} is nothing that can be read", file.name)));
+                return Err(PapersError::Invalid(format!("{} can't be read", file.name)));
             }
             size += file.size;
             if title.is_empty() {
@@ -164,9 +184,23 @@ impl Papers {
             }
         }
         if size > LARGEST {
-            return Err(PapersError::Invalid("These files are too large to be read".into()));
+            return Err(PapersError::Invalid("These files are too large to read".into()));
         }
-        let id = self.store(reader).await?.add(&title, files).await?;
+        // What is in a letter is what somebody else says.
+        self.0.files.come_from_outside(&me, files).await?;
+        let store = self.store(reader).await?;
+        if let Some(known) = store.made_of(files).await? {
+            if let Some(place) = place {
+                store.move_to(known, &place).await?;
+            }
+            let paper = self.paper(reader, known).await?;
+            return if matches!(paper.state, PaperState::Failed { .. }) {
+                self.read_again(reader, known).await
+            } else {
+                Ok(paper)
+            };
+        }
+        let id = store.add(&title, files, place.as_ref()).await?;
         self.do_later(Job::Read(reader, id));
         self.paper(reader, id).await
     }
@@ -210,7 +244,9 @@ impl Papers {
     async fn read(&self, reader: Reader, id: Uuid) -> Result<()> {
         let store = self.store(reader).await?;
         let Some(paper) = store.paper(id).await? else { return Ok(()) };
-        match self.understand(reader, &paper).await {
+        // It would crash again and again if nobody noted that this letter is the reason.
+        let understood = AssertUnwindSafe(self.understand(reader, &paper)).catch_unwind().await;
+        match understood.unwrap_or_else(|_| Err(anyhow!("reading it crashed"))) {
             Ok(understood) => store.finish(id, &understood).await,
             Err(error) => {
                 tracing::warn!("A letter could not be read: {error:#}");
@@ -220,17 +256,7 @@ impl Papers {
     }
 
     async fn understand(&self, reader: Reader, paper: &PaperRow) -> anyhow::Result<Understood> {
-        let me = self.0.files.viewer(reader.user, reader.person, false).await?;
-        let mut sheets = Vec::new();
-        for id in &paper.files {
-            let file = self.0.files.file(&me, *id).await?;
-            let bytes = self.0.files.content(&me, *id, 0..u64::MAX).await?;
-            let bytes = bytes.try_fold(Vec::new(), async |mut all, piece| {
-                all.extend_from_slice(&piece);
-                Ok(all)
-            });
-            sheets.push(Sheet { name: file.name, mime: file.mime, bytes: bytes.await? });
-        }
+        let sheets = self.sheets(reader, paper).await?;
         let zone = self.zone().await;
         let calendars = self.0.calendars.calendars(reader.viewer()).await?;
         let known = Known {
@@ -239,7 +265,11 @@ impl Papers {
             people: self.0.home.people().await?.into_iter().map(|person| (person.id, person.name)).collect(),
             calendars: calendars.into_iter().filter(takes_events).collect(),
             has_chores: self.has_chores().await?,
+            is_email: sheets.iter().any(Sheet::is_email),
         };
+        let this = self.clone();
+        let ask: Box<Ask> =
+            Box::new(move |system, tools, messages| Box::pin((this.0.ask)(reader, system, tools, messages)));
         let mut pause = Duration::from_secs(5);
         loop {
             // Opened again for every try, because the pictures are large and trying again is rare.
@@ -249,7 +279,7 @@ impl Papers {
             // A file that brings a program to its knees only takes this one task with it.
             let letter = tokio::task::spawn_blocking(move || Letter::open(copy)).await;
             let letter = letter.map_err(|_| LetterError::Damaged(paper.title.clone()))??;
-            match understand(&*self.0.ask, letter, &known).await {
+            match understand(&*ask, letter, &known).await {
                 Err(error) if is_passing(&error) && pause < Duration::from_secs(60) => {
                     tokio::time::sleep(pause).await;
                     pause *= 3;
@@ -259,10 +289,44 @@ impl Papers {
         }
     }
 
+    /// The originals as they are.
+    async fn sheets(&self, reader: Reader, paper: &PaperRow) -> anyhow::Result<Vec<Sheet>> {
+        let me = self.0.files.viewer(reader.user, reader.person, false).await?;
+        let mut sheets = Vec::new();
+        for id in &paper.files {
+            let file = self.0.files.file(&me, *id).await?;
+            let bytes = self.0.files.content(&me, *id, 0..u64::MAX, None).await?;
+            let bytes = bytes.try_fold(Vec::new(), async |mut all, piece| {
+                all.extend_from_slice(&piece);
+                Ok(all)
+            });
+            sheets.push(Sheet { name: file.name, mime: file.mime, bytes: bytes.await? });
+        }
+        Ok(sheets)
+    }
+
+    /// What a paper looks like, page by page. Nothing if it cannot be opened any more.
+    pub async fn pages(&self, reader: Reader, id: Uuid) -> Result<Vec<Page>> {
+        let paper = self.store(reader).await?.paper(id).await?.ok_or(PapersError::NotFound)?;
+        let pages = async {
+            let sheets = self.sheets(reader, &paper).await?;
+            anyhow::Ok(tokio::task::spawn_blocking(move || Letter::open(sheets).map(Letter::pages)).await??)
+        };
+        Ok(pages.await.unwrap_or_else(|error| {
+            tracing::warn!("A letter could not be shown: {error:#}");
+            vec![]
+        }))
+    }
+
     pub async fn papers(&self, reader: Reader) -> Result<Vec<Paper>> {
         let store = self.store(reader).await?;
         let rows = store.papers().await?;
         self.show(reader, &store, rows).await
+    }
+
+    /// The newest one that somebody finds in this place, such as a conversation by mail.
+    pub async fn at(&self, reader: Reader, place: &Thing) -> Result<Option<Uuid>> {
+        self.store(reader).await?.at(place).await
     }
 
     pub async fn paper(&self, reader: Reader, id: Uuid) -> Result<Paper> {
@@ -292,6 +356,7 @@ impl Papers {
                 id: proposal.id,
                 already: already.like(&proposal),
                 state: proposal.state(),
+                repeats: repeats(&proposal.what.0),
                 what: proposal.what.0,
                 quote: proposal.quote,
                 doubt: proposal.doubt,
@@ -306,6 +371,7 @@ impl Papers {
                 title: row.title,
                 sender: row.sender,
                 summary: row.summary,
+                place: row.place.map(|place| place.0),
             });
         }
         Ok(papers)
@@ -323,20 +389,27 @@ impl Papers {
     pub async fn accept(&self, reader: Reader, paper: Uuid, accepted: Vec<Accept>) -> Result<Paper> {
         let store = self.store(reader).await?;
         let row = store.paper(paper).await?.ok_or(PapersError::NotFound)?;
+        // All of them first, so that nobody takes what comes into the calendar now for something that was there before.
+        let mut wanted = Vec::new();
         for Accept { proposal, changed } in accepted {
             let known = self.proposal(&store, paper, proposal).await?;
-            if !store.take(proposal).await? {
-                continue;
-            }
-            let what = changed.unwrap_or(known.what.0);
+            wanted.push((proposal, changed.unwrap_or(known.what.0)));
+        }
+        let ids: Vec<_> = wanted.iter().map(|(proposal, _)| *proposal).collect();
+        let taken = store.take(&ids).await?;
+        let (mut added, mut result) = (Vec::new(), Ok(()));
+        for (proposal, what) in wanted.into_iter().filter(|(proposal, _)| taken.contains(proposal)) {
             match self.add(reader, &row, &what).await {
-                Ok(thing) => store.added(proposal, &what, thing).await?,
+                Ok(thing) => added.push((proposal, what, thing)),
                 Err(error) => {
-                    store.set_waiting(proposal).await?;
-                    return Err(error);
+                    result = Err(error);
+                    break;
                 }
             }
         }
+        // Also after a failure, because some may be in the calendar by then.
+        store.settle(&taken, &added).await?;
+        result?;
         self.paper(reader, paper).await
     }
 
@@ -360,8 +433,8 @@ impl Papers {
         let calendars = self.0.calendars.calendars(reader.viewer()).await?;
         let calendar = calendars.iter().find(|calendar| calendar.id == details.calendar);
         let space = match calendar.map(|calendar| calendar.audience) {
-            Some(Audience::Family) => Space::Household,
-            _ => Space::Private,
+            Some(Audience::Home) => Audience::Home,
+            _ => Audience::Private,
         };
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
         let before = details.about.len();
@@ -374,34 +447,51 @@ impl Papers {
         Ok(details.about.len() > before)
     }
 
-    /// The list of chores belongs to the home database. Until it has one, chores are not proposed.
+    /// The lists of what to do belong to the home database. Until it has some, chores are not proposed.
     async fn has_chores(&self) -> Result<bool> {
         let columns: i64 = sqlx::query_scalar(
-            "select count(*) from information_schema.columns
-             where table_schema = 'public' and table_name = 'chores' and column_name in ('id', 'who', 'due', 'done_at')",
+            "select count(*) from information_schema.columns where table_schema = 'public'
+             and (table_name, column_name) in (('to_dos', 'id'), ('to_dos', 'list'), ('to_dos', 'name'),
+                  ('to_dos', 'who'), ('to_dos', 'due'), ('to_do_lists', 'id'), ('to_do_lists', 'kind'))",
         )
         .fetch_one(&mut *self.0.home.connection().await?)
         .await?;
-        Ok(columns == 4)
+        Ok(columns == 7)
     }
 
+    /// It goes on the first list of the family. That is the one for chores, as long as they keep it.
     async fn add_chore(&self, chore: &NewChore) -> Result<Uuid> {
         let title = chore.title.trim();
         if title.is_empty() {
-            return Err(PapersError::Invalid("The chore needs a name".into()));
+            return Err(PapersError::Invalid("The task needs a name".into()));
         }
         let id = Uuid::now_v7();
         let mut connection = self.0.home.connection().await?;
         let mut tx = connection.begin().await?;
-        sqlx::query("insert into entities (id, kind, name) values ($1, 'chore', $2)")
-            .bind(id)
-            .bind(title)
-            .execute(&mut *tx)
-            .await?;
+        let list = "select l.id from to_do_lists l join entities e using (id) where l.kind = 'tasks'
+            order by e.created_at, l.id limit 1";
+        let list: Uuid = match sqlx::query_scalar(list).fetch_optional(&mut *tx).await? {
+            Some(list) => list,
+            None => {
+                let list = Uuid::now_v7();
+                sqlx::query("insert into entities (id, kind, name) values ($1, 'list', 'Tasks')")
+                    .bind(list)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("insert into to_do_lists (id, kind) values ($1, 'tasks')")
+                    .bind(list)
+                    .execute(&mut *tx)
+                    .await?;
+                list
+            }
+        };
         sqlx::query(
-            "insert into chores (id, who, due) values ($1, (select id from people where id = $2), $3::text::date)",
+            "insert into to_dos (id, list, name, who, due)
+             values ($1, $2, $3, (select id from people where id = $4), $5::text::date)",
         )
         .bind(id)
+        .bind(list)
+        .bind(title)
         .bind(chore.who)
         .bind(chore.due.map(|due| due.to_string()))
         .execute(&mut *tx)
@@ -432,7 +522,7 @@ impl Papers {
                     }
                 }
                 Suggested::Chore(_) => {
-                    sqlx::query("delete from entities where id = $1 and kind = 'chore'")
+                    sqlx::query("delete from to_dos where id = $1")
                         .bind(thing)
                         .execute(&mut *self.0.home.connection().await?)
                         .await?;
@@ -446,11 +536,11 @@ impl Papers {
     /// Lets everybody at home open the originals, also from the events in the family's calendars.
     pub async fn share(&self, reader: Reader, paper: Uuid) -> Result<Paper> {
         let row = self.store(reader).await?.paper(paper).await?.ok_or(PapersError::NotFound)?;
-        let to = self.folder(reader, Space::Household).await?;
+        let to = self.folder(reader, Audience::Home).await?;
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
         for id in &row.files {
             match self.0.files.file(&me, *id).await {
-                Ok(file) if file.space == Space::Private => {
+                Ok(file) if file.space == Audience::Private => {
                     self.0.files.change(&me, *id, ChangeFile { move_to: Some(to), ..Default::default() }).await?;
                 }
                 Ok(_) | Err(FilesError::NotFound) => {}
@@ -505,7 +595,7 @@ impl Papers {
         for id in &row.files {
             match self.0.files.file(&me, *id).await {
                 Ok(file) if file.space == place.space && file.parent == place.parent => {
-                    self.0.files.move_to_trash(&me, *id).await?;
+                    self.0.files.move_to_trash(&me, *id, None, false).await?;
                 }
                 Ok(_) | Err(FilesError::NotFound) => {}
                 Err(error) => return Err(error.into()),
@@ -517,21 +607,29 @@ impl Papers {
 
 /// Whether trying again in a moment could help.
 fn is_passing(error: &anyhow::Error) -> bool {
-    matches!(error.downcast_ref(), Some(hub_ai::Error::Unavailable { .. }))
+    matches!(error.downcast_ref(), Some(hub_ai::Error::Unavailable { .. } | hub_ai::Error::Unreachable(_)))
 }
 
 /// What to tell people. The rest is in the log.
+fn repeats(what: &Suggested) -> Option<String> {
+    let (Suggested::Event(details) | Suggested::Reminder(details)) = what else { return None };
+    Some(hub_dates::describe(&details.when, details.repeat.as_ref()?))
+}
+
 fn in_words(error: &anyhow::Error) -> String {
     if let Some(error) = error.downcast_ref::<LetterError>() {
         return error.to_string();
     }
     match error.downcast_ref::<hub_ai::Error>() {
-        Some(hub_ai::Error::Unavailable { .. }) => "The AI is not available right now".into(),
+        Some(hub_ai::Error::Unavailable { .. } | hub_ai::Error::Unreachable(_)) => {
+            "The AI isn't available right now".into()
+        }
+        Some(hub_ai::Error::NoCredit(_)) => "The account with the AI provider is out of credit".into(),
         Some(hub_ai::Error::TooLong) => "This is too long for the AI".into(),
-        Some(hub_ai::Error::NotAllowed(_)) => "The AI does not accept the key of this hub any more".into(),
-        Some(hub_ai::Error::LimitReached) => "This month's limit for the AI is used up".into(),
-        Some(hub_ai::Error::Rejected(_)) => "The AI could not read this. It may be one that cannot see pictures".into(),
-        None if error.is::<FilesError>() => "The file is not there any more".into(),
+        Some(hub_ai::Error::NotAllowed(_)) => "The AI provider rejected the hub's API key".into(),
+        Some(hub_ai::Error::LimitReached) => "This month's AI budget is used up".into(),
+        Some(hub_ai::Error::Rejected(_)) => "The AI couldn't read this. Its model may not support images".into(),
+        None if error.is::<FilesError>() => "The file no longer exists".into(),
         None if error.is::<CalendarError>() || error.is::<sqlx::Error>() || error.is::<HomeError>() => {
             "Something went wrong in the hub".into()
         }

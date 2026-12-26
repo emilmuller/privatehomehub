@@ -1,7 +1,10 @@
 use std::{panic::Location, sync::Arc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Window};
+use gpui_kit::{
+    AnyElement, AnyImageCache, App, Bounds, Context, ElementId, Global, GlobalElementId, ImageCache, ImageCacheError,
+    ImgResourceLoader, InspectorElementId, LayoutId, Pixels, RenderImage, Resource, TextStyleRefinement, Window,
+};
 
 use crate::{
     ActiveStyle, Style,
@@ -11,18 +14,98 @@ use crate::{
 /// Draws something that lies right on a photo. Everything in it gets the colours that read well there, whether the app
 /// is light or dark.
 pub fn on_photo(content: impl IntoElement) -> OnPhoto {
-    OnPhoto(content.into_any_element(), |cx| {
-        let mut style = Style::clone(&cx.style());
-        style.colors = style.colors.on_photo();
-        Arc::new(style)
-    })
+    OnPhoto(content.into_any_element(), its_style)
+}
+
+/// The same for a view that draws all of it by itself, and asks for the style on the way.
+pub fn over_photo<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
+    let style = its_style(cx);
+    let content = lend(&style, cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, its_style)
+}
+
+fn its_style(cx: &App) -> Arc<Style> {
+    let own = own(cx);
+    // Its words are white, so nothing below them may be.
+    let mut style = if own.dark { Style::clone(&own) } else { own.by_night(cx) };
+    style.colors = style.colors.on_photo();
+    style.on_photo = true;
+    Arc::new(style)
+}
+
+/// Draws something the way the app looks when it is dark, whatever it looks like otherwise. Text fields only follow with
+/// [`set_night`](crate::set_night).
+pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
+    let night = Arc::new(cx.style().by_night(cx));
+    let content = lend(&night, cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, |cx| Arc::new(cx.style().by_night(cx)))
+}
+
+/// Draws a row of the list that a window is about, such as the chats, the emails or the settings. The one where somebody
+/// is has the accent color, and everything in it gets the colors that read well there.
+pub fn main_row<V, E: IntoElement>(
+    is_here: bool,
+    cx: &mut Context<V>,
+    draw: impl FnOnce(&mut Context<V>) -> E,
+) -> AnyElement {
+    if !is_here {
+        return draw(cx).into_any_element();
+    }
+    let content = lend(&on_accent(cx), cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, on_accent).into_any_element()
+}
+
+fn on_accent(cx: &App) -> Arc<Style> {
+    let mut style = Style::clone(&cx.style());
+    style.colors = style.colors.on_selected();
+    Arc::new(style)
 }
 
 /// Draws something that opens over a photo and has a ground of its own, such as a menu. It gets the colours of the app
 /// back.
 pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
     let content = lend(&own(cx), cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, |cx| own(cx))
+    OnPhoto(content, own)
+}
+
+/// When only one view has changed, GPUI draws it again without the ones around it. Nobody would lend it the style then.
+/// It never does that below an image cache, so everything that gets another style is below this one, which loads images as
+/// if there were none.
+struct Together;
+
+impl ImageCache for Together {
+    fn load(
+        &mut self,
+        image: &Resource,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        window.use_asset::<ImgResourceLoader>(image, cx)
+    }
+}
+
+struct TogetherGlobal(AnyImageCache);
+
+impl Global for TogetherGlobal {}
+
+pub(crate) fn init(cx: &mut App) {
+    let together = cx.new(|_| Together);
+    cx.set_global(TogetherGlobal(together.into()));
+}
+
+/// Draws a part of a window in this style, for as long as it is there. Words and icons that nobody gave a colour take the
+/// one of the style, and not the one of the window.
+fn draw_in<T>(
+    style: &Arc<Style>,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl FnOnce(&mut Window, &mut App) -> T,
+) -> T {
+    let color = TextStyleRefinement { color: Some(style.colors.text), ..Default::default() };
+    let together = cx.global::<TogetherGlobal>().0.clone();
+    lend(style, cx, |cx| {
+        window.with_text_style(Some(color), |window| window.with_image_cache(Some(together), |window| draw(window, cx)))
+    })
 }
 
 /// What to draw, and in which style.
@@ -48,7 +131,7 @@ impl Element for OnPhoto {
         cx: &mut App,
     ) -> (LayoutId, Arc<Style>) {
         let style = self.1(cx);
-        (lend(&style, cx, |cx| self.0.request_layout(window, cx)), style)
+        (draw_in(&style, window, cx, |window, cx| self.0.request_layout(window, cx)), style)
     }
 
     fn prepaint(
@@ -60,7 +143,7 @@ impl Element for OnPhoto {
         window: &mut Window,
         cx: &mut App,
     ) {
-        lend(style, cx, |cx| self.0.prepaint(window, cx));
+        draw_in(style, window, cx, |window, cx| self.0.prepaint(window, cx));
     }
 
     fn paint(
@@ -73,6 +156,6 @@ impl Element for OnPhoto {
         window: &mut Window,
         cx: &mut App,
     ) {
-        lend(style, cx, |cx| self.0.paint(window, cx));
+        draw_in(style, window, cx, |window, cx| self.0.paint(window, cx));
     }
 }

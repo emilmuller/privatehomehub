@@ -1,0 +1,47 @@
+name: Meeting page
+
+# Puts the page where people without an account join meetings on GitHub Pages, at /meet/. It is plain files. What
+# somebody has to know to join is in the part of a link after the "#", which browsers never send.
+on:
+  push:
+    branches: [main]
+    paths: ["crates/hub-guests/page/**", ".github/workflows/meet.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  # In two jobs, because publishing can only be run again without the first one.
+  pack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Put the page in its folder
+        run: mkdir site && cp -r crates/hub-guests/page site/meet
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  publish:
+    needs: pack
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.published.outputs.page_url }}meet/
+    steps:
+      - id: published
+        uses: actions/deploy-pages@v5
+      - name: Check that the page is online
+        env:
+          PAGE: ${{ steps.published.outputs.page_url }}meet/
+        run: |
+          for file in "" app.js worker.js vendor/noble.js; do
+            curl --fail --silent --show-error --location --retry 8 --retry-all-errors --output /dev/null \
+              --write-out '%{http_code} %{content_type} %{url_effective}\n' "$PAGE$file"
+          done

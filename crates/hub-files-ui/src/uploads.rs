@@ -2,6 +2,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -13,15 +14,22 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, ExternalPaths, Global, Hsla, SharedString, Stateful, Window, div, px, relative,
 };
-use hub_app::{Account, failure, online};
+use hub_app::{Account, Doing, Offer, done_doing, failure, go_to, now_doing, online, seen_by, seen_by_icon};
 use hub_client::{
     Session,
-    protocol::{NewFolder, Space},
+    protocol::{Audience, NewFolder},
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, glass, progress_ring};
+use hub_ui::{
+    ActiveStyle, Button, Icon, StyledText, glass,
+    motion::{Appears, PROGRESS, follow},
+    progress_ring,
+};
 use uuid::Uuid;
 
-use crate::motion::spring;
+use crate::{files::FILES, photos, pick};
+
+/// For [`now_doing`].
+const DOING: &str = "uploads";
 
 /// At the same time. Two keep the line busy while the hub thinks about one of them.
 const AT_ONCE: usize = 2;
@@ -29,7 +37,7 @@ const AT_ONCE: usize = 2;
 /// Where files go.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Target {
-    pub space: Space,
+    pub space: Audience,
     pub folder: Option<Uuid>,
 }
 
@@ -57,6 +65,8 @@ pub struct Uploads {
     /// Folders are being read.
     looking: bool,
     watching: bool,
+    /// The section where somebody asked for them.
+    place: &'static str,
 }
 
 struct Shared(Entity<Uploads>);
@@ -72,7 +82,8 @@ impl Uploads {
         {
             return uploads.clone();
         }
-        let uploads = cx.new(|_| Self { user, items: Vec::new(), last_id: 0, looking: false, watching: false });
+        let uploads =
+            cx.new(|_| Self { user, items: Vec::new(), last_id: 0, looking: false, watching: false, place: FILES.id });
         cx.set_global(Shared(uploads.clone()));
         uploads
     }
@@ -80,6 +91,7 @@ impl Uploads {
     /// Uploads files, and folders with everything in them. `pictures` leaves out everything else.
     pub fn add(&mut self, paths: Vec<PathBuf>, target: Target, pictures: bool, cx: &mut Context<Self>) {
         self.looking = true;
+        self.place = if pictures { photos::PHOTOS.id } else { FILES.id };
         let session = Account::session(cx);
         let found = online(cx, async move {
             let mut found = Vec::new();
@@ -138,6 +150,60 @@ impl Uploads {
         self.items.iter().any(|item| matches!(item.state, State::Waiting | State::Sending))
     }
 
+    fn done(&self) -> usize {
+        self.items.iter().filter(|item| matches!(item.state, State::Done)).count()
+    }
+
+    /// Those that did not make it, and why.
+    fn failed(&self) -> impl Iterator<Item = &SharedString> {
+        self.items.iter().filter_map(|item| match &item.state {
+            State::Failed(words) => Some(words),
+            _ => None,
+        })
+    }
+
+    /// How much of everything has arrived, as a part of 1.
+    fn share(&self) -> f32 {
+        let total: u64 = self.items.iter().map(|item| item.size).sum();
+        let sent = |item: &Item| match item.state {
+            State::Done => item.size,
+            _ => item.sent.load(Ordering::Relaxed),
+        };
+        let sent: u64 = self.items.iter().map(sent).sum();
+        if total == 0 { 0. } else { (sent as f32 / total as f32).min(1.) }
+    }
+
+    fn result(&self) -> String {
+        match (self.failed().count(), self.items.len()) {
+            (0, 1) => "Uploaded".into(),
+            (0, all) => format!("Uploaded {all} files"),
+            (1, _) => "1 file couldn't be uploaded".into(),
+            (failed, _) => format!("{failed} files couldn't be uploaded"),
+        }
+    }
+
+    /// Lets the rest of the app know, for people who do something else meanwhile.
+    fn tell(&self, cx: &mut App) {
+        // Somebody else may sit there by now.
+        if !Account::is_in(cx) || cx.global::<Account>().me.user_id != self.user {
+            return;
+        }
+        if !self.busy() {
+            let words = self.failed().next().cloned().unwrap_or_default();
+            return done_doing(DOING, Some((self.result().into(), words)), cx);
+        }
+        let (place, all) = (self.place, self.items.len());
+        let doing = Doing {
+            id: DOING,
+            name: "Uploading files".into(),
+            words: format!("{} of {all}", (self.done() + 1).min(all)).into(),
+            share: Some(self.share()),
+            place,
+            open: Rc::new(move |cx| go_to(place, cx)),
+        };
+        now_doing(doing, cx);
+    }
+
     fn send_more(&mut self, cx: &mut Context<Self>) {
         let sending = self.items.iter().filter(|item| matches!(item.state, State::Sending)).count();
         for _ in sending..AT_ONCE {
@@ -177,6 +243,7 @@ impl Uploads {
                 cx.background_executor().timer(Duration::from_millis(100)).await;
                 let busy = this.update(cx, |this, cx| {
                     cx.notify();
+                    this.tell(cx);
                     this.busy()
                 });
                 match busy {
@@ -207,13 +274,16 @@ impl Uploads {
     }
 }
 
-const PICTURES: [&str; 20] = [
-    "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "dng", "mp4", "m4v", "mov",
-    "mkv", "webm", "3gp", "avi", "jfif",
-];
+pub const PHOTOS: Offer = Offer(
+    "Photos and videos",
+    &[
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "dng", "mp4", "m4v", "mov",
+        "mkv", "webm", "3gp", "avi", "jfif",
+    ],
+);
 
 fn is_picture(path: &Path) -> bool {
-    path.extension().is_some_and(|ending| PICTURES.iter().any(|known| ending.eq_ignore_ascii_case(known)))
+    path.extension().is_some_and(|ending| PHOTOS.1.iter().any(|known| ending.eq_ignore_ascii_case(known)))
 }
 
 fn is_hidden(path: &Path) -> bool {
@@ -223,7 +293,7 @@ fn is_hidden(path: &Path) -> bool {
     })
 }
 
-fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+pub(crate) fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
     if !path.is_dir() {
         return Ok(if is_picture(path) { vec![path.to_owned()] } else { Vec::new() });
     }
@@ -240,7 +310,7 @@ fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Makes the same folders on the hub, and lists the files that go into them.
-async fn all_in(
+pub(crate) async fn all_in(
     session: &Session,
     path: PathBuf,
     target: Target,
@@ -278,32 +348,20 @@ impl Render for Uploads {
         let style = cx.style();
         let c = &style.colors;
         let there = self.looking || !self.items.is_empty();
-        let up = spring("uploads", f32::from(there), window, cx);
-        if up < 0.01 {
+        if !there {
             return div();
         }
-        let done = self.items.iter().filter(|item| matches!(item.state, State::Done)).count();
-        let failed: Vec<&Item> = self.items.iter().filter(|item| matches!(item.state, State::Failed(_))).collect();
-        let total: u64 = self.items.iter().map(|item| item.size).sum();
-        let sent: u64 = self
-            .items
-            .iter()
-            .map(|item| if matches!(item.state, State::Done) { item.size } else { item.sent.load(Ordering::Relaxed) })
-            .sum();
-        let share = if total == 0 { 0. } else { sent as f32 / total as f32 };
-        let share = spring("uploads-share", share.min(1.), window, cx);
+        let failed = self.failed().next().cloned();
+        let share = follow("uploads-share", self.share(), PROGRESS, window, cx);
         let busy = self.busy() || self.looking;
         let all = self.items.len();
-        let title = match (busy, failed.len()) {
-            (true, _) if all == 0 => "Looking for files".to_owned(),
-            (true, _) => format!("Bringing home {} of {all}", (done + 1).min(all)),
-            (false, 0) if all == 1 => "Safe at home".to_owned(),
-            (false, 0) => format!("All {all} are safe at home"),
-            (false, 1) => "One file did not make it".to_owned(),
-            (false, n) => format!("{n} files did not make it"),
+        let title = match busy {
+            true if all == 0 => "Looking for files".to_owned(),
+            true => format!("Uploading {} of {all}", (self.done() + 1).min(all)),
+            false => self.result(),
         };
-        let text = match failed.first() {
-            Some(Item { state: State::Failed(words), .. }) if !busy => words.clone(),
+        let text = match &failed {
+            Some(words) if !busy => words.clone(),
             _ => self
                 .items
                 .iter()
@@ -312,7 +370,7 @@ impl Render for Uploads {
                 .unwrap_or_default(),
         };
         let radius = px(20.);
-        div().absolute().right(px(28.)).bottom(px(28. - 60. * (1. - up))).opacity(up).child(
+        let card = {
             div().id("uploads").occlude().relative().w(px(330.)).rounded(radius).child(glass(radius)).child(
                 div()
                     .relative()
@@ -320,7 +378,7 @@ impl Render for Uploads {
                     .items_center()
                     .gap(px(14.))
                     .p(px(16.))
-                    .child(match (busy, failed.is_empty()) {
+                    .child(match (busy, failed.is_none()) {
                         (true, _) => progress_ring("uploading", px(24.), cx).into_any_element(),
                         (_, true) => Icon::Success.size(px(24.)).text_color(c.text_secondary).into_any_element(),
                         _ => Icon::Warning.size(px(24.)).text_color(c.critical).into_any_element(),
@@ -344,7 +402,7 @@ impl Render for Uploads {
                                 )
                             }),
                     )
-                    .when(!busy && !failed.is_empty(), |this| {
+                    .when(!busy && failed.is_some(), |this| {
                         this.child(
                             Button::icon_only("uploads-retry", Icon::Refresh, "Try again")
                                 .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
@@ -358,9 +416,21 @@ impl Render for Uploads {
                             )),
                         )
                     }),
-            ),
-        )
+            )
+        };
+        div().absolute().right(px(28.)).bottom(px(28.)).child(card.alerts("uploads-come"))
     }
+}
+
+/// Asks which files of this computer a group should get, or whoever else will see them.
+pub fn ask_and_upload_for(space: Audience, window: &mut Window, cx: &mut App) {
+    pick::ask_for(Uploads::of(cx), Target { space, folder: None }, pick::Wanted::Files, window, cx);
+}
+
+/// Lets people drop files on the page of a group.
+pub fn drop_for(page: Stateful<Div>, space: Audience, cx: &mut App) -> Stateful<Div> {
+    let uploads = Uploads::of(cx);
+    drop_zone(page, uploads, Some(Target { space, folder: None }), false, cx)
 }
 
 /// Lets people drop files on a page. Without a folder to put them in, they choose who may see them by where they drop
@@ -401,19 +471,23 @@ pub fn drop_zone(
         )
     };
     let halves = match folder {
-        Some(target) => vec![half(target, Icon::Upload, "Drop it here".into(), "It goes into the folder you are in.")],
+        Some(target @ Target { space: Audience::Circle(_), folder: None }) => {
+            let title = format!("Drop to share with {}", seen_by(target.space, cx));
+            vec![half(target, seen_by_icon(target.space), title.into(), "Everyone in the group can see the files.")]
+        }
+        Some(target) => vec![half(target, Icon::Upload, "Drop to upload".into(), "Files are added to this folder.")],
         None => vec![
             half(
-                Target { space: Space::Household, folder: None },
+                Target { space: Audience::Home, folder: None },
                 Icon::People,
-                "For everyone at home".into(),
-                "All who live here can see it.",
+                "Everyone at home".into(),
+                "Anyone at home can see them.",
             ),
             half(
-                Target { space: Space::Private, folder: None },
+                Target { space: Audience::Private, folder: None },
                 Icon::Lock,
-                "Only for me".into(),
-                "Nobody else can, not even whoever runs the hub.",
+                "Private".into(),
+                "Nobody else can see them, not even administrators.",
             ),
         ],
     };
