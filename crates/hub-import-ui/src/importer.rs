@@ -251,8 +251,7 @@ pub fn ask(folders: bool, window: &Window, cx: &mut App) {
 
 /// Photos take the most time by far, so everything else hardly counts next to them.
 pub fn share(progress: &Progress) -> f32 {
-    let parts =
-        [(progress.photos, 100), (progress.files, 100), (progress.calendars, 20), (progress.messages, 1)];
+    let parts = [(progress.photos, 100), (progress.files, 100), (progress.calendars, 20), (progress.messages, 1)];
     let (done, of) =
         parts.iter().fold((0, 0), |(done, of), (count, weight)| (done + count.done * weight, of + count.of * weight));
     done as f32 / of.max(1) as f32

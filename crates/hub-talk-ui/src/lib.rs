@@ -23,8 +23,8 @@ use hub_client::{
 };
 use hub_elements_ui::written::Writings;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText,
-    cheer, flyout, go_on_with, in_order, motion::pop, smooth, well,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, cheer,
+    flyout, go_on_with, in_order, motion::pop, smooth, well,
 };
 use jiff::Timestamp;
 use std::{

@@ -1,9 +1,5 @@
 //! What a list can be narrowed down to with a click. The hub understands the same in the words of a search.
 
-use hub_ui::Icon;
-
-use crate::ENVELOPE;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Filter {
     Unread,
@@ -28,15 +24,6 @@ impl Filter {
             Self::Month => "Last month",
             Self::Year => "Last year",
             Self::Older => "Older than a year",
-        }
-    }
-
-    pub fn icon(self) -> Icon {
-        match self {
-            Self::Unread => ENVELOPE,
-            Self::Flagged => Icon::Named("flag-it"),
-            Self::Files => Icon::Attach,
-            Self::Week | Self::Month | Self::Year | Self::Older => Icon::Calendar,
         }
     }
 

@@ -401,7 +401,7 @@ The app for Windows, Mac and Linux draws with GPUI, an iPhone with SwiftUI and A
 - `hub-words` has times, amounts, sizes and distances, and `Error::explain` in `hub-client` says what went wrong.
 - `hub-views` has what a page works out: which rows a chat has, where an event goes in the week, how photos fill the wall.
 
-So a page has two halves. Whatever it works out goes into `hub-views`, as a function that takes what the hub says and gives back plain values: no colors, no GPUI, no lifetimes, and the time and the `Region` come from whoever calls. Its tests are beside it and need no window. The user interface crate only draws the result, in the way of its system. Whoever writes a page for a second app then has nothing to work out again, and both always say the same.
+So a page has two halves. Whatever it works out goes into `hub-views`, as a function that takes what the hub says and gives back plain values: no colors, no GPUI, no lifetimes, and the time and the `Region` come from whoever calls. A browser runs it too, so it has no `Instant`, no thread, no file and no tokio. Its tests are beside it and need no window. The user interface crate only draws the result, in the way of its system. Whoever writes a page for a second app then has nothing to work out again, and both always say the same.
 
 ### Adding a screen
 

@@ -14,12 +14,12 @@ use hub_client::{
     },
 };
 use hub_ui::{ActiveStyle, Field, LongField, StyledText, switch};
+use hub_views::mail;
 use uuid::Uuid;
 
 use crate::{
     access::{Allowed, choice},
     automatic::ENOUGH,
-    words,
 };
 
 /// Lets the hub into another mailbox.
@@ -139,7 +139,7 @@ impl PartSettings for MailboxSettings {
 impl Render for MailboxSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (id, service) = match &self.mailbox {
-            Loaded::Ready(mailbox) => (mailbox.id, words::service(mailbox).to_owned()),
+            Loaded::Ready(mailbox) => (mailbox.id, mail::service(mailbox).to_owned()),
             waiting => return waiting.show(cx, |_| div().into_any_element()),
         };
         let this = cx.weak_entity();

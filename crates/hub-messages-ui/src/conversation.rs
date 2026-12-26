@@ -17,9 +17,7 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Window, anchored,
     deferred, div, point, px,
 };
-use hub_app::{
-    Account, DraggedFiles, TasksOf, add_to_do, did_not_work, failure, gone, online, words::listed,
-};
+use hub_app::{Account, DraggedFiles, TasksOf, add_to_do, did_not_work, failure, gone, online, words::listed};
 use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},

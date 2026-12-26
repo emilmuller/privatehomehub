@@ -6,13 +6,15 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, Pixels, Point, Role, SharedString,
     Stateful, Toggled, Window, div, px,
 };
+use hub_app::moments;
 use hub_app::{HomeAssistant, drag_label, words::short_time};
 use hub_client::protocol::mail::{Draft, DraftState, Label, Party, ThreadLine};
 use hub_ui::{ActiveStyle, Icon, StyledText, high};
+use hub_views::mail;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{ENVELOPE, labels, when, words};
+use crate::{ENVELOPE, labels};
 
 /// Every line is as high as the others, so that a list of thousands scrolls as easily as a short one.
 pub const HEIGHT: f32 = 84.;
@@ -113,13 +115,13 @@ pub fn draw(
 ) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
-    let face = line.people.iter().rfind(|party| !words::is_mine(party, look.mine)).or(line.people.last());
+    let face = line.people.iter().rfind(|party| !mail::is_mine(party, look.mine)).or(line.people.last());
     // When it comes back says more than when it came.
     let caption = || div().flex_none().text_caption(&style);
     let reminder = line.reminder.as_ref();
     let reminded = reminder.filter(|reminder| look.is_awaiting && !reminder.is_due).map(|reminder| reminder.at);
     let time = match line.snoozed_until.or(reminded) {
-        Some(until) => caption().text_color(c.accent_text).child(when::said_of(until)),
+        Some(until) => caption().text_color(c.accent_text).child(moments::said_of(until)),
         None => caption().child(short_time(line.at, now)),
     };
     let is_due = reminder.is_some_and(|reminder| reminder.is_due);
@@ -145,9 +147,9 @@ pub fn draw(
     let count = (line.mails > 1).then(|| caption().text_color(c.text_tertiary).child(line.mails.to_string()));
     let shown = Line {
         id: line.id,
-        who: words::people(&line.people, look.mine).into(),
+        who: mail::people(&line.people, look.mine).into(),
         face: face.cloned().unwrap_or_else(|| Party::new("", "")),
-        subject: words::subject(&line.subject),
+        subject: mail::subject(&line.subject).into(),
         about: awaits.or(line.gist.clone()).unwrap_or_else(|| line.beginning.clone()).into(),
         trouble: None,
         signs: signs.into_iter().flatten().collect(),
@@ -178,7 +180,7 @@ pub fn draft(
     let content = &draft.content;
     let caption = || div().flex_none().text_caption(&style);
     let time = match draft.state {
-        DraftState::Waiting { until, .. } => caption().text_color(c.accent_text).child(when::said_of(until)),
+        DraftState::Waiting { until, .. } => caption().text_color(c.accent_text).child(moments::said_of(until)),
         _ => caption().child(short_time(draft.changed_at, now)),
     };
     let trouble = match &draft.state {
@@ -200,10 +202,10 @@ pub fn draft(
         id: draft.id,
         who: match content.to.is_empty() {
             true => "No recipient".into(),
-            false => format!("To {}", words::people(&content.to, &[])).into(),
+            false => format!("To {}", mail::people(&content.to, &[])).into(),
         },
         face: content.to.first().cloned().unwrap_or_else(|| Party::new("", "")),
-        subject: words::subject(&content.subject),
+        subject: mail::subject(&content.subject).into(),
         about: about.into(),
         trouble,
         signs: signs.into_iter().flatten().collect(),
