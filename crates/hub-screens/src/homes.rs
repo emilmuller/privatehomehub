@@ -351,6 +351,7 @@ pub(crate) fn only_harmless(ran: run::Result, guest: &Guest) -> run::Result {
         dated: ran.dated.into_iter().map(dated).collect(),
         noticed: ran.noticed.into_iter().map(noticed).collect(),
         additions: ran.additions.into_iter().map(added).collect(),
+        on_widgets: added(ran.on_widgets),
         brings: guest.named_here(ran.brings),
         ..ran
     }
@@ -474,6 +475,7 @@ impl Harmless<'_> {
             person,
             people,
             check: self.press(item.check),
+            uncheck: self.press(item.uncheck),
             press: self.press(item.press),
             buttons: item.buttons.into_iter().filter_map(|button| self.button(button)).collect(),
             drag: item.drag.filter(|_| self.can_edit),

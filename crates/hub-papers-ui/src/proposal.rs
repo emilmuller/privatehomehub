@@ -9,7 +9,7 @@ use hub_client::protocol::{
     papers::{Proposal, ProposalState, Suggested},
     to_dos::Listed,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Style, StyledText, high, pt, wide};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Picture, Style, StyledText, high, pt, wide};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
@@ -191,7 +191,7 @@ impl Suggestions {
                         .flex()
                         .gap(px(6.))
                         .child(div().flex_1().min_w_0().text_subtitle(&style).child(what.title().to_owned()))
-                        .children(icon.map(|icon| div().flex_none().text_emoji(pt(17.)).child(icon))),
+                        .children(icon.map(|icon| Picture::new(&icon).size(pt(20.)))),
                 )
                 .children(
                     words.into_iter().map(|words| {

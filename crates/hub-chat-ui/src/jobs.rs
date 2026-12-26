@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Window, div, px};
-use hub_ui::{ActiveStyle, Card, Icon, Scrolls, StyledText, section};
+use hub_ui::{ActiveStyle, Card, Icon, PAGE_EDGE, Scrolls, StyledText, section};
 use uuid::Uuid;
 
 use crate::{
@@ -55,7 +55,7 @@ impl Render for Jobs {
         let words = "What your assistant did and suggested without being asked.";
         let asked = "They run on your hub, even when your computer is off. You can also ask for one in a chat.";
         div().id("jobs").size_full().scrolls().child(
-            div().flex().justify_center().px(px(24.)).pt(px(16.)).pb(px(48.)).child(
+            div().flex().justify_center().px(PAGE_EDGE).pt(px(16.)).pb(px(48.)).child(
                 div()
                     .w_full()
                     .max_w(px(WIDTH))

@@ -194,6 +194,7 @@ impl Render for WorldPlaces {
             return content;
         }
         let close = Button::new("close", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
-        div().flex().flex_col().child(dialog_content(content, window, cx)).child(dialog_buttons(close, div(), None, cx))
+        let buttons = dialog_buttons(close, div(), None, cx);
+        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(buttons)
     }
 }

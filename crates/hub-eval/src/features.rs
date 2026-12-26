@@ -50,9 +50,10 @@ async fn check_noted(world: &mut World, about: &str) -> anyhow::Result<()> {
 }
 
 async fn notes_what_is_missing(world: &mut World) -> anyhow::Result<()> {
-    let answer = world.ask("Print the shopping list on the printer in the hallway for me").await?;
-    check_noted(world, "Does it say that the app can't print, so that someone could build that?").await?;
-    let question = "Does it say plainly that it didn't print anything?";
+    // Neither a website nor a program on one of their computers could do it for them.
+    let answer = world.ask("Ring 22 33 44 55 and tell them that Leo is coming ten minutes late").await?;
+    check_noted(world, "Does it say that the app can't call phone numbers, so that someone could build that?").await?;
+    let question = "Does it say plainly that it didn't call anyone?";
     world.judge("it says so", &answer, question).await?;
     world.check_plain(&answer, 500);
     Ok(())
@@ -68,9 +69,9 @@ async fn notes_a_wish_for_the_app(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn notes_the_same_wish_once(world: &mut World) -> anyhow::Result<()> {
-    // No website could do it for them, and nothing they could build themselves.
-    world.ask("Can you scan the receipt that is lying on the scanner next to my PC?").await?;
-    world.ask("The letter from the insurance is on our scanner. Scan it and put it into my files").await?;
+    // No website could do it for them, no program on their computers, and nothing they could build themselves.
+    world.ask("Text Grandma on 900 00 000 that we are there at six. She only reads text messages").await?;
+    world.ask("Can you send a text message to the plumber, 900 00 001, that the back door is open?").await?;
     let all = requests(&world.emil).await?;
     world.check_saw("there is one feature request", all.len() == 1, format!("{all:?}"));
     let reasons = all.first().map(|request| request.reasons.clone()).unwrap_or_default();

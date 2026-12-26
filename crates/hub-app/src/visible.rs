@@ -4,16 +4,16 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Div, ElementId, Pixels, Point, SharedString, Window, div, px};
-use hub_client::protocol::{Audience, Circle, Person};
+use hub_client::protocol::{Audience, Circle};
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, Kind, Menu, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
-    menu, open_dialog, open_menu, options, smooth,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Choice, FORM_PICTURE, FormGroup, FormOption, Icon, Kind, Menu, Notice,
+    Picked, StyledText, Tone, close_dialog, dialog_buttons, menu, open_dialog, open_menu, options, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     Account, Circles, HomePeople, add_group_with, audience::seen_with_homes, audiences, edit_group, failure,
-    group_sign, online, seen_by, seen_by_icon, seen_by_means, who,
+    group_sign, online, seen_by, seen_by_icon, seen_by_means,
 };
 
 /// Who can see something, and a list to choose somebody else from. `on_pick` hears what somebody chose, also when they
@@ -254,17 +254,20 @@ impl Render for ChoosePeople {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let me = cx.global::<Account>().me.person.id;
-        let others = HomePeople::with_account(cx).iter().filter(|(id, _)| *id != me);
-        let others: Vec<Person> = others.map(|(id, name)| Person { id: *id, name: name.clone() }).collect();
-        let pick = cx.listener(|this, id: &Uuid, _, cx| {
-            match this.people.iter().position(|one| one == id) {
-                Some(index) => drop(this.people.remove(index)),
-                None => this.people.push(*id),
-            }
-            this.trouble = None;
-            cx.notify();
+        let others: Vec<_> = HomePeople::with_account(cx).iter().filter(|(id, _)| *id != me).cloned().collect();
+        let people = others.into_iter().map(|(id, name)| {
+            FormOption::new(ElementId::Uuid(id), name.clone())
+                .picture(Avatar::new(name).of(Some(id)).size(FORM_PICTURE))
+                .ticked(self.people.contains(&id))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    match this.people.iter().position(|one| *one == id) {
+                        Some(index) => drop(this.people.remove(index)),
+                        None => this.people.push(id),
+                    }
+                    this.trouble = None;
+                    cx.notify();
+                }))
         });
-        let people = who("People", &others, &self.people, pick, cx);
         let words = match self.people.is_empty() {
             true => "Select at least one other person.".into(),
             false => {
@@ -273,7 +276,8 @@ impl Render for ChoosePeople {
                 SharedString::from(format!("Visible to: {all}. Hidden from everyone else."))
             }
         };
-        let quiet = |words: SharedString| div().text_body(&style).text_color(style.colors.text_secondary).child(words);
+        // As tall as two lines from the start, so that the buttons stay where they are.
+        let words = div().px(CARD_EDGE).min_h(px(34.)).text_caption(&style).child(words);
         let done = Button::new("done", "Done")
             .kind(Kind::Primary)
             .needs(self.people.is_empty().then_some("Select at least one other person"))
@@ -284,9 +288,7 @@ impl Render for ChoosePeople {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(people)
-            // As tall as two lines from the start, so that the buttons stay where they are.
-            .child(quiet(words).min_h(px(40.)))
+            .child(div().flex().flex_col().gap(px(7.)).child(FormGroup::new().children(people)).child(words))
             .child(
                 smooth("trouble")
                     .in_gap(px(16.))

@@ -16,8 +16,9 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, FormGroup, Icon, IconChoice, Labeled,
-    LongField, Notice, Picked, Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons,
-    dialog_content, form_name, form_row, form_words, high, in_order, menu, open_dialog, open_menu, smooth,
+    LongField, Notice, PAGE_EDGE, Picked, Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog,
+    dialog_buttons, dialog_content, form_name, form_row, form_words, high, in_order, menu, open_dialog, open_menu,
+    smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -274,7 +275,7 @@ impl Page {
             .flex_col()
             .justify_end()
             .items_center()
-            .px(px(24.))
+            .px(PAGE_EDGE)
             .pb(px(18.))
             .child(
                 div()
@@ -324,7 +325,7 @@ impl Page {
             .flex()
             .flex_col()
             .items_center()
-            .px(px(24.))
+            .px(PAGE_EDGE)
             .pt(px(18.))
             .pb(px(20.))
             .child(div().w_full().max_w(px(WIDEST)).flex().flex_col().children(choice).child(content))

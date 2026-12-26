@@ -14,7 +14,7 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Card, FaceTab, FaceTabs, Field, Icon, Kind, LineAbove, Notice, Scrolls,
     Segmented, Slider, Style, StyledText, Tile, Tone, code_colors, empty_page,
     motion::{Appears, USUAL_SPRING},
-    paper, pt,
+    paper, pt, tile_icon,
 };
 use serde_json::{Map, Value};
 
@@ -22,7 +22,7 @@ use crate::{
     chart, design,
     drawing::Drawing,
     figures::{ready, with_figures},
-    form::FormView,
+    form::{FormView, Place},
     icon,
     live::{Live, Room},
     paint::{ink, paint},
@@ -42,29 +42,40 @@ pub struct Draw<'a, 'b, 'c> {
 impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     pub fn new(page: &'a mut Live, window: &'a mut Window, cx: &'b mut Context<'c, Live>) -> Self {
         let style = cx.style();
-        Self { page, window, cx, style, on_card: false }
+        // A widget is a card already.
+        let on_card = page.room() == Room::Widget;
+        Self { page, window, cx, style, on_card }
     }
 
     /// Everything there is.
     pub fn all(&mut self, parts: &[Part]) -> AnyElement {
-        let gap = if self.page.room() == Room::Page { 18. } else { 12. };
+        let gap = match self.page.room() {
+            Room::Page => 18.,
+            Room::Between | Room::Added => 12.,
+            Room::Widget => 8.,
+        };
+        let edge = if self.page.room() == Room::Widget { px(0.) } else { CARD_EDGE };
         let drawn = self.parts(parts, "").into_iter().enumerate().map(|(at, drawn)| {
             // Small words below a group belong to it: they begin where its rows do, and closer to it than the next part.
             let is_note = matches!(parts[at], Part::Text { size: Size::Small, .. });
             match is_note && at > 0 && matches!(parts[at - 1], Part::List { .. } | Part::Table { .. } | Part::Form(_)) {
-                true => div().mt(px(8. - gap)).px(CARD_EDGE).child(drawn).into_any_element(),
+                true => div().mt(px(8. - gap)).px(edge).child(drawn).into_any_element(),
                 false => drawn,
             }
         });
         let drawn: Vec<_> = drawn.collect();
-        div().flex().flex_col().w_full().gap(px(gap)).children(drawn).into_any_element()
+        let fills = self.page.is_empty_widget();
+        let all = div().flex().flex_col().w_full().when(fills, |this| this.h_full());
+        all.gap(px(gap)).children(drawn).into_any_element()
     }
 
     fn parts(&mut self, parts: &[Part], path: &str) -> Vec<AnyElement> {
         // Counted by kind, so that a list is still the same list when something appears above it.
         let mut counts = std::collections::HashMap::<&'static str, usize>::new();
         let mut drawn = Vec::new();
-        for part in parts {
+        // In a widget, a form waits behind a button, see `ProgramWidget`.
+        let is_widget = self.page.room() == Room::Widget;
+        for part in parts.iter().filter(|part| !is_widget || !matches!(part, Part::Form(_))) {
             let kind = kind_of(part);
             let count = counts.entry(kind).or_default();
             let path = format!("{path}/{kind}{count}");
@@ -173,7 +184,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     }
                     None => {
                         let window = &mut *self.window;
-                        let view = self.cx.new(|cx| FormView::new(form.clone(), false, page, window, cx));
+                        let view = self.cx.new(|cx| FormView::new(form.clone(), Place::Page, page, window, cx));
                         self.page.forms.insert(path.to_owned(), view.clone());
                         view
                     }
@@ -212,6 +223,12 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 let input = self.page.search(name, hint, self.window, self.cx);
                 let field = Field::new(&input, hint.to_owned()).bare().icon(Icon::Search);
                 div().w_full().max_w(px(420.)).child(field).into_any_element()
+            }
+            Part::Empty { title, icon: name, .. } if self.page.room() == Room::Widget => {
+                let icon = tile_icon(icon(name.as_deref().unwrap_or("layout-grid")), px(28.), self.cx);
+                let words = div().text_center().text_caption(&style).text_color(c.text_secondary).child(title.clone());
+                let whole = div().flex().flex_col().size_full().items_center().justify_center().gap(px(8.));
+                whole.child(icon).child(words).into_any_element()
             }
             Part::Empty { title, icon: name, text, button } => {
                 let button = button.as_ref().map(|button| self.button(button, path));
@@ -270,6 +287,9 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
 
     /// Puts something on glass of its own, or lets it be when there is glass already.
     pub fn surface(&self, inside: impl IntoElement, path: &str) -> AnyElement {
+        if self.page.room() == Room::Widget {
+            return div().w_full().child(inside).into_any_element();
+        }
         if self.on_card {
             let c = &self.style.colors;
             return div().w_full().p(px(16.)).rounded(px(14.)).bg(c.subtle_hover).child(inside).into_any_element();
@@ -399,6 +419,9 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     /// Glass without padding, for rows that reach the edges.
     pub fn sheet(&self, inside: Div, path: &str) -> AnyElement {
         let radius = self.style.metrics.card_radius;
+        if self.page.room() == Room::Widget {
+            return inside.into_any_element();
+        }
         if self.on_card {
             // The edges of the card are the edges of the list, too.
             return div().mx(-CARD_EDGE).child(inside).into_any_element();

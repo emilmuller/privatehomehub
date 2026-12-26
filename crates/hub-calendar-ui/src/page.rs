@@ -431,7 +431,11 @@ impl CalendarPage {
 
     /// The first day that is shown, and the first one that is not.
     pub fn range(&self) -> (Date, Date) {
-        match self.view {
+        self.range_of(self.view)
+    }
+
+    fn range_of(&self, view: View) -> (Date, Date) {
+        match view {
             View::Day | View::Family => (self.day, words::days_after(self.day, 1)),
             View::Week => {
                 let start = layout::week_start(self.day, region().first_weekday);
@@ -468,18 +472,17 @@ impl CalendarPage {
         .detach();
     }
 
-    /// Fetches what is on, with as much again before and after it, so that going there takes no time.
+    /// Fetches what is on, with as much again before and after it and all that the other views show of this day, so that
+    /// going there takes no time.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.asked += 1;
         let asked = self.asked;
         let (from, to) = self.range();
         let around = (to - from).get_days().max(7);
-        let request = AgendaRequest {
-            from: words::days_after(from, -around),
-            to: words::days_after(to, around),
-            time_zone: hub_client::time_zone(),
-            calendars: vec![],
-        };
+        let near = (words::days_after(from, -around), words::days_after(to, around));
+        let (from, to) =
+            VIEWS.iter().map(|view| self.range_of(*view)).fold(near, |all, one| (all.0.min(one.0), all.1.max(one.1)));
+        let request = AgendaRequest { from, to, time_zone: hub_client::time_zone(), calendars: vec![] };
         let session = Account::session(cx);
         let call = online(cx, async move { session.agenda(&request).await });
         cx.spawn(async move |this, cx| {
