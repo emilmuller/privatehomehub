@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EntityId, ObjectFit, Pixels, Window, div, img, px};
-use hub_app::{OtherHomes, show};
+use hub_app::{Account, OtherHomes, did_not_work, online, show};
 use hub_client::protocol::{PreviewSize, WallPhoto};
 use hub_ui::{ActiveStyle, Icon};
 use uuid::Uuid;
@@ -95,4 +95,18 @@ pub fn show_photos(photos: Vec<WallPhoto>, first: Uuid, cx: &mut App) {
     if let Some(thing) = Viewer::apart(Arc::new(photos), index) {
         show(thing, cx);
     }
+}
+
+/// The same for one photo that is known by its id.
+pub fn show_photo(photo: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.file(photo).await });
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(file) => show_photos(WallPhoto::of(&file).into_iter().collect(), photo, cx),
+            Err(error) => did_not_work("Couldn't open the photo.", &error, cx),
+        });
+    })
+    .detach();
 }
