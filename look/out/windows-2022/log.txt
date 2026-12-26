@@ -6,3 +6,4 @@
 14:53:17 did 5-build.sh: 0
 14:54:05 did 6-again.ps1: 0
 14:54:26 did 7-build.sh: 0
+14:55:44 did 8-more.ps1: 0
