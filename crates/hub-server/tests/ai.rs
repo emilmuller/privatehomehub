@@ -5364,7 +5364,7 @@ impl OtherComputer {
     async fn new(hub: &TestHub, owner: &Session) -> Self {
         let worker = connect(hub, owner).await;
         let devices = owner.devices().await.unwrap();
-        let id = devices.iter().find(|device| device.is_helper).unwrap().id;
+        let id = devices.iter().find(|device| device.kind == hub_client::protocol::DeviceKind::Helper).unwrap().id;
         owner.rename_device(id, Self::NAME).await.unwrap();
         Self { place: tempfile::tempdir().unwrap(), worker, id }
     }

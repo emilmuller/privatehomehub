@@ -1,6 +1,8 @@
 //! What the rest of the hub knows about a day, and the AI that looks at the photos, for the albums that photos get by
 //! themselves.
 
+use std::sync::Arc;
+
 use anyhow::Context;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures::future::BoxFuture;
@@ -144,11 +146,11 @@ impl PhotoJudge {
         let messages = vec![Message::User { content: content.collect() }];
         let Form { name, about, fields } = look.form;
         let form = ToolDefinition { name: name.into(), description: about.into(), input: fields, on_request: false };
-        let tools = std::slice::from_ref(&form);
-        let ask = async |messages: &[Message]| {
-            self.agents.ask_about_photos((owner, whose), &occasion, look.instructions, tools, messages).await
+        let (occasion, tools) = (&occasion, std::slice::from_ref(&form));
+        let ask = |messages: Arc<Vec<Message>>| async move {
+            self.agents.ask_about_photos((owner, whose), occasion, look.instructions, tools, &messages).await
         };
-        let filled = fill_in::<serde_json::Map<_, _>, _, _>(&form, messages, ask, |_| None).await?;
+        let filled = fill_in::<serde_json::Map<_, _>, _, _, _>(&form, messages, ask, |_| None).await?;
         let dollars = filled.answers.iter().map(|answered| answered.dollars).sum();
         Ok(match filled.form {
             Ok(said) => Verdict::Is(said.into(), dollars),

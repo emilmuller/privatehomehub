@@ -707,10 +707,11 @@ async fn ask(account: &Account, new: &[Row]) -> anyhow::Result<Answer> {
     let line = account.line_for(AiUse::Reading).await?;
     let occasion = account.occasion("arrivals", format!("Decided what to do about new {}s", noun(topic)));
     let form = form();
-    let ask = async |messages: &[Message]| {
-        let tools = std::slice::from_ref(&form);
-        let request = Request { system: &system, tools, messages, job: "what to do about it", ..Request::default() };
-        account.hub.ask_once(line.clone(), &occasion, request).await
+    let (system, tools, line, occasion) = (&*system, std::slice::from_ref(&form), &line, &occasion);
+    let ask = |messages: Arc<Vec<Message>>| async move {
+        let messages = &messages;
+        let request = Request { system, tools, messages, job: "what to do about it", ..Request::default() };
+        account.hub.ask_once(line.clone(), occasion, request).await
     };
     let is_whole = |form: &Form| left_out(form.all.iter().map(|entry| entry.number), new.len());
     let filled = fill_in(&form, vec![Message::user(question)], ask, is_whole).await?;

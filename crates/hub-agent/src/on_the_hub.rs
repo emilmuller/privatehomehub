@@ -11,7 +11,7 @@ use std::{path::Path, sync::Arc};
 use axum::body::{Body, BodyDataStream};
 use futures::{StreamExt, future::BoxFuture, stream::BoxStream};
 use hub_protocol::{
-    Device,
+    Device, DeviceKind,
     ai::{
         computer::{ComputerNews, RunningCommand},
         computers::{AboutComputer, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, THE_HUB, Told},
@@ -115,7 +115,7 @@ impl Account {
             id: THE_HUB,
             name: NAME.into(),
             platform: std::env::consts::OS.into(),
-            is_helper: true,
+            kind: DeviceKind::Helper,
             signed_in_at: Timestamp::now(),
             last_seen_at: Timestamp::now(),
             current: false,

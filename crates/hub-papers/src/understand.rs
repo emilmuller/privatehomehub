@@ -1,5 +1,7 @@
 //! Has a model read a letter, and turns what it wrote down into proposals.
 
+use std::sync::Arc;
+
 use futures::future::BoxFuture;
 use hub_ai::{Content, Message, Reply, ToolDefinition, fill_in};
 use hub_protocol::{
@@ -100,7 +102,8 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     content.extend(letter.content);
     content.push(Content::Text { text: "That was the letter. Call sort_letter now.".into() });
     let tool = tool();
-    let ask = async |messages: &[Message]| ask(INSTRUCTIONS, std::slice::from_ref(&tool), messages).await;
+    let tools = std::slice::from_ref(&tool);
+    let ask = |messages: Arc<Vec<Message>>| async move { ask(INSTRUCTIONS, tools, &messages).await };
     let mut has_looked = false;
     let check = |form: &Form| {
         let has_day_to_count_from = written(form, known).is_some() || !counts_from_letter(form);
@@ -312,10 +315,7 @@ fn line(text: &str, longest: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use hub_ai::{Part, Stop, ToolCall};
     use hub_protocol::calendar::CalendarDetails;

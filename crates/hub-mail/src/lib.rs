@@ -305,8 +305,8 @@ impl Mail {
         facts: String,
         check: impl FnMut(&T) -> Option<String>,
     ) -> anyhow::Result<(T, Answered)> {
-        let tools = std::slice::from_ref(&form);
-        let ask = async |messages: &[Message]| (self.0.setup.sorter)(user, purpose, system, tools, messages).await;
+        let (sorter, tools) = (&self.0.setup.sorter, std::slice::from_ref(&form));
+        let ask = |messages: Arc<Vec<Message>>| async move { sorter(user, purpose, system, tools, &messages).await };
         let mut filled = hub_ai::fill_in(&form, vec![Message::user(facts)], ask, check).await?;
         let written = filled.form.unwrap_or_else(|why| {
             tracing::warn!("Nothing about mail was written down with {}: {why}", form.name);
