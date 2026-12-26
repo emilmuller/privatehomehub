@@ -4,7 +4,7 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity};
-use hub_app::{About, Loaded, Nudge, Says, keep, line, nudge_all, nudges, set_badge, shown_in, take_back};
+use hub_app::{About, Loaded, Nudge, Says, Told, keep, line, nudge_all, nudges, set_badge, shown_in, take_back};
 use hub_client::{
     Topics,
     protocol::{
@@ -24,8 +24,8 @@ const NEWEST: u32 = 10;
 pub struct News {
     posts: Loaded<Posts>,
     notes: Entity<Notes>,
-    /// Those that this computer has told about.
-    told: HashSet<Uuid>,
+    /// Those that this computer has told about, also before the app was started.
+    told: Told,
     /// The notes among them, for as long as they are on the wall.
     hanging: HashSet<Uuid>,
     _said: Entity<Listener>,
@@ -43,7 +43,7 @@ impl News {
         let said = cx.new(|cx| Listener::new(Topics::Posts, POSTS.id, "post", ThingKind::Post, open, cx));
         let notes = Notes::of(cx);
         cx.observe(&notes, |this, _, cx| this.tell_of_notes(cx)).detach();
-        Self { posts: Loaded::Loading, notes, told: HashSet::new(), hanging: HashSet::new(), _said: said }
+        Self { posts: Loaded::Loading, notes, told: Told::of(POSTS.id, cx), hanging: HashSet::new(), _said: said }
     }
 
     fn tell(&mut self, cx: &mut Context<Self>) {
@@ -56,7 +56,7 @@ impl News {
         let new: Vec<&Post> = posts.posts.iter().filter(|post| post.is_new).collect();
         let is_in_view = is_in_view(cx);
         // The newest comes last, and so on top.
-        let news = new.into_iter().rev().filter(|post| self.told.insert(post.id) && !is_in_view);
+        let news = new.into_iter().rev().filter(|post| self.told.insert(&post.id.to_string()) && !is_in_view);
         let news = news.map(|post| {
             let id = post.id;
             let title = format!("New post from {}", post.author.name);
@@ -90,7 +90,7 @@ impl News {
         let is_in_view = is_in_view(cx);
         let mut news = Vec::new();
         for note in new.into_iter().rev() {
-            if !self.told.insert(note.id) || is_in_view {
+            if !self.told.insert(&note.id.to_string()) || is_in_view {
                 continue;
             }
             self.hanging.insert(note.id);
