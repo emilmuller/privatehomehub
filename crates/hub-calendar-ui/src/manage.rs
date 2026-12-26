@@ -4,8 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, Role, SharedString, Toggled, Window, div, px};
 use hub_app::{
-    Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, can_restore, failure, online, share,
-    visible_to, who, words,
+    Account, Loaded, Offer, OtherHomes, ToShare, ask_file, can_restore, failure, online, share, visible_to, who, words,
 };
 use hub_client::{
     Session,
@@ -16,6 +15,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, FormGroup, Icon, IconChoice, Kind, Notice, StyledText, Sure, Tone,
     close_dialog, dialog_buttons, dialog_content, form_block, form_name, open_dialog, region, smooth,
 };
+use hub_views::sharing::access_words;
 use jiff::civil::Date;
 use serde_json::Value;
 use uuid::Uuid;

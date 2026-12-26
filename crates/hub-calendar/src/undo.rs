@@ -59,8 +59,9 @@ impl Calendars {
     pub async fn undo(&self, viewer: Viewer, id: Uuid) -> Result<()> {
         let stores = self.stores(viewer).await?;
         let undo = self.undos.take(viewer.user, id).ok_or(CalendarError::NotFound)?;
+        let has_moved = undo.steps.len() > 1;
         for (audience, back) in undo.steps.into_iter().rev() {
-            stores.of(audience)?.go_back(back).await?;
+            stores.of(audience)?.go_back(back, has_moved).await?;
         }
         if let Some(guests) = undo.guests {
             self.let_come(&stores, viewer, &guests.back()).await?;

@@ -11,7 +11,7 @@ use std::{
 
 use futures::FutureExt;
 use gpui_kit::{App, SharedString, Task};
-use hub_app::{Account, Deed, Front, Live, LiveAbout, Says, failure, online, show_live};
+use hub_app::{Account, Deed, Front, Live, LiveAbout, Says, did_not_work, failure, online, show_live};
 use hub_client::{
     Error, Session,
     protocol::{Audience, Destination, NewFolder},
@@ -204,7 +204,7 @@ pub fn open_by_id(id: Uuid, cx: &mut App) {
         let answer = answer.await;
         cx.update(|cx| match answer {
             Ok(file) => files::open_from_anywhere(&file, cx),
-            Err(error) => drop(failure(&error, cx)),
+            Err(error) => did_not_work("Couldn't open the file.", &error, cx),
         });
     })
     .detach();

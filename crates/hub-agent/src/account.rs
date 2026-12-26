@@ -36,7 +36,9 @@ use crate::{
     recorder::Running,
     settings::Wishes,
     standins::Candidate,
-    tidy, timer, work,
+    tidy, timer,
+    tools::served,
+    work,
 };
 
 const MOST_COMMANDS: usize = 200;
@@ -99,6 +101,10 @@ pub struct Account {
     pub computers: Computers,
     /// What the calls that run right now have done so far.
     pub running: Running,
+    /// Calls that wait for an answer while an older connector waits on its connection, see [`hub_connectors::Then::Open`].
+    pub open_calls: Mutex<HashMap<Uuid, hub_connectors::Open>>,
+    /// Whether somebody asked for what a connector is about to send, by what was asked about it.
+    pub judged_requests: Mutex<HashMap<String, bool>>,
     /// The calls for which somebody signs in to a website right now, by the website.
     pub signing_in: Mutex<HashMap<Uuid, Uuid>>,
     /// Which steps on websites need a yes, by what was asked about them.
@@ -135,6 +141,7 @@ impl Account {
         groups: Groups,
         own: Option<Arc<Own>>,
         news: Listening,
+        news_of_connectors: Listening,
     ) -> Arc<Self> {
         let account = Arc::new(Self {
             home: match &works_for {
@@ -160,6 +167,8 @@ impl Account {
             drafts: Mutex::default(),
             computers: Computers::default(),
             running: Running::default(),
+            open_calls: Mutex::default(),
+            judged_requests: Mutex::default(),
             signing_in: Mutex::default(),
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
@@ -172,6 +181,7 @@ impl Account {
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
+            tokio::spawn(served::run(account.clone(), news_of_connectors)),
         ]);
         account
     }

@@ -9,7 +9,7 @@
 //! time does not get into another, and a task that runs for years does not get more expensive. What it changes can be
 //! undone, see [`crate::backs`].
 
-use std::{collections::HashMap, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 use anyhow::{Context, ensure};
 use hub_protocol::{
@@ -414,7 +414,7 @@ fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
         did: row.did,
         can_undo: row.can_undo,
         undone: row.undone,
-        question: row.waits_for.and_then(|waits_for| waits_for.0.asks().map(str::to_owned)),
+        question: row.waits_for.and_then(|waits_for| waits_for.0.asks().map(Cow::into_owned)),
     }
 }
 

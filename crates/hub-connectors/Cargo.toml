@@ -1,0 +1,41 @@
+[package]
+name = "hub-connectors"
+description = "Connectors: MCP servers that people let their assistant use, with signing in and calling their tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+data-encoding.workspace = true
+eventsource-stream.workspace = true
+futures.workspace = true
+http.workspace = true
+hub-agent-files.workspace = true
+hub-internet.workspace = true
+hub-live.workspace = true
+hub-protocol.workspace = true
+hub-safe.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+rmcp = { workspace = true, features = ["auth", "client", "elicitation", "transport-streamable-http-client-reqwest"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+hub-blobs.workspace = true
+hub-pretend-mcp.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
