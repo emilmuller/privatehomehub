@@ -26,7 +26,8 @@ use hub_app::{
     Account, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, add_group, did_not_work, failure,
     go_to_and, group_deeds, group_face, keep_in, online, show, words::capital,
 };
-use hub_calendar_ui::{Birthday, Everybody, birthdays, next_for_everybody, read_birthday};
+use hub_calendar_ui::{Everybody, next_for_everybody};
+use hub_client::Birthday;
 use hub_client::{
     Error, Session,
     protocol::{Circle, DeletedCircle, Person, PersonSummary, clean_name},
@@ -126,7 +127,7 @@ fn first_name(name: &str) -> &str {
 
 /// Adds somebody, with the day they were born if `born` says one. `None` if it says something else.
 async fn add(session: &Session, name: &str, born: String) -> Result<Option<(Person, Option<Date>)>, Error> {
-    let day = if born.is_empty() { None } else { read_birthday(session, born.clone()).await? };
+    let day = if born.is_empty() { None } else { session.read_birthday(born.clone()).await? };
     if day.is_none() && !born.is_empty() {
         return Ok(None);
     }
@@ -198,7 +199,12 @@ impl People {
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
-        Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
+        Loaded::follow(
+            cx,
+            &["people", "calendars"],
+            |this: &mut Self| &mut this.birthdays,
+            async |session| session.birthdays().await,
+        );
         let deleted = |session: Session| async move { session.deleted_circles().await };
         Loaded::follow(cx, &[], |this: &mut Self| &mut this.deleted_groups, deleted);
         let [name, born] = ["Nora Hill", care::A_DAY].map(|example| {

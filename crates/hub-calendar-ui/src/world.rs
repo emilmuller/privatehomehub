@@ -11,6 +11,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Icon, Notice, Place, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
     open_dialog, region,
 };
+use hub_views::calendar::around::difference;
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
@@ -41,17 +42,6 @@ impl Elsewhere {
         let offset = |zone: &TimeZone| zone.to_offset(now).seconds() / 60;
         difference(offset(&self.zone) - offset(here))
     }
-}
-
-fn difference(minutes: i32) -> String {
-    let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
-    let long = match (hours, rest) {
-        (0, 0) => return "same time as here".into(),
-        (0, rest) => format!("{rest} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, rest) => format!("{hours} h {rest} min"),
-    };
-    format!("{long} {}", if minutes > 0 { "ahead" } else { "behind" })
 }
 
 impl CalendarPage {
@@ -207,17 +197,5 @@ impl Render for WorldPlaces {
         }
         let close = Button::new("close", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
         div().flex().flex_col().child(dialog_content(content, window, cx)).child(dialog_buttons(close, div(), None, cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::difference;
-
-    #[test]
-    fn says_how_far_ahead_it_is() {
-        assert_eq!(difference(270), "4 h 30 min ahead");
-        assert_eq!(difference(-540), "9 h behind");
-        assert_eq!(difference(0), "same time as here");
     }
 }

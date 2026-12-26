@@ -9766,7 +9766,6 @@ dependencies = [
  "sys-locale",
  "tracing",
  "tracing-subscriber",
- "unicode-normalization",
  "uuid",
  "windows 0.62.2",
  "windows-registry 0.101.0",
@@ -10027,6 +10026,7 @@ version = "0.1.0"
 dependencies = [
  "jiff 1.1.1",
  "serde",
+ "unicode-normalization",
 ]
 
 [[package]]

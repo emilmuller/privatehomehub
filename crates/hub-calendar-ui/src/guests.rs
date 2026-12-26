@@ -16,6 +16,7 @@ use hub_client::protocol::{
     search::Named,
 };
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, menu};
+use hub_views::calendar::guests::{given_away, hidden};
 use uuid::Uuid;
 
 /// The picture, the name and who can see them. What a click does is up to whoever draws it.
@@ -187,61 +188,4 @@ pub fn hints(guests: &[Guest], title: &str, calendar: Option<&Calendar>, cx: &Ap
         div().text_caption(&style).child(who_can_see(audience, &what, cx)).into_any_element()
     }));
     hints
-}
-
-/// Those whom not everyone who can see the event can see.
-fn hidden(guests: &[Guest], event: Audience) -> Vec<&Guest> {
-    guests.iter().filter(|guest| !event.is_within(guest.audience)).collect()
-}
-
-/// The part of a name that stands in a title.
-fn given_away<'a>(title: &str, name: &'a str) -> Option<&'a str> {
-    let words = |text: &str| -> Vec<String> {
-        text.to_lowercase().split(|c: char| !c.is_alphanumeric()).map(str::to_owned).collect()
-    };
-    let (title, all) = (words(title), words(name));
-    let first = name.split_whitespace().next()?;
-    match title.windows(all.len()).any(|part| part == all) {
-        true => Some(name),
-        false => title.contains(&first.to_lowercase()).then_some(first),
-    }
-}
-
-/// Who is in an event, as short as it fits into a line.
-pub fn in_short<'a>(names: impl Iterator<Item = &'a str>) -> String {
-    let names: Vec<&str> = names.collect();
-    match names.len() {
-        0..=2 => listed(&names),
-        count => format!("{count} people"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_title_can_give_somebody_away() {
-        assert_eq!(given_away("Lunch with Maja", "Maja Strand"), Some("Maja"));
-        assert_eq!(given_away("Maja Strand's party", "Maja Strand"), Some("Maja Strand"));
-        assert_eq!(given_away("Annual meeting", "Ann Lee"), None);
-        assert_eq!(given_away("Lunch", ""), None);
-    }
-
-    #[test]
-    fn only_those_whom_others_do_not_see_are_hidden() {
-        let circle = Audience::Circle(uuid::Uuid::from_u128(1));
-        let guest = |name: &str, audience| Guest::new(uuid::Uuid::from_u128(2), name, audience);
-        let all = [guest("Kari", Audience::Home), guest("Maja", Audience::Private), guest("Per", circle)];
-        let names = |event| hidden(&all, event).iter().map(|guest| guest.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names(Audience::Home), ["Maja", "Per"]);
-        assert_eq!(names(circle), ["Maja"]);
-        assert!(names(Audience::Private).is_empty());
-    }
-
-    #[test]
-    fn names_as_people_write_them() {
-        assert_eq!(in_short(["Kari", "Ola"].into_iter()), "Kari and Ola");
-        assert_eq!(in_short(["Kari", "Ola", "Per"].into_iter()), "3 people");
-    }
 }
