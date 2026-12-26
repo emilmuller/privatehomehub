@@ -1303,7 +1303,7 @@ impl StepKind {
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" => Self::Web,
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
-            | "browser_sites" => Self::Browser,
+            | "browser_sites" | "visit_site" => Self::Browser,
             "search" => Self::Search,
             "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember" | "forget"
             | "use_people" | "use_history" => Self::Knowledge,

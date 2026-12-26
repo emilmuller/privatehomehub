@@ -140,7 +140,8 @@ pub fn visit(last: Option<&str>) -> Say {
         let steps = json!({ "purpose": "Reading the new letter", "steps": [{ "click": link }] });
         return Say { calls: vec![("browser_use", steps)], ..Say::default() };
     }
-    if last.contains("Dr. Nora Lind") {
+    let is_noted = last.contains("Knee appointment");
+    if !is_noted && last.contains("Dr. Nora Lind") {
         let event = json!({
             "calendar": "Personal", "title": "Knee appointment", "start": format!("{day}T09:30"),
             "end": format!("{day}T10:00"), "location": "Fjord Clinic, second floor, room 214",
@@ -152,7 +153,7 @@ pub fn visit(last: Option<&str>) -> Say {
             ..Say::default()
         };
     }
-    let made = match last.contains("Knee appointment") {
+    let made = match is_noted {
         true => format!(
             "You have an appointment for your knee on {} at 09:30 with Dr. Nora Lind. I added it to your calendar, with \
              what you need to bring.",

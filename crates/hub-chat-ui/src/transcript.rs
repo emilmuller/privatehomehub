@@ -2306,7 +2306,7 @@ fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> 
             let how = "To use an AI at home instead, go to Settings > Assistant > Websites.";
             (Icon::Eye, if has_home { format!("{words} {how}").into() } else { words.into() })
         }
-        None => (Icon::Home, "The pages are read by the AI at home and don't leave it.".into()),
+        None => (Icon::Home, "An AI at home reads the pages, so they don't leave your home.".into()),
     });
     facts
 }

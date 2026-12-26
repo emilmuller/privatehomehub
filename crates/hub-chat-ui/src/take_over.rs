@@ -59,7 +59,7 @@ pub fn ask_where(call: Uuid, window: &mut Window, cx: &mut App) {
         let focus = view.read(cx).address.focus_handle(cx);
         Asked::focused(view, focus)
     };
-    open_dialog("Website address", px(440.), make, window, cx);
+    open_dialog("Sign in to a website", px(440.), make, window, cx);
 }
 
 /// Asks which website they mean.

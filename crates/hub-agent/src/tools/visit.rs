@@ -12,7 +12,7 @@ use super::{
     Failure, Job, Output, Request, Work,
     browser::{self, can_be_them, go_to},
     consent::SAID_NO,
-    is_helper, stranger,
+    first_words, is_helper, stranger,
 };
 use crate::{
     books::Talk,
@@ -75,7 +75,8 @@ impl Job for VisitSite {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Going to {}", input.site.trim())
+        let site = Some(&*input.site).filter(|site| site.contains(['.', ':'])).and_then(hub_sites::host);
+        first_words(&format!("Going to {}", site.as_deref().unwrap_or(input.site.trim())), 80)
     }
 
     fn is_offered(talk: &Talk) -> bool {
