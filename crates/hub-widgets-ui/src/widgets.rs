@@ -1,6 +1,6 @@
 //! The widgets that somebody has on the desktop of this computer.
 
-use std::{collections::HashMap, fs, path::PathBuf, time::Duration};
+use std::{collections::HashMap, fs, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, Entity, Pixels, SharedString, Task, WeakEntity, Window, div, px};
@@ -159,6 +159,16 @@ impl Widgets {
         match self.has(kind, extent) {
             Some(id) => self.remove(id, cx),
             None => self.add(kind, extent, cx),
+        }
+    }
+
+    /// Puts one of this kind on the desktop if there is none, whatever its size.
+    pub fn have(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        if self.is_off || self.all.iter().all(|placed| placed.kind != kind) {
+            match self.all.iter().any(|placed| placed.kind == kind) {
+                true => self.turn(true, cx),
+                false => self.add(kind, kind.extents()[0], cx),
+            }
         }
     }
 
@@ -348,21 +358,35 @@ struct Widget {
 impl Widget {
     /// What a click with the right button offers.
     fn choices(id: Uuid, widgets: &Entity<Widgets>, cx: &App) -> Option<(Vec<Picked>, Vec<Choice>)> {
-        let placed = *widgets.read(cx).all.iter().find(|placed| placed.id == id)?;
-        let extents = placed.kind.extents();
-        let sizes = extents.iter().filter(|_| extents.len() > 1);
-        let sizes =
-            sizes.map(|extent| (Picked::from(extent.name()).chosen(*extent == placed.extent), Choice::Resize(*extent)));
-        let has_sizes = extents.len() > 1;
-        let remove = Picked::from("Remove widget").icon(Icon::Delete);
-        let remove = if has_sizes { remove.divided() } else { remove };
-        let others = [(remove, Choice::Remove), (Picked::from("Edit widgets…").icon(Icon::Edit), Choice::Edit)];
-        Some(sizes.chain(others).unzip())
+        let widgets = widgets.read(cx);
+        let placed = *widgets.all.iter().find(|placed| placed.id == id)?;
+        let (offers, act) = widgets.windows.get(&id)?.1.read(cx).offers(cx);
+        let offers = offers.into_iter().enumerate().map(|(index, option)| (option, Choice::Offer(act.clone(), index)));
+        let extents = Some(placed.kind.extents()).filter(|extents| extents.len() > 1).unwrap_or_default();
+        let sizes = extents.iter().map(|extent| {
+            let option = Picked::from(extent.name()).chosen(*extent == placed.extent);
+            (option, Choice::Resize(*extent))
+        });
+        let others = [
+            (Picked::from("Remove widget").icon(Icon::Delete), Choice::Remove),
+            (Picked::from("Edit widgets…").icon(Icon::Edit), Choice::Edit),
+        ];
+        let mut all: Vec<(Picked, Choice)> = Vec::new();
+        for group in [offers.collect::<Vec<_>>(), sizes.collect(), others.into()] {
+            let begins = all.len();
+            all.extend(group);
+            if begins > 0 && begins < all.len() {
+                all[begins].0 = all[begins].0.clone().divided();
+            }
+        }
+        Some(all.into_iter().unzip())
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Choice {
+    /// Something about what it shows.
+    Offer(Rc<dyn Fn(usize, &mut App)>, usize),
     Resize(Extent),
     Remove,
     Edit,
@@ -386,7 +410,8 @@ impl Render for Widget {
                 let (options, choices) = offered.unwrap_or_default();
                 let run = move |index: usize, _: &mut Window, cx: &mut App| {
                     let Some(there) = &there else { return };
-                    match choices[index] {
+                    match choices[index].clone() {
+                        Choice::Offer(act, index) => act(index, cx),
                         Choice::Resize(extent) => there.update(cx, |all, cx| all.resize(id, extent, cx)),
                         Choice::Remove => there.update(cx, |all, cx| all.remove(id, cx)),
                         Choice::Edit => show_gallery(cx),

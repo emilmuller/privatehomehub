@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, keep_in};
+use hub_files_ui::photo_widget;
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, AfterClick, Edge, Icon, ListKey, ListKeys, Scrolls, Side, StyledText, Toolbar, Tools, Turn, on_off,
@@ -31,6 +32,7 @@ pub const WIDGETS: Section =
         .size(860., 760.)
         .starts(|cx| {
             Widgets::of(cx);
+            photo_widget(|cx| Widgets::of(cx).update(cx, |widgets, cx| widgets.have(Kind::Photo, cx)), cx);
         })
         .parts(&[Part::of(SHOW, Icon::Named("large-icons"))]);
 

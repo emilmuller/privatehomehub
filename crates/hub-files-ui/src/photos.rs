@@ -45,7 +45,7 @@ use crate::{
     cover::{follow, portrait},
     files::as_photo,
     library::Library,
-    on_home::show_on_home,
+    on_home::{self, show_on_home},
     order::{Order, OrderEvent, OrderRow},
     pick,
     pictures::Pictures,
@@ -801,7 +801,8 @@ impl Photos {
             let show = move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
                 show_on_home(photo, cx);
             };
-            all.push((Picked::from("Use on Home").icon(Icon::Home), Box::new(show)));
+            let (icon, name) = on_home::offer(cx);
+            all.push((Picked::from(name).icon(icon), Box::new(show)));
         }
         if let Showing::Album(album) = self.showing {
             let leave: Does = Box::new(move |this, _, cx| {

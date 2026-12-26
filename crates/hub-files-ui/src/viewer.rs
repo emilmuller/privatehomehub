@@ -42,7 +42,7 @@ use crate::{
     edit::{Editor, EditorEvent},
     files::{as_photo, habits::Habits, open_document, show_document},
     film::{self, Film, FilmEvent},
-    on_home::show_on_home,
+    on_home::{self, show_on_home},
     photos::out_of_the_trash,
     pick,
     pictures::{Pictures, open_elsewhere},
@@ -980,7 +980,8 @@ impl Viewer {
         }
         if !self.photos[self.index].video && !fixed {
             let show: Does = |this, _, cx| show_on_home(this.current(), cx);
-            all.push((Picked::from("Use on Home").icon(Icon::Home), show));
+            let (icon, name) = on_home::offer(cx);
+            all.push((Picked::from(name).icon(icon), show));
         }
         if self.outside.is_none() && self.photos[self.index].alike > 0 {
             let look: Does = |this, _, cx| this.show_alike(cx);

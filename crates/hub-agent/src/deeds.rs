@@ -376,7 +376,7 @@ pub static DEEDS: &[Deed] = &[
         "/arrangement/pages",
         Looks,
         "",
-        "All pages of the app with their keys, in the order of the bar on Home.",
+        "All pages of the app with their keys, in the order that the app shows them.",
     ),
     deed(
         "app.change",
@@ -384,7 +384,7 @@ pub static DEEDS: &[Deed] = &[
         "/customizations",
         Shared,
         "{ pages?: { [key]: { hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of the pages that come first; the others stay in their order after them */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
-        "Puts the pages on the bar on Home in order, and hides or renames them, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
+        "Puts the pages in the order that the app shows them, and hides or renames them, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
     )
     .tells(Tells::HomeIf("for_everyone")),
     deed(
@@ -685,7 +685,7 @@ pub static DEEDS: &[Deed] = &[
         "/photos/home",
         Mine,
         "{ photo: id | null }",
-        "Keeps one photo on the person's Home. With null the hub chooses another one of the best every day, as usual. \
+        "Keeps one photo on the person's Home and in their photo widget. With null the hub chooses another one of the best every day, as usual. \
          Whether there is a photo at all, or the scene of their theme, or neither, is decided with home.wish for the \
          things `photo` and `theme`.",
     ),
@@ -696,7 +696,8 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "",
         "What is on the person's Home page now, the most important first, with why it is there, and in `others` what else \
-         could be there. You choose it for them ahead of time, where each thing stands and how large it is too. What they \
+         could be there. A PC shows Home only as a full screen, for a tablet on the wall, and otherwise has widgets on \
+         its desktop, which people choose themselves. You choose it for them ahead of time, where each thing stands and how large it is too. What they \
          always or never want to see is in `wish`. Anyone in the room can see it, so there is nothing private on it.",
     ),
     deed(
