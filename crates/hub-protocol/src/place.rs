@@ -98,6 +98,21 @@ pub struct MapPlace {
     pub website: Option<String>,
 }
 
+impl MapPlace {
+    /// One of which nothing but its name is known.
+    pub fn new(name: impl Into<String>, latitude: f64, longitude: f64) -> Self {
+        Self {
+            name: name.into(),
+            kind: String::new(),
+            address: String::new(),
+            latitude,
+            longitude,
+            phone: None,
+            website: None,
+        }
+    }
+}
+
 /// A place that somebody wants to find again, such as the school or the cabin. The AI knows them too.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedPlace {
@@ -156,6 +171,23 @@ pub struct NewPlace {
     /// Two letters, such as `IN`, if somebody found the place by its address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
+}
+
+impl NewPlace {
+    /// As something on the map.
+    pub fn on_map(&self) -> MapPlace {
+        MapPlace { address: self.address.clone(), ..MapPlace::new(&*self.name, self.latitude, self.longitude) }
+    }
+
+    /// Whether somebody who writes these words as the location of something means this place: "the Sports Hall", or
+    /// "Sports Hall, door 2".
+    pub fn is_meant_by(&self, words: &str) -> bool {
+        let (name, words) = (self.name.trim().to_lowercase(), words.to_lowercase());
+        let ends = |rest: &str| !rest.ends_with(char::is_alphanumeric);
+        let begins = |rest: &str| !rest.starts_with(char::is_alphanumeric);
+        !name.is_empty()
+            && (words.strip_suffix(&name).is_some_and(ends) || words.strip_prefix(&name).is_some_and(begins))
+    }
 }
 
 /// What people can change about a place that is saved.
@@ -250,5 +282,18 @@ mod tests {
         assert_eq!(town("Singapore"), "Singapore");
         assert_eq!(town("26.92, 75.79"), "26.92, 75.79");
         assert_eq!(town(""), "");
+    }
+
+    #[test]
+    fn events_are_at_saved_places() {
+        let is_meant = |name: &str, words: &str| {
+            let (name, address) = (name.to_owned(), String::new());
+            NewPlace { name, address, latitude: 0., longitude: 0., icon: None, country: None }.is_meant_by(words)
+        };
+        assert!(is_meant("Sports Hall", "the sports hall"));
+        assert!(is_meant("Sports Hall", "Sports Hall, door 2"));
+        assert!(is_meant("Rose's place", "Rose's place"));
+        assert!(!is_meant("Hall", "Shall"));
+        assert!(!is_meant("Bar", "Barcelona"));
     }
 }

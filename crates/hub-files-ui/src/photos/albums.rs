@@ -5,9 +5,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, div, px};
 use hub_client::protocol::Album;
 use hub_ui::{ActiveStyle, StyledText, pt};
-use jiff::Timestamp;
+use jiff::{Timestamp, tz::TimeZone};
 
-use super::{Card, EDGE, Photos, album_card, day};
+use super::{Card, EDGE, Photos, album_card};
 
 /// How high an album is.
 const HEIGHT: f32 = 168.;
@@ -31,12 +31,13 @@ impl Photos {
             return vec![Shelf { heading: None, albums }];
         }
         let mut shelves: Vec<Shelf> = Vec::new();
+        let year = |moment: Timestamp| moment.to_zoned_datetime(TimeZone::system()).year().to_string();
         for album in albums {
             let heading = match (&album.home, album.cover) {
                 (Some(home), _) => Some(format!("From {}", home.name).into()),
-                (None, Some(newest)) => self.photo(newest).map(|photo| day(photo.taken_at).year().to_string().into()),
+                (None, Some(newest)) => self.photo(newest).map(|photo| year(photo.taken_at).into()),
                 // Somebody has just made it.
-                (None, None) => Some(day(Timestamp::now()).year().to_string().into()),
+                (None, None) => Some(year(Timestamp::now()).into()),
             };
             match shelves.last_mut() {
                 Some(last) if heading.is_none() || heading == last.heading => last.albums.push(album),

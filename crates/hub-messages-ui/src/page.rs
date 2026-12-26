@@ -16,15 +16,15 @@ use hub_app::{
 use hub_chat_ui::where_it_goes;
 use hub_client::{
     Source,
-    messenger::{Address, Body, ChatKind, ChatView, Emblem, HomeAi, MemberRole, MemberView, Message},
-    protocol::{Audience, HubKey},
+    messenger::{Address, Body, ChatKind, ChatView, Emblem, HomeAi, MemberView, Message},
+    protocol::Audience,
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
     StyledText, Tone, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
     motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
 };
-use hub_views::chat::{all_called, asked, first_name, in_short, label, last_words, others, writer_of};
+use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -330,7 +330,7 @@ impl Messages {
         let selected = self.selected(cx);
         let (mut lines, mut rows) = (Vec::new(), Vec::new());
         for chat in &view.chats {
-            let found = (!words.is_empty()).then(|| find(chat, &words));
+            let found = (!words.is_empty()).then(|| find_words(chat, &words));
             if matches!(found, Some(None)) {
                 continue;
             }
@@ -843,31 +843,6 @@ impl Entry {
     }
 }
 
-/// Something in a chat with these words in it. Its name counts too, and then there is nothing more to show.
-fn find(chat: &ChatView, words: &str) -> Option<String> {
-    let said = chat.messages.iter().rev().find(|message| match &message.body {
-        Body::Text { text, files, .. } => {
-            text.to_lowercase().contains(words) || files.iter().any(|file| file.name.to_lowercase().contains(words))
-        }
-        _ => false,
-    });
-    if let Some(message) = said {
-        let text = in_short(message);
-        // Begins shortly before what was looked for, so that it is in view.
-        let at = text.to_lowercase().find(words).unwrap_or(0);
-        let from =
-            text.char_indices().map(|(place, _)| place).take_while(|place| *place + 14 <= at).last().unwrap_or(0);
-        let start = if from > 0 { "…" } else { "" };
-        return Some(format!("{}: {start}{}", writer_of(message), &text[from..]));
-    }
-    let is_named = chat.title.to_lowercase().contains(words)
-        || chat
-            .members
-            .iter()
-            .any(|member| member.role != MemberRole::Ai && !member.is_me && member.name.to_lowercase().contains(words));
-    is_named.then(|| last_words(chat).unwrap_or_default())
-}
-
 /// The key of the window that shows only this chat.
 pub fn window_of(chat: Uuid) -> SharedString {
     format!("{}:{chat}", MESSAGES.id).into()
@@ -881,31 +856,14 @@ pub fn can_write_to(person: Uuid, cx: &mut App) -> bool {
 pub fn address_of(person: Uuid, cx: &mut App) -> Option<Address> {
     let chats = Chats::of(cx);
     let chats = chats.read(cx);
-    let me = chats.me();
-    let mut contacts = chats.view().contacts.iter();
-    let contact = contacts.find(|contact| contact.person == Some(person) && contact.identity.is_some())?;
-    (Some(contact.address) != me).then_some(contact.address)
+    chat::address_of(chats.view(), chats.me(), person)
 }
-
-/// Somebody who lives in another home, by what this hub knows them by, and their name.
-pub type Friend = (Uuid, String);
 
 /// Everybody whom one can write to in other homes, by the name of the home.
 pub fn friends(cx: &mut App) -> Vec<(String, Vec<Friend>)> {
     let chats = Chats::of(cx);
     let chats = chats.read(cx);
-    let Some(me) = chats.me() else { return Vec::new() };
-    let mut homes: Vec<(HubKey, String, Vec<Friend>)> = Vec::new();
-    let others = chats.view().contacts.iter().filter(|other| other.address.home != me.home && other.identity.is_some());
-    for (contact, person) in others.filter_map(|contact| Some((contact, contact.person?))) {
-        let friend = (person, contact.name.clone());
-        match homes.iter_mut().find(|(home, ..)| *home == contact.address.home) {
-            Some((.., people)) => people.push(friend),
-            None => homes.push((contact.address.home, contact.home.clone(), vec![friend])),
-        }
-    }
-    homes.sort_by_key(|(_, name, _)| name.to_lowercase());
-    homes.into_iter().map(|(_, name, people)| (name, people)).collect()
+    chats.me().map_or_else(Vec::new, |me| chat::friends(chats.view(), me))
 }
 
 /// Opens the chat with somebody, or begins one.
@@ -963,10 +921,7 @@ pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
 
 /// The chat with nobody but this person.
 pub fn direct(chats: &Chats, who: Address) -> Option<Uuid> {
-    chats.view().chats.iter().find_map(|chat| {
-        let is_theirs = chat.kind == ChatKind::Direct && others(chat).any(|member| member.address == who);
-        (is_theirs && !chat.gone).then_some(chat.id)
-    })
+    chat::direct(chats.view(), who)
 }
 
 /// Gives a chat a window of its own.
@@ -1042,7 +997,7 @@ pub fn opens(thing: &Reference, cx: &App) -> Option<Go> {
 pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let chats = Chats::of(cx);
     let hits = chats.read(cx).view().chats.iter().filter_map(|chat| {
-        let (id, said) = (chat.id, find(chat, words)?);
+        let (id, said) = (chat.id, find_words(chat, words)?);
         Some(Hit::new(Icon::Comment, chat.title.clone(), said, move |_, cx| show_chat(id, cx)))
     });
     Task::ready(hits.take(6).collect())

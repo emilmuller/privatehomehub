@@ -2,14 +2,22 @@
 //!
 //! Every line keeps its own place, because people change, move and settle single lines.
 
+pub mod subjects;
+pub mod tree;
+pub mod writing;
+
 use std::collections::BTreeSet;
 
 use hub_protocol::{
     Audience,
-    wiki::{LinePart, WikiLine, WikiPage, WikiValueNow},
+    wiki::{LinePart, WikiLine, WikiMemo, WikiPage, WikiValueNow},
     wiki_data::{LiveBlock, fence},
 };
+use hub_words::{Region, capital};
+use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
+
+use crate::wiki_sources::{details, short, title};
 
 /// Where a click in the text leads. The text has only the place of it in a list, see [`target`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,14 +316,51 @@ pub enum Change {
     Add { after: Option<u32>, text: String },
 }
 
+/// Who changed something, and when. Nobody means that the assistant did.
+pub fn edited(by: Option<&str>, at: Timestamp, now: &ZonedDateTime, region: &Region) -> String {
+    match by {
+        Some(by) => format!("Edited by {by} {}", region.ago(at, now)),
+        None => format!("Updated automatically {}", region.ago(at, now)),
+    }
+}
+
+/// What a line rests on, in short. That is what tells somebody which of two is right.
+pub fn known_from(page: &WikiPage, line: &WikiLine, now: &ZonedDateTime, region: &Region) -> String {
+    match line.sources.first().and_then(|cite| writing::source(page, cite.source)) {
+        Some(source) => format!("{} · {}", title(source), details(source, now.time_zone())),
+        None => edited(line.by.as_deref(), line.at, now, region),
+    }
+}
+
+/// Who said what the assistant remembers, when, and what became of it.
+pub fn memory(memo: &WikiMemo, now: &ZonedDateTime, region: &Region) -> String {
+    let mut about: Vec<String> = memo.by.iter().cloned().collect();
+    about.push(region.ago(memo.at, now));
+    if memo.outside {
+        about.push("From outside your home".into());
+    }
+    if memo.private {
+        about.push("Not used in shared chats".into());
+    }
+    if !memo.pages.is_empty() {
+        about.push(format!("Used in {}", memo.pages.join(", ")));
+    }
+    capital(&about.join(" · "))
+}
+
+/// The words that it was taken from, if they are others.
+pub fn quote(memo: &WikiMemo) -> Option<String> {
+    (!memo.quote.is_empty() && memo.quote != memo.text).then(|| format!("“{}”", short(&memo.quote)))
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hub_protocol::wiki::{WikiCard, WikiCite, WikiLink, WikiMention, WikiValue};
     use jiff::Timestamp;
 
     use super::*;
 
-    fn page(lines: &[(&str, &[u32], Option<u32>)]) -> WikiPage {
+    pub fn page(lines: &[(&str, &[u32], Option<u32>)]) -> WikiPage {
         let mut gap = false;
         let mut all = Vec::new();
         for (text, sources, against) in lines {

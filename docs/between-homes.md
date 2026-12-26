@@ -131,6 +131,7 @@ When a feature becomes a part of this page, it gets a name without a dot. A hub 
 | `files` | Files and folders |
 | `calendars` | `/v1/calendars/{id}/…` is CalDAV (RFC 4791) for a calendar that was shared. What is new in an event is a property with `X-` |
 | `screens` | Pages that the assistant builds, see [Pages](#pages) |
+| `add-ons` | Copies of pages, see [Add-ons](#add-ons) |
 | `posts` | See [Posts](#posts) |
 | `talk` | Hearts and comments, see [Comments](#comments) |
 | `chats` | See [Chats](#chats) |
@@ -188,6 +189,30 @@ Something in a message or a post that isn't on this page is an extra:
 `POST /v1/screens/{id}` with `{ "touch", "name" }` runs a page in the home that it belongs to and returns what it shows: `{ "parts": [ … ], "state": { … } }`. Each part names its kind in `part`.
 
 Unknown parts, lines without anything that is known, and unknown colors are left out, and a line at the end says that something is missing. What can't be read in a button takes away the button and nothing else.
+
+## Add-ons
+
+`POST /v1/add-ons` with `{ "note", "package" }` sends a copy of a page. `note` has at most 1000 characters, and `package` at most 512 KB:
+
+| Field | |
+|---|---|
+| `format` | 1. A hub that knows only older ones says that it needs an update |
+| `id` | The same for every version of a page. A newer version replaces the one that is waiting |
+| `name`, `icon`, `about` | For people |
+| `program` | The code, in the language of the pages that the assistant builds |
+| `elements` | The elements that it uses: `name`, `tag`, `program` and `example` |
+| `tables` | What it saves: `name`, `columns`, `key`, `unique`, `indexes` and `refers`. A column has `name`, `holds`, `many`, `required`, `at_first` and `one_of` |
+| `kinds` | What it calls its own things, such as `plant` |
+| `needs` | What it uses of the home: `area` is `people`, `birthdays`, `calendar` or `to_dos`, and `changes` says whether it also edits them |
+| `libraries` | What its programs import from npm, one list for each program |
+
+- A package never has data of the home that sends it, and nothing that anybody saved on the page.
+- Tables are described and never written as SQL. The hub that gets a package creates them itself.
+- The hub shows people what a package needs, runs it only after somebody said yes, and gives it access to that and nothing else. What the code says about itself doesn't count.
+- A hub refuses the whole package if it doesn't know a value of `area`, `holds`, `at_first` or `when_deleted`. Something new that an older hub can't ignore needs a new `format`.
+- A hub can send the same package twice.
+
+`POST /v1/add-ons/requests` with `{ "id", "title", "missing", "idea" }` says what somebody would like to have, so that people in the other home can send it if they have built it, or build it. `title` has at most 120 characters, `missing` and `idea` have at most 2000 each, and both can be empty. Another text with the same `id` replaces the first one. There is no answer to it. Whoever builds it sends an add-on.
 
 ## Chats
 

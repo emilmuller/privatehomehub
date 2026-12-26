@@ -9,11 +9,12 @@ use hub_client::{
 };
 use hub_elements_ui::Live;
 use hub_ui::{ActiveStyle, Style, StyledText};
+use hub_views::files::date_of;
 use uuid::Uuid;
 
 use crate::{
     cover::photo,
-    files::{as_photo, date_of, icon_of, open_from_anywhere},
+    files::{as_photo, icon_of, open_from_anywhere},
     mosaic::{Room, open_photos},
     pictures::Pictures,
 };

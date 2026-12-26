@@ -22,6 +22,7 @@ global-hotkey.workspace = true
 gpui-kit.workspace = true
 hub-accounts-ui.workspace = true
 hub-activity-ui.workspace = true
+hub-add-ons-ui.workspace = true
 hub-app.workspace = true
 hub-apps-ui.workspace = true
 hub-atlas-ui.workspace = true

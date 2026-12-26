@@ -5,7 +5,7 @@
 
 use hub_protocol::{
     Bytes,
-    ai::ConversationKind,
+    ai::{ConversationKind, Effects},
     data::{ChatCopy, DATA_FORMAT, EntryCopy, KeptCopy},
 };
 use jiff::Timestamp;
@@ -146,7 +146,10 @@ fn portable(body: Body) -> Option<Body> {
             extras.deed = None;
             Some(Body::Result { call, name, output, failed, extras })
         }
-        body @ (Body::Person { .. } | Body::Notice { .. } | Body::Summary { .. }) => Some(body),
+        Body::Notice { text, note, effects } => {
+            Some(Body::Notice { text, note, effects: Effects { deed: None, ..effects } })
+        }
+        body @ (Body::Person { .. } | Body::Summary { .. }) => Some(body),
     }
 }
 
@@ -199,7 +202,7 @@ mod tests {
     }
 
     fn notice(text: &str) -> Body {
-        Body::Notice { text: text.into(), note: String::new() }
+        Body::Notice { text: text.into(), note: String::new(), effects: Effects::default() }
     }
 
     #[test]

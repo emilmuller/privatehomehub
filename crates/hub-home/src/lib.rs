@@ -9,6 +9,7 @@ mod assistant;
 pub mod changes;
 mod circles;
 mod doer;
+mod guests;
 mod moving;
 mod place;
 mod preview;
@@ -18,6 +19,7 @@ mod restore;
 pub mod sql;
 mod tables;
 mod taking;
+mod trying;
 pub mod undo;
 
 pub use activity::{Entry, Journal};
@@ -25,6 +27,7 @@ pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use changes::PartOf;
 pub use circles::Circles;
 pub use doer::Doer;
+pub use guests::{Lent, LentTable, Limits};
 pub use moving::{Moving, may_move, move_between, own_tables};
 pub use place::time_zone_at;
 pub use preview::{Applied, Draft, Preview};
@@ -57,6 +60,8 @@ pub enum HomeError {
     /// In words for whoever asked for it.
     #[error("{0}")]
     Circle(String),
+    #[error("programs from other homes cannot run here")]
+    NoGuests,
     /// Something cannot be moved to other people. Says why in words for them.
     #[error("{0}")]
     Stays(String),
@@ -75,6 +80,7 @@ pub struct Home {
     /// Tables that every database has, although the hub does not rely on them.
     brought: Arc<RwLock<HashSet<&'static str>>>,
     in_use: restore::Gate,
+    guests: guests::Guests,
     /// Go on until the last copy of this is gone.
     _tasks: Arc<Tasks>,
 }
@@ -153,6 +159,7 @@ impl Home {
             needed,
             brought: Arc::new(RwLock::new(HashSet::from(BROUGHT))),
             in_use,
+            guests: Default::default(),
             _tasks: Arc::new(Tasks([listening, forgetting])),
         };
         for part in home.missing_parts().await? {
