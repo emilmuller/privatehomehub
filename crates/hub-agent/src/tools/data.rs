@@ -17,6 +17,7 @@ use hub_protocol::{
     wiki_data::{LiveBlock, live_values},
 };
 use hub_screens::{Asked, Broken, OnPage, Reach, ScreenError, Viewer, Watch};
+use hub_words::listed;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -30,7 +31,6 @@ use crate::{
     account::Space,
     backs::Back,
     context,
-    groups::listed,
     previews::{Planned, consequences},
     secrecy::Secrecy,
 };

@@ -209,6 +209,7 @@ impl Calls {
         let shares = active.as_ref().is_some_and(|call| call.giving.screen);
         if shares != self.shares_screen.is_some() {
             self.shares_screen = shares.then(|| others_watch(cx));
+            cx.refresh_windows();
         }
         self.seen.retain(|seen| self.calls.iter().any(|call| call.id == *seen));
         for window in gone {

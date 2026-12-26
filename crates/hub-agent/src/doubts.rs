@@ -18,12 +18,13 @@ use hub_protocol::{
     Audience, PreviewSize,
     access::{AboutToShare, AfterDoubt, Better, Checked, Doubt, Reach},
 };
+use hub_words::listed;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor},
-    groups::{EVERYONE, listed},
+    groups::EVERYONE,
     people,
     tools::{consent::plain, cut},
 };

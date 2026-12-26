@@ -15,8 +15,8 @@ use hub_protocol::ai::ConversationKind;
 
 use super::{
     ASK_WHO_SEES, Failure, Job, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
-    event, find, house, is_offered, letter, library, loose, map, memory, message, offered, page, piece, places, plugin,
-    project, schedule, screen, script, skill, whereabouts,
+    event, feature, find, house, is_offered, letter, library, loose, map, memory, message, offered, page, piece,
+    places, plugin, project, schedule, screen, script, skill, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -63,6 +63,7 @@ pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
+pub const FEATURES: &str = "feature_requests";
 const EVENTS: &str = "events";
 const FILES: &str = "files";
 const TASKS: &str = "tasks";
@@ -127,7 +128,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "posts",
-        about: "posts of the family and of friends in other homes",
+        about: "notes on the wall at home, such as where someone is, and posts of the family and of friends in other \
+                homes",
         tools: &[of(deeds::POSTS)],
         guides: &[],
         kinds: &[],
@@ -273,6 +275,14 @@ const GROUPS: &[Group] = &[
         about: "connect a smart home, a device or a service",
         tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
         guides: &[Guide::Building],
+        kinds: &[],
+    },
+    Group {
+        name: FEATURES,
+        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it, so that it \
+            gets built",
+        tools: &[<feature::RequestFeature as Job>::NAME],
+        guides: &[],
         kinds: &[],
     },
     Group {

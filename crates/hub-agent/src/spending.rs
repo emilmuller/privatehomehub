@@ -181,6 +181,7 @@ pub fn what_for(job: &str) -> AiUse {
         "photos" => AiUse::Photos,
         "title"
         | "whether it was done"
+        | "whether it was requested before"
         | "whether they want to share it"
         | "whether it fits those who will see it"
         | "whether a step needs a yes" => AiUse::Small,

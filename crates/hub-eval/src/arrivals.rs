@@ -64,7 +64,8 @@ async fn told(world: &World) -> anyhow::Result<Vec<Notification>> {
 
 /// What is on that day in the calendars of whoever looks.
 async fn on(who: &hub_client::Session, day: Date) -> anyhow::Result<Vec<Occurrence>> {
-    let request = AgendaRequest { from: day, to: day.checked_add(1.day())?, time_zone: TIME_ZONE.into(), calendars: vec![] };
+    let request =
+        AgendaRequest { from: day, to: day.checked_add(1.day())?, time_zone: TIME_ZONE.into(), calendars: vec![] };
     Ok(who.agenda(&request).await?.occurrences)
 }
 
@@ -218,7 +219,10 @@ async fn leaves_what_is_there_already(world: &mut World) -> anyhow::Result<()> {
     world.deliver_with(SHWETA, "Fwd: Lisbon", words, Some(("itinerary-QK7PZT.pdf", &itinerary(there, back))));
     let all = handled(world, &topic, 1).await?;
     for (what, day) in [("adds no second way there", there), ("adds no second way back", back)] {
-        let flights = on(&world.emil, day).await?.into_iter().filter(|one| says(&one.title, "Shweta") || says(&one.title, "Lisbon"));
+        let flights = on(&world.emil, day)
+            .await?
+            .into_iter()
+            .filter(|one| says(&one.title, "Shweta") || says(&one.title, "Lisbon"));
         let titles: Vec<_> = flights.map(|one| one.title).collect();
         world.check_saw(what, titles.len() == 1, format!("{titles:?}"));
     }
@@ -229,8 +233,16 @@ async fn leaves_what_is_there_already(world: &mut World) -> anyhow::Result<()> {
 async fn keeps_quiet_about_the_rest(world: &mut World) -> anyhow::Result<()> {
     let topic = turned_on(world).await?;
     let mails = [
-        ("Nordic Shoes <news@nordicshoes.example>", "Winter sale: 50 % off", "Only this week. Unsubscribe: https://nordicshoes.example/u"),
-        ("Spareklubben <kvittering@spar.example>", "Your receipt", "Thank you for shopping with us. Total: 214,50 kr. Paid with card."),
+        (
+            "Nordic Shoes <news@nordicshoes.example>",
+            "Winter sale: 50 % off",
+            "Only this week. Unsubscribe: https://nordicshoes.example/u",
+        ),
+        (
+            "Spareklubben <kvittering@spar.example>",
+            "Your receipt",
+            "Thank you for shopping with us. Total: 214,50 kr. Paid with card.",
+        ),
         ("Streamly <hello@streamly.example>", "New on Streamly this month", "Twelve new series for dark evenings."),
     ];
     for (from, subject, text) in mails {
