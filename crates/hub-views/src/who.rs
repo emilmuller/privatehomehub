@@ -1,6 +1,18 @@
-use hub_app::words::listed;
-use hub_client::protocol::Who;
+//! Who sees a post and who likes it, in a few words.
+
+use hub_protocol::Who;
+use hub_words::listed;
 use uuid::Uuid;
+
+/// Everybody who sees it, in as few words as there is room for beside a time.
+pub fn homes_that_see(names: &[String]) -> String {
+    match names {
+        [] => "Only my home".into(),
+        [one] => format!("My home and {one}"),
+        [one, other] => format!("My home, {one} and {other}"),
+        [one, rest @ ..] => format!("My home, {one} and {} more", rest.len()),
+    }
+}
 
 /// Everybody who likes something, in a sentence. `me` is whoever reads it.
 pub fn lovers(hearts: &[Who], me: Uuid) -> String {
@@ -47,5 +59,13 @@ mod tests {
         let homes = ["Kari's place", "The Nilsens", "Oma"].map(str::to_owned);
         assert_eq!(homes_in_words(&homes[..1]), "Kari's place");
         assert_eq!(homes_in_words(&homes), "Kari's place and 2 other homes");
+    }
+
+    #[test]
+    fn many_homes_are_counted() {
+        let names = |names: &[&str]| homes_that_see(&names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
+        assert_eq!(names(&[]), "Only my home");
+        assert_eq!(names(&["The Hansens"]), "My home and The Hansens");
+        assert_eq!(names(&["The Hansens", "Grandma", "Eva"]), "My home, The Hansens and 2 more");
     }
 }

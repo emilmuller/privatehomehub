@@ -8,9 +8,10 @@ use gpui_kit::{
     App, Background, Bounds, FontWeight, Hsla, PathBuilder, Pixels, Point, Window, canvas, div, linear_color_stop,
     linear_gradient, point, px, white,
 };
-use hub_client::protocol::weather::{SunDay, WeatherHour};
+use hub_client::protocol::weather::SunDay;
 use hub_dates::sun_on;
 use hub_ui::{ActiveStyle, StyledText, high, region};
+use hub_views::weather;
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{
@@ -86,11 +87,11 @@ pub fn draw(
         let time = match (is_now, hour.hours) {
             (true, _) => "Now".into(),
             _ if is_silent => String::new(),
-            (false, 1) => words::clock(hour.from, zone),
+            (false, 1) => words::clock(zone).time(hour.from),
             // Six hours have a start and an end.
-            (false, _) => span(hour, zone),
+            (false, _) => weather::span(hour, words::clock(zone)),
         };
-        let about = about(hour, zone);
+        let about = weather::about(hour, words::clock(zone));
         div()
             .id(("hour", hour.from.as_second() as usize))
             .absolute()
@@ -156,7 +157,7 @@ pub fn draw(
     let bars = steps.iter().filter(|step| step.hour.precipitation >= 0.05).map(|step| {
         let each = step.hour.precipitation / f64::from(step.hour.hours);
         let high = (each / FULL).min(1.).sqrt() as f32 * (BARS - 15.);
-        let amount = words::millimetres(step.hour.precipitation).replace(" mm", "");
+        let amount = weather::millimetres(step.hour.precipitation).replace(" mm", "");
         div()
             .absolute()
             .top(px(top() + CURVE + 6.))
@@ -245,28 +246,6 @@ fn nights(
     seen.filter(|night| night.start < night.end)
         .map(|night| track.across(seconds(night.start))..track.across(seconds(night.end)))
         .collect()
-}
-
-/// `14–20` for the six hours from two in the afternoon.
-pub fn span(hour: &WeatherHour, zone: &TimeZone) -> String {
-    let short = |at| words::clock(at, zone).replace(":00", "");
-    format!("{}–{}", short(hour.from), short(hour.until()))
-}
-
-fn about(hour: &WeatherHour, zone: &TimeZone) -> String {
-    let degrees = |celsius| region().temperature(celsius);
-    let time = if hour.hours == 1 { words::clock(hour.from, zone) } else { span(hour, zone) };
-    let mut lines = vec![format!("{time}  {}", hour.sky.words())];
-    lines.push(format!("{}, feels like {}", degrees(hour.temperature), degrees(hour.feels_like())));
-    let chance = hour.chance.map(|chance| format!("{chance:.0} % chance of precipitation"));
-    let amount = (hour.precipitation >= 0.05).then(|| words::millimetres(hour.precipitation));
-    let falls: Vec<_> = amount.into_iter().chain(chance).collect();
-    if !falls.is_empty() {
-        lines.push(falls.join(", "));
-    }
-    let gusts = hour.gusts.map(|gusts| format!(", gusts {:.0}", gusts.round())).unwrap_or_default();
-    lines.push(format!("Wind {:.0} m/s{gusts}", hour.wind.round()));
-    lines.join("\n")
 }
 
 /// From the coldest to the warmest.

@@ -92,6 +92,10 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_NO_PHOTO_READING", global = true)]
     pub no_photo_reading: bool,
 
+    /// Do not transcribe recordings and videos. This saves a download of 700 MB and some work.
+    #[arg(long, env = "HOMEHUB_NO_TRANSCRIPTION", global = true)]
+    pub no_transcription: bool,
+
     /// Do not run a model that reads what texts mean. Only words are found then, unless the owner chooses a model on another
     /// computer. This saves a download of 240 MB and some work.
     #[arg(long, env = "HOMEHUB_NO_SEARCH_MODEL", global = true)]
@@ -201,6 +205,7 @@ impl Config {
             models,
             no_photo_search,
             no_photo_reading,
+            no_transcription,
             no_search_model,
             allow_local_web,
             updates_from,
@@ -242,6 +247,7 @@ impl Config {
             ("guests-only-here", guests_only_here),
             ("no-photo-search", no_photo_search),
             ("no-photo-reading", no_photo_reading),
+            ("no-transcription", no_transcription),
             ("no-search-model", no_search_model),
             ("allow-local-web", allow_local_web),
         ];

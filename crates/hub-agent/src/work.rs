@@ -123,6 +123,8 @@ struct Shift {
     standin: Option<(String, Instead)>,
     /// Those who cannot do something with this conversation, such as a model that knows no pictures.
     failed: HashSet<String>,
+    /// Those who only hear that there is a picture, because nobody could be asked who can look at it.
+    blind: HashSet<String>,
     /// See [`Thread::deed`].
     deed: Option<Uuid>,
 }
@@ -378,7 +380,10 @@ impl Thread {
             self.append(talk, vec![pause], async |_| Ok(())).await?;
         }
 
-        let seen = Seen::of(self.path());
+        let mut seen = Seen::of(self.path());
+        if self.shift.blind.contains(&who.choice.name) {
+            seen.leave_out_pictures();
+        }
         let just_shortened = context::is_just_shortened(self.path());
         if seen.size() > context::most(model, after_a_pause) && !just_shortened && self.shorten(talk, run, who).await? {
             return Ok(Next::Again);
@@ -568,6 +573,14 @@ impl Thread {
             self.account.books.try_again_at(run.id, Timestamp::now(), false).await?;
             return Ok(Next::Again);
         }
+        // Perhaps it was only about the pictures.
+        if matches!(error, Error::Rejected(_))
+            && !self.shift.blind.contains(&who.choice.name)
+            && Seen::of(self.path()).has_pictures()
+        {
+            self.shift.blind.extend(self.shift.failed.drain());
+            return Ok(Next::Again);
+        }
         let provider = &who.choice.provider;
         let (problem, pause) = match error {
             Error::TooLong => return self.fail(talk, run, "The message is too long for this AI model").await,
@@ -682,6 +695,9 @@ impl Thread {
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
+        if talk.shown.kind == ConversationKind::Task {
+            ideas::came_of(&account, talk.shown.id, &answer).await?;
+        }
         if talk.shown.task.is_some() {
             tasks::finished(&account, talk).await?;
         }
@@ -724,6 +740,9 @@ impl Thread {
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
             ideas::finished(&self.account, talk.shown.id, "").await?;
+        }
+        if talk.shown.kind == ConversationKind::Task {
+            ideas::came_of(&self.account, talk.shown.id, "").await?;
         }
         if talk.shown.task.is_some() {
             self.account.emit(AiEvent::SchedulesChanged);

@@ -28,7 +28,7 @@ mod looks {
     use std::sync::Arc;
 
     use anyhow::{Context as _, Result};
-    use hub_glass::{Behind, Edge, Glass, Light, Painter, Pane, Range, Shadow, Target, Through};
+    use hub_glass::{Arrow, Behind, Edge, Glass, Light, Painter, Pane, Range, Shadow, Side, Target, Through};
     use image::RgbaImage;
 
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -56,7 +56,14 @@ mod looks {
             sides: between(0.6, 0.),
             shadow: Shadow { down: 6. * unit, blur: 10. * unit, dark: between(0.06, 0.3) },
             light: Light::default(),
+            arrow: None,
         }
+    }
+
+    /// The same with an arrow out of this side, this far along it.
+    fn pointing(glass: Glass, side: Side, at: f32) -> Glass {
+        let unit = glass.unit;
+        Glass { arrow: Some(Arrow { side, at: at * unit, high: 10.5 * unit }), ..glass }
     }
 
     /// The window is 1440 by 900, with `unit` pixels for each of them.
@@ -75,6 +82,8 @@ mod looks {
                 pane(glass(unit, dark, 18., 0.3), [left + 146., 260., 260., 36.]),
                 pane(glass(unit, dark, 13., 0.7), [left, 330., 240., 330.]),
                 pane(glass(unit, dark, 26., 1.), [left + 270., 330., 330., 220.]),
+                pane(pointing(glass(unit, dark, 20., 0.6), Side::Top, 128.), [left + 270., 590., 256., 130.]),
+                pane(pointing(glass(unit, dark, 20., 0.3), Side::Left, 40.), [left + 560., 590., 110., 130.]),
                 pane(glass(unit, dark, 24., 0.), [left, 760., 640., 74.]),
             ]);
         }

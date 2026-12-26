@@ -27,7 +27,7 @@ use crate::{
     changes::ChangedThing,
     connectors::{Form, FormAnswers},
     known_look::from_elsewhere,
-    notices::Notice,
+    notices::{Notice, Thing},
     screens::Look,
 };
 
@@ -603,6 +603,9 @@ pub struct Idea {
     pub saved: Vec<Saved>,
     /// None as long as it is open.
     pub outcome: Option<IdeaOutcome>,
+    /// What somebody wrote that it follows from, such as a note on the wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Thing>,
     pub at: Timestamp,
 }
 

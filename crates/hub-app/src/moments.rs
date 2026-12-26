@@ -10,13 +10,8 @@ use hub_ui::{
     ActiveStyle, Button, DateField, Icon, Picked, StyledText, close_dialog, date_state, dialog_buttons, open_dialog,
     region,
 };
-use jiff::{Timestamp, ToSpan, civil::DateTime, tz::TimeZone};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Moment {
-    pub name: &'static str,
-    pub at: DateTime,
-}
+pub use hub_words::Moment;
+use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::DateTime, tz::TimeZone};
 
 pub fn now() -> DateTime {
     TimeZone::system().to_datetime(Timestamp::now())
@@ -26,39 +21,20 @@ pub fn timestamp(at: DateTime) -> Option<Timestamp> {
     TimeZone::system().to_timestamp(at).ok()
 }
 
-/// Such as `Today 18:00`, `Tomorrow 08:00`, `Sat 09:00` or `3 Mar 08:00`.
-pub fn said(at: DateTime, now: DateTime) -> String {
-    let (day, today) = (at.date(), now.date());
-    let time = region().time(at.time());
-    if day == today {
-        format!("Today {time}")
-    } else if day == today.saturating_add(1.day()) {
-        format!("Tomorrow {time}")
-    } else if day > today && day < today.saturating_add(7.days()) {
-        format!("{} {time}", day.strftime("%a"))
-    } else if day.year() == today.year() {
-        format!("{} {time}", day.strftime("%-d %b"))
-    } else {
-        format!("{} {time}", day.strftime("%-d %b %Y"))
-    }
-}
-
+/// Such as `Today 18:00` or `Sat 09:00`.
 pub fn said_of(at: Timestamp) -> String {
-    said(TimeZone::system().to_datetime(at), now())
+    region().ahead(TimeZone::system().to_datetime(at), now())
 }
 
 /// The same in the middle of a sentence, such as `tomorrow 08:00`.
 pub fn until(at: Timestamp) -> String {
-    until_from(at, now())
-}
-
-pub fn until_from(at: Timestamp, now: DateTime) -> String {
-    said(TimeZone::system().to_datetime(at), now).replacen("Today", "today", 1).replacen("Tomorrow", "tomorrow", 1)
+    region().until(at, &ZonedDateTime::now())
 }
 
 /// The moments for a menu, each with its time at the end of the line, and one more to pick any other.
 pub fn options(title: &'static str, moments: &[Moment], now: DateTime) -> Vec<Picked> {
-    let ones = moments.iter().map(|moment| Picked::from(moment.name).icon(Icon::Clock).keys(said(moment.at, now)));
+    let ones =
+        moments.iter().map(|moment| Picked::from(moment.name).icon(Icon::Clock).keys(region().ahead(moment.at, now)));
     let other = Picked::from("Choose date and time").icon(Icon::Calendar).divided();
     let mut all: Vec<_> = ones.chain([other]).collect();
     all[0] = all[0].clone().heading(title);

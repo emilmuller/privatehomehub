@@ -44,6 +44,7 @@ mod faces;
 mod field;
 mod file_icon;
 mod file_kind;
+mod flyout;
 mod focus;
 mod frame;
 mod glass;
@@ -114,8 +115,8 @@ pub use cancel::cancel;
 pub use chat::{floats_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
-    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
-    menu_at, menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, menu, menu_at,
+    menu_layer, on_off, open_menu, options, switch,
 };
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
@@ -142,6 +143,7 @@ pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
+pub use flyout::{Flyout, flyout};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,

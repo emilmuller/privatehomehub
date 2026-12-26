@@ -301,6 +301,8 @@ pub struct Style {
     pub dark: bool,
     /// Whether a picture is behind all of it, see [`over_photo`](crate::over_photo).
     pub on_photo: bool,
+    /// Whether this is on a pane of glass. Nothing there is glass itself.
+    pub on_glass: bool,
     /// How much comes through windows, if anything does.
     pub(crate) through: Option<Transparency>,
     pub colors: Colors,
@@ -472,6 +474,7 @@ impl Style {
             platform,
             dark,
             on_photo: false,
+            on_glass: false,
             through,
             colors: Colors::new(platform, dark, accent, through),
             app_icons: Look::Default,

@@ -1,6 +1,7 @@
-//! Moments that people often mean: for what comes back, what goes out later, and until when there should be an answer.
+//! Moments that people often mean: when an email comes back or goes out, until when there should be an answer, and how
+//! long a note stays on the wall. `now` is what the clocks show where the person is.
 
-pub use hub_app::moments::{Moment, now, options, picked, said_of, until};
+use hub_words::Moment;
 use jiff::{
     ToSpan,
     civil::{Date, DateTime, Weekday},
@@ -63,6 +64,29 @@ pub fn to_hear_back(sent: DateTime) -> Vec<Moment> {
         .into()
 }
 
+/// Until when a note stays on the wall. A day ends a minute before midnight, so that it says the right day.
+pub fn to_be_removed(now: DateTime) -> Vec<Moment> {
+    let today = now.date();
+    let in_hours = |hours: i64| {
+        let at = now.saturating_add(hours.hours());
+        // On the next five minutes, as people would say it.
+        let odd = i64::from(at.minute() % 5);
+        let at = at.date().at(at.hour(), at.minute(), 0, 0);
+        if odd == 0 { at } else { at.saturating_add((5 - odd).minutes()) }
+    };
+    let end_of = |days: i64| today.saturating_add(days.days()).at(23, 59, 0, 0);
+    let mut moments = vec![
+        Moment { name: "In 1 hour", at: in_hours(1) },
+        Moment { name: "In 3 hours", at: in_hours(3) },
+        Moment { name: "Tonight", at: end_of(0) },
+        Moment { name: "Tomorrow night", at: end_of(1) },
+        Moment { name: "In a week", at: end_of(7) },
+    ];
+    // Late in the evening, tonight is sooner than the others.
+    moments.retain(|moment| moment.name != "Tonight" || in_hours(3) < moment.at);
+    moments
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::civil::date;
@@ -90,5 +114,17 @@ mod tests {
             let now = day.at(hour, 59, 0, 0);
             assert!(to_come_back(now).iter().chain(&to_send(now)).all(|moment| moment.at > now), "{hour}");
         }
+    }
+
+    #[test]
+    fn a_note_is_always_removed_later() {
+        let day = date(2026, 12, 26);
+        for hour in 0..24 {
+            let now = day.at(hour, 58, 0, 0);
+            let moments = to_be_removed(now);
+            assert!(moments[0].at > now && moments.is_sorted_by_key(|moment| moment.at), "{hour}");
+        }
+        assert_eq!(to_be_removed(day.at(14, 21, 0, 0))[0].at, day.at(15, 25, 0, 0));
+        assert!(to_be_removed(day.at(22, 0, 0, 0)).iter().all(|moment| moment.name != "Tonight"));
     }
 }

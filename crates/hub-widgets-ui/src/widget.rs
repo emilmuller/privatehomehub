@@ -6,6 +6,8 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, div, px};
 use hub_app::{desktop_frame, is_watched};
+use hub_client::protocol::Audience;
+use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, HomeTile, Icon, Picked, RightClickMenu, StyledText, TILE_RADIUS,
     on_desktop::{Drag, OnDesktop, Spot},
@@ -49,7 +51,9 @@ impl Shown {
     /// Nothing of what it showed is left, and a click runs `unlock`.
     pub fn lock(&self, unlock: fn(&mut App), cx: &mut App) {
         self.inside.update(cx, |inside, cx| {
-            inside.shows = Shows::Lock(unlock);
+            // Once they have left, nobody knows it any more.
+            let name = inside.name(cx);
+            inside.shows = Shows::Lock { name, unlock };
             cx.notify();
         });
         // Nobody can change where it is, either.
@@ -70,7 +74,7 @@ impl Shown {
     pub fn face<'a>(&self, cx: &'a App) -> Option<&'a Entity<Face>> {
         match &self.inside.read(cx).shows {
             Shows::Face { face, .. } => Some(face),
-            Shows::Lock(_) => None,
+            Shows::Lock { .. } => None,
         }
     }
 }
@@ -87,7 +91,7 @@ struct Inside {
 
 enum Shows {
     Face { id: Uuid, face: Entity<Face>, widgets: WeakEntity<Widgets> },
-    Lock(fn(&mut App)),
+    Lock { name: SharedString, unlock: fn(&mut App) },
 }
 
 impl Inside {
@@ -116,10 +120,15 @@ impl Inside {
         Some(covered(self.name(cx), Icon::Named("eye-off"), "Hidden while you share your screen", show, cx))
     }
 
-    /// What others may read. What the assistant made has a name that they need not.
+    /// What others may read. What the assistant made can have a name that is only for some.
     fn name(&self, cx: &mut App) -> SharedString {
-        let name = if matches!(self.kind, Kind::Screen(_)) { None } else { self.kind.name(cx) };
-        name.unwrap_or_else(|| "Widget".into())
+        let is_for_all = match self.kind {
+            Kind::Screen(id) => {
+                Screens::all(cx).read(cx).get(id).is_some_and(|screen| screen.audience == Audience::Home)
+            }
+            _ => true,
+        };
+        self.kind.name(cx).filter(|_| is_for_all).unwrap_or_else(|| "Widget".into())
     }
 }
 
@@ -188,8 +197,8 @@ impl Render for Inside {
                 }
                 (there, face)
             }
-            Shows::Lock(unlock) => {
-                let (name, unlock) = (self.name(cx), *unlock);
+            Shows::Lock { name, unlock } => {
+                let (name, unlock) = (name.clone(), *unlock);
                 self.set_title(name.clone(), window);
                 let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| unlock(cx);
                 (Err(unlock), covered(name, Icon::Lock, "Locked", open, cx).into_any_element())

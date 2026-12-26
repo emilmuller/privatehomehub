@@ -23,7 +23,8 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Colors, DateField, Field, Icon, Kind, Link, LongField, Notice, Picked,
     StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, open_dialog,
 };
-use jiff::{ZonedDateTime, civil::Date};
+use hub_words::{Urgency, due};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -377,7 +378,7 @@ pub fn task_line(listed: &Listed, on_tick: impl Fn(bool, &mut Window, &mut App) 
     }
     let below = div().flex().flex_wrap().gap_x(px(4.)).text_caption(&style).child(place).children(until.map(|day| {
         let (words, urgency) = due(day, today);
-        div().text_color(urgency.color(c)).child(words)
+        div().text_color(color_of_due(urgency, c)).child(words)
     }));
     let id = SharedString::from(format!("task-{}", listed.id));
     let words = div()
@@ -400,53 +401,11 @@ pub fn task_line(listed: &Listed, on_tick: impl Fn(bool, &mut Window, &mut App) 
     div().flex().items_center().gap(px(12.)).child(tick.on_change(on_tick)).child(words)
 }
 
-/// How much something that has a last day presses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Urgency {
-    Late,
-    Soon,
-    Later,
-}
-
-impl Urgency {
-    pub fn color(self, colors: &Colors) -> Hsla {
-        match self {
-            Self::Late => colors.critical,
-            Self::Soon => colors.waiting_text,
-            Self::Later => colors.text_secondary,
-        }
-    }
-}
-
-/// By when somebody has to do something.
-pub fn due(due: Date, today: Date) -> (String, Urgency) {
-    match (due - today).get_days() {
-        ..=-1 => ("Overdue".into(), Urgency::Late),
-        0 => ("Due today".into(), Urgency::Soon),
-        1 => ("Due tomorrow".into(), Urgency::Soon),
-        days => {
-            let urgency = if days < 4 { Urgency::Soon } else { Urgency::Later };
-            // It is only said if it could be another year.
-            let words = if days < 180 { "Due %A %-d %B" } else { "Due %-d %B %Y" };
-            (due.strftime(words).to_string(), urgency)
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use jiff::civil::date;
-
-    use super::*;
-
-    #[test]
-    fn what_is_due_soon_stands_out() {
-        let today = jiff::civil::date(2027, 1, 12);
-        let said = |days: i32| due(today.checked_add(jiff::Span::new().days(days)).unwrap(), today);
-        assert_eq!(said(-3), ("Overdue".into(), Urgency::Late));
-        assert_eq!(said(0), ("Due today".into(), Urgency::Soon));
-        assert_eq!(said(1), ("Due tomorrow".into(), Urgency::Soon));
-        assert_eq!(said(2), ("Due Thursday 14 January".into(), Urgency::Soon));
-        assert_eq!(said(9), ("Due Thursday 21 January".into(), Urgency::Later));
+/// The color of the words that say by when something is due.
+pub fn color_of_due(urgency: Urgency, colors: &Colors) -> Hsla {
+    match urgency {
+        Urgency::Late => colors.critical,
+        Urgency::Soon => colors.waiting_text,
+        Urgency::Later => colors.text_secondary,
     }
 }

@@ -219,6 +219,10 @@ pub fn tokens(text: &str) -> usize {
 
 const IMAGE_TOKENS: usize = 1600;
 
+/// Stands where a picture was, for a model that can't look at any.
+const UNSEEN: &str = "[There is a picture here, but this model can't look at pictures. If it matters, say so and that \
+another model can, which someone can choose at the top of the chat]";
+
 /// What a list says that has nothing in it.
 pub const NONE: &str = "None yet.";
 
@@ -758,6 +762,33 @@ impl Seen {
         }
     }
 
+    pub fn has_pictures(&self) -> bool {
+        self.messages.iter().any(|message| match message {
+            Message::User { content } => content.iter().any(|content| matches!(content, hub_ai::Content::Image { .. })),
+            Message::Tool { pictures, .. } => !pictures.is_empty(),
+            Message::Assistant(_) => false,
+        })
+    }
+
+    /// For a model that can't look at any. It hears where they are, so that it can say so.
+    pub fn leave_out_pictures(&mut self) {
+        for message in &mut self.messages {
+            match message {
+                Message::User { content } => {
+                    for content in content.iter_mut().filter(|content| matches!(content, hub_ai::Content::Image { .. }))
+                    {
+                        *content = hub_ai::Content::Text { text: UNSEEN.into() };
+                    }
+                }
+                Message::Tool { output, pictures, .. } if !pictures.is_empty() => {
+                    pictures.clear();
+                    *output += &format!("\n{UNSEEN}");
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// How much of the model's room this takes. The model counted everything up to its last answer.
     pub fn size(&self) -> usize {
         let counted = self.messages.iter().rposition(
@@ -900,7 +931,7 @@ fn message(body: &Body) -> Option<Message> {
         Body::Background { topics } => {
             let topics = topics.iter().map(|(name, text)| format!("## {name}\n{text}")).collect::<Vec<_>>();
             Some(Message::user(format!(
-                "[For you to know, as of now. Not from the person.]\n\n{}",
+                "[For you to know, as of now. It is not from the person and needs no answer.]\n\n{}",
                 topics.join("\n\n")
             )))
         }

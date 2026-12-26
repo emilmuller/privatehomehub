@@ -13,14 +13,13 @@ use crate::{
     glass::glass,
     in_front::{MARGIN, leaves},
     knob::{Holds as _, held, knob},
-    motion::{Appears, Opener, TINT},
+    motion::{Appears, TINT},
     on_desktop::is_on_desktop,
-    on_photo::{as_made, off_photo},
+    on_photo::as_made,
     page_width, region,
     style::{high, wide},
 };
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
-use gpui_kit::component::popover::Popover;
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
@@ -41,31 +40,6 @@ const INSET: Pixels = px(5.);
 /// How high each thing in it is, and how much further it is from the one above a line.
 const ROW: f32 = 26.;
 const PARTED: f32 = 11.;
-
-/// Something small that floats next to what opened it and goes away with a click elsewhere or with Escape.
-///
-/// `trigger` is usually a [`Button`](crate::Button). `content` is drawn again every time, so it should not create
-/// entities.
-pub fn flyout<E: IntoElement>(
-    id: impl Into<ElementId>,
-    trigger: impl Selectable + IntoElement + 'static,
-    anchor: Anchor,
-    content: impl Fn(&mut Window, &mut App) -> E + 'static,
-    _: &App,
-) -> Popover {
-    Popover::new(id).trigger(trigger).anchor(anchor).appearance(false).content(move |_, window, cx| {
-        let opener = *window.use_keyed_state("opener", cx, |window, _| Opener::clicked(window)).read(cx);
-        let across = match anchor {
-            Anchor::TopLeft | Anchor::LeftCenter | Anchor::BottomLeft => 0.,
-            Anchor::TopRight | Anchor::RightCenter | Anchor::BottomRight => 1.,
-            _ => 0.5,
-        };
-        off_photo(cx, |cx| {
-            let opener = opener.or_beside(point(across, if goes_up(anchor) { 1. } else { 0. }));
-            floats().p(px(14.)).child(content(window, cx)).pops_out_of(opener, "popover")
-        })
-    })
-}
 
 /// What everything small that floats is drawn on.
 pub fn floats() -> Div {
