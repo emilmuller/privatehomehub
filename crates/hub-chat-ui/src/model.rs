@@ -72,8 +72,7 @@ pub fn where_it_goes(what: &str, cx: &mut App) -> String {
     let assistant = Assistant::listening(cx);
     let status = assistant.read(cx).status();
     let Some(status) = status else { return format!("{what} is sent to the assistant's models.") };
-    let outside: Vec<_> = status.sends_to.iter().filter(|one| *one != OWN_COMPUTER).cloned().collect();
-    match and(&outside) {
+    match and(status.sends_to.iter().filter(|one| *one != OWN_COMPUTER)) {
         Some(outside) => format!("{what} is sent to {outside}, where the assistant's models run."),
         None => format!("{what} stays at home, because the assistant's models run there."),
     }

@@ -22,11 +22,10 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open,
-    words::ago,
+    words::{ago, capital, short_time},
 };
 use hub_chat_ui::{
     Assistant,
-    days::short_time,
     handling::Arrivals,
     links::{is_meant, safe_links},
     look,
@@ -1174,7 +1173,7 @@ impl Reading {
                     )
                     .child(div().flex().child(details)),
             )
-            .child(div().flex_none().text_caption(&style).child(hub_app::words::capital(&ago(mail.at))))
+            .child(div().flex_none().text_caption(&style).child(capital(&ago(mail.at))))
             .children(trackers)
             .child(more);
         // Its words are there at once, and the page may not be.
@@ -1284,8 +1283,6 @@ impl Reading {
                 .py(px(16.))
                 .rounded(px(14.))
                 .bg(c.card)
-                .border_1()
-                .border_color(c.card_border)
                 .child(answer.clone())
                 .appears("answer")
                 .into_any_element();
@@ -1380,7 +1377,7 @@ impl Render for Reading {
                 .rounded(style.metrics.control_radius)
                 .bg(c.on_pane(c.card))
                 .border_1()
-                .border_color(c.card_border)
+                .border_color(c.edge)
                 .truncate()
                 .text_caption(&style)
                 .child(to)

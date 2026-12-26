@@ -95,7 +95,7 @@ impl Composer {
             .flex_col()
             .rounded(style.metrics.card_radius)
             .border_1()
-            .border_color(c.card_border)
+            .border_color(c.edge)
             .child(div().flex().items_center().gap(px(8.)).pl(px(12.)).pr(px(6.)).py(px(6.)).child(head).child(remove))
             .child(smooth("original-page").folded(!is_open).children(page));
         Some(card.into_any_element())

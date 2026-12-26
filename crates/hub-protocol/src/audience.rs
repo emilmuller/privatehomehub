@@ -1,5 +1,6 @@
 use std::{fmt, str::FromStr};
 
+use hub_words::listed;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -109,11 +110,7 @@ impl Circle {
         if rest > 0 {
             names.push(format!("{rest} others"));
         }
-        match names.split_last() {
-            Some((last, [])) => last.clone(),
-            Some((last, others)) => format!("{} and {last}", others.join(", ")),
-            None => "Some people at home".into(),
-        }
+        if names.is_empty() { "Some people at home".into() } else { listed(&names) }
     }
 }
 

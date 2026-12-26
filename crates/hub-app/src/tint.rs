@@ -7,6 +7,12 @@ use hub_ui::{ActiveStyle, Style, StyledText, Swatch, Swatches, contrast, legible
 
 /// Lets people pick a colour. One that came from another service stays among them.
 pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+    let label = div().text_label(&cx.style()).child("Color");
+    div().flex().flex_col().gap(px(6.)).child(label).child(swatches(current, on_pick, cx)).into_any_element()
+}
+
+/// The same without a label, for a place where everybody sees what gets the color.
+pub fn swatches(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> Swatches {
     let style = cx.style();
     let foreign = Hue::written(current).is_none().then(|| (current.to_owned(), "Custom"));
     let ours = Hue::ALL.map(|hue| (hue.hex().to_owned(), hue.name()));
@@ -15,15 +21,7 @@ pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App)
     let dots = dots.map(|(color, name)| Swatch { color: Tint::of(color, &style).plain, name: name.into(), icon: None });
     let dots = dots.collect();
     let picked = colors.iter().position(|color| color.eq_ignore_ascii_case(current));
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().text_label(&style).child("Color"))
-        .child(Swatches::new("color", "Color", dots, picked, move |index, window, cx| {
-            on_pick(colors[index].clone(), window, cx);
-        }))
-        .into_any_element()
+    Swatches::new("color", "Color", dots, picked, move |index, window, cx| on_pick(colors[index].clone(), window, cx))
 }
 
 #[derive(Clone, Copy)]
@@ -65,7 +63,9 @@ impl Tint {
             }
         };
         let ink = hue.map_or(base, |hue| rgb(hue.ink(dark)).into());
-        let (solid, on_solid) = filled(base);
+        // What the system itself uses where a color has to be deeper.
+        let deep = hue.map_or(base, |hue| rgb(hue.ink(false)).into());
+        let (solid, on_solid) = filled(base, deep);
         let soft_hover = mix(under, base, if dark { 0.40 } else { 0.26 });
         Self {
             plain: base,
@@ -105,12 +105,15 @@ impl Tint {
 /// How much text has to stand out, by the guidelines for accessibility.
 const READABLE: f32 = 4.5;
 
-/// The ground and the text on it. White looks best, as long as the color is still the same one when it is dark enough for
-/// it. Yellow would become brown, so it gets dark text instead.
-fn filled(color: Hsla) -> (Hsla, Hsla) {
-    let darker = legible(color, white(), READABLE);
-    if color.l - darker.l <= 0.12 {
-        return (darker, white());
+/// How much white has to stand out from a color for the same color to be left once it is dark enough for white text.
+/// Below it are yellow, which would become brown, and orange, green and what is close to them.
+const STAYS_ITSELF: f32 = 3.;
+
+/// The ground and the text on it. White looks best, as on a Mac, wherever the color stays itself with it. `deep` is a deeper
+/// one of the same color.
+fn filled(color: Hsla, deep: Hsla) -> (Hsla, Hsla) {
+    if contrast(white(), color) >= STAYS_ITSELF {
+        return (legible(deep, white(), READABLE), white());
     }
     let ink = Hsla { l: 0.10, s: color.s.min(0.6), ..color };
     (legible(color, ink, READABLE), ink)

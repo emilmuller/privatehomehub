@@ -15,8 +15,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiEdit, WikiQuestion},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, fold_arrow,
-    in_order, page_column, row, screen, smooth,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Region, Scrolls, StyledText, Tone, Toolbar,
+    fold_arrow, in_order, page_column, region, row, screen, smooth,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -63,11 +63,11 @@ struct Changed<'a> {
 }
 
 /// When something was, below the name of the day.
-fn time(moment: Timestamp, now: &ZonedDateTime) -> String {
+fn time(moment: Timestamp, now: &ZonedDateTime, region: &Region) -> String {
     let then = moment.to_zoned_datetime(now.time_zone().clone());
     match when(moment, now) {
         "Today" if now.timestamp().as_second() - moment.as_second() < 3600 => ago(moment),
-        "Today" | "Yesterday" => then.strftime("%H:%M").to_string(),
+        "Today" | "Yesterday" => region.time(then.time()),
         _ if then.year() == now.year() => then.strftime("%-d %B").to_string(),
         _ => then.strftime("%-d %B %Y").to_string(),
     }
@@ -402,7 +402,7 @@ impl Overview {
                             .child(div().text_strong(&style).truncate().child(name))
                             .children(seen)
                             .child(div().flex_1())
-                            .child(div().flex_none().text_caption(&style).child(time(last.at, now))),
+                            .child(div().flex_none().text_caption(&style).child(time(last.at, now, region()))),
                     )
                     .child(div().text_body(&style).line_clamp(2).text_ellipsis().child(what))
                     .child(
@@ -585,7 +585,7 @@ mod tests {
         assert_eq!(day("2026-12-19T12:00:00Z"), "Previous 7 days");
         assert_eq!(day("2026-11-27T12:00:00Z"), "Previous 30 days");
         assert_eq!(day("2026-10-01T12:00:00Z"), "Earlier");
-        let time = |text: &str| time(text.parse().unwrap(), &now);
+        let time = |text: &str| time(text.parse().unwrap(), &now, &Region::from_locale("nb-NO"));
         assert_eq!([time("2026-12-26T01:10:00Z"), time("2026-12-25T13:50:00Z")], ["01:10", "13:50"]);
         assert_eq!([time("2026-12-19T12:00:00Z"), time("2025-12-19T12:00:00Z")], ["19 December", "19 December 2025"]);
     }
