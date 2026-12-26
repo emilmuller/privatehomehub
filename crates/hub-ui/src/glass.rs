@@ -330,8 +330,7 @@ fn either(radius: Pixels, glass: Glass, is_glass: fn(&App) -> bool) -> impl Into
 }
 
 fn paint_card(bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window, cx: &App) {
-    let c = &cx.style().colors;
-    window.paint_quad(quad(bounds, Corners::all(radius), c.card, px(1.), c.card_border, BorderStyle::Solid));
+    window.paint_quad(fill(bounds, cx.style().colors.card).corner_radii(radius));
 }
 
 /// What holds things together on a page, where there is nothing to see through glass. Put it in like [`glass`].
