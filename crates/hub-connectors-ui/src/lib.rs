@@ -1,4 +1,4 @@
-//! Connectors: MCP servers that people let their assistant use, such as the one of GitHub or Notion.
+//! Connectors: MCP servers that people let their assistant use, such as the one of Notion.
 //!
 //! - [`CONNECTORS`] is the page in the settings with all of them. Whoever types or pastes something there sees at once what
 //!   it leads to (`finder.rs`), and `add.rs` asks what is left to know.
@@ -33,6 +33,6 @@ pub use start::add_skill;
 pub const CONNECTORS: Section = Section::new("connectors", "Connectors", Icon::Named("link-place"), |window, cx| {
     cx.new(|cx| page::Page::new(window, cx)).into()
 })
-.about("Services your assistant can use, such as GitHub or Notion")
+.about("Services your assistant can use, such as Notion or Todoist")
 .setting()
 .parts(&[Part::of("Add connector", Icon::Add), Part::of("MCP servers", Icon::Server).titled("Add connector")]);

@@ -540,7 +540,9 @@ const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.id, above.
         coalesce(s.asks_first, above.asks_first, false) as asks_first,
         coalesce(s.about, '{}') as about, s.source,
         case when c.state = 'waiting' then (
-            select coalesce(a.waits_for->>'question', a.waits_for->>'summary', a.waits_for->>'what')
+            select coalesce(
+                a.waits_for->>'question', a.waits_for->>'summary', a.waits_for->>'what', a.waits_for->>'why'
+            )
             from calls a where a.conversation_id = c.id and a.state = 'waiting' and a.answer is null
                 and a.waits_for->>'device_id' is null
             order by a.position, a.id limit 1
@@ -687,6 +689,14 @@ impl Books {
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
     }
 
+    /// A conversation gets to know what was said in another one. If that used a website for which an AI was chosen, it is
+    /// this AI that goes on here as well, see [`Account::chosen_for_websites`](crate::account::Account).
+    pub async fn knows_from(&self, id: Uuid, other: Uuid) -> Result<()> {
+        let visits = "insert into website_visits (conversation_id, website_id)
+             select $1, website_id from website_visits where conversation_id = $2 on conflict do nothing";
+        sqlx::query(visits).bind(id).bind(other).execute(&self.pool).await.map(drop)
+    }
+
     /// Where a conversation works from now on, unless its project decides that.
     pub async fn set_workspace(&self, id: Uuid, computer: Option<&Computer>) -> Result<Talk> {
         sqlx::query("update conversations set workspace = $2 where id = $1")
@@ -728,6 +738,7 @@ impl Books {
         .bind(new.secrecy.groups())
         .fetch_one(&self.pool)
         .await?;
+        self.knows_from(id, parent).await?;
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
     }
 
@@ -1138,6 +1149,18 @@ impl Books {
         .await
     }
 
+    /// The calls that wait until the person has signed in to one of these websites.
+    pub async fn waiting_sign_ins(&self, sites: &[String]) -> Result<Vec<Uuid>> {
+        let sites: Vec<String> = sites.iter().map(|site| hub_sites::readable(site)).collect();
+        sqlx::query_scalar(
+            "select id from calls where state = 'waiting' and answer is null and waits_for->>'type' = 'sign_in'
+                 and waits_for->>'site' = any($1) order by began_at, id",
+        )
+        .bind(sites)
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// Conversations that go on when this computer has done something.
     pub async fn waiting_for(&self, device: Uuid) -> Result<Vec<Uuid>> {
         sqlx::query_scalar(
@@ -1195,10 +1218,26 @@ impl Books {
         sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).fetch_one(&self.pool).await
     }
 
+    pub async fn is_allowed_for_good(&self, key: &str) -> Result<bool> {
+        sqlx::query_scalar("select exists (select from permissions where key = $1 and conversation_id is null)")
+            .bind(key)
+            .fetch_one(&self.pool)
+            .await
+    }
+
     pub async fn allow(&self, key: &str, talk: Option<Uuid>) -> Result<()> {
         sqlx::query("insert into permissions (key, conversation_id) values ($1, $2) on conflict do nothing")
             .bind(key)
             .bind(talk)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Takes back what was allowed for good.
+    pub async fn disallow(&self, key: &str) -> Result<()> {
+        sqlx::query("delete from permissions where conversation_id is null and key = $1")
+            .bind(key)
             .execute(&self.pool)
             .await?;
         Ok(())

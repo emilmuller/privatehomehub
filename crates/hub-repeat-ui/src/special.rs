@@ -7,7 +7,8 @@ use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText};
 
 type OnPick = Rc<dyn Fn(&SpecialDay, &mut Window, &mut App)>;
 
-/// The catalogue of feasts, moon phases and other days that move around, as a list to pick from.
+/// The catalogue of feasts, moon phases and other days that move around, as a list to pick from. It stands in a
+/// [`FormGroup`](hub_ui::FormGroup), below the field for the search.
 pub fn list(
     days: &[SpecialDay],
     search: &str,
@@ -82,14 +83,5 @@ pub fn list(
                 .into_any_element(),
         );
     }
-    div()
-        .id("special-days")
-        .h(px(320.))
-        .scrolls()
-        .p(px(4.))
-        .rounded(style.metrics.control_radius)
-        .border_1()
-        .border_color(c.control_border)
-        .children(rows)
-        .into_any_element()
+    div().id("special-days").h(px(320.)).scrolls().p(px(4.)).children(rows).into_any_element()
 }

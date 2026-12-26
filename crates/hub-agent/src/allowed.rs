@@ -40,7 +40,7 @@ impl Personal for InTheBooks {
     fn allow(&self, user: Uuid, person: Uuid, key: String) -> BoxFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
             let agents = Agents(self.0.upgrade().context("The hub is being switched off")?);
-            Ok(agents.account(user, person).await?.books.allow(&key, None).await?)
+            Ok(agents.account(user, person).await?.allow(&key, None).await?)
         })
     }
 

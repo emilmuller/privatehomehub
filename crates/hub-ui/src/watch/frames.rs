@@ -72,15 +72,23 @@ pub(super) fn watch(cx: &App) {
     .detach();
 }
 
-/// The views that were built most often instead of being taken from the last picture, each with the most frequent reason.
+/// The views that were built most often instead of being taken from the last picture, each with its most frequent reasons.
+/// Small ones that have a few each can be many together, so it goes by how often the view was built for any of them.
 fn most_built(all: Vec<Built>) -> Vec<((&'static str, SharedString), usize)> {
-    let mut times = HashMap::<_, usize>::new();
+    let (mut views, mut times) = (HashMap::<_, usize>::new(), HashMap::<_, usize>::new());
     for Built { view, why } in all {
+        *views.entry(view).or_default() += 1;
         *times.entry((view, why)).or_default() += 1;
     }
-    let mut most: Vec<_> = times.into_iter().filter(|(_, times)| *times >= OFTEN_BUILT).collect();
-    most.sort_by_key(|(_, times)| Reverse(*times));
-    most.truncate(2 * MOST);
+    let mut most: Vec<_> = times.into_iter().filter(|((view, _), _)| views[view] >= OFTEN_BUILT).collect();
+    most.sort_by_key(|((view, _), times)| (Reverse(views[view]), *view, Reverse(*times)));
+    // The first few of each.
+    let mut last = ("", 0);
+    most.retain(|((view, _), _)| {
+        last = (view, if last.0 == *view { last.1 + 1 } else { 1 });
+        last.1 <= MOST
+    });
+    most.truncate(4 * MOST);
     most
 }
 

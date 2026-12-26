@@ -1,6 +1,6 @@
 # What is different here
 
-This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with ten changes. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
+This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with the changes below. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
 
 ## While something is dragged, only what changed is drawn again
 
@@ -55,6 +55,10 @@ Something that goes together with a posed element around it doesn't go in its ow
 
 `Entity::aside` lends an entity to a view that only takes a little out of it, and the view doesn't depend on the entity for it. The photos of the app share one store of pictures, and without this, each picture that arrived had every photo on the screen built again. Whoever takes something out that way has to be notified when just that changes. Both are in `src/app/entity_map.rs`, `src/app/context.rs` and `src/fast/dependencies.rs`.
 
+## A view with a fixed place is built on its own wherever it is
+
+An element can lay out what is inside it only once it knows how much room there is, such as a page that goes on behind the field at its lower end. gpui-fast had the whole view around such an element built again for whatever changed inside. With this change, a view in there that is `cached`, so that its place doesn't depend on what is in it, is built on its own. It is in `splice_layout` in `src/fast/splice.rs`.
+
 ## An element can tell something to everything inside it
 
 `Window::with_surroundings` tells a value to what is laid out and painted inside an element, and `Window::surroundings` asks for it, such as whether there is a toolbar above. It works like the text style: a view that is built on its own, while everything around it is drawn from the last frame, finds what was around it. With a global that is only set while the element draws, such a view would find nothing. It is in `src/fast/surroundings.rs`, and `splice.rs` and `retained.rs` keep it for each view.
@@ -81,7 +85,7 @@ Shapes in the designs of the assistant can be pressed. `ParsedSvg::bounds_of` in
 
 ## Why something is built
 
-With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, or what they read that changed. It is in `src/fast/why.rs`. `notify` and `request_animation_frame` are `#[track_caller]` for this.
+With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed, or why they couldn't be taken from the last frame around something in them. It is in `src/fast/why.rs`. `notify` and `request_animation_frame` are `#[track_caller]` for this.
 
 ## A press belongs to what is in front
 

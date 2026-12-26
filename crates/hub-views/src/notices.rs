@@ -1,6 +1,10 @@
 //! What needs somebody, in as few words as there is room for, and whether they should hear of it now.
 
-use hub_protocol::notices::Weight;
+use hub_protocol::{ai::Notification, notices::Weight};
+use hub_words::shortened;
+use hub_written::in_words;
+use jiff::Timestamp;
+use uuid::Uuid;
 
 /// The first sentence of a text that has more to say than there is room for. One alone is no text any more, and has no
 /// full stop.
@@ -17,6 +21,11 @@ pub fn in_short(text: &str) -> &str {
     }
 }
 
+/// How a message begins without its formatting, for three lines.
+pub fn beginning(text: &str) -> String {
+    shortened(&in_words(text), 88)
+}
+
 /// Whether somebody should hear of it at this hour, wherever they are. At night only danger wakes them, and the rest is
 /// still there in the morning.
 pub fn is_worth_a_sound(weight: Weight, hour: i8) -> bool {
@@ -25,6 +34,18 @@ pub fn is_worth_a_sound(weight: Weight, hour: i8) -> bool {
         Weight::Urgent => (7..22).contains(&hour),
         Weight::Matters | Weight::Note => false,
     }
+}
+
+/// What came while nothing on this device listened. `known` is what it has heard of since the app started, and
+/// everything until `old` was there before.
+pub fn missed(known: &[Notification], all: &[Notification], old: Timestamp) -> Vec<Uuid> {
+    let is_known = |id: Uuid| known.iter().any(|known| known.id == id);
+    let missed = all.iter().filter(|news| !news.read && news.created_at > old && !is_known(news.id));
+    missed.map(|news| news.id).collect()
+}
+
+pub fn newest(all: &[Notification]) -> Timestamp {
+    all.iter().map(|news| news.created_at).max().unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
 #[cfg(test)]
@@ -47,5 +68,28 @@ mod tests {
         let all = [Weight::Note, Weight::Matters, Weight::Urgent, Weight::Danger];
         assert_eq!(all.map(|weight| is_worth_a_sound(weight, 12)), [false, false, true, true]);
         assert_eq!(all.map(|weight| is_worth_a_sound(weight, 23)), [false, false, false, true]);
+    }
+
+    fn news(id: u128, at: i64, read: bool) -> Notification {
+        Notification {
+            id: Uuid::from_u128(id),
+            title: "I need an answer from you".into(),
+            text: "Which day suits you?".into(),
+            urgent: true,
+            conversation: None,
+            repeats: true,
+            about: None,
+            created_at: Timestamp::from_second(at).unwrap(),
+            read,
+        }
+    }
+
+    #[test]
+    fn what_came_while_the_computer_was_off_is_told_once() {
+        let all = [news(4, 40, false), news(3, 30, true), news(2, 20, false), news(1, 10, false)];
+        let missed = |known: &[Notification], old| missed(known, &all, Timestamp::from_second(old).unwrap());
+        assert_eq!(missed(&[], 10), [4, 2].map(Uuid::from_u128), "whatever they have read somewhere else is no news");
+        assert_eq!(missed(&all[..1], 10), [Uuid::from_u128(2)], "it was heard after something older had been missed");
+        assert!(missed(&[], newest(&all).as_second()).is_empty(), "they have just signed in, or were told already");
     }
 }

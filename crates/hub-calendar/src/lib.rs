@@ -23,7 +23,6 @@ mod series;
 mod store;
 mod suggest;
 mod undo;
-mod world;
 
 pub use homes::between_homes;
 pub use hub_contacts::Ties;
@@ -249,7 +248,7 @@ pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
     Store::open(home.clone(), audience).await?;
     home.leave_out_of_search(NOT_FOUND).await?;
     // It looks these up again when it needs them.
-    Ok(home.leave_out_of_changes(&["offered_calendars", "world_places"]).await?)
+    Ok(home.leave_out_of_changes(&["offered_calendars"]).await?)
 }
 
 /// What nobody looks for, or what only this program understands.

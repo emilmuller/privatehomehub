@@ -9,8 +9,8 @@ use hub_client::protocol::{
     connectors::{Connector, ConnectorState, NewConnector, Offer},
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
-    motion::Appears, open_dialog,
+    ActiveStyle, Button, CARD_EDGE, Field, FormGroup, Icon, Kind, Notice, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, form_words, motion::Appears, open_dialog,
 };
 
 use crate::{
@@ -187,16 +187,20 @@ impl Add {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .p(px(14.))
+                    .px(CARD_EDGE)
+                    .py(px(12.))
                     .rounded(style.metrics.card_radius)
                     .bg(style.colors.subtle_hover)
                     .child(point(Icon::Globe, where_it_goes(offer)))
                     .child(point(Icon::Shield, asks.into())),
             )
             .children(website.map(|website| div().flex().child(website)))
-            .child(Field::new(&self.name, "Name"))
-            .when(has_blanks, |this| this.child(self.blanks.clone()))
-            .child(div().flex().flex_col().gap(px(5.)).child(audience).child(div().text_caption(&style).child(means)))
+            .child(
+                FormGroup::new()
+                    .child(Field::new(&self.name, "Name"))
+                    .when(has_blanks, |this| this.child(self.blanks.clone()))
+                    .child(div().w_full().child(audience).child(form_words(means, cx))),
+            )
             .into_any_element()
     }
 

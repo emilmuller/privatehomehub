@@ -141,7 +141,7 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
         .w(px(400.))
         .max_h(px(420.))
         .overflow_y_scroll()
-        .p(px(14.))
+        .p(px(16.))
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -288,7 +288,7 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
 
     div()
         .w(px(330.))
-        .p(px(14.))
+        .p(px(16.))
         .flex()
         .flex_col()
         .gap(px(12.))

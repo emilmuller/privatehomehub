@@ -13,11 +13,30 @@ pub enum BrowserNews {
     Page { address: String, title: String },
     /// The assistant is about to press here, in the measures of the page.
     Pointer { x: f32, y: f32 },
+    /// How far somebody is with signing in here.
+    SignIn { is: SignInState },
     /// This page is closed or no longer in front, and nothing comes any more. Another one may be open already.
     Gone,
     /// From a newer hub.
     #[serde(other)]
     Unknown,
+}
+
+/// How far a sign-in is. The hub does the steps that it knows from the last time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInState {
+    /// They do it all themselves.
+    #[default]
+    ByHand,
+    /// The hub does the next steps.
+    Goes,
+    /// They have to go on, usually because only they know what to enter.
+    Theirs,
+    /// The page waits for something that isn't on it, such as an approval on a phone.
+    Waits,
+    /// They are signed in, and the page is about to close.
+    Done,
 }
 
 /// One piece of the stream.

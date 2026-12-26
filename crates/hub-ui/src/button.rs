@@ -3,7 +3,7 @@ use std::{mem::take, rc::Rc, time::Duration};
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Task, Window, anchored,
+    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Task, Window, anchored,
     deferred, div, point, px, relative, transparent_black,
 };
 
@@ -11,6 +11,7 @@ use crate::{
     ActiveStyle, Colors, Icon, StyledText,
     cancel::hears_escape,
     choose::floats,
+    dialog::is_in_dialog,
     focus::KeyboardFocus,
     frame::{page_width, tool_in_another},
     in_front::MARGIN,
@@ -27,7 +28,8 @@ pub enum Kind {
     Standard,
     /// No background until the pointer is over it.
     Subtle,
-    /// For what cannot be undone.
+    /// For what cannot be undone. It is red where somebody is asked, in a dialog or an alert. On a page it only leads to
+    /// that question, so it looks like every other button there, as on a Mac.
     Danger,
 }
 
@@ -245,6 +247,9 @@ impl RenderOnce for Button {
         if self.folds && self.icon.is_some() && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
             (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
         }
+        if self.kind == Kind::Danger && !is_in_dialog(window) {
+            self.kind = Kind::Standard;
+        }
         let style = cx.style();
         let c = &style.colors;
         let is_on_bar = self.in_toolbar && !self.is_quiet();
@@ -310,7 +315,7 @@ impl RenderOnce for Button {
         let lit = if quiet { rest } else { lit };
         let pressed = match self.kind {
             Kind::Primary => c.accent_pressed,
-            Kind::Danger => c.critical_control,
+            Kind::Danger => stronger(c.critical_control, 1.6),
             _ => c.control_pressed,
         };
 
@@ -395,6 +400,10 @@ fn asks(button: Stateful<Div>, id: ElementId, what: SharedString, window: &mut W
         .children(words)
 }
 
+fn stronger(ground: Hsla, times: f32) -> Hsla {
+    ground.alpha(ground.a * times)
+}
+
 fn surfaces(kind: Kind, is_disabled: bool, c: &Colors) -> [Surface; 2] {
     let none = transparent_black();
     if is_disabled {
@@ -404,7 +413,7 @@ fn surfaces(kind: Kind, is_disabled: bool, c: &Colors) -> [Surface; 2] {
         Kind::Primary => [(c.accent_ground, none), (c.accent_hover, none)],
         Kind::Standard => [(c.control, none), (c.control_hover, none)],
         Kind::Subtle => [(none, none), (c.subtle_hover, none)],
-        Kind::Danger => [(c.control, none), (c.critical_control, none)],
+        Kind::Danger => [(c.critical_control, none), (stronger(c.critical_control, 1.25), none)],
     }
 }
 
@@ -414,6 +423,7 @@ pub struct Link {
     id: ElementId,
     label: SharedString,
     on_click: OnClick,
+    in_text: bool,
 }
 
 impl Link {
@@ -422,7 +432,13 @@ impl Link {
         label: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), on_click: Rc::new(on_click) }
+        Self { id: id.into(), label: label.into(), on_click: Rc::new(on_click), in_text: false }
+    }
+
+    /// Stands for a name among other words, which can be too long for its place and goes on in the next line.
+    pub fn in_text(mut self) -> Self {
+        self.in_text = true;
+        self
     }
 }
 
@@ -436,10 +452,11 @@ impl RenderOnce for Link {
             .role(Role::Link)
             .aria_label(self.label.clone())
             .relative()
-            .flex_none()
+            .map(|this| if self.in_text { this.min_w_0() } else { this.flex_none() })
             .px(px(6.))
             .py(px(3.))
             .mx(px(-6.))
+            .when(self.in_text, |this| this.my(px(-3.)))
             .rounded(style.metrics.control_radius)
             .text_body(&style)
             .text_color(style.colors.accent_text)

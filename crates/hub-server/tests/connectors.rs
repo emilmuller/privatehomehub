@@ -228,7 +228,7 @@ async fn the_assistant_asks_for_the_first_sign_in_when_it_needs_a_service() {
     let ai = emil.ai();
     let chat = ai.start(&NewConversation::default()).await.unwrap().id;
     let call = say_and_wait(&ai, chat, "Open the notebook").await;
-    let Some(WaitsFor::SignIn { connector: waits, .. }) = &call.waits_for else { panic!("{call:#?}") };
+    let Some(WaitsFor::Connect { connector: waits, .. }) = &call.waits_for else { panic!("{call:#?}") };
     assert_eq!(*waits, connector.id);
     sign_in(&emil, &pretend, connector.id).await;
     let opened = last_result(&details(&ai, chat, ConversationState::Idle).await);
@@ -255,7 +255,7 @@ async fn conversations_go_on_by_themselves_after_signing_in_again() {
 
     pretend.forget_everybody();
     let call = say_and_wait(&ai, chat, "What do I have to do?").await;
-    let Some(WaitsFor::SignIn { connector: waits, name, .. }) = &call.waits_for else { panic!("{call:#?}") };
+    let Some(WaitsFor::Connect { connector: waits, name, .. }) = &call.waits_for else { panic!("{call:#?}") };
     assert_eq!((*waits, &**name), (connector.id, "Notebook"));
     sign_in(&emil, &pretend, connector.id).await;
     let done = details(&ai, chat, ConversationState::Idle).await;

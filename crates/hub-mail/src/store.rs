@@ -28,7 +28,7 @@ use crate::{
     digest::{Digest, Idea},
     doubts::is_scam,
     handing::is_handled,
-    history::{By, note, note_changes, note_elsewhere, states},
+    history::{By, note, note_changes, note_elsewhere, note_since, states},
     invitations::{keep_invite, set_aside, waits},
     inviting::keep_said,
     looks::wants_looks,
@@ -1528,6 +1528,7 @@ impl Store {
 
     pub async fn sorted(&self, sorted: &Sorted, looked_at: Timestamp, by: &By) -> Result<()> {
         let mut tx = self.pool.begin().await?;
+        let before = states(&mut tx, &[sorted.thread]).await?;
         let is_same: Option<(bool, bool)> = sqlx::query_as(
             // Only if nothing came meanwhile. What a person said about it counts more, and whoever answered is done.
             "update threads t set kind = case when kind_by_person then kind else $2 end, gist = nullif($3, ''),
@@ -1557,13 +1558,13 @@ impl Store {
         }
         if let Some((kind_by_person, to_answer)) = is_same {
             let did = [
-                (!kind_by_person).then_some(Did::Sorted(sorted.kind)),
-                to_answer.then_some(Did::NeedsReply(true)),
-                sorted.is_scam.then_some(Did::Suspected(true)),
+                (!kind_by_person).then_some((Did::Sorted(sorted.kind), Some(Change::Sort(sorted.kind)))),
+                to_answer.then_some((Did::NeedsReply(true), Some(Change::ToAnswer(true)))),
+                sorted.is_scam.then_some((Did::Suspected(true), None)),
             ];
-            let did: Vec<Did> = did.into_iter().flatten().collect();
-            let did = if did.is_empty() { vec![Did::Looked] } else { did };
-            note(&mut tx, &[sorted.thread], &by.did(did)).await?;
+            let did: Vec<_> = did.into_iter().flatten().collect();
+            let did = if did.is_empty() { vec![(Did::Looked, None)] } else { did };
+            note_since(&mut tx, &before, did, by).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -1958,12 +1959,12 @@ impl Store {
 
 /// See [`Store::change`].
 pub async fn change_all(tx: &mut PgConnection, threads: &[Uuid], changes: &[Change], by: &By) -> Result<()> {
-    let is_for_all = !by.is_rule() && changes.iter().any(|change| matches!(change, Change::Sort(_)));
+    let is_for_all = !by.means_only_these() && changes.iter().any(|change| matches!(change, Change::Sort(_)));
     let touched = if is_for_all { with_same_senders(tx, threads).await? } else { threads.to_vec() };
     let before = states(tx, &touched).await?;
     for change in changes {
         match change_one(tx, threads, *change, by).await {
-            Err(MailError::NotFound) if by.is_rule() => {}
+            Err(MailError::NotFound) if by.means_only_these() => {}
             done => done?,
         }
         refresh(tx, threads).await?;
@@ -2070,8 +2071,8 @@ async fn change_one(tx: &mut PgConnection, threads: &[Uuid], change: Change, by:
             .execute(&mut *tx)
             .await?;
         }
-        // A rule means these alone, and not everything else from the same people.
-        Change::Sort(kind) if by.is_rule() => {
+        // A rule means these alone, and not everything else from the same people. So does whoever undoes something.
+        Change::Sort(kind) if by.means_only_these() => {
             sqlx::query("update threads set kind = $2, kind_by_person = true where id = any($1)")
                 .bind(threads)
                 .bind(word(kind))

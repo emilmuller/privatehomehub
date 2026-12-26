@@ -26,23 +26,6 @@ pub struct Deed {
     pub request: Option<Uuid>,
 }
 
-/// What happened to all the mail of somebody without them, the newest first.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct MailActivity {
-    pub deeds: Vec<MailDeed>,
-    /// Ask for what was before this. `None` if there is no more.
-    pub next: Option<i64>,
-}
-
-/// One of them, with the conversation it happened to.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MailDeed {
-    pub thread: Uuid,
-    pub mailbox: Uuid,
-    pub subject: String,
-    pub deed: Deed,
-}
-
 /// Who did something to a conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "who", rename_all = "snake_case")]

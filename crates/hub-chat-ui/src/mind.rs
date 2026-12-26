@@ -16,21 +16,12 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Notice, Picked, Reachable, RightClickMenu, Segmented, StyledText, Tone,
-    edges, heading, page, row,
+    ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, LineAbove, Notice, Picked, Reachable, RightClickMenu, Segmented,
+    StyledText, Tone, edges, heading, page, row, section,
 };
 use uuid::Uuid;
 
-use crate::{
-    assistant::Assistant,
-    autonomy::HowMuch,
-    jobs::nothing,
-    naming::Naming,
-    setup::{self, OWN_MODELS, Setup},
-    skill,
-    uses::OwnUses,
-    websites::Websites,
-};
+use crate::{assistant::Assistant, autonomy::HowMuch, jobs::nothing, naming::Naming, skill, websites::Websites};
 
 pub const MIND: Section =
     Section::new(ASSISTANT_MAY, "Assistant", Icon::Assistant, |window, cx| Mind::of(window, cx).into())
@@ -41,8 +32,6 @@ pub const MIND: Section =
             Part::of("Signed-in websites", Icon::Globe).entered(|window, cx| Mind::enter(WEBSITES, window, cx)),
             Part::of("Memories", Icon::Notes).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
             Part::of("Skills", Icon::Idea).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
-            Part::of("Models by task", Icon::Chip).entered(|window, cx| Mind::enter(USES, window, cx)),
-            Part::of(OWN_MODELS, Icon::Key).entered(|window, cx| Mind::enter(USES, window, cx)),
         ]);
 
 pub struct Mind {
@@ -50,8 +39,6 @@ pub struct Mind {
     skills: Loaded<Vec<Skill>>,
     memos: Loaded<Vec<WikiMemo>>,
     how_much: Entity<HowMuch>,
-    uses: Entity<OwnUses>,
-    own_models: Entity<Setup>,
     permissions: Loaded<Vec<Permission>>,
     websites: Entity<Websites>,
     new_memo: Entity<InputState>,
@@ -60,11 +47,10 @@ pub struct Mind {
     _typing: Subscription,
 }
 
-const PARTS: [&str; 4] = ["Permissions", "Websites", "Memory", "Models"];
+const PARTS: [&str; 3] = ["Permissions", "Websites", "Memory"];
 const PERMISSIONS: usize = 0;
 const WEBSITES: usize = 1;
 const MEMORY: usize = 2;
-const USES: usize = 3;
 
 impl Mind {
     fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
@@ -92,8 +78,6 @@ impl Mind {
             skills: Loaded::Loading,
             memos: Loaded::Loading,
             how_much: cx.new(|cx| HowMuch::new(true, cx)),
-            uses: cx.new(OwnUses::new),
-            own_models: cx.new(|cx| Setup::new(setup::Place::Own, cx)),
             permissions: Loaded::Loading,
             websites: cx.new(|cx| Websites::new(window, cx)),
             new_memo,
@@ -106,6 +90,7 @@ impl Mind {
         cx.subscribe(&listening, |this, _, event, cx| match event {
             AiEvent::Reload => this.load(cx),
             AiEvent::SkillsChanged => this.load_skills(cx),
+            AiEvent::PermissionsChanged => this.load_permissions(cx),
             _ => {}
         })
         .detach();
@@ -116,6 +101,10 @@ impl Mind {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.load_skills(cx);
         self.load_memos(cx);
+        self.load_permissions(cx);
+    }
+
+    fn load_permissions(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         Loaded::fetch(cx, |this: &mut Self| &mut this.permissions, async move { ai.permissions().await });
     }
@@ -246,7 +235,7 @@ impl Mind {
             Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
         });
         let memos = self.memos.show(cx, |all| {
-            let rows = all.iter().map(|memo| {
+            let rows = all.iter().enumerate().map(|(index, memo)| {
                 let id = memo.id;
                 let when = capital(&ago(memo.at));
                 let when =
@@ -256,11 +245,10 @@ impl Mind {
                     .items_center()
                     .gap(px(12.))
                     .min_h(px(44.))
-                    .pl(px(20.))
-                    .pr(px(10.))
+                    .pl(CARD_EDGE)
+                    .pr(px(6.))
                     .py(px(6.))
-                    .border_b_1()
-                    .border_color(c.divider)
+                    .when(index > 0, |this| this.line_above(&style))
                     .child(
                         div()
                             .flex_1()
@@ -274,11 +262,10 @@ impl Mind {
                     )
             });
             let field = Field::new(&self.new_memo, "Add a memory").bare();
-            Card::new()
-                .flush()
-                .children(rows.collect::<Vec<_>>())
-                .child(div().px(px(20.)).py(px(12.)).child(field))
-                .into_any_element()
+            let rows: Vec<_> = rows.collect();
+            let field =
+                div().px(CARD_EDGE).py(px(10.)).when(!rows.is_empty(), |this| this.line_above(&style)).child(field);
+            Card::new().flush().children(rows).child(field).into_any_element()
         });
         div()
             .flex()
@@ -301,22 +288,9 @@ impl Mind {
                     .child(Button::new("open-wiki", "Open wiki").on_click(|_, _, cx| go_to("wiki", cx))),
             )
             .child(memos)
-            .child(div().h(px(10.)))
-            .child(heading("Skills", "Instructions your assistant writes for itself and keeps improving.", cx))
-            .child(skills)
-            .into_any_element()
-    }
-
-    /// Which model does what for whoever looks at it.
-    fn uses(&self, cx: &Context<Self>) -> AnyElement {
-        let words = "A local model keeps what it reads in your home.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(heading("Models by task", words, cx))
-            .child(self.uses.clone())
-            .child(self.own_models.clone())
+            .child(
+                section("Skills", "Instructions your assistant writes for itself and keeps improving.", cx).child(skills),
+            )
             .into_any_element()
     }
 
@@ -327,15 +301,9 @@ impl Mind {
                         something permanently.";
         let always = "Your assistant asks before it shares anything private. Permissions you choose to always allow are \
                       listed here.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(heading("Autonomy", autonomy, cx))
+        section("Autonomy", autonomy, cx)
             .child(self.how_much.clone())
-            .child(div().h(px(10.)))
-            .child(heading("Always allowed", always, cx))
-            .child(self.allowed(cx))
+            .child(section("Always allowed", always, cx).child(self.allowed(cx)))
             .into_any_element()
     }
 
@@ -374,7 +342,6 @@ impl Render for Mind {
         let shown = match self.part {
             PERMISSIONS => self.may(cx),
             WEBSITES => self.websites.clone().into_any_element(),
-            USES => self.uses(cx),
             _ => self.knowledge(cx),
         };
         let body = div()
@@ -385,6 +352,6 @@ impl Render for Mind {
             .child(div().flex().child(parts))
             .children(self.trouble())
             .child(shown);
-        page("mind", "Assistant", "Name, permissions, websites, memory and models.", body, cx)
+        page("mind", "Assistant", "Name, permissions, websites and memory.", body, cx)
     }
 }

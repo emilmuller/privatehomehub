@@ -155,7 +155,7 @@ pub async fn answered(account: &Account, talk: Uuid, answer: Option<&Answer>) ->
     let wants_it = said == button;
     if wants_it {
         // They have read what it is about to do.
-        account.books.allow(tools::WRITE_HOME, Some(talk)).await?;
+        account.allow(tools::WRITE_HOME, Some(talk)).await?;
     }
     // It goes on with what they said, like after any other message, and with all its tools.
     let letter = NewLetter { notice: false, ..NewLetter::notice(Origin::Person, said.to_owned(), true) };

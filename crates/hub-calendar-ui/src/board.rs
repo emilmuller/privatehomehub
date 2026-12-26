@@ -16,11 +16,14 @@ use hub_client::protocol::{
     weather::Forecast,
 };
 use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tick, daylight::Daylight, high, pt, region};
-use hub_views::hours::{Place, Scale, Side, arrange, hour_on, span};
+use hub_views::{
+    calendar::{ahead::done, plans::Plan},
+    hours::{Place, Scale, Side, arrange, hour_on, span},
+};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{Everybody, Plan, Tint, done, open_event, when};
+use crate::{Everybody, Tint, open_event, when};
 
 /// One line of things that are on, and what is drawn of it.
 fn lane() -> f32 {

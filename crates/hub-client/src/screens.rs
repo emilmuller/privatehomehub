@@ -18,7 +18,7 @@ impl Session {
     pub async fn screen(&self, id: Uuid, touch: &Touch) -> Result<Look, Error> {
         let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
         let path = format!("/screens/{id}");
-        if touch.act.is_none() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
+        if touch.only_looks() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
     }
 
     /// A file of a library that a program on this device imports, by its place in `OnDevice::libraries`.

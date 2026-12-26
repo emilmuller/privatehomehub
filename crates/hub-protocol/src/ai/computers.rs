@@ -57,6 +57,9 @@ pub struct ComputerCall {
     #[serde(default)]
     pub answer: Uuid,
     pub folder: String,
+    /// Whether it only gets to reach that folder, because nobody was asked. Only for what runs programs.
+    #[serde(default)]
+    pub in_sandbox: bool,
     pub name: String,
     pub input: Value,
 }
@@ -103,6 +106,9 @@ pub struct AboutComputer {
     pub programs: Vec<String>,
     /// Whether Python can run there in a way that it only reaches the folder of its conversation. Nobody has to allow that.
     pub has_sandbox: bool,
+    /// Whether commands can run there in a sandbox as well. They reach the folder, installed programs, and the places
+    /// where packages come from.
+    pub has_sandbox_for_commands: bool,
     /// Whether every conversation gets a folder there when it needs one. Otherwise only those have one for which the person
     /// has chosen it.
     pub is_for_every_chat: bool,

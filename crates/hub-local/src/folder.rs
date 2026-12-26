@@ -8,13 +8,13 @@ use hub_agent_files::{
     skill,
 };
 use hub_client::protocol::ai::computer::{LaterRules, Rules, Skill, Surroundings};
+use hub_shell::shell_name;
 use ignore::WalkBuilder;
 
 use crate::{
     about::{programs, system},
     files::short,
     place::{inside, name, walk},
-    shell::Shell,
 };
 
 /// Longer rules cost more at every step than they help.
@@ -78,7 +78,7 @@ pub fn look_around(folder: &Path) -> Result<Surroundings, String> {
     }
     skills.truncate(MOST_SKILLS);
     Ok(Surroundings {
-        system: format!("{} ({}). Commands run in {}.", system(), std::env::consts::ARCH, Shell::here().name()),
+        system: format!("{} ({}). Commands run in {}.", system(), std::env::consts::ARCH, shell_name()),
         programs: programs(),
         files,
         branch: branch(&root),

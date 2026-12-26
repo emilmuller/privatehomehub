@@ -1,14 +1,14 @@
 //! The services and computers that the models run on: their addresses, their keys, and how they are.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, Context, div, px};
+use gpui_kit::{Anchor, Context, Window, div, px};
 use hub_accounts_ui::service_tile;
 use hub_app::{Account, online, words::capital};
 use hub_client::protocol::ai::{Absence, AiProvider, AiSettings};
-use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, in_order, menu, row};
-use hub_views::models;
+use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, Sure, in_order, menu, row, section};
+use hub_views::models::{self, sources::runs_at_home, troubles::in_words};
 
-use super::{Place, Setup, heading, models::in_words};
+use super::{Place, Setup};
 
 /// What can be done with one of them.
 enum Do {
@@ -92,7 +92,7 @@ impl Setup {
                         Do::Open(page) => cx.open_url(page),
                         Do::SignIn => this.sign_in_again(&provider, window, cx),
                         Do::Renew => this.renew(provider, window, cx),
-                        Do::Remove => this.change(|settings| remove(settings, &provider), cx),
+                        Do::Remove => Self::ask_to_remove(provider, window, cx),
                     });
                 },
             );
@@ -100,14 +100,23 @@ impl Setup {
             (provider.name.clone(), row(front, provider.name.clone(), about, actions, index == 0, cx))
         });
         let rows: Vec<_> = rows.collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .when(self.place == Place::Page, |all| {
-                all.child(heading("Providers", "The services and computers that run your models.", cx))
-            })
-            .child(Card::new().flush().child(in_order("providers", px(0.), rows)))
+        let part = match self.place == Place::Page {
+            true => section("Providers", "The services and computers that run your models.", cx),
+            false => div(),
+        };
+        part.child(Card::new().flush().child(in_order("providers", px(0.), rows)))
+    }
+
+    fn ask_to_remove(provider: AiProvider, window: &mut Window, cx: &mut Context<Self>) {
+        let is_account = provider.account.is_some();
+        let title = if is_account { "Sign out of" } else { "Remove" };
+        let title = format!("{title} {}?", provider.name);
+        let words = "Its models are removed too. Tasks that use them switch to the default model.";
+        let then = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            this.change(|settings| remove(settings, &provider), cx);
+        };
+        let act = if is_account { "Sign out" } else { "Remove" };
+        Sure::lose(title, words, act, Sure::then(then, window, cx), window, cx);
     }
 
     /// Somebody has paid, or something runs again.
@@ -126,11 +135,6 @@ impl Setup {
         .detach();
         cx.notify();
     }
-}
-
-/// Nothing outside of the home can be reached without encryption.
-pub(super) fn runs_at_home(provider: &AiProvider) -> bool {
-    provider.address.as_ref().is_some_and(|address| address.starts_with("http://"))
 }
 
 fn remove(settings: &mut AiSettings, provider: &AiProvider) {

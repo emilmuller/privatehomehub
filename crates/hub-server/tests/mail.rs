@@ -15,7 +15,7 @@ use hub_client::{
     protocol::{
         Audience, Destination, ProblemCode,
         accounts::{NewAccount, Part, Places},
-        activity::{Filter, Item, State},
+        activity::{Area, By, Filter, Item, State},
         calendar::{
             CalendarContent, DeleteEvent, EditEvent, Event, EventDetails, EventStatus, Guest as Coming, Reply, Scope,
             When,
@@ -60,7 +60,11 @@ async fn within<T>(what: &str, mut look: impl FnMut() -> BoxFuture<'static, Opti
 }
 
 /// Waits until the conversations at a place are like this.
-async fn threads(session: &Session, place: Place, fits: fn(&[ThreadLine]) -> bool) -> Vec<ThreadLine> {
+async fn threads(
+    session: &Session,
+    place: Place,
+    fits: impl Fn(&[ThreadLine]) -> bool + Copy + Send + 'static,
+) -> Vec<ThreadLine> {
     let session = session.clone();
     within("what should be in the list", move || {
         let session = session.clone();
@@ -361,12 +365,38 @@ async fn the_history_says_who_did_what() {
     let trash = Did::Moved { role: Some(FolderRole::Trash), name: "Trash".into() };
     assert_eq!(done.did, [Did::Labeled { name: "Shopping".into(), on: true }, trash]);
 
-    // All of it together leaves out what Emil did, and nobody else sees any of it.
-    let all = emil.mail_activity(None).await.unwrap();
-    let subjects: Vec<_> = all.deeds.iter().map(|one| one.subject.as_str()).collect();
-    assert_eq!((&subjects[..], all.next), (&["sale", "dinner", "prize"][..], None));
+    // It is in Activity too, where each conversation can be undone, and nobody else sees any of it.
+    let rules = within("The rule in Activity", || {
+        let emil = emil.clone();
+        Box::pin(async move { mail_activity(&emil).await.into_iter().find(|item| item.title.contains("rules")) })
+    })
+    .await;
+    assert_eq!((rules.by, rules.audience), (By::Hub, Audience::Private));
+    assert_eq!(rules.changes.len(), 1, "{rules:?}");
+    let change = &rules.changes[0];
+    assert_eq!((change.things[0].name.as_str(), change.can_undo, &change.undone), ("sale", true, &None));
+    let organized = mail_activity(&emil).await.into_iter().find(|item| item.title == "Organized email").unwrap();
+    assert_eq!(organized.by, By::Person);
+    let named: Vec<&str> = organized.changes.iter().flat_map(|one| &one.things).map(|one| one.name.as_str()).collect();
+    assert_eq!(named, ["dinner"], "What they read is left out: {organized:?}");
+    assert!(emil.activity_in(Some(Area::Calendar), None, Filter::Everything).await.unwrap().items.is_empty());
     assert!(anna.mail_history(sale_id).await.is_err());
-    assert_eq!(anna.mail_activity(None).await.unwrap(), MailActivity::default());
+    assert_eq!(mail_activity(&anna).await, []);
+    assert!(anna.undo_change(change.id).await.is_err());
+
+    emil.undo_change(change.id).await.unwrap();
+    let back = threads(&emil, INBOX, move |found| found.iter().any(|one| one.id == sale_id)).await;
+    assert!(back.iter().find(|one| one.id == sale_id).unwrap().labels.is_empty());
+    assert!(emil.change(change.id).await.unwrap().undone.is_some());
+    assert!(emil.undo_change(change.id).await.is_err(), "It is undone already.");
+    emil.redo_change(change.id).await.unwrap();
+    let again = threads(&emil, Place::Trash, move |found| found.iter().any(|one| one.id == sale_id)).await;
+    assert_eq!(again.iter().find(|one| one.id == sale_id).unwrap().labels, [label.id]);
+    assert!(emil.change(change.id).await.unwrap().undone.is_none());
+
+    // What happened to it since stays as it is.
+    emil.change_mail(vec![sale_id], Change::Label { label: label.id, on: false }).await.unwrap();
+    assert!(emil.undo_change(change.id).await.is_err());
     hub.running.stop().await.unwrap();
 }
 
@@ -997,6 +1027,11 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
 }
 
 /// Waits until the hub says this about what it did, on the page Activity.
+/// Mail's part of Activity.
+async fn mail_activity(session: &Session) -> Vec<Item> {
+    session.activity_in(Some(Area::Mail), None, Filter::Everything).await.unwrap().items
+}
+
 async fn activity(session: &Session, title: &'static str, state: State) -> Item {
     let session = session.clone();
     within(title, move || {

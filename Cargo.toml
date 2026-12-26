@@ -14,6 +14,7 @@ publish = false
 hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
 hub-accounts-ui = { path = "crates/hub-accounts-ui" }
+hub-activity-ui = { path = "crates/hub-activity-ui" }
 hub-agent-files = { path = "crates/hub-agent-files" }
 hub-calls-ui = { path = "crates/hub-calls-ui" }
 hub-calls = { path = "crates/hub-calls" }
@@ -135,6 +136,7 @@ hub-runner-ui = { path = "crates/hub-runner-ui" }
 hub-astronomy = { path = "crates/hub-astronomy" }
 hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
+hub-shell = { path = "crates/hub-shell" }
 hub-sites = { path = "crates/hub-sites" }
 hub-skills = { path = "crates/hub-skills" }
 hub-sound = { path = "crates/hub-sound" }
@@ -198,6 +200,7 @@ css-inline = { version = "1.0.2", default-features = false }
 croner = { version = "5.1.1", default-features = false, features = ["std", "jiff"] }
 data-encoding = "2.11.1"
 dirs = "7.0.0"
+flatbuffers = "26.12.11"
 flate2 = "1.1.11"
 embed-resource = "3"
 emojis = "0.9.1"

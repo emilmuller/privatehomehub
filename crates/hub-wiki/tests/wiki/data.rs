@@ -10,7 +10,7 @@ use hub_protocol::{
     wiki_data::LiveBlock,
 };
 use hub_web::ApiError;
-use hub_wiki::{Data, Viewing, Wrong};
+use hub_wiki::{Data, Viewing, Visit, Wrong};
 
 use super::*;
 
@@ -30,6 +30,7 @@ impl Data for Tables {
     fn look<'a>(
         &'a self,
         viewing: &'a Viewing,
+        _: Visit,
         block: LiveBlock<'a>,
         _: Touch,
     ) -> BoxFuture<'a, Result<Look, ApiError>> {
@@ -88,9 +89,10 @@ async fn a_page_shows_what_the_databases_say() {
     assert_eq!(shown.values[0].is, WikiValueNow::Text("all services".into()));
     assert_eq!(shown.in_words(&shown.lines[0].text), "Serviced on all services");
     let block = shown.lines[1].number;
-    let look = wiki.look(boiler.card.id, block, Touch::default(), Some(ANNA)).await.unwrap();
+    let anna = Visit { page: boiler.card.id, user: ANNA, person: ANNA };
+    let look = wiki.look(anna, block, Touch::default()).await.unwrap();
     assert_eq!(look.say.as_deref(), Some("all services"));
-    assert!(wiki.look(boiler.card.id, shown.lines[0].number, Touch::default(), Some(ANNA)).await.is_err());
+    assert!(wiki.look(anna, shown.lines[0].number, Touch::default()).await.is_err());
     let on_pages = wiki.on_pages().await.unwrap();
     assert_eq!(on_pages.iter().map(|one| one.page.as_str()).collect::<Vec<_>>(), ["Boiler", "Boiler"]);
 

@@ -16,6 +16,7 @@ use crate::{family::Family, files, pretend_ai::Say};
 
 const GARAGE: (&str, &str) = ("Lars at Fjord Garage", "lars@fjordgarage.example");
 const PARCELS: (&str, &str) = ("Nordpost", "no-reply@nordpost.example");
+const CLINIC: (&str, &str) = ("Fjord Clinic", "no-reply@fjordclinic.example");
 const SOUPS: (&str, &str) = ("The Slow Kitchen", "hello@slowkitchen.example");
 
 const TICKETS: &str = "Itinerary Lisbon.pdf";
@@ -26,6 +27,7 @@ const PARCEL: &str = "Your parcel is ready for pickup";
 const DECISIONS: &[(&str, &str, &str, &str, &str)] = &[
     ("Our flights to Lisbon", "work", "Has flights for your calendar", "", ""),
     ("Your car is ready", "work", "Needs to know when you pick it up", "", ""),
+    ("New letter from Fjord Clinic", "work", "A letter to read for you", "", ""),
     (PARCEL, "nothing", "You don't want to be notified about parcels", "", ""),
     ("Twenty soups for January", "nothing", "Only recipes, nothing to do", "", ""),
     (
@@ -79,6 +81,17 @@ const LETTERS: &[Letter] = &[
         at: (0, 0, 12),
         text: "Hi Bob,\n\nThe brakes are done and the car is ready. We are open until 17:00 today and from 8:00 on \
                Monday. When will you pick it up? Then I'll have it in front of the door.\n\nLars",
+        is_new: true,
+        ..EMPTY
+    },
+    Letter {
+        talk: "clinic",
+        from: CLINIC,
+        to: &[BOB],
+        subject: "New letter from Fjord Clinic",
+        at: (0, 0, 8),
+        text: "Hello Bob,\n\nYou have received a new letter. Log in to Fjord Clinic to read it.\n\nYou can't reply to \
+               this email.",
         is_new: true,
         ..EMPTY
     },

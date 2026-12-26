@@ -1,4 +1,3 @@
-mod activity;
 mod appearance;
 mod background;
 mod customize;
@@ -14,7 +13,6 @@ mod security;
 mod updates;
 mod your_home;
 
-pub use activity::ACTIVITY;
 pub use appearance::APPEARANCE;
 pub use background::BACKGROUND;
 pub use customize::CUSTOMIZE;

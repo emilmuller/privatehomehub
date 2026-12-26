@@ -95,7 +95,6 @@ GET /files/{id}/tags
 GET /files/{id}/talk
 GET /folders
 GET /mail/about-address
-GET /mail/activity
 GET /mail/drafts/{id}
 GET /mail/mails/{id}/files
 GET /mail/mails/{id}/files/{index}
@@ -122,7 +121,6 @@ GET /photos/wall
 GET /screens
 GET /trash
 GET /wiki
-GET /wiki/history
 GET /wiki/instructions
 GET /wiki/memos
 GET /wiki/questions
@@ -255,7 +253,7 @@ POST /wiki/{of}/pages/{id}/versions/{version}
 DELETE /wiki/{of}/questions/{id}
 POST /wiki/{of}/sources
 
-# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public, and answers to the questions of the AI itself
+# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public, skills from elsewhere, and answers to the questions of the AI itself
 POST /accounts
 POST /accounts/begin
 POST /accounts/find
@@ -273,6 +271,7 @@ GET /ai/own/troubles
 GET,PUT /ai/sees
 GET,DELETE /ai/troubles
 POST /ai/websites
+PATCH /ai/websites/{id}
 POST /ai/websites/{id}/cancel
 POST /ai/websites/{id}/done
 POST /apps
@@ -315,6 +314,10 @@ POST /emergency-access/contacts/{person}/deny
 POST,DELETE /emergency-access/to/{person}
 GET,POST,PUT /features/{id}/issue
 GET /features/{id}/similar
+POST /packages/look
+POST /packages/open
+GET /packages/{id}
+GET /packages/{id}/file
 GET,POST /passkeys
 POST /passkeys/finish
 PATCH,DELETE /passkeys/{id}

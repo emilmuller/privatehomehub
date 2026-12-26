@@ -58,7 +58,7 @@ fn says(asked: &Asked, note: &Post) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::{Note, NoteEnd, Talk, Who};
+    use hub_protocol::{Audience, Note, NoteEnd, Talk, Who};
     use jiff::{Timestamp, tz::TimeZone};
     use uuid::Uuid;
 
@@ -72,6 +72,7 @@ mod tests {
             photos: vec![],
             at: at.parse().unwrap(),
             edited: false,
+            audience: Audience::Home,
             homes: vec![],
             is_mine: false,
             is_new: false,

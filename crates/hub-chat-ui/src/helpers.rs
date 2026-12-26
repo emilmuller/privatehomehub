@@ -5,18 +5,23 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, online, show};
+use hub_app::{
+    Account, Loaded, online, show,
+    words::{dollars, many},
+};
 use hub_client::protocol::ai::{AiEvent, Conversation, ConversationKind, ConversationState, Helper};
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Icon, Scrolls, StyledText, dialog_content, high, open_one_beside, smooth,
 };
+use hub_views::{
+    conversation::{acts::time, conversation_of},
+    models::effort_name,
+};
 use uuid::Uuid;
 
 use crate::{
-    acts::{counted, time},
-    assistant::{Assistant, Trouble, conversation_of},
+    assistant::{Assistant, Trouble},
     composer::WIDEST,
-    made::{effort_name, price},
     page::{Page, thing_of},
 };
 
@@ -183,7 +188,7 @@ impl Helpers {
         let took = time((helper.milliseconds + since) / 1000 * 1000);
         let model = helper.by.as_ref().map(|by| format!("{}, {}", by.name, effort_name(helper.effort)));
         let place = chat.computer.as_ref().map_or("Hub".to_owned(), |computer| computer.name.clone());
-        let cost = (helper.dollars > 0.).then(|| price(helper.dollars));
+        let cost = (helper.dollars > 0.).then(|| dollars(helper.dollars));
         let facts: Vec<String> = [Some(place), model, Some(took), cost].into_iter().flatten().collect();
         let stop = is_busy(helper).then(|| {
             Button::icon_only(("stop-helper", number), Icon::Named("stop"), "Stop").on_click(cx.listener(
@@ -258,10 +263,10 @@ impl Render for Helpers {
         let c = &style.colors;
         let count = self.all().len();
         let busy = self.all().iter().filter(|one| is_busy(one)).count();
-        let dollars: f64 = self.all().iter().map(|one| one.dollars).sum();
+        let spent: f64 = self.all().iter().map(|one| one.dollars).sum();
         let head = (count > 1).then(|| {
             let is_folded = self.is_folded;
-            let cost = (dollars > 0.).then(|| price(dollars));
+            let cost = (spent > 0.).then(|| dollars(spent));
             let words: Vec<String> = [Some(format!("{busy} of {count} working")), cost].into_iter().flatten().collect();
             div()
                 .id("fold-helpers")
@@ -318,9 +323,9 @@ impl Whole {
 impl Render for Whole {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lines = self.0.update(cx, |helpers, cx| helpers.lines(cx));
-        let dollars: f64 = self.0.read(cx).all().iter().map(|one| one.dollars).sum();
+        let spent: f64 = self.0.read(cx).all().iter().map(|one| one.dollars).sum();
         let style = cx.style();
-        let words = [Some(counted(lines.len(), "helper")), (dollars > 0.).then(|| price(dollars))];
+        let words = [Some(many(lines.len(), "helper", "helpers")), (spent > 0.).then(|| dollars(spent))];
         let words = words.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let head = div().px(px(14.)).text_caption(&style).text_color(style.colors.text_tertiary).child(words);
         let list = div().flex().flex_col().gap(px(2.)).pb(px(8.)).child(head).children(lines);
@@ -331,7 +336,7 @@ impl Render for Whole {
 impl Page {
     /// The helpers of the open chat, for as long as one of them works.
     pub(crate) fn helpers_now(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let chat = self.open_id(cx)?;
+        let chat = self.open_id()?;
         if self.helpers.as_ref().is_none_or(|helpers| helpers.read(cx).of != chat) {
             let helpers = cx.new(|cx| Helpers::new(chat, cx));
             cx.observe(&helpers, |_, _, cx| cx.notify()).detach();

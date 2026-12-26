@@ -29,7 +29,6 @@ serde.workspace = true
 serde_json.workspace = true
 sys-locale.workspace = true
 tracing.workspace = true
-unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
@@ -54,6 +53,7 @@ windows = { workspace = true, features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem",
 ] }
+windows-core.workspace = true
 windows-registry.workspace = true
 
 [lints]
