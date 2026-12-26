@@ -3,8 +3,9 @@ use std::{collections::BTreeMap, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
-use hub_app::{OtherHomes, ToShare, audiences, faces, hide_shared, seen_by, seen_by_icon, share};
+use hub_app::{Circles, OtherHomes, ToShare, audiences, faces, group_deeds, hide_shared, seen_by, seen_by_icon, share};
 use hub_client::protocol::{
+    Audience, Circle,
     calendar::{Calendar, CalendarContent},
     homes::CALENDARS,
 };
@@ -39,15 +40,20 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     let is_theirs = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Shared { .. });
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
     let mut groups: Vec<AnyElement> = Vec::new();
-    let mut kinds: Vec<(SharedString, Icon, Option<AnyElement>, Vec<&Calendar>)> = Vec::new();
+    // What each of them is called, and the menu of a group.
+    let mut kinds: Vec<(SharedString, Icon, Option<AnyElement>, Option<Circle>, Vec<&Calendar>)> = Vec::new();
     for audience in audiences(cx) {
         let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
         let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
         let faces = faces(audience, 14., style.colors.window, cx).map(IntoElement::into_any_element);
-        kinds.push((seen_by(audience, cx), seen_by_icon(audience), faces, seen));
+        let group = match audience {
+            Audience::Circle(id) => Circles::groups(cx).find(|group| group.id == id).cloned(),
+            _ => None,
+        };
+        kinds.push((seen_by(audience, cx), seen_by_icon(audience), faces, group, seen));
     }
     let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
-    kinds.push(("Combined".into(), Icon::Eye, None, combined));
+    kinds.push(("Combined".into(), Icon::Eye, None, None, combined));
     // After our own, those of each home that shares some.
     let mut theirs: BTreeMap<(SharedString, Uuid), Vec<&Calendar>> = BTreeMap::new();
     for calendar in page.calendars.iter() {
@@ -55,8 +61,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
             theirs.entry((OtherHomes::name(home, cx), home)).or_default().push(calendar);
         }
     }
-    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, Icon::Named("homes"), None, list)));
-    for (name, icon, faces, list) in kinds {
+    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, Icon::Named("homes"), None, None, list)));
+    for (index, (name, icon, faces, group, list)) in kinds.into_iter().enumerate() {
         if list.is_empty() {
             continue;
         }
@@ -69,6 +75,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                 .gap(px(1.))
                 .child(
                     div()
+                        .id(("kind", index))
+                        .when_some(group, |this, group| this.right_click_menu(move |_, _| group_deeds(&group, false)))
                         .flex()
                         .items_center()
                         .gap(px(6.))

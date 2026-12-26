@@ -5,7 +5,7 @@ use gpui_kit::{AnyElement, AnyView, App, Context, Entity, FontWeight, Role, Shar
 use hub_app::{Loaded, words};
 use hub_client::{
     Error, Session,
-    protocol::{File, FileKind, ProblemCode, WallPhoto, screens::Part},
+    protocol::{Audience, File, FileKind, ProblemCode, WallPhoto, screens::Part},
 };
 use hub_elements_ui::Live;
 use hub_ui::{ActiveStyle, Style, StyledText};
@@ -36,10 +36,31 @@ pub fn element(part: &Part, _: &mut Window, cx: &mut Context<Live>) -> Option<An
 
 /// The newest photos that somebody is in.
 pub fn photos_of(person: Uuid, cx: &mut App) -> Entity<Shown> {
+    shown(true, move |session| async move { session.photos_of(person, 0).await }, cx)
+}
+
+/// The newest photos that can be seen by a group, or by whoever else.
+pub fn photos_in(space: Audience, cx: &mut App) -> Entity<Shown> {
+    shown(true, move |session| async move { session.photos(Some(space), None).await }, cx)
+}
+
+/// What lies in the files of a group, or of whoever else, the newest first.
+pub fn files_in(space: Audience, cx: &mut App) -> Entity<Shown> {
+    let fetch = move |session: Session| async move {
+        let mut files = session.files(space, None, 0).await?;
+        files.sort_by_key(|file| std::cmp::Reverse(file.added_at));
+        Ok(files)
+    };
+    shown(false, fetch, cx)
+}
+
+fn shown<F>(is_photos: bool, fetch: impl Fn(Session) -> F + Clone + 'static, cx: &mut App) -> Entity<Shown>
+where
+    F: Future<Output = Result<Vec<File>, Error>> + Send + 'static,
+{
     cx.new(|cx| {
-        let fetch = move |session: Session| async move { session.photos_of(person, 0).await };
         Loaded::follow(cx, &["files"], |this: &mut Shown| &mut this.files, fetch);
-        Shown { title: None, is_photos: true, files: Loaded::Loading, pictures: follow(cx) }
+        Shown { title: None, is_photos, files: Loaded::Loading, pictures: follow(cx) }
     })
 }
 
@@ -74,6 +95,11 @@ impl Shown {
     /// Whether there is nothing to show, or not yet.
     pub fn is_empty(&self) -> bool {
         self.files.ready().is_none_or(Vec::is_empty)
+    }
+
+    /// Whether the hub has said that there is nothing.
+    pub fn has_nothing(&self) -> bool {
+        self.files.ready().is_some_and(Vec::is_empty)
     }
 
     fn lines(&self, files: &[File], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

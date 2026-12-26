@@ -5,6 +5,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 ## 0.4.0
 
 - The first release: calendar, to-do lists, messages, calls, photos, files, mail, posts, map, weather, wiki and the assistant.
+- Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - Meeting links, so that people without an account can join a call in their browser.
 - Automatic updates for the hub and the app.
 - Backgrounds and call effects are downloaded the first time you use them.

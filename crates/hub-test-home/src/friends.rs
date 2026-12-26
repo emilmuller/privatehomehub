@@ -114,7 +114,8 @@ async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path
     // The page itself is one that every home has, and this list is what they take along together.
     if let Some(packing) = kari.screens().await?.into_iter().find(|screen| screen.name == "Packing") {
         let act = async |state: &Map<String, Value>, action: &str, with: Value| {
-            let doing = Doing { action: action.into(), with: serde_json::from_value(with)?, values: Map::new(), of: None };
+            let doing =
+                Doing { action: action.into(), with: serde_json::from_value(with)?, values: Map::new(), of: None };
             let touch = Touch { state: state.clone(), act: Some(doing), ..Touch::default() };
             anyhow::Ok(kari.screen(packing.id, &touch).await?.state)
         };

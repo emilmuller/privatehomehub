@@ -10,6 +10,7 @@ use bytes::Bytes;
 use hub_client::{
     Chats, Prepared, Session, Source,
     messenger::{Address, Body, ChatKind, ChatView, Content, Position, Text, View, Wish},
+    protocol::Circle,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
@@ -57,6 +58,23 @@ impl Phone {
 
     fn address(&self) -> Address {
         self.chats.me()
+    }
+
+    /// A group with everything that a group at home has. `guests` live in other homes and are only in its chat.
+    async fn start_group(
+        &self,
+        name: &str,
+        emoji: &str,
+        people: &[&Phone],
+        guests: &[Address],
+        with_ai: bool,
+    ) -> anyhow::Result<Uuid> {
+        let mut persons = Vec::new();
+        for phone in people {
+            persons.push(phone.session.me().await?.person.id);
+        }
+        let group = self.session.add_group(name.into(), persons).await?;
+        Ok(self.chats.start_group(&group, emoji, guests, with_ai)?)
     }
 
     async fn sees(&self, look: impl Fn(&View) -> bool) -> anyhow::Result<()> {
@@ -117,8 +135,8 @@ pub async fn with_friends(bob: &Session, kari: &Session, nils: &Session, data: &
     let view = bob.chats.view().borrow().clone();
     let alice = view.contacts.iter().find(|contact| contact.name.starts_with("Alice")).context("Alice is not there")?;
 
-    let all = [alice.address, kari.address(), nils.address()];
-    let chat = bob.chats.start(ChatKind::Group, "New Year's Eve", "🎆", &all, false)?;
+    let group = bob.session.add_group("New Year's Eve".into(), alice.person.into_iter().collect()).await?;
+    let chat = bob.chats.start_group(&group, "🎆", &[kari.address(), nils.address()], false)?;
     let idea = kari.say(chat, "Shall we celebrate together this year? Our place or yours?").await?;
     bob.react(chat, idea, "🥳").await?;
     bob.say(chat, "Yes! Come to us, there is a good view of the fireworks").await?;
@@ -142,7 +160,7 @@ pub async fn with_friends(bob: &Session, kari: &Session, nils: &Session, data: &
 /// Both homes have their assistant in this chat, and these take turns.
 async fn at_the_cabin(bob: &Phone, kari: &Phone, nils: &Phone) -> anyhow::Result<()> {
     let friends = [kari.address(), nils.address()];
-    let chat = bob.chats.start(ChatKind::Group, "Weekend at the cabin", "🏔️", &friends, true)?;
+    let chat = bob.start_group("Weekend at the cabin", "🏔️", &[], &friends, true).await?;
     bob.say(chat, "I added our assistant. Let's have yours here too").await?;
     let theirs = kari.address().home;
     bob.chats.change(chat, Wish::Ai { home: theirs, on: true })?;
@@ -182,8 +200,8 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
         phone.sees(is_known).await?;
     }
 
-    let all = [alice.address(), emma.address(), rose.address()];
-    let chat = bob.chats.start(ChatKind::Group, "Summer house", "🏡", &all, false)?;
+    let all = [alice, emma, rose];
+    let chat = bob.start_group("Summer house", "🏡", &all, &[], false).await?;
     bob.say(chat, "I made a chat for the summer house, so that we don't lose track again").await?;
     let photos = ["IMG_4211.jpg", "IMG_4212.jpg", "IMG_4213.jpg", "IMG_4214.jpg"];
     let photos = rose.show(chat, pictures(&samples, &photos), "Look what I found! Two summers ago").await?;
@@ -194,7 +212,7 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     alice.say(chat, "If her parents are fine with it, of course").await?;
     rose.say(chat, "There is always room for one more").await?;
 
-    let chat = bob.chats.start(ChatKind::Group, "Family", "🎄", &all, true)?;
+    let chat = bob.start_group("Family", "🎄", &all, &[], true).await?;
     bob.sees(|view| view.chat(chat).is_some_and(|chat| chat.has_ai())).await?;
     alice.show(chat, pictures(&samples, &["IMG_4349.jpg"]), "This morning ❄️").await?;
     let snow =
@@ -247,6 +265,24 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
         // What they did last also has to leave the house.
         phone.sees(|view| view.chats.iter().all(|chat| chat.messages.iter().all(|m| m.number.is_some()))).await?;
     }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    Ok(())
+}
+
+/// Those who plan the birthday of Rose talk about it in their group.
+pub async fn about_the_party(family: &Family, group: &Circle, data: &Path) -> anyhow::Result<()> {
+    let folder = tempdir(data)?;
+    let bob = &Phone::open(&family.bob, &folder).await?;
+    let alice = &Phone::open(&family.alice, &folder).await?;
+    let emma = &Phone::open(&family.emma, &folder).await?;
+    let knows_all = |view: &View| view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3;
+    bob.sees(knows_all).await?;
+    let chat = bob.chats.start_group(group, "🎂", &[], false)?;
+    bob.say(chat, "Rose isn't in this group, so we can plan everything here 🤫").await?;
+    let list = emma.say(chat, "I added the guest list, please check if anyone is missing").await?;
+    alice.react(chat, list, "❤️").await?;
+    alice.say(chat, "Perfect! I'll order the cake on Tuesday").await?;
+    bob.sees(|view| view.chats.iter().all(|chat| chat.messages.iter().all(|m| m.number.is_some()))).await?;
     tokio::time::sleep(Duration::from_millis(500)).await;
     Ok(())
 }

@@ -7,6 +7,7 @@
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
 //! - `how_long` asks for how long to share where somebody is, and `whereabouts` is everybody who does. `hub-atlas-ui`
 //!   puts them on the map.
+//! - `group` is the dialog about a group, and what the rest of the app gets to know about its chat.
 //! - `person` is what the window of a person shows of it.
 //! - `places` is where everybody is, apart from the chats because it changes all the time.
 //! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files.
@@ -19,6 +20,7 @@ mod deeds;
 mod details;
 mod emblem;
 mod faces;
+mod group;
 mod group_photos;
 mod how_long;
 mod old;
@@ -34,6 +36,7 @@ mod start;
 mod voices;
 mod whereabouts;
 
+pub use group::{GroupTalk, message_group};
 pub use page::{Friend, begin_message, can_write_to, friends, write_to};
 pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
@@ -65,12 +68,15 @@ pub const MESSAGES: Section =
         .finds(page::find_everywhere)
         .takes(page::takers)
         .creates("New chat", |window, cx| {
-            page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));
+            page::Messages::of(window, cx).update(cx, |page, cx| page.start(None, window, cx));
         })
         .also_creates(&[
             Create::of("New meeting", |window, cx| start::NewMeeting::ask(window, cx)),
             Create::of("New group", |window, cx| {
-                page::Messages::of(window, cx).update(cx, |page, cx| page.start(Vec::new(), window, cx));
+                page::Messages::of(window, cx).update(cx, |page, cx| page.start_group(window, cx));
             }),
         ])
-        .starts(|cx| drop(chats::Chats::of(cx)));
+        .starts(|cx| {
+            cx.set_global(group::WAYS);
+            drop(chats::Chats::of(cx));
+        });

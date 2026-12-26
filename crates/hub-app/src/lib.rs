@@ -43,6 +43,7 @@ mod extras;
 mod faces;
 mod facts;
 mod find_who;
+mod groups;
 mod half_written;
 mod handed;
 mod in_use;
@@ -84,6 +85,10 @@ pub use extras::{Awaited, For, awaited, on_awaited};
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, Known, WhoPicked};
+pub use groups::{
+    GroupPicture, GroupPictures, GroupWays, OnMade, add_group, add_group_with, delete_group, edit_group, emoji_face,
+    group_deeds, group_face, leave_group, open_group, remove_from_group, several_faces,
+};
 pub use half_written::{half_written, keep_half_written};
 pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
 pub use hub_ui::Sign;
@@ -114,7 +119,7 @@ pub use takes::Taker;
 pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons};
 pub use themes::HomeThemes;
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
-pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, seen_by_option, visible_to};
+pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,

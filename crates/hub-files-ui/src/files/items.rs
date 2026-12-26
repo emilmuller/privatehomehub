@@ -9,7 +9,7 @@ use gpui_kit::{
     Pixels, Point, Role, SharedString, Stateful, StyledText, Window, div, px, size, uniform_list,
 };
 use hub_app::{
-    Circles, DraggedFiles, Loaded, OtherHomes, could_not_load, edit_group, faces, is_anything_done, things_for, undo,
+    Circles, DraggedFiles, Loaded, OtherHomes, could_not_load, faces, is_anything_done, open_group, things_for, undo,
     who_can_see, words,
 };
 use hub_client::protocol::{Audience, File, FileKind, homes::FILES};
@@ -639,10 +639,9 @@ impl Explorer {
             Where::Top(Audience::Circle(id)) => Circles::get(*id, cx).filter(|circle| circle.name.is_some()).cloned(),
             _ => None,
         };
-        let edit = group.map(|group| {
-            Button::new("edit-group", "Edit group")
-                .icon(Icon::Edit)
-                .on_click(move |_, window, cx| edit_group(group.clone(), window, cx))
+        let open = group.map(|group| {
+            let open = Button::new("open-group", "Open group").icon(Icon::Named("group"));
+            open.on_click(move |_, window, cx| open_group(group.id, window, cx))
         });
         div()
             .size_full()
@@ -655,7 +654,7 @@ impl Explorer {
             .child(sign)
             .child(div().pt(px(8.)).text_subtitle(&style).text_center().child(title))
             .child(div().text_body(&style).text_center().text_color(c.text_secondary).child(text))
-            .child(div().flex().gap(px(8.)).pt(px(8.)).children(upload).children(edit))
+            .child(div().flex().gap(px(8.)).pt(px(8.)).children(upload).children(open))
             .into_any_element()
     }
 

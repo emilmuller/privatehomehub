@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, div, linear_color_stop, linear_gradient};
+use gpui_kit::{AnyElement, App, Pixels};
+use hub_app::{emoji_face, several_faces};
 use hub_client::messenger::{ChatKind, ChatView, Emblem, MemberRole, MemberView, Reach};
-use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Picture, colors_of, together};
+use hub_ui::{Avatar, Faces, GROUP};
 use uuid::Uuid;
 
 use crate::assistants::ai_face;
@@ -43,13 +44,13 @@ pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
         return Avatar::new(chat.title.clone()).of(chat.id).size(size).round(GROUP).into_any_element();
     }
     if let Emblem::Emoji(emoji) = &chat.emblem {
-        return emblem(emoji, &chat.title, size);
+        return emoji_face(emoji, &chat.title, size);
     }
     if chat.kind == ChatKind::Direct {
         let person = others(chat).next().and_then(|other| other.person);
         return Avatar::new(chat.title.clone()).of(person).size(size).into_any_element();
     }
-    several(&names_in(chat), &chat.title, size, cx)
+    several_faces(&names_in(chat), &chat.title, size, cx)
 }
 
 /// The same at the top of a chat. The picture of somebody comes there from where it was clicked.
@@ -66,40 +67,6 @@ pub fn face_at_top(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
 /// Those in a chat who can stand for it.
 pub fn names_in(chat: &ChatView) -> Vec<(String, Option<Uuid>)> {
     others(chat).map(|member| (member.name.clone(), member.person)).collect()
-}
-
-/// A few of the people in a group called `title`.
-pub fn several(people: &[(String, Option<Uuid>)], title: &str, size: Pixels, cx: &App) -> AnyElement {
-    match people {
-        [] => emblem("💬", title, size),
-        [(name, person)] => Avatar::new(name.clone()).of(*person).size(size).into_any_element(),
-        [(first, first_person), (second, second_person), ..] => {
-            let front = Avatar::new(first.clone()).of(*first_person);
-            let behind = Avatar::new(second.clone()).of(*second_person);
-            together(front, behind, size, cx.style().colors.window).into_any_element()
-        }
-    }
-}
-
-/// An emoji on a colour that belongs to the name.
-pub fn emblem(emoji: &str, name: &str, size: Pixels) -> AnyElement {
-    let (light, deep) = colors_of(name);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(size)
-        .rounded(size * GROUP)
-        .bg(linear_gradient(
-            145.,
-            linear_color_stop(light.opacity(0.55), 0.),
-            linear_color_stop(deep.opacity(0.55), 1.),
-        ))
-        .border_1()
-        .border_color(light.opacity(0.4))
-        .child(Picture::as_sent(emoji).size(size * 0.56))
-        .into_any_element()
 }
 
 /// The face of a member.

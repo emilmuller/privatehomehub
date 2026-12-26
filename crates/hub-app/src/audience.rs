@@ -34,8 +34,18 @@ impl Circles {
         });
     }
 
+    /// The same for one that is deleted.
+    pub(crate) fn forget(id: Uuid, cx: &mut App) {
+        cx.update_global::<Self, _>(|circles, _| circles.0.retain(|circle| circle.id != id));
+    }
+
     pub fn get(id: Uuid, cx: &App) -> Option<&Circle> {
         Self::all(cx).iter().find(|circle| circle.id == id)
+    }
+
+    /// The groups. The others were only chosen for one thing and have no name.
+    pub fn groups(cx: &App) -> impl Iterator<Item = &Circle> {
+        Self::all(cx).iter().filter(|circle| circle.name.is_some())
     }
 }
 

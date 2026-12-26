@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, Pixels, SharedString, StyleRefinement,
     Window, div, px,
 };
-use hub_app::{Account, Loaded, Thing, failure, keep, keep_in, online, words};
+use hub_app::{Account, Loaded, Thing, emoji_face, failure, keep, keep_in, online, words};
 use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
     days::{between, day_name},
@@ -23,7 +23,6 @@ use uuid::Uuid;
 use crate::{
     MESSAGES,
     conversation::{FACE, aside},
-    faces::emblem,
     rows::{SAME_BREATH, first_name, is_only_emoji, is_same_day},
     sent::Files,
 };
@@ -69,7 +68,7 @@ impl OldChats {
 
 pub fn old_face(chat: &OldChat, size: Pixels) -> AnyElement {
     match chat.is_group {
-        true => emblem("💬", &chat.title, size),
+        true => emoji_face("💬", &chat.title, size),
         false => Avatar::new(chat.title.clone()).size(size).into_any_element(),
     }
 }
