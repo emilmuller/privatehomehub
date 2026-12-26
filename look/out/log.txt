@@ -4,3 +4,4 @@
 22:01:25 did 0-build.sh: 0 after 1028 s
 22:04:58 did 1-start.ps1: 0 after 211 s
 22:05:24 did 2-app.ps1: 0 after 24 s
+22:07:15 did 3-pages.ps1: 0 after 107 s
