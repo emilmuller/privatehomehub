@@ -179,7 +179,7 @@ impl Suggestions {
             Suggested::Event(details) => details.icon.clone(),
             Suggested::Task(_) => None,
         };
-        div().flex().gap(px(14.)).child(leaf(date, color.map_or(c.text_tertiary, |tint| tint.plain), &style)).child(
+        div().flex().gap(px(14.)).child(leaf(date, color, &style)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -272,8 +272,9 @@ fn lower(day: &str) -> String {
 }
 
 /// A page of a calendar that is torn off every day.
-fn leaf(date: Option<Date>, color: gpui_kit::Hsla, style: &Style) -> Div {
+fn leaf(date: Option<Date>, tint: Option<Tint>, style: &Style) -> Div {
     let c = &style.colors;
+    let (band, on_band) = tint.map_or((c.selected, c.text_secondary), |tint| (tint.solid, tint.on_solid));
     let leaf = div()
         .flex()
         .flex_col()
@@ -294,8 +295,8 @@ fn leaf(date: Option<Date>, color: gpui_kit::Hsla, style: &Style) -> Div {
             .flex()
             .justify_center()
             .py(px(1.))
-            .bg(color)
-            .text_color(gpui_kit::white())
+            .bg(band)
+            .text_color(on_band)
             .child(small(date.strftime("%b").to_string().to_uppercase())),
     )
     .child(

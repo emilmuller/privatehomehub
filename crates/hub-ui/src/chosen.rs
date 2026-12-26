@@ -145,7 +145,7 @@ pub fn choose_button(
         .opacity(if visible { 1. } else { 0. })
         .on_click(on_click)
         .child(if chosen {
-            round.bg(c.accent).border_color(white()).child(Icon::Check.size(px(12.)).text_color(c.on_accent))
+            round.bg(c.accent_ground).border_color(white()).child(Icon::Check.size(px(12.)).text_color(c.on_accent))
         } else {
             round.border_color(ring).bg(fill)
         })

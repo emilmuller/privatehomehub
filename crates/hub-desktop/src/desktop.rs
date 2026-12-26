@@ -1,18 +1,18 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Pose, Subscription, Task, Window, div, posed};
 use hub_app::{
-    Account, HomeBackground, HomeLocation, HubIs, StaysOn, connection_line, follow_window, frame_on, keep_screen_on,
-    online, remember_window,
+    Account, HomeBackground, HomeLocation, HubIs, StaysOn, follow_window, keep_screen_on, online, remember_window,
 };
 use hub_client::protocol::background::Background;
 use hub_ui::{
-    Backdrop, Style, ground_for,
+    Backdrop, Style,
     motion::{Appears, USUAL},
-    over_photo, set_night, set_title, show_window_menu,
+    set_night, set_title, show_window_menu,
 };
 use uuid::Uuid;
 
 use crate::{
+    behind::framed,
     desk, drives,
     home::Home,
     look,
@@ -176,12 +176,7 @@ impl Render for Desktop {
                 }
             }));
         // The picture goes on below what is on it.
-        let is_on_picture = matches!(&self.stage, Stage::Inside(home) if home.read(cx).is_on_picture());
-        let connection = match is_on_picture {
-            true => over_photo(cx, |cx| connection_line(cx)).into_any_element(),
-            false => connection_line(cx).into_any_element(),
-        };
-        // The words on it are white by day as well.
-        frame_on(ground_for(move |_| is_on_picture), content, window, cx).child(connection)
+        let is_on_picture = matches!(&self.stage, Stage::Inside(home) if home.read(cx).is_on_picture(cx));
+        framed(is_on_picture, content, window, cx)
     }
 }
