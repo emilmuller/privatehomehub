@@ -3,12 +3,12 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::Instant,
 };
 
 use gpui_kit::{App, Context, Entity, RenderImage};
 use hub_app::{Account, AskHub, keep};
 use hub_client::{Error, SentFile, messenger::Attachment, open_picture};
+use hub_tasks::Instant;
 use hub_ui::for_screen;
 use image::{RgbaImage, imageops::FilterType};
 use uuid::Uuid;
@@ -57,7 +57,7 @@ impl Pictures {
                 async move {
                     let bytes = session.chat_file(chat, &wanted).await?;
                     let picture =
-                        tokio::task::spawn_blocking(move || open_picture(&bytes).map(|it| for_screen(it.into_rgba8())));
+                        hub_tasks::spawn_blocking(move || open_picture(&bytes).map(|it| for_screen(it.into_rgba8())));
                     Ok::<_, Error>(picture.await.unwrap_or(None))
                 },
                 move |this, answer, cx| {

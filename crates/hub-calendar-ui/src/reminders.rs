@@ -8,7 +8,6 @@ use hub_app::{
     About, Account, Deed, Front, Live, LiveAbout, Nudge, Or, all_live, end_live, keep, nudge, nudges, on_change,
     online, show_live, take_back,
 };
-use hub_calls_ui::can_join;
 use hub_client::protocol::{
     calendar::*,
     notices::{Thing, ThingKind},
@@ -18,7 +17,12 @@ use hub_views::calendar::reminders::{Due, REMINDER, due, says, starts_in, when};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{TOPICS, open::open_event_from_afar, words};
+use crate::{
+    TOPICS,
+    meetings::{self, can_join},
+    open::open_event_from_afar,
+    words,
+};
 
 /// How far ahead to look. The longest reminder people can choose is a week.
 const DAYS: i32 = 30;
@@ -164,7 +168,7 @@ impl Reminders {
         let join = occurrence.meeting.filter(|chat| can_join(*chat, cx)).map(|chat| Deed {
             name: "Join".into(),
             icon: Some(Icon::Video),
-            then: Rc::new(move |cx: &mut App| hub_calls_ui::meet(chat, true, cx)),
+            then: Rc::new(move |cx: &mut App| meetings::meet(chat, true, cx)),
         });
         let id = format!("{STARTS}{} {}", occurrence.event.unwrap_or_default(), occurrence.starts_at);
         let front = icon.map_or(Front::Icon(Icon::Calendar), |icon| Front::Emoji(icon.into()));
@@ -200,7 +204,7 @@ impl Reminders {
         };
         // Joining is what somebody wants to do then.
         let or = match occurrence.meeting.filter(|chat| can_join(*chat, cx)) {
-            Some(chat) => Or::Press("Join".into(), Rc::new(move |cx| hub_calls_ui::meet(chat, true, cx))),
+            Some(chat) => Or::Press("Join".into(), Rc::new(move |cx| meetings::meet(chat, true, cx))),
             None => Or::Press("Snooze for 10 minutes".into(), again),
         };
         let calendar = self.calendars.as_ref().and_then(|calendars| calendars.get(&occurrence.calendar));

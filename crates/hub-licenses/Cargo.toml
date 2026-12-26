@@ -9,7 +9,8 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-zstd.workspace = true
+# One thread is enough to read them, and a browser has no other.
+zstd = { version = "0.14.5", default-features = false }
 
 [build-dependencies]
 serde.workspace = true

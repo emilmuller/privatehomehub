@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
-    Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_undo, failure, gone,
-    hide_shared, open, share,
+    Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, ask_where_to, can_undo, failure,
+    gone, hide_shared, share,
 };
 use hub_client::{
     Error, FilesDone, Session,
@@ -328,12 +328,11 @@ impl Explorer {
             [file] if file.kind != FileKind::Folder => Some(file.clone()),
             _ => None,
         };
-        let home = std::env::home_dir().unwrap_or_default();
-        let as_one = one.as_ref().map(|file| cx.prompt_for_new_path(&home, Some(&open::safe_name(&file.name))));
+        let as_one = one.as_ref().map(|file| ask_where_to(&file.name, cx));
         let as_many = one.is_none().then(|| ask_folder(&format!("Save {}", named(&files)), window));
         cx.spawn(async move |this, cx| {
             let path = match (as_one, as_many) {
-                (Some(asked), _) => asked.await.ok().and_then(Result::ok).flatten(),
+                (Some(asked), _) => asked.await,
                 (_, Some(asked)) => asked.await,
                 _ => None,
             };
@@ -428,22 +427,16 @@ impl Explorer {
         let session = Account::session(cx);
         let work = async move {
             let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H.%M.%S").to_string();
-            let folder = std::env::temp_dir().join(format!("homehub-paste-{}", Uuid::new_v4()));
-            let path = folder.join(format!("Image {now}.{ending}"));
-            let write = async {
-                #[cfg_attr(not(unix), expect(unused_mut))]
-                let mut private = tokio::fs::DirBuilder::new();
-                #[cfg(unix)]
-                private.mode(0o700);
-                private.create(&folder).await?;
-                tokio::fs::write(&path, bytes).await
+            let kept = async {
+                let folder = hub_disk::Passing::new()?;
+                let path = folder.join(format!("Image {now}.{ending}"));
+                hub_disk::write(&path, bytes).await?;
+                Ok::<_, std::io::Error>((folder, path))
             };
-            let done = match write.await {
-                Ok(()) => session.bring_file(&path, to).await,
+            match kept.await {
+                Ok((_folder, path)) => session.bring_file(&path, to).await,
                 Err(error) => FilesDone { error: Some(error.into()), ..Default::default() },
-            };
-            let _ = tokio::fs::remove_dir_all(&folder).await;
-            done
+            }
         };
         self.run(cx, work, |_, _| None);
     }

@@ -58,8 +58,8 @@ pub(crate) fn old_news(cx: &App) -> Option<Timestamp> {
 }
 
 fn keep(newest: Timestamp, cx: &App) -> io::Result<()> {
-    let file = file(cx).ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-    fs::write(file, newest.to_string())
+    // A page in a browser keeps nothing.
+    file(cx).map_or(Ok(()), |file| fs::write(file, newest.to_string()))
 }
 
 fn file(cx: &App) -> Option<PathBuf> {

@@ -7,19 +7,22 @@ publish.workspace = true
 description = "Bringing an old life along: from other services, other systems and folders on this computer"
 
 [dependencies]
-futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
-hub-files-ui.workspace = true
-hub-import.workspace = true
 hub-ui.workspace = true
 hub-views.workspace = true
 jiff.workspace = true
+uuid.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+futures.workspace = true
+hub-files-ui.workspace = true
+hub-import.workspace = true
+hub-tasks.workspace = true
 sys-locale.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-uuid.workspace = true
 
 [lints]
 workspace = true

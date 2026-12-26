@@ -19,8 +19,6 @@ use hub_ui::{
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::preview::for_screen;
-
 /// The browser needs a moment until it is open.
 const AGAIN: Duration = Duration::from_millis(400);
 /// How long people see where the assistant has pressed.
@@ -89,7 +87,7 @@ impl Watch {
                 }
                 tokio::select! {
                     () = tell.closed() => return,
-                    () = tokio::time::sleep(AGAIN) => {}
+                    () = hub_tasks::sleep(AGAIN) => {}
                 }
             }
         });
@@ -227,6 +225,18 @@ impl Render for Watch {
         let page = self.image.clone().map(|image| img(image).size_full().object_fit(ObjectFit::Contain));
         div().relative().size_full().overflow_hidden().child(measure).children(page).children(pointer)
     }
+}
+
+/// Not much wider than it is shown, because the screen leaves out
+/// rows of pixels when it makes something a lot smaller, and nobody can read what is left.
+pub fn for_screen(picture: &[u8], wide: Option<Pixels>) -> Option<Arc<RenderImage>> {
+    let mut pixels = image::load_from_memory(picture).ok()?.into_rgba8();
+    let wide = wide.map(f32::from).filter(|wide| *wide >= 1. && *wide * 1.3 < pixels.width() as f32);
+    if let Some(wide) = wide {
+        let high = wide * pixels.height() as f32 / pixels.width() as f32;
+        pixels = image::imageops::thumbnail(&pixels, wide.round() as u32, high.round().max(1.) as u32);
+    }
+    Some(hub_ui::for_screen(pixels))
 }
 
 /// How it stands in a chat. A press shows it in a window of its own, live as well.

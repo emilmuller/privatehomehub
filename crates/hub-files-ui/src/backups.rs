@@ -930,7 +930,7 @@ impl Render for ServiceForm {
                     .primary()
                     .busy(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
-                Button::new("back", "Back").on_click(cx.listener(|this, _, _, cx| {
+                Button::new("back", "Back").leads_back().on_click(cx.listener(|this, _, _, cx| {
                     this.chosen = None;
                     this.trouble = None;
                     cx.notify();
