@@ -102,6 +102,13 @@ pub enum Press {
     Up,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
 /// Cheap to clone. It neither waits for the AI nor keeps it waiting.
 #[derive(Clone)]
 pub struct View {
@@ -277,10 +284,19 @@ impl View {
 
     /// `times` is 2 for the second press of a double click.
     pub fn press(&self, press: Press, at: (f32, f32), times: usize) {
+        self.press_with(MouseButton::Left, press, at, times);
+    }
+
+    pub fn press_with(&self, button: MouseButton, press: Press, at: (f32, f32), times: usize) {
         let kind = if press == Press::Down { "mousePressed" } else { "mouseReleased" };
-        let buttons = i32::from(press == Press::Down);
+        let (button, held) = match button {
+            MouseButton::Left => ("left", 1),
+            MouseButton::Right => ("right", 2),
+            MouseButton::Middle => ("middle", 4),
+        };
+        let buttons = if press == Press::Down { held } else { 0 };
         let event = json!({
-            "type": kind, "x": at.0, "y": at.1, "button": "left", "buttons": buttons, "clickCount": times,
+            "type": kind, "x": at.0, "y": at.1, "button": button, "buttons": buttons, "clickCount": times,
         });
         self.tell("Input.dispatchMouseEvent", event);
     }
@@ -293,7 +309,22 @@ impl View {
     /// A key as browsers call it, such as `Enter` or `a`, what it writes if it writes something, and whether it goes
     /// down or up.
     pub fn key(&self, key: &str, text: Option<&str>, held: Held, press: Press) {
-        self.tell("Input.dispatchKeyEvent", Key::new(key, text, held).event(press));
+        self.press_key(&Key::new(key, text, held), press);
+    }
+
+    /// The same key once more, because somebody keeps it down.
+    pub fn key_again(&self, key: &str, text: Option<&str>, held: Held) {
+        self.keep_down(&Key::new(key, text, held));
+    }
+
+    pub fn press_key(&self, key: &Key, press: Press) {
+        self.tell("Input.dispatchKeyEvent", key.event(press));
+    }
+
+    pub fn keep_down(&self, key: &Key) {
+        let mut event = key.event(Press::Down);
+        event["autoRepeat"] = true.into();
+        self.tell("Input.dispatchKeyEvent", event);
     }
 
     fn tell(&self, method: &str, params: Value) {

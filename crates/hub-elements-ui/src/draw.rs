@@ -252,6 +252,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 if self.on_card { div().w_full().child(slider).into_any_element() } else { self.surface(slider, path) }
             }
             Part::Design(node) => design::draw(self, node, path),
+            Part::OnDevice(piece) => div().w_full().child(self.page.runner(piece, self.cx)).into_any_element(),
             Part::Unknown => too_new(),
         }
     }
@@ -448,6 +449,7 @@ fn kind_of(part: &Part) -> &'static str {
         Part::Drawing { .. } => "drawing",
         Part::Slider { .. } => "slider",
         Part::Design(_) => "design",
+        Part::OnDevice(_) => "on device",
         Part::Unknown => "unknown",
     }
 }
