@@ -7,13 +7,16 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
 emojis.workspace = true
 hub-messenger.workspace = true
 hub-protocol.workspace = true
 hub-words.workspace = true
 hub-written.workspace = true
+imagesize = "0.15.0"
 jiff.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 unicode-segmentation = "1.14.0"
 uuid.workspace = true
 

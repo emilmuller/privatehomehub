@@ -6,6 +6,8 @@
 //! - [`pages`] lists everything there is to open, and [`home`] what stands on Home. [`screens`] knows where people find
 //!   what programs do.
 //! - [`chat`] turns a chat into lines, and says who reads along and who can't be reached.
+//! - [`conversation`] is one with the assistant, with what it did for each answer. [`tasks`] says when it works by itself,
+//!   and [`models`] which models are worth choosing.
 //! - [`calendar`] puts events into the days of a week or a month, and [`hours`] into one line for a day.
 //! - [`wall`] says where every photo goes, and [`collage`] fills a frame with a few of them.
 //! - [`file_order`] knows what kind of thing a file is, and sorts files.
@@ -16,13 +18,16 @@
 pub mod calendar;
 pub mod chat;
 pub mod collage;
+pub mod conversation;
 pub mod file_order;
 pub mod home;
 pub mod hours;
 pub mod kinds;
+pub mod models;
 pub mod pages;
 pub mod pending;
 pub mod screens;
+pub mod tasks;
 pub mod wall;
 pub mod wiki;
 pub mod wiki_sources;

@@ -7,9 +7,9 @@ use hub_client::protocol::ai::{Absence, AiEffort, AiModel, AiPrice, AiSettings, 
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, Choice, Field, Icon, Picked, StyledText, in_order, menu, row, smooth,
 };
+use hub_views::models;
 
 use super::{Place, Setup, adding::short, heading, services::runs_at_home};
-use crate::offers;
 
 const EFFORTS: [(AiEffort, &str, &str); 4] = [
     (AiEffort::Low, "Low", "Fastest and cheapest"),
@@ -90,7 +90,7 @@ impl Setup {
                         let change = |settings: &mut AiSettings| match action {
                             Some(0) => settings.models.sort_by_key(|model| model.name != name),
                             Some(1) => settings.small_model = Some(name),
-                            _ => offers::remove(settings, &name),
+                            _ => models::remove(settings, &name),
                         };
                         this.change(change, cx);
                     });

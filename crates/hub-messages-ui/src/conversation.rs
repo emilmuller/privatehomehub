@@ -22,6 +22,7 @@ use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
     days::between,
+    mood,
     motion::{Held, appear},
     written::Writings,
 };
@@ -531,7 +532,7 @@ impl Conversation {
                 .child(writer_of(message))
         });
         // It thinks and speaks while its answer grows.
-        let doing = transcript.read(cx).doing();
+        let doing = mood(transcript.read(cx).doing());
         // At the beginning, so that it stays where it is while the answer grows.
         let face = div()
             .flex_none()
