@@ -8,8 +8,7 @@ use std::collections::HashMap;
 use hub_protocol::{
     colors,
     mail::{
-        Change, FolderRole, Label, MAIL, MailAccess, NewLabel, Party, StopSubscription, Subscription, Template,
-        TemplateContent,
+        Change, FolderRole, Label, MAIL, NewLabel, Party, StopSubscription, Subscription, Template, TemplateContent,
     },
 };
 use jiff_sqlx::Timestamp as SqlTimestamp;
@@ -420,14 +419,13 @@ impl Mail {
         Ok(())
     }
 
-    /// The assistant needs a mailbox that it may organize.
+    /// The assistant needs a mailbox that it gets to see.
     pub(crate) async fn allow_somewhere(&self, reader: Reader, store: &Store) -> Result<()> {
         if !reader.is_assistant {
             return Ok(());
         }
         let mailboxes = store.mailboxes().await?;
-        let first = mailboxes.iter().max_by_key(|mailbox| mailbox.access()).ok_or(MailError::NotFound)?;
-        first.allow(MailAccess::Organize)
+        mailboxes.iter().max_by_key(|mailbox| mailbox.assistant).ok_or(MailError::NotFound)?.allow()
     }
 
     /// It needs every mailbox in which something has the label.
@@ -441,7 +439,7 @@ impl Mail {
         .bind(label)
         .fetch_all(&store.pool)
         .await?;
-        self.allow(reader, store, &mailboxes, MailAccess::Organize).await
+        self.allow(reader, store, &mailboxes).await
     }
 
     pub async fn subscriptions(&self, reader: Reader) -> Result<Vec<Subscription>> {

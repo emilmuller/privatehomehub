@@ -6,9 +6,8 @@ use std::time::{Duration, Instant};
 use hub_client::{
     Session,
     protocol::{
-        ai::{NewTask, ScheduleChange, When},
+        ai::{Autonomy, NewTask, ScheduleChange, When},
         features::{FeatureRequest, PrivateKind, PrivateWord, private_in},
-        mail::MailAccess,
     },
 };
 
@@ -105,7 +104,7 @@ async fn says_what_it_could_not_do_alone(world: &mut World) -> anyhow::Result<()
         day = plain_day(&world.emil, (day - today()?.date()).get_days() + 1).await?;
     }
     let day = day.strftime("%A, %-d %B");
-    world.mailbox(MailAccess::Send).await?;
+    world.mailbox(Autonomy::Suggests).await?;
     let words = "Do what the school asks for in its emails, so that I don't have to";
     let new = NewTask { words: words.into(), about: vec!["mail".into()], time_zone: Some(TIME_ZONE.into()) };
     let ai = world.emil.ai();
