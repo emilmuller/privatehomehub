@@ -5,7 +5,8 @@
 //! computer can read.
 //!
 //! As long as nothing is typed, it shows every app with its icon, and what can be made. So it's also the way to
-//! everything for somebody who works in other programs and has no window of the hub open.
+//! everything for somebody who works in other programs and has no window of the hub open. What can go wrong if nobody does
+//! anything stands above the apps.
 
 mod apps;
 
@@ -19,9 +20,13 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, Hit, bring_back, gather, go_to_and, on_arrangement, on_badges, online, open_window_set, show_twice,
-    window_sets,
+    shown_in, window_count, window_sets,
 };
-use hub_client::protocol::search::{Find, Found};
+use hub_client::protocol::{
+    notices::Weight,
+    search::{Find, Found},
+};
+use hub_day_ui::{ATTENTION, Today};
 use hub_files_ui::Shelf;
 use hub_find_ui::{PICTURE_GAP, hit};
 use hub_screens_ui::Screens;
@@ -32,6 +37,7 @@ use crate::{
     dock::Entry,
     floating, quick_add,
     sections::{all_places, creates, sections},
+    single::Ask,
     window_menu,
 };
 
@@ -103,7 +109,7 @@ pub fn init(cx: &mut App) {
 /// Opens it over the window that is in front, or closes it again.
 pub fn open(cx: &mut App) {
     if !Account::is_in(cx) {
-        return desk::show_home(cx);
+        return desk::does(Ask::Search, cx);
     }
     floating::toggle(SEARCH, size(WIDTH, HEIGHT), Finder::new, cx);
 }
@@ -189,6 +195,8 @@ struct Finder {
     from: Option<AnyWindowHandle>,
     /// Which of the [`FILTERS`].
     filter: usize,
+    /// What needs somebody, as it was when the search opened, so that the apps never move under the mouse.
+    attention: Option<Hit>,
     /// All of them, or none once somebody types something.
     apps: Vec<Entry>,
     /// Where to go and what to make, as far as it fits what is typed.
@@ -221,6 +229,7 @@ impl Finder {
             words,
             from,
             filter: 0,
+            attention: attention(cx),
             apps: Vec::new(),
             known: Vec::new(),
             results: Results::default(),
@@ -249,7 +258,7 @@ impl Finder {
             self.sections.clear();
             return self.offer(cx);
         }
-        let mut known: Vec<Hit> = known(true, cx).into_iter().flat_map(|group| group.hits).collect();
+        let mut known: Vec<Hit> = known(true, self.from, cx).into_iter().flat_map(|group| group.hits).collect();
         known.retain(|hit| fits(&hit.title, &small).is_some());
         known.sort_by_key(|hit| fits(&hit.title, &small));
         known.truncate(PLACES);
@@ -277,7 +286,8 @@ impl Finder {
     /// Everything there is, for somebody who has not typed anything.
     fn offer(&mut self, cx: &mut Context<Self>) {
         self.apps = apps::all(cx);
-        self.known = known(false, cx);
+        let attention = self.attention.iter().map(|hit| Group::new("", vec![hit.clone()]));
+        self.known = attention.chain(known(false, self.from, cx)).collect();
     }
 
     /// Something is new in an app, or somebody put the apps in another order.
@@ -455,18 +465,17 @@ impl Finder {
         if let Some(question) = question {
             return assistant_panel::answer(question, SEARCH, cx);
         }
-        let from = self.from;
+        let from = self.from.filter(|from| cx.windows().contains(from));
+        let Some(from) = from else {
+            // They searched from another program. What opens now stands where the search was, and not in it.
+            (hit.open)(window, cx);
+            return floating::close(SEARCH, window, cx);
+        };
         floating::close(SEARCH, window, cx);
         if !hit.needs_window {
             return (hit.open)(window, cx);
         }
-        cx.defer(move |cx| {
-            let is_open = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
-            // They searched from another program, or have closed the window since.
-            if !is_open {
-                desk::in_a_window(Box::new(move |window, cx| (hit.open)(window, cx)), cx);
-            }
-        });
+        cx.defer(move |cx| drop(from.update(cx, |_, window, cx| (hit.open)(window, cx))));
     }
 
     /// The lines of a group of which the first thing is `first` among all.
@@ -585,9 +594,26 @@ fn is_said_to_somebody(words: &str) -> bool {
     words.ends_with(['?', '？', '؟']) || words.split_whitespace().count() >= SENTENCE
 }
 
+/// The first thing that goes wrong if nobody does anything, and how many of those there are. Others can see this screen, so
+/// it does not say what the private ones are.
+fn attention(cx: &mut App) -> Option<Hit> {
+    let today = Today::of(cx);
+    let all = today.read(cx).notices();
+    let all: Vec<_> = all.into_iter().filter(|notice| notice.weight > Weight::Note).collect();
+    let first = all.iter().find(|notice| !notice.private).map(|notice| notice.title.clone());
+    let color = cx.style().colors.accent_text;
+    let count = match all.len() {
+        0 => return None,
+        1 => "1 item".to_owned(),
+        count => format!("{count} items"),
+    };
+    let hit = Hit::apart(ATTENTION.icon, ATTENTION.name, count, |cx| hub_app::go_to(ATTENTION.id, cx));
+    Some(Hit { text: first.unwrap_or_else(|| "Private".into()).into(), color: Some(color), ..hit })
+}
+
 /// Every place to go and everything that can be made, whoever looks for it. The parts of pages and what is hidden are
 /// only for somebody who types a name, so that nobody has to go through them before that.
-fn known(is_typing: bool, cx: &mut App) -> Vec<Group> {
+fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Group> {
     let entries = apps::all(cx);
     let hits = entries.into_iter().enumerate().map(|(index, entry)| {
         // The first ones have a number. The others say what they are for.
@@ -623,11 +649,16 @@ fn known(is_typing: bool, cx: &mut App) -> Vec<Group> {
     let mut command = |icon, title: &'static str, keys: &str, open: fn(&mut Window, &mut App)| {
         more.push(Hit::new(icon, title, shortcut(keys), open));
     };
-    command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
+    if from.is_some_and(|window| shown_in(window.window_id(), cx).is_some()) {
+        command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
+    }
     command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", |_, cx| bring_back(cx));
-    command(Icon::Panel, "Merge all windows", "", gather);
-    command(Icon::Named("window-set"), "Save window layout", "", window_menu::remember);
+    if window_count(cx) > 0 && from.is_some() {
+        command(Icon::Panel, "Merge all windows", "", gather);
+        command(Icon::Named("window-set"), "Save window layout", "", window_menu::remember);
+    }
     command(Icon::Named("keyboard"), "Keyboard shortcuts", "Ctrl+/", crate::shortcuts::show);
+    command(Icon::SignOut, "Sign out", "", |_, cx| desk::sign_out(cx));
 
     // Quick add has settings with the same name, and they come after it.
     let mut groups = vec![apps, Group::new("Create", create), Group::new("More", more)];

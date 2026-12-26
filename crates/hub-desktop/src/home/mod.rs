@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels,
-    ScrollHandle, Size, SpringAnimation, Task, Window, black, div, px, size,
+    AnimationExt, AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, Size,
+    SpringAnimation, Task, Window, black, div, px, size,
 };
 use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
@@ -37,7 +37,6 @@ use hub_ui::{
 };
 
 use crate::{
-    desktop::Going,
     look,
     remember::{self, Person},
     updates,
@@ -104,8 +103,6 @@ pub struct Home {
     /// Everybody who uses this computer.
     known: Vec<Person>,
 }
-
-impl EventEmitter<Going> for Home {}
 
 impl Home {
     pub fn new(backdrop: Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Self {

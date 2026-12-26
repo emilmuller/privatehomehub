@@ -36,6 +36,6 @@ pub fn open(handed: Handed, cx: &mut App) {
         (Some(handles), handed) => (handles.open)(handed, cx),
         // Somebody chose the app for something that it has no place for. They can still send it.
         (None, Handed::File(file)) => send_to::ask(vec![file], cx),
-        (None, Handed::Link(_)) => desk::show_home(cx),
+        (None, Handed::Link(_)) => desk::open_hub(cx),
     }
 }

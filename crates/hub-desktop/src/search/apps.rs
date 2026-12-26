@@ -7,7 +7,7 @@ use hub_ui::{ActiveStyle, Icon, Launcher, RightClickMenu, StyledText, high, icon
 
 use super::{APPS, BESIDE, Finder, SEARCH, WIDTH};
 use crate::{
-    desk::HOME,
+    desk::{self, HOME},
     dock::{self, Entry, choices},
     floating,
 };
@@ -16,9 +16,9 @@ const PLATE: Pixels = px(44.);
 /// Above the icon and below the name.
 const AROUND: Pixels = px(12.);
 
-/// Home, and then everything that is on its bar.
+/// Home, where there is one, and then everything that is on its bar.
 pub(super) fn all(cx: &mut App) -> Vec<Entry> {
-    let home = Entry {
+    let home = desk::has_home(cx).then(|| Entry {
         key: HOME.into(),
         name: "Home".into(),
         about: "Your day at a glance".into(),
@@ -27,8 +27,8 @@ pub(super) fn all(cx: &mut App) -> Vec<Entry> {
         create: None,
         is_whole: false,
         is_open: false,
-    };
-    std::iter::once(home).chain(dock::all(cx)).collect()
+    });
+    home.into_iter().chain(dock::all(cx)).collect()
 }
 
 pub(super) fn tile(entry: &Entry, is_chosen: bool, cx: &mut Context<Finder>) -> Stateful<Div> {

@@ -47,7 +47,7 @@ pub fn init(cx: &mut App) {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(MOMENT).await;
-                if !cx.update(|cx| hub_app::is_opening(cx)) {
+                if !cx.update(|cx| hub_app::is_opening(cx) || crate::desk::is_opening_home(cx)) {
                     break;
                 }
             }
@@ -75,7 +75,10 @@ mod windows {
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, accelerator::Accelerator},
     };
 
-    use crate::{NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, quick_add, search, single::Ask};
+    use crate::{
+        NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, quick_add, search, sections::SETTINGS,
+        single::Ask,
+    };
 
     /// The icon goes away with this.
     struct Tray {
@@ -154,8 +157,8 @@ mod windows {
                     Asked::Assistant => assistant_panel::open(cx),
                     Asked::Search => search::open(cx),
                     Asked::Widgets => desk::does(Ask::Thing(hub_widgets_ui::WIDGETS.id.into()), cx),
-                    Asked::Settings if Account::is_in(cx) => desk::open_settings(None, cx),
-                    Asked::Open | Asked::Settings => desk::show_home(cx),
+                    Asked::Settings => desk::does(Ask::Thing(SETTINGS.into()), cx),
+                    Asked::Open => desk::open_hub(cx),
                     Asked::Quit => commands::quit(cx),
                 });
             }
@@ -173,7 +176,7 @@ mod windows {
                                 "Still running in the system tray",
                                 "You'll keep getting messages and reminders.",
                             ),
-                            open: Rc::new(desk::show_home),
+                            open: Rc::new(desk::open_hub),
                             or: Some(("Quit".into(), Rc::new(commands::quit))),
                         },
                         cx,

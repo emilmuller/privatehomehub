@@ -833,6 +833,23 @@ pub fn window_used_last(cx: &App) -> Option<AnyWindowHandle> {
     cx.global::<Open>().used.last().copied()
 }
 
+/// Whether this is Home, the only window that stays and has no tabs.
+pub fn is_home(window: WindowId, cx: &App) -> bool {
+    let open = cx.global::<Open>();
+    open.used.iter().any(|used| used.window_id() == window) && !open.shows.contains_key(&window)
+}
+
+/// Whether somebody looks at this section right now, or at Home, which has what is new in all of them.
+pub fn is_looked_at(section: &str, cx: &App) -> bool {
+    let Some(window) = cx.active_window().map(|window| window.window_id()) else { return false };
+    is_home(window, cx) || shown_in(window, cx).is_some_and(|key| section_of(&key) == section)
+}
+
+/// Whether Home is open. On most computers it never is, because there the same things are on the desktop.
+pub(crate) fn has_home_window(cx: &App) -> bool {
+    cx.global::<Open>().used.iter().any(|window| is_home(window.window_id(), cx))
+}
+
 /// The same for something that is not a view.
 pub(crate) fn when_shown(then: fn(&mut App), cx: &mut App) {
     cx.observe_global::<Shown>(then).detach();
