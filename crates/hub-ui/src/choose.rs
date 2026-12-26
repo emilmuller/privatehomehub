@@ -562,6 +562,8 @@ const MANY: usize = 25;
 
 /// The small words under an option go on in the next line from here, so that a menu never gets wide.
 const WIDEST: Pixels = px(320.);
+/// With only short words in it, a menu would be too small to hit.
+const LEAST: Pixels = px(120.);
 
 #[derive(Clone, Copy)]
 enum Stage {
@@ -621,15 +623,18 @@ fn list_at(
         });
         div().flex().flex_col().flex_none().children(heading).child(row)
     });
+    // As wide as its words, and a list of choices at least as wide as the field that it belongs to.
     let width = match place {
-        Place::By { target, wide: true, .. } => target.size.width.max(px(200.)),
-        _ => px(210.),
+        Place::By { target, wide: true, .. } => target.size.width.max(LEAST),
+        _ => LEAST,
     };
     let has_notes = options.iter().any(|option| option.note.is_some());
     let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
     let turn = if let Stage::Open(turn) = stage { turn } else { 0 };
     let search = search.as_ref().map(|search| search_line(search, &style));
-    let has_room = place.has_room(options, if search.is_some() { WIDEST.max(width) } else { width }, window);
+    // Nobody knows yet how wide the words are.
+    let about = if search.is_some() { WIDEST } else { px(210.) };
+    let has_room = place.has_room(options, about.max(width), window);
     let list = floats().id(("menu-at", turn)).role(Role::Menu).map(|this| {
         let list = div()
             .id("options")
