@@ -2,7 +2,7 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Entity, KeyBinding, SharedString, Window, actions, div, px};
+use gpui_kit::{Anchor, AnyElement, AnyView, App, Context, Entity, KeyBinding, SharedString, Window, actions, div, px};
 use hub_app::{Account, InTab, Part, Section, show};
 use hub_ui::{
     ActiveStyle, AppIcon, Avatar, Button, Field, Icon, ListKey, ListKeys, Reachable, Scrolls, StyledText,
@@ -176,7 +176,7 @@ impl Settings {
                     .child(div().text_strong(&style).truncate().child(me.name.clone()))
                     .child(div().text_caption(&style).truncate().child("Your profile")),
             );
-        let more = account_menu(&self.known, more, cx);
+        let more = account_menu(&self.known, more, Anchor::TopRight, |_, _| {}, cx);
         div().flex().flex_none().items_center().gap(px(2.)).mt(px(4.)).child(profile).child(more)
     }
 }

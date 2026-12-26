@@ -31,6 +31,21 @@ pub(super) fn all(cx: &mut App) -> Vec<Entry> {
     home.into_iter().chain(dock::all(cx)).collect()
 }
 
+/// How wide each of them is.
+pub(super) fn column() -> Pixels {
+    ((WIDTH - px(BESIDE * 2.)) / APPS as f32).floor()
+}
+
+/// How many of the columns something so wide takes, so that whatever stands below the apps lines up with them.
+pub(super) fn columns(width: Pixels) -> usize {
+    (width / column()).ceil() as usize
+}
+
+/// Whether all of these are in one line then.
+pub(super) fn fit(widths: &[Pixels]) -> bool {
+    widths.iter().map(|width| columns(*width)).sum::<usize>() <= APPS
+}
+
 pub(super) fn tile(entry: &Entry, is_chosen: bool, cx: &mut Context<Finder>) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
@@ -50,7 +65,7 @@ pub(super) fn tile(entry: &Entry, is_chosen: bool, cx: &mut Context<Finder>) -> 
         .flex_col()
         .items_center()
         .gap(px(7.))
-        .w(((WIDTH - px(BESIDE * 2.)) / APPS as f32).floor())
+        .w(column())
         .h(PLATE + AROUND * 2. + px(7.) + high(16.))
         .pt(AROUND)
         .px(px(4.))

@@ -375,15 +375,25 @@ mod tests {
     }
 
     #[test]
+    fn an_app_has_a_tile_in_its_color() {
+        let picture = |look, pixels| {
+            let painter = IconPainter { painter: SvgRenderer::new(Arc::new(())), look };
+            painter.picture(Icon::Calendar, pixels).unwrap()
+        };
+        let red = picture(Look::Default, 24);
+        assert_eq!(red.dimensions(), (24, 24));
+        let [r, g, b, a] = red.get_pixel(2, 12).0;
+        assert!(r > 200 && g < 120 && b < 120 && a == 255, "{r} {g} {b} {a}");
+        assert_eq!(red.get_pixel(0, 0)[3], 0, "its corners are round");
+        assert_ne!(red, picture(Look::Dark, 24));
+        assert_eq!(picture(Look::Default, 96).get_pixel(1, 48)[3] / 128, 0, "a large one has air around it");
+    }
+
+    #[test]
     fn paints_exactly_as_many_pixels() {
-        let svg = drawing("calendar", 24).unwrap();
-        let image = SvgRenderer::new(Arc::new(())).render_single_frame(svg.as_bytes(), 1.).unwrap();
-        let picture = halve(&image, (24, 24)).unwrap();
-        assert_eq!(picture.dimensions(), (24, 24));
-        // Blue at the top, and nothing in the corner.
-        let top = picture.get_pixel(12, 5);
-        assert!(top[2] > top[0] && top[3] == 255, "{top:?}");
-        assert_eq!(picture.get_pixel(0, 0)[3], 0);
+        let painter = SvgRenderer::new(Arc::new(()));
+        let image = painter.render_single_frame(initials("Ada", 24).as_bytes(), 1.).unwrap();
+        assert_eq!(halve(&image, (24, 24)).unwrap().dimensions(), (24, 24));
         assert!(halve(&image, (23, 23)).is_none());
     }
 }
