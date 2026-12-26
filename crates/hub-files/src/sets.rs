@@ -3,7 +3,7 @@
 //! The feature that has it gives it an id, decides who sees it, and carries it to other homes. With an album it shares
 //! the way in which other homes get the photos: [`crate::elsewhere`] answers for every set that a home may see.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hub_protocol::{Audience, ChangeFile, Destination, HomeOf, WallPhoto};
 use sqlx::types::Json;
@@ -111,7 +111,8 @@ impl Files {
 
     /// Keeps the list of the photos in a set of another home, which calls it `theirs`. The photos stay over there.
     pub async fn keep_set(&self, area: &str, home: Uuid, theirs: Uuid, photos: Vec<LentPhoto>) -> Result<()> {
-        let photos = photos.into_iter().map(LentPhoto::checked).collect();
+        let mut seen = HashSet::new();
+        let photos = photos.into_iter().filter(|photo| seen.insert(photo.id)).map(LentPhoto::checked).collect();
         let share = Theirs { id: Uuid::now_v7(), home, area, theirs, name: "", can_edit: false };
         self.keep_album(share, "", photos).await
     }

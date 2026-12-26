@@ -556,7 +556,7 @@ struct TheirApp<'a> {
 
 impl<'a> TheirApp<'a> {
     async fn new(hub: &TestHub, who: &'a Somebody) -> Self {
-        let areas = ["ai", "files", "calendars"].map(|area| (area.to_owned(), Access::Write));
+        let areas = ["ai", "files", "calendar"].map(|area| (area.to_owned(), Access::Write));
         let allowed = Allowed { areas: areas.into(), private: true };
         let made = who.session.connect_app("Another app", allowed).await.unwrap();
         let http = reqwest::Client::builder().no_proxy().build().unwrap();

@@ -59,6 +59,10 @@ impl By {
         matches!(self.author, Author::Rule { .. })
     }
 
+    pub fn is_assistant(&self) -> bool {
+        self.author == Author::Assistant
+    }
+
     pub fn did(&self, did: Vec<Did>) -> Deed {
         let (model, request) = self.asked.clone().unzip();
         Deed { at: Timestamp::now(), by: self.author.clone(), did, why: self.why.clone(), model, request }

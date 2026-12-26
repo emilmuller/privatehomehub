@@ -32,7 +32,12 @@ use hub_papers::Papers;
 use hub_to_dos::ToDos;
 use hub_plugins::Plugins;
 use hub_posts::Posts;
-use hub_protocol::{HubInfo, HubKey, HubLink, Me};
+use hub_protocol::{
+    HubInfo, HubKey, HubLink, Me, POSTS, TALK,
+    chats::{CALLS, CHATS},
+    homes::{ALBUMS, CALENDARS, FILES, Feature, PEOPLE, SCREENS, Software},
+    meet::GUESTS,
+};
 use hub_screens::Screens;
 use hub_search_models::Models;
 use hub_sources::Sources;
@@ -241,18 +246,33 @@ pub fn outside(app: &App) -> Router {
     hub_apps::outside(&app.apps, features).layer(TraceLayer::new_for_http())
 }
 
-/// The web interface for hubs of other homes. They come in over a connection of their own, and only those that are
-/// connected. Handlers take `FromHome` and ask `Homes::may` what that home may see.
-pub fn between_homes(app: &App) -> Router {
+/// The web interface for hubs of other homes, and what they hear about this one. They come in over a connection of their
+/// own, and only those that are connected. Handlers take `FromHome` and ask `Homes::may` what that home may see.
+///
+/// Whoever adds something that homes can do with each other adds its routes and its [`Feature`] here. What others have to
+/// know about that is in `docs/between-homes.md`.
+pub fn between_homes(app: &App) -> (Router, hub_homes::About) {
     let homes = &app.homes;
-    let features = Router::new()
-        .merge(hub_messages::between_homes(homes.clone(), app.messages.clone()))
-        .merge(hub_files::between_homes(app.files.clone(), homes.clone()))
-        .merge(hub_posts::between_homes(app.posts.clone(), homes.clone()))
-        .merge(hub_calendar::between_homes(app.calendars.clone(), homes.clone()))
-        .merge(hub_screens::between_homes(homes.clone(), app.screens.clone()))
-        .layer(middleware::from_fn(remember_who));
-    hub_homes::between_homes(homes.clone(), features).layer(TraceLayer::new_for_http())
+    let known = [
+        (vec![PEOPLE, TALK], Router::new()),
+        (vec![CHATS, CALLS, GUESTS], hub_messages::between_homes(homes.clone(), app.messages.clone())),
+        (vec![ALBUMS, FILES], hub_files::between_homes(app.files.clone(), homes.clone())),
+        (vec![POSTS], hub_posts::between_homes(app.posts.clone(), homes.clone())),
+        (vec![CALENDARS], hub_calendar::between_homes(app.calendars.clone(), homes.clone())),
+        (vec![SCREENS], hub_screens::between_homes(homes.clone(), app.screens.clone())),
+    ];
+    let (mut routes, mut features) = (Router::new(), Vec::new());
+    for (names, its) in known {
+        routes = routes.merge(its);
+        features.extend(names.into_iter().map(Feature::known));
+    }
+    let software = Software {
+        name: "Private Home Hub".into(),
+        version: hub_release::VERSION.into(),
+        source: Some(hub_release::RELEASES.into()),
+    };
+    let router = hub_homes::between_homes(homes.clone(), routes.layer(middleware::from_fn(remember_who)));
+    (router.layer(TraceLayer::new_for_http()), hub_homes::About { software: Some(software), features })
 }
 
 async fn hub_info(State(app): State<App>) -> Result<Json<HubInfo>, ApiError> {

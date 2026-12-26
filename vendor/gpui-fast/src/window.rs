@@ -2653,9 +2653,8 @@ impl Window {
             let mut cx = cx.to_async();
             move |active| {
                 handle
-                    .update(&mut cx, |_, window, _| {
-                        window.hovered.set(active);
-                        window.refresh();
+                    .update(&mut cx, |_, window, cx| {
+                        crate::fast::pointer::came_or_went(active, window, cx);
                     })
                     .with_context(|| {
                         format!(
@@ -3773,6 +3772,7 @@ impl Window {
     /// that currently owns the mouse cursor.
     /// On mac, this is equivalent to `is_window_active`.
     pub fn is_window_hovered(&self) -> bool {
+        crate::fast::dependencies::read_hovered(self);
         if cfg!(any(
             target_os = "windows",
             target_os = "linux",
@@ -6538,7 +6538,7 @@ impl Window {
     /// Which control area of the window the pointer is on. What lies in front of one and does
     /// something with a press keeps that press: a button on a drag area is clicked, and doesn't
     /// move the window.
-    pub(crate) fn window_control_at_pointer(&self) -> Option<WindowControlArea> {
+    pub fn window_control_at_pointer(&self) -> Option<WindowControlArea> {
         let controls = &self.rendered_frame.window_control_hitboxes;
         if controls.is_empty() {
             return None;
@@ -12262,15 +12262,16 @@ mod tests {
         let inside = point(px(50.), px(50.));
         let beside = point(px(250.), px(50.));
 
-        // Changing the wrapper's opacity redraws the child; unchanged opacity reuses it.
+        // The wrapper is painted as it is under the mouse, and shows less of that at rest (see `fast::hover_look`), so
+        // the child is not drawn again when that changes.
         let move_outside = |_: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
             window.simulate_mouse_move(outside, cx)
         };
         assert_eq!(update_and_draw(window, &child, cx, move_outside), (1., 1));
         assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (1., 1));
         let fade = |root: &mut Root, _: &mut Window, _: &mut Context<Root>| root.opacity = 0.5;
-        assert_eq!(update_and_draw(window, &child, cx, fade), (0.5, 2));
-        assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (0.5, 2));
+        assert_eq!(update_and_draw(window, &child, cx, fade), (0.5, 1));
+        assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (0.5, 1));
 
         // Hover opacity applies when the mouse enters and leaves.
         let move_inside = |_: &mut Root, window: &mut Window, cx: &mut Context<Root>| {

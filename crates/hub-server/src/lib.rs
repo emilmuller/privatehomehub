@@ -638,7 +638,11 @@ impl Hub {
             passkeys: Arc::new(passkeys),
             about,
         };
-        let between_homes = app::between_homes(&app);
+        let (between_homes, about_this_hub) = app::between_homes(&app);
+        let between_homes = match config.between_homes {
+            Some(put_in_front) => put_in_front(between_homes),
+            None => between_homes,
+        };
         let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
@@ -656,7 +660,7 @@ impl Hub {
         }
         restore::is_proven(&data)?;
         index.take_away_others(&audiences).await;
-        homes.opens(between_homes);
+        homes.opens(between_homes, about_this_hub);
         homes.offers(vec![
             Arc::new(calendars.clone()),
             Arc::new(SharedAlbums(files.clone())),
@@ -917,6 +921,13 @@ impl hub_mail::Handler for MailHandler {
                 is_news: mail.is_news,
             });
             self.agents.arrived(user, person, &Topic::mail_account(mailbox), arrivals.collect()).await
+        })
+    }
+
+    fn marked(&self, user: Uuid, mails: Vec<Uuid>, is_read: bool) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            self.agents.marked(user, person, &mails, is_read).await
         })
     }
 

@@ -14,8 +14,8 @@ use hub_app::tint::Tint;
 use hub_client::protocol::Post;
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
-    ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high, page_width,
-    settling, smooth, wide,
+    ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high,
+    page_width, settling, smooth, wide,
 };
 use uuid::Uuid;
 

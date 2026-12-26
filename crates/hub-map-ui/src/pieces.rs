@@ -8,9 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, Context, Entity, SharedString};
+use gpui_kit::{App, Context, Entity};
 use hub_app::{Account, keep, online};
-use hub_map::{Map, Pack, Piece, SURE, Spot, Tile, Town, describe};
+use hub_map::{Map, Pack, Piece, Tile, Town};
 
 /// In bytes. A large city takes about fifty million.
 const ROOM: usize = 220 << 20;
@@ -28,9 +28,6 @@ pub struct Pieces {
     towns: HashMap<Tile, Option<Instant>>,
     /// Counts what has arrived.
     arrived: usize,
-    /// What places are called, for spots about ten metres apart.
-    names: HashMap<(bool, i32, i32), Option<SharedString>>,
-    naming: HashSet<(bool, i32, i32)>,
 }
 
 impl Pieces {
@@ -43,8 +40,6 @@ impl Pieces {
             failed: HashMap::new(),
             towns: HashMap::new(),
             arrived: 0,
-            names: HashMap::new(),
-            naming: HashSet::new(),
         })
     }
 
@@ -130,8 +125,6 @@ impl Pieces {
                             this.failed.remove(&piece);
                             this.map.add(piece, pack, ROOM);
                             this.arrived += 1;
-                            // With more of the map there may be a better name.
-                            this.names.clear();
                         }
                         None => {
                             this.failed.insert(piece, Instant::now());
@@ -148,30 +141,5 @@ impl Pieces {
             })
             .detach();
         }
-    }
-
-    /// What people call this place, such as `Storgata, Grønland`. `None` while the map for it is on its way, and where
-    /// nothing has a name. `unsure` is how many metres away from there it may be.
-    pub fn name(&mut self, spot: Spot, unsure: f64, cx: &mut Context<Self>) -> Option<SharedString> {
-        let key = (unsure < SURE, (spot.latitude * 8000.).round() as i32, (spot.longitude * 8000.).round() as i32);
-        if let Some(name) = self.names.get(&key) {
-            return name.clone();
-        }
-        let tile = Tile::at(spot.on_map(), Tile::STREETS);
-        self.want([tile.above(8), tile.above(11), tile], cx);
-        if self.map.has(Piece::with(tile)) && self.naming.insert(key) {
-            let map = self.map.clone();
-            let name = cx.background_executor().spawn(async move { describe(&map, spot, unsure) });
-            cx.spawn(async move |this, cx| {
-                let name = name.await;
-                this.update(cx, |this, cx| {
-                    this.naming.remove(&key);
-                    this.names.insert(key, name.map(Into::into));
-                    cx.notify();
-                })
-            })
-            .detach();
-        }
-        None
     }
 }
