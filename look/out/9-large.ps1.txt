@@ -1,0 +1,38 @@
+scale: True
+--- 150%
+3708 684x756 at 618,144 [GpuiFast::Window]    <- in front
+1984 1920x72 at 0,1008 [Shell_TrayWnd] 
+10180 1694x953 at 122,64 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+3708 654x516 at 1256,8 [GpuiFast::Window] Movie night
+1984 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10180 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+9124 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+3708 541x257 at 1363,573 [GpuiFast::Window] Needs attention
+3708 541x257 at 1363,27 [GpuiFast::Window] Upcoming events
+3708 541x257 at 313,495 [GpuiFast::Window] Weather
+1984 1920x1080 at 0,0 [Progman] Program Manager
+--- dropped
+3708 684x756 at 618,144 [GpuiFast::Window] 
+1984 1920x72 at 0,1008 [Shell_TrayWnd] 
+10180 1694x953 at 122,64 [CASCADIA_HOSTING_WINDOW_CLASS] Default   <- in front
+3708 654x516 at 1256,8 [GpuiFast::Window] Movie night
+1984 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10180 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+9124 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+3708 541x257 at 1363,573 [GpuiFast::Window] Needs attention
+3708 541x257 at 1363,27 [GpuiFast::Window] Upcoming events
+3708 541x257 at 313,495 [GpuiFast::Window] Weather
+1984 1920x1080 at 0,0 [Progman] Program Manager
+scale: True
+--- 100%
+3708 684x756 at 618,144 [GpuiFast::Window] 
+1984 1920x48 at 0,1032 [Shell_TrayWnd] 
+10180 1129x635 at 122,130 [CASCADIA_HOSTING_WINDOW_CLASS] Default   <- in front
+3708 436x344 at 1256,8 [GpuiFast::Window] Movie night
+1984 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10180 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+9124 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+3708 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+3708 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+3708 362x172 at 848,330 [GpuiFast::Window] Weather
+1984 1920x1080 at 0,0 [Progman] Program Manager
