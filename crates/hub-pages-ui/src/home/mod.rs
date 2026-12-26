@@ -21,8 +21,8 @@ use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Pose, ScrollHandle, Size, Window,
-    black, div, posed, px, size,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Pose, ScrollHandle,
+    Size, Window, black, div, posed, px, size,
 };
 use hub_app::{Account, Badges, keep_clear, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
@@ -31,7 +31,7 @@ use hub_day_ui::{Closed, Today, Whole};
 use hub_messages_ui::SharingPill;
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, high, mark,
+    ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, high, leads_back, mark,
     motion::{Appears, SIDEBAR},
     over_photo, paper, raised, shelf, stand,
 };
@@ -272,6 +272,10 @@ impl Home {
                 cx.stop_propagation();
             }
         });
+        if self.has_notices {
+            let close = cx.listener(|this, _: &ClickEvent, window, cx| this.show_notices(false, window, cx));
+            leads_back("notices", close, window, cx);
+        }
         let hands = self.hands();
         div()
             .id("home")

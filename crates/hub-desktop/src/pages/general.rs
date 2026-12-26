@@ -2,9 +2,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Subscription, Window, div, px};
 use hub_app::{Account, Loaded, Part, Section, go_to};
 use hub_client::protocol::StartByItself;
+use hub_pages_ui::pages::YOUR_HOME;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, key_caps, on_off, page, row, smooth};
 
-use super::YOUR_HOME;
 use crate::{
     anywhere::{self, Anywhere, Trouble},
     at_taskbar::{self, AtTaskbar},

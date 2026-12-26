@@ -52,14 +52,16 @@ fn step() {
 fn go_back(page: AnyWindowHandle, cx: &mut App) -> bool {
     let further = |cx: &App| cx.windows().into_iter().rfind(|window| *window != page);
     let front = cx.active_window().filter(|window| *window != page).or_else(|| further(cx)).unwrap_or(page);
-    let escape = Keystroke { key: "escape".into(), ..Keystroke::default() };
     let closed = front.update(cx, |_, window, cx| {
-        // A menu has a use for Escape, and what is below it stays until that is closed.
-        let is_taken = (!is_menu_open(window, cx) && step_back(window, cx)) || window.dispatch_keystroke(escape, cx);
-        if !is_taken && front != page {
+        if is_menu_open(window, cx) {
+            window.dispatch_keystroke(Keystroke { key: "escape".into(), ..Keystroke::default() }, cx);
+            return true;
+        }
+        let is_done = step_back(window, cx);
+        if !is_done && front != page {
             window.remove_window();
         }
-        is_taken || front != page
+        is_done || front != page
     });
     let closed = closed.unwrap_or_default();
     if !closed {

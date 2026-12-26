@@ -11,7 +11,7 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, WindowBounds, WindowOptions, px, size};
 use hub_app::{
     About, Account, Earlier, GoesOn, Nudge, Openers, Says, SignedOut, app_id, begin_to_use, close_own_windows,
     count_window, had_start_window, is_opening, keep_windows_for_later, nudge, online, open_thing_from_afar,
