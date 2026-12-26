@@ -187,8 +187,8 @@ pub use on_photo::{OnPhoto, by_night, in_danger, in_message, main_row, on_glass,
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene, shade_behind};
 pub use page::{
-    CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, intro, note_width, offer, page,
-    page_column, row, row_within, section, section_with, short_row,
+    CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, heading_with, intro, note_width,
+    offer, page, page_column, row, row_within, section, section_with, short_row, signed_section,
 };
 pub use painting::Painting;
 pub use parts::{
