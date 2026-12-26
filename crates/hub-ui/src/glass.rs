@@ -123,7 +123,7 @@ impl Glass {
             // Its words have a color of their own, that goes with the tint.
             (_, true, true) => Range::AtMost(0.1),
             (_, true, false) => Range::Whole,
-            (_, false, true) => Range::AtMost(between(0.11, 0.02).max(0.045)),
+            (_, false, true) => Range::AtMost(between(0.12, 0.01).max(0.045)),
             (_, false, false) => Range::AtLeast(between(0.4, 1.1).min(0.8)),
         };
         let corners = self.corners.map(|corner| corner.as_f32() * unit);
@@ -131,7 +131,7 @@ impl Glass {
             true => Through::vivid(1.05),
             // Dark glass has less light to hold a color, so the same color would look much stronger there.
             false if style.dark => {
-                Through { light: 0.42 + 0.03 * clear, color: [0.95 - 0.2 * clear; 3], toward: 0.1 + 0.12 * clear }
+                Through { light: 0.42 + 0.03 * clear, color: [0.95 - 0.43 * clear; 3], toward: 0.1 + 0.12 * clear }
             }
             false => Through { light: 0.42 + 0.31 * clear, color: [0.95 + 0.4 * clear; 3], toward: 1. - 0.45 * clear },
         };
