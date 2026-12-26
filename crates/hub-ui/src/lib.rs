@@ -64,6 +64,7 @@ pub mod motion;
 mod moving;
 mod name;
 mod nearby;
+pub mod on_desktop;
 mod on_photo;
 mod order;
 mod outside;
