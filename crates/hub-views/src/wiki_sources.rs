@@ -1,6 +1,6 @@
 //! Where something on a page of the wiki is known from: what it is called, and what number it has.
 
-use hub_protocol::wiki::{NewWikiSource, WikiSource};
+use hub_protocol::wiki::{NewWikiSource, SaidIn, WikiSource};
 use hub_words::shortened;
 use jiff::tz::TimeZone;
 
@@ -29,7 +29,12 @@ pub fn details(source: &WikiSource, zone: &TimeZone) -> String {
         "memo" => {
             words.extend(source.by.clone());
             if source.talk.is_some() {
-                words.push(if source.is_chat { "Chat" } else { "Assistant" }.into());
+                let place = match source.said_in {
+                    SaidIn::Assistant => "Assistant",
+                    SaidIn::Chat => "Chat",
+                    SaidIn::Post => "Posts",
+                };
+                words.push(place.into());
             }
         }
         "web" => words.push(host(source.address.as_deref().unwrap_or_default()).to_owned()),
@@ -107,7 +112,7 @@ mod tests {
             at: Some(at.parse().unwrap()),
             talk: None,
             message: None,
-            is_chat: false,
+            said_in: SaidIn::Assistant,
             outside: false,
         };
         let sources = [

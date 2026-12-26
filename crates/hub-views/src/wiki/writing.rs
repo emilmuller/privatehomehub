@@ -196,7 +196,7 @@ mod tests {
             thing: None,
             talk: None,
             message: None,
-            is_chat: false,
+            said_in: Default::default(),
             address: None,
             by: None,
             at: None,

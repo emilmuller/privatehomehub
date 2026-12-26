@@ -519,6 +519,12 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
     if !open.has(DATA) && !open.has(SCREENS) {
         return Ok((shared, of_the_person));
     }
+    if matches!(account.works_for, WorksFor::Home) {
+        // It has no others.
+        shared.push(("Tables in home".to_owned(), map(tables(&account.home).await, IN_MIND)));
+        shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
+        return Ok((shared, of_the_person));
+    }
     let private = *secrecy == Secrecy::Own;
     let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
     let of_groups = of_groups(account, secrecy, &home).await?;

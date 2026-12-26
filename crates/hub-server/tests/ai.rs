@@ -27,7 +27,8 @@ use hub_client::{
     Ai, Arriving, Chats, Error, Hub as FoundHub, Session, Worker,
     messenger::{ChatKind, Position},
     protocol::{
-        Audience, Bytes, ChangeFile, Destination, KeepsOrder, Location, NewFolder, NewNote, ProblemCode,
+        Audience, Bytes, ChangeFile, ChangeNote, ChangePost, Destination, KeepsOrder, Location, NewFolder, NewNote,
+        NewPost, NoteEnd, ProblemCode,
         about::Fact,
         accounts::{NewAccount, Part as MailPart},
         activity::{By, Filter, ModelRequest, State as Happened},
@@ -1586,6 +1587,252 @@ async fn it_offers_what_follows_from_a_note() {
     write("The oat milk is gone again").await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(asked().len(), 3);
+    hub.running.stop().await.unwrap();
+}
+
+/// The number that the hub gave to the line with these words, among those that are new.
+fn line_with(question: &str, words: &str) -> Option<String> {
+    let new = question.split("<new>").nth(1)?;
+    Some(new.lines().find(|line| line.contains(words))?.split(' ').next()?.to_owned())
+}
+
+#[tokio::test]
+async fn it_keeps_what_people_write_at_home_and_puts_it_on_their_lists() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    /// What the messages say, and what a small model makes of it.
+    const FACTS: [(&str, &str); 3] = [
+        ("The boiler is a Vaillant", "The boiler is a Vaillant"),
+        ("He is called Rolf Berg", "The plumber is called Rolf Berg"),
+        ("The attic is a secret", "The attic is a secret"),
+    ];
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("What is worth keeping in the new messages?") => {
+            let line = |(words, fact): (&str, &str)| Some(format!("{}: {fact}", line_with(&last, words)?));
+            say(&FACTS.into_iter().filter_map(line).collect::<Vec<_>>().join("\n"))
+        }
+        last if last.contains("have to do because of the new messages?") => say(&line_with(&last, "call the plumber")
+            .map_or("none".into(), |at| format!("{at} | Anna | - | Call the plumber"))),
+        last if last.contains("Do the messages say that?") || last.contains("Does Anna have to do that?") => {
+            say("Yes.")
+        }
+        _ => say("nothing"),
+    })
+    .await;
+    let read = |words: &str| model.seen.lock().unwrap().iter().any(|seen| seen.to_string().contains(words));
+    // What it says, and which of the words it comes from.
+    let kept = async |who: &Session, post: Uuid| -> Vec<(String, Uuid)> {
+        let all = who.wiki_memos_from_posts().await.unwrap().into_iter().rev().filter(|memo| memo.talk == Some(post));
+        all.map(|memo| (memo.text, memo.message.unwrap())).collect()
+    };
+    let keeps = async |post: Uuid, what: &[(&str, Uuid)]| {
+        let what: Vec<_> = what.iter().map(|(fact, from)| ((*fact).to_owned(), *from)).collect();
+        for _ in 0..200 {
+            if kept(&anna, post).await == what {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(kept(&anna, post).await, what);
+    };
+    let tasks = async |who: &Session, post: Uuid| -> Vec<String> {
+        let of_it = who.tasks_of(&Thing::new(ThingKind::Post, post)).await.unwrap();
+        assert!(of_it.iter().all(|one| one.is_found), "{of_it:?}");
+        of_it.into_iter().map(|one| one.task.name).collect()
+    };
+    let has_to = async |post: Uuid, what: &[&str]| {
+        for _ in 0..200 {
+            if tasks(&anna, post).await == what {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(tasks(&anna, post).await, what);
+    };
+    let write = async |text: &str| emil.write_note(&NewNote { text: text.into(), ..NewNote::default() }).await.unwrap();
+
+    // A fact is in the wiki for everyone at home, and only whoever has to do something has it on their list.
+    const BOTH: &str = "The boiler is a Vaillant. Anna, can you call the plumber?";
+    let note = write(BOTH).await.id;
+    keeps(note, &[("The boiler is a Vaillant", note)]).await;
+    has_to(note, &["Call the plumber"]).await;
+    assert_eq!(kept(&emil, note).await.len(), 1);
+    assert_eq!(tasks(&emil, note).await, Vec::<String>::new(), "Emil does not hear of Anna's list");
+    let of_any = async |who: &Session| who.tasks_of_any(ThingKind::Post).await.unwrap();
+    assert_eq!(of_any(&anna).await, anna.tasks_of(&Thing::new(ThingKind::Post, note)).await.unwrap());
+    assert_eq!(of_any(&emil).await, []);
+
+    // Comments count as well.
+    let about = hub_client::Topic::Post(note);
+    let comment = anna.add_comment(about, "He is called Rolf Berg").await.unwrap().id;
+    let all = [("The boiler is a Vaillant", note), ("The plumber is called Rolf Berg", comment)];
+    keeps(note, &all).await;
+    let gone = anna.remove_comment(about, comment).await.unwrap().change;
+    keeps(note, &all[..1]).await;
+    anna.undo_change(gone).await.unwrap();
+    keeps(note, &all).await;
+
+    // What a note does not say any more is forgotten.
+    let says = async |text: &str| {
+        let words = ChangeNote { text: Some(text.into()), ..ChangeNote::default() };
+        emil.change_note(note, &words).await.unwrap();
+    };
+    says("The heating works again").await;
+    keeps(note, &all[1..]).await;
+    has_to(note, &[]).await;
+    says(BOTH).await;
+    let all = [all[1], all[0]];
+    keeps(note, &all).await;
+    has_to(note, &["Call the plumber"]).await;
+
+    // Everybody can delete what it remembers. It stays when a note has only had its time, and goes with one that is deleted.
+    let memo =
+        emil.wiki_memos_from_posts().await.unwrap().into_iter().find(|memo| memo.message == Some(comment)).unwrap();
+    emil.forget_wiki_memo(Audience::Home, memo.id).await.unwrap();
+    keeps(note, &all[1..]).await;
+    anna.remove_note(note).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    keeps(note, &all[1..]).await;
+    has_to(note, &["Call the plumber"]).await;
+    let gone = emil.delete_post(note).await.unwrap().change;
+    keeps(note, &[]).await;
+    has_to(note, &[]).await;
+    emil.undo_change(gone).await.unwrap();
+    keeps(note, &[all[1], all[0]]).await;
+    has_to(note, &["Call the plumber"]).await;
+
+    // What only some of them see is not read, and what they see from now on is forgotten.
+    let both = vec![emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id];
+    let parents = Audience::Circle(emil.add_group("Parents".into(), both).await.unwrap().id);
+    let secret = NewPost { text: "The attic is a secret".into(), audience: parents, ..NewPost::default() };
+    let secret = emil.write_post(&secret).await.unwrap().id;
+    // It says the same as the note, and has a memo of its own, because either of them can go away.
+    let post = NewPost { text: BOTH.into(), ..NewPost::default() };
+    let post = emil.write_post(&post).await.unwrap().id;
+    keeps(post, &[("The boiler is a Vaillant", post)]).await;
+    has_to(post, &["Call the plumber"]).await;
+    assert!(!read("The attic is a secret"));
+    let seen_by = async |post: Uuid, audience: Audience| {
+        let change = ChangePost { audience: Some(audience), ..ChangePost::default() };
+        emil.change_post(post, &change).await.unwrap();
+    };
+    seen_by(post, parents).await;
+    keeps(post, &[]).await;
+    has_to(post, &[]).await;
+    keeps(note, &[all[1], all[0]]).await;
+    seen_by(secret, Audience::Home).await;
+    keeps(secret, &[("The attic is a secret", secret)]).await;
+
+    // Whoever wants nothing without asking is left alone. Then nobody can say how long a note stays either.
+    assert!(emil.notes().await.unwrap().has_assistant);
+    let nothing = HouseholdAutonomy { shared: at(Autonomy::OnlyWhenAsked), ..HouseholdAutonomy::default() };
+    emil.ai().choose_household_autonomy(&nothing).await.unwrap();
+    let note = write("The boiler is a Vaillant, still").await.id;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let seen: Vec<_> = model.seen.lock().unwrap().iter().map(ToString::to_string).collect();
+    let seen: Vec<_> = seen.into_iter().filter(|seen| seen.contains("a Vaillant, still")).collect();
+    assert_eq!(seen, Vec::<String>::new());
+    assert_eq!(kept(&emil, note).await, []);
+    let wall = anna.notes().await.unwrap();
+    let note = wall.notes.into_iter().find(|one| one.id == note).unwrap().note.unwrap();
+    assert_eq!((wall.has_assistant, note.until, note.chosen_by), (false, None, NoteEnd::Person));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn whatever_follows_from_a_note_can_be_undone_together() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    const LEAD: &str = "Emil wrote that Anna sees a new dentist. Add the appointment, the contact and the chore.";
+    let model = model(&emil, 100_000, |seen| {
+        let steps = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        let change = |what: &str, sql: String| {
+            call("change_data", json!({ "database": "home", "summary": what, "statements": [sql] }))
+        };
+        match seen.last() {
+            last if last.contains("Does something follow from it?") => {
+                let written = last.split("<written ").nth(1).unwrap();
+                say(if written.contains("dentist") { LEAD } else { "nothing" })
+            }
+            _ if seen.all().contains(LEAD) => match steps {
+                0 => call(
+                    "save_event",
+                    json!({
+                        "calendar": "Family", "title": "Anna at the dentist", "start": "2027-01-14T10:00",
+                        "people": ["Anna"], "reminders": [60],
+                    }),
+                ),
+                1 => change(
+                    "Adding Dr. Lund to the contacts",
+                    "with thing as (insert into entities (kind, name) values ('contact', 'Dr. Lund') returning id)
+                     insert into contacts (id, about, phones)
+                     select id, 'Dentist', '[{\"label\": \"\", \"value\": \"22 33 44 55\"}]' from thing"
+                        .into(),
+                ),
+                // It knows the note, so the task can lead back to it.
+                2 => {
+                    let all = seen.all();
+                    let note = all.split("id=\"").nth(1).unwrap()[..36].to_owned();
+                    change(
+                        "Adding a task",
+                        format!(
+                            "with task as (
+                                insert into to_dos (list, name)
+                                select id, 'Find the old X-rays' from to_do_lists where kind = 'tasks' order by id limit 1
+                                returning id
+                             ) insert into to_do_sources (id, kind, source, title)
+                             select id, 'post', '{note}', 'New dentist' from task"
+                        ),
+                    )
+                }
+                3 => call("report", json!({ "title": "The dentist is in the calendar", "text": "And in the contacts." })),
+                _ => say("Done."),
+            },
+            _ => say("nothing"),
+        }
+    })
+    .await;
+    let helps = HouseholdAutonomy { shared: at(Autonomy::HelpsOut), ..HouseholdAutonomy::default() };
+    emil.ai().choose_household_autonomy(&helps).await.unwrap();
+    let note = NewNote {
+        text: "New dentist: Dr. Lund, 22 33 44 55. Anna goes there on 14 January at ten".into(),
+        ..NewNote::default()
+    };
+    let note = emil.write_note(&note).await.unwrap().id;
+    let report = friends::until("it to be done", || async {
+        anna.notices().await.unwrap().into_iter().find(|notice| notice.kind == "assistant:report")
+    })
+    .await;
+    assert_eq!(report.about, Some(Thing::new(ThingKind::Post, note)), "{:?}", model.seen.lock().unwrap().last());
+
+    let there = async || {
+        let mut home = hub.home().await;
+        let events: Vec<(String, Vec<i32>)> =
+            sqlx::query_as("select name, reminders from events join entities using (id) where name like '%dentist%'")
+                .fetch_all(&mut home)
+                .await
+                .unwrap();
+        let contacts = anna.contacts().await.unwrap().contacts;
+        let contacts: Vec<String> = contacts.into_iter().map(|contact| contact.name).collect();
+        let tasks = anna.tasks_of(&Thing::new(ThingKind::Post, note)).await.unwrap();
+        (events, contacts, tasks.into_iter().map(|one| (one.task.name, one.is_found)).collect::<Vec<_>>())
+    };
+    let (events, contacts, tasks) = there().await;
+    let results = || {
+        let last = model.seen.lock().unwrap().iter().rfind(|seen| seen.to_string().contains(LEAD)).cloned().unwrap();
+        let all = last["messages"].as_array().unwrap().iter().filter(|message| message["role"] == "tool");
+        all.map(Value::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(events.len(), 1, "{:#?}", results());
+    assert_eq!(events, [("Anna at the dentist".to_owned(), vec![60])]);
+    assert_eq!(contacts, ["Dr. Lund"]);
+    assert_eq!(tasks, [("Find the old X-rays".to_owned(), false)]);
+
+    // One press takes all of it back.
+    let Does::Touch(with) = &report.presses[0].does else { panic!("{report:?}") };
+    emil.press_notice(&PressNotice { id: report.id.clone(), with: Some(with.clone()) }).await.unwrap();
+    let (events, contacts, tasks) = there().await;
+    assert!(events.is_empty() && contacts.is_empty() && tasks.is_empty(), "{events:?} {contacts:?} {tasks:?}");
     hub.running.stop().await.unwrap();
 }
 

@@ -25,7 +25,7 @@ use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_protocol::{
     self as protocol,
     search::{Find, Found},
-    wiki::{SaveWikiPage, WikiCite, WikiLink, WikiPage},
+    wiki::{SaidIn, SaveWikiPage, WikiCite, WikiLink, WikiPage},
 };
 use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
@@ -165,7 +165,7 @@ fn memo(text: &str, quote: &str) -> NewMemo {
         by: Some(ANNA),
         by_name: "Anna".into(),
         at: "2026-12-24T12:00:00Z".parse().unwrap(),
-        origin: Some(Origin { talk: CHAT, message: Uuid::now_v7(), is_chat: true }),
+        origin: Some(Origin { talk: CHAT, message: Uuid::now_v7(), said_in: SaidIn::Chat }),
         also_from: Vec::new(),
         outside: false,
     }
@@ -711,7 +711,7 @@ async fn nothing_rests_on_what_is_gone() {
     // A question and its answer are kept together, and go when either of them does.
     let mut heard = kit.wikis.hear_what_is_kept();
     let (question, answer) = (Uuid::now_v7(), Uuid::now_v7());
-    let origin = Some(Origin { talk: CHAT, message: answer, is_chat: true });
+    let origin = Some(Origin { talk: CHAT, message: answer, said_in: SaidIn::Chat });
     let trip = NewMemo {
         origin,
         also_from: vec![question],

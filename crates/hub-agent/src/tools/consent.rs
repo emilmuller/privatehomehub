@@ -10,7 +10,7 @@
 //! everything that would happen also has to come from what they said, so that nothing of it slips in.
 
 use futures::future::BoxFuture;
-use hub_protocol::{Audience, PersonSummary, Role, ai::ConversationKind};
+use hub_protocol::{Audience, PersonSummary, Role, ai::ConversationKind, wiki::SaidIn};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -233,7 +233,8 @@ async fn said_alone(work: &Work) -> Result<Vec<String>, Failure> {
     }
     // What they always want, in their words.
     let memos = account.own_shelf(false).await?.wiki.memos(MOST_MEMOS, None).await?;
-    let theirs = memos.into_iter().rev().filter(|memo| !memo.is_chat && !memo.outside && !memo.private);
+    let theirs =
+        memos.into_iter().rev().filter(|memo| memo.said_in == SaidIn::Assistant && !memo.outside && !memo.private);
     let earlier = theirs.map(|memo| format!("Some time ago: {}", cut(&memo.quote, LONGEST_OFFER)));
     Ok(earlier.chain(talks.into_iter().rev().flatten()).collect())
 }

@@ -50,7 +50,7 @@ use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
 use hub_add_ons::AddOns;
-use hub_agent::{Agents, Arrival, AskError, Heard, Occasion};
+use hub_agent::{Agents, Arrival, AskError, Heard, Occasion, Wrote};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
@@ -69,15 +69,15 @@ use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
 use hub_libraries::Libraries;
-use hub_live::Live;
+use hub_live::{Live, To};
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
 use hub_plugins::Plugins;
-use hub_posts::Posts;
+use hub_posts::{News, Posts, Written};
 use hub_protocol::{
-    Audience, HubKey, HubLink, RestorePoint, RestorePointReason,
+    Audience, HubKey, HubLink, POSTS, RestorePoint, RestorePointReason,
     ai::{Absence, Autonomy},
     normalize_username,
     notices::{Thing, ThingKind},
@@ -344,8 +344,10 @@ impl Hub {
                 Box::new(move |user| hub_mail::is_used_by(&accounts, user))
             },
             on_levels: {
-                let mail = mail_there.clone();
+                let (mail, live) = (mail_there.clone(), live.clone());
                 Box::new(move |user| {
+                    // Whether the assistant can say how long a note stays may be another matter now.
+                    live.tell(To::User(user), POSTS);
                     if let Some(mail) = mail.get() {
                         mail.levels_changed(user);
                     }
@@ -487,9 +489,9 @@ impl Hub {
             files: files.clone(),
             index: index.clone(),
             live: live.clone(),
-            has_ai: Box::new({
+            is_read: Box::new({
                 let agents = agents.clone();
-                move || agents.is_ready()
+                move || agents.reads_along()
             }),
             ask: Box::new({
                 let (agents, vault) = (agents.clone(), databases.vault.clone());
@@ -1080,24 +1082,41 @@ impl hub_mail::Handler for MailHandler {
     }
 }
 
-/// Lets the AI of the household read what somebody writes for everyone at home.
-fn tell_the_assistant(agents: Agents) -> Box<dyn Fn(hub_posts::News) + Send + Sync> {
-    Box::new(move |news| {
-        let agents = agents.clone();
-        tokio::spawn(async move {
-            let heard = match news {
-                hub_posts::News::Written { id, is_note, by, text } => {
-                    let thing = Thing::new(ThingKind::Post, id);
-                    let kind = if is_note { "note" } else { "post" };
-                    agents.heard(&Heard { thing, kind, topic: Topic::posts(), by, text }).await
-                }
-                hub_posts::News::Over(id) => agents.is_over(&Thing::new(ThingKind::Post, id)).await,
-            };
-            if let Err(error) = heard {
+/// Lets the AI of the household read what somebody writes for everyone at home, one after the other.
+fn tell_the_assistant(agents: Agents) -> Box<dyn Fn(News) + Send + Sync> {
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(news) = told.recv().await {
+            if let Err(error) = read_by_the_assistant(&agents, news).await {
                 tracing::warn!("The AI could not read what somebody has written: {error:#}");
             }
-        });
+        }
+    });
+    Box::new(move |news| {
+        // Nobody reads it any more while the hub is being switched off.
+        let _ = tell.send(news);
     })
+}
+
+async fn read_by_the_assistant(agents: &Agents, news: News) -> anyhow::Result<()> {
+    let thing = |id| Thing::new(ThingKind::Post, id);
+    match news {
+        News::Written(Written { post, is_note, comment, is_back }) => {
+            let wrote = |hub_posts::Wrote { id, person, name, text, at }| Wrote { id, person, by: name, text, at };
+            let heard = Heard {
+                thing: thing(post.id),
+                kind: if is_note { "note" } else { "post" },
+                topic: Topic::posts(),
+                post: wrote(post),
+                comment: comment.map(wrote),
+                is_back,
+            };
+            agents.heard(heard).await
+        }
+        News::Over(id) => agents.is_over(&thing(id)).await,
+        News::TakenBack(id) => agents.is_taken_back(&thing(id), id).await,
+        News::CommentTakenBack(id) => agents.comment_is_taken_back(id).await,
+    }
 }
 
 fn person(vault: Vault) -> Box<hub_mail::AskPerson> {

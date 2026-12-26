@@ -11,8 +11,8 @@ use hub_protocol::{
     screens::{Look, Touch},
     tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
     wiki::{
-        AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
-        WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
+        AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaidIn, SaveWikiPage, SavedWikiPage,
+        SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
     },
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
@@ -55,6 +55,7 @@ pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
     Router::new()
         .route("/wiki", get(cards))
         .route("/wiki/memos", get(memos).post(remember))
+        .route("/wiki/memos/posts", get(memos_from_posts))
         .route("/wiki/questions", get(questions))
         .route("/wiki/settle", post(settle))
         .route("/wiki/pages", post(save))
@@ -321,6 +322,13 @@ async fn memos(
         Some(of) => wikis.of(of, me.user_id, me.person_id).await?.memos(AT_ONCE, before).await?,
         None => wikis.memos((me.user_id, me.person_id), shared, AT_ONCE, before).await?,
     }))
+}
+
+/// What is kept from posts and notes that everyone at home sees, for whoever shows them. That is as many as anybody scrolls
+/// through.
+async fn memos_from_posts(State(wikis): State<Wikis>, _: SignedIn) -> Result<Json<Vec<WikiMemo>>> {
+    const MOST: u32 = 500;
+    Ok(Json(wikis.home().memos_from(SaidIn::Post, MOST).await?))
 }
 
 /// Whoever writes it says so, which is all the evidence there is.

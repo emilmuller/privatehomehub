@@ -104,8 +104,8 @@ pub enum NoteEnd {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoteStays {
-    /// For as long as it makes sense, which the assistant reads from its words. Without an assistant, until somebody
-    /// removes it.
+    /// For as long as it makes sense, which the assistant reads from its words. If none reads them, until somebody removes
+    /// it.
     #[default]
     Automatically,
     Until(Timestamp),
@@ -116,7 +116,7 @@ pub enum NoteStays {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Wall {
     pub notes: Vec<Post>,
-    /// Whether there is an assistant to say how long a note stays.
+    /// Whether there is an assistant that reads notes without being asked, and can say how long one stays.
     pub has_assistant: bool,
 }
 

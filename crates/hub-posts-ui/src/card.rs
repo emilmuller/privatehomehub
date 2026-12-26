@@ -37,10 +37,17 @@ use crate::{
     ends,
     notes::Notes,
     outbox::{Leaving, Load, Outbox, State},
+    outcomes::Outcomes,
     wall,
 };
 
 type Run = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// What people say about a post, and below each comment what the wiki remembers of it.
+fn conversation(window: &mut Window, cx: &mut Context<Conversation>) -> Conversation {
+    let outcomes = Outcomes::of(cx);
+    Conversation::new(window, cx).with_below(move |comment, cx| Outcomes::below(&outcomes, comment, cx))
+}
 
 /// What somebody can do with a post from its menu.
 #[derive(Clone, Copy)]
@@ -64,8 +71,10 @@ pub struct PostCard {
     conversation: Entity<Conversation>,
     /// Knows what the assistant offers to do about it.
     today: Entity<Today>,
+    /// Knows what the hub made of it by itself.
+    outcomes: Entity<Outcomes>,
     trouble: Option<SharedString>,
-    _changes: [Subscription; 2],
+    _changes: [Subscription; 3],
 }
 
 enum Leaves {
@@ -84,20 +93,29 @@ impl EventEmitter<WriteAgain> for PostCard {}
 impl PostCard {
     /// One of many.
     pub fn new(post: Post, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let conversation = cx.new(|cx| Conversation::new(window, cx));
+        let conversation = cx.new(|cx| conversation(window, cx));
         Self::with(post, conversation, cx)
     }
 
     /// The only one there, with everything that people say about it.
     pub fn alone(post: Post, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let conversation = cx.new(|cx| Conversation::new(window, cx).whole());
+        let conversation = cx.new(|cx| conversation(window, cx).whole());
         Self { is_unfolded: true, ..Self::with(post, conversation, cx) }
     }
 
     fn with(post: Post, conversation: Entity<Conversation>, cx: &mut Context<Self>) -> Self {
         // It can be higher now.
         let today = Today::of(cx);
-        let changes = [cx.observe(&conversation, |_, _, cx| cx.notify()), cx.observe(&today, |_, _, cx| cx.notify())];
+        let outcomes = Outcomes::of(cx);
+        let talk = conversation.downgrade();
+        let changes = [
+            cx.observe(&conversation, |_, _, cx| cx.notify()),
+            cx.observe(&today, |_, _, cx| cx.notify()),
+            cx.observe(&outcomes, move |_, _, cx| {
+                let _ = talk.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            }),
+        ];
         let friends = Friends::of(cx);
         cx.observe(&friends, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
@@ -110,6 +128,7 @@ impl PostCard {
             friends,
             conversation,
             today,
+            outcomes,
             trouble: None,
             post,
             _changes: changes,
@@ -512,6 +531,7 @@ impl Render for PostCard {
         let talk = leaving.is_none().then(|| self.conversation.clone());
         let offers = offered_about(&self.today, &thing_of(self.post.id), cx);
         let offers: Vec<_> = offers.iter().map(|notice| offered(&self.today, notice, cx)).collect();
+        let came = Outcomes::below_post(&self.outcomes, self.post.id, cx);
         let trouble = self.trouble.clone();
         let note = self.post.note.clone();
         let end = note.as_ref().map(|note| self.end(note, cx));
@@ -527,6 +547,7 @@ impl Render for PostCard {
             .children(extras)
             .children(photos)
             .children(end)
+            .child(smooth("came").in_gap(px(12.)).children(came.into_iter().map(|line| div().pb(px(2.)).child(line))))
             .child(smooth("offers").in_gap(px(12.)).children(offers))
             // Glides from the one to the other when the post has arrived.
             .child(smooth("below").children(leaving).children(talk))

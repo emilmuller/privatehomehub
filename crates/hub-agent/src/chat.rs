@@ -22,10 +22,7 @@ use hub_protocol::{
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::FromRow;
-use tokio::sync::{
-    Notify,
-    broadcast::{self, error::RecvError},
-};
+use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
 use crate::{
@@ -136,8 +133,6 @@ pub struct Chat {
     spoken: broadcast::Sender<Spoken>,
     /// Only one answer at a time.
     turn: tokio::sync::Mutex<()>,
-    /// Somebody has said something.
-    news: Notify,
 }
 
 /// How the AI says that it says nothing.
@@ -192,7 +187,7 @@ nobody answered the question.";
 impl Chat {
     fn new(room: Room, spoken: broadcast::Sender<Spoken>) -> Arc<Self> {
         let has_guests = room.has_guests();
-        Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default(), news: Notify::new() })
+        Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default() })
     }
 
     pub fn room(&self) -> Room {
@@ -257,11 +252,6 @@ impl Chat {
             .replace("{members}", &members.collect::<Vec<_>>().join(", "))
     }
 
-    /// Waits until there is something new to look at.
-    pub async fn somebody_spoke(&self) {
-        self.news.notified().await;
-    }
-
     /// Says something when nobody waits for an answer.
     pub fn say(&self, answer: ChatAnswer) {
         let _ = self.spoken.send(Spoken { memory: self.room().memory, answer });
@@ -286,7 +276,7 @@ impl Agents {
         for said in &said {
             write_down(&account, said).await?;
         }
-        chat.news.notify_one();
+        account.somebody_spoke.notify_one();
         let words: Vec<&Said> = said.iter().filter(|said| said.kind == Kind::Words).collect();
         if words.is_empty() {
             return Ok(None);
