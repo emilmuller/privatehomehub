@@ -35,8 +35,7 @@ const OF_THE_SYSTEM: &str = r#"(version 1)
 (allow file-read* file-write-data file-ioctl (literal "/dev/null"))
 "#;
 
-/// All servers on this computer, in both directions. Seatbelt cannot tell those outside of a sandbox from those that the
-/// program has started itself. Besides, what tools for developers need: terminals, and to know whom to trust on the
+/// All servers on this computer, in both directions. Besides, what tools for developers need: terminals, and to know whom to trust on the
 /// internet.
 const FOR_COMMANDS: &str = r#"(allow network-bind network-inbound (local ip "localhost:*"))
 (allow network-outbound (remote ip "localhost:*"))
@@ -79,7 +78,7 @@ pub fn is_possible_for_commands() -> bool {
 pub fn start(program: &Program) -> io::Result<Running> {
     let mut rules = OF_THE_SYSTEM.to_owned();
     let mut command = Command::new(SANDBOX_EXEC);
-    if program.network.is_some() {
+    if program.has_localhost {
         rules.push_str(FOR_COMMANDS);
     }
     const CHANGES: &str = "allow file-read* file-write*";
@@ -93,7 +92,7 @@ pub fn start(program: &Program) -> io::Result<Running> {
     for (number, (place, what, how)) in places.into_iter().enumerate() {
         let here = format!("({how} (param \"PLACE{number}\"))");
         rules.push_str(&format!("({what} {here})\n"));
-        if what == CHANGES && program.network.is_some() {
+        if what == CHANGES && program.has_localhost {
             // How its programs talk to each other.
             rules.push_str(&format!(
                 "(allow network-bind network-inbound (local unix-socket {here}))\n\

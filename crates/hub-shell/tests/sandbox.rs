@@ -31,9 +31,13 @@ struct Said {
 
 impl Place {
     fn new() -> Self {
+        Self::called("work & play")
+    }
+
+    fn called(name: &str) -> Self {
         // Below the home of the person, like real projects.
         let all = tempfile::Builder::new().prefix("hub-shell-").tempdir_in(std::env::home_dir().unwrap()).unwrap();
-        let folder = all.path().join("My projects").join("work & play");
+        let folder = all.path().join("My projects").join(name);
         fs::create_dir_all(&folder).unwrap();
         let secret = all.path().join("secret.txt");
         fs::write(&secret, "SECRET").unwrap();
@@ -139,7 +143,7 @@ async fn git_works_and_cannot_be_turned_against_the_person() {
 }
 
 #[tokio::test]
-async fn servers_on_this_computer_have_to_be_named() {
+async fn servers_on_this_computer_can_be_reached() {
     if !has_sandbox() {
         return;
     }
@@ -153,14 +157,8 @@ async fn servers_on_this_computer_have_to_be_named() {
             let _ = peer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\noutside").await;
         }
     });
-    let ask = format!("curl -sS -m 5 http://localhost:{port}/");
-    let out = place.run_with(&ask, &[&format!("localhost:{port}")]).await;
+    let out = place.run(&format!("curl -sS -m 5 http://localhost:{port}/")).await;
     assert!(out.text.contains("outside"));
-    // Seatbelt cannot tell them apart.
-    if cfg!(windows) {
-        let out = place.run(&ask).await;
-        assert!(!out.text.contains("outside"));
-    }
 }
 
 #[tokio::test]
@@ -188,7 +186,8 @@ async fn a_server_in_it_can_be_used_by_everybody_here() {
         let out = place.run(&format!("curl -sS -m 5 http://localhost:{port}/")).await;
         assert!(out.text.contains("inside"));
     };
-    let both = "node serve.cjs & sleep 2; curl -sS -m 5 \"http://localhost:$(cat port)/\"; wait";
+    let both =
+        "node serve.cjs & until [ -s port ]; do sleep 0.1; done; curl -sS -m 5 \"http://localhost:$(cat port)/\"; wait";
     let asks = async { tokio::time::timeout(Duration::from_secs(60), asks).await.expect("the server begins") };
     let (out, ()) = tokio::join!(place.run(both), asks);
     assert!(out.text.contains("inside"));
@@ -203,6 +202,9 @@ async fn only_known_hosts_can_be_reached() {
     let place = Place::new();
     let ask = |host: &str| format!("curl -sS -m 20 -o /dev/null -w '%{{http_code}}\\n' https://{host}/");
     assert!(place.run(&ask("pypi.org")).await.text.contains("200"));
+    let out =
+        place.run("git clone -q --depth 1 https://github.com/octocat/Hello-World && cat Hello-World/README").await;
+    assert!(out.code == Some(0) && out.text.contains("Hello World"));
     let out = place.run(&ask("example.com")).await;
     assert!(out.text.contains("[The sandbox blocked a connection to example.com]") && !out.text.contains("200"));
     assert!(place.run_with(&ask("www.wikipedia.org"), &["www.wikipedia.org"]).await.text.contains("200"));
@@ -215,7 +217,8 @@ async fn builds(program: &str, text: &str) {
     if !has_sandbox() || !is_installed(program) {
         return println!("no {program}");
     }
-    let place = Place::new();
+    // The scripts of npm for Windows can't handle an ampersand, in a sandbox or not.
+    let place = Place::called(if program == "node" { "a game" } else { "work & play" });
     let out = place.run(text).await;
     assert!(out.code == Some(0) && out.text.contains("IT WORKS"));
     assert!(!out.text.contains("[The sandbox blocked"), "it wants to reach something else");
@@ -228,7 +231,7 @@ async fn it_builds_with_node() {
 echo 'import {test,expect} from "vitest"; import odd from "is-odd"; test("odd",()=>expect(odd(3)).toBe(true))' > a.test.js
 npx vitest run; echo 'export const a: number = 1; console.log(a)' > in.ts; npx tsc --noEmit in.ts
 npx esbuild in.ts --bundle --outfile=out.js; echo '<script type=module src=/in.ts></script>' > index.html
-npx vite build; npm install -g cowsay pnpm; cowsay moo; pnpm add is-even; node -e 'require("child_process").execSync("node -v",{stdio:"inherit"})'
+npx vite build; npm install -g cowsay pnpm; cowsay moo; mkdir p; cd p; echo "{}" > package.json; pnpm add is-even; cd ..; node -e 'require("child_process").execSync("node -v",{stdio:"inherit"})'
 echo IT WORKS"#;
     builds("node", text).await;
 }
@@ -240,9 +243,9 @@ async fn it_builds_with_python() {
 pip install pytest requests; echo 'def test_a(tmp_path): assert tmp_path.exists()' > test_a.py; python -m pytest -q
 python -c "import requests; print(requests.get('https://pypi.org/simple/pip/').status_code)"
 python -c "import multiprocessing as m, tempfile; tempfile.TemporaryFile(); m.freeze_support()"
-echo 'from multiprocessing import Manager
+echo 'from concurrent.futures import ProcessPoolExecutor
 if __name__ == "__main__":
-    with Manager() as m: print("shared", list(m.list([1, 2])))' > shared.py; python shared.py; echo IT WORKS"#;
+    with ProcessPoolExecutor(2) as pool: print("shared", sum(pool.map(abs, [1, -2])))' > shared.py; python shared.py; echo IT WORKS"#;
     builds("python3", text).await;
 }
 

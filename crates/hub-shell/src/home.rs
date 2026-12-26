@@ -77,6 +77,10 @@ impl Home {
             fs::create_dir_all(home.place.join(inside))?;
         }
         make_private(&home.temp())?;
+        if cfg!(windows) {
+            // Windows looks for certificates that aren't valid any more, but not through the proxy. curl is content without.
+            fs::write(home.place.join(".curlrc"), "ssl-revoke-best-effort\n")?;
+        }
         for (_, name) in DOWNLOADS {
             fs::create_dir_all(home.downloads.join(name))?;
         }
@@ -135,6 +139,10 @@ impl Home {
             all.set("XDG_RUNTIME_DIR", self.temp());
             // Otherwise .NET writes every address like one of IPv6, and then Seatbelt doesn't recognise this computer.
             all.set("DOTNET_SYSTEM_NET_DISABLEIPV6", "1");
+        }
+        if cfg!(windows) {
+            // For the same reason as in `.curlrc`.
+            all.set("CARGO_HTTP_CHECK_REVOKE", "false");
         }
         // Nothing stays when a command is over.
         all.set("DOTNET_CLI_USE_MSBUILD_SERVER", "0");

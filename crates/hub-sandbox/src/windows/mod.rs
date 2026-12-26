@@ -124,7 +124,7 @@ pub fn start(program: &Program) -> io::Result<Running> {
     let walls = match environment::is_possible() {
         true => Walls::Environment(Environment::new(program)?),
         // It could not keep what it has to keep.
-        false if program.network.is_some() || !program.keeps.is_empty() => {
+        false if program.has_localhost || !program.keeps.is_empty() => {
             return Err(io::ErrorKind::Unsupported.into());
         }
         false => Walls::Container(Container::new(program)?),
