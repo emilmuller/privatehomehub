@@ -13,6 +13,7 @@ bytes.workspace = true
 futures.workspace = true
 hub-agent.workspace = true
 hub-crypto.workspace = true
+hub-home.workspace = true
 hub-live.workspace = true
 hub-map.workspace = true
 hub-messages.workspace = true

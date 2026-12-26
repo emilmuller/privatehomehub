@@ -32,6 +32,7 @@ impl Data for Tables {
         &'a self,
         viewing: &'a Viewing,
         _: Visit,
+        _: &'a str,
         block: LiveBlock<'a>,
         _: Touch,
     ) -> BoxFuture<'a, Result<Look, ApiError>> {
