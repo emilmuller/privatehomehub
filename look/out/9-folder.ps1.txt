@@ -12,3 +12,15 @@ after the first entry: responds True, field 1556 1040 1732 1072
 10136 362x172 at 1548,200 [GpuiFast::Window] Weather
 10260 1920x1080 at 0,0 [Progman] Program Manager
 closed again: responds True, field 1556 1040 1732 1072
+after the last entry: responds True, field 1556 1040 1732 1072
+--- after the last entry
+10260 1920x48 at 0,1032 [Shell_TrayWnd] 
+10136 960x540 at 672,8 [#32770] Select a folder   <- in front
+10136 1256x828 at 664,8 [GpuiFast::Window] Assistant
+10260 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7408 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10136 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+10136 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+10136 362x172 at 1548,564 [GpuiFast::Window] For you
+10136 362x172 at 1548,200 [GpuiFast::Window] Weather
+10260 1920x1080 at 0,0 [Progman] Program Manager
