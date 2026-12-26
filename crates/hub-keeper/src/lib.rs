@@ -28,13 +28,16 @@ use std::{
 
 pub use aside::Aside;
 pub use files::{remove, rename};
-pub use keep::{Asked, KEPT, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
+pub use keep::{Asked, KEPT, Quit, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
 pub use update::{State, Step, Update, why_not_started};
 
 /// The program that keeps the hub running. It is replaced last, by itself.
 pub const KEEPER: &str = "homehub-background";
 /// The hub.
 pub const SERVER: &str = "homehub-server";
+
+/// What the keeper starts with when Windows runs it as a service, before everything that is for the hub.
+pub const SERVICE: &str = "--service";
 
 /// Libraries of Microsoft that PostgreSQL needs. A Windows that nobody installed anything on does not have them, so they
 /// come with the hub. Our own programs do without.
