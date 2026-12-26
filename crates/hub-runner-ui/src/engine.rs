@@ -76,7 +76,7 @@ async fn read_all(mut sights: broadcast::Receiver<Sight>, show: watch::Sender<Op
             }
         }
         let Some(picture) = newest else { continue };
-        let read = tokio::task::spawn_blocking(move || read(&picture)).await;
+        let read = hub_tasks::spawn_blocking(move || read(&picture)).await;
         if let Ok(Some(picture)) = read
             && show.send(Some(picture)).is_err()
         {
@@ -110,7 +110,7 @@ fn files(bring: Bring, kept: Option<PathBuf>) -> Files {
             let place = address.strip_prefix(LIBRARIES).filter(|place| is_place(place))?;
             let kept = kept.map(|folder| folder.join(place));
             if let Some(kept) = &kept
-                && let Ok(file) = tokio::fs::read(kept).await
+                && let Ok(file) = hub_disk::read(kept).await
             {
                 return Some(file);
             }
@@ -141,7 +141,7 @@ async fn keep(place: &Path, file: &[u8]) -> std::io::Result<()> {
         tokio::fs::create_dir_all(folder).await?;
     }
     let partial = place.with_extension("part");
-    tokio::fs::write(&partial, file).await?;
+    hub_disk::write(&partial, file).await?;
     tokio::fs::rename(&partial, place).await
 }
 

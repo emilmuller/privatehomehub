@@ -137,7 +137,7 @@ impl Looks {
                     }
                     Ok::<_, io::Error>(face)
                 };
-                Ok::<_, Error>(tokio::task::spawn_blocking(read).await.expect("reading a picture does not panic")?)
+                Ok::<_, Error>(hub_tasks::spawn_blocking(read).await.expect("reading a picture does not panic")?)
             });
             cx.spawn(async move |this, cx| {
                 let answer = answer.await;

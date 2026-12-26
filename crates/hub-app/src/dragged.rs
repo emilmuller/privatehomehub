@@ -48,6 +48,7 @@ impl DraggedFiles {
                     continue;
                 }
                 let folder = for_a_moment().join(id.to_string());
+                #[cfg(not(target_family = "wasm"))]
                 tokio::fs::create_dir_all(&folder).await.map_err(|_| Error::Protocol)?;
                 let path = folder.join(crate::open::safe_name(&file.name));
                 session.download(id, &path).await?;
@@ -61,7 +62,7 @@ impl DraggedFiles {
 
 /// Where files are that only have to be on this computer for a moment.
 pub fn for_a_moment() -> PathBuf {
-    std::env::temp_dir().join("PrivateHomeHub").join("dragged")
+    hub_disk::for_now().join("PrivateHomeHub").join("dragged")
 }
 
 /// What was brought to this computer is of no use any more once somebody leaves, and nobody else should find it.

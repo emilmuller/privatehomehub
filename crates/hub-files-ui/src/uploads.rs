@@ -90,7 +90,7 @@ impl Uploads {
             let mut found = Vec::new();
             for path in paths {
                 let result = if pictures {
-                    tokio::task::spawn_blocking(move || pictures_in(&path))
+                    hub_tasks::spawn_blocking(move || pictures_in(&path))
                         .await
                         .unwrap_or_else(|crashed| Err(crashed.into()))
                         .map(|paths| {

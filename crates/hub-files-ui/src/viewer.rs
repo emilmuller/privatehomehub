@@ -3,7 +3,7 @@
 use std::{
     path::Path,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::component::Selectable;
@@ -25,6 +25,7 @@ use hub_client::{
     },
 };
 use hub_talk_ui::Conversation;
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, OnGlass, Picked, Scrolls, Style, StyledText, TitleBar, Tools, details_row,
     floats, glass, high, menu_at,

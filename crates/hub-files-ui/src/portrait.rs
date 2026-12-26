@@ -1,7 +1,7 @@
 //! Choosing the picture that stands for a person or a group everywhere: from this computer or from the photos in the
 //! hub, and then which part of it others see.
 
-use std::{fs, io, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
+use std::{fs, io, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::prelude::*;
@@ -15,6 +15,7 @@ use hub_client::{
     Error, Session,
     protocol::{Face, FileKind, Person, PreviewSize, Tagged, WallPhoto},
 };
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
     for_screen, open_dialog, progress_ring_on, smooth,
@@ -241,7 +242,7 @@ impl Choosing {
                 let cut = Cut::start(picture.width(), picture.height(), face);
                 Ok((Arc::new(picture), shown, haze, cut))
             };
-            tokio::task::spawn_blocking(open).await.expect("opening a picture does not panic")
+            hub_tasks::spawn_blocking(open).await.expect("opening a picture does not panic")
         });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
@@ -334,7 +335,7 @@ impl Choosing {
             {
                 picture = Arc::new(original);
             }
-            let jpeg = tokio::task::spawn_blocking(move || out_of(cut, &picture)).await;
+            let jpeg = hub_tasks::spawn_blocking(move || out_of(cut, &picture)).await;
             Ok::<_, Error>(jpeg.expect("cutting a picture does not panic").map_err(io::Error::other)?)
         });
         let call = cx.spawn(async move |_, cx| {
@@ -645,7 +646,7 @@ async fn read(file: PathBuf) -> Result<Vec<u8>, Option<Error>> {
         }
         fs::read(file)
     };
-    tokio::task::spawn_blocking(read).await.expect("reading a file does not panic").map_err(|_| None)
+    hub_tasks::spawn_blocking(read).await.expect("reading a file does not panic").map_err(|_| None)
 }
 
 /// Where this person is in a photo, or the only one who is in it. A photo of something else starts whole.
@@ -666,7 +667,7 @@ async fn original(session: &Session, photo: Uuid) -> Option<DynamicImage> {
         return None;
     }
     let content = session.content(photo, 0..file.size).await.ok()?;
-    tokio::task::spawn_blocking(move || hub_media::open(&content).ok()).await.ok()?
+    hub_tasks::spawn_blocking(move || hub_media::open(&content).ok()).await.ok()?
 }
 
 #[cfg(test)]

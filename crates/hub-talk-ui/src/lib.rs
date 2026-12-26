@@ -21,6 +21,7 @@ use hub_client::{
     protocol::{Comment, Talk, Who, changes::DeletedBy},
 };
 use hub_elements_ui::written::Writings;
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, cheer,
     flyout, go_on_with, in_order, motion::pop, smooth, well,
@@ -28,7 +29,7 @@ use hub_ui::{
 use jiff::Timestamp;
 use std::{
     collections::HashSet,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use uuid::Uuid;
 

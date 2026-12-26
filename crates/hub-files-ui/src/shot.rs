@@ -147,7 +147,7 @@ async fn send(session: &Session, source: Source, count: impl FnMut(hub_client::P
             let folder: PathBuf = std::env::temp_dir().join("PrivateHomeHub").join(Uuid::now_v7().to_string());
             tokio::fs::create_dir_all(&folder).await?;
             let path = folder.join(name);
-            tokio::fs::write(&path, content).await?;
+            hub_disk::write(&path, content).await?;
             let answer = session.upload(&path, Audience::Home, None, count).await;
             let _ = tokio::fs::remove_dir_all(&folder).await;
             answer

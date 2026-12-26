@@ -1,10 +1,10 @@
 //! All programs that run on this device. Each one takes memory and time, and a long chat can have many.
 
-use std::time::Instant;
 
 use gpui_kit::{App, Context, Entity, WeakEntity};
 use hub_app::{keep, online_at_quit, own_folder};
 use hub_browser::{Browsers, Reach};
+use hub_tasks::Instant;
 use hub_ui::region;
 
 use crate::Runner;

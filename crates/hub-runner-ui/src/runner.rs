@@ -2,7 +2,7 @@
 
 use std::{
     sync::{Arc, PoisonError, RwLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
@@ -16,6 +16,7 @@ use hub_app::{Account, online, own_folder};
 use hub_browser::{BrowserError, Held, MouseButton as Pressed, Press, Sealed, Size, in_browsers};
 use hub_client::protocol::screens::{Act, OnDevice, ShowProgram};
 use hub_sealed::{Begin, Said, Tell, Theme, Under, addresses};
+use hub_tasks::Instant;
 use hub_ui::{ActiveStyle, Button, Icon, OnGlass, Style, StyledText, glass, motion::Appears, progress_ring};
 use serde_json::{Map, Value};
 use uuid::Uuid;

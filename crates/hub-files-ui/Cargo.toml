@@ -28,6 +28,8 @@ thumbhash = "0.1.0"
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+hub-tasks.workspace = true
+hub-disk.workspace = true
 
 [lints]
 workspace = true

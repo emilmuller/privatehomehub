@@ -89,7 +89,7 @@ impl Pages {
         let (session, id) = (Account::session(cx), self.file.id);
         let answer = online(cx, async move {
             let jpeg = session.file_page(id, page).await?;
-            let decoded = tokio::task::spawn_blocking(move || {
+            let decoded = hub_tasks::spawn_blocking(move || {
                 image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
             });
             Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))

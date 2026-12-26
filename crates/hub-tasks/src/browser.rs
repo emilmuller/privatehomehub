@@ -30,3 +30,17 @@ pub fn sleep(duration: Duration) -> SendWrapper<time::Sleep> {
 pub fn timeout<F: Future>(duration: Duration, waits: F) -> SendWrapper<time::Timeout<F>> {
     here(time::timeout(duration, waits))
 }
+
+/// Starts tasks from a place that has none of its own. In a page, all places are the same.
+#[derive(Clone, Debug)]
+pub struct Handle;
+
+impl Handle {
+    pub fn spawn<T: 'static>(&self, task: impl Future<Output = T> + 'static) -> JoinHandle<T> {
+        spawn(task)
+    }
+
+    pub fn enter(&self) -> Self {
+        self.clone()
+    }
+}

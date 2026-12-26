@@ -2,10 +2,11 @@
 
 use std::{
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::{Action, App, Context, KeyBinding, KeyBindingContextPredicate, KeyDownEvent, Window, actions};
+use hub_tasks::Instant;
 use hub_ui::give_up_lasso;
 use hub_views::files::{deeds::Deed, places::Where};
 

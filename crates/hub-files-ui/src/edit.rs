@@ -78,7 +78,7 @@ impl Editor {
         let from = edited.map_or(photo, |edited| edited.from);
         let answer = online(cx, async move {
             let jpeg = session.preview(from, PreviewSize::Large).await?;
-            let decoded = tokio::task::spawn_blocking(move || {
+            let decoded = hub_tasks::spawn_blocking(move || {
                 let picture = image::load_from_memory(&jpeg).ok()?;
                 Some(if picture.width().max(picture.height()) > SIDE { picture.thumbnail(SIDE, SIDE) } else { picture })
             });
@@ -431,12 +431,12 @@ async fn now(session: &Session, photo: Uuid, size: PreviewSize) -> Result<Arc<Re
         match session.preview(photo, size).await {
             Err(_) if tries < 20 => {
                 tries += 1;
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                hub_tasks::sleep(Duration::from_millis(100)).await;
             }
             answer => break answer?,
         }
     };
-    let decoded = tokio::task::spawn_blocking(move || {
+    let decoded = hub_tasks::spawn_blocking(move || {
         image::load_from_memory(&jpeg)
             .map(|picture| for_screen(picture.into_rgba8()))
             .unwrap_or_else(|_| for_screen(image::RgbaImage::new(1, 1)))

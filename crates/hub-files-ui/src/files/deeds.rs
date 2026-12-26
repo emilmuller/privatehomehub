@@ -443,7 +443,7 @@ impl Explorer {
                 #[cfg(unix)]
                 private.mode(0o700);
                 private.create(&folder).await?;
-                tokio::fs::write(&path, bytes).await
+                hub_disk::write(&path, bytes).await
             };
             let done = match write.await {
                 Ok(()) => session.bring_file(&path, to).await,

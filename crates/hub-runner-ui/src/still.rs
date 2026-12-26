@@ -37,5 +37,5 @@ pub(crate) struct Kind {
 pub(crate) async fn picture(session: Session, wanted: ShowProgram) -> Option<Arc<RenderImage>> {
     let picture = session.picture_of_program(&wanted).await;
     let picture = picture.inspect_err(|error| tracing::warn!(%error, "there is no picture of a program")).ok()?;
-    tokio::task::spawn_blocking(move || engine::read(&picture)).await.ok().flatten()
+    hub_tasks::spawn_blocking(move || engine::read(&picture)).await.ok().flatten()
 }
