@@ -75,8 +75,8 @@ pub enum HomeKind {
     Screen,
     /// One of the family's best photos.
     Photo,
-    /// The scene of the theme that somebody chose.
-    Theme,
+    /// The earth from space, for as long as there is no photo.
+    Earth,
     /// Something that is left to set up: `location` or `family`.
     SetUp,
     /// Something that a later hub knows about.

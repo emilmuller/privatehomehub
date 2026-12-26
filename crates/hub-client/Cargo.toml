@@ -26,7 +26,6 @@ hub-messenger.workspace = true
 hub-passkey.workspace = true
 hub-protocol.workspace = true
 hub-release.workspace = true
-hub-themes.workspace = true
 hub-tls.workspace = true
 http.workspace = true
 image.workspace = true

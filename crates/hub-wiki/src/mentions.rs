@@ -40,8 +40,9 @@ impl<T: Copy> Names<T> {
     pub fn new<'a>(pages: impl IntoIterator<Item = (&'a PageRow, T)>) -> Self {
         let mut names: HashMap<String, Vec<Name<T>>> = HashMap::new();
         let mut former = Vec::new();
-        for (page, to) in pages {
-            add(&mut names, &page.name, page.name.starts_with(char::is_uppercase), to);
+        // Many texts have a word such as “mail” in them, and do not mean what the AI should do about it.
+        for (page, to) in pages.into_iter().filter(|(page, _)| !page.cover.is_instructions()) {
+            add(&mut names, &page.cover.name, page.cover.name.starts_with(char::is_uppercase), to);
             former.extend(page.former.iter().map(|name| (name, to)));
         }
         // What is called so now comes before what was called so once.
@@ -197,15 +198,14 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+    use crate::page::Cover;
 
     fn page(name: &str, former: &[&str]) -> PageRow {
         PageRow {
             id: Uuid::nil(),
-            folder: String::new(),
-            name: name.into(),
+            cover: Cover::new("", name),
             known_as: name.to_lowercase(),
             former: former.iter().map(|name| (*name).into()).collect(),
-            always: false,
             version: 1,
             added_by: None,
         }
@@ -225,7 +225,7 @@ mod tests {
             page("Bjørnøya", &[]),
             page("エマ", &[]),
         ];
-        let names = Names::new(pages.iter().map(|page| (page, page.name.as_str())));
+        let names = Names::new(pages.iter().map(|page| (page, page.cover.name.as_str())));
         let found = |line: &str| -> Vec<(String, &str)> {
             let mentions = names.in_lines([line]).remove(0);
             mentions.into_iter().map(|mention| (line[mention.at].to_owned(), mention.to)).collect()

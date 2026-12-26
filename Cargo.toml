@@ -31,7 +31,6 @@ hub-dav = { path = "crates/hub-dav" }
 hub-earth = { path = "crates/hub-earth" }
 hub-gpu = { path = "crates/hub-gpu" }
 hub-crypto = { path = "crates/hub-crypto" }
-hub-themes = { path = "crates/hub-themes" }
 hub-tls = { path = "crates/hub-tls" }
 hub-talk = { path = "crates/hub-talk" }
 hub-talk-ui = { path = "crates/hub-talk-ui" }
@@ -42,7 +41,6 @@ hub-projects = { path = "crates/hub-projects" }
 hub-postgres = { path = "crates/hub-postgres" }
 hub-contacts = { path = "crates/hub-contacts" }
 hub-facts = { path = "crates/hub-facts" }
-hub-look = { path = "crates/hub-look" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
@@ -113,7 +111,6 @@ hub-screens = { path = "crates/hub-screens" }
 hub-snapshot = { path = "crates/hub-snapshot" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-meaning = { path = "crates/hub-meaning" }
-hub-scenes = { path = "crates/hub-scenes" }
 hub-sky = { path = "crates/hub-sky" }
 hub-search = { path = "crates/hub-search" }
 hub-search-models = { path = "crates/hub-search-models" }

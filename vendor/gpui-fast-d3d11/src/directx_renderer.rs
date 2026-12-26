@@ -186,7 +186,6 @@ pub(crate) struct DirectComposition {
     pub(crate) comp_device: IDCompositionDevice,
     pub(crate) comp_target: IDCompositionTarget,
     pub(crate) comp_visual: IDCompositionVisual,
-    pub(crate) corners: std::cell::RefCell<crate::fast::corners::Corners>,
 }
 
 impl DirectXRendererDevices {
@@ -417,13 +416,6 @@ impl D3D11Renderer {
         )]
         if let RenderTargetKind::Window { hwnd, .. } = self.target {
             crate::fast::on_present(hwnd, self.direct_composition.is_some(), result.0);
-            if let Some(composition) = &self.direct_composition {
-                let radius = hub_glass::radius_of(hwnd.0 as isize);
-                let mut corners = composition.corners.borrow_mut();
-                if let Err(error) = corners.fit(composition, self.width, self.height, radius) {
-                    log::warn!("a window keeps its corners: {error:#}");
-                }
-            }
         }
         result.ok().context("Presenting swap chain failed")
     }
@@ -1215,7 +1207,6 @@ impl DirectComposition {
             comp_device,
             comp_target,
             comp_visual,
-            corners: Default::default(),
         })
     }
 

@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, can_undo, failure, on_change, online, open};
+use hub_app::{Account, Loaded, can_undo, failure, on_change, online, online_aside, open};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -61,11 +61,8 @@ impl Suggestions {
     /// The newest letter that somebody finds in this place, such as a conversation by mail.
     pub fn of(place: Thing, cx: &mut App) -> Task<Option<Uuid>> {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.papers().await });
-        cx.background_executor().spawn(async move {
-            let papers = answer.await.ok()?;
-            papers.into_iter().find(|paper| paper.place.as_ref() == Some(&place)).map(|paper| paper.id)
-        })
+        let answer = online_aside(cx, async move { session.paper_at(&place).await });
+        cx.background_executor().spawn(async move { answer.await.ok().flatten() })
     }
 
     fn load_home(&mut self, cx: &mut Context<Self>) {

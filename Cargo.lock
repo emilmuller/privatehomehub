@@ -6996,7 +6996,6 @@ dependencies = [
  "hub-client",
  "hub-extras",
  "hub-release",
- "hub-themes",
  "hub-ui",
  "jiff 1.1.1",
  "keepawake",
@@ -7492,7 +7491,6 @@ dependencies = [
  "hub-passkey",
  "hub-protocol",
  "hub-release",
- "hub-themes",
  "hub-tls",
  "image",
  "jiff 1.1.1",
@@ -7672,7 +7670,6 @@ dependencies = [
  "hub-setup",
  "hub-stamp",
  "hub-sync",
- "hub-themes",
  "hub-ui",
  "hub-weather-ui",
  "hub-widgets-ui",
@@ -8304,25 +8301,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hub-look"
-version = "0.1.0"
-dependencies = [
- "axum",
- "hub-dates",
- "hub-home",
- "hub-protocol",
- "hub-themes",
- "hub-web",
- "jiff 1.1.1",
- "jiff-sqlx",
- "serde",
- "sqlx",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "hub-looks"
 version = "0.1.0"
 dependencies = [
@@ -8372,6 +8350,7 @@ dependencies = [
  "hub-search",
  "hub-sites",
  "hub-web",
+ "hub-wiki",
  "image",
  "jiff 1.1.1",
  "jiff-sqlx",
@@ -9036,21 +9015,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hub-scenes"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytemuck",
- "glam",
- "hub-earth",
- "hub-extras",
- "hub-gpu",
- "hub-themes",
- "image",
- "jiff 1.1.1",
-]
-
-[[package]]
 name = "hub-screens"
 version = "0.1.0"
 dependencies = [
@@ -9196,7 +9160,6 @@ dependencies = [
  "hub-line",
  "hub-live",
  "hub-local",
- "hub-look",
  "hub-mail",
  "hub-media",
  "hub-messages",
@@ -9217,7 +9180,6 @@ dependencies = [
  "hub-sources",
  "hub-stamp",
  "hub-sync",
- "hub-themes",
  "hub-tls",
  "hub-updates",
  "hub-vault",
@@ -9471,14 +9433,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hub-themes"
-version = "0.1.0"
-dependencies = [
- "jiff 1.1.1",
- "serde",
-]
-
-[[package]]
 name = "hub-tls"
 version = "0.1.0"
 dependencies = [
@@ -9503,13 +9457,10 @@ dependencies = [
  "gpui-kit",
  "hub-earth",
  "hub-emoji",
- "hub-extras",
  "hub-glass",
  "hub-gpu",
  "hub-icons",
- "hub-scenes",
  "hub-sky",
- "hub-themes",
  "image",
  "jiff 1.1.1",
  "mime_guess",

@@ -32,13 +32,7 @@ mod shows {
     use windows::{
         Win32::{
             Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-            Graphics::{
-                Dwm::{
-                    DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-                    DWMWINDOWATTRIBUTE, DwmFlush, DwmSetWindowAttribute,
-                },
-                Gdi::*,
-            },
+            Graphics::{Dwm::DwmFlush, Gdi::*},
             System::{Diagnostics::ToolHelp::*, LibraryLoader::GetModuleHandleW, Performance::*},
             UI::{
                 HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
@@ -136,11 +130,6 @@ mod shows {
         }
     }
 
-    fn attribute(window: HWND, which: DWMWINDOWATTRIBUTE, value: u32) -> Result<()> {
-        unsafe { DwmSetWindowAttribute(window, which, (&raw const value).cast(), 4)? };
-        Ok(())
-    }
-
     fn open(is_board: bool, place: (i32, i32), size: (i32, i32)) -> Result<HWND> {
         unsafe {
             let class = if is_board { w!("glass-board") } else { w!("glass-window") };
@@ -154,7 +143,6 @@ mod shows {
             if !is_board {
                 let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER;
                 SetWindowPos(window, None, 0, 0, 0, 0, flags)?;
-                attribute(window, DWMWA_BORDER_COLOR, 0xffff_fffe)?;
             }
             let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
             Ok(window)
@@ -296,13 +284,7 @@ mod shows {
 
     fn look() -> Look {
         // As on a screen with 1.5 pixels for each unit.
-        Look {
-            radius: 25.5,
-            blur: 75.,
-            through: Through { light: 0.45, color: [2.1, 0.9, 2.3], toward: 0.12 },
-            is_dark: false,
-            shadow: 1.,
-        }
+        Look { blur: 75., through: Through { light: 0.45, color: [2.1, 0.9, 2.3], toward: 0.12 } }
     }
 
     /// The part of the window that is seen, on the board.
@@ -345,12 +327,10 @@ mod shows {
         save(folder, "1-glass")?;
 
         let began = Instant::now();
-        glass.change(Look { radius: 0., ..look() })?;
         glass.only(&[RECT { left: 0, top: 0, right: 348, bottom: SIZE.1 }])?;
         wait(200);
         save(folder, "1-sidebar")?;
         glass.only(&[])?;
-        glass.change(look())?;
         println!("changing it twice took {:?}", began.elapsed());
 
         // The glass has to be there in every frame, also while its parts change. The board is brighter than what the glass
@@ -371,38 +351,6 @@ mod shows {
             "white is {calm} through the glass, and it was something else in {flashes} of 40 frames with other parts"
         );
         anyhow::ensure!(calm < 250, "the glass is empty");
-
-        // How dark the shadow is that Windows draws, and what it does at the corners.
-        paint(below, |_, _| 0xffffff);
-        let shown = [
-            ("2-in-use", 2, true, false),
-            ("2-not-in-use", 2, false, false),
-            ("2-dark-in-use", 2, true, true),
-            ("2-dark-not-in-use", 2, false, true),
-            ("3-square", 1, false, false),
-        ];
-        for (name, corners, in_use, is_dark) in shown {
-            attribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(is_dark))?;
-            attribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, corners)?;
-            unsafe {
-                let _ = SetForegroundWindow(if in_use { window } else { below });
-                // The board must not be in front of it.
-                SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
-            }
-            glass.change(Look { shadow: if in_use { 1. } else { 0.77 }, is_dark, ..look() })?;
-            wait(400);
-            println!("{name}: really {}", unsafe { GetForegroundWindow() } == window);
-            let pixels = save(folder, name)?;
-            let RECT { left, top, right, bottom } = inside(window);
-            let at = |x: i32, y: i32| pixels[(y * WIDE + x) as usize] & 255;
-            let (middle, half) = ((left + right) / 2, (top + bottom) / 2);
-            let steps = [1, 2, 4, 8, 12, 16, 24, 32, 48];
-            println!("  above {:?}", steps.map(|far| at(middle, top - far)));
-            println!("  below {:?}", steps.map(|far| at(middle, bottom - 1 + far)));
-            println!("  left {:?}", steps.map(|far| at(left - far, half)));
-            println!("  corner upper left, outward {:?}", steps.map(|far| at(left + 8 - far, top + 8 - far)));
-            println!("  corner lower right, outward {:?}", steps.map(|far| at(right - 9 + far, bottom - 9 + far)));
-        }
 
         // How well it keeps up. Each point of the board says where it is, and the blur leaves that as it is. Other
         // colors would say another place.

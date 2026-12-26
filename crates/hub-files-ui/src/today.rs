@@ -187,7 +187,7 @@ impl PhotoOfTheDay {
                 Ok(()) => {
                     let back =
                         move |session: hub_client::Session| async move { session.never_on_home(id, false).await };
-                    gone("This photo won't be shown on Home again", back, cx);
+                    gone("This photo won't be shown again", back, cx);
                 }
                 Err(error) => drop(failure(&error, cx)),
             });
@@ -207,7 +207,7 @@ impl PhotoOfTheDay {
             let answer = answer.await;
             cx.update(|cx| match answer {
                 Ok(()) => can_undo(move |session| async move { session.keep_on_home(before).await }, cx),
-                Err(error) => did_not_work("Couldn't change Home.", &error, cx),
+                Err(error) => did_not_work("Couldn't change the photo.", &error, cx),
             });
         })
         .detach();
