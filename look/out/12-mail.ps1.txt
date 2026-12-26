@@ -1,0 +1,69 @@
+press Archive at 704 373
+[Mail]
+[New event]
+[Calendar]
+[Settings]
+[Posts]
+[Weather]
+[Map]
+[Messages]
+[People]
+[Private Home Hub]
+[Photos]
+[Widgets]
+[Needs attention]
+[Assistant]
+[Smart home]
+StatusBar "Kitchen window is open" at 302,142 221x44
+Button "By the window. 68.5°" at 302,798 176x34
+Button "Window. Open" at 624,798 138x34
+[Wiki]
+[Files]
+[Weather]
+[Needs attention]
+[For you]
+[Upcoming events]
+
+press Inbox at 704 109
+--- undo
+[Mail]
+Button "Undo" at 1229,771 130x30
+[New event]
+[Calendar]
+[Settings]
+[Posts]
+[Weather]
+[Map]
+[Messages]
+[People]
+[Private Home Hub]
+[Photos]
+[Widgets]
+[Needs attention]
+[Assistant]
+[Smart home]
+StatusBar "Kitchen window is open" at 302,142 221x44
+Button "By the window. 68.5°" at 302,798 176x34
+Button "Window. Open" at 624,798 138x34
+[Wiki]
+[Files]
+[Weather]
+[Needs attention]
+[For you]
+[Upcoming events]
+
+press Undo at 1294 786
+--- log
+[2m2026-12-26T22:08:28.461578Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:08:28.479259Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(460v7)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:08:38.954236Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:09:08.364597Z[0m [32m INFO[0m [2mhub_ui::live[0m[2m:[0m the scene stands still for a while, because each picture takes too long [3mtook[0m[2m=[0m1.8630801439285278
+[2m2026-12-26T22:13:13.520543Z[0m [32m INFO[0m [2mhub_ui::live[0m[2m:[0m the scene stands still for a while, because each picture takes too long [3mtook[0m[2m=[0m1.8991622924804688
+[2m2026-12-26T22:14:56.292801Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:15:07.201594Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:15:23.666172Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(73v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:15:23.709907Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(72v1)) has no accessibility node (it has no element id); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:15:27.665263Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(73v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:15:27.731895Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(72v1)) has no accessibility node (it has no element id); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:15:38.040905Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(72v1)) has no accessibility node (it has no element id); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+--- errors
