@@ -43,7 +43,7 @@ pub use on_page::{Asked, PageFor};
 pub use outline::outline;
 pub use routes::router;
 use run::On;
-pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
+pub use run::{Attempt, Elsewhere, Reach, Result as Ran, Task, Viewer, run};
 pub use things::Things;
 pub use versions::{
     Change, Maker, ONLY_ADMINISTRATORS_REPLACE, Row, Version, code_of, furnish, history, list, remove, save, undo,
@@ -219,6 +219,7 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     let rules = Some(Rules { when: vec!["to_dos".into()], every: Some(Every::Day) });
     let brings =
         Brings { page: true, glance: true, calendar: true, plans: true, notices: true, rules, ..Brings::default() };
+    let brings = Brings { everything: Some("My tasks".into()), ..brings };
     let change =
         Change { screen, name, icon, about, code, why, brings: Some(&brings), from_hub: true, ..Change::default() };
     save(home, &change).await?;
@@ -295,6 +296,11 @@ struct Kept {
 }
 
 impl Kept {
+    /// Whether it is the page with the same name that these people have.
+    fn is_like(&self, row: &Row, audience: Option<Audience>) -> bool {
+        Some(self.audience) == audience && self.row.brings().page && is_same(&self.row.name, &row.name)
+    }
+
     fn reach<'a>(&'a self, screens: &'a Screens) -> Reach<'a> {
         screens.reach_of(self.audience, &self.home)
     }
@@ -369,6 +375,8 @@ impl Screens {
             match all.iter_mut().find(shares_place) {
                 Some(screen) => {
                     screen.others.push(Twin { id: one.id, audience: one.audience });
+                    // Only a private one can show what all of them have.
+                    screen.everything = one.everything.or(screen.everything.take());
                     screen.adds.extend(one.adds);
                 }
                 None => all.push(one),
@@ -378,16 +386,47 @@ impl Screens {
         Ok(all)
     }
 
+    /// Where else this person has a page with this name.
+    async fn elsewhere(&self, asking: Asking, name: &str) -> Result<Vec<Elsewhere>, ScreenError> {
+        let all = self.all(asking).await?.into_iter();
+        let others = all.filter(|one| one.audience != Audience::Private && one.row.brings().page);
+        let others: Vec<Kept> = others.filter(|one| is_same(&one.row.name, name)).collect();
+        let people: Vec<_> = self.family.people().await?.into_iter().map(|person| (person.id, person.name)).collect();
+        let circles = self.private.circles().of(asking.person);
+        let elsewhere = others.into_iter().map(|Kept { audience, home, row }| Elsewhere {
+            name: audience.label(asking.person, &people, &circles),
+            audience,
+            home,
+            code: row.code,
+        });
+        Ok(elsewhere.collect())
+    }
+
     async fn touch(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
         let viewer = self.viewer(asking, touch.time_zone.as_deref()).await?;
         let kept = match self.find(asking, id).await {
             Err(ScreenError::NotFound) => return self.visit(asking, id, touch).await,
             found => found?,
         };
-        let (reach, row) = (kept.reach(self), &kept.row);
-        let Touch { state, act, on, always, .. } = touch;
+        let Touch { mut state, mut act, on, always, .. } = touch;
         if let Some(element) = always {
             self.always_share(asking, &kept, element).await?;
+        }
+        let elsewhere = match kept.audience == Audience::Private && kept.row.brings().everything.is_some() {
+            true => self.elsewhere(asking, &kept.row.name).await?,
+            false => vec![],
+        };
+        let (reach, row) = (Reach { elsewhere: &elsewhere, ..kept.reach(self) }, &kept.row);
+        let mut said = None;
+        if let Some(doing) = act.take_if(|doing| doing.of.is_none() && doing.at.is_some_and(|at| at != kept.audience)) {
+            // Whoever sees both screens can do it in the other one as well, and that one says what happens then.
+            let there = self.all(asking).await?.into_iter().find(|other| other.is_like(row, doing.at));
+            let there = there.ok_or(ScreenError::NotFound)?;
+            let act = || Task::Act(doing.clone());
+            let ran = heal::show(there.reach(self), &there.row, &viewer, &state, act).await?;
+            if let Some(look) = ran.looks.into_iter().next() {
+                (state, said) = (look.state, look.say);
+            }
         }
         let on = match on {
             Some(subject) if row.brings().adds.contains(&subject.spot) => match thing(reach, subject).await? {
@@ -407,6 +446,7 @@ impl Screens {
             }
         };
         let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
+        look.say = look.say.or(said);
         if ran.asks {
             look.may_share = self.may_share(asking, row).await;
         }

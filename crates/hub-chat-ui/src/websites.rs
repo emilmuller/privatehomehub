@@ -90,7 +90,7 @@ impl Websites {
             .child(div().flex_1().min_w_0().child(Field::new(&self.new, "Website address").bare()))
             .child(
                 Button::new("add-website", "Sign in")
-                    .disabled(is_empty)
+                    .needs(is_empty.then_some("Enter the address of a website"))
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
             );
         self.all.show(cx, |all| {

@@ -88,6 +88,7 @@ impl Names {
             },
             Change::ToAnswer(on) => if *on { "mark as needing a reply" } else { "mark as needing no reply" }.into(),
             Change::Done(on) => if *on { "mark as done" } else { "mark as not done" }.into(),
+            Change::NoToDo(_) => "say that there is nothing to do".into(),
             Change::Label { label: id, on: true } => format!("add the label “{}”", label(*id)),
             Change::Label { label: id, on: false } => format!("remove the label “{}”", label(*id)),
             Change::Mute(_) => "mute".into(),

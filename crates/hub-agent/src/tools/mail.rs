@@ -291,6 +291,7 @@ fn happened(deed: &Happened, zone: &TimeZone) -> String {
         Author::Hub => "the hub, without any AI".into(),
         Author::Service => "the mail service, before the mail came to the hub".into(),
         Author::Elsewhere => "another program, a phone or the mail service".into(),
+        Author::ToDo => "whoever changed the task on the page To-do".into(),
     };
     let did: Vec<_> = deed.did.iter().map(|did| did.in_words(|at| clock::written(at, zone))).collect();
     let why = deed.why.as_ref().map(|why| format!(". Reason: {}", first_words(why, 300))).unwrap_or_default();
@@ -458,6 +459,7 @@ fn opposites(change: Change, threads: &[Thread], mailboxes: &[Mailbox]) -> Vec<C
             Change::Flag(on) => (line.flagged != on).then_some(Change::Flag(!on)),
             Change::ToAnswer(on) => (line.to_answer != on).then_some(Change::ToAnswer(!on)),
             Change::Done(on) => line.to_do.as_ref().filter(|to_do| to_do.is_done != on).map(|_| Change::Done(!on)),
+            Change::NoToDo(on) => (line.to_do.is_none() != on).then_some(Change::NoToDo(!on)),
             Change::Sort(kind) => (line.kind != kind).then_some(Change::Sort(line.kind)),
             Change::Move(_) | Change::MoveTo(_) => is_in(thread).map(Change::MoveTo),
             Change::Snooze(_) => Some(Change::Snooze(line.snoozed_until)),

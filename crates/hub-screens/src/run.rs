@@ -7,12 +7,13 @@ use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap, HashSet},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 
+use futures::future::try_join_all;
 use hub_home::{
     Home, HomeConnection,
     sql::{self, Trouble},
@@ -35,6 +36,7 @@ use uuid::Uuid;
 use crate::{
     Brings, ScreenError, check, dates,
     elements::{self, is_element},
+    handed::{There, ask_before_telling, texts_in},
 };
 
 /// People wait for it, so a screen that takes longer is broken.
@@ -63,13 +65,26 @@ pub struct Reach<'a> {
     /// Who may know what the program itself says. Those who have it, if it is kept there. An answer in somebody's own
     /// conversation can hold something private although it works with the database of the home.
     pub knows: Audience,
+    /// Where else this person has a program with its name, if it shows [everything](Brings::everything). It can only read
+    /// there. What somebody does with something from there is up to the program that it belongs to.
+    pub elsewhere: &'a [Elsewhere],
+}
+
+/// Another database with a program of the same name.
+pub struct Elsewhere {
+    pub audience: Audience,
+    /// Who has it, in words for people.
+    pub name: String,
+    pub home: Home,
+    /// The program there.
+    pub code: String,
 }
 
 impl<'a> Reach<'a> {
     /// What a program gets to that is kept in `own`, the database of this audience.
     pub fn new(audience: Audience, own: &'a Home, family: &'a Home, house: Option<&'a Plugins>) -> Self {
         let family = (audience != Audience::Home).then_some(family);
-        Self { audience, own, family, house, knows: audience }
+        Self { audience, own, family, house, knows: audience, elsewhere: &[] }
     }
 }
 
@@ -172,7 +187,7 @@ async fn go(
     task: Task,
     watched: bool,
 ) -> std::result::Result<Result, ScreenError> {
-    let about = about(viewer, reach.audience, &state);
+    let about = about(viewer, reach, &state);
     let task = Arc::new(task);
     let mut tries = 0;
     loop {
@@ -270,6 +285,8 @@ async fn once(
         Some(home) => Some(open(home, clocks).await?),
         None => None,
     };
+    let others = reach.elsewhere.iter().filter(|one| one.audience != Audience::Home);
+    let mut others = try_join_all(others.map(|one| open(&one.home, clocks))).await?;
     let mut own_tx = own.begin_with(if changes { "begin" } else { "begin read only" }).await?;
     // Only an element of the family can change something there, from anywhere.
     let can_change_family = task.with_element().is_some();
@@ -277,6 +294,10 @@ async fn once(
         Some(family) => Some(family.begin_with(if can_change_family { "begin" } else { "begin read only" }).await?),
         None => None,
     };
+    let mut others_tx = Vec::new();
+    for other in &mut others {
+        others_tx.push(other.begin_with("begin read only").await?);
+    }
     let mut before = Vec::new();
     if watched {
         before.push(looks_at_tables(&mut own_tx).await?);
@@ -285,6 +306,8 @@ async fn once(
         }
     }
     let mut links = Links::new(&mut own_tx, family_tx.as_deref_mut(), reach, changes);
+    let others = reach.elsewhere.iter().enumerate().filter(|(_, one)| one.audience != Audience::Home);
+    links.elsewhere = others.map(|(index, _)| index).zip(others_tx.iter_mut().map(|other| &mut **other)).collect();
     let mut seen = serve(&mut links, reach, code, about, zone, task).await?;
     let orders = links.orders;
     let used_by = std::iter::once(&mut *own_tx).chain(family_tx.as_deref_mut());
@@ -324,7 +347,7 @@ pub(crate) async fn still_works(
     };
     let mut attempt = connection.begin().await?;
     let task = Arc::new(Task::Try(vec![]));
-    let about = about(viewer, reach.audience, &Map::new());
+    let about = about(viewer, reach, &Map::new());
     let mut links = Links::new(&mut attempt, family_tx.as_deref_mut(), reach, true);
     let answer = serve(&mut links, reach, code, &about, &viewer.zone, &task).await;
     attempt.rollback().await?;
@@ -337,8 +360,13 @@ pub(crate) async fn still_works(
 }
 
 /// What the program knows from the start.
-fn about(viewer: &Viewer, audience: Audience, state: &Map<String, Value>) -> Value {
-    let now = Timestamp::now();
+fn about(viewer: &Viewer, reach: Reach<'_>, state: &Map<String, Value>) -> Value {
+    let (now, audience) = (Timestamp::now(), reach.audience);
+    let everywhere = reach.elsewhere.iter().enumerate().map(|(index, one)| {
+        // It has the database of the family anyway.
+        let place = if one.audience == Audience::Home { "family".into() } else { format!("{ELSEWHERE}{index}") };
+        json!({ "at": one.audience, "audience": whose(one.audience), "name": one.name, "place": place })
+    });
     json!({
         // A rule for everyone runs for nobody in particular. Somebody from another home has a name, but is nobody here.
         "me": (!viewer.name.is_empty())
@@ -348,6 +376,7 @@ fn about(viewer: &Viewer, audience: Audience, state: &Map<String, Value>) -> Val
         "now": now.to_string(),
         "shared": audience == Audience::Home,
         "audience": whose(audience),
+        "everywhere": everywhere.collect::<Vec<_>>(),
         "state": state,
     })
 }
@@ -376,6 +405,12 @@ pub(crate) struct Links<'c> {
     pub known_at_home: HashSet<Uuid>,
     /// The same for what elements have read there.
     pub seen_at_home: HashSet<Uuid>,
+    /// The databases of groups in [`Reach::elsewhere`], by their place there.
+    elsewhere: HashMap<usize, &'c mut PgConnection>,
+    /// Whose words a private program has read, and which ones. Only if it shows everything.
+    texts: HashMap<Audience, HashSet<String>>,
+    /// Who the others are.
+    others: &'c [Elsewhere],
     /// Elements are drawn, which changes nothing.
     drawing: Option<Drawing>,
 }
@@ -396,6 +431,12 @@ const HAS_DRAWN: &str = "release savepoint drawing";
 /// How the hub itself says from the thread of a program that an element is drawn. Programs have no way to say it.
 const DRAWING: &str = "drawing";
 
+/// What a program has read where it has read nothing.
+static NOTHING: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
+
+/// How the places in [`Reach::elsewhere`] begin that need a connection of their own. A number follows.
+const ELSEWHERE: &str = "elsewhere:";
+
 impl<'c> Links<'c> {
     fn new(own: &'c mut PgConnection, family: Option<&'c mut PgConnection>, reach: Reach<'c>, changes: bool) -> Self {
         Self {
@@ -407,6 +448,9 @@ impl<'c> Links<'c> {
             is_own_known: reach.audience == Audience::Home && reach.knows != Audience::Home,
             known_at_home: HashSet::new(),
             seen_at_home: HashSet::new(),
+            elsewhere: HashMap::new(),
+            texts: HashMap::new(),
+            others: reach.elsewhere,
             drawing: None,
         }
     }
@@ -458,6 +502,15 @@ impl<'c> Links<'c> {
             }
             return Ok("null".into());
         }
+        if let Some(index) = query.place.strip_prefix(ELSEWHERE) {
+            let index = index.parse().unwrap_or(usize::MAX);
+            let (Some(connection), Some(other)) = (self.elsewhere.get_mut(&index), self.others.get(index)) else {
+                return Err(Trouble::Other("There is no such place".into()));
+            };
+            let rows = Value::Array(answer(connection, &query.input).await?);
+            texts_in(&rows, self.texts.entry(other.audience).or_default());
+            return Ok(rows.to_string());
+        }
         // What everyone sees is all there is for a screen that they share. It may have been private before.
         let is_own = matches!(&*query.place, "own" | "changes") || self.family.is_none();
         let connection = match self.family.as_deref_mut() {
@@ -472,7 +525,11 @@ impl<'c> Links<'c> {
             if !is_own || self.is_own_known {
                 ids(&rows, &mut self.known_at_home);
             }
-            return Ok(Value::Array(rows).to_string());
+            let rows = Value::Array(rows);
+            if !is_own && !self.others.is_empty() {
+                texts_in(&rows, self.texts.entry(Audience::Home).or_default());
+            }
+            return Ok(rows.to_string());
         };
         let asks = (is_own, query.input.clone());
         if let Some(rows) = drawing.known.get(&asks) {
@@ -610,6 +667,13 @@ async fn serve(
     let mut looks: Vec<_> = seen.looks.iter_mut().chain(&mut seen.behind).chain(added).collect();
     let dressed = elements::dress(&mut looks, links, reach, &about, zone, is_trial).await?;
     (seen.doubts, seen.asks) = dressed.map(|dressed| (dressed.doubts, dressed.asks)).map_err(Failure::Program)?;
+    let texts = |audience| links.texts.get(&audience).unwrap_or(&NOTHING);
+    let there = reach.elsewhere.iter().map(|one| (one.audience, There { code: &one.code, texts: texts(one.audience) }));
+    let there = there.collect();
+    let viewer = about["me"]["id"].as_str().unwrap_or_default();
+    for look in &mut seen.looks {
+        ask_before_telling(&mut look["parts"], &there, viewer).map_err(Failure::Program)?;
+    }
     if is_trial {
         let mut waits_for = seen.brings.rules.as_ref().map(|rules| rules.when.clone()).unwrap_or_default();
         for connection in std::iter::once(&mut *links.own).chain(links.family.as_deref_mut()) {
@@ -1026,7 +1090,8 @@ const BRINGS: &str = "__hub.brings({
     notices: typeof notices === 'function',
 }, typeof adds === 'undefined' ? null : adds, typeof replaces === 'undefined' ? null : replaces,
     typeof rules === 'undefined' ? null : rules,
-    typeof draw === 'function' && typeof view === 'undefined' && typeof example === 'object' ? example : null)";
+    typeof draw === 'function' && typeof view === 'undefined' && typeof example === 'object' ? example : null,
+    typeof everything === 'string' ? everything : null)";
 
 fn makes_sense(brings: &Brings) -> std::result::Result<(), String> {
     let all = || {
@@ -1183,7 +1248,7 @@ mod tests {
     fn look(code: &str) -> std::result::Result<Vec<Value>, String> {
         let ask = Ask::answered_by(|_, _| Ok(r#"[{"id":1,"name":"Milk"}]"#.into()));
         let about = r#"{"me":{"name":"Emil"},"today":"2026-12-24","state":{"tab":"a"}}"#;
-        let doing = Doing { action: "say".into(), with: Map::new(), values: Map::new(), of: None };
+        let doing = Doing { action: "say".into(), ..Doing::default() };
         execute(code, about, &Task::Try(vec![Attempt { doing, on: None }]), &[], None, ask).map(|seen| seen.looks)
     }
 
@@ -1371,12 +1436,8 @@ mod tests {
         let planned = |takes: &str| {
             let code = format!("const view = () => []; const actions = {{ plan({takes}) {{ return 'Added' }} }};");
             let values = json!({ "title": "Bins", "repeat": { "type": "rule", "rule": "FREQ=WEEKLY" } });
-            let doing = Doing {
-                action: "plan".into(),
-                with: Map::new(),
-                values: values.as_object().cloned().unwrap(),
-                of: None,
-            };
+            let doing =
+                Doing { action: "plan".into(), values: values.as_object().cloned().unwrap(), ..Doing::default() };
             let task = Task::Try(vec![Attempt { doing, on: None }]);
             let seen = alone(&code, "{}", &task).unwrap();
             seen.looks[1]["say"].clone()

@@ -128,7 +128,7 @@ impl Whole {
 
     /// What it has is about the first part, which gives the page its name. Every other part has its own above it.
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
-        let toolbar = Toolbar::new("").inner();
+        let toolbar = Toolbar::new("").inner().places("Wiki");
         let Some(main) = self.parts.first().map(|part| part.reading.clone()) else { return toolbar };
         let Some(page) = main.read(cx).page().cloned() else { return toolbar };
         let subject = self.subject(cx).unwrap_or_else(|| Subject::alone(page.card.clone()));

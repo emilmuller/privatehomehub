@@ -7,7 +7,7 @@ use hub_home::{Home, HomeError};
 use hub_protocol::{
     Audience,
     customize::{Customization, CustomizationState},
-    screens::{Addition, Screen},
+    screens::{Addition, Everything, Screen},
 };
 use sqlx::{Connection, PgConnection, types::Json};
 use uuid::Uuid;
@@ -51,6 +51,8 @@ impl Row {
         if self.broken.is_some() {
             brings.replaces = None;
         }
+        // What everyone sees cannot show what somebody keeps to themselves.
+        let everything = brings.everything.filter(|_| audience == Audience::Private);
         let adds = brings.adds.into_iter().map(|spot| Addition { spot, from: self.screen });
         Screen {
             id: self.screen,
@@ -59,6 +61,7 @@ impl Row {
             about: self.about,
             audience,
             others: vec![],
+            everything: everything.map(|name| Everything { id: self.screen, name }),
             page: brings.page,
             element: brings.element.map(|element| element.tag),
             adds: adds.collect(),

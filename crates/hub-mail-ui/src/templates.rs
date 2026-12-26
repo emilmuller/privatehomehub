@@ -163,7 +163,11 @@ impl TemplateForm {
 impl Render for TemplateForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.content(cx);
-        let is_ready = !content.name.is_empty() && !content.text.is_empty();
+        let missing = match () {
+            () if content.name.is_empty() => Some("Enter a name"),
+            () if content.text.is_empty() => Some("Enter a text"),
+            () => None,
+        };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let fields = div()
             .flex()
@@ -177,7 +181,7 @@ impl Render for TemplateForm {
             Button::new("save-template", "Save")
                 .primary()
                 .busy(self.busy)
-                .disabled(!is_ready)
+                .needs(missing)
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             Button::new("no-template", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
             None,

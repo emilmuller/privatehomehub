@@ -20,7 +20,9 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Pixels, Role, ScrollHandle, SharedString,
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Account, HomeAssistant, Loaded, failure, on_change, online, online_aside, open, words::ago};
+use hub_app::{
+    Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open, words::ago,
+};
 use hub_chat_ui::{
     days::short_time,
     links::{is_meant, safe_links},
@@ -31,7 +33,7 @@ use hub_client::{
     protocol::{
         contacts::{CONTACTS, KNOWN},
         mail::{
-            AnswerInvitation, Begins, Change, Draft, DraftState, FolderRole, Invitation, InvitationState, Mail,
+            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail,
             MailAccess, NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
         },
         notices::{Thing, ThingKind},
@@ -141,8 +143,6 @@ pub enum Wants {
     About(Act),
     /// To what happened to it, and why.
     Activity,
-    /// To everything there is to do because of mail.
-    ToDos,
 }
 
 impl EventEmitter<Wants> for Reading {}
@@ -746,7 +746,7 @@ impl Reading {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Change(Change::Remind(None)))));
             deeds.extend([later.into_any_element(), done.into_any_element()]);
         }
-        let to_do = line.to_do.as_ref().map(|to_do| self.to_do(to_do, thread, cx));
+        let to_do = line.to_do.as_ref().map(|to_do| self.to_do(to_do, cx));
         if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && deeds.is_empty() {
             return None;
         }
@@ -830,16 +830,8 @@ impl Reading {
         self.ask(Busy::Summarizing, async move |session| session.summarize_mail(id).await, done, window, cx);
     }
 
-    /// Whether it's among the mail that the assistant goes through for its page.
-    fn is_in_inbox(&self, thread: &Thread, cx: &App) -> bool {
-        let line = &thread.line;
-        let folders = self.post.read(cx).mailbox(line.mailbox).map(|mailbox| mailbox.folders.as_slice());
-        let mut inboxes = folders.unwrap_or_default().iter().filter(|folder| folder.role == Some(FolderRole::Inbox));
-        line.snoozed_until.is_none() && (line.is_back || inboxes.any(|folder| thread.folders.contains(&folder.id)))
-    }
-
     /// What there is to do because of it, to be ticked, and what that means.
-    fn to_do(&self, to_do: &ToDo, thread: &Thread, cx: &mut Context<Self>) -> AnyElement {
+    fn to_do(&self, to_do: &ToDo, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let is_done = to_do.is_done;
@@ -873,10 +865,13 @@ impl Reading {
             .gap(px(12.))
             .child(Tick::new("done", format!("Mark “{}” as done", to_do.text), is_done).on_change(tick))
             .child(words);
-        let (finder, place) = (HomeAssistant::begins(cx), HomeAssistant::name(cx));
-        let today = ZonedDateTime::now().date();
-        let about = words::about_to_do(to_do, self.is_in_inbox(thread, cx), &finder, &place, today);
-        let all = Link::new("to-dos", "Show all to-dos", cx.listener(|_, _, _, cx| cx.emit(Wants::ToDos)));
+        let about = words::about_to_do(to_do, &HomeAssistant::begins(cx), ZonedDateTime::now().date());
+        let list =
+            to_do.task.map(|_| Link::new("to-dos", "Open To-do", |_, _, cx| go_to_screen_called("To-do".into(), cx)));
+        let wrong = (!is_done).then(|| {
+            let wrong = cx.listener(|_, _, _, cx| cx.emit(Wants::Change(Change::NoToDo(true))));
+            Link::new("no-to-do", "Not a task", wrong)
+        });
         let about = div()
             // Below the words, which are beside the box.
             .pl(px(35.))
@@ -886,7 +881,7 @@ impl Reading {
             .items_start()
             .gap(px(4.))
             .child(div().text_caption(&style).child(about))
-            .child(all);
+            .child(div().flex().flex_wrap().gap_x(px(16.)).children(list).children(wrong));
         div().flex().flex_col().gap(px(4.)).child(line).child(about).into_any_element()
     }
 
