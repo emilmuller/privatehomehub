@@ -35,6 +35,7 @@
 //! - [`words`] says things the way the whole app says them.
 
 mod access;
+mod ai_sees;
 mod arranged;
 mod ask_files;
 mod audience;
@@ -76,6 +77,7 @@ mod windows;
 pub mod words;
 
 pub use access::{AccessChip, Fact, stands, you_and};
+pub use ai_sees::{AiSeesRows, AskAiSees, with_provider};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
