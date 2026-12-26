@@ -131,7 +131,7 @@ const things = ({ list = null, until = null }, place = own) => place.sql`
 function with_sources(all) {
     const away = all.filter(i => i.place !== own && !i.source_kind).map(i => i.id);
     const known = away.length ? own.sql`
-        select id, kind as source_kind, source, title as source_title from to_do_sources where id = any(${away}::uuid[])` : [];
+        select id, kind as source_kind, source, title as source_title, name is not null as is_found from to_do_sources where id = any(${away}::uuid[])` : [];
     return known.length ? all.map(i => ({ ...i, ...known.find(one => one.id === i.id) })) : all;
 }
 const by_day = (a, b) => (a.due || "9999").localeCompare(b.due || "9999");
@@ -148,17 +148,13 @@ const later_on = place => place.sql`
       and (i.due > ${add_days(today, 7)}::date and ${is_everything}
            or (i.due is null or i.due > ${add_days(today, 7)}::date) and (s.id is not null or i.id = any(${from_somewhere}::uuid[])))
     order by i.due nulls last, i.created_at desc, i.id limit 200`.map(i => ({ ...i, place }));
-function later_tasks(all, state) {
-    const every = my_things(later_on), some = state.every_later ? every : every.slice(0, LATER);
-    if (!every.length) return [];
-    const several = every.some(i => i.list !== every[0].list), found = some.filter(i => i.is_found);
+// What the page says about the tasks that nobody has written down.
+function who_added(all) {
+    const found = all.filter(i => i.is_found), one = found.length === 1;
     const from = [...new Set(found.map(i => source(i)?.from).filter(Boolean))], last = from.pop();
-    const who = found.every(i => i.place.audience === "private") ? [`Only you can see ${found.length > 1 ? "them" : "it"}.`] : [];
-    return [
-        list(some.map(i => row_for(i, all, { with_list: several })), { title: "Later" }),
-        last && text([`The assistant added what it found in ${from.length ? `${from.join(", ")} and ${last}` : last}.`, ...who].join(" "), { size: "small" }),
-        every.length > some.length && button(`Show all ${every.length}`, set({ every_later: true })),
-    ];
+    const who = found.every(i => i.place.audience === "private") ? [`Only you can see ${one ? "it" : "them"}.`] : [];
+    const added = `The assistant added ${one ? "one" : found.length} of these tasks from ${from.length ? `${from.join(", ")} and ${last}` : last}.`;
+    return last && text([added, ...who].join(" "), { size: "small" });
 }
 
 function view(state) {
@@ -190,6 +186,8 @@ function overview(all, planned, state) {
     const only = busy.length > 1 && busy.find(p => p.id === state.whose);
     const due = soon.filter(i => !only || whose(i).includes(only.id));
     const [now, next] = [due.filter(i => i.due <= today), due.filter(i => i.due > today)];
+    const every = my_things(later_on), after = state.every_later ? every : every.slice(0, LATER);
+    const later_lists = every.some(i => i.list !== every[0].list);
     return [
         plain.length > 0 && form([
             field("name", "", { placeholder: "Add a task or an item", reads: true }),
@@ -202,7 +200,9 @@ function overview(all, planned, state) {
         busy.length > 1 && by_person(busy, today_of()),
         now.length > 0 && list(now.map(i => row_for(i, all, { with_list: several })), { title: "Today" }),
         next.length > 0 && list(next.map(i => row_for(i, all, { with_list: several })), { title: "Next 7 days" }),
-        later_tasks(all, state),
+        after.length > 0 && list(after.map(i => row_for(i, all, { with_list: later_lists })), { title: "Later" }),
+        every.length > after.length && button(`Show all ${every.length}`, set({ every_later: true })),
+        who_added([...due, ...after]),
         plain.length > 0 && list(plain.map(line), { title: "Lists" }),
         coming.length > 0 && list(coming.map(line), { title: "Packing" }),
         planned.length > 0 && list(planned.sort(soonest).slice(0, 4).map(e => ({

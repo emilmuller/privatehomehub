@@ -357,7 +357,7 @@ impl Explorer {
             (Deed::Paste, [file, ..]) => {
                 self.paste(Target { space: file.space, folder: Some(file.id) }, cx);
             }
-            (Deed::About, _) => self.habits.update(cx, |habits, cx| habits.set_aside(true, cx)),
+            (Deed::About, _) => self.set_aside(true, cx),
             (Deed::Save, _) => self.save(files.to_vec(), window, cx),
             (Deed::Cut | Deed::Copy, _) => self.hold(files, deed == Deed::Cut, cx),
             (Deed::Share, [file]) => share(ToShare::new(FILES, file.id, file.name.clone()), window, cx),

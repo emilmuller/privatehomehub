@@ -21,7 +21,11 @@ const LINES: u64 = 6_000;
 impl Explorer {
     pub fn turn_aside(&mut self, cx: &mut Context<Self>) {
         let aside = self.habits.read(cx).aside();
-        self.habits.update(cx, |habits, cx| habits.set_aside(!aside, cx));
+        self.set_aside(!aside, cx);
+    }
+
+    pub fn set_aside(&mut self, aside: bool, cx: &mut Context<Self>) {
+        self.habits.update(cx, |habits, cx| habits.set_aside(aside, cx));
         self.look_aside(cx);
     }
 

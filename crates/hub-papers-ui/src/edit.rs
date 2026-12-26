@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::{date_picker::DatePickerState, input::InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, Window, div, px};
 use hub_app::{TaskEntered, TaskForm, seen_by};
 use hub_calendar_ui::Tint;
 use hub_client::protocol::{
@@ -118,6 +118,7 @@ impl Edit {
             Suggested::Event(details) => Form::Event(EventForm::new(details, window, cx)),
             Suggested::Task(task) => {
                 let (form, id) = (TaskForm::new(task, window, cx), proposal.id);
+                form.focus_handle(cx).focus(window, cx);
                 cx.subscribe(&form, move |this, _, _: &TaskEntered, cx| this.accept(&[id], cx)).detach();
                 Form::Task(form)
             }

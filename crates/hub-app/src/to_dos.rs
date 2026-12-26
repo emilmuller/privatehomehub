@@ -8,18 +8,20 @@ use gpui_kit::component::{
     input::{InputEvent, InputState, TextareaState},
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, Hsla, SharedString, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla, SharedString, Window, div, px,
+};
 use hub_client::{
     Session,
     protocol::{
         Audience,
-        notices::Thing,
+        notices::{Thing, ThingKind},
         to_dos::{ListKind, Listed, NewTask, Source, TaskList},
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Colors, DateField, Field, Icon, Kind, Link, LongField, Notice, Picked, StyledText,
-    Tick, Tone, close_dialog, date_state, dialog_buttons, open_dialog,
+    ActiveStyle, Asked, Button, Choice, Colors, DateField, Field, Icon, Kind, Link, LongField, Notice, Picked,
+    StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, open_dialog,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -50,12 +52,17 @@ pub struct TaskEntered;
 
 impl EventEmitter<TaskEntered> for TaskForm {}
 
+impl Focusable for TaskForm {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.name.focus_handle(cx)
+    }
+}
+
 impl TaskForm {
     pub fn new(task: NewTask, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.lists, async |session| session.task_lists().await);
             let name = cx.new(|cx| InputState::new(window, cx).default_value(task.name.clone()));
-            name.update(cx, |name, cx| name.focus(window, cx));
             cx.subscribe(&name, |_, _, event, cx| match event {
                 InputEvent::PressEnter { .. } => cx.emit(TaskEntered),
                 InputEvent::Change => cx.notify(),
@@ -126,10 +133,19 @@ impl TaskForm {
 impl Render for TaskForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let who_sees = self.list().map(|list| match list.audience {
-            Audience::Private => "Only you can see it.".into(),
-            Audience::Home => "Everyone at home can see it.".into(),
-            audience => seen_by_means(audience, cx),
+        let who_sees = self.list().map(|list| {
+            let who: SharedString = match list.audience {
+                Audience::Private => return "Only you can see it.".into(),
+                Audience::Home => "Everyone at home can see it.".into(),
+                audience => seen_by_means(audience, cx),
+            };
+            // The hub keeps the way back to itself then.
+            match self.task.source.as_ref().filter(|source| source.audience != list.audience) {
+                Some(source) => {
+                    format!("{who} Only you can see the link to {}.", in_a_sentence(source.thing.kind)).into()
+                }
+                None => who,
+            }
         });
         let who_sees = who_sees.map(|words: SharedString| div().text_caption(&style).child(words));
         div()
@@ -144,6 +160,20 @@ impl Render for TaskForm {
     }
 }
 
+/// What a task is about, in a sentence.
+fn in_a_sentence(kind: ThingKind) -> &'static str {
+    match kind {
+        ThingKind::Mail => "the email",
+        ThingKind::Paper => "the letter",
+        ThingKind::Event => "the event",
+        ThingKind::File => "the file",
+        ThingKind::Conversation => "the message",
+        ThingKind::Chat => "the chat",
+        ThingKind::Person => "the page",
+        _ => "where it's from",
+    }
+}
+
 /// The name of a list, with who sees it: “Chores (Everyone at home)”.
 fn name_of(list: &TaskList, cx: &App) -> String {
     format!("{} ({})", list.name, seen_by(list.audience, cx))
@@ -152,7 +182,11 @@ fn name_of(list: &TaskList, cx: &App) -> String {
 /// Asks what somebody has to do because of a thing, and puts it on a list. `name` is what they probably mean.
 pub fn add_to_do(source: Source, name: impl Into<String>, window: &mut Window, cx: &mut App) {
     let task = NewTask { name: name.into(), source: Some(source), ..NewTask::default() };
-    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Adding::new(task, window, cx));
+    let make = move |window: &mut Window, cx: &mut App| {
+        let adding = cx.new(|cx| Adding::new(task, window, cx));
+        let name = adding.read(cx).form.focus_handle(cx);
+        Asked::focused(adding, name)
+    };
     open_dialog("Add to To-do", px(420.), make, window, cx);
 }
 
@@ -218,7 +252,7 @@ impl Render for Adding {
 pub fn add_to_do_button(source: Source, name: impl Into<String>) -> Button {
     let name = name.into();
     Button::new("add-to-do", "Add to To-do")
-        .icon(Icon::Named("chores"))
+        .icon(Icon::Add)
         .kind(Kind::Subtle)
         .on_click(move |_, window, cx| add_to_do(source.clone(), name.clone(), window, cx))
 }
