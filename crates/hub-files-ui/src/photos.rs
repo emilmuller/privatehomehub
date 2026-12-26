@@ -17,8 +17,9 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    ToShare, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared,
-    keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, soon, who_can_see, words,
+    ToShare, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and,
+    gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, soon,
+    who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -44,7 +45,7 @@ use uuid::Uuid;
 
 use crate::{
     cover::{portrait, with_missing},
-    files::as_photo,
+    files::{as_photo, source_of_photo},
     library::Library,
     on_desktop::{has_widget, show_on_desktop},
     order::{Order, OrderEvent, OrderRow},
@@ -823,6 +824,11 @@ impl Photos {
             all.push((Picked::from("Remove from album").icon(Icon::Album), leave));
         }
         all.push((Picked::from("Share").icon(Icon::Named("share")), with_all(Self::share_chosen)));
+        let shown = self.shown.iter().flat_map(|shown| shown.iter()).find(|it| it.id == photo);
+        if let Some(source) = shown.filter(|_| self.chosen.len() <= 1).map(source_of_photo) {
+            let add: Does = Box::new(move |_, window, cx| add_to_do(source.clone(), "", window, cx));
+            all.push((Picked::from("Add to To-do").icon(Icon::Named("chores")), add));
+        }
         if matches!(self.showing, Showing::Apart(_)) {
             let back = Picked::from("Move to main view").icon(Icon::Photos).divided();
             all.push((back, with_all(|this, _, cx| this.sort_chosen(None, cx))));

@@ -289,6 +289,7 @@ impl Hub {
         hub_wiki::add_to(&index, &wikis);
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
+        let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
@@ -328,6 +329,7 @@ impl Hub {
             screens: screens.clone(),
             index: index.clone(),
             wikis: wikis.clone(),
+            to_dos: to_dos.clone(),
             notices: notices.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
@@ -394,10 +396,10 @@ impl Hub {
             databases.private_homes.clone(),
             files.clone(),
             calendars.clone(),
+            to_dos.clone(),
             letter_reader(agents.clone()),
         );
         let facts = Facts::new(databases.home.clone(), databases.private_homes.clone());
-        let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         let mail = Mail::new(hub_mail::Setup {
             era,
             databases: databases.accounts.clone(),
@@ -621,6 +623,7 @@ impl Hub {
             messages: messages.clone(),
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
+            to_dos: to_dos.clone(),
             mail: mail.clone(),
             posts: posts.clone(),
             notices,

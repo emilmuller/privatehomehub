@@ -58,6 +58,7 @@ mod standins;
 mod tasks;
 mod tidy;
 mod timer;
+mod to_dos;
 mod tools;
 mod unasked;
 mod watching;
@@ -108,6 +109,7 @@ use hub_protocol::{
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
+use hub_to_dos::ToDos;
 use hub_wiki::Wikis;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
@@ -169,6 +171,8 @@ pub struct Setup {
     pub wikis: Wikis,
     /// What all parts of the hub noticed for somebody.
     pub notices: Notices,
+    /// The lists of what people have to do.
+    pub to_dos: ToDos,
 }
 
 /// Stands for everybody at home where an account would. It is not one, so nobody can sign in with it.
@@ -220,6 +224,7 @@ pub struct Shared {
     index: Index,
     wikis: Wikis,
     notices: Notices,
+    to_dos: ToDos,
     /// Where people can read what the AI did.
     journal: Journal,
     whereabouts: Whereabouts,
@@ -447,6 +452,7 @@ impl Agents {
             screens: setup.screens,
             index: setup.index,
             wikis: setup.wikis,
+            to_dos: setup.to_dos,
             notices: setup.notices,
             whereabouts: Whereabouts::new(),
             post: Post::default(),

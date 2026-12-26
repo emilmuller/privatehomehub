@@ -6628,6 +6628,51 @@ async fn it_adds_contacts_to_events_for_those_who_see_them() {
     hub.running.stop().await.unwrap();
 }
 
+/// The assistant can do with tasks what people do in the app, and asks before others hear of something private.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_assistant_adds_a_task_that_leads_back_to_its_source() {
+    let hub = TestHub::start().await;
+    let (emil, anna, _) = family_with_leo(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let lists = emil.task_lists().await.unwrap();
+    let list = |audience| lists.iter().find(|list| list.audience == audience).unwrap().id;
+    let (own, home) = (list(Audience::Private), list(Audience::Home));
+    let event = Thing::new(ThingKind::Event, Uuid::now_v7());
+    let deed = |action: &str, input: Value| json!({ "what": action, "action": action, "input": input });
+    let task = |list: Uuid, name: &str| {
+        let source = json!({ "thing": event, "title": "Football", "audience": "private" });
+        deed("to_dos.add", json!({ "list": list, "name": name, "due": "2027-01-14", "source": source }))
+    };
+
+    let chat = new_chat(&emil.ai()).await;
+    let (text, failed) = next(&emil, chat, "use_to_dos", task(own, "Pack the shoes")).await.unwrap();
+    assert!(!failed, "{text}");
+    let packed = emil.tasks_of(&event).await.unwrap().remove(0);
+    assert_eq!(
+        (packed.task.name.as_str(), packed.audience, packed.is_found),
+        ("Pack the shoes", Audience::Private, false)
+    );
+    let about = deed("to_dos.list", json!({ "kind": "event", "id": event.id }));
+    let (text, failed) = next(&emil, chat, "use_to_dos", about).await.unwrap();
+    assert!(!failed && text.contains("Pack the shoes"), "{text}");
+    let tick = deed("to_dos.tick", json!({ "id": packed.id, "is_done": true }));
+    let (text, failed) = next(&emil, chat, "use_to_dos", tick).await.unwrap();
+    assert!(!failed, "{text}");
+    assert!(emil.tasks_of(&event).await.unwrap()[0].task.is_done);
+
+    // By now it knows something that only Emil can see.
+    next(&emil, chat, "use_to_dos", task(home, "Wash the shirts")).await.unwrap_err();
+    assert_eq!(anna.tasks_of(&event).await.unwrap(), []);
+    let remove = deed("to_dos.remove", json!({ "id": packed.id }));
+    let (text, failed) = uses(&anna, "use_to_dos", remove).await;
+    assert!(failed, "{text}");
+    assert_eq!(emil.tasks_of(&event).await.unwrap().len(), 1);
+}
+
 /// The assistant writes down what the parents should know about a child, where the child and everyone else cannot see it.
 #[tokio::test(flavor = "multi_thread")]
 async fn details_about_a_child_stay_with_its_parents() {
