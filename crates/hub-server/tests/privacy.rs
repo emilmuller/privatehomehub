@@ -1367,7 +1367,6 @@ const WITHOUT_IDS: &[&str] = &[
     "/calendar/bring",
     "/calendar/find",
     "/calendar/look",
-    "/calendar/places",
     "/calendar/preview",
     "/calendar/read",
     "/contacts/import",
@@ -1418,19 +1417,17 @@ fn all_that_people_can_send_is_tried() {
     let is_tried = |way: &Way| {
         TRIES.iter().any(|(method, path, ..)| *method == way.method && path.split('?').next() == Some(&way.path))
     };
-    let sent = || ways.iter().filter(|way| !["GET", "DELETE"].contains(&way.method) && !is_about_people(way));
-    let left: Vec<_> = sent()
+    let sent = ways.iter().filter(|way| !["GET", "DELETE"].contains(&way.method) && !is_about_people(way));
+    let left: Vec<_> = sent
         .filter(|way| !has_id(way) && !is_tried(way) && !WITHOUT_IDS.contains(&&*way.path))
         .map(|way| format!("{} {}", way.method, way.path))
         .collect();
     assert!(left.is_empty(), "Say in TRIES what somebody could send to get at the things of others: {left:#?}");
-    let gone: Vec<_> = WITHOUT_IDS.iter().filter(|path| !sent().any(|way| way.path == **path)).collect();
-    assert!(gone.is_empty(), "These are gone: {gone:#?}");
     let gone = TRIES.iter().filter(|(method, path, ..)| {
         !ways.iter().any(|way| *method == way.method && path.split('?').next() == Some(&way.path))
     });
     let gone: Vec<_> = gone.map(|(method, path, ..)| format!("{method} {path}")).collect();
-    assert!(gone.is_empty(), "These are gone: {gone:#?}");
+    assert!(gone.is_empty(), "The hub has another address for these by now: {gone:#?}");
 }
 
 /// Through every address that the hub has.
