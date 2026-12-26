@@ -340,6 +340,46 @@ impl Vault {
         Ok(token)
     }
 
+    /// Another password for whoever uses `by`. The account key stays the same one, and with it everything else that opens
+    /// it. With `sign_out_others`, only this device stays signed in, as if each of the others was
+    /// [signed out](Self::sign_out).
+    pub async fn change_password(
+        &self,
+        by: &SignedInDevice,
+        password_record: &[u8],
+        wrapped_account_key: &[u8],
+        sign_out_others: bool,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "update users set password_record = $2, wrapped_account_key = $3, password_changed_at = now()
+             where id = $1",
+        )
+        .bind(by.user_id)
+        .bind(password_record)
+        .bind(wrapped_account_key)
+        .execute(&mut *tx)
+        .await?;
+        // One to choose another password is of no use any more, except to somebody else.
+        sqlx::query("delete from links where user_id = $1").bind(by.user_id).execute(&mut *tx).await?;
+        if sign_out_others {
+            sqlx::query("delete from devices where user_id = $1 and id <> $2")
+                .bind(by.user_id)
+                .bind(by.device_id)
+                .execute(&mut *tx)
+                .await?;
+            for others in [
+                "delete from codes where user_id = $1 and key_thumbprint <> $2",
+                "delete from known_devices where user_id = $1 and key_thumbprint <> $2",
+            ] {
+                sqlx::query(others).bind(by.user_id).bind(by.key_thumbprint.as_slice()).execute(&mut *tx).await?;
+            }
+        }
+        event(&mut tx, by.user_id, "password", if sign_out_others { "signed out others" } else { "" }).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn wrapped_account_key(&self, user_id: Uuid) -> Result<Vec<u8>> {
         sqlx::query_scalar("select wrapped_account_key from accounts where id = $1")
             .bind(user_id)

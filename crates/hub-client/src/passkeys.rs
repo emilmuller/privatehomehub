@@ -76,6 +76,44 @@ impl Session {
         Ok(passkey)
     }
 
+    /// Asks for one of theirs, to show that it is still them.
+    pub(crate) async fn show_passkey(&self, keeper: Arc<dyn Authenticator>) -> Result<PasskeyLoginFinish, Error> {
+        let theirs = self.passkeys().await?;
+        if theirs.is_empty() {
+            return Err(Error::NoPasskeyHere);
+        }
+        // The one they use here, so that they don't have to pick.
+        let only: Vec<Vec<u8>> = match self.passkey_here() {
+            Some(here) if theirs.iter().any(|one| one.credential_id == here) => vec![here.0],
+            _ => theirs.into_iter().map(|one| one.credential_id.0).collect(),
+        };
+        let person = self.me().await?.person.id;
+        let started: PasskeyLoginStarted = self.post("/auth/passkey/start", &()).await?;
+        let client_data = client_data("webauthn.get", &started.challenge, &self.hub().key());
+        let signed = client_data.clone();
+        let answer = with_person(move || {
+            keeper.ask(&Ask {
+                rp_id: RP_ID,
+                client_data: &signed,
+                only: &only,
+                is_elsewhere: false,
+                secret_for: None,
+                verifies: Verifies::Required,
+            })
+        })
+        .await?;
+        let device_key = self.line().device_key();
+        let answer = PasskeyAnswer {
+            credential_id: answer.credential_id.into(),
+            person,
+            client_data: client_data.into(),
+            authenticator_data: answer.authenticator_data.into(),
+            signature: answer.signature.into(),
+            device: this_device(device_key, &AwayKey::of_device(device_key)),
+        };
+        Ok(PasskeyLoginFinish { login_id: started.login_id, answer })
+    }
+
     pub async fn rename_passkey(&self, id: Uuid, name: &str) -> Result<(), Error> {
         let rename = RenamePasskey { name: name.into() };
         self.send(Method::PATCH, &format!("/passkeys/{id}"), |request| request.json(&rename)).await.map(drop)

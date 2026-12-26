@@ -9,12 +9,14 @@ use futures::{
     future::{Either, select},
 };
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
+use hub_passkey::Authenticator;
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
     FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
-    NewInvite, NewPerson, NewRelay, NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place,
-    PlaceShown, ProblemCode, RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn,
-    StartByItself, WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
+    NewInvite, NewPasswordFinish, NewPasswordStart, NewPasswordStarted, NewPerson, NewRelay, NewRestorePoint, Outside,
+    Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, Proof, RemoteAccess,
+    RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -159,6 +161,13 @@ fn copies(account_key: &AccountKey, folder: PathBuf) -> Copies {
 fn small(mut place: Place) -> Place {
     place.addresses.truncate(6);
     place
+}
+
+/// How somebody who is signed in shows that it is them, before something about signing in changes.
+pub enum ItIsMe {
+    Password(String),
+    /// Whatever asks them for one of their passkeys.
+    Passkey(Arc<dyn Authenticator>),
 }
 
 impl Session {
@@ -395,6 +404,30 @@ impl Session {
         self.send(Method::DELETE, "/auth/code", |request| request).await?;
         *self.code() = None;
         Ok(())
+    }
+
+    /// Chooses another password. Everything else that gets in stays, unless the others are to be signed out: then only
+    /// this device does.
+    pub async fn change_password(&self, by: ItIsMe, new: &str, sign_out_others: bool) -> Result<(), Error> {
+        // First, so that nobody waits for the rest if it is wrong.
+        let proof = match by {
+            ItIsMe::Password(old) => {
+                let line = &self.0.line;
+                Proof::Password(line.hub().prove_password(&self.0.username, &old, line.device_key()).await?)
+            }
+            ItIsMe::Passkey(keeper) => Proof::Passkey(self.show_passkey(keeper).await?),
+        };
+        let (registration, request) = Registration::start(new).map_err(|_| Error::Protocol)?;
+        let request = NewPasswordStart { request: request.into() };
+        let started: NewPasswordStarted = self.post("/auth/password/start", &request).await?;
+        let result = slow(move || registration.finish(&started.response.0)).await?;
+        let finish = NewPasswordFinish {
+            proof,
+            upload: result.upload.into(),
+            wrapped_account_key: self.account_key().wrap(&result.export_key).into(),
+            sign_out_others,
+        };
+        self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await.map(drop)
     }
 
     pub async fn devices(&self) -> Result<Vec<Device>, Error> {
