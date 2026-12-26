@@ -253,6 +253,7 @@ impl Transcript {
             effort: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
+            also_on: project.map(|project| project.also_on.clone()).unwrap_or_default(),
             task: None,
             archived: false,
             created_at: now,
@@ -952,6 +953,7 @@ impl Transcript {
             name: format!("Output of “{}”", shown.title).into(),
             room: Room::Between,
             on: None,
+            widget: None,
             is_live: shown.is_live,
             touch,
             ask,
@@ -1002,6 +1004,7 @@ impl Transcript {
             name: "Preview".into(),
             room: Room::Between,
             on: None,
+            widget: None,
             is_live: false,
             touch: Rc::new(move |_, _| {
                 let look = same.clone();
@@ -2329,7 +2332,7 @@ fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> 
     facts.push(match &sign_in.reader {
         Some(who) => {
             let words = format!("{who} reads the pages that your assistant opens there.");
-            let how = "To use an AI at home instead, go to Settings > Assistant > Websites.";
+            let how = "To use an AI at home instead, go to Settings > Connections.";
             (Icon::Eye, if has_home { format!("{words} {how}").into() } else { words.into() })
         }
         None => (Icon::Home, "An AI at home reads the pages, so they don't leave your home.".into()),

@@ -247,6 +247,9 @@ pub enum ConnectorSignInStep {
         site: String,
         /// What to enter there as the address to go back to.
         go_back_to: String,
+        /// The page of the service where somebody does that, if the hub knows it.
+        #[serde(default)]
+        page: Option<String>,
     },
 }
 

@@ -62,14 +62,20 @@ pub fn nothing_changed() -> String {
 }
 
 /// Goes before what the AI should do about it.
-pub const NOT_NOTED: &str =
-    "This answer says that something can't be done here, but no feature request was added for it.";
+pub const NOT_NOTED: &str = "Something can't be done here, but no feature request was added for it.";
 
-/// How the AI hears that it left out to write down what is missing.
-pub fn not_noted(is_run: bool) -> String {
-    let then = match is_run {
-        true => "Do not notify them again. Then end with your sentence for the list once more.",
-        false => {
+/// How the AI hears that it left out to write down what is missing. `was_told` is whether a run has notified the person.
+pub fn not_noted(is_run: bool, was_told: bool) -> String {
+    let then = match (is_run, was_told) {
+        (true, true) => {
+            "Do not notify them again. Then end with your sentence for the list once more, and begin it with what did not work."
+        }
+        (true, false) => {
+            "They do not know about it yet, and nobody reads what you say here. So tell them with notify what you could not \
+             do, what stopped you and what they can do now, also if you have left them a to-do or a note. Then end with your \
+             sentence for the list once more, and begin it with what did not work."
+        }
+        (false, _) => {
             "Then say in one short sentence that it is noted. If nothing would have to be built for it, say in one sentence \
              what they can do instead. Leave out everything that you have already said."
         }

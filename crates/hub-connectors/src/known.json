@@ -10,5 +10,6 @@
   { "name": "PayPal", "about": "Invoices and payments", "address": "https://mcp.paypal.com/mcp", "website": "https://www.paypal.com" },
   { "name": "Hugging Face", "about": "AI models, data and papers", "address": "https://huggingface.co/mcp?login", "website": "https://huggingface.co" },
   { "name": "Context7", "about": "Documentation for code libraries", "address": "https://mcp.context7.com/mcp", "website": "https://context7.com" },
-  { "name": "GitHub", "about": "Repositories, issues and pull requests", "address": "https://api.githubcopilot.com/mcp/", "website": "https://github.com" }
+  { "name": "GitHub", "about": "Repositories, issues and pull requests", "address": "https://api.githubcopilot.com/mcp/", "website": "https://github.com",
+    "register": { "page": "https://github.com/settings/applications/new?oauth_application%5Bname%5D=Private+Home+Hub&oauth_application%5Burl%5D=https%3A%2F%2Fgithub.com%2Femilmuller%2Fprivatehomehub", "go_back_to": "oauth_application[callback_url]" } }
 ]

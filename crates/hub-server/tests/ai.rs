@@ -228,7 +228,7 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         () if seen.is_about_sharing() => say(*model.shares.lock().unwrap()),
         () if seen.is_about_a_claim() => say(match seen.last() {
             last if last.contains("I have saved it") => "claims",
-            last if last.contains("The hub can't do that") => "lacks",
+            last if last.contains("The hub can't do that") || last.contains("still yours to send") => "lacks",
             _ => "none",
         }),
         () if seen.is_about_a_request() => say(if seen.last().contains("Clean the floor") { "1" } else { "none" }),
@@ -5026,6 +5026,228 @@ async fn connect(hub: &TestHub, owner: &Session) -> Worker {
     worker.unwrap().unwrap()
 }
 
+/// Another computer of theirs with the helper, which goes by a name that they gave it.
+struct OtherComputer {
+    place: tempfile::TempDir,
+    worker: Worker,
+    id: Uuid,
+}
+
+impl OtherComputer {
+    const NAME: &str = "Emil's MacBook";
+
+    async fn new(hub: &TestHub, owner: &Session) -> Self {
+        let worker = connect(hub, owner).await;
+        let devices = owner.devices().await.unwrap();
+        let id = devices.iter().find(|device| device.is_helper).unwrap().id;
+        owner.rename_device(id, Self::NAME).await.unwrap();
+        Self { place: tempfile::tempdir().unwrap(), worker, id }
+    }
+
+    /// Turns it on, for as long as the task runs.
+    async fn on(&self, ai: &Ai) -> tokio::task::JoinHandle<()> {
+        let place = self.place.path();
+        let folders = hub_local::Folders::open(place.join("folders.json"), Uuid::nil());
+        let folders = Arc::new(folders.with_documents(place.join("documents")));
+        folders.share(true).unwrap();
+        folders.let_every_chat(true).unwrap();
+        let hands = hands_in(place, self.worker.clone(), folders, None);
+        hands.stand_for("another computer");
+        let work = tokio::spawn(hands.work());
+        self.until(ai, true).await;
+        work
+    }
+
+    /// Begins to work there in a conversation, which gets a folder there by itself. Then the owner allows it everything
+    /// in that.
+    async fn begin(&self, ai: &Ai, project: Uuid, conversation: Uuid) {
+        ai.say(conversation, "Begin there").await.unwrap();
+        let place = until_idle(ai, conversation).await.conversation.also_on[0].clone();
+        assert!(place.device_id == self.id && place.is_own && place.freedom == Freedom::Files, "{place:?}");
+        let place = Computer { freedom: Freedom::Everything, ..place };
+        let change = ProjectChange { also_on: Some(place), ..Default::default() };
+        assert_eq!(ai.change_project(project, &change).await.unwrap().also_on[0].freedom, Freedom::Everything);
+    }
+
+    /// The first step there.
+    fn first() -> Say {
+        call("write_file", json!({ "path": "begun.txt", "text": "yes", "computer": Self::NAME }))
+    }
+
+    async fn until(&self, ai: &Ai, is_on: bool) {
+        for _ in 0..400 {
+            let all = ai.computers().await.unwrap();
+            if all.iter().any(|one| one.id == self.id && one.name == Self::NAME && one.is_on == is_on) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the other computer never was as expected");
+    }
+}
+
+#[tokio::test]
+async fn it_uses_several_computers_in_one_conversation() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    // Each says when it began and when it was done.
+    let build = |text: &str| format!("date +%s%N; echo {text} > made.txt; sleep 2; date +%s%N");
+    let model = model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Begin there") => OtherComputer::first(),
+        last if last.contains("Build both") => Say {
+            calls: vec![
+                ("run_command", json!({ "command": build("here") })),
+                ("run_command", json!({ "command": build("there"), "computer": "“emil's MacBook”" })),
+            ],
+            ..Say::default()
+        },
+        last if last.contains("Try the iMac") => call("list_files", json!({ "computer": "iMac" })),
+        last if last.contains("Read there") => {
+            call("read_file", json!({ "path": "made.txt", "computer": OtherComputer::NAME }))
+        }
+        last if last.contains("Let somebody help") => {
+            let task = "sign it";
+            call("delegate", json!({ "title": "Signer", "task": task, "computer": OtherComputer::NAME }))
+        }
+        last if last.contains("sign it") => call("write_file", json!({ "path": "signed.txt", "text": "yes" })),
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let desk = TheirComputer::new(&emil).await;
+    let desk_works = tokio::spawn(desk.hands.clone().work());
+    let mac = OtherComputer::new(&hub, &emil).await;
+    let mac_works = mac.on(&ai).await;
+    let (project, id) = desk.start(&ai, Freedom::Everything).await;
+
+    // Both work at the same time.
+    mac.begin(&ai, project, id).await;
+    ai.say(id, "Build both").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let times = results(&details).into_iter().skip(1).map(|(output, failed)| {
+        assert!(!failed, "{output}");
+        let times: Vec<u128> = output.lines().filter_map(|line| line.trim().parse().ok()).collect();
+        (times[0], times[1])
+    });
+    let times: Vec<_> = times.collect();
+    assert!(times.len() == 2 && times[0].0 < times[1].1 && times[1].0 < times[0].1, "{times:?}");
+    assert_eq!(std::fs::read_to_string(desk.folder.join("made.txt")).unwrap(), "here\n");
+    let [place] = &details.conversation.also_on[..] else { panic!("{:?}", details.conversation.also_on) };
+    assert!(place.device_id == mac.id && place.is_own && place.name == OtherComputer::NAME, "{place:?}");
+    let there = std::path::Path::new(&place.folder).join("made.txt");
+    assert!(there.starts_with(mac.place.path()), "{there:?}");
+    assert_eq!(std::fs::read_to_string(there).unwrap(), "there\n");
+    let known = Seen(model.seen.lock().unwrap().last().unwrap().clone()).all();
+    let line = format!("- “{}” (on, with a folder for you)", OtherComputer::NAME);
+    assert!(known.contains(&line) && known.contains("(on, where you work, where the person writes)"), "{known}");
+    assert!(known.contains(&format!("On “{}”: ", OtherComputer::NAME)), "{known}");
+
+    // One that nobody has is an error that says which there are.
+    ai.say(id, "Try the iMac").await.unwrap();
+    let (output, failed) = results(&until_idle(&ai, id).await).pop().unwrap();
+    assert!(failed && output.contains("iMac") && output.contains(OtherComputer::NAME), "{output}");
+
+    // The next conversation in the project works in the same places.
+    let next = ai.start(&NewConversation { project: Some(project), ..Default::default() }).await.unwrap();
+    assert_eq!(next.also_on, details.conversation.also_on);
+    ai.say(next.id, "Read there").await.unwrap();
+    let (output, failed) = results(&until_idle(&ai, next.id).await).pop().unwrap();
+    assert!(!failed && output.contains("there"), "{output}");
+
+    // A helper works on the other one.
+    ai.say(id, "Let somebody help").await.unwrap();
+    let is_told = |details: &ConversationDetails| {
+        let has_come = details.entries.iter().any(|entry| matches!(&entry.body, EntryBody::Notice { .. }));
+        has_come && details.conversation.state == ConversationState::Idle
+    };
+    until(&ai, id, "the end of the help", is_told).await;
+    let place = ai.helpers(id).await.unwrap().remove(0).conversation.computer.unwrap();
+    assert_eq!(place.device_id, mac.id);
+    assert_eq!(std::fs::read_to_string(std::path::Path::new(&place.folder).join("signed.txt")).unwrap(), "yes");
+
+    // With another name it is still the same one.
+    emil.rename_device(mac.id, "The laptop").await.unwrap();
+    let shown = ai.conversation(id).await.unwrap().conversation;
+    assert_eq!(shown.also_on[0].name, "The laptop");
+    // Somebody takes it away from the project again.
+    let gone = Computer { folder: String::new(), ..shown.also_on[0].clone() };
+    ai.change_project(project, &ProjectChange { also_on: Some(gone), ..Default::default() }).await.unwrap();
+    assert_eq!(ai.conversation(id).await.unwrap().conversation.also_on, []);
+    desk_works.abort();
+    mac_works.abort();
+}
+
+#[tokio::test]
+async fn it_goes_on_with_the_others_when_a_computer_goes_off() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let on_the_mac = |command: &str| ("run_command", json!({ "command": command, "computer": OtherComputer::NAME }));
+    model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Begin there") => OtherComputer::first(),
+        last if last.contains("Build") => Say {
+            calls: vec![
+                ("run_command", json!({ "command": "echo site > site.txt" })),
+                on_the_mac("echo app > app.txt"),
+            ],
+            ..Say::default()
+        },
+        last if last.contains("Test it") => Say { calls: vec![on_the_mac("sleep 600")], ..Say::default() },
+        last if last.contains("is off") => say("The app has to wait."),
+        last if last.contains("is connected again") && last.contains("not done") => {
+            Say { calls: vec![on_the_mac("echo app > app.txt; echo built the app")], ..Say::default() }
+        }
+        last if last.contains("is connected again") => say(last),
+        last => say(last),
+    })
+    .await;
+    let ai = emil.ai();
+    let desk = TheirComputer::new(&emil).await;
+    let desk_works = tokio::spawn(desk.hands.clone().work());
+    let mac = OtherComputer::new(&hub, &emil).await;
+    let mac_works = mac.on(&ai).await;
+    let (project, id) = desk.start(&ai, Freedom::Everything).await;
+    mac.begin(&ai, project, id).await;
+    mac_works.abort();
+    mac.until(&ai, false).await;
+
+    // What can be done elsewhere is done, and the rest is not forgotten.
+    ai.say(id, "Build").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details).last().unwrap(), "The app has to wait.");
+    let outputs = results(&details);
+    let [.., (_, false), (on_the_mac, true)] = &outputs[..] else { panic!("{outputs:?}") };
+    assert!(on_the_mac.contains("nothing was done there"), "{on_the_mac}");
+    assert!(desk.folder.join("site.txt").exists());
+
+    // When the computer is back, the conversation goes on by itself.
+    let mac_works = mac.on(&ai).await;
+    let is_built =
+        |details: &ConversationDetails| results(details).iter().any(|(output, _)| output.contains("built the app"));
+    until(&ai, id, "the app", is_built).await;
+    let details = until_idle(&ai, id).await;
+    let place = details.conversation.also_on[0].clone();
+    assert!(std::path::Path::new(&place.folder).join("app.txt").exists());
+
+    // The result of what it was doing meanwhile isn't lost either.
+    ai.say(id, "Test it").await.unwrap();
+    let details = until(&ai, id, "a running command", |details| !details.commands.is_empty()).await;
+    let running = details.calls[0].id;
+    mac_works.abort();
+    assert!(mac_works.await.unwrap_err().is_cancelled());
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(failed && output.contains("in the middle of this"), "{output}");
+    let calls = hub_local::Calls::open(&mac.place.path().join("calls.redb")).unwrap();
+    calls.ended(running, ComputerResult { output: "All 12 tests pass".into(), ..Default::default() }).unwrap();
+    drop(calls);
+    let mac_works = mac.on(&ai).await;
+    let hears_it =
+        |details: &ConversationDetails| answers(details).iter().any(|text| text.contains("All 12 tests pass"));
+    until(&ai, id, "the late result", hears_it).await;
+    desk_works.abort();
+    mac_works.abort();
+}
+
 #[tokio::test]
 async fn it_works_on_a_computer_that_somebody_chooses_from_another_one() {
     let hub = TestHub::start().await;
@@ -5463,9 +5685,9 @@ async fn it_notes_what_is_missing() {
     assert!(told);
 }
 
-/// Nobody is there to ask about it, so it is noted even if they were told and the rest was done.
-#[tokio::test]
-async fn a_task_notes_what_is_missing() {
+/// A task that texts people, which the hub can't do, after somebody has added this event: who has the task, what was said
+/// this time, and everything that the model has heard.
+async fn a_text_that_cannot_be_sent(event: &str) -> (TestHub, Session, ConversationDetails, String) {
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, move |seen| {
@@ -5482,14 +5704,22 @@ async fn a_task_notes_what_is_missing() {
                     "about": ["event"],
                 }),
             ),
-            () if last.contains("no feature request was added") => call(
-                "request_feature",
-                json!({
-                    "title": "Send text messages",
-                    "missing": "There is no way to send text messages.",
-                    "because": "An event asked for one",
-                }),
-            ),
+            () if last.contains("no feature request was added") => {
+                let missing = "There is no way to send text messages.";
+                let because = "An event asked for one";
+                let request = json!({ "title": "Send text messages", "missing": missing, "because": because });
+                let tell = json!({ "title": "The text wasn't sent", "text": "Please text them yourself." });
+                let mut calls = vec![("request_feature", request)];
+                calls.extend(last.contains("They do not know about it yet").then_some(("notify", tell)));
+                Say { calls, ..Say::default() }
+            }
+            // It leaves the rest to the person without telling them.
+            () if last.contains("is due") && last.contains("Football") => {
+                call("remember", json!({ "text": "Football needs a text", "quote": "Football" }))
+            }
+            () if seen.all().contains("Football") && !seen.all().contains("no feature request was added") => {
+                say("Football is noted. The text is still yours to send.")
+            }
             () if last.contains("is due") => Say {
                 calls: vec![
                     ("notify", json!({ "title": "No text", "text": "The hub can't do that. Please text them." })),
@@ -5506,15 +5736,33 @@ async fn a_task_notes_what_is_missing() {
     let new = NewTask { words: words.into(), about: vec!["event".into()], time_zone: Some("Europe/Oslo".into()) };
     ai.add_task(&new).await.unwrap();
     until_task(&ai, "that it is set up", |task| task.is_ready && has_worked(1)(task)).await;
-    emil.add_event(&whole_day(&emil, Audience::Home, "Swimming").await).await.unwrap();
-    let task = until_task(&ai, "the first event", has_worked(2)).await;
+    emil.add_event(&whole_day(&emil, Audience::Home, event).await).await.unwrap();
+    let task = until_task(&ai, "the event", has_worked(2)).await;
     let details = ai.conversation(task.runs[0].conversation).await.unwrap();
+    let heard = model.seen.lock().unwrap().iter().map(|seen| seen.to_string()).collect::<Vec<_>>().join("\n");
+    (hub, emil, details, heard)
+}
+
+/// Nobody is there to ask about it, so it is noted even if they were told and the rest was done.
+#[tokio::test]
+async fn a_task_notes_what_is_missing() {
+    let (_hub, emil, details, heard) = a_text_that_cannot_be_sent("Swimming").await;
     assert_eq!(answers(&details), ["I told them about it."; 2]);
     let requests = emil.features().await.unwrap().requests;
     let titles: Vec<_> = requests.iter().map(|request| request.title.as_str()).collect();
     assert_eq!(titles, ["Send text messages"]);
     // They have been told once, and are not told again.
-    assert!(model.seen.lock().unwrap().iter().any(|seen| seen.to_string().contains("Do not notify them again")));
+    assert!(heard.contains("Do not notify them again"));
+}
+
+/// Whoever only finds a to-do later doesn't know that it was left to them.
+#[tokio::test]
+async fn a_task_says_what_it_leaves_to_people() {
+    let (_hub, emil, details, _) = a_text_that_cannot_be_sent("Football").await;
+    assert_eq!(answers(&details), ["Football is noted. The text is still yours to send.", "I told them about it."]);
+    assert_eq!(emil.features().await.unwrap().requests.len(), 1);
+    let told = emil.ai().notifications().await.unwrap();
+    assert!(told.iter().any(|one| one.title == "The text wasn't sent"), "{told:#?}");
 }
 
 #[tokio::test]

@@ -59,7 +59,7 @@ mod words;
 pub use ask::{AnswerFor, AskWhoSees};
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
-pub use computer::described as described_computer;
+pub use computer::{got as got_place, place_of, wanted as wanted_computer};
 pub use data::{look, shape};
 pub use element::{known as known_elements, tag_of as element_tag};
 pub use house::{USE_DEVICES, known as known_devices};

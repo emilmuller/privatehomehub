@@ -147,6 +147,52 @@ async fn a_file_or_a_text_is_enough() {
 }
 
 #[tokio::test]
+async fn what_somebody_picked_becomes_pages() {
+    let place = tempfile::tempdir().unwrap();
+    let (skills, me) = (skills(&place), somebody());
+    let maps = "---\nname: draw-maps\ndescription: Draws maps\ncompatibility: Python 3\ndisable-model-invocation: true\n---\nRun it.";
+    let folder: Folder = [
+        ("skills/maps/SKILL.md", maps),
+        ("skills/maps/scripts/draw.py", "print('north')"),
+        ("skills/letters/SKILL.md", LETTERS),
+        ("AGENTS.md", "Be brief."),
+    ]
+    .into_iter()
+    .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()))
+    .collect();
+    let at = Repository { site: link::Site::GitHub, name: "someone/things".into(), within: vec![], skills: vec![] };
+    let keep = |from: From| skills.keep(me, "", from, read::files(folder.clone()).unwrap()).unwrap();
+    let pick = |package: &Package, paths: &[&str]| {
+        let paths: Vec<_> = paths.iter().map(|path| (*path).to_owned()).collect();
+        picked::picked(&skills.opened(me, package.id).unwrap(), &paths)
+    };
+
+    let placed = Placed { at, branch: Some("main".into()), folder: "all".into() };
+    let package = keep(From { placed: Some(placed), version: Some("2".into()), ..From::default() });
+    let found = pick(&package, &["AGENTS.md", "skills/maps/SKILL.md"]).unwrap();
+    let [drawing, brief] = &found[..] else { panic!("{found:#?}") };
+    assert_eq!((&*drawing.name, &*drawing.about), ("Draw maps", "Only when someone asks for it: Draws maps"));
+    assert_eq!(drawing.text, "Run it.\n\nThis skill needs: Python 3");
+    assert_eq!(drawing.files, Folder::from([("scripts/draw.py".into(), b"print('north')".to_vec())]));
+    let from = drawing.from.as_ref().unwrap();
+    assert_eq!(from.link, "https://github.com/someone/things/tree/main/all/skills/maps");
+    assert_eq!(from.version.as_deref(), Some("2"));
+    assert!(brief.is_always && !drawing.is_always);
+    assert_eq!((&*brief.text, brief.files.len()), ("Be brief.", 0));
+    // The link leads to it alone, in case somebody looks for a newer one.
+    let Some(Place::Repository(again)) = link::read(&from.link) else { panic!("{from:?}") };
+    assert_eq!((&*again.name, again.within.join("/")), ("someone/things", "main/all/skills/maps".into()));
+
+    // Without a repository, the name says which one it is.
+    let package = keep(From { link: Some("https://maps.example/".into()), ..From::default() });
+    let found = pick(&package, &["skills/letters/SKILL.md"]).unwrap();
+    assert_eq!(found[0].from.as_ref().unwrap().link, "https://maps.example/#letters");
+    assert_eq!(pick(&keep(From::default()), &["AGENTS.md"]).unwrap()[0].from, None);
+    assert!(pick(&package, &["skills/maps/SKILL.md", "skills/other/SKILL.md"]).is_err());
+    assert!(pick(&package, &[]).is_err());
+}
+
+#[tokio::test]
 async fn only_what_was_opened_last_is_kept() {
     let place = tempfile::tempdir().unwrap();
     let (skills, me) = (skills(&place), somebody());

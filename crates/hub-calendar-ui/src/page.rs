@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, Loaded, PLACE_TOPICS, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in, on_any_change,
-    on_change, online, own_folder,
+    on_change, online, own_folder, search_field,
 };
 use hub_client::protocol::{Audience, Person, calendar::*, colors::GRAY, to_dos::Source, weather::Forecast};
 use hub_files_ui::Shelf;
@@ -44,7 +44,6 @@ use crate::{
     editor::Editor,
     inviting, layout,
     manage::CalendarEditor,
-    quick::{Quick, QuickEvent},
     ticks::Ticks,
     tint::Tint,
     words,
@@ -157,7 +156,6 @@ pub struct CalendarPage {
     /// Where the button of the mouse went down on an event.
     pub pressed: Rc<Cell<Point<Pixels>>>,
     wanted: Option<Wanted>,
-    pub quick: Entity<Quick>,
     focus: FocusHandle,
     loaded: bool,
     trouble: Option<SharedString>,
@@ -235,6 +233,11 @@ pub fn fill_in(details: EventDetails, cx: &mut App) {
     show_wanted(details.when.start().date(), Wanted::Edit(Box::new(details)), cx);
 }
 
+/// Shows a day in the calendar that is in this window.
+pub fn turn_to(day: Date, window: &mut Window, cx: &mut App) {
+    CalendarPage::of(window, cx).update(cx, |page, cx| page.go(day, cx));
+}
+
 /// Opens the form for a new event that a group sees. If the group has no calendar yet, it gets one with its name.
 pub fn new_event_for(audience: Audience, name: String, cx: &mut App) {
     let session = Account::session(cx);
@@ -293,13 +296,6 @@ impl CalendarPage {
         let user = cx.global::<Account>().me.user_id;
         let kept = Kept::of(user, cx);
         let now = ZonedDateTime::now();
-        let quick = cx.new(|cx| Quick::new(window, cx));
-        cx.subscribe_in(&quick, window, |this, _, event, window, cx| match event {
-            QuickEvent::Added(event) => this.go(event.details.when.start().date(), cx),
-            QuickEvent::Planned { day, .. } => this.go(*day, cx),
-            QuickEvent::Edit(details) => this.edit_new(*details.clone(), window, cx),
-        })
-        .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
@@ -348,7 +344,6 @@ impl CalendarPage {
             dropped: Cell::default(),
             pressed: Rc::default(),
             wanted: None,
-            quick,
             focus,
             loaded: false,
             trouble: None,
@@ -418,8 +413,6 @@ impl CalendarPage {
                         if this.only.is_some_and(|only| this.calendar(only).is_none()) {
                             this.only = None;
                         }
-                        let (calendars, people) = (this.calendars.clone(), this.people.clone());
-                        this.quick.update(cx, |quick, cx| quick.set_known(calendars, people, cx));
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
@@ -429,18 +422,19 @@ impl CalendarPage {
         .detach();
     }
 
-    /// Fetches what is on, with as much again before and after it, so that going there takes no time.
+    /// Fetches what is on, with as much again before and after it and all that the other views show of this day, so that
+    /// going there takes no time.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.asked += 1;
         let asked = self.asked;
         let (from, to) = self.range();
         let around = (to - from).get_days().max(7);
-        let request = AgendaRequest {
-            from: words::days_after(from, -around),
-            to: words::days_after(to, around),
-            time_zone: hub_client::time_zone(),
-            calendars: vec![],
-        };
+        let near = (words::days_after(from, -around), words::days_after(to, around));
+        let (from, to) = View::ALL
+            .iter()
+            .map(|view| view.range(self.day, region().first_weekday))
+            .fold(near, |all, one| (all.0.min(one.0), all.1.max(one.1)));
+        let request = AgendaRequest { from, to, time_zone: hub_client::time_zone(), calendars: vec![] };
         let session = Account::session(cx);
         let call = online(cx, async move { session.agenda(&request).await });
         cx.spawn(async move |this, cx| {
@@ -812,7 +806,7 @@ impl CalendarPage {
         // Otherwise it is in the list beside the page.
         if !shows_list && room > px(960.) {
             let width = (room - px(820.)).clamp(px(170.), px(320.));
-            toolbar = toolbar.right(div().w(width).pr(px(4.)).child(self.quick.clone()));
+            toolbar = toolbar.right(div().w(width).pr(px(4.)).child(search_field(cx)));
         }
         let views = Segmented::new("view", &View::NAMES, view, move |index, window, cx| pick(&index, window, cx));
         let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));

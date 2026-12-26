@@ -1479,7 +1479,7 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "",
         "The connectors of the person: servers elsewhere such as GitHub's that you can use, what each can do, what you may \
-         do there and what is wrong with it. Only people add and change them, in Settings › Connectors.",
+         do there and what is wrong with it. Only people add and change them, in Settings › Connections.",
     ),
     deed(
         "connectors.refresh",
@@ -1606,6 +1606,14 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "",
         "Where the person is signed in, such as to find a lost phone. ",
+    ),
+    deed(
+        "devices.rename",
+        "PUT",
+        "/devices/{id}/name",
+        Mine,
+        "{ id, name: string }",
+        "Gives one of the person's devices another name, also a computer that you work on. Undo it with the old name.",
     ),
     deed(
         "devices.sign_out",

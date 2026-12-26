@@ -127,12 +127,17 @@ impl Agents {
                     if let Audience::Own(id) = audience {
                         self.look_after_group(id).await;
                     }
-                    let is_own = |change: &&Change| ITS_OWN.contains(&&*change.thing.kind);
-                    let what = changes.iter().filter(|change| !is_own(change)).map(|change| in_words(change, audience));
+                    let others_have = self.see_to_what_is_gone(audience, &changes).await;
+                    let is_news = |change: &&Change| {
+                        !ITS_OWN.contains(&&*change.thing.kind)
+                            && (change.how != How::Gone
+                                || !change.thing.title.is_empty() && !others_have.contains(&change.thing.key))
+                    };
+                    let what = changes.iter().filter(is_news).map(|change| in_words(change, audience));
                     self.happened(to, what.collect()).await;
                 }
-                // Whoever brings in that much at once is not what anybody waits for.
-                Err(RecvError::Lagged(_)) => {}
+                // Whoever brings in that much at once is not what anybody waits for. But something among it can be gone.
+                Err(RecvError::Lagged(_)) => self.forget_all_requests().await,
                 Err(RecvError::Closed) => return,
             }
         }
@@ -291,10 +296,11 @@ async fn compare(account: &Account) -> anyhow::Result<bool> {
     .bind(MOST)
     .execute(pool)
     .await?;
-    let happened: Vec<Happened> = sqlx::query_as("select * from happenings where not compared order by id limit $1")
-        .bind(AT_ONCE)
-        .fetch_all(pool)
-        .await?;
+    let mut happened: Vec<Happened> =
+        sqlx::query_as("select * from happenings where not compared order by id limit $1")
+            .bind(AT_ONCE)
+            .fetch_all(pool)
+            .await?;
     let Some(last) = happened.last().map(|happened| happened.id) else { return Ok(false) };
     let waiting: Vec<Waiting> = sqlx::query_as(
         "select s.id, s.watches, array(select t.thing from touched t join conversations c on c.id = t.conversation_id
@@ -306,6 +312,11 @@ async fn compare(account: &Account) -> anyhow::Result<bool> {
     .await?;
     let (all_new, waiting): (Vec<_>, Vec<_>) =
         waiting.into_iter().partition(|one| matches!(one.watches.0, Watch::New(_)));
+    if !(all_new.is_empty() && waiting.is_empty()) {
+        // Somebody can have taken it back since.
+        let seen = account.still_sees(happened.iter().filter_map(|one| one.thing)).await;
+        happened.retain(|one| one.thing.is_none_or(|thing| seen.contains(&thing)));
+    }
     // Nothing has to be compared with words for these.
     let new =
         all_new.iter().map(|one| (one, happened.iter().filter(|happened| one.may_be(happened)).collect::<Vec<_>>()));

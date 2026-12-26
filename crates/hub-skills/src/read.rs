@@ -438,7 +438,15 @@ pub fn home(path: &str) -> &str {
     if name_of(path).eq_ignore_ascii_case(skill::FILE) { folder(path) } else { path }
 }
 
-fn at(folder: &str, name: &str) -> String {
+/// Where the paths begin if somebody wanted what is `within`. What is next to a file belongs to it.
+pub fn begins<'a>(within: &'a str, contents: &Contents) -> &'a str {
+    let mut paths =
+        contents.skills.iter().map(|one| &one.path).chain(contents.instructions.iter().map(|one| &one.path));
+    let is_file = name_of(within).contains('.') && paths.any(|path| path == name_of(within));
+    if is_file { folder(within) } else { within }
+}
+
+pub fn at(folder: &str, name: &str) -> String {
     match (folder, name) {
         ("", name) => name.to_owned(),
         (folder, "") => folder.to_owned(),

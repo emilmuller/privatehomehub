@@ -34,9 +34,9 @@ use hub_day_ui::{Today, noticed_by};
 use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Chosen, Edge, Field, FormGroup, Icon, Kind, ListKey, ListKeys, Notice,
-    Order, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar, empty_page, form_row, high, list_room,
-    list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width, pt, screen, screen_about, shortcut,
-    side, smooth, with_bar,
+    Order, PAGE_EDGE, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar, empty_page, form_row, high,
+    list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width, pt, screen, screen_about,
+    shortcut, side, smooth, with_bar,
 };
 use hub_views::people::{imported, relation};
 use uuid::Uuid;
@@ -522,7 +522,9 @@ impl ContactsPage {
             .track_focus(&self.page)
             .size_full()
             .scrolls()
-            .child(div().max_w(px(600.)).mx_auto().px(px(24.)).pt(px(8.)).pb(px(36.)).child(self.details(contact, cx)))
+            .child(
+                div().max_w(px(600.)).mx_auto().px(PAGE_EDGE).pt(px(8.)).pb(px(36.)).child(self.details(contact, cx)),
+            )
             .appears(ElementId::Uuid(contact.id));
         screen_about(Some(contact.id), &contact.name, toolbar, page, cx).into_any_element()
     }

@@ -131,8 +131,13 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
             .child(div().flex_1().min_w_0().child(words))
     };
     let checked = (!mail.is_mine).then(|| {
-        let color = if mail.is_proven == Some(false) { c.critical } else { c.text_tertiary };
-        line(Icon::Shield, color, mail::checked(mail.is_proven, &mail.from.address))
+        // The shield has a check mark, so it is only for what was confirmed.
+        let (icon, color) = match mail.is_proven {
+            Some(true) => (Icon::Shield, c.text_tertiary),
+            Some(false) => (Icon::Warning, c.critical),
+            None => (Icon::Info, c.text_tertiary),
+        };
+        line(icon, color, mail::checked(mail.is_proven, &mail.from.address))
     });
     let at = TimeZone::system().to_datetime(mail.at);
     let at = format!("{} at {}", at.strftime("%A %-d %B %Y"), region().time(at.time()));

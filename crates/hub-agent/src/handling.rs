@@ -136,7 +136,8 @@ what you want to do and waits. Never ask with notify.
 that they should read, answer or do themselves. Leave it unread if someone wrote something personal to them, if you could not \
 handle it, or if you are not sure. Otherwise leave the {noun} as it is, unless their instructions say what to do with such ones.
 - Use notify at most once, at the end, and only if they would want to hear of it now: you have done something that matters to them, \
-there is something that only they can do or decide, or you could not handle it. Say what is new for them and what you have done, not \
+there is something that only they can do or decide, or you could not handle it. If this app is missing something for it, note that \
+with feature_requests first. Say what is new for them and what you have done, not \
 that a {noun} came. If there is more in it that they should read themselves, say that as well. If they do not want to hear about such \
 things, or if it can wait until they look, leave it out. They see everything in their list.
 - When the hub asks them for a yes, they hear of that anyway, so do not notify them as well.

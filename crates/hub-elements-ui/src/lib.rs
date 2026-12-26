@@ -10,8 +10,8 @@
 //! - [`with_figures`] lets any text show diagrams and formulas, which `larger` opens in a window of their own.
 //! - [`links`] keeps links from running programs.
 //! - [`written`] draws what people write to each other, and [`look`] says how text to read looks everywhere.
-//! - [`Screens`] knows all programs of a home, [`additions`] shows what they add to a page of ours, and [`Gallery`] all
-//!   elements that the AI has saved.
+//! - [`Screens`] knows all programs of a home, [`additions`] shows what they add to a page of ours, [`ProgramWidget`] what
+//!   they bring for the desktop, and [`Gallery`] all elements that the AI has saved.
 //! - Events, photos and other things of the home are drawn by the crates they belong to, see [`draws`].
 
 mod additions;
@@ -33,15 +33,17 @@ mod on_device;
 mod own;
 mod paint;
 mod screens;
+mod widget;
 pub mod written;
 
 pub use additions::{Additions, additions};
 pub use change::{Half, ask_for_change, ask_to_change, ask_to_remove};
 pub use figures::{ready, with_figures};
 pub use gallery::Gallery;
-pub use live::{Live, Program, Room};
+pub use live::{Live, OnWidget, Program, Room};
 pub use own::{Pressed, asks, draws, press, shows_photos};
-pub use screens::{SCREEN, Screens};
+pub use screens::{Brought, SCREEN, Screens, go_to_screen_at};
+pub use widget::ProgramWidget;
 
 use hub_ui::Icon;
 

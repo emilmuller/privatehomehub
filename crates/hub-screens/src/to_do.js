@@ -5,9 +5,9 @@
 const everything = "My tasks";
 const own = everywhere[0], is_everything = everywhere.length > 1;
 const WHO = {
-    home: { can: "Everyone at home can add things and check them off.", packing: "our packing list", tasks: "our list" },
-    group: { can: "Everyone in the group can add things and check them off.", packing: "the packing list of our group", tasks: "the list of our group" },
-    private: { can: "Only you can see these lists.", one: "Only you can see this list.", packing: "my private packing list", tasks: "my private list" },
+    home: { can: "Everyone at home can add things and check them off.", sees: "Everyone at home can see this list.", packing: "our packing list", tasks: "our list" },
+    group: { can: "Everyone in the group can add things and check them off.", sees: "Everyone in the group can see this list.", packing: "the packing list of our group", tasks: "the list of our group" },
+    private: { can: "Only you can see these lists.", sees: "Only you can see this list.", packing: "my private packing list", tasks: "my private list" },
 };
 const calendars = place => place.audience === "home" ? [place.sql] : [place.sql, family_sql];
 // Does something with a task or a list where it is kept.
@@ -295,7 +295,7 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
         checked: i.done, check: act_on(i, "tick", { id: i.id, done: !i.done, due: i.due }),
         tags: [
             source(i) && { text: i.source_title || source(i).from, icon: source(i).icon, press: open_thing(i.source_kind, i.source) },
-            i.due && !i.done && { text: day(i.due), color: i.due < today ? "red" : i.due === today ? "orange" : "gray" },
+            is_due(i),
         ],
         press: dialog([
             field("name", "Name", { value: i.name }),
@@ -318,6 +318,7 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
         ],
     };
 }
+const is_due = i => i.due && !i.done && { text: day(i.due), color: i.due < today ? "red" : i.due === today ? "orange" : "gray" };
 const in_a_sentence = day => ["Today", "Tomorrow", "Yesterday"].includes(day) ? day.toLowerCase() : day;
 const back = i => act_on(i, "restore", as_kept(i));
 const take = i => button("I'll do it", act_on(i, "take", { id: i.id, who: doer_at(i.place || own) }), { icon: "hand", undo: back(i) });
@@ -374,7 +375,7 @@ function content(l, all, state, is_only = false) {
         is_trip(l) ? progress(l.things ? l.done / l.things : 0, {
             label: [l.name, when(l)].filter(Boolean).join(", "), end: l.things ? `${l.done} of ${l.things} packed` : "", color: "green",
         }) : heading(l.name),
-        is_everything && text(whom.one || whom.can, { size: "small" }),
+        is_everything && text(l.place === own ? whom.sees : whom.can, { size: "small" }),
         form([
             field("name", "", { placeholder: add, reads: is_plain(l) }),
             ...(l.kind === "tasks" ? DAYS : []),
@@ -396,6 +397,45 @@ function content(l, all, state, is_only = false) {
         done.length > 0 && list(done.map(i => row_for(i, all, { with_last: true })), { title: ticked }),
     ];
 }
+
+// Each list has a widget for the desktop. Whoever has some of their own has one with everything that they have to do, too.
+const MINE = "mine";
+const ON_DESKTOP = { shopping: "Check off items and add new ones.", tasks: "Check off tasks and add new ones.", packing: "Check off what you've packed and add items." };
+function widgets() {
+    const all = lists().filter(l => !is_over(l)), who = WHO[audience];
+    return [
+        is_everything && { id: MINE, name: everything, about: "See everything you have to do, from all lists. Check off tasks and add new ones." },
+        ...Object.entries(ON_DESKTOP).flatMap(([which, can]) => all.filter(l => l.kind === which).sort(which === "packing" ? soonest : undefined).map(l => ({
+            id: l.id, name: l.name, icon: kind(l).icon, about: `${can} ${who.sees}`, open: { list: l.id, who: "" },
+        }))),
+    ];
+}
+function widget(id) {
+    const l = id !== MINE && lists().find(l => l.id === id);
+    if (!l && id !== MINE) return null;
+    const { add, none, all: finished, icon } = l ? kind(l) : KINDS.tasks;
+    // What is due again later is not what anybody looks for there, so it comes last.
+    const is_later = i => Boolean(i.repeat) && i.due > today;
+    const open = l ? things({ list: id }).filter(i => !i.done).sort((a, b) => is_later(a) - is_later(b)) : my_things(to_do_at);
+    const row = i => ({
+        title: i.name, person: i.person, people: i.person ? [] : named(i), tags: [is_due(i)], checked: false,
+        check: act_on(i, "tick", { id: i.id, done: true, due: i.due }), uncheck: act_on(i, "tick", { id: i.id, done: false }),
+    });
+    return [
+        open.length ? list(open.map(row)) : empty(l && !l.things ? none : finished, { icon }),
+        form([
+            field("name", "", { placeholder: add, reads: !l || is_plain(l) }), ...(!l || l.kind === "tasks" ? DAYS : []),
+        ], act("add", l ? { list: id } : {}), { button: "Add" }),
+    ];
+}
+// What has a day, or was found somewhere, wherever it is. What has none is only there if it is on somebody's own lists, because
+// that is where they add it.
+const to_do_at = place => place.sql`
+    select i.*, p.name as person, false as done
+    from to_dos i join to_do_lists l on l.id = i.list left join entities p on p.id = i.who
+    where l.kind <> 'packing' and i.done_at is null
+      and (i.due is not null or i.id = any(${from_somewhere}::uuid[]) or l.kind = 'tasks' and ${place === own})
+    order by i.due nulls last, i.created_at, i.id limit 200`.map(i => ({ ...i, place }));
 
 const find = id => sql`select * from to_dos where id = ${id}::uuid`[0];
 // The day it begins on. Something that repeats has to begin on one of its days.

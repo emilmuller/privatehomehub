@@ -110,6 +110,16 @@ impl AccessChip {
         Self { id: id.into(), audience, words: None, about, look: ChipLook::Bordered }
     }
 
+    /// The same for whoever is in the audience, and nobody else.
+    pub fn for_all_of(
+        id: impl Into<ElementId>,
+        audience: Audience,
+        facts: impl IntoIterator<Item = Fact>,
+        cx: &App,
+    ) -> Self {
+        Self::of(id, audience, everyone(cx).one_by_one(audience), facts)
+    }
+
     /// Offers to let other people at home see it, for what the hub doesn't keep as a thing.
     pub fn on_change(mut self, act: impl Fn(Audience, &mut Window, &mut App) + 'static) -> Self {
         if let About::Facts { change, .. } = &mut self.about {

@@ -17,8 +17,8 @@ use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, FormGroup, Icon, Link, Notice, Scrolls, StyledText, Tone,
-    Toolbar, flyout, form_block, page_width, pt, screen_about, smooth, switch, wide,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, FormGroup, Icon, Link, Notice, PAGE_EDGE, Scrolls, StyledText,
+    Tone, Toolbar, flyout, form_block, page_width, pt, screen_about, smooth, switch, wide,
 };
 use hub_views::people::{Rights, is_young, looked_after_by, relation, role_in_words};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
@@ -475,7 +475,7 @@ impl Render for Person {
         };
         let name = HomePeople::name(self.id, cx).unwrap_or_default().to_owned();
         let body = div().max_w(px(760.)).mx_auto().child(body);
-        let body = div().id("person").size_full().scrolls().px(px(32.)).pt(px(8.)).pb(px(32.)).child(body);
+        let body = div().id("person").size_full().scrolls().px(PAGE_EDGE).pt(px(8.)).pb(px(32.)).child(body);
         screen_about(Some(self.id), &name, toolbar, body, cx)
     }
 }

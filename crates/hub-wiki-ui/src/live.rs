@@ -39,6 +39,7 @@ fn block(page: &WikiPage, line: u32, cx: &mut App) -> Entity<Live> {
         name: for_the_ai(page, line).into(),
         room: Room::Between,
         on: None,
+        widget: None,
         is_live: true,
         touch: Rc::new(touch),
         ask: Rc::new(press),

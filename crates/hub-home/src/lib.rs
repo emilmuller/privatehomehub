@@ -22,7 +22,7 @@ mod taking;
 mod trying;
 pub mod undo;
 
-pub use activity::{Entry, Journal};
+pub use activity::{Entry, Journal, there_since};
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use changes::PartOf;
 pub use circles::Circles;

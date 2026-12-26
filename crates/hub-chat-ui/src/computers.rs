@@ -6,7 +6,7 @@ use std::{io, time::Duration};
 use gpui_kit::component::input::{OtpEvent, OtpState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, Section, failure, keep_in, on_change, online, words::ago};
+use hub_app::{Account, Loaded, Section, failure, keep_in, on_change, online, rename_device_button, words::ago};
 use hub_client::{
     Choosing,
     protocol::{
@@ -146,9 +146,11 @@ impl Computers {
         if !computer.about.is_shared {
             words.push(format!("To use it, turn on “{SHARE}” there"));
         }
+        words.extend(computer.about.strength());
         words.extend(Some(programs_in_short(&computer.about.programs)).filter(|programs| !programs.is_empty()));
         words.retain(|word| !word.is_empty());
         let color = if computer.is_on { c.accent_text } else { c.text_tertiary };
+        let rename = rename_device_button(computer.id, computer.name.clone()).into_any_element();
         // The app there is a device like any other. The helper is only for this.
         let remove = computer.is_helper.then(|| {
             let known = computer.clone();
@@ -158,8 +160,15 @@ impl Computers {
                 .into_any_element()
         });
         let front = Icon::Laptop.size(px(24.)).text_color(color);
-        row(front, computer.name.clone(), words.join(" · "), remove.into_iter().collect(), is_first, cx)
-            .into_any_element()
+        row(
+            front,
+            computer.name.clone(),
+            words.join(" · "),
+            std::iter::once(rename).chain(remove).collect(),
+            is_first,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Those that ask for it on the network right now, and how others get to ask.
