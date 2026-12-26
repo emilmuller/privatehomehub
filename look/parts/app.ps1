@@ -7,9 +7,9 @@ Start-Process -WindowStyle Hidden -FilePath .\target\debug\homehub-test-home.exe
 [Win]::Keys(0x5B, 0x4D); Wait 90
 Get-Content "$t\home-errors.txt" -Tail 4 | % { $_.Substring(0, [Math]::Min(200, $_.Length)) }
 Start-Process -FilePath .\target\debug\homehub.exe -RedirectStandardOutput "$t\app.txt" -RedirectStandardError "$t\app-errors.txt"
-Wait 25; Shot 15-a-started; Names "started"
+Wait 25; Shot 16-a-started; Names "started"
 Start-Process -FilePath .\target\debug\homehub.exe -ArgumentList '--open','background'
-Wait 8; Shot 15-b-page; Names "page"
+Wait 8; Shot 16-b-page; Names "page"
 $s = [Win]::Rect("Settings"); "settings $s"
 [Win]::Click($s[0] + 605, $s[1] + 200); Wait 1
 Get-ChildItem "$t\appdata\accounts" | % { $_.FullName }
