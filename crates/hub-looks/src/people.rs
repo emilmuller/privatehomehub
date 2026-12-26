@@ -4,7 +4,8 @@
 //! them, and it is better at every size than the one that most apps in browsers use. It first makes the picture smaller,
 //! finds what belongs to people, and then uses the larger picture to find where exactly they end.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+use hub_extras::Extra;
 
 use crate::{
     gpu::Gpu,
@@ -12,14 +13,26 @@ use crate::{
 };
 
 /// A network, and the size of the picture that it was taught with.
-pub(crate) struct Model {
-    pub file: &'static [u8],
-    pub size: (u32, u32),
+struct Model {
+    extra: Extra,
+    file: &'static str,
+    size: (u32, u32),
 }
 
-pub(crate) const SMALL: Model = Model { file: include_bytes!("../models/small.bin"), size: (384, 224) };
+const SMALL: Model = Model { extra: Extra::SMALL_BACKGROUND_EFFECTS, file: "small.bin", size: (384, 224) };
 /// Sees ears and fingers more clearly, for about four times the work.
-pub(crate) const MEDIUM: Model = Model { file: include_bytes!("../models/medium.bin"), size: (512, 320) };
+const MEDIUM: Model = Model { extra: Extra::BACKGROUND_EFFECTS, file: "medium.bin", size: (512, 320) };
+
+impl Model {
+    fn best_for(gpu: &Gpu) -> &'static Self {
+        if gpu.is_strong { &MEDIUM } else { &SMALL }
+    }
+}
+
+/// What a computer with this graphics card needs before it can find anybody.
+pub(crate) fn extra(gpu: &Gpu) -> Extra {
+    Model::best_for(gpu).extra
+}
 
 pub(crate) struct People {
     /// Where the picture goes, as red, green and blue between 0 and 1.
@@ -30,8 +43,10 @@ pub(crate) struct People {
 }
 
 impl People {
-    pub fn new(gpu: &Gpu, model: &Model) -> Result<Self> {
-        let weights = Weights::read(model.file)?;
+    pub fn new(gpu: &Gpu) -> Result<Self> {
+        let model = Model::best_for(gpu);
+        let file = model.extra.files().context("the network isn't on this computer yet")?.read(model.file)?;
+        let weights = Weights::read(&file)?;
         let picture = Numbers::new(gpu, model.size, 1);
         let mut net = Net::new(gpu);
 

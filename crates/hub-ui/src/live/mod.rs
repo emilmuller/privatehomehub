@@ -106,6 +106,8 @@ pub struct Live<S: Scene> {
     still_at: Option<Instant>,
     wants_stills: bool,
     instead: Option<Instead>,
+    /// Whether to show that until the scene is ready, because it takes longer than usual.
+    waits: bool,
     began: Option<Instant>,
     clock: Clock,
     life: f32,
@@ -199,6 +201,7 @@ impl<S: Scene> Live<S> {
             still_at: None,
             wants_stills: false,
             instead: None,
+            waits: false,
             began: None,
             clock: Clock::new(),
             life: 0.,
@@ -235,6 +238,12 @@ impl<S: Scene> Live<S> {
     /// What to show if the graphics card cannot draw the scene. It is made in the background.
     pub fn or_show(mut self, instead: impl Fn() -> Option<Picture> + Send + Sync + 'static) -> Self {
         self.instead = Some(Arc::new(instead));
+        self
+    }
+
+    /// Shows that also until the scene is ready, for one that has to be downloaded first.
+    pub fn which_takes_long(mut self, takes_long: bool) -> Self {
+        self.waits = takes_long;
         self
     }
 
@@ -506,7 +515,11 @@ impl<S: Scene> Drawing<S> {
                 Some(desk) => desk,
                 None => {
                     let card = self.this.update_in(cx, |_, window, _| desk::card(window)).ok()?;
-                    match cx.background_executor().spawn(set_up(card.clone())).await {
+                    let set_up = cx.background_executor().spawn(set_up(card.clone()));
+                    if self.this.read_with(cx, |this, _| this.waits && this.began.is_none()).ok()? {
+                        self.show_instead(cx).await?;
+                    }
+                    match set_up.await {
                         Ok(scene) => Desk::new(scene),
                         Err(error) => {
                             self.fail(card, error, cx).await?;
@@ -648,14 +661,23 @@ impl<S: Scene> Drawing<S> {
         tracing::warn!(%error, ?card, times = self.failed + 1, "a scene cannot be drawn");
         let pause = Duration::from_secs(PAUSES[(self.failed as usize).min(PAUSES.len() - 1)]);
         self.failed += 1;
-        let (began, instead) = self.this.update(cx, |this, _| (this.began.is_some(), this.instead.clone())).ok()?;
+        let began = self.this.read_with(cx, |this, _| this.began.is_some()).ok()?;
         // Once it can happen to everybody.
         if self.failed > 1 {
             self.has_told = true;
             let trouble = Trouble::failed(card, &error);
             self.this.update(cx, |_, cx| trouble::tell(Some(trouble), cx)).ok()?;
         }
-        if let Some(instead) = instead.filter(|_| !began) {
+        if !began {
+            self.show_instead(cx).await?;
+        }
+        cx.background_executor().timer(pause).await;
+        Some(())
+    }
+
+    /// Shows a picture that needs no graphics card, if there is one.
+    async fn show_instead(&self, cx: &mut AsyncWindowContext) -> Option<()> {
+        if let Some(instead) = self.this.read_with(cx, |this, _| this.instead.clone()).ok()? {
             let picture = cx.background_executor().spawn(async move { instead() }).await;
             let show = |this: &mut Live<S>, window: &mut Window, cx: &mut Context<Live<S>>| {
                 let Some(Picture { size, bytes, stride }) = picture else { return };
@@ -669,7 +691,6 @@ impl<S: Scene> Drawing<S> {
             };
             self.this.update_in(cx, show).ok()?;
         }
-        cx.background_executor().timer(pause).await;
         Some(())
     }
 

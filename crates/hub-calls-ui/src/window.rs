@@ -9,7 +9,7 @@ use gpui_kit::{
     WeakEntity, Window, WindowBounds, canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
     svg,
 };
-use hub_app::{app_id, go_to, plain_frame};
+use hub_app::{For, app_id, awaited, go_to, on_awaited, plain_frame};
 use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
 use hub_ui::{
@@ -156,6 +156,7 @@ fn moving(caller: &Caller, place: Place, window: &Window, cx: &mut Context<CallW
 
 impl CallWindow {
     fn new(calls: WeakEntity<Calls>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        on_awaited(cx);
         let seen = calls.upgrade().map(|calls| {
             cx.observe_in(&calls, window, |this, calls, window, cx| this.look(&calls, window, cx)).detach();
             let caller = calls.read(cx).caller.clone();
@@ -1022,27 +1023,29 @@ impl Render for CallWindow {
                 });
                 (SharedString::from(trouble_in_words(trouble)), link)
             });
-            let notes = trouble.chain(said.map(|words| (words, None))).map(|(words, link)| {
-                div()
-                    .pb(px(10.))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .px(px(14.))
-                            .py(px(8.))
-                            .rounded(px(10.))
-                            .bg(c.flyout)
-                            .text_body(&style)
-                            .text_color(c.text)
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(words)
-                            .children(link),
-                    )
-                    .into_any_element()
-            });
+            let coming = awaited(For::Calls, cx).map(|awaited| awaited.words);
+            let notes =
+                trouble.chain(said.into_iter().chain(coming).map(|words| (words, None))).map(|(words, link)| {
+                    div()
+                        .pb(px(10.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px(px(14.))
+                                .py(px(8.))
+                                .rounded(px(10.))
+                                .bg(c.flyout)
+                                .text_body(&style)
+                                .text_color(c.text)
+                                .flex()
+                                .items_center()
+                                .gap(px(12.))
+                                .child(words)
+                                .children(link),
+                        )
+                        .into_any_element()
+                });
             let below = px(if is_small { 10. } else { 22. });
             let bottom = div()
                 .absolute()

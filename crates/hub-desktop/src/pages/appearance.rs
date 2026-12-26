@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div, px};
-use hub_app::{HomeLocation, HomeThemes, Part, Section};
+use hub_app::{For, HomeLocation, HomeThemes, Part, Section, awaited, on_awaited};
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
     ActiveStyle, Appearance, Button, Card, Choice as Dropdown, Icon, Notice, PAGE_WIDTH, Picked, Pictured, Place,
@@ -40,6 +40,7 @@ impl AppearancePage {
         cx.observe_global::<HomeThemes>(|_, cx| cx.notify()).detach();
         Trouble::observe(cx, |_, cx| cx.notify()).detach();
         cx.observe_global::<ReadingFont>(|_, cx| cx.notify()).detach();
+        on_awaited(cx);
         let system = cx.text_system().clone();
         let fonts = cx.background_spawn(async move { ReadingFont::installed(&system) });
         cx.spawn(async move |this, cx| {
@@ -123,6 +124,10 @@ impl AppearancePage {
                         .child(Icon::Check.size(px(13.)).text_color(c.on_accent)),
                 )
             });
+        let about = match awaited(For::Background(theme.id), cx) {
+            Some(awaited) => div().text_caption(&style).child(awaited.short),
+            None => div().text_caption(&style).truncate().child(theme.about),
+        };
         div()
             .id(SharedString::from(format!("theme-{}", theme.id)))
             .role(Role::RadioButton)
@@ -134,7 +139,7 @@ impl AppearancePage {
             .cursor_pointer()
             .on_click(choose)
             .child(frame)
-            .child(div().px(px(6.)).child(name).child(div().text_caption(&style).truncate().child(theme.about)))
+            .child(div().px(px(6.)).child(name).child(about))
     }
 
     fn themes(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

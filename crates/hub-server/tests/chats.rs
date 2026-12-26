@@ -466,7 +466,8 @@ async fn the_ai_is_a_member_like_any_other() {
     leo.reads(group, "Thank you").await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     let answers = texts(leo.chats.view().borrow().chat(group).unwrap());
-    assert_eq!(answers.iter().filter(|text| text.contains("Friday")).count(), 1);
+    let requests = seen.lock().unwrap().iter().rev().take(4).cloned().collect::<Vec<_>>().join("\n\n");
+    assert_eq!(answers.iter().filter(|text| text.contains("Friday")).count(), 1, "{answers:?} after\n{requests}");
     assert!(asked("Thank you") > 0);
     drop((emil, anna, leo));
     hub.running.stop().await.unwrap();

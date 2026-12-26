@@ -82,7 +82,7 @@ async fn get_programs(config: &Config, to: &Path) -> anyhow::Result<()> {
     let source = config.updates_from()?;
     let release = source.of(&version()).await?.open()?;
     let package = to.join("package");
-    source.fetch(&release, release.package(Part::Hub)?, &package, |_| {}).await?;
+    source.fetch(&release.version, &release.package(Part::Hub)?.download, &package, |_| {}).await?;
     let unpacked = to.join("programs");
     let (from, into) = (package.clone(), unpacked.clone());
     tokio::task::spawn_blocking(move || hub_release::unpack(&from, &into)).await??;

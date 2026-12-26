@@ -24,6 +24,7 @@
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else. Whatever comes up by itself asks
 //!   [`reveals`] how much of it may be on the screen.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
+//! - [`awaited`] says that something is being downloaded that somebody needs now, such as the pictures of a background.
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`Reference::way`] opens anything that the search found or the wiki names.
 //! - [`open`] shows a file in the program somebody likes to use for it.
@@ -38,6 +39,7 @@ mod changed;
 mod doing;
 mod dragged;
 mod each;
+mod extras;
 mod faces;
 mod facts;
 mod find_who;
@@ -78,6 +80,7 @@ pub use changed::{change_details, changed_things, told, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};
+pub use extras::{Awaited, For, awaited, on_awaited};
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, Known, WhoPicked};
@@ -175,6 +178,7 @@ pub fn init(cx: &mut App) {
     in_use::init(cx);
     dragged::clean();
     faces::init(cx);
+    extras::init(cx);
 }
 
 /// Who to sign in at the start, to try things out: `HOMEHUB_SIGN_IN=bob:123` is Bob in the test home on this computer,

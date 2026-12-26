@@ -7,7 +7,7 @@ use gpui_kit::{
     AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, Image, ImageFormat, ImageSource, ObjectFit,
     Pixels, Role, SharedString, SpringAnimation, WeakEntity, Window, div, hsla, img, px,
 };
-use hub_app::{PICTURES, ask_file};
+use hub_app::{For, PICTURES, ask_file, awaited, on_awaited};
 use hub_calls::{Behind, Look, Scene};
 use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, motion::GLIDE, on_off, open_beside, smooth};
 
@@ -55,6 +55,7 @@ struct Effects {
 
 impl Effects {
     fn new(calls: &Entity<Calls>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        on_awaited(cx);
         let caller = calls.read(cx).caller.clone();
         let mirror = cx.new(|cx| Mirror::new(&caller, window, cx));
         // Whoever opened this in a call closes it with the call, and does not wonder why the camera is still on.
@@ -325,6 +326,7 @@ impl Render for Effects {
             .flex_col()
             .gap(px(16.))
             .child(self.mirror.clone())
+            .child(smooth("awaited").children(awaited(For::Calls, cx).map(|it| it.notice().into_any_element())))
             .child(
                 div()
                     .flex()
