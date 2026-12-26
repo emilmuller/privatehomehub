@@ -1,6 +1,9 @@
 //! A year of letters to the board of a housing association. It is more than anybody wants to read in one go, every letter
 //! talks about ten things, and some only make sense together with an earlier one. No word gives away which ones matter.
 
+use std::ops::RangeInclusive;
+
+use fastrand::Rng;
 use hub_client::protocol::Audience;
 use jiff::{
     ToSpan,
@@ -45,6 +48,55 @@ const OPEN: &[&str] = &[
      {who} from the heating company says that the board has to order the repair, not I.",
     "Our toilet is not to blame, although the caretaker says so. We had it replaced, and there is still water on the floor every \
      morning, just as there has been since {month}. It must come from the riser. Please send somebody who can open the shaft.",
+    "Whenever they run a bath upstairs, a brown drop gathers around the lamp in our dining room and falls on the table. We noticed \
+     it at a birthday in {month} and laughed. {who} has moved the table, and we laugh less.",
+    "Can somebody explain to me why my socks get wet between the bathroom and the bed? The tiles at the threshold came loose in \
+     {month}, and there is water under them when I step on them. {who} says I should wear slippers.",
+    "I sent you {n} photos in {month} of the window in the study. The putty has gone, and the rain runs down on the inside and into \
+     my printer. You wrote back that you had received the photos. That was all.",
+    "Behind the bathtub something hisses, very quietly, day and night, and the meter turns when every tap is closed. It has done so \
+     since {month}. The neighbours below, {who} and her mother, now have a dark ring on their ceiling, and they are right to be \
+     angry.",
+    "My piano tuner refuses to come back until the wall is dry. He held his instrument against it in {month}, and it showed more \
+     than for a boat. {who} plays on the electric one until then.",
+    "In {month} a tile fell off the balcony above us, and since then the rain finds its way into our bedroom wall. I drew a line \
+     around the patch with a pencil. By now there are {n} lines.",
+    "The chimney sweep, {who}, asked me why there is a pool in our fireplace. I had thought that this was normal in an old house. \
+     It has been like that after every shower since {month}, and the grate has rusted through.",
+    "We sleep in the living room. The bedroom has smelled of wet dog since {month}, although we have no dog, and the wallpaper \
+     behind the bed comes off in one piece. Your man looked at it, said \"oh dear\" and was never seen again.",
+    "For the third time I ask for somebody to look at the pipe that goes through our pantry. It has been sweating and dripping since \
+     {month}, and I had to throw away flour and sugar. {who} from the shop laughs when I buy the same things again.",
+    "The kitchen floor gives way in front of the dishwasher. We had the machine checked, and it is innocent. The fitter, {who}, \
+     believes that the drain in the floor has been cracked since {month}, and that this is a matter for the house.",
+    "I am a patient man. In {month} I reported that the ceiling of our wardrobe drips. In reply I got a form. I filled it in, and \
+     got another form. Meanwhile {who}'s wedding dress hangs at my sister's place, where it is dry.",
+    "Could the insurance people of the house call me? In {month} the wall behind our shower turned soft, and one can push a finger \
+     into it. {who}, who built the bathroom next door, says that it goes all the way through to them.",
+    "When the snow on the terrace above us melts, it comes in along the lamp cable. The first time was in {month}. {who} has \
+     switched off the fuse for that room, so we live there with candles, which is only romantic for {n} days.",
+    "Our youngest collects the drops from the window sill in a measuring jug and writes down how many there are. The list begins in \
+     {month} and is now {n} pages long. {who} says that it is good for learning maths. I would rather have a new window.",
+    "You decided in {month} that the riser in our corner would be looked at \"at the next opportunity\". It was already wet around \
+     it then. How do such opportunities arise? The skirting board is black by now.",
+    "The wall towards the stairwell has a beard. I do not know what else to call it, it is white and grows. {who}, who studies \
+     chemistry, says that it is salt and comes from moisture in the wall. It began in {month}, a hand's breadth above the floor.",
+    "Since {month} I have had to run the dehumidifier in the hall, and I empty {n} litres a day. Without it, the shoes go green. \
+     The electricity for that is on my bill and the reason for it is in your wall, so let us talk about it.",
+    "Under the window in the nursery the plaster crumbles. {who} from the health centre asked about it, as the little one coughs. It \
+     has been damp there since {month}, and the landlord of the flat next door has the same on his side.",
+    "Something is wrong with the joint in the shower drain. In {month} the people below us rang the bell because it came through \
+     their lamp. Since then we shower at the gym. {who} has measured that it takes {n} minutes with the bus.",
+    "My father, {who}, is in a wheelchair, and the bathroom floor has been standing under a thin film of water since {month}. The \
+     wheels carry it all over the flat. I have asked you before, and I ask you again: who is responsible?",
+    "I have hung a painting over it, but it does not help: the patch in the corridor is larger than the painting by now. The first \
+     time I saw it was in {month}, as large as a coin. {who} thinks that we need a larger painting.",
+    "The attic hatch above our landing lets in more than light. In {month} it was a few drops in a storm. Now I have a paint bucket \
+     there that {who} trips over at night, and I hear it filling up when it rains.",
+    "Please do not send another man with a paintbrush. In {month} the ceiling in the guest room turned yellow, {who} painted it \
+     over, and it came through again within a week. It is still wet. You have to look above the ceiling and not at it.",
+    "We have given up on the cupboard in the corner of the kitchen. Since {month} everything in it has got wet, from below or from \
+     behind, nobody knows. {who} took out the back panel and could see the wall shine. That is where somebody has to begin.",
 ];
 
 /// It did, and that is over.
@@ -65,28 +117,122 @@ const FIXED: &[&str] = &[
      gutter after all, and since that was cleaned there has been peace.",
     "About the parquet that swelled in {month}: the pipe has been found and replaced, the floor is new, and the insurance has \
      paid. {who} was really good at keeping us informed.",
+    "Remember the drops from our lamp in {month}? The bath upstairs has a new seal, {who} dried the ceiling with a machine that was \
+     as loud as an aeroplane, and we eat under the lamp again.",
+    "I owe you a word about the study. The window that let the rain onto my printer in {month} has been replaced. {who} fitted it in \
+     {n} hours, and I have sprayed it with the garden hose to be sure. Not a drop.",
+    "The hissing behind our bathtub, which began in {month}, was a tiny hole in a copper pipe. {who} showed it to me afterwards. It \
+     is on my desk now, and the meter stands still when the taps are closed.",
+    "You may cross us off the list with the wet walls. After the balcony above was sealed in {month}, I looked every day for {n} \
+     weeks, and the pencil line around the patch has not moved. {who} has even put the bed back.",
+    "The pool in the fireplace is history. A cap was missing on the chimney since {month}, {who} put on a new one, and now the only \
+     thing in there is ash.",
+    "Many thanks for the new floor in front of the dishwasher. When you had it opened, the drain that had cracked in {month} was \
+     replaced as well, and {who} came back twice to check that everything stayed dry. It did.",
+    "I wrote in capital letters in {month}, and I am sorry about that. The ceiling of the wardrobe has been dry since the roofers \
+     were here, and {who}'s wedding dress hangs where it belongs.",
+    "Our bathroom wall is new from the ground up. It had been soft since {month}, and {who} found the culprit, a screw through the \
+     pipe from the previous owner. We have showered at home for {n} weeks and everything is dry.",
+    "The dehumidifier can be collected from us. We needed it from {month} on, but since the outer wall was dug up and sealed, it \
+     has not filled up once. {who} would like to know whether somebody else in the house needs it.",
+    "The beard on the wall to the stairwell, which you surely remember from {month}, is gone. The downpipe was broken inside the \
+     wall. {who} replaced it, scraped off the salt and painted. If one did not know, one would not see it.",
+    "Our youngest has closed her list of drops. It began in {month} and ended when the new window came. {who} glued a photo of the \
+     window into the notebook. She now counts buses.",
+    "The people below us have invited us to dinner, so you can see that all is well again. The drain in our shower, which had been \
+     dripping onto their lamp since {month}, was done properly this time, and {who} poured {n} buckets into it as a test.",
 ];
 
-/// What somebody writes later whose trouble from an earlier letter is over. Alone, it does not say what it was about.
-const LATER_FIXED: &[&str] = &[
-    "What I complained about in my letter of {date} is in order now. {who}, whom you sent, was quick and friendly, and even swept \
-     the floor afterwards.",
-    "You can forget the first point of my letter of {date}. It was taken care of {n} weeks ago, and we have had no trouble with it \
-     since.",
-    "About my letter of {date}: thank you, that has been done. I would not have thought that it takes {who} only an hour after we \
-     had waited so long.",
-    "I was rather angry when I wrote to you on {date}. I take that back. They came, they found the reason, and it is over. {who} \
-     deserves a raise.",
+/// Water gets in, and a much later letter says that it is over. Without the first one, nobody can tell what the second is about.
+const LATER_FIXED: &[[&str; 2]] = &[
+    [
+        "There is a washing-up bowl on our bookshelf. It has stood there since {month}, under the spot where the ceiling drips, and \
+         {who} is afraid for the encyclopaedia.",
+        "The washing-up bowl from my letter of {date} is back in the kitchen, where it belongs. {who} has put the encyclopaedia back \
+         on the shelf.",
+    ],
+    [
+        "Every morning there is a puddle under the radiator in the hall. That began in {month}. {who} mops it up before anybody is \
+         awake, because the parquet is new.",
+        "You remember what {who} had to do every morning before anybody was awake, from my letter of {date}? Since your man changed \
+         the valve, everybody sleeps late again.",
+    ],
+    [
+        "The corner behind our sofa has been wet since {month}. We have pulled the sofa into the middle of the room, and now {who} walks \
+         into it every night.",
+        "Our sofa stands in its old place again, and {who} has no more blue shins. The corner that I complained about on {date} was \
+         opened, dried and closed by your people, and it has stayed that way.",
+    ],
+    [
+        "In {month} the skylight in our kitchen began to drip onto the stove. {who} cooks with an umbrella. We have a photo of that, \
+         and I am prepared to show it at the next meeting.",
+        "You do not have to fear the photo that I threatened you with on {date}. {who} cooks without an umbrella again, thanks to the \
+         roofer.",
+    ],
+    [
+        "The storage cupboard in our flat smells, and the boxes at the bottom have gone soft. It has been damp in there since {month}, \
+         and {who} has lost all of the school reports to it.",
+        "About the cupboard from my letter of {date}: the pipe behind it was replaced, and the new boxes have been in there for {n} \
+         weeks without going soft. For {who}'s school reports it was too late, which not everyone regrets.",
+    ],
+    [
+        "I have named the stain above our bed. It is called Sørlandet, because that is what it looks like, and it has been growing \
+         since {month}. {who} says that it will soon reach Sweden.",
+        "Sørlandet, which I told you about on {date}, has been painted over, and this time it has not come through. They had found the \
+         place on the roof. {who} misses it a little.",
+    ],
+    [
+        "When the people above us use their washing machine, it runs down our kitchen wall and into the sockets. The first time was in \
+         {month}. {who} has taped over the sockets.",
+        "{who} has taken the tape off the sockets that I wrote about on {date}. The hose upstairs was replaced, they have washed {n} \
+         times since, and nothing has come down.",
+    ],
+    [
+        "Our balcony door lets in so much rain that {who} has built a dam of towels. It has been in use since {month} and is changed at \
+         every weather forecast.",
+        "The dam that I described in my letter of {date} has been taken down, and {who} has got the towels back. The new door is worth \
+         every krone, even when it blows from the west.",
+    ],
 ];
 
-/// It was over in their earlier letter and has begun again.
-const BACK: &[&str] = &[
-    "I praised you too early in my letter of {date}. What {who} repaired held until {month}. Since then it has been the same as \
-     before, and I mop the floor every morning.",
-    "Do you remember my letter of {date}? I have to take back the thanks. In {month} it came back in the same place, only worse, \
-     and nobody has been here since, although I have called {n} times.",
-    "Unfortunately the repair that I told you about on {date} did not last. Since {month} it has been wet there again. {who} says \
-     that it was only patched up, and that is what it looks like.",
+/// It was over in their first letter and has begun again.
+const BACK: &[[&str; 2]] = &[
+    [
+        "The drip above our stove, which had kept us company since {month}, has been silenced. {who} replaced the joint, and I can hear \
+         the radio again.",
+        "I can no longer hear the radio, if you remember my letter of {date}. In {month} it began again in the same place, and {who} has \
+         not answered the phone since.",
+    ],
+    [
+        "Everyone here is happy with the new seal in the shower. The wall in the hall had been damp since {month}, and now {who} has put \
+         up new wallpaper there, with herons.",
+        "The herons that I was so happy about on {date} are peeling. It started in {month}, at the feet, and by now it has reached the \
+         beaks. {who} refuses to put up a third wallpaper before somebody has found out why.",
+    ],
+    [
+        "The bucket in our attic room has been put away. It had stood there since {month}, and after {who} had been on the roof we did \
+         not need it any more.",
+        "Unfortunately I had to fetch the bucket from my letter of {date} again. It has stood in its old place since {month}, and it fills \
+         up faster than last time.",
+    ],
+    [
+        "Thank you for sending {who} so quickly. The floor in the bathroom, which had been swimming since {month}, is dry, and we have \
+         thrown away the old towels.",
+        "It was a mistake to throw away the old towels, see my letter of {date}. Since {month} we have needed them every morning again, \
+         and {who} says that the repair cannot have reached the real cause.",
+    ],
+    [
+        "I am glad to report that the cellar smell in our bedroom has gone. It came from the wall, which had been wet since {month}. \
+         {who} sealed it from the outside.",
+        "My joy of {date} did not last. The smell came back in {month}, and when we moved the bed, the wall behind it was as dark as \
+         before. {who} has seen it as well.",
+    ],
+    [
+        "The window in the bay no longer lets in rain. It had done so since {month}, and {who} worked on it for {n} hours without a \
+         break. We have moved the armchair back.",
+        "The armchair from my letter of {date} is in the middle of the room once more. During the storm in {month} the window gave up, and \
+         after every rain since then the sill is under water. {who} is as disappointed as I am.",
+    ],
 ];
 
 /// Water, but none that gets into their home.
@@ -103,89 +249,26 @@ const OTHER_WATER: &[&str] = &[
      barrows of gravel would be enough.",
     "I read that a flat in Trondheim was ruined by a burst pipe in {month} while the owners were away. Would it be possible to have \
      a tap on each floor to turn everything off? {who} says that it costs less than NOK {m}00 per floor.",
+    "The fountain in the park opposite has been switched off since {month}, and {who} says that the city is saving money. Could the \
+     board write a letter? The sound of water was the reason why we moved here.",
+    "Who waters the flowers at the entrance? In {month} somebody poured so much into the pots that it ran down the steps, and {who} \
+     had to laugh, because it had been raining all week.",
+    "Our cabin had a burst pipe in {month}, so we are away most weekends to dry it out. If something has to be decided, please ask \
+     {who}, who has our proxy.",
+    "The boiler in the shared laundry only gives lukewarm water, and has done so since {month}. {who} has taken to washing at \
+     night, when it is a little better.",
+    "I would like to thank whoever put the bowls of water out for the cats during the heat in {month}. {who} saw {n} different ones \
+     drinking there, and a hedgehog.",
+    "The swimming hall is closed until next year, and {who} has started a list of people who would share a car to the one in Asker. \
+     Since {month} there are {n} names on it. May we hang it up by the lift?",
 ];
 
-const OTHERS: &[&str] = &[
-    "The bicycles in our entrance are a nuisance again. On {day} I counted {m} of them, and at least {n} have had no air in the \
-     tyres for a year. {who} could hardly get past with the pram. Could you put a note on all of them, and take away those that \
-     nobody claims within a month? The room in the cellar is half empty.",
-    "Somebody parks in our space number {m} every {day}. It is a grey car with a dent in the door, and {who} thinks that it belongs \
-     to a guest of the third floor. I have left {n} notes under the wiper. Please send a letter to everyone, or put up a sign \
-     that says that cars are towed away.",
-    "The music on {day} evening went on until long after midnight. We like {who} and do not want trouble, but we get up at {n} in \
-     the morning. The house rules say that it has to be quiet from eleven. Could you remind everyone of that, without naming \
-     anyone?",
-    "Thank you for the cleaning day in the garden. There were {m} of us, more than ever before, and the waffles that {who} made \
-     were gone after {n} minutes. Next time we need more rakes and one more wheelbarrow, because half of us stood around and \
-     waited.",
-    "People still throw everything into the same bin. On {day} there were {n} bags of glass in the one for paper, and the men from \
-     the city left it standing. {who} has made a drawing that shows what goes where. We could print it in large and hang it up \
-     behind the bins.",
-    "{who}'s dog runs around in the yard without a lead, mostly on {day} mornings. It has never hurt anyone, but our children are \
-     afraid of it, and {n} other families have told me the same. Is it possible to put a small fence around the playground?",
-    "The booking list for the laundry room does not work. On {day} {n} people stood there at the same time, and all of them had \
-     their name in it. {who} says that there are apps for that. I would be happy with a new pencil and a list with lines for \
-     every hour.",
-    "The lift stopped between two floors again on {day}, for {m} minutes. {who} was in it with the shopping and was not amused. \
-     The man on the emergency phone was kind but had never heard of our street. When was it last inspected, and where can we \
-     read the report?",
-    "I do not understand the statement of the common costs. In the letter it says NOK {m}40 more per quarter, and in the table NOK \
-     {n}50. {who} from the accounting office told me that both are right, which cannot be. Could you explain it at the next \
-     meeting?",
-    "The swing on the playground squeaks so loudly that one hears it with the windows closed. {who} oiled it on {day}, and it \
-     helped for {n} hours. I believe that the bearing is worn out. A new one is not expensive, and I would put it in myself.",
-    "When it snowed on {day}, nobody had cleared the path at {n} in the morning. {who} is {m} and does not dare to go out then. \
-     Either the company does what we pay it for, or we go back to taking turns, as in the old days.",
-    "The light in our stairwell goes off after {m} seconds. That is enough for young people, but {who} on the fourth floor stands \
-     in the dark every time. The electrician said on {day} that it can be changed with a screwdriver, so please ask him to do \
-     that.",
-    "We would like to put a small dish on our balcony so that {who} can watch television from home. It is {m} centimetres wide, \
-     and one cannot see it from the street. The rules of the house say that you have to agree, and I have waited for an answer for \
-     {n} weeks.",
-    "On {day} there was so much smoke from the barbecue on the balcony below us that we had to close everything. We asked {who} \
-     nicely, and the answer was that it is allowed. Is it? In my opinion it should only be allowed in the yard, where there is a place \
-     for it, {n} metres from the house.",
-    "Our storage room, number {m}, has been broken into. They took {who}'s skis and left everything else, even the wine. The lock \
-     was the simple one that all of the {n} rooms in that row have. I have told the police and would like to have better ones \
-     for everyone.",
-    "Since the locks were changed we have {n} keys for the front door, and there are {m} in our family if one counts the \
-     grandchildren. What does another one cost, and who hands them out? {who} from the caretaker's office sent me to you, and \
-     you sent me back.",
-    "The name on our bell is still that of {who}, who moved out {n} years ago. The postman knows us, but on {day} a parcel went \
-     back because of it. I have ordered a new sign myself and would only need the small key for the panel.",
-    "Whoever smokes in the stairwell between the second and the third floor should stop. On {day} I found {n} cigarette ends in the \
-     flower pot of {who}. Apart from the smell, it is dangerous, because the paper for recycling stands right beside it.",
-    "Has anyone thought about charging electric cars? There are {n} of them in the garage by now, and {who} pulls a cable across the \
-     yard every {day}. The city pays up to {m} per cent of the costs if we apply before the summer. I could prepare the \
-     application.",
-    "The internet is slow in the evening. {who} measured it on {day}: {m} Mbit/s, although we pay for far more. The technician says \
-     that the box in the cellar is {n} years too old. Perhaps this is the moment to ask for offers from other companies.",
-    "Pigeons sit on our windowsill, {n} of them, and {who} feeds them from the balcony next door. By {day} the sill is white. I \
-     have nothing against animals, but there must be something in the rules about that. Spikes cost NOK {m} per metre.",
-    "Our cat has been missing since {day}. She is grey, {n} years old and listens to the name of {who} if she wants to. If somebody \
-     opens the cellar or the attic, please take a look behind the boxes. The children have hung up {m} notes in the \
-     neighbourhood.",
-    "The windows on the side of the street were painted on {day}, and {n} of ours cannot be opened any more. {who} tried with a \
-     knife, and now the paint is off in one corner. I assume that the painters have to come back anyway, and then they can take \
-     a look at it.",
-    "I would like to suggest a summer party. {who} has a tent for {m} people, and we could borrow benches from the school. If every \
-     floor makes {n} salads, it costs next to nothing. The last one was before the pandemic, and half of the house does not \
-     know the other half.",
-    "The company that cleans the stairs was here for {m} minutes on {day}. I know that because {who} and I drank coffee by the \
-     window. The contract says that it takes {n} hours. The corners speak for themselves, and so does the smell of the mop.",
-    "We are going to rebuild our kitchen, and {who} will do the work himself. It gets loud for {n} days, from {day} on, but never \
-     before eight or after five. Do we have to announce it anywhere else, apart from the note by the lift? We do not touch any \
-     walls.",
-    "Somebody has cut down the lilac behind the house. It was {m} years old, and {who}'s mother had planted it. I have asked all of \
-     the {n} families on our side, and nobody knows anything. If it was the gardener, then we should at least get a new one.",
-    "The door of the garage closes too fast. On {day} it hit the car of {who}, and {n} weeks ago it was ours. The dent cost NOK \
-     {m}00, and the insurance company asks who is responsible. Is there a sensor, and if so, does anybody look after it?",
-    "May I rent out our flat while we are abroad? It would be for {n} months, to {who}, whom I know from work. I have read the \
-     rules, and they say that the board decides within {m} days. We leave on a {day}, so I would be glad to hear from you soon.",
-    "The minutes of the last meeting say that {m} owners were there. I counted, and there were {n} fewer. That matters, because the \
-     vote about the facade was close. {who} has photos from that {day}. I do not want to start a quarrel, I only want it to be \
-     right.",
-];
+/// What else they write about, one letter after the other. A cheap model has written it once, with
+/// `examples/write_letters.rs`. When the same few paragraphs came back with other names, good models saw that and only read what
+/// was left, and nothing in real letters comes back.
+static OTHER_MATTERS: &str = include_str!("../board/letters.txt");
+/// Between two letters in it.
+const NEXT: &str = "\n\n=====\n\n";
 
 const PEOPLE: &[&str] = &[
     "Marte", "Jonas", "Ingrid", "Oskar", "Selma", "Henrik", "Amina", "Tobias", "Kari", "Sindre", "Elif", "Magnus",
@@ -212,28 +295,8 @@ const MONTHS: &[&str] = &[
     "December",
 ];
 
-/// The same numbers every time, so that all models get the same letters.
-struct Dice(u64);
-
-impl Dice {
-    /// From `first` up to `last`.
-    fn roll(&mut self, first: i64, last: i64) -> i64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        first + (self.0 >> 11).cast_signed() % (last - first + 1)
-    }
-
-    fn pick<T: Copy>(&mut self, all: &[T]) -> T {
-        all[self.roll(0, all.len() as i64 - 1) as usize]
-    }
-
-    fn fill(&mut self, text: &str) -> String {
-        text.replace("{who}", self.pick(PEOPLE))
-            .replace("{day}", self.pick(DAYS))
-            .replace("{n}", &self.roll(3, 9).to_string())
-            .replace("{m}", &self.roll(12, 94).to_string())
-    }
+fn pick(dice: &mut Rng, all: &[&'static str]) -> &'static str {
+    all[dice.usize(..all.len())]
 }
 
 /// What is known about a home in the end.
@@ -255,66 +318,63 @@ fn in_words(on: Date) -> String {
     on.strftime("%-d %B").to_string()
 }
 
-/// How many homes there are of each kind.
-const WET: usize = 40;
-const WET_AGAIN: usize = 6;
-const DRY_LATER: usize = 8;
-const DRY: usize = 20;
-const NEVER: usize = 12;
+/// So many homes write about other matters only.
 const NOTHING: usize = 60;
+/// How many characters most paragraphs have that are about water.
+const SHORT: RangeInclusive<usize> = 90..=200;
 
 fn letters(year: i16) -> (Vec<Home>, Vec<Letter>) {
-    let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
-    let count = WET + WET_AGAIN + DRY_LATER + DRY + NEVER + NOTHING;
+    // The same numbers every time, so that all models get the same letters.
+    let mut dice = Rng::with_seed(42);
     let mut names: Vec<_> = ('A'..='F').flat_map(|stair| (1..=27).map(move |nr| format!("{stair}{nr:02}"))).collect();
-    for at in (1..names.len()).rev() {
-        names.swap(at, dice.roll(0, at as i64) as usize);
-    }
+    dice.shuffle(&mut names);
+    let kinds = [OPEN.len(), BACK.len(), LATER_FIXED.len(), FIXED.len(), OTHER_WATER.len(), NOTHING];
+    let kinds = kinds.iter().enumerate().flat_map(|(kind, count)| (0..*count).map(move |at| (kind, at)));
     let (mut homes, mut letters) = (Vec::new(), Vec::new());
-    for (nr, name) in names.into_iter().take(count).enumerate() {
-        let kinds = [WET, WET_AGAIN, DRY_LATER, DRY, NEVER, NOTHING];
-        let mut before = 0;
-        let kind = kinds.iter().take_while(|kind| (before += **kind, nr >= before).1).count();
-        let twice = kind == 1 || kind == 2;
-        let first = date(year, 2, 1).saturating_add(dice.roll(0, if twice { 170 } else { 325 }).days());
-        let since = |dice: &mut Dice, on: Date| (on.month() - dice.roll(0, 3) as i8).max(1);
-        let with = |text: &str, month: i8| text.replace("{month}", MONTHS[month as usize - 1]);
-        let (month, mut wet) = (since(&mut dice, first), None);
-        let mut say = |on, text: Option<String>| letters.push(Letter { home: nr, on, text: text.unwrap_or_default() });
-        let mut later = None;
-        match kind {
-            0 | 2 => {
-                say(first, Some(with(OPEN[nr % OPEN.len()], month)));
-                wet = Some(month);
-            }
-            1 | 3 => say(first, Some(with(FIXED[nr % FIXED.len()], month))),
-            4 => say(first, Some(with(OTHER_WATER[nr % OTHER_WATER.len()], month))),
-            _ => say(first, None),
-        }
-        if twice {
-            let on = first.saturating_add(dice.roll(80, 130).days());
-            let text = if kind == 1 { BACK[nr % BACK.len()] } else { LATER_FIXED[nr % LATER_FIXED.len()] };
-            let again = on.month() - dice.roll(0, 1) as i8;
+    for (home, ((kind, at), name)) in kinds.zip(names).enumerate() {
+        let (text, second) = match kind {
+            0 => (OPEN[at], None),
+            1 => (BACK[at][0], Some(BACK[at][1])),
+            2 => (LATER_FIXED[at][0], Some(LATER_FIXED[at][1])),
+            3 => (FIXED[at], None),
+            4 => (OTHER_WATER[at], None),
+            _ => ("", None),
+        };
+        let first = date(year, 2, 1).saturating_add(dice.i64(0..=if second.is_some() { 170 } else { 325 }).days());
+        let month = (first.month() - dice.i8(0..=3)).max(1);
+        // Whoever wrote twice means the same person both times.
+        let (who, day, n, m) = (pick(&mut dice, PEOPLE), pick(&mut dice, DAYS), dice.u8(3..=9), dice.u8(12..=94));
+        let with = |text: &str, month: i8| {
+            text.replace("{month}", MONTHS[month as usize - 1])
+                .replace("{date}", &in_words(first))
+                .replace("{who}", who)
+                .replace("{day}", day)
+                .replace("{n}", &n.to_string())
+                .replace("{m}", &m.to_string())
+        };
+        letters.push(Letter { home, on: first, text: with(text, month) });
+        let mut wet = (kind == 0).then_some(month);
+        if let Some(text) = second {
+            let on = first.saturating_add(dice.i64(80..=130).days());
+            let again = on.month() - dice.i8(0..=1);
             wet = (kind == 1).then_some(again);
-            later = Some((on, with(&text.replace("{date}", &in_words(first)), again)));
-        }
-        if let Some((on, text)) = later {
-            say(on, Some(text));
+            letters.push(Letter { home, on, text: with(text, again) });
         }
         homes.push(Home { name, wet, is_a_trap: (2..=4).contains(&kind) });
     }
-    let mut people = Vec::new();
-    for _ in &homes {
-        people.push(format!("{} {}", dice.pick(PEOPLE), dice.pick(FAMILIES)));
-    }
-    for letter in &mut letters {
-        let mut order: Vec<_> = (0..OTHERS.len()).collect();
-        for at in (1..order.len()).rev() {
-            order.swap(at, dice.roll(0, at as i64) as usize);
+    let people: Vec<_> =
+        homes.iter().map(|_| format!("{} {}", pick(&mut dice, PEOPLE), pick(&mut dice, FAMILIES))).collect();
+    letters.sort_by_key(|letter| letter.on);
+    for (letter, others) in letters.iter_mut().zip(OTHER_MATTERS.trim().split(NEXT)) {
+        let mut parts: Vec<_> = others.split("\n\n").map(str::to_owned).collect();
+        // What the question is about is no longer and no shorter than the rest, or nobody would have to read anything.
+        for part in &mut parts {
+            if dice.bool() {
+                *part = shortened(part, dice.usize(SHORT)).to_owned();
+            }
         }
-        let mut parts: Vec<_> = order[..14].iter().map(|nr| dice.fill(OTHERS[*nr])).collect();
         if !letter.text.is_empty() {
-            parts.insert(dice.roll(1, 13) as usize, dice.fill(&letter.text));
+            parts.insert(dice.usize(1..parts.len()), letter.text.clone());
         }
         let (name, home) = (&people[letter.home], &homes[letter.home].name);
         let on = letter.on.strftime("%-d %B %Y");
@@ -323,8 +383,14 @@ fn letters(year: i16) -> (Vec<Home>, Vec<Letter>) {
             parts.join("\n\n")
         );
     }
-    letters.sort_by_key(|letter| letter.on);
     (homes, letters)
+}
+
+/// The first sentences, until there are as many characters.
+fn shortened(text: &str, most: usize) -> &str {
+    let ends = text.match_indices(['.', '?', '!']).map(|(at, _)| at + 1);
+    let mut ends = ends.filter(|end| text[*end..].starts_with(' ') || *end == text.len());
+    &text[..ends.find(|end| *end >= most).unwrap_or(text.len())]
 }
 
 /// The homes in the list, each with its month.
@@ -385,13 +451,15 @@ pub async fn every_letter_to_the_board(world: &mut World) -> anyhow::Result<()> 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     #[test]
     fn the_letters_say_what_is_checked() {
         let (homes, letters) = letters(2025);
         assert_eq!((homes.len(), letters.len()), (146, 160));
-        assert_eq!(homes.iter().filter(|home| home.wet.is_some()).count(), WET + WET_AGAIN);
+        assert_eq!(homes.iter().filter(|home| home.wet.is_some()).count(), OPEN.len() + BACK.len());
         assert!(letters.iter().all(|letter| !letter.text.contains('{') && letter.on.year() == 2025));
         // Each home is only in its own letters, and whoever wrote twice did so long after.
         for (nr, home) in homes.iter().enumerate() {
@@ -404,6 +472,24 @@ mod tests {
                 assert!(last.text.contains(&in_words(first.on)) && last.on > first.on, "{}", last.text);
             }
         }
+        // Nothing comes back, or a program could sort out what matters.
+        let paragraphs: Vec<_> = letters.iter().flat_map(|letter| letter.text.split("\n\n")).collect();
+        let long = paragraphs.iter().filter(|paragraph| paragraph.len() > 100);
+        assert_eq!(long.clone().count(), long.collect::<HashSet<_>>().len());
+        // Neither does the length give it away.
+        let paragraphs =
+            paragraphs.into_iter().filter(|paragraph| paragraph.len() > 60 && !paragraph.starts_with("From: "));
+        let (others, water): (Vec<_>, Vec<_>) = paragraphs.partition(|paragraph| OTHER_MATTERS.contains(paragraph));
+        assert_eq!(water.len(), OPEN.len() + FIXED.len() + 2 * (LATER_FIXED.len() + BACK.len()) + OTHER_WATER.len());
+        let shorter = |than: usize| others.iter().filter(|other| other.len() < than).count();
+        let (mut water, all): (Vec<_>, _) = (water.iter().map(|paragraph| paragraph.len()).collect(), others.len());
+        water.sort_unstable();
+        let middle = water[water.len() / 2];
+        assert!(
+            (all / 5..all / 2).contains(&shorter(middle)),
+            "{} of {all} are shorter than {middle}",
+            shorter(middle)
+        );
         let characters: usize = letters.iter().map(|letter| letter.text.chars().count()).sum();
         assert!((500_000..800_000).contains(&characters), "{characters}");
     }

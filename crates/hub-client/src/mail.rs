@@ -1,5 +1,5 @@
 use hub_protocol::{
-    Destination, File,
+    Keep, Kept,
     accounts::NewAccount,
     mail::{
         AboutAddress, AnswerInvitation, Away, Change, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
@@ -154,8 +154,8 @@ impl Session {
     }
 
     /// Puts a file of a mail among the files of the hub.
-    pub async fn keep_mail_file(&self, mail: Uuid, index: u32, to: &Destination) -> Result<File, Error> {
-        self.post(&format!("/mail/mails/{mail}/files/{index}/keep"), to).await
+    pub async fn keep_mail_file(&self, mail: Uuid, index: u32, keep: &Keep) -> Result<Kept, Error> {
+        self.post(&format!("/mail/mails/{mail}/files/{index}/keep"), keep).await
     }
 
     pub async fn mail_labels(&self) -> Result<Vec<Label>, Error> {

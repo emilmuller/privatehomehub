@@ -18,7 +18,6 @@ mod pages;
 mod reading;
 mod sign;
 mod source;
-mod standing;
 mod tables;
 mod whole;
 
@@ -29,7 +28,6 @@ use hub_app::{Go, Part, Reference, Section, Seen, Thing, show};
 use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
-pub use instructions::Instructions;
 use page::{Here, WikiPages};
 use uuid::Uuid;
 

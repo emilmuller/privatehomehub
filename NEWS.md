@@ -4,6 +4,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
+- “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
 - Pictures for contacts, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
 - Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.
 - Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.
@@ -39,6 +41,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 - One place for everything you have to do: what the assistant finds in your email, letters and messages goes on your list in To-do, you can add tasks from photos, files, events and messages, and a checkmark counts everywhere.
 - Photos organized into albums automatically. AI only looks at your photos if you allow it, or if it runs at home.
 - Add-ons: send a copy of a page you built to another home, without your data. Whoever gets it sees what it can access and can try it before adding it.
+- A wiki that the assistant keeps up to date from what you tell it and from your documents. Every line has its source, and numbers such as a registration have a button to copy them.
+- Instructions in one place: tell the assistant what to do in general, for a mailbox, a project or a table. All of them are in the wiki under Instructions, together with its skills, and you can change them there.
+- A page for every table that the assistant makes. Change its rows there, see what each of them is from, and show live values and charts from it on other pages.
+- The assistant learns from its work: it writes down how a website or a table works, and suggests an instruction when you do the same thing again and again.
 - Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it or send it to a friend's home.
 - Transcripts of voice messages, below the message in the chat. Recordings and videos in Files can be found by what people say in them. The hub transcribes them itself, so nothing is sent to the cloud.
 - Meeting links, so that people without an account can join a call in their browser.

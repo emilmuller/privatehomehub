@@ -14,11 +14,11 @@ use crate::family::Family;
 pub async fn keep(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     // The keeper of the wiki makes pages of its own later, so these are about something else.
     let garden = "- Lars from Trær & Hage prunes the apple tree every March\n- The tap for the hose is behind the shed";
-    know(&family.bob, Audience::Home, "Garden", "How to look after the garden", garden).await?;
+    know(&family.bob, Audience::Home, "House", "Garden", "How to look after the garden", garden).await?;
     let nora = "- Emma's piano teacher since first grade\n- Comes on Wednesdays, and is afraid of dogs";
-    know(&family.alice, Audience::Home, "Nora", "Emma's piano teacher", nora).await?;
-    know(&family.bob, Audience::Private, "Presents", "Ideas for presents", "- Alice looks at the red kayak a lot")
-        .await?;
+    know(&family.alice, Audience::Home, "People", "Nora", "Emma's piano teacher", nora).await?;
+    let kayak = "- Alice looks at the red kayak a lot";
+    know(&family.bob, Audience::Private, "Presents", "Ideas", "Ideas for presents", kayak).await?;
 
     fs::create_dir_all(scratch)?;
     for (session, name, text) in [
@@ -55,11 +55,18 @@ pub async fn keep(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     Ok(family.rose.save_old_chat(&mut chat, true).await?)
 }
 
-async fn know(session: &Session, of: Audience, name: &str, about: &str, text: &str) -> anyhow::Result<()> {
+async fn know(
+    session: &Session,
+    of: Audience,
+    folder: &str,
+    name: &str,
+    about: &str,
+    text: &str,
+) -> anyhow::Result<()> {
     let page = SaveWikiPage {
         of,
         id: None,
-        folder: String::new(),
+        folder: folder.into(),
         name: name.into(),
         about: about.into(),
         always: false,

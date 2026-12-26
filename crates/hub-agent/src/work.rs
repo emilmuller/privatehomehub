@@ -329,6 +329,9 @@ impl Thread {
         Ok(match talk.shown.kind {
             _ if self.account.chat().is_some() => None,
             ConversationKind::Idea => ideas::lead(&self.account, talk.shown.id).await?,
+            ConversationKind::Tidying if talk.shown.title != tidy::TITLE => {
+                Some("A step didn't work, or something was corrected".into())
+            }
             ConversationKind::Tidying => Some("Runs automatically when there is something new to remember".into()),
             _ => match is_from(Origin::Person) {
                 Some(letter) => {
@@ -764,7 +767,7 @@ impl Thread {
             self.account.emit(AiEvent::SchedulesChanged);
         }
         if talk.source.is_some() {
-            handling::finished(&self.account, talk.shown.id, Some(problem)).await?;
+            handling::finished(&self.account, talk, Some(problem)).await?;
             return Ok(Next::Again);
         }
         if talk.shown.kind == ConversationKind::Tidying {
@@ -1123,7 +1126,7 @@ impl Thread {
             account.emit(AiEvent::SchedulesChanged);
         }
         if talk.source.is_some() {
-            handling::may_go_on(account);
+            handling::may_go_on(account, talk).await?;
         }
         if account.chat().is_some() {
             return Ok(()); // The question is what the AI says next, see `chat`.
