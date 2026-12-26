@@ -12,7 +12,7 @@ use hub_client::{
         calendar::{Calendar, CalendarContent},
     },
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, heading, page, row};
+use hub_ui::{ActiveStyle, Button, Card, Icon, page, row, section};
 use jiff::ZonedDateTime;
 
 use crate::{
@@ -101,13 +101,13 @@ impl Render for CalendarSettings {
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(heading(CALENDARS, "The calendars you can see, and who else can see each of them.", cx))
-            .child(self.calendars(cx))
-            .child(div().flex().child(add))
-            .child(div().h(px(10.)))
-            .child(heading(WORLD_CLOCK, WHAT_FOR, cx))
-            .child(Card::new().child(self.places.clone()));
+            .gap(px(16.))
+            .child(
+                section(CALENDARS, "The calendars you can see, and who else can see each of them.", cx)
+                    .child(self.calendars(cx))
+                    .child(div().flex().child(add)),
+            )
+            .child(section(WORLD_CLOCK, WHAT_FOR, cx).child(Card::new().child(self.places.clone())));
         page("calendar-settings", "Calendar", "Your calendars and the world clock.", body, cx)
     }
 }

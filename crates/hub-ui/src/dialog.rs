@@ -12,8 +12,8 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Pose,
-    Role, SharedString, Size, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId, WindowKind,
-    WindowOptions, actions, canvas, deferred, div, point, posed, px, size,
+    Role, SharedString, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId,
+    WindowKind, WindowOptions, actions, canvas, deferred, div, point, posed, px, size,
 };
 
 use crate::{
@@ -326,6 +326,7 @@ struct DialogWindow {
     /// Whether it was measured and can be seen.
     is_shown: Rc<Cell<bool>>,
     _follows: Follows,
+    _returns: Subscription,
 }
 
 impl DialogWindow {
@@ -339,7 +340,9 @@ impl DialogWindow {
     ) -> Self {
         let here = cx.focus_handle();
         window.focus(focus.as_ref().unwrap_or(&here), cx);
-        Self { title, look, view, here, is_shown: Rc::default(), _follows: Style::follow_system(window, cx) }
+        // What had it may be gone after the first step. Without it, Escape would not be heard.
+        let _returns = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.here, cx));
+        Self { title, look, view, here, is_shown: Rc::default(), _follows: Style::follow_system(window, cx), _returns }
     }
 }
 

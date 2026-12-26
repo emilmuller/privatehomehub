@@ -12,7 +12,7 @@ use hub_client::protocol::{Audience, Circle, wiki::WikiCard};
 use hub_files_ui::{Shown, ask_and_upload_for, drop_for, files_in, photos_in, show_files};
 use hub_messages_ui::{GroupTalk, message_group};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Changeable, FormGroup, GROUP, Icon, Link, Notice, Scrolls,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Changeable, FormGroup, GROUP, Icon, Link, Notice, PAGE_EDGE, Scrolls,
     StyledText, Tone, Toolbar, form_block, high, menu, screen_about, smooth,
 };
 use uuid::Uuid;
@@ -221,7 +221,7 @@ impl Render for Group {
             false => toolbar,
         };
         let body = div().max_w(px(760.)).mx_auto().child(body);
-        let body = div().id("group").size_full().scrolls().px(px(32.)).pt(px(8.)).pb(px(32.)).child(body);
+        let body = div().id("group").size_full().scrolls().px(PAGE_EDGE).pt(px(8.)).pb(px(32.)).child(body);
         let page = div().id("group-page").relative().size_full().child(body);
         let page = if group.is_some() { drop_for(page, of, cx) } else { page };
         screen_about(photo_of(self.id, cx), &name, toolbar, page, cx)

@@ -84,6 +84,10 @@ Somebody who opens a menu with a click and closes it with Escape doesn't use the
 
 Shapes in the designs of the assistant can be pressed. `ParsedSvg::bounds_of` in `src/svg_renderer.rs` says where they are. Without it, a drawing would have to be read twice, and the second time without its fonts.
 
+## Emoji are in color, whatever the font of the text has
+
+Inter and other fonts have a black heart, sun and arrow of their own. `❤️` says with a variation selector that it is an emoji, and those are shaped with the emoji font of the system now. The line stays as high as its own fonts make it. It is in `src/fast/emoji.rs`, and `src/fast/text.rs` calls it for each line that it shapes.
+
 ## Why something is built
 
 With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed, or why they couldn't be taken from the last frame around something in them. It is in `src/fast/why.rs`. `notify` and `request_animation_frame` are `#[track_caller]` for this.

@@ -20,8 +20,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Choice, Colors, DateField, Field, Icon, Kind, Link, LongField, Notice, Picked,
-    StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, open_dialog,
+    ActiveStyle, Asked, Button, Choice, Colors, DateField, Field, FormGroup, Icon, Kind, Link, LongField, Notice,
+    Picked, StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, form_words, open_dialog,
 };
 use hub_words::{Urgency, due};
 use jiff::ZonedDateTime;
@@ -133,7 +133,6 @@ impl TaskForm {
 
 impl Render for TaskForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let who_sees = self.list().map(|list| {
             let who: SharedString = match list.audience {
                 Audience::Private => return "Only you can see it.".into(),
@@ -148,14 +147,11 @@ impl Render for TaskForm {
                 None => who,
             }
         });
-        let who_sees = who_sees.map(|words: SharedString| div().text_caption(&style).child(words));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
+        let who_sees = who_sees.map(|words: SharedString| form_words(words, cx));
+        FormGroup::new()
             .child(Field::new(&self.name, "Task"))
             .child(DateField::new(&self.due, "Due date").optional("None"))
-            .child(div().flex().flex_col().gap(px(5.)).children(self.choice(cx)).children(who_sees))
+            .children(self.choice(cx).map(|choice| div().child(choice).children(who_sees)))
             .children(self.who(cx))
             .child(LongField::new(&self.notes, "Notes").height(px(70.)))
     }

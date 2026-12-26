@@ -116,8 +116,8 @@ pub use cancel::cancel;
 pub use chat::{floats_below, height_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
-    Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, menu, menu_at,
-    menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, MenuRows, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, menu,
+    menu_at, menu_layer, on_off, open_menu, options, switch,
 };
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
@@ -138,7 +138,7 @@ pub use effects::{
     AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_anywhere, effects_choice,
     init_effects, when_effects_change,
 };
-pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
+pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, emoji_row, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
 pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
@@ -146,7 +146,8 @@ pub use file_icon::FileIcon;
 pub use flyout::{Flyout, flyout};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use form::{
-    FormGroup, FormOption, Labeled, form_block, form_clickable, form_name, form_row, form_words, is_in_group,
+    FORM_PICTURE, FormGroup, FormOption, Labeled, form_block, form_clickable, form_item, form_name, form_row,
+    form_words, is_in_group,
 };
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,

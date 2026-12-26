@@ -15,7 +15,7 @@ use hub_client::{
     messenger::{Address, ChatKind, ChatView, Wish},
     protocol::chats::Contact,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Follows, Icon, Style, StyledText, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, CARD_EDGE, Follows, FormGroup, Icon, Style, StyledText, form_row, smooth};
 use uuid::Uuid;
 
 use crate::{
@@ -395,20 +395,24 @@ impl RenderOnce for MeetingLink {
                 .disabled(is_busy)
                 .on_click(move |_, _, cx| turns_off.update(cx, |link, cx| link.turn_off(chat, cx)))
         });
+        let trouble = trouble.map(|trouble| div().text_caption(&style).text_color(c.critical).child(trouble));
+        let buttons = div().flex().flex_wrap().gap(px(8.)).children(join).child(copy).children(turn_off);
+        if !planned {
+            let trouble = trouble.map(|trouble| trouble.px(CARD_EDGE).pb(px(9.)));
+            return FormGroup::new()
+                .child(form_row("Meeting link", buttons, cx))
+                .child(smooth("meeting-link-trouble").children(trouble))
+                .note(words)
+                .into_any_element();
+        }
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .when(!planned, |this| {
-                this.child(div().text_caption(&style).text_color(c.text_tertiary).child("Meeting link"))
-            })
             .child(div().text_caption(&style).text_color(c.text_secondary).child(words))
-            .child(div().flex().flex_wrap().gap(px(8.)).children(join).child(copy).children(turn_off))
-            .child(
-                smooth("meeting-link-trouble").children(trouble.map(|trouble| {
-                    div().text_caption(&style).text_color(c.critical).child(trouble).into_any_element()
-                })),
-            )
+            .child(buttons)
+            .child(smooth("meeting-link-trouble").in_gap(px(8.)).children(trouble))
+            .into_any_element()
     }
 }
 
