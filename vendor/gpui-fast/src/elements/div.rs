@@ -2620,7 +2620,13 @@ impl Interactivity {
 
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
-                            let result = window.with_element_opacity(style.opacity, |window| {
+                            let opacity = crate::fast::hover_look::opacity_to_come(
+                                self,
+                                style.opacity,
+                                window,
+                                cx,
+                            );
+                            let result = window.with_element_opacity(opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
                             (result, element_state)

@@ -139,6 +139,9 @@ GET /papers/{id}/pages
 # With the tool remove_skill
 POST /ai/skills/remove
 
+# With the tool request_feature
+POST /features
+
 # With the tool run_command
 GET /ai/computers
 
@@ -247,7 +250,7 @@ POST /wiki/{of}/pages/{id}/versions/{version}
 DELETE /wiki/{of}/questions/{id}
 POST /wiki/{of}/sources
 
-# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, and answers to the questions of the AI itself
+# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, what becomes public, and answers to the questions of the AI itself
 POST /accounts
 POST /accounts/begin
 POST /accounts/find
@@ -262,6 +265,7 @@ POST /ai/models
 POST /ai/own/models
 GET,PUT /ai/own/settings
 GET /ai/own/troubles
+GET,PUT /ai/sees
 GET,DELETE /ai/troubles
 POST /ai/websites
 POST /ai/websites/{id}/cancel
@@ -298,6 +302,8 @@ GET /emergency-access
 PUT,DELETE /emergency-access/contacts/{person}
 POST /emergency-access/contacts/{person}/deny
 POST,DELETE /emergency-access/to/{person}
+GET,POST,PUT /features/{id}/issue
+GET /features/{id}/similar
 GET,POST /passkeys
 POST /passkeys/finish
 PATCH,DELETE /passkeys/{id}
@@ -346,6 +352,8 @@ POST,PUT,DELETE /old-chats/{id}
 GET,PUT /old-chats/{id}/pages/{page}
 
 # Nothing to do there: how the apps show things, keep up to date and move files
+POST /access
+POST /access/now
 GET /ai/at-home
 POST /ai/computer/asked/{id}
 POST /ai/computer/calls/{id}
@@ -361,14 +369,16 @@ GET /ai/conversations/{id}/kept/{kept}
 POST /ai/conversations/{id}/messages
 POST /ai/conversations/{id}/pieces/{call}
 GET /ai/conversations/{id}/requests
-POST /ai/conversations/{id}/stop
 GET /ai/events
-PUT /ai/in-view
+GET /ai/handled/{kind}/{id}
 POST /ai/ideas/look
+PUT /ai/in-view
 POST /ai/messages
 GET /ai/notifications
 POST /ai/notifications/read
 DELETE /ai/queued/{id}
+POST /ai/sharing/check
+PUT /ai/sharing/check/{id}
 GET /ai/status
 POST /ai/tidy
 GET /app/extra/{fingerprint}
@@ -384,6 +394,8 @@ GET /chats/{id}/ai/kept/{kept}
 POST /chats/{id}/ai/pieces/{call}
 GET /chats/{id}/ai/steps/{call}
 GET /contacts/export/{audience}
+GET /features/{id}
+PUT /features/{id}/restore
 GET /files/{id}/faces
 GET /files/{id}/motion
 GET /files/{id}/preview/{size}

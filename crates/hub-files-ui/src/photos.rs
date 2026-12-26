@@ -9,7 +9,6 @@ use std::{
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
@@ -17,26 +16,29 @@ use gpui_kit::{
     div, point, px, size,
 };
 use hub_app::{
-    Account, AddWho, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo,
-    could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
-    offer_access, on_change, online, seen_by, seen_by_icon, seen_by_whom, share, show, soon, who_can_see, words,
+    AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub,
+    can_undo, could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
+    offer_access, on_change, online, seen_by, seen_by_icon, share, show, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
     protocol::{
         Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, HomeOf, InPhotos, NewAlbum, NewTag, Person,
         PersonSummary, PhotoSort, PhotosApart, Tagged, WallPhoto,
+        ai::AiSees,
         contacts::CONTACTS,
         homes::{ALBUMS, FILES},
+        search::Named,
     },
 };
 use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
     Notice, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, give_up_lasso, high,
-    is_searching, lasso, list_room, motion::Appears, on_scrolled, open_menu, page_width, progress_ring, pt, screen,
-    side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
+    is_searching, lasso, list_room, motion::Appears, offer, on_scrolled, open_menu, page_width, progress_ring, pt,
+    screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
+use hub_views::wall::{GAP, Wall, What};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -53,7 +55,6 @@ use crate::{
     tile::{Being, tile},
     uploads::{Uploads, drop_zone},
     viewer::{self, Viewer, ViewerEvent},
-    wall::{GAP, Wall, What},
     when_where,
 };
 
@@ -170,6 +171,8 @@ pub struct Photos {
     /// How many there are of each.
     apart: Loaded<PhotosApart>,
     order: Entity<Order>,
+    /// Asks once whether the AI may look at the photos.
+    ask_ai: Entity<AskAiSees>,
     people: Loaded<Everybody>,
     loading: bool,
     /// Something changed since the last round began.
@@ -258,6 +261,7 @@ impl Photos {
             albums: Loaded::Loading,
             apart: Loaded::Loading,
             order,
+            ask_ai: cx.new(|cx| AskAiSees::new(AiSees::Photos, cx)),
             people: Loaded::Loading,
             loading: false,
             outdated: false,
@@ -1082,6 +1086,8 @@ impl Photos {
         if let Showing::Album(id) = self.showing
             && let Some(album) = self.album(id).filter(|album| album.home.is_none())
         {
+            let access = AccessChip::new(("album-access", id.as_u64_pair().1), Named::file(id), album.space);
+            toolbar = toolbar.right(if is_narrow { access.icon_only() } else { access });
             let name = SharedString::from(album.name.clone());
             let button = Button::new("share-album", "Share").icon(Icon::Named("share")).kind(Kind::Subtle);
             let button =
@@ -1663,13 +1669,7 @@ impl Photos {
     ) -> AnyElement {
         let style = cx.style();
         let portrait = self.face(id, &name, portrait, seen_by.is_none());
-        let seen_by = seen_by.map(|audience| {
-            let words = format!("Visible to: {}", seen_by_whom(audience, cx));
-            div()
-                .id("seen-by")
-                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-                .child(seen_by_icon(audience).size(px(13.)).text_color(style.colors.text_secondary))
-        });
+        let seen_by = seen_by.map(|audience| AccessChip::new("contact-access", Named::thing(id), audience).icon_only());
         div()
             .id(id)
             .role(Role::Button)
@@ -1750,8 +1750,6 @@ impl Photos {
                 .p(px(8.))
                 .rounded(px(12.))
                 .bg(c.control)
-                .border_1()
-                .border_color(c.card_border)
                 .child(div().relative().size(px(SIDE)).child(face))
                 .child(div().text_strong(&style).text_center().max_w(px(SIDE)).truncate().child(format!("{first}?")))
                 .child(
@@ -1826,37 +1824,16 @@ impl Photos {
 
     /// Asks whoever is here whether they want to be recognised, until they do.
     fn invitation(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let style = cx.style();
-        let c = style.colors.clone();
         let me = cx.global::<Account>().me.person.id;
         self.known(me).filter(|known| !known.recognised)?;
         let words = "Your hub learns your face from photos you're tagged in. Face data stays on your hub and is \
                      deleted when you turn this off.";
         let yes = Button::new("recognise-me", "Turn on")
             .primary()
-            .on_click(cx.listener(move |this, _, _, cx| this.recognise(me, true, cx)));
-        Some(
-            div()
-                .mx(px(EDGE))
-                .flex()
-                .items_center()
-                .gap(px(18.))
-                .p(px(16.))
-                .rounded(style.metrics.card_radius)
-                .bg(c.selected)
-                .border_1()
-                .border_color(c.selected_border)
-                .child(Icon::Person.size(px(24.)).text_color(c.accent_text))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_strong(&style).child("Turn on face recognition?"))
-                        .child(div().text_body(&style).text_color(c.text_secondary).child(words)),
-                )
-                .child(yes)
-                .into_any_element(),
-        )
+            .on_click(cx.listener(move |this, _, _, cx| this.recognise(me, true, cx)))
+            .into_any_element();
+        let offer = offer(Icon::Person, "Turn on face recognition?", words, vec![yes], cx);
+        Some(offer.mx(px(EDGE)).into_any_element())
     }
 
     fn recognise(&mut self, person: Uuid, yes: bool, cx: &mut Context<Self>) {
@@ -1987,6 +1964,10 @@ impl Render for Photos {
             this.toolbar(*room, window, cx).into_any_element()
         });
         let places = apart("places", (), window, cx, |this, (), window, cx| this.places(window, cx));
+        // Before there are photos, nobody can tell what it is about.
+        let has_photos = self.wall.ready().is_some_and(|wall| !wall.is_empty());
+        let ask_ai = (self.showing == Showing::Timeline && has_photos)
+            .then(|| div().flex_none().px(px(EDGE)).child(self.ask_ai.clone()));
         let page = div()
             .id("photos-page")
             .relative()
@@ -2022,6 +2003,7 @@ impl Render for Photos {
                     }),
                 ),
             )
+            .children(ask_ai)
             .child(photos)
             .children(self.actions(window, cx));
         let page = page.child(self.uploads.clone()).children(self.viewer.clone());

@@ -17,7 +17,8 @@ use futures::future::BoxFuture;
 use hub_home::{Draft, Home, HomeError, Preview, PrivateHomes, changes::Deed};
 use hub_protocol::{
     Audience, Person, Role,
-    changes::{Change, ChangedThing, Changes, Reverted, UndoneBy},
+    access::Added,
+    changes::{Change, ChangedThing, Changes, How, Reverted, UndoneBy},
 };
 use hub_vault::SignedInDevice;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
@@ -262,6 +263,20 @@ impl History {
         Ok(changes)
     }
 
+    /// Who has added something, as long as the hub remembers.
+    pub async fn added(&self, viewer: Viewer, id: Uuid) -> Result<Option<Added>> {
+        for (_, home) in self.homes(viewer).await? {
+            if let Some(added) = home.added(id).await? {
+                let person = match added.person {
+                    Some(id) => self.family.person(id).await?,
+                    None => None,
+                };
+                return Ok(Some(Added { by: person, by_assistant: added.by_assistant, at: added.at }));
+            }
+        }
+        Ok(None)
+    }
+
     pub async fn undo(&self, viewer: Viewer, id: Uuid) -> Result<Reverted> {
         self.turn_back(viewer, id, false).await
     }
@@ -313,6 +328,55 @@ impl History {
             true => Ok(Reverted { stayed }),
         }
     }
+}
+
+/// What became of one thing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Done {
+    pub thing: ChangedThing,
+    /// Who sees it now, or saw it in the end.
+    pub audience: Audience,
+    /// Who saw it until then, if it moved.
+    pub before: Option<Audience>,
+}
+
+/// Everything that one deed did in these databases, what matters most first.
+pub async fn done(homes: &[(Audience, Home)], deed: Uuid, zone: &TimeZone) -> Result<Vec<Done>> {
+    let mut parts = Vec::new();
+    for (audience, home) in homes {
+        parts.extend(home.deeds_among(&[deed], ROWS).await?.into_iter().map(|deed| (*audience, deed)));
+    }
+    if parts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<Vec<Row>> = parts.iter().map(|(_, deed)| deed.rows.iter().map(Row::read).collect()).collect();
+    let names = names(homes, &rows).await?;
+    let mut all = Vec::new();
+    for ((audience, _), rows) in parts.into_iter().zip(&rows) {
+        all.extend(words::things(rows, &names, zone).into_iter().map(|thing| (audience, thing)));
+    }
+    Ok(put_together(all))
+}
+
+/// What is gone from one database and new in another has moved, and is one thing.
+fn put_together(all: Vec<(Audience, ChangedThing)>) -> Vec<Done> {
+    let mut done: Vec<Done> = Vec::new();
+    for (audience, thing) in all {
+        let same = |one: &&mut Done| one.thing.id.is_some() && one.thing.id == thing.id && one.audience != audience;
+        match done.iter_mut().find(same) {
+            Some(known) if known.thing.how == How::Deleted && thing.how != How::Deleted => {
+                let before = std::mem::replace(&mut known.audience, audience);
+                (known.before, known.thing) = (Some(before), ChangedThing { how: How::Changed, ..thing });
+            }
+            Some(known) if known.thing.how != How::Deleted && thing.how == How::Deleted => {
+                known.before = Some(audience);
+                known.thing.how = How::Changed;
+            }
+            _ => done.push(Done { thing, audience, before: None }),
+        }
+    }
+    done.sort_by_key(|one| one.thing.how);
+    done
 }
 
 /// What was turned back of a change elsewhere.
@@ -416,4 +480,25 @@ async fn names(homes: &[(Audience, Home)], rows: &[Vec<Row>]) -> Result<Names> {
         }
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_moved_is_one_thing() {
+        let [list, trip] = [Uuid::now_v7(), Uuid::now_v7()];
+        let thing =
+            |id, how| ChangedThing { id: Some(id), kind: "list".into(), name: "Packing".into(), how, fields: vec![] };
+        let (home, own) = (Audience::Home, Audience::Private);
+        let done = put_together(vec![
+            (home, thing(list, How::Added)),
+            (home, thing(trip, How::Deleted)),
+            (own, thing(list, How::Deleted)),
+            (own, thing(trip, How::Added)),
+        ]);
+        let moved = |id, audience, before| Done { thing: thing(id, How::Changed), audience, before: Some(before) };
+        assert_eq!(done, [moved(list, home, own), moved(trip, own, home)]);
+    }
 }

@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, failure, online, show as show_thing};
+use hub_app::{Account, failure, online, show as show_thing, words::short_time};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -32,8 +32,9 @@ use uuid::Uuid;
 use crate::{
     ASSISTANT,
     assistant::Assistant,
-    days::short_time,
-    hands, jobs,
+    hands,
+    helpers::{self, Helpers},
+    jobs,
     page::{self, Page, Place, Shown, thing_of},
     project,
 };
@@ -578,6 +579,9 @@ impl Page {
         if self.place != Place::Alone(id) {
             add(Picked::from("Open in new window").icon(Icon::Apart), Deed::Apart);
         }
+        if self.has_helpers(id, cx) {
+            add(Picked::from(helpers::NAME).icon(Icon::Assistant), Deed::Helpers);
+        }
         add(Picked::from("Rename").icon(Icon::Edit), Deed::Rename);
         add(Picked::from("Move to project").icon(Icon::Named("move")).divided(), Deed::Move);
         if is_in_one {
@@ -590,6 +594,7 @@ impl Page {
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match deeds[index] {
                 Deed::Apart => this.open_apart(id, cx),
+                Deed::Helpers => Helpers::open(id, window, cx),
                 Deed::Rename => this.rename(id, window, cx),
                 Deed::Move => this.choose_project(id, projects.clone(), at, window, cx),
                 Deed::TakeOut => this.move_chat(id, None, cx),
@@ -843,6 +848,7 @@ impl Page {
 #[derive(Clone, Copy)]
 enum Deed {
     Apart,
+    Helpers,
     Rename,
     Move,
     TakeOut,

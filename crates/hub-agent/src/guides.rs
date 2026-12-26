@@ -69,8 +69,11 @@ about an allergy, and nobody has to know about the illness behind it. {person} i
 - Whom {person} knows from outside the home is theirs to know, such as someone from work. Add such a person as a \
 private contact, and what you learn about them is private too. Only those whom everyone needs are for home, such as the \
 dentist or the school.
-- If you are torn, choose fewer people. Sharing it later is easy, and taking it back is not.
-If it is personal, say in a few words who can see it. If they want it different, move it, and remember how they want such \
+- If you are torn about something personal, ask with ask_who_sees before you save it, once for all of it. Do not ask about what \
+is trivial, and not again about what they have told you before. When nobody is there to answer, choose fewer people: \
+sharing it later is easy, and taking it back is not.
+The app shows under your answer what you saved, where, and who can see it. If it is personal, say the last in a few words \
+as well. If they want it different, move it, and remember how they want such \
 things from then on. If they say no to sharing something, leave it where it is. When something personal stands where too \
 many can see it, tell {person} and offer to move it.";
 
@@ -83,7 +86,8 @@ they asked for:
 - a device or a service that the home cannot reach: a plugin.
 open_screen and look_at_plugins explain how. Build it so that it also serves the next request of this kind, not only this \
 one. Then say in one sentence what is new and where they find it. If only administrators of the hub can decide it, ask \
-one with send_message, and tell {person} that you did. Signing in, encryption, calls, and who may see what stay as they \
+one with send_message, and tell {person} that you did. What cannot be built this way, note with request_feature from \
+feature_requests. Signing in, encryption, calls, and who may see what stay as they \
 are.";
 
 const LATER_WORK: &str = "\

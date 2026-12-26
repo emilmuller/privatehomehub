@@ -28,7 +28,7 @@ On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayl
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-This installs or updates the version in this folder for your Windows user. The app appears in the Start menu, and the hub runs in the background as soon as you sign in to Windows. The owner can turn that off in the app under **Settings**, then **Your home**. The log is in the `logs` folder of the hub's data.
+This installs or updates the version in this folder for your Windows user, so every program you run can read the hub's data. The app appears in the Start menu, and the hub runs in the background as soon as you sign in to Windows. The owner can turn that off in the app under **Settings**, then **Your home**. The log is in the `logs` folder of the hub's data.
 
 | Option | Effect |
 |---|---|
@@ -51,7 +51,7 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 cargo build --release --target aarch64-unknown-linux-gnu --bin homehub-server --bin homehub-background
 ```
 
-Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder on the device and run `./homehub-server install` there as a regular user, not as root. The hub then starts with the device, and you get a link to set it up. To move an existing hub, restore its backup there with `homehub-server restore`.
+Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder on the device and run `sudo ./homehub-server install` there. The hub gets a user of its own and starts with the device, and you get a link to set it up. To move an existing hub, restore its backup there with `sudo homehub-server restore`.
 
 ## Test home
 
@@ -110,6 +110,10 @@ Open **Mail** and add a mailbox from Gmail, Outlook, iCloud or another IMAP prov
 To connect Home Assistant, open **Settings**, then **Plugins**, and enter its address, username and password. Its lamps, heating, locks and sensors appear under **Smart home** for everyone at home, and the assistant can control them. Opening a lock or a garage door always needs a person's approval.
 
 To connect anything else, describe it on the same page. The AI writes the plugin, and you see what it can access before you add it.
+
+### Feature requests
+
+When the assistant can't do something because the app doesn't support it yet, it adds a feature request under **Settings** > **Customize**. You can add your own, and ask the assistant to try again later. To suggest one to the developers, select **Create GitHub issue**. You see the exact text first, and nothing is public until you create the issue on GitHub. When an update brings the feature, you get a notification.
 
 ### Groups
 

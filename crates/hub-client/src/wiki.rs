@@ -1,5 +1,6 @@
 use hub_protocol::{
     Audience,
+    screens::{Look, Touch},
     wiki::{
         AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
         WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
@@ -8,7 +9,7 @@ use hub_protocol::{
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, Session, calendar::here, time_zone};
 
 impl Session {
     /// All pages of the family's wiki and of this person's own.
@@ -17,17 +18,29 @@ impl Session {
     }
 
     pub async fn wiki_page(&self, of: Audience, id: Uuid) -> Result<WikiPage, Error> {
-        self.get(&format!("/wiki/{of}/pages/{id}")).await
+        self.get(&here(&format!("/wiki/{of}/pages/{id}"))).await
+    }
+
+    /// A page for whoever only reads text: what its blocks of data show is written in the lines.
+    pub async fn wiki_page_as_text(&self, of: Audience, id: Uuid) -> Result<WikiPage, Error> {
+        self.get(&format!("{}&as_text=true", here(&format!("/wiki/{of}/pages/{id}")))).await
+    }
+
+    /// What the block of data in this line of a page shows now, after doing what somebody has pressed there.
+    pub async fn wiki_data(&self, of: Audience, page: Uuid, line: u32, touch: &Touch) -> Result<Look, Error> {
+        let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
+        let path = format!("/wiki/{of}/pages/{page}/lines/{line}");
+        if touch.act.is_none() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
     }
 
     /// A page as it was.
     pub async fn wiki_page_then(&self, of: Audience, id: Uuid, version: u32) -> Result<WikiPage, Error> {
-        self.get(&format!("/wiki/{of}/pages/{id}?version={version}")).await
+        self.get(&format!("{}&version={version}", here(&format!("/wiki/{of}/pages/{id}")))).await
     }
 
     /// Makes a page, or changes one. What others did at the same time stays.
     pub async fn save_wiki_page(&self, change: &SaveWikiPage) -> Result<SavedWikiPage, Error> {
-        self.post("/wiki/pages", change).await
+        self.post(&here("/wiki/pages"), change).await
     }
 
     /// For the next change of a page, which names it by its id. The hub keeps what a page on the web says now.
@@ -42,12 +55,12 @@ impl Session {
 
     /// Makes an earlier version of a page the current one.
     pub async fn go_back_in_wiki(&self, of: Audience, id: Uuid, version: u32) -> Result<WikiPage, Error> {
-        self.post(&format!("/wiki/{of}/pages/{id}/versions/{version}"), &()).await
+        self.post(&here(&format!("/wiki/{of}/pages/{id}/versions/{version}")), &()).await
     }
 
     /// Says which of two lines is right.
     pub async fn settle_in_wiki(&self, settle: &SettleWiki) -> Result<WikiPage, Error> {
-        self.post("/wiki/settle", settle).await
+        self.post(&here("/wiki/settle"), settle).await
     }
 
     /// What was done lately on all pages, the last first.

@@ -7,11 +7,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, can_undo, failure, online, seen_by, seen_by_icon, seen_by_means, visible_to};
+use hub_app::{AccessChip, Account, can_undo, failure, online, seen_by_means, visible_to};
 use hub_client::{
     Session,
     protocol::{
         Audience,
+        search::Named,
         wiki::{SaveWikiPage, WikiPage, WikiSource},
     },
 };
@@ -19,6 +20,7 @@ use hub_ui::{
     ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
     Toolbar, page_column, screen, smooth, switch,
 };
+use hub_views::wiki_sources::{again, title};
 use uuid::Uuid;
 
 use crate::{
@@ -241,7 +243,7 @@ impl Editor {
         let answer = online(cx, async move {
             let mut there = Vec::with_capacity(sources.len());
             for source in sources {
-                there.push(match source::again(&source) {
+                there.push(match again(&source) {
                     Some(new) => session.add_wiki_source(of, &new).await?,
                     None => source,
                 });
@@ -309,15 +311,10 @@ impl Editor {
     fn whose(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        if self.before.id.is_some() {
+        if let Some(id) = self.before.id {
             return div()
                 .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_caption(&style)
-                .text_color(c.text_secondary)
-                .child(seen_by_icon(self.of).size(px(13.)).flex_none())
-                .child(SharedString::from(format!("Visible to: {}", seen_by(self.of, cx))))
+                .child(AccessChip::new("editor-access", Named::wiki_page(id), self.of))
                 .into_any_element();
         }
         let this = cx.weak_entity();
@@ -356,7 +353,7 @@ impl Editor {
                     .on_click(cx.listener(move |this, _, window, cx| this.insert(at, window, cx)))
                     .child(div().flex_none().w(px(38.)).text_code(&style).text_color(c.accent_text).child(mark))
                     .child(source::icon(source).size(px(15.)).flex_none().text_color(c.text_secondary))
-                    .child(div().flex_1().min_w_0().text_body(&style).truncate().child(source::title(source)))
+                    .child(div().flex_1().min_w_0().text_body(&style).truncate().child(title(source)))
                     .into_any_element()
             })
             .collect();

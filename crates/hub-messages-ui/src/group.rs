@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, Circles, GroupPicture, GroupPictures, GroupWays, HomePeople, OnMade, add_group_with, failure, online,
-    words::ago,
+    words::{ago, listed},
 };
 use hub_client::{
     messenger::{Address, ChatView, Emblem, MemberRole, View, Wish},
@@ -24,13 +24,13 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Tile, Tone, close_dialog, dialog_buttons,
     dialog_content, open_dialog, smooth,
 };
+use hub_views::chat::{first_name, in_short};
 use uuid::Uuid;
 
 use crate::{
     chats::Chats,
     emblem::{EmblemChoice, choose_emblem, save_emblem},
     page::open_apart,
-    rows::{first_name, in_short},
     start::{NOT_YET, WhichAis, person, to_choose, toggle},
 };
 
@@ -485,10 +485,8 @@ impl GroupDialog {
 /// Such as “Emil, Anna and Leo”, or “Emil, Anna and 4 others”.
 fn short(names: &[String]) -> String {
     match names {
-        [] => String::new(),
-        [only] => only.clone(),
-        [others @ .., last] if names.len() <= 4 => format!("{} and {last}", others.join(", ")),
-        [first, second, others @ ..] => format!("{first}, {second} and {} others", others.len()),
+        [first, second, others @ ..] if names.len() > 4 => format!("{first}, {second} and {} others", others.len()),
+        _ => listed(names),
     }
 }
 

@@ -276,6 +276,9 @@ pub struct ThreadLine {
     pub at: Timestamp,
     pub mails: u32,
     pub unread: bool,
+    /// The assistant has marked it as read, and nobody has opened it since.
+    #[serde(default)]
+    pub read_by_assistant: bool,
     pub flagged: bool,
     pub has_files: bool,
     pub kind: Kind,
@@ -398,6 +401,9 @@ pub struct NewMail {
     pub beginning: String,
     pub kind: Kind,
     pub unread: bool,
+    /// The assistant handles it, and decides whether the person hears of it.
+    #[serde(default)]
+    pub is_handled: bool,
     /// The code in it to sign in somewhere, if it came just now. Somebody waits for it then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
@@ -605,7 +611,7 @@ pub struct FileLook {
 }
 
 /// Does something with conversations, by their ids or by those of mails in them. Each of these can be undone with another
-/// one.
+/// one. Whether something is read is up to each mail, so with the id of a mail only that one is marked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeThreads {
     pub threads: Vec<Uuid>,

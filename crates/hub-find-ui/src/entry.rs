@@ -5,10 +5,14 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Go, Loaded, Reference, go_to_screen, kind_in_words, online, seen_by, seen_by_icon, words::ago};
-use hub_client::protocol::search::{Entry, EntryPart, Find, Found};
+use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, words::ago};
+use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
 use hub_elements_ui::Screens;
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Region, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside,
+    region,
+};
+use hub_views::kinds::{kind_in_words, places_in_words};
 use jiff::civil::{Date, DateTime};
 use uuid::Uuid;
 
@@ -72,17 +76,12 @@ impl Shown {
         let style = cx.style();
         let c = &style.colors;
         let icon = Reference::from(about).icon();
-        // A row says which table it is from, and that is its kind already. What it has to do with others is below.
-        let kind = kind_in_words(&about.kind).to_lowercase();
-        let is_new =
-            |one: &&str| !one.is_empty() && one.to_lowercase() != kind && !parts.iter().any(|part| part.text == *one);
-        let within = about.within.split(", ").filter(is_new);
+        // What it has to do with others is below.
+        let is_new = |one: &&str| !parts.iter().any(|part| part.text == *one);
+        let within = places_in_words(&about.kind, &about.within).filter(is_new);
         let place = within.map(str::to_owned).chain(about.at.map(ago)).collect::<Vec<_>>().join(" · ");
-        let seen = SharedString::from(format!("Visible to: {}", seen_by(about.audience, cx)));
-        let quiet = |icon: Icon, words: SharedString| {
-            let icon = icon.size(px(13.)).flex_none().text_color(c.text_tertiary);
-            div().flex().items_center().gap(px(6.)).text_caption(&style).child(icon).child(words)
-        };
+        let seen =
+            AccessChip::new("entry-access", Named { source: about.source.clone(), id: about.id }, about.audience);
         div()
             .flex()
             .gap(px(14.))
@@ -106,7 +105,7 @@ impl Shown {
                     .gap(px(3.))
                     .child(div().text_subtitle(&style).child(about.title.clone()))
                     .when(!place.is_empty(), |this| this.child(div().text_caption(&style).child(place)))
-                    .child(quiet(seen_by_icon(about.audience), seen)),
+                    .child(div().flex().pt(px(3.)).child(seen)),
             )
             .into_any_element()
     }
@@ -114,7 +113,7 @@ impl Shown {
     fn part(EntryPart { name, text }: &EntryPart, is_first: bool, cx: &App) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let text = SharedString::from(for_people(text));
+        let text = SharedString::from(for_people(text, region()));
         let name = name.as_deref().map(|name| SharedString::from(kind_in_words(name)));
         let line = div().py(px(9.)).when(!is_first, |this| this.border_t_1().border_color(c.divider));
         let is_short = text.chars().count() <= SHORT && !text.contains('\n');
@@ -210,12 +209,12 @@ impl Render for Shown {
 }
 
 /// The database writes days and times the way computers read them.
-fn for_people(value: &str) -> String {
+fn for_people(value: &str, region: &Region) -> String {
     if let Ok(day) = Date::strptime("%Y-%m-%d", value) {
         return day.strftime("%-d %B %Y").to_string();
     }
     match DateTime::strptime("%Y-%m-%d %H:%M", value) {
-        Ok(time) => time.strftime("%-d %B %Y, %H:%M").to_string(),
+        Ok(time) => region.exactly(time),
         Err(_) if matches!(value, "yes" | "no") => kind_in_words(value),
         Err(_) => value.to_owned(),
     }
@@ -234,7 +233,7 @@ mod tests {
             ("12", "12"),
             ("2026-12-25 and later", "2026-12-25 and later"),
         ] {
-            assert_eq!(for_people(value), words);
+            assert_eq!(for_people(value, &Region::from_locale("nb-NO")), words);
         }
     }
 }

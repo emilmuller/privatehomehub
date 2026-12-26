@@ -6,38 +6,39 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Pixels, Role, SharedString,
-    Stateful, Subscription, Task, Window, div, px,
+    Stateful, StyleRefinement, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept, own_window, show,
-    show_and, words::capital,
+    AccessChip, BRING, Fact, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept,
+    own_window, show, show_and,
+    words::{capital, listed, short_time},
 };
-use hub_chat_ui::days::short_time;
+use hub_chat_ui::where_it_goes;
 use hub_client::{
     Source,
-    messenger::{Address, Body, ChatKind, ChatView, Emblem, MemberRole, MemberView, Message},
-    protocol::HubKey,
+    messenger::{Address, Body, ChatKind, ChatView, Emblem, HomeAi, MemberRole, MemberView, Message},
+    protocol::{Audience, HubKey},
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
     StyledText, Tone, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
     motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
 };
+use hub_views::chat::{all_called, asked, first_name, in_short, label, last_words, others, writer_of};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
     MESSAGES,
-    assistants::{self, ai_face, all_called, label},
+    assistants::ai_face,
     chats::Chats,
     composer::Composer,
     conversation::Conversation,
     deeds::{deeds, describe, leave},
     details::Details,
-    faces::{face, others},
+    faces::face,
     group::new_group,
     old::{self, OldChats, OldTalk, old_face},
-    rows::{first_name, in_short, last_words, writer_of},
     start::{NewChat, NewMeeting},
 };
 
@@ -45,6 +46,8 @@ const LIST: &str = "chats-list";
 const LIST_WIDTH: f32 = 292.;
 /// With less over a chat, its tools say less, so that its name keeps its room.
 const ROOM_FOR_WORDS: f32 = 640.;
+/// Who can read the chat is only an icon with less.
+const ROOM_FOR_ACCESS: f32 = 780.;
 /// With more than this, there is a button for each kind of call.
 const ROOM_FOR_CALLS: f32 = 500.;
 /// With less room than this there is only the list.
@@ -231,7 +234,7 @@ impl Messages {
     }
 
     fn is_group(&self, id: Uuid, cx: &App) -> bool {
-        self.chats.read(cx).view().chat(id).is_some_and(|chat| chat.kind == ChatKind::Group && !chat.gone)
+        self.chats.read(cx).view().chat(id).is_some_and(|chat| chat.kind == ChatKind::Group && chat.can_be_changed())
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -490,7 +493,7 @@ impl Messages {
     ) -> AnyElement {
         let id = chat.id;
         let writers = self.chats.read(cx).writers(chat);
-        let asked = assistants::asked(chat).next().filter(|_| !chat.gone).map(|(_, words)| words);
+        let asked = asked(chat).next().filter(|_| !chat.gone).map(|(_, words)| words);
         let is_lively = !writers.is_empty() || asked.is_some();
         let words = match (writers.as_slice(), found.or(asked)) {
             (_, Some(found)) => found,
@@ -603,6 +606,11 @@ impl Messages {
             });
             let button = Button::icon_only("live-locations", Icon::Named("place"), name).on_click(lead);
             toolbar = toolbar.right(div().text_color(c.waiting_text).child(button));
+        }
+        if !chat.gone {
+            let access = who_sees_it(chat, cx);
+            let access = if has_words && room >= wide(ROOM_FOR_ACCESS) { access } else { access.icon_only() };
+            toolbar = toolbar.right(div().pr(px(6.)).child(access));
         }
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
@@ -1049,6 +1057,37 @@ enum Beside {
     Nothing,
 }
 
+/// Who can read a chat, and what the assistants in it do with that.
+fn who_sees_it(chat: &ChatView, cx: &mut App) -> AccessChip {
+    let mut names: Vec<String> = others(chat)
+        .map(|member| match &member.home {
+            Some(home) => format!("{} ({home})", member.name),
+            None => member.name.clone(),
+        })
+        .collect();
+    let words = match names.as_slice() {
+        [one] => format!("You and {}", first_name(one)),
+        _ => "Members".to_owned(),
+    };
+    names.insert(0, "You".into());
+    let mut facts = vec![Fact::end_to_end()];
+    if chat.ais().next().is_some() {
+        facts = vec![
+            Fact::new(Icon::Lock, "End-to-end encrypted. Only members can read it."),
+            Fact::new(Icon::Assistant, format!("{} can read it as a member.", capital(&all_called(chat)))),
+        ];
+    }
+    if chat.my_home().is_some_and(|home| matches!(home.ai, HomeAi::Here(_))) {
+        facts.push(Fact::new(Icon::Cloud, where_it_goes("What your home's assistant reads", cx)));
+    }
+    let mut elsewhere: Vec<&str> = chat.ais().filter_map(|ai| ai.home.as_deref()).collect();
+    elsewhere.dedup();
+    facts.extend(elsewhere.into_iter().map(|home| {
+        Fact::new(Icon::Named("homes"), format!("The assistant from {home} uses models chosen by that home."))
+    }));
+    AccessChip::of("chat-access", Audience::Private, listed(&names), facts).words(words)
+}
+
 impl Render for Messages {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.chats.read(cx).view().clone();
@@ -1086,7 +1125,9 @@ impl Render for Messages {
                 // One that was deleted has no name any more, and is only seen while it goes.
                 let chat = view.chat(open.read(cx).id).cloned();
                 let header = chat.map_or_else(|| Toolbar::new("").inner(), |chat| self.header(&chat, room, cx));
-                screen(header, open.clone(), cx).into_any_element()
+                // What moves in it, such as a map, is drawn again on its own.
+                let chat = open.clone().cached(StyleRefinement::default().size_full());
+                screen(header, chat, cx).into_any_element()
             }
             Beside::Nothing => {
                 let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name });

@@ -14,9 +14,9 @@ use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
 
 use super::{
-    Failure, Job, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element, event, find, house,
-    is_offered, letter, library, loose, map, memory, message, offered, page, piece, places, plugin, project, schedule,
-    screen, script, skill, whereabouts,
+    ASK_WHO_SEES, Failure, Job, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
+    event, feature, find, house, is_offered, letter, library, loose, map, memory, message, offered, page, piece,
+    places, plugin, project, schedule, screen, script, skill, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -32,6 +32,12 @@ struct Group {
 }
 
 impl Group {
+    /// Everything that is there once it is open. Whoever is told how to choose for whom something is can also ask.
+    fn opens(&self) -> impl Iterator<Item = &'static str> + use<> {
+        let asks = self.guides.contains(&Guide::Audience).then_some(ASK_WHO_SEES);
+        self.tools.iter().copied().chain(asks)
+    }
+
     fn is_open(&self, talk: &Talk) -> bool {
         let is_about = |kind: &&str| talk.about.iter().any(|one| one == kind);
         // Whatever it noticed is somewhere in the data, also once people want what it suggested.
@@ -39,6 +45,8 @@ impl Group {
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
         let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
         talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
+            // Most of what comes in belongs into one of these.
+            || talk.source.is_some() && [EVENTS, FILES, WIKI].contains(&self.name)
             || self.name == DATA && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
@@ -55,6 +63,10 @@ pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
+pub const HELPERS: &str = "helpers";
+pub const FEATURES: &str = "feature_requests";
+const EVENTS: &str = "events";
+const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
 const COMPUTER: &str = "computer";
@@ -95,7 +107,7 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "events",
+        name: EVENTS,
         about: "add, change, move and delete events in the calendar",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
@@ -117,7 +129,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "posts",
-        about: "posts of the family and of friends in other homes",
+        about: "notes on the wall at home, such as where someone is, and posts of the family and of friends in other \
+                homes",
         tools: &[of(deeds::POSTS)],
         guides: &[],
         kinds: &[],
@@ -210,7 +223,7 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "files",
+        name: FILES,
         about: "organize, rename, save and like photos, videos and files, also those from emails and chats",
         tools: &[
             <library::ChangeFiles as Job>::NAME,
@@ -266,6 +279,14 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
+        name: FEATURES,
+        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it, so that it \
+            gets built",
+        tools: &[<feature::RequestFeature as Job>::NAME],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
         name: BROWSER,
         about: "a real browser: look things up, order, book and fill in forms on websites, also where they are signed \
             in, and pages that open cannot read",
@@ -289,8 +310,15 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "scripts",
-        about: "calculations, many similar steps or hundreds of texts in one go, and helpers for big independent parts",
-        tools: &[<script::RunScript as Job>::NAME, <delegate::Delegate as Job>::NAME],
+        about: "calculations, many similar steps or hundreds of texts in one go",
+        tools: &[<script::RunScript as Job>::NAME],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: HELPERS,
+        about: "helpers that do big independent parts of the work at the same time, also with another model",
+        tools: &[<delegate::Delegate as Job>::NAME],
         guides: &[],
         kinds: &[],
     },
@@ -310,7 +338,12 @@ pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
         } else if tool.name() == OPEN {
             definition.description.push_str(&places(account, talk));
         }
-        definition.on_request = groups.iter().any(|group| group.tools.contains(&tool.name()));
+        let comes_with = |group: &Group| group.opens().any(|name| name == tool.name());
+        definition.on_request = match tool.name() {
+            // It comes with several groups, and one of them is enough.
+            ASK_WHO_SEES => !Open::now(account, talk, &HashSet::new()).groups.into_iter().any(comes_with),
+            _ => groups.iter().copied().any(comes_with),
+        };
         definition
     };
     offered(account, talk).filter(|tool| tool.name() != OPEN_TOOLS || !groups.is_empty()).map(define).collect()
@@ -362,13 +395,14 @@ impl Open {
 
 fn in_group(group: &Group, account: &Account, talk: &Talk) -> Vec<&'static str> {
     let is_there = |name: &&'static str| find(name).is_some_and(|tool| is_offered(tool, account, talk));
-    group.tools.iter().copied().filter(is_there).collect()
+    let has_any = group.tools.iter().any(is_there);
+    group.opens().filter(is_there).filter(|_| has_any).collect()
 }
 
 /// The tools that this result has opened.
 pub fn opened_by(output: &str) -> Vec<String> {
     let words = output.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
-    let is_tool = |word: &&str| GROUPS.iter().any(|group| group.tools.contains(word));
+    let is_tool = |word: &&str| GROUPS.iter().any(|group| group.opens().any(|tool| tool == *word));
     words.filter(is_tool).map(str::to_owned).collect()
 }
 

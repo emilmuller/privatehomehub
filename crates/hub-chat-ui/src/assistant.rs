@@ -4,12 +4,11 @@
 
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     rc::{Rc, Weak},
     time::Duration,
 };
 
-use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
 use hub_app::{Account, InTab, Loaded, failure, follow, is_somebody_here, keep, online, run_with, set_badges};
 use hub_client::{
@@ -25,7 +24,7 @@ use hub_client::{
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{ASSISTANT, news::old_news, page::window_of, transcript::Transcript};
+use crate::{ASSISTANT, news::old_news, page::window_of};
 
 pub struct Assistant {
     status: Loaded<AiStatus>,
@@ -40,8 +39,6 @@ pub struct Assistant {
     pub(crate) old_news: Option<Timestamp>,
     /// Those that have something to read since somebody looked at them the last time.
     unseen: HashSet<Uuid>,
-    /// The helpers of the assistant. What they do is in view inside the chats that they work for.
-    known: HashMap<Uuid, Entity<Transcript>>,
     pages: Vec<(InTab, Weak<Cell<InView>>)>,
     /// The chat that somebody has in front of them, as far as the hub knows.
     looked_at: Option<Uuid>,
@@ -105,7 +102,6 @@ impl Assistant {
                 news: Vec::new(),
                 old_news: old_news(cx),
                 unseen: HashSet::new(),
-                known: HashMap::new(),
                 pages: Vec::new(),
                 looked_at: None,
                 _looks: looks,
@@ -117,9 +113,8 @@ impl Assistant {
 
     pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
         self.load_news(cx);
+        self.load_status(cx);
         let ai = Account::session(cx).ai();
-        let status = ai.clone();
-        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { status.status().await });
         let answer = online(cx, async move { ai.conversations().await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -139,6 +134,11 @@ impl Assistant {
         .detach();
     }
 
+    fn load_status(&self, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        Loaded::fetch(cx, |this: &mut Self| &mut this.status, async move { ai.status().await });
+    }
+
     fn load_projects(&self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         Loaded::fetch(cx, |this: &mut Self| &mut this.projects, async move { ai.projects().await });
@@ -150,73 +150,59 @@ impl Assistant {
     }
 
     fn apply(&mut self, event: AiEvent, cx: &mut Context<Self>) {
-        let about = match &event {
+        match &event {
             AiEvent::Reload => {
                 // The hub has forgotten it together with the last connection.
                 self.looked_at = None;
                 self.load(cx);
                 self.load_projects(cx);
                 self.load_computers(cx);
-                for transcript in self.known.values() {
-                    transcript.update(cx, Transcript::load);
-                }
                 return;
             }
             AiEvent::ModelChosen { model } => {
                 if let Loaded::Ready(status) = &mut self.status {
                     status.model = model.clone().or(status.models.first().map(|first| first.name.clone()));
                 }
-                return cx.notify();
+                cx.notify();
+                // Another one may run somewhere else, and each has a usual effort of its own.
+                return self.load_status(cx);
             }
+            AiEvent::EffortChosen => return self.load_status(cx),
             AiEvent::ProjectsChanged => return self.load_projects(cx),
             AiEvent::ComputersChanged => return self.load_computers(cx),
             AiEvent::Notification { notification } => return self.hear(notification.clone(), cx),
             AiEvent::NotificationsRead { ids } => return self.news_read(ids, cx),
-            AiEvent::Conversation { conversation } => {
-                self.put(conversation.clone(), cx);
-                conversation.id
-            }
+            AiEvent::Conversation { conversation } => self.put(conversation.clone(), cx),
             AiEvent::ConversationDeleted { conversation } => {
                 if let Loaded::Ready(all) = &mut self.conversations {
                     all.retain(|other| other.id != *conversation);
                 }
-                self.known.remove(conversation);
                 self.unseen.remove(conversation);
                 return cx.notify();
             }
-            event => match conversation_of(event) {
-                Some(id) => id,
-                None => return,
-            },
-        };
-        if let Some(transcript) = self.known.get(&about) {
-            transcript.update(cx, |transcript, cx| transcript.apply(event, cx));
+            _ => {}
         }
     }
 
     /// Puts a conversation where it belongs by its time.
     pub(crate) fn put(&mut self, conversation: Conversation, cx: &mut Context<Self>) {
-        let is_seen = self.is_seen(InView::Chat(conversation.id), cx);
+        let about = conversation.id;
+        let is_seen = self.is_seen(InView::Chat(about), cx);
         let Loaded::Ready(all) = &mut self.conversations else { return };
         let before = all.iter().position(|other| other.id == conversation.id).map(|at| all.remove(at).state);
-        let is_done = before == Some(ConversationState::Working)
-            && matches!(conversation.state, ConversationState::Idle | ConversationState::Failed);
-        if is_done && !is_seen && conversation.kind == ConversationKind::Chat {
+        let is_news = before == Some(ConversationState::Working)
+            && conversation.state != ConversationState::Working
+            && !is_seen
+            && conversation.kind == ConversationKind::Chat;
+        if is_news && conversation.state != ConversationState::Waiting {
             self.unseen.insert(conversation.id);
         }
         let place = all.partition_point(|other| other.updated_at > conversation.updated_at);
         all.insert(place, conversation);
+        if let Some(chat) = self.looked_at.filter(|id| is_news && *id == about) {
+            self.nudge_about_chat(chat, cx);
+        }
         cx.notify();
-    }
-
-    /// A conversation to look at somewhere else than on a page of its own. It stays up to date.
-    pub(crate) fn beside(&mut self, id: Uuid, cx: &mut Context<Self>) -> Entity<Transcript> {
-        let make = |cx: &mut Context<Self>| {
-            let transcript = cx.new(|cx| Transcript::open(id, cx));
-            cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
-            transcript
-        };
-        self.known.entry(id).or_insert_with(|| make(cx)).clone()
     }
 
     // What there is
@@ -246,7 +232,8 @@ impl Assistant {
         self.conversations.ready().is_none_or(|all| all.iter().any(|one| one.id == id))
     }
 
-    /// What people can find again, newest first: the chats, and the tasks that had something to say.
+    /// What people can find again, newest first: the chats, and the tasks that had something to say. What came in is with
+    /// the other things of its kind, such as mail, so it is only here as long as it waits for an answer.
     pub(crate) fn chats(&self) -> impl Iterator<Item = &Conversation> + Clone {
         self.conversations().iter().filter(|one| !one.archived && self.is_chat(one))
     }
@@ -256,10 +243,10 @@ impl Assistant {
     }
 
     fn is_chat(&self, one: &Conversation) -> bool {
-        let has_spoken = || self.news.iter().any(|news| news.conversation == Some(one.id));
+        let has_spoken = || self.news.iter().any(|news| news.conversation == Some(one.id) && news.about.is_none());
         match one.kind {
             ConversationKind::Chat => true,
-            ConversationKind::Task => has_spoken(),
+            ConversationKind::Task => one.asks.is_some() || has_spoken(),
             _ => false,
         }
     }

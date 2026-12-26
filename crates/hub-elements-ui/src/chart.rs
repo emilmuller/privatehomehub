@@ -5,8 +5,8 @@ use std::f32::consts::TAU;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, Bounds, Corners, FontWeight, Hsla, PathBuilder, Pixels, Point, SharedString, Window,
-    canvas, div, fill, linear_color_stop, linear_gradient, point, px, relative, size,
+    AnimationExt, AnyElement, Bounds, Corners, FontWeight, Hsla, PathBuilder, Pixels, Point, SharedString, TextAlign,
+    TextRun, Window, canvas, div, fill, font, linear_color_stop, linear_gradient, point, px, relative, size,
 };
 use hub_client::protocol::screens::{ChartKind, Label, Series};
 use hub_design::{number, slopes, steps};
@@ -20,6 +20,9 @@ use crate::paint;
 const HEIGHT: f32 = 200.;
 /// More slices than this cannot be told apart, so the rest becomes one.
 const MOST_SLICES: usize = 7;
+/// With more bars than this, a name has no room under its own.
+const MOST_NAMED_BARS: usize = 9;
+const BETWEEN_NAMES: Pixels = px(16.);
 
 /// A series that is ready to be drawn.
 #[derive(Clone)]
@@ -106,8 +109,6 @@ fn plot(
 
     // With few bars there is room to say each number right where it is.
     let says_all = kind == ChartKind::Bar && lines.len() == 1 && labels.len() <= 8;
-    let count = labels.len();
-    let every = count.div_ceil(9).max(1);
     let cells = labels.iter().enumerate().map(|(at, label)| {
         let mut words = label.0.clone();
         for line in &lines {
@@ -140,14 +141,6 @@ fn plot(
             .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
             .children(said)
     });
-    let names = labels.iter().enumerate().map(|(at, label)| {
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .justify_center()
-            .when(at % every == 0, |this| this.child(div().flex_none().text_caption(style).child(label.0.clone())))
-    });
     div()
         .flex()
         .flex_col()
@@ -171,10 +164,50 @@ fn plot(
                             .child(div().absolute().inset_0().flex().children(cells))
                             .child(marks),
                     )
-                    .child(div().flex().w_full().children(names)),
+                    .child(names(kind, labels, style)),
             ),
         )
         .into_any_element()
+}
+
+/// What is below the marks. Bars each keep their name, on two lines if it has to be. Of a line, as many are named as there
+/// is room for.
+fn names(kind: ChartKind, labels: &[Label], style: &Style) -> AnyElement {
+    if kind == ChartKind::Bar && labels.len() <= MOST_NAMED_BARS {
+        let names = labels.iter().map(|label| {
+            div().flex_1().min_w_0().text_center().text_caption(style).line_clamp(2).child(label.0.clone())
+        });
+        return div().flex().w_full().gap(px(4.)).children(names).into_any_element();
+    }
+    let run = TextRun { font: font(style.text_font.clone()), color: style.colors.text_secondary, ..TextRun::default() };
+    let words: Vec<SharedString> = labels.iter().map(|label| label.0.clone().into()).collect();
+    let letters = style.metrics.caption;
+    canvas(
+        move |_, window, _| {
+            let shape = |words: SharedString| {
+                let run = TextRun { len: words.len(), ..run.clone() };
+                window.text_system().shape_line(words, letters.size, &[run], None)
+            };
+            words.into_iter().map(shape).collect::<Vec<_>>()
+        },
+        move |bounds, names, window, cx| {
+            let room = bounds.size.width / names.len().max(1) as f32;
+            let widest = names.iter().map(|name| name.width).fold(px(0.), Pixels::max);
+            for (at, name) in names.iter().enumerate().step_by(every(widest + BETWEEN_NAMES, room)) {
+                let place = point(bounds.left() + room * (at as f32 + 0.5) - name.width / 2., bounds.top());
+                // A letter that cannot be drawn is no reason to leave out the chart.
+                name.paint(place, letters.line, TextAlign::Left, None, window, cx).ok();
+            }
+        },
+    )
+    .w_full()
+    .h(letters.line)
+    .into_any_element()
+}
+
+/// Which of the names there is room for: every one, every second one, and so on.
+fn every(name: Pixels, room: Pixels) -> usize {
+    if room > px(0.) { ((name / room).ceil() as usize).max(1) } else { 1 }
 }
 
 fn longest(ticks: &[f64], unit: Option<&str>) -> usize {
@@ -397,5 +430,16 @@ fn slice(bounds: Bounds<Pixels>, slices: &[(f32, Hsla)], grown: f32, window: &mu
             window.paint_path(path, *color);
         }
         from = to;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_below_a_line_never_overlap() {
+        assert_eq!(every(px(80.), px(100.)), 1);
+        assert_eq!(every(px(80.), px(30.)), 3);
     }
 }

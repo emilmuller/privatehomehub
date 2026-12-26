@@ -15,19 +15,23 @@ use hub_browser::{Held, Press, Size, View};
 use hub_notice::Here;
 use hub_protocol::{
     Audience, Destination, File, ProblemCode, RestorePoint,
+    access::{AboutToShare, AfterDoubt, Checked},
     activity::ModelRequest,
     ai::{
-        AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
-        AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseForUse, ChooseModel, Computer, Content,
-        Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
-        InView, LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview,
-        Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor, Website,
+        AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending, AiStatus,
+        AiTrouble, AiUse, AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChooseEffort, ChooseForUse,
+        ChooseModel, Computer, Content, Conversation, ConversationChange, ConversationDetails, ConversationKind,
+        FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation,
+        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
+        SkillName, SkillVersion, Undone, Viewers, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
+        handling::{Handled, Handling, SetHandling},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
+    wiki::Topic,
 };
 use hub_web::{Administrator, ApiError, Gate, SignedIn};
 use jiff::Timestamp;
@@ -41,11 +45,11 @@ use crate::{
     Agents, Shared,
     account::{self, Account, Listener},
     answer,
-    books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
+    books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of, word},
     computers::NotDone,
-    context,
+    context, doubts,
     finds::CONVERSATIONS,
-    hidden, ideas, mcp,
+    handling, helpers, hidden, ideas, mcp,
     own::Own,
     projects::ProjectError,
     secrecy::Secrecy,
@@ -88,6 +92,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/kept/{kept}", get(kept))
         .route("/conversations/{id}/browser", get(browser).post(use_page))
+        .route("/conversations/{id}/helpers", get(all_helpers))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -95,7 +100,9 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/projects/{id}/things", get(project_things).post(add_things))
         .route("/projects/{id}/things/{thing}", delete(take_thing_out))
         .route("/model", put(choose_model))
+        .route("/effort", put(choose_effort))
         .route("/uses", get(uses).put(choose_for_use))
+        .route("/sees", get(may_see).put(let_see))
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
         .route("/calls/{id}/preview", get(preview))
@@ -109,10 +116,14 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
+        .route("/handling", get(handling_of).put(turn_handling))
+        .route("/handled/{kind}/{id}", get(handled))
         .route("/ideas", get(ideas))
         .route("/ideas/look", post(look_around))
         .route("/ideas/{id}/answer", post(answer_idea))
         .route("/ideas/{id}/undo", post(undo_idea))
+        .route("/sharing/check", post(check_sharing))
+        .route("/sharing/check/{id}", put(answer_doubt))
         .route("/autonomy", put(choose_autonomy))
         .route("/autonomy/household", put(choose_for_the_household))
         .route("/notifications", get(notifications))
@@ -174,6 +185,15 @@ impl Mine {
     async fn talk(&self, id: Uuid) -> Result<Talk, ApiError> {
         self.account.books.talk(id).await?.ok_or_else(ApiError::not_found)
     }
+
+    /// Whose private things these are, and with which account.
+    fn whose(&self) -> (Option<Uuid>, Option<(Uuid, Uuid)>) {
+        (Some(self.who.user_id), Some((self.who.user_id, self.who.person_id)))
+    }
+
+    async fn choosing<T, E>(&self, choose: impl Future<Output = Result<T, E>>) -> Result<T, E> {
+        self.agents.choosing(self.whose(), self.who.person_id, choose).await
+    }
 }
 
 // The choice of models
@@ -181,20 +201,28 @@ impl Mine {
 async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
     let settings = &agents.0.shared.settings;
     let models: Vec<_> = mine.account.models().into_iter().map(|one| one.choice).collect();
-    let line = mine.account.line_for(AiUse::Assistant).await?;
+    let first = mine.account.line_for(AiUse::Assistant).await?.into_iter().next();
     Ok(Json(AiStatus {
         ready: !models.is_empty(),
-        model: line.into_iter().next().map(|one| one.choice.name),
+        effort: first.as_ref().map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
+        model: first.map(|one| one.choice.name),
         models,
         standins: settings.get().standins.clone(),
+        sends_to: agents.sends_to(mine.who.user_id, mine.who.person_id).await?,
     }))
 }
 
 async fn choose_model(mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
     let model = choice?.0.model.filter(|model| !model.is_empty());
     is_known(&mine.account, model.as_deref())?;
-    mine.account.books.set_model(model.as_deref()).await?;
+    mine.choosing(mine.account.books.set_model(model.as_deref())).await?;
     mine.account.models_changed(AiEvent::ModelChosen { model });
+    Ok(Json(()))
+}
+
+async fn choose_effort(mine: Mine, choice: Sent<ChooseEffort>) -> Reply<()> {
+    mine.account.books.set_effort(choice?.0.effort).await?;
+    mine.account.emit(AiEvent::EffortChosen);
     Ok(Json(()))
 }
 
@@ -215,12 +243,64 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
 async fn choose_for_use(mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses> {
     let ChooseForUse { what, model } = choice?.0;
     is_known(&mine.account, model.as_deref())?;
-    mine.account.books.set_model_for(what, model.as_deref()).await?;
-    if what == AiUse::Assistant {
-        mine.account.emit(AiEvent::ModelChosen { model });
-    }
+    mine.choosing(mine.account.books.set_model_for(what, model.as_deref())).await?;
+    mine.account.emit(match what {
+        AiUse::Assistant => AiEvent::ModelChosen { model },
+        // Who gets to read something can be somebody else now.
+        _ => AiEvent::Reload,
+    });
     mine.account.hub.files.judge_changed();
     uses(mine).await
+}
+
+/// What the AI may look at by itself, of everything that this person sees.
+async fn may_see(mine: Mine) -> Reply<Vec<AiMaySee>> {
+    let Mine { who, agents, .. } = &mine;
+    let decides = who.role.is_in_charge();
+    let mut all = agents.may_see(None, None).await;
+    all.iter_mut().for_each(|one| (one.yours, one.asks) = (decides, decides && one.asks));
+    for circle in agents.0.private_homes.circles().of(who.person_id) {
+        // Nobody is asked about an empty group. There are many, because every chat is one.
+        let has_photos = agents.0.shared.files.has_photos(circle.id).await.map_err(anyhow::Error::from)?;
+        all.extend(agents.may_see(Some(circle.id), None).await.into_iter().map(|one| AiMaySee {
+            asks: one.asks
+                && match one.what {
+                    AiSees::Photos => has_photos,
+                    AiSees::Other => false,
+                },
+            ..one
+        }));
+    }
+    let (whose, account) = mine.whose();
+    all.extend(agents.may_see(whose, account).await);
+    Ok(Json(all))
+}
+
+/// Each person decides about what only they see, everyone in a group about what is in it, and administrators about what
+/// everybody at home sees.
+async fn let_see(mine: Mine, choice: Sent<LetAiSee>) -> Reply<Vec<AiMaySee>> {
+    let LetAiSee { what, space, allowed } = choice?.0;
+    let Mine { who, agents, .. } = &mine;
+    let (whose, account) = match space {
+        Audience::Private => mine.whose(),
+        Audience::Home if who.role.is_in_charge() => (None, None),
+        Audience::Home => {
+            return Err(ApiError::new(
+                ProblemCode::NotAllowed,
+                "Only an administrator can change this for shared content",
+            ));
+        }
+        Audience::Circle(id) => {
+            let circle = agents.0.private_homes.circles().for_person(id, who.person_id);
+            (Some(circle.ok_or_else(ApiError::not_found)?.id), None)
+        }
+    };
+    let now = agents.may_see(whose, account).await.into_iter().find(|one| one.what == what);
+    let now = now.ok_or_else(|| ApiError::bad_request("There is nothing like that for the AI to look at"))?;
+    let consents = &agents.0.shared.consents;
+    consents.set((what, whose), allowed, now.model.as_ref(), who.person_id).map_err(anyhow::Error::from)?;
+    agents.0.shared.files.judge_changed();
+    may_see(mine).await
 }
 
 fn is_known(account: &Account, model: Option<&str>) -> Result<(), ApiError> {
@@ -297,11 +377,16 @@ async fn forget_troubles(State(agents): State<Agents>, _: Administrator) -> Repl
     Ok(Json(()))
 }
 
-async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Sent<AiSettings>) -> Reply<AiSettings> {
+async fn change_settings(
+    State(agents): State<Agents>,
+    Administrator(who): Administrator,
+    new: Sent<AiSettings>,
+) -> Reply<AiSettings> {
     let mut new = new?.0;
     // Nobody's subscription pays for the others.
     new.providers.iter_mut().for_each(|provider| provider.account = None);
-    agents.0.shared.settings.change(new).map_err(ApiError::bad_request)?;
+    let change = async { agents.0.shared.settings.change(new).map_err(ApiError::bad_request) };
+    agents.choosing((None, None), who.person_id, change).await?;
     agents.start_keepers().await;
     agents.go_on_everywhere().await?;
     for account in agents.opened() {
@@ -411,8 +496,7 @@ async fn begin(mine: &Mine, new: NewConversation) -> Result<Conversation, ApiErr
         mine.account.project(project).await?;
     }
     let books = &mine.account.books;
-    let talk =
-        books.new_talk(ConversationKind::Chat, None, &title, model.as_deref(), new.project, &Secrecy::Open).await?;
+    let talk = books.new_talk(ConversationKind::Chat, &title, model.as_deref(), new.project, &Secrecy::Open).await?;
     if !title.is_empty() {
         sqlx::query("update conversations set title_by_person = true where id = $1")
             .bind(talk.shown.id)
@@ -439,6 +523,11 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
         commands: account.commands(id),
         conversation: look.talk.shown,
     }))
+}
+
+async fn all_helpers(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<Helper>> {
+    mine.talk(id).await?;
+    Ok(Json(helpers::all(&mine.account, id).await?))
 }
 
 /// Something that is too large for the conversation itself, see [`Kept`](hub_protocol::ai::record::Kept).
@@ -486,13 +575,16 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     }
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
-             model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived)
+             model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived),
+             effort = case when $5 then $6 else effort end
          where id = $1",
     )
     .bind(id)
     .bind(change.title)
     .bind(change.model)
     .bind(change.archived)
+    .bind(change.effort.is_some())
+    .bind(change.effort.flatten().map(word))
     .execute(&mine.account.books.pool)
     .await?;
     mine.account.changed(CONVERSATIONS, id);
@@ -647,6 +739,16 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Approval { .. }), _) => {}
         (Some(WaitsFor::Question { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Question { .. }), _) => return Err(ApiError::bad_request("Enter an answer")),
+        (Some(WaitsFor::WhoSees { .. }), Answer::SeenBy { viewers }) => {
+            let groups = &mine.account.groups;
+            if let Viewers::Audience(Audience::Circle(id)) = viewers
+                && groups.get(*id).is_none()
+            {
+                return Err(ApiError::bad_request("Choose a group you're in"));
+            }
+        }
+        (Some(WaitsFor::WhoSees { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (Some(WaitsFor::WhoSees { .. }), _) => return Err(ApiError::bad_request("Choose who can see it")),
         (Some(WaitsFor::Folder { .. }), Answer::Folder { computer }) => {
             let computer = usable(&mine, computer.clone()).await?;
             mine.account.work_there(call.conversation, Some(&computer)).await?;
@@ -790,7 +892,8 @@ async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()
     here(&mine, command.conversation).await?;
     command.printed = hidden::text(&command.printed);
     command.command = hidden::text(&command.command);
-    mine.account.command(mine.who.device_id, command);
+    command.device_id = mine.who.device_id;
+    mine.account.command(command);
     Ok(Json(()))
 }
 
@@ -959,6 +1062,32 @@ async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     if timer::remove(&mine.account, id).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 
+// What comes in, and what the AI does about it
+
+#[derive(Deserialize)]
+struct ComesIn {
+    topic: Topic,
+}
+
+async fn handling_of(mine: Mine, Query(ComesIn { topic }): Query<ComesIn>) -> Reply<Handling> {
+    Ok(Json(handling::show(&mine.account, &topic).await?))
+}
+
+async fn turn_handling(mine: Mine, change: Sent<SetHandling>) -> Reply<Handling> {
+    let SetHandling { topic, is_on } = change?.0;
+    if is_on && mine.account.models().is_empty() {
+        return Err(ApiError::bad_request("Set up an AI model first"));
+    }
+    handling::turn(&mine.account, &topic, is_on).await?;
+    Ok(Json(handling::show(&mine.account, &topic).await?))
+}
+
+/// What it did about one thing, such as a conversation by mail.
+async fn handled(mine: Mine, Path((kind, id)): Path<(String, String)>) -> Reply<Vec<Handled>> {
+    let thing = handling::thing(&kind, id).ok_or_else(ApiError::not_found)?;
+    Ok(Json(handling::about(&mine.account, &thing).await?))
+}
+
 // What the AI does without being asked
 
 async fn ideas(mine: Mine) -> Reply<Ideas> {
@@ -989,6 +1118,15 @@ async fn answer_idea(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> 
 async fn undo_idea(mine: Mine, Path(id): Path<Uuid>) -> Reply<Undone> {
     let account = ideas::whose(&mine.account, id).await?.ok_or_else(ApiError::not_found)?;
     ideas::undo(&account, id).await?.map(Json).ok_or_else(ApiError::not_found)
+}
+
+/// A second look before something goes out to others.
+async fn check_sharing(mine: Mine, what: Sent<AboutToShare>) -> Reply<Checked> {
+    Ok(Json(doubts::look(&mine.account, &what?.0).await?))
+}
+
+async fn answer_doubt(mine: Mine, Path(id): Path<Uuid>, chose: Sent<AfterDoubt>) -> Reply<()> {
+    if doubts::answer(&mine.account, id, chose?.0).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 
 /// Somebody wants to know now, so it does not matter what time it is or how much was suggested today.

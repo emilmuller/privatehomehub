@@ -21,7 +21,11 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::oneshot, time::timeout};
 use uuid::Uuid;
 
-use crate::{Messages, MessagesError, Result, Sender, between::By, hub_key};
+use crate::{
+    Messages, MessagesError, Result, Sender,
+    between::{By, MOST_PEOPLE},
+    hub_key,
+};
 
 /// Even somebody who says nothing sends something every few seconds. After this long, they are gone.
 const SILENCE: Duration = Duration::from_secs(30);
@@ -283,7 +287,7 @@ impl Messages {
 
     /// Asks another home which calls go on there.
     pub(crate) async fn learn_calls(&self, home: Uuid) -> Result<()> {
-        let calls: Vec<GoingCall> = self.0.homes.get(home, "/chats/calls").await?;
+        let calls: Vec<GoingCall> = self.0.homes.list(home, "/chats/calls", MOST_PEOPLE).await?;
         for call in &calls {
             if matches!(self.keeper(call.chat).await, Err(MessagesError::NotFound)) {
                 // It called before this hub heard of the chat.

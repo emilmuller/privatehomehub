@@ -1,7 +1,5 @@
 //! What the AI keeps doing for whoever is signed in: a field to write it down in their own words, and what came of it.
 
-mod words;
-
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -15,12 +13,13 @@ use hub_client::{
     protocol::ai::{AiEvent, ConversationState, NewTask, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, StyledText, badge, go_on_with, progress_ring, row, smooth, switch,
+    ActiveStyle, Button, Card, Icon, Kind, StyledText, badge, go_on_with, progress_ring, region, row, smooth, switch,
 };
-use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use hub_views::tasks as words;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::edges};
+use crate::{assistant::Assistant, jobs::edges, saved::SavedList};
 
 /// More of what a task did only shows on request.
 const AT_FIRST: usize = 4;
@@ -90,6 +89,16 @@ impl Tasks {
         }
     }
 
+    /// Shows the details of this one, above all others, also if it is over.
+    pub fn show(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        (self.opened, self.shows_all) = (Some(id), false);
+        match &mut self.all {
+            Loaded::Ready(all) if all.iter().any(|task| task.id == id) => all.sort_by_key(|task| task.id != id),
+            _ => self.load(cx),
+        }
+        cx.notify();
+    }
+
     /// How many are not paused.
     pub fn running(&self) -> usize {
         self.all.ready().map_or(0, |all| all.iter().filter(|task| task.enabled).count())
@@ -104,14 +113,18 @@ impl Tasks {
         let ai = Account::session(cx).ai();
         // While somebody looks at the list, everything stays where it is, so that no press hits what has just moved there.
         let places: Option<Vec<Uuid>> = self.all.ready().map(|all| all.iter().map(|task| task.id).collect());
-        let about = self.about;
+        let (about, opened) = (self.about, self.opened);
         let all = async move {
             let mut all = ai.schedules().await?;
-            all.retain(|task| is_shown(task) && about.is_none_or(|kind| task.about.iter().any(|one| one == kind)));
+            all.retain(|task| {
+                opened == Some(task.id)
+                    || is_shown(task) && about.is_none_or(|kind| task.about.iter().any(|one| one == kind))
+            });
             in_order(&mut all);
             if let Some(places) = places {
-                // What somebody has just written down begins right below the field.
-                let place = |task: &Schedule| if task.is_ready { places.len() + 1 } else { 0 };
+                // What somebody has just written down begins right below the field, and so does what they came for.
+                let is_wanted = |task: &Schedule| !task.is_ready || opened == Some(task.id);
+                let place = |task: &Schedule| if is_wanted(task) { 0 } else { places.len() + 1 };
                 all.sort_by_key(|task| {
                     places.iter().position(|id| *id == task.id).map_or_else(|| place(task), |place| place + 1)
                 });
@@ -380,7 +393,7 @@ impl Tasks {
             Some(problem) => problem.clone(),
             None if is_busy => "Setting up…".into(),
             None if is_done => format!("Done {}", task.last_at.map(ago).unwrap_or_default()),
-            None => words::when(task, Timestamp::now()),
+            None => words::when(task, &ZonedDateTime::now(), region()),
         };
         let this = cx.weak_entity();
         // It is on as soon as it is set up, and there is nothing to turn off when it is done.
@@ -530,7 +543,7 @@ impl Tasks {
                     .items_center()
                     .gap(px(8.))
                     .children(buttons)
-                    .child(costs.child(words::worked(task))),
+                    .child(costs.child(words::worked(task, &ZonedDateTime::now(), region()))),
             )
             .into_any_element()
     }
@@ -542,11 +555,7 @@ impl Tasks {
         let (id, number) = (run.conversation, run.conversation.as_u64_pair().1);
         let is_working = run.state == ConversationState::Working;
         let summary = if is_working { "Working…" } else { run.summary.as_str() };
-        let changes = match run.did.len() {
-            0 => String::new(),
-            1 => " · 1 change".into(),
-            count => format!(" · {count} changes"),
-        };
+        let changes = words::changes(run).map(|changes| format!(" · {changes}")).unwrap_or_default();
         let undone = if run.undone { " · Undone" } else { "" };
         let undo = run.can_undo.then(|| {
             let undo = Button::new(("undo", number), "Undo").icon(Icon::Undo).small();
@@ -557,6 +566,8 @@ impl Tasks {
             div().flex_none().child(undo)
         });
         let stayed = self.stayed.get(&id).cloned();
+        let saved = (!run.saved.is_empty())
+            .then(|| div().mt(px(3.)).child(SavedList::new(("run-saved", number), &run.saved).short()));
         let words = div()
             .flex_1()
             .min_w_0()
@@ -568,6 +579,7 @@ impl Tasks {
                     .child(summary.to_owned()),
             )
             .child(div().text_caption(&style).child(format!("{}{changes}{undone}", ago(run.at))))
+            .children(saved)
             .children(stayed.map(|words| div().text_caption(&style).text_color(c.waiting_text).child(words)));
         div()
             .id(("run", number))

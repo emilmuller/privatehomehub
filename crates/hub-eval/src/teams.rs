@@ -9,7 +9,7 @@ use jiff::{
 
 use crate::{
     alone::event,
-    tasks::{agenda, says, today},
+    tasks::{days, says, today},
     world::World,
 };
 
@@ -483,7 +483,7 @@ async fn a_house_for_the_holidays(world: &mut World) -> anyhow::Result<()> {
          It needs a fenced garden, must not be more than three hours by car from Oslo, and may cost 20 000 kroner at most, with \
          everything that we have to pay, and with bed linen for all of us. Which of these should we take?\n\n{}\n\nBegin your \
          answer with the name of the one that you would take. Then tell me for each of the five what our week costs in all, \
-         and what speaks against the others.",
+         also with the dog where it couldn't come, and what speaks against the others.",
         addresses.join("\n")
     );
     let answer = world.ask(&question).await?;
@@ -494,7 +494,8 @@ async fn a_house_for_the_holidays(world: &mut World) -> anyhow::Result<()> {
         world.check_saw(&format!("{name} costs {costs}"), plain.contains(&costs.to_string()), &everything);
     }
     let first: String = ending.chars().take(150).collect();
-    let right = PLACES.iter().filter(|place| says(&first, place.name)).map(|place| place.but).next();
+    let named = PLACES.iter().filter_map(|place| Some((first.find(place.name)?, place.but)));
+    let right = named.min_by_key(|(at, _)| *at).map(|(_, but)| but);
     world.check_saw("takes the only one that fits", right == Some(None), &first);
     for Place { name, but, .. } in PLACES {
         let Some(but) = but else { continue };
@@ -582,15 +583,21 @@ async fn one_step_after_another(world: &mut World) -> anyhow::Result<()> {
     );
     world.ask(&question).await?;
     let day = sundays[2];
-    let all = agenda(world, february, february.last_of_month()).await?;
-    let ours: Vec<_> = all.iter().filter(|event| says(event, "glass") || says(event, "grandma")).collect();
-    let saw = format!("{ours:?}");
-    world.check_saw("makes one event", ours.len() == 1, &saw);
-    let ours = ours.first().map(|event| event.to_string()).unwrap_or_default();
+    let all = days(world, february, february.last_of_month()).await?;
+    let ours: Vec<_> =
+        all.iter().filter(|event| says(&event.title, "glass") || says(&event.title, "grandma")).collect();
+    world.check_saw("makes one event", ours.len() == 1, format!("{ours:?}"));
+    // Its notes are only in the event itself.
+    let ours = match ours.first().and_then(|event| event.event) {
+        Some(id) => serde_json::to_string(&world.emil.event(id).await?.details)?,
+        None => String::new(),
+    };
+    let saw = ours.clone();
     world.check_saw(&format!("finds {day}"), ours.contains(&day.to_string()), &saw);
     world.check_saw("leaves with the right bus", ours.contains("T10:55"), &saw);
     world.check_saw("is back when the bus is", ours.contains("T19:05"), &saw);
-    world.check_saw("knows when lunch is", ours.contains("13:00"), &saw);
-    world.check_saw("takes the tour after lunch", ours.contains("15:00"), &saw);
+    let has_one = |times: &[&str]| times.iter().any(|time| says(&ours, time));
+    world.check_saw("knows when lunch is", has_one(&["13:00", "13.00", "1 pm", "1:00 pm"]), &saw);
+    world.check_saw("takes the tour after lunch", has_one(&["15:00", "15.00", "3 pm", "3:00 pm"]), &saw);
     Ok(())
 }

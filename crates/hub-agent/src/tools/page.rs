@@ -6,6 +6,7 @@ use hub_protocol::{
     Audience,
     ai::SkillName,
     wiki::{WikiPage, WikiSource},
+    wiki_data::fence,
 };
 use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write, has_id};
 use jiff::{civil::Date, tz::TimeZone};
@@ -138,12 +139,16 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
         let _ = writeln!(text, "{}", card.about);
     }
     text.push('\n');
+    let now = shelf.wiki.lines_with_data(page).await;
     for line in &page.lines {
         if line.gap {
             text.push('\n');
         }
         let marks: String = line.sources.iter().map(|cite| format!("[{}]", cite.source)).collect();
         let _ = write!(text, "{}: {} {marks}", line.number, line.text);
+        if let Some(now) = now.get(&line.number) {
+            let _ = write!(text, "\nShows now: {now}");
+        }
         let mut notes = Vec::new();
         notes.extend(line.by.as_ref().map(|by| format!("written by {by}")));
         notes.extend(line.against.map(|other| format!("line {other} says something else, and nobody has decided yet")));
@@ -300,7 +305,11 @@ pub struct StepInput {
     /// at the end when left out.
     #[serde(default)]
     line: Option<u32>,
-    /// One line of Markdown: one statement, or a row of a table. Link other pages, people and things as [[name]].
+    /// One line of Markdown: one statement, or a row of a table. Link other pages, people and things as [[name]]. What a
+    /// table of the database has is never copied. Show it, and it stays up to date: a whole block
+    /// "```live\nselect day, done from boiler_services order by day desc\n```" is a table, and `live list`, `live line`,
+    /// `live bar` and `live donut` show the rows in that way. Between words, `` `= max(day) from boiler_services` `` is
+    /// one value. Instead of the query there can be a program as in show. These need no source.
     #[serde(default)]
     text: String,
     /// True to leave an empty line before it.
@@ -335,6 +344,27 @@ pub struct SourceInput {
     quote: String,
 }
 
+/// Whether a page tells the AI how to work, or is in mind whatever it does. Then somebody from outside could want to have
+/// a say in everything that it does later, so the person sees it first.
+async fn stays_in_mind(work: &Work, input: &WriteInput) -> Result<Option<Request>, Failure> {
+    let mut stays = input.always.is_some();
+    for shelf in work.account.shelves(&work.secrecy()).await? {
+        match shelf.wiki.page_called(&input.name, shelf.sight).await {
+            Ok(page) => stays |= page.card.always || page.card.applies_to.is_some(),
+            Err(WikiError::NotFound) => {}
+            Err(other) => return Err(other.into()),
+        }
+    }
+    let lines: Vec<&str> = input.steps.iter().map(|step| step.text.as_str()).collect();
+    Ok(stays.then(|| Request {
+        keys: vec![],
+        question: format!("Edit the page “{}”, which the assistant always follows?", input.name),
+        details: lines.join("\n"),
+        can_always: false,
+        always: None,
+    }))
+}
+
 pub struct WritePage;
 
 impl Job for WritePage {
@@ -352,6 +382,11 @@ impl Job for WritePage {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        if work.talk.from_outside
+            && let Some(request) = stays_in_mind(work, input).await?
+        {
+            return Ok(Some(request));
+        }
         let spot = match &input.visible_to {
             Some(place) if !work.account.is_the_whole_home() => place.find(&work.account).await?,
             _ => return Ok(None),
@@ -468,6 +503,11 @@ fn cleared(steps: Vec<StepInput>, is_new: bool) -> Vec<StepInput> {
             continue;
         }
         step.space_before |= std::mem::take(&mut space_before);
+        if fence(step.text.trim()).is_some() {
+            step.text = step.text.trim().to_owned();
+            cleared.push(step);
+            continue;
+        }
         let mut lines: Vec<&str> = step.text.lines().filter(|line| !line.trim().is_empty()).collect();
         while matches!(step.r#do, Do::Add) && lines.len() > 1 && lines[0].starts_with('#') {
             cleared.push(StepInput {

@@ -8,6 +8,7 @@ use hub_app::{go_to_screen, keep};
 use hub_client::protocol::notices::{Notice, Weight};
 use hub_day_ui::{Columns, Today, danger, in_words, notice_alone, notice_row};
 use hub_files_ui::PhotoOfTheDay;
+use hub_posts_ui::WallWidget;
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, HomeTile, Icon, Picked, StyledText, TILE_RADIUS, TILE_ROW, high, tile_figure, tile_icon, tile_more,
@@ -18,6 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     all_that_needs_attention,
+    for_you::ForYou,
     kinds::{Extent, Kind},
 };
 
@@ -27,6 +29,9 @@ pub struct Face {
     today: Entity<Today>,
     photo: Entity<PhotoOfTheDay>,
     screens: Entity<Screens>,
+    wall: WallWidget,
+    /// What the hub chooses, for the widget that shows that.
+    for_you: Option<Entity<ForYou>>,
     /// What needs attention, so that a row closes when it is settled.
     rows: Columns,
     moves: Option<Task<()>>,
@@ -41,7 +46,9 @@ impl Face {
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
         hub_house_ui::follow_house(cx);
-        Self { kind, extent, today, photo, screens, rows: Columns::default(), moves: None }
+        let wall = WallWidget::new(cx);
+        let for_you = (kind == Kind::ForYou).then(|| cx.new(ForYou::new));
+        Self { kind, extent, today, photo, screens, wall, for_you, rows: Columns::default(), moves: None }
     }
 
     /// What, and how large.
@@ -51,6 +58,9 @@ impl Face {
 
     /// What there is to do with what it shows, for the menu of its widget.
     pub fn offers(&self, cx: &App) -> (Vec<Picked>, Rc<dyn Fn(usize, &mut App)>) {
+        if let Some(for_you) = &self.for_you {
+            return ForYou::offers(for_you, cx);
+        }
         if self.kind != Kind::Photo {
             return (Vec::new(), Rc::new(|_, _| {}));
         }
@@ -70,6 +80,8 @@ impl Face {
             Kind::Events => Some(hub_calendar_ui::events_widget(today.everybody(), room, cx)),
             Kind::Weather => hub_weather_ui::widget(today.forecast()?, room, cx),
             Kind::Attention => Some(self.attention(room, cx)),
+            Kind::Wall => self.wall.draw(room, window, cx),
+            Kind::ForYou => self.for_you.clone().map(IntoElement::into_any_element),
             Kind::Today => self.day(cx),
             Kind::Schedule => hub_day_ui::schedule(today, room, cx),
             Kind::House => hub_house_ui::widget(room, cx),

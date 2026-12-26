@@ -15,14 +15,18 @@ mod children;
 mod claims;
 mod clock;
 mod computers;
+mod consents;
 mod context;
 mod deeds;
+mod doubts;
 mod engines;
 mod finds;
 mod folder;
 mod groups;
 mod guides;
+mod handling;
 mod happenings;
+mod helpers;
 mod hidden;
 mod ideas;
 mod initiative;
@@ -41,6 +45,7 @@ mod programs;
 mod projects;
 mod recorder;
 mod routes;
+mod saved;
 mod secrecy;
 mod settings;
 mod show;
@@ -61,6 +66,7 @@ mod writing;
 
 pub use chat::{Kind, Member, OtherAi, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
+pub use handling::Arrival;
 pub use happenings::Happening;
 pub use journal::Occasion;
 pub use mcp::AREA;
@@ -94,8 +100,8 @@ use hub_notice::Notices;
 use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
-    Device, Era, PersonSummary,
-    ai::{Absence, AiChoice, AiTrouble, AiUse},
+    Audience, Device, Era, PersonSummary,
+    ai::{Absence, AiChoice, AiMaySee, AiSees, AiTrouble, AiUse},
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
@@ -105,6 +111,7 @@ use uuid::Uuid;
 
 use account::{Account, Space, WorksFor, lock};
 use books::Books;
+use consents::{Consents, Whose};
 use engines::Engines;
 use groups::{Group, Groups};
 use post::Post;
@@ -186,6 +193,8 @@ pub struct Shared {
     era: Era,
     settings: Settings,
     spending: Spending,
+    /// What the AI may look at without being asked to.
+    consents: Consents,
     /// The models that people brought for themselves.
     own: own::Shelf,
     standins: Standins,
@@ -341,11 +350,11 @@ impl Shared {
         job: &'static str,
         occasion: &Occasion,
         system: &str,
-        question: String,
+        question: Message,
     ) -> Result<String, AskError> {
         const MOST: u32 = 6000;
         const MOST_THINKING: u32 = 3000;
-        let messages = [Message::user(question)];
+        let messages = [question];
         let request = |max_thinking| Request {
             system,
             messages: &messages,
@@ -412,6 +421,7 @@ impl Agents {
         let shared = Shared {
             era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
+            consents: Consents::open(setup.settings_file.with_file_name("ai-consents.json")),
             seal: Seal::new(setup.safe.clone()),
             own: own::Shelf::new(folder, setup.safe.clone(), setup.accounts, !setup.only_public_web)?,
             settings: Settings::open(setup.settings_file.clone(), setup.safe, settings::OF_THE_HOME)?,
@@ -527,6 +537,19 @@ impl Agents {
         self.0.shared.settings.has_models()
     }
 
+    /// Who runs the models that may read something for this person, such as `Anthropic`. Those at home are left out, because
+    /// nothing leaves the home on the way to them.
+    pub async fn sends_to(&self, user: Uuid, person: Uuid) -> anyhow::Result<Vec<String>> {
+        let wishes = self.account(user, person).await?.wishes().await?;
+        let mut all: Vec<String> = Vec::new();
+        for one in AiUse::ALL.into_iter().flat_map(|what| self.0.shared.settings.line(what, &wishes)) {
+            if !one.choice.at_home && !all.contains(&one.choice.provider) {
+                all.push(one.choice.provider);
+            }
+        }
+        Ok(all)
+    }
+
     /// What all parts of the hub noticed for somebody, the AI among them.
     pub fn notices(&self) -> &Notices {
         &self.0.shared.notices
@@ -550,23 +573,91 @@ impl Agents {
             .await
     }
 
-    /// The same about photos. They are those of one person, or without one of everybody at home or a group.
+    /// The same about photos of `whose`. That is one person, who comes with their account, or a group or everybody at home.
+    /// Nothing is sent unless they have allowed it.
     pub async fn ask_about_photos(
         &self,
-        who: Option<(Uuid, Uuid)>,
+        (whose, who): (Whose, Option<(Uuid, Uuid)>),
         occasion: &Occasion,
         system: &str,
         tools: &[ToolDefinition],
         messages: &[Message],
     ) -> Result<Answered, AskError> {
-        let line = self.line_for(who, AiUse::Photos).await?;
+        let line = self.line_that_sees(AiSees::Photos, whose, who).await?;
         self.ask_once(line, occasion, Request { system, tools, messages, job: "photos", ..Request::default() }).await
     }
 
-    /// Who looks at the photos of this person, or of everybody, and what that costs. Nothing if there is no price.
-    pub async fn looks_at_photos(&self, who: Option<(Uuid, Uuid)>) -> Option<(AiChoice, Option<Price>)> {
-        let first = self.line_for(who, AiUse::Photos).await.ok()?.into_iter().next()?;
+    /// Who looks at these photos, and what that costs. None if nobody may, and no price if it costs nothing.
+    pub async fn looks_at_photos(
+        &self,
+        (whose, who): (Whose, Option<(Uuid, Uuid)>),
+    ) -> Option<(AiChoice, Option<Price>)> {
+        let first = self.line_that_sees(AiSees::Photos, whose, who).await.ok()?.into_iter().next()?;
         Some((first.choice, Price::of(&first.model)))
+    }
+
+    /// The models that may look at something that nobody shows them right now.
+    async fn line_that_sees(
+        &self,
+        what: AiSees,
+        whose: Whose,
+        who: Option<(Uuid, Uuid)>,
+    ) -> Result<Vec<Candidate>, AskError> {
+        let mut line = self.line_for(who, what.is_for()).await?;
+        let may = |one: &Candidate| self.0.shared.consents.allows(what, whose, &one.choice);
+        // When the one that people know of may not, another one that steps in for it does not either.
+        if !line.first().is_some_and(may) {
+            return Err(AskError::NoModel);
+        }
+        line.retain(may);
+        Ok(line)
+    }
+
+    /// Whether the AI may look at everything of `whose` that there is to ask about. Says nothing about who decides it.
+    async fn may_see(&self, whose: Whose, who: Option<(Uuid, Uuid)>) -> Vec<AiMaySee> {
+        let mut all = Vec::new();
+        for what in AiSees::ALL {
+            let line = self.line_for(who, what.is_for()).await.unwrap_or_default();
+            let (model, price) = line.into_iter().next().map(|one| (one.choice, Price::of(&one.model))).unzip();
+            let consents = &self.0.shared.consents;
+            let (allowed, asks) = model.as_ref().map_or((false, false), |model| {
+                let allowed = consents.allows(what, whose, model);
+                (allowed, !allowed && consents.answer(what, whose, model).is_none())
+            });
+            let most = match what {
+                AiSees::Photos => price.flatten().map(|_| hub_files::FREELY),
+                AiSees::Other => None,
+            };
+            let space = match (whose, who) {
+                (_, Some(_)) => Audience::Private,
+                (Some(circle), None) => Audience::Circle(circle),
+                (None, None) => Audience::Home,
+            };
+            all.push(AiMaySee { what, space, model, allowed, asks, yours: true, most });
+        }
+        all
+    }
+
+    /// Lets somebody choose other models. Whoever goes to another provider agrees that it looks at what the last one was
+    /// allowed to look at, because they choose who that is. For everybody else that provider is a new one.
+    async fn choosing<T, E>(
+        &self,
+        (whose, who): (Whose, Option<(Uuid, Uuid)>),
+        person: Uuid,
+        choose: impl Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
+        let consents = &self.0.shared.consents;
+        let said_yes = |one: &AiMaySee| {
+            one.model.as_ref().is_some_and(|model| consents.answer(one.what, whose, model) == Some(true))
+        };
+        let before: Vec<_> = self.may_see(whose, who).await.into_iter().filter(said_yes).map(|one| one.what).collect();
+        let done = choose.await?;
+        for now in self.may_see(whose, who).await.iter().filter(|one| before.contains(&one.what) && !said_yes(one)) {
+            if let Err(error) = consents.set((now.what, whose), true, now.model.as_ref(), person) {
+                tracing::error!("Cannot keep what the AI may look at, so people are asked again: {error}");
+            }
+        }
+        Ok(done)
     }
 
     async fn line_for(&self, who: Option<(Uuid, Uuid)>, what: AiUse) -> Result<Vec<Candidate>, AskError> {
@@ -608,7 +699,7 @@ impl Agents {
         // Searching the web would tell others what is in the request.
         let alone = |one: Candidate| Candidate { model: Model { web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let answer = self.0.shared.few_words(&line, "few words", occasion, system, facts).await;
+        let answer = self.0.shared.few_words(&line, "few words", occasion, system, Message::user(facts)).await;
         answer.ok().filter(|text| !text.is_empty())
     }
 

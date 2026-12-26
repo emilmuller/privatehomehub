@@ -19,7 +19,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, Close, Field, Icon, Kind, Notice, Peek, Picked, StyledText, Tone, close_dialog,
-    dialog_buttons, menu, open_dialog, smooth,
+    dialog_buttons, menu, open_dialog, region, smooth,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
@@ -135,7 +135,8 @@ fn letterhead(mail: &Letterhead, window: &mut Window, cx: &mut App) -> AnyElemen
         let color = if mail.is_proven == Some(false) { c.critical } else { c.text_tertiary };
         line(Icon::Shield, color, checked(mail.is_proven, &mail.from.address))
     });
-    let at = TimeZone::system().to_datetime(mail.at).strftime("%A %-d %B %Y at %H:%M").to_string();
+    let at = TimeZone::system().to_datetime(mail.at);
+    let at = format!("{} at {}", at.strftime("%A %-d %B %Y"), region().time(at.time()));
     div()
         .id("letterhead")
         .w(px(400.))

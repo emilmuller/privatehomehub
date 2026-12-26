@@ -91,6 +91,12 @@ impl Groups {
         Ok(self.private_homes.open(id).await?.into())
     }
 
+    /// The database of someone in a chat, by their account, to write down what they said themselves. Nothing that is in
+    /// there may ever get into the chat.
+    pub async fn of_member(&self, account: Uuid) -> Result<Home, HomeError> {
+        Ok(self.private_homes.open(account).await?.home)
+    }
+
     /// What each of them is called.
     pub async fn names(&self) -> Result<Names, HomeError> {
         let groups = self.all();
@@ -191,20 +197,11 @@ impl Named {
     }
 
     fn for_people(&self) -> String {
-        let others = listed(&self.others);
+        let others = hub_words::listed(&self.others);
         match &self.name {
             Some(name) if others.is_empty() => name.clone(),
             Some(name) => format!("{name} ({others})"),
             None => others,
         }
-    }
-}
-
-/// Such as "Alice, Emma and Rose".
-pub fn listed(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [only] => only.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
 }

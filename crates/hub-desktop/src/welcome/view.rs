@@ -8,6 +8,7 @@ use gpui_kit::{
 };
 use hub_client::{
     Error, Hub,
+    here::Start,
     protocol::{LinkDetails, LinkPurpose},
 };
 use hub_ui::{
@@ -17,13 +18,13 @@ use hub_ui::{
 
 use hub_app::words::{and, explain};
 
-use super::{Ask, Step, Strength, Welcome, start::Start};
+use super::{Ask, Step, Strength, Welcome};
 use crate::{
     NAME,
     code::ChooseCode,
     hub_details::hub_details,
     passkeys,
-    remember::{Known, Person, WayIn},
+    remember::{Known, Person, WayIn, about_way_in, choose_way_in},
 };
 
 impl Render for Welcome {
@@ -292,6 +293,10 @@ impl Welcome {
             } else if self.left_new_hub().is_some_and(|new| new.key() == hub.key()) {
                 let go_back = cx.listener(|this, _, window, cx| this.go_back(window, cx));
                 Door::new(("door", index), "New hub", "On this computer").on_click(go_back)
+            } else if hub_client::local_hub() == Some(hub.key()) && Self::can_make_hub() {
+                // Installing it again brings its link, and only an administrator can do that.
+                let take = cx.listener(|this, _, window, cx| this.go_to(Step::Here, window, cx));
+                Door::new(("door", index), "New hub", "On this computer").on_click(take)
             } else if let Some(address) = hub.address().filter(|_| Self::can_make_hub()) {
                 // Whoever can sign in to its computer owns it, so that works as well as the link.
                 let take = cx.listener(move |this, _, window, cx| this.take_over(&address, window, cx));
@@ -376,8 +381,8 @@ impl Welcome {
     fn account(&self, details: &LinkDetails, title: String, text: String, cx: &mut Context<Self>) -> Div {
         let asks = self.asks();
         let action = if details.purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
-        let first_names: Vec<_> = details.managed_by.iter().filter_map(|name| name.split_whitespace().next()).collect();
-        let managers = and(&first_names);
+        let first_names = details.managed_by.iter().filter_map(|name| name.split_whitespace().next());
+        let managers = and(first_names);
         let (managed, lost) = match &managers {
             None => (None, "Nobody can recover your password for you, so keep it safe.".to_owned()),
             Some(managers) => (
@@ -579,7 +584,9 @@ impl Welcome {
                 .flex_col()
                 .gap(px(6.))
                 .child(div().text_label(&style).child("Next time on this computer"))
-                .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
+                .child(
+                    div().flex().child(choose_way_in(self.way_in, move |way_in, window, cx| pick(&way_in, window, cx))),
+                )
         } else {
             let before = self.who.as_ref().map(|known| known.person.way_in);
             let otherwise = before.filter(|way_in| *way_in != WayIn::Open).unwrap_or(WayIn::Password);
@@ -588,7 +595,12 @@ impl Welcome {
                 pick(if stays { &WayIn::Open } else { &otherwise }, window, cx)
             }))
         };
-        div().flex().flex_col().gap(px(6.)).child(choice).child(div().text_caption(&style).child(self.way_in.words()))
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(choice)
+            .child(div().text_caption(&style).child(about_way_in(self.way_in)))
     }
 
     pub(super) fn field(&self, ask: Ask, label: &'static str) -> Field {

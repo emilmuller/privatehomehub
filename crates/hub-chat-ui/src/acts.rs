@@ -8,12 +8,13 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, Image, ImageFormat, ObjectFit, RenderImage, SharedString, Window, div, img,
     px,
 };
-use hub_app::{Account, online};
+use hub_app::{Account, online, words::listed};
 use hub_client::protocol::ai::{
     Made,
     record::{Act, Did, Kept, Record, WebPage},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, dialog_content, open_beside};
+use hub_views::conversation::{Step, StepKind, StepState, in_the_past};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -24,7 +25,6 @@ use crate::{
     made::price,
     model_input::{self, Of},
     preview::for_screen,
-    talk::{Step, StepKind, StepState, in_the_past},
 };
 
 /// What a search shows before somebody wants all of it.
@@ -43,7 +43,7 @@ pub fn words(act: &Act) -> Option<SharedString> {
         Did::Searched { queries, .. } if queries.is_empty() => "Searching the web".into(),
         Did::Searched { queries, .. } => {
             let queries: Vec<String> = queries.iter().map(|query| format!("“{query}”")).collect();
-            format!("Searching for {}", list(&queries))
+            format!("Searching for {}", listed(&queries))
         }
         Did::Opened { page, .. } if page.title.is_empty() => format!("Opening {}", address(page)),
         Did::Opened { page, .. } => format!("Opening “{}”", page.title),
@@ -82,7 +82,7 @@ fn found(pages: &[WebPage]) -> SharedString {
         sites.truncate(NAMED);
         sites.push(format!("{more} other sites"));
     }
-    format!("Found {} on {}", counted(pages.len(), "page"), list(&sites)).into()
+    format!("Found {} on {}", counted(pages.len(), "page"), listed(&sites)).into()
 }
 
 pub fn last_line(text: &str) -> Option<SharedString> {
@@ -120,14 +120,6 @@ pub fn time(milliseconds: u64) -> String {
         () if seconds < 90. => format!("{seconds:.0} s"),
         () if seconds < 3600. => format!("{:.0} min {:02.0} s", (seconds / 60.).floor(), (seconds % 60.).floor()),
         () => format!("{:.0} h {:.0} min", (seconds / 3600.).floor(), (seconds % 3600. / 60.).floor()),
-    }
-}
-
-/// `a, b and c`.
-fn list(all: &[String]) -> String {
-    match all {
-        [before @ .., last] if !before.is_empty() => format!("{} and {last}", before.join(", ")),
-        all => all.concat(),
     }
 }
 
@@ -436,7 +428,7 @@ fn draw_still(
         .rounded(radius)
         .overflow_hidden()
         .border_1()
-        .border_color(c.card_border)
+        .border_color(c.edge)
         .bg(c.subtle_hover)
         .cursor_pointer()
         .hover(|this| this.border_color(c.accent_text))
@@ -517,21 +509,21 @@ impl Headline {
             let all: Vec<String> = all.into_iter().flatten().collect();
             (!all.is_empty()).then(|| all.join(" · ").into())
         };
-        let thought = |step: &Step| last_line(&step.output).filter(|line| *line != step.title);
+        let thought = |step: &Step| last_line(&step.output).filter(|line| **line != *step.title);
         match (runs, did.last()) {
             (Some(step), _) if step.kind != StepKind::Thinking => Self {
-                words: step.words(),
+                words: step.words().into(),
                 facts: joined([more, running(step.began).map(Into::into)]),
                 now: now(&step.record),
             },
             // What it did last stays there while it thinks, because words that come and go only disturb.
             (Some(step), Some(last)) => {
-                let now = thought(step).unwrap_or_else(|| step.title.clone());
+                let now = thought(step).unwrap_or_else(|| step.title.clone().into());
                 let now = [Some(now), running(step.began)].into_iter().flatten().collect::<Vec<_>>();
-                Self { words: last.words(), facts: facts(&did), now: Some(now.join(" · ").into()) }
+                Self { words: last.words().into(), facts: facts(&did), now: Some(now.join(" · ").into()) }
             }
-            (Some(step), None) => Self { words: step.words(), facts: running(step.began), now: thought(step) },
-            (None, Some(last)) => Self { words: last.words(), facts: facts(&did), now: None },
+            (Some(step), None) => Self { words: step.words().into(), facts: running(step.began), now: thought(step) },
+            (None, Some(last)) => Self { words: last.words().into(), facts: facts(&did), now: None },
             (None, None) => Self { words: "Thought process".into(), ..Self::default() },
         }
     }

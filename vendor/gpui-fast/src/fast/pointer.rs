@@ -6,7 +6,9 @@
 //! bar buttons on X11). Hit testing ignores the last position from the exit
 //! until the next pointer event, so those hitboxes stop showing as hovered.
 
-use crate::{DispatchPhase, FileDropEvent, Frame, HitTest, MouseExitEvent, PlatformInput, Window};
+use crate::{
+    App, DispatchPhase, FileDropEvent, Frame, HitTest, MouseExitEvent, PlatformInput, Window,
+};
 
 /// Records whether `event` moves the pointer out of the window or back in.
 pub(crate) fn note_input(window: &mut Window, event: &PlatformInput) {
@@ -19,6 +21,14 @@ pub(crate) fn note_input(window: &mut Window, event: &PlatformInput) {
         | PlatformInput::FileDrop(FileDropEvent::Exited | FileDropEvent::Ended) => {}
         _ => window.fast_pointer_outside = false,
     }
+}
+
+/// The pointer came to the window or left it. It does so all the time, also between a page and its title bar, so only the
+/// views that read [`Window::is_window_hovered`] are built again, and not the whole window as upstream does.
+pub(crate) fn came_or_went(is_here: bool, window: &mut Window, cx: &mut App) {
+    window.hovered.set(is_here);
+    cx.ambient_changed::<crate::fast::dependencies::ambient::Hovered>();
+    crate::fast::retained::draw_next_frame(window);
 }
 
 /// Hit tests `frame` at the pointer, or nothing while the pointer is outside.

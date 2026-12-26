@@ -2,13 +2,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, Hsla, Pixels, Size, Window, div, point, px, relative};
-use hub_calendar_ui::{
-    Plan, Tint,
-    board::{about, span},
-    day, open_event, show_family,
-};
+use hub_calendar_ui::{Plan, Tint, board::about, day, open_event, show_family};
 use hub_client::protocol::{Person, calendar::Look};
 use hub_ui::{ActiveStyle, Avatar, HomeTile, StyledText, region, tile_name};
+use hub_views::hours::span;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -63,7 +60,7 @@ fn plans(today: &Today, cx: &App) -> Vec<(Plan, (f32, f32))> {
     let plans = today.everybody().read(cx).on(day, cx).unwrap_or_default().into_iter().map(Plan::covered);
     let plans = plans.filter(|plan| !plan.is_mark && plan.occurrence.look == Look::Event);
     let plans = plans.map(|plan| {
-        let when = span(day, &plan, now.time_zone());
+        let when = span(day, &plan.occurrence, now.time_zone());
         (plan, when)
     });
     plans.filter(|(_, (from, until))| until - from < 24.).collect()
@@ -188,7 +185,7 @@ fn shine(color: Hsla, reach: f32) -> BoxShadow {
 /// Where it is now, as in the calendar.
 fn mark(across: f32, cx: &App) -> Div {
     const DOT: Pixels = px(8.);
-    let color = cx.style().colors.critical;
+    let color = cx.style().colors.today;
     let dot = div().absolute().top_0().left_0().size(DOT).rounded_full().bg(color);
     let line = div().absolute().top_0().bottom_0().left((DOT - px(2.)) / 2.).w(px(2.)).rounded_full().bg(color);
     div().absolute().left(relative(across)).top(-DOT / 2.).bottom_0().ml(-DOT / 2.).w(DOT).child(line).child(dot)

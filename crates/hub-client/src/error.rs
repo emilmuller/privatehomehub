@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use hub_protocol::{Problem, ProblemCode};
+use hub_words::capital;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -38,6 +39,61 @@ pub enum Error {
 }
 
 impl Error {
+    /// What it means for people, and what they can do about it.
+    pub fn explain(&self) -> String {
+        match self {
+            Error::Unreachable => {
+                "Can't connect to your hub. Check that it's turned on and that this device is online. If you're not at \
+                 home, an administrator has to turn on remote access."
+            }
+            Error::NotTheHub => {
+                "Blocked: this isn't the hub you signed in to. If someone reinstalled the hub, ask them for a new link."
+            }
+            Error::WrongPassword => "Wrong username or password. Try again.",
+            Error::NoCode => "Enter your password.",
+            Error::WrongCode { left: 0 } => "Enter your password. After that, you can use your PIN again.",
+            Error::WrongCode { left: 1 } => "Wrong PIN. 1 try left.",
+            Error::WrongCode { left } => return format!("Wrong PIN. {left} tries left."),
+            Error::NoPasskey => "This passkey no longer works with this hub. Sign in with your password.",
+            Error::Passkey(trouble) => match trouble {
+                hub_passkey::Error::Cancelled => "The passkey wasn't used. Try again.",
+                hub_passkey::Error::AlreadyThere => "This device already has a passkey for your account.",
+                hub_passkey::Error::NoSecret if cfg!(windows) => {
+                    "This passkey can't unlock your encrypted data. Install the latest Windows updates, or use a phone or \
+                     a security key."
+                }
+                hub_passkey::Error::NoSecret => "This passkey can't unlock your encrypted data. Use another device.",
+                hub_passkey::Error::Failed(_) => "Couldn't use the passkey. Try again.",
+            },
+            Error::Disk(_) => "Couldn't read or save a file on this device. Check that there's enough free space.",
+            Error::NewVersion(_) => "The app update was damaged and wasn't installed. Your hub will try again later.",
+            Error::Protocol => "The app and the hub have incompatible versions. Update both and try again.",
+            Error::Refused(problem) => match problem.code {
+                ProblemCode::WrongPassword => "Wrong username or password. Try again.",
+                ProblemCode::NoCode => "Enter your password.",
+                ProblemCode::NoPasskey => "This passkey no longer works with this hub. Sign in with your password.",
+                ProblemCode::SlowDown => "Too many attempts. Wait a minute and try again.",
+                ProblemCode::LinkNotValid => "This link has expired or was already used. Ask for a new one.",
+                ProblemCode::UsernameTaken => "This username is taken. Choose another one.",
+                ProblemCode::SignedOut => "You've been signed out on this device. Sign in again.",
+                // The hub says why, in words for people.
+                ProblemCode::NotAllowed
+                | ProblemCode::BadRequest
+                | ProblemCode::WrongKey
+                | ProblemCode::NotSupported => {
+                    let why = capital(problem.title.trim_end_matches('.'));
+                    return format!("{why}.");
+                }
+                ProblemCode::Conflict => "Someone else changed this at the same time. Check it and try again.",
+                ProblemCode::NotFound => "This no longer exists.",
+                ProblemCode::Refused => return problem.title.clone(),
+                ProblemCode::Away => "The other home isn't available right now. Try again later.",
+                ProblemCode::NewNonce | ProblemCode::Internal => "Something went wrong on your hub. Try again.",
+            },
+        }
+        .into()
+    }
+
     /// The hub no longer accepts this device, so the user has to sign in again.
     pub fn is_signed_out(&self) -> bool {
         matches!(self, Self::Refused(problem) if problem.code == ProblemCode::SignedOut)

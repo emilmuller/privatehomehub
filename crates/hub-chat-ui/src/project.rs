@@ -8,7 +8,7 @@ use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Task, WeakEntity, Window, div, px,
 };
-use hub_app::Account;
+use hub_app::{Account, words::short_time};
 use hub_client::protocol::{
     ai::{Computer, Conversation, ConversationKind, ConversationState},
     projects::{NewProject, Project, ProjectChange},
@@ -22,9 +22,9 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
+    access,
     assistant::{Assistant, Trouble},
     composer::WIDEST,
-    days::short_time,
     details::Details,
     hands::{self, Where, places_to_work},
     list::title,
@@ -247,7 +247,7 @@ impl Page {
         let icon = self.details_of(project, window, cx).read(cx).icon.clone();
         let style = cx.style();
         let c = &style.colors;
-        let whose = if project.private { (Icon::Lock, "Private") } else { (Icon::People, "Everyone at home") };
+        let whose = access::of_project(project, cx);
         let name = div()
             .id("project-name")
             .min_w_0()
@@ -263,16 +263,8 @@ impl Page {
             Button::icon_only("project-menu", Icon::More, "More").on_click(cx.listener(
                 move |this, event: &ClickEvent, window, cx| this.project_menu(id, event.position(), window, cx),
             ));
-        let words = div().flex_1().min_w_0().flex().flex_col().child(name).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_caption(&style)
-                .text_color(c.text_secondary)
-                .child(whose.0.size(px(12.)))
-                .child(whose.1),
-        );
+        let whose = div().flex().child(whose.plain());
+        let words = div().flex_1().min_w_0().flex().flex_col().child(name).child(whose);
         div()
             .size_full()
             .flex()

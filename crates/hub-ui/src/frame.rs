@@ -30,7 +30,7 @@ use crate::{
     pull::{pull_edge, stop_pulling},
     spring::{Spring, Springs},
     wide,
-    window::{left_of_window, window_buttons},
+    window::{WindowMenuArea, left_of_window, window_buttons},
     window_glass::{self, page_fill},
 };
 
@@ -730,10 +730,7 @@ const SIDE_FRONT: f32 = 20.;
 
 /// An icon in front of the name of such a row.
 pub fn side_icon(icon: Icon, cx: &App) -> SizedIcon {
-    let style = cx.style();
-    // By night the accent itself is too dark for thin lines.
-    let color = if style.dark { style.colors.accent_text } else { style.colors.accent };
-    icon.size(wide(SIDE_ICON)).flex_none().text_color(color)
+    icon.size(wide(SIDE_ICON)).flex_none().text_color(cx.style().colors.accent_sign)
 }
 
 /// The same with anything of up to 20 pixels in front of the name, such as the color of a label.
@@ -871,6 +868,7 @@ pub fn drag_area() -> impl IntoElement {
         .absolute()
         .inset_0()
         .window_control_area(WindowControlArea::Drag)
+        .offers_window_menu()
         // Windows moves the window by itself. The others want to be asked.
         .when(!cfg!(target_os = "windows"), |this| {
             this.on_background_mouse_down(|event, window, _| {

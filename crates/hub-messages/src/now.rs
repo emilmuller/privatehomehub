@@ -10,6 +10,7 @@ use std::{
 use hub_homes::Parcel;
 use hub_protocol::{HubKey, chats::*};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{Messages, MessagesError, Result, Sender};
@@ -18,14 +19,24 @@ use crate::{Messages, MessagesError, Result, Sender};
 const TOO_LATE: Duration = Duration::from_secs(5);
 /// What waits for one hub at most.
 const MOST: usize = 500;
+/// As JSON, for what this version cannot look into.
+const LARGEST_UNKNOWN: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Now {
     Writing,
     Signal(NewSignal),
-    Position { share: Uuid, position: NewPosition },
-    PositionEnds { share: Uuid },
+    Position {
+        share: Uuid,
+        position: NewPosition,
+    },
+    PositionEnds {
+        share: Uuid,
+    },
+    /// Something from a newer version. Others in the chat may know what it is, so it is passed on.
+    #[serde(untagged)]
+    Unknown(Value),
 }
 
 impl Now {
@@ -149,6 +160,12 @@ impl Messages {
                 self.keep_position(by, chat, *share, &position).await?;
             }
             Now::PositionEnds { share } => self.forget_position(by, chat, *share).await?,
+            Now::Unknown(what) => {
+                self.require_member(by, chat).await?;
+                if what.to_string().len() > LARGEST_UNKNOWN {
+                    return Err(MessagesError::bad("This is too large"));
+                }
+            }
         }
         self.pass_on(by, chat, what, Some(from)).await
     }

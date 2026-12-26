@@ -501,6 +501,7 @@ impl Designed {
             small: small_letters(&style.reading_font, metrics.reading.size, cx).into(),
             line: metrics.measure.as_f32(),
             font: cx.global::<ReadingFont>().name.as_ref().map(|name| Arc::from(name.as_ref())),
+            link: rgb(style.colors.accent_text),
         };
         let paper = self.paper(cx).0;
         Look { width, scale, text: metrics.text, reading, paper, hides_earlier: !self.shows_earlier }
@@ -691,8 +692,7 @@ impl Render for Designed {
             .on_key_down(cx.listener(Self::on_key))
             .children(waiting)
             .child(page.size_full());
-        let frame =
-            div().when(is_sheet, |this| this.rounded(RADIUS).border_1().border_color(c.card_border)).child(sheet);
+        let frame = div().when(is_sheet, |this| this.rounded(RADIUS).border_1().border_color(c.edge)).child(sheet);
         div().w_full().children(hidden).child(frame)
     }
 }

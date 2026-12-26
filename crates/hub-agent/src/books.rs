@@ -7,13 +7,17 @@ use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
 use hub_protocol::{
     Era,
+    access::Saved,
     activity::Sent,
     ai::{
-        AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
+        AiEffort, AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification,
+        WaitsFor,
         computer::{FileChange, Picture},
+        handling::CameFrom,
         record::{Kept, Record},
     },
     screens::Keep,
+    wiki::Topic,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -114,6 +118,9 @@ pub struct Extras {
     /// What it changed, see [`hub_home::changes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deed: Option<Uuid>,
+    /// What it saved, changed or deleted in the hub, and who could see that right afterwards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<Saved>,
     /// What the person said yes to before it ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<String>,
@@ -137,6 +144,27 @@ impl Body {
             | Self::Pause { .. } => String::new(),
         }
     }
+}
+
+/// As JSON for PostgreSQL, which cannot keep a text with the NUL character in it. Code that has `\u0000` written out stays as
+/// it is.
+fn without_nul(what: &impl Serialize) -> Result<String> {
+    fn clean(value: &mut Value) {
+        match value {
+            Value::String(text) => text.retain(|letter| letter != '\0'),
+            Value::Array(all) => all.iter_mut().for_each(clean),
+            Value::Object(all) => all.values_mut().for_each(clean),
+            _ => {}
+        }
+    }
+    let wrong = |error: serde_json::Error| sqlx::Error::Encode(error.into());
+    let text = serde_json::to_string(what).map_err(wrong)?;
+    if !text.contains("\\u0000") {
+        return Ok(text);
+    }
+    let mut value = serde_json::to_value(what).map_err(wrong)?;
+    clean(&mut value);
+    Ok(value.to_string())
 }
 
 /// The words of an answer, with those and the titles of the pieces in it.
@@ -174,6 +202,8 @@ pub struct Talk {
     pub secrecy: Secrecy,
     /// Whether everything that its task sends to someone waits for a yes, also where that is allowed for good.
     pub asks_first: bool,
+    /// The task that this is a part of. Unlike [`Conversation::task`], also for a helper.
+    pub for_task: Option<Uuid>,
     /// The kinds of things that its task is about.
     pub about: Vec<String>,
     /// Its project is a folder on a computer, and this conversation is about what lies there. Others can also have a
@@ -183,6 +213,11 @@ pub struct Talk {
     pub written_on: Option<Uuid>,
     /// The tools that its task needed the last times.
     pub used: Vec<String>,
+    /// Where something came in that it is about, see [`crate::handling`].
+    pub source: Option<Topic>,
+    /// Something from outside is the reason for it, such as a mail, also if it only goes on with what such a conversation
+    /// began. Then the AI may do less without a yes, see [`crate::tools`].
+    pub from_outside: bool,
 }
 
 impl Talk {
@@ -198,9 +233,11 @@ struct TalkRow {
     kind: String,
     parent_id: Option<Uuid>,
     task: Option<Uuid>,
-    call: Option<String>,
+    for_task: Option<Uuid>,
+    calls: Vec<String>,
     title: String,
     model: Option<String>,
+    effort: Option<String>,
     project_id: Option<Uuid>,
     /// Of the project.
     computer: Option<Json<Computer>>,
@@ -219,6 +256,8 @@ struct TalkRow {
     asks_first: bool,
     about: Vec<String>,
     used: Vec<String>,
+    source: Option<Json<Topic>>,
+    from_outside: bool,
 }
 
 impl From<TalkRow> for Talk {
@@ -231,11 +270,12 @@ impl From<TalkRow> for Talk {
                 kind: from_word(&row.kind).unwrap_or(ConversationKind::Chat),
                 parent: row.parent_id,
                 task: row.task,
-                call: row.call,
+                calls: row.calls,
                 state: from_word(&row.state).unwrap_or(ConversationState::Idle),
                 problem: row.problem,
                 asks: row.asks,
                 model: row.model,
+                effort: row.effort.as_deref().and_then(from_word),
                 project: row.project_id,
                 computer: row.computer.or(row.workspace).map(|computer| computer.0),
                 archived: row.archived,
@@ -245,12 +285,34 @@ impl From<TalkRow> for Talk {
             head: row.head_id,
             secrecy: Secrecy::read(row.private, row.groups),
             asks_first: row.asks_first,
+            for_task: row.for_task,
             about: row.about,
             is_in_a_folder,
             written_on: row.written_on,
             used: row.used,
+            source: row.source.map(|source| source.0),
+            from_outside: row.from_outside,
         }
     }
+}
+
+/// What a helper starts out with.
+pub struct NewHelper<'a> {
+    pub title: &'a str,
+    pub model: &'a str,
+    pub effort: AiEffort,
+    pub project: Option<Uuid>,
+    pub secrecy: &'a Secrecy,
+}
+
+/// How much a helper has done.
+#[derive(Debug, Clone, Default, FromRow)]
+pub struct HelperWork {
+    id: Uuid,
+    pub steps: i64,
+    pub milliseconds: i64,
+    pub dollars: f64,
+    pub was_stopped: bool,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -419,6 +481,7 @@ struct NotificationRow {
     text: String,
     urgent: bool,
     repeats: bool,
+    about: Option<Json<CameFrom>>,
     read: bool,
     created_at: SqlTimestamp,
 }
@@ -431,6 +494,7 @@ impl From<NotificationRow> for Notification {
             text: row.text,
             urgent: row.urgent,
             repeats: row.repeats,
+            about: row.about.map(|about| about.0),
             conversation: row.conversation_id,
             created_at: row.created_at.to_jiff(),
             read: row.read,
@@ -468,8 +532,9 @@ pub async fn mark(connection: &mut PgConnection, id: Uuid, secrecy: &Secrecy) ->
 
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
-const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.asks_first, false) as asks_first,
-        coalesce(s.about, '{}') as about,
+const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.id, above.id) as for_task,
+        coalesce(s.asks_first, above.asks_first, false) as asks_first,
+        coalesce(s.about, '{}') as about, s.source,
         case when c.state = 'waiting' then (
             select coalesce(a.waits_for->>'question', a.waits_for->>'summary', a.waits_for->>'what')
             from calls a where a.conversation_id = c.id and a.state = 'waiting' and a.answer is null
@@ -481,7 +546,26 @@ const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.asks_first
             select * from schedules s
             where case when c.schedule_id is null then s.conversation_id = c.id and s.own else s.id = c.schedule_id end
             limit 1
-        ) s on true";
+        ) s on true
+        left join lateral (
+            select its.id, its.asks_first from conversations parent join schedules its
+                on case when parent.schedule_id is null then its.conversation_id = parent.id and its.own
+                    else its.id = parent.schedule_id end
+            where c.kind = 'helper' and parent.id = c.parent_id
+            limit 1
+        ) above on true";
+
+/// This conversation, and those that it does a part of the work for: the one that a helper works for, and the one of the
+/// task.
+const WHOLE: &str = "with recursive whole as (
+        select id, parent_id, kind = 'helper' or schedule_id is not null as is_part,
+            schedule_id is not null and from_outside as came_in, false as is_beyond, 0 as depth
+        from conversations where id = $1
+        union all
+        select c.id, c.parent_id, c.kind = 'helper' or c.schedule_id is not null,
+            c.schedule_id is not null and c.from_outside, whole.is_beyond or whole.came_in, depth + 1
+        from whole join conversations c on c.id = whole.parent_id where is_part
+    )";
 
 async fn talk(from: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Talk>> {
     let row: Option<TalkRow> =
@@ -527,7 +611,7 @@ impl Books {
     /// The latest ones. Of all the times that a task did its work, only those that have something to say.
     pub async fn talks(&self) -> Result<Vec<Talk>> {
         let query = format!(
-            "{TALKS} where c.schedule_id is null or c.state <> 'idle'
+            "{TALKS} where c.schedule_id is null and s.source is null or c.state <> 'idle'
                  or exists (select from notifications n where n.conversation_id = c.id)
              order by c.updated_at desc limit 2000"
         );
@@ -560,18 +644,16 @@ impl Books {
     pub async fn new_talk(
         &self,
         kind: ConversationKind,
-        parent: Option<&Talk>,
         title: &str,
         model: Option<&str>,
         project: Option<Uuid>,
         secrecy: &Secrecy,
     ) -> Result<Talk> {
         let id = sqlx::query_scalar(
-            "insert into conversations (kind, parent_id, title, model, project_id, private, groups)
-             values ($1, $2, $3, $4, $5, $6, $7) returning id",
+            "insert into conversations (kind, title, model, project_id, private, groups)
+             values ($1, $2, $3, $4, $5, $6) returning id",
         )
         .bind(word(kind))
-        .bind(parent.map(|parent| parent.shown.id))
         .bind(title)
         .bind(model)
         .bind(project)
@@ -606,11 +688,86 @@ impl Books {
         Ok(rows.into_iter().map(|(id, computer)| (id, computer.0)).collect())
     }
 
-    /// Remembers which call started this helper.
-    pub async fn set_call(&self, id: Uuid, call: &str) -> Result<()> {
-        sqlx::query("update conversations set call = $2 where id = $1").bind(id).bind(call).execute(&self.pool).await?;
+    // Helpers
+
+    pub async fn new_helper(&self, parent: Uuid, new: &NewHelper<'_>) -> Result<Talk> {
+        let id = sqlx::query_scalar(
+            "insert into conversations (kind, parent_id, title, model, effort, project_id, private, groups, from_outside)
+             values ('helper', $1, $2, $3, $4, $5, $6, $7,
+                 exists (select from conversations where id = $1 and from_outside)) returning id",
+        )
+        .bind(parent)
+        .bind(new.title)
+        .bind(new.model)
+        .bind(word(new.effort))
+        .bind(new.project)
+        .bind(!new.secrecy.is_open())
+        .bind(new.secrecy.groups())
+        .fetch_one(&self.pool)
+        .await?;
+        self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// The helper of this conversation that has this title, and works in the same project.
+    pub async fn helper(&self, parent: Uuid, title: &str, project: Option<Uuid>) -> Result<Option<Talk>> {
+        let query = format!(
+            "{TALKS} where c.kind = 'helper' and c.parent_id = $1 and lower(c.title) = lower($2)
+                 and c.project_id is not distinct from $3
+             order by c.id desc limit 1"
+        );
+        let row: Option<TalkRow> = sqlx::query_as(AssertSqlSafe(query))
+            .bind(parent)
+            .bind(title)
+            .bind(project)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(Talk::from))
+    }
+
+    /// All that work for this conversation, the first one first.
+    pub async fn helpers(&self, parent: Uuid) -> Result<Vec<Talk>> {
+        let query = format!("{TALKS} where c.kind = 'helper' and c.parent_id = $1 order by c.id");
+        let rows: Vec<TalkRow> = sqlx::query_as(AssertSqlSafe(query)).bind(parent).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(Talk::from).collect())
+    }
+
+    /// How much the helpers of this conversation have done until now.
+    pub async fn work_of_helpers(&self, parent: Uuid) -> Result<HashMap<Uuid, HelperWork>> {
+        let rows: Vec<HelperWork> = sqlx::query_as(
+            "select c.id, r.steps, r.milliseconds, r.was_stopped, e.dollars from conversations c
+                 cross join lateral (
+                     select coalesce(sum(steps), 0)::bigint as steps,
+                         coalesce(sum(extract(epoch from coalesce(ended_at, now()) - started_at) * 1000), 0)::bigint
+                             as milliseconds,
+                         coalesce((array_agg(state order by id desc))[1] = 'stopped', false) as was_stopped
+                     from runs where conversation_id = c.id
+                 ) r
+                 cross join lateral (
+                     select coalesce(sum((body->'made'->>'dollars')::float8), 0) as dollars
+                     from entries where conversation_id = c.id and kind = 'ai'
+                 ) e
+             where c.kind = 'helper' and c.parent_id = $1",
+        )
+        .bind(parent)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|row| (row.id, row)).collect())
+    }
+
+    /// Remembers which call gave this helper something to do.
+    pub async fn add_helper_call(&self, id: Uuid, call: &str) -> Result<()> {
+        let query = "update conversations set calls = array_append(calls, $2) where id = $1";
+        sqlx::query(query).bind(id).bind(call).execute(&self.pool).await?;
         Ok(())
     }
+
+    /// Whether the last work on this conversation ended because somebody stopped it.
+    pub async fn was_stopped(&self, id: Uuid) -> Result<bool> {
+        let query = "select state = 'stopped' from runs where conversation_id = $1 order by id desc limit 1";
+        Ok(sqlx::query_scalar(query).bind(id).fetch_optional(&self.pool).await?.unwrap_or(false))
+    }
+
+    // States
 
     pub async fn set_state(&self, id: Uuid, state: ConversationState, problem: Option<&str>) -> Result<Talk> {
         sqlx::query("update conversations set state = $2, problem = $3, updated_at = now() where id = $1")
@@ -646,7 +803,7 @@ impl Books {
             let kind = serde_json::to_value(&body).ok().and_then(|value| Some(value["kind"].as_str()?.to_owned()));
             // PostgreSQL cannot store this character, and binary files and broken web pages contain it.
             let text = body.text().replace('\0', "");
-            let json = serde_json::to_string(&body).map_err(|e| sqlx::Error::Encode(e.into()))?.replace("\\u0000", "");
+            let json = without_nul(&body)?;
             let (id, at): (Uuid, SqlTimestamp) = sqlx::query_as(
                 "insert into entries (conversation_id, parent_id, kind, body, text) values ($1, $2, $3, $4::json, $5)
                  returning id, created_at",
@@ -816,7 +973,7 @@ impl Books {
         .bind(position as i32)
         .bind(&call.id)
         .bind(&call.name)
-        .bind(call.input.to_string().replace("\\u0000", ""))
+        .bind(without_nul(&call.input)?)
         .execute(connection)
         .await?;
         Ok(())
@@ -930,7 +1087,7 @@ impl Books {
     }
 
     pub async fn post(connection: &mut PgConnection, talk: Uuid, letter: &NewLetter) -> Result<Uuid> {
-        let content = serde_json::to_string(&letter.content).map_err(|error| sqlx::Error::Encode(error.into()))?;
+        let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
                  quiet, pressed)
@@ -938,7 +1095,7 @@ impl Books {
         )
         .bind(talk)
         .bind(word(letter.origin))
-        .bind(content.replace("\\u0000", ""))
+        .bind(content)
         .bind(letter.later)
         .bind(letter.replaces)
         .bind(letter.schedule)
@@ -955,16 +1112,19 @@ impl Books {
     /// What was allowed for a task counts each time that it does its work. `for_good` says whether it also counts when it
     /// was allowed for every conversation.
     pub async fn is_allowed(&self, talk: Uuid, key: &str, for_good: bool) -> Result<bool> {
-        sqlx::query_scalar(
-            "select exists (select from permissions
-             where key = $1 and (conversation_id = $2 or $3 and conversation_id is null
-                 or conversation_id = (select parent_id from conversations where id = $2 and schedule_id is not null)))",
-        )
-        .bind(key)
-        .bind(talk)
-        .bind(for_good)
-        .fetch_one(&self.pool)
-        .await
+        let query = format!(
+            "{WHOLE} select exists (select from permissions
+             where key = $2 and ($3 and conversation_id is null or conversation_id in (select id from whole)))"
+        );
+        sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).bind(key).bind(for_good).fetch_one(&self.pool).await
+    }
+
+    /// The conversation that people mean when they say something about this one: for a helper the one that it works for,
+    /// and for each time of a task that of the task. When something from outside is the reason, it is only that one time,
+    /// because what comes in next can be from somebody else.
+    pub async fn whole(&self, talk: Uuid) -> Result<Uuid> {
+        let query = format!("{WHOLE} select id from whole where not is_beyond order by depth desc limit 1");
+        sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).fetch_one(&self.pool).await
     }
 
     pub async fn allow(&self, key: &str, talk: Option<Uuid>) -> Result<()> {
@@ -1022,13 +1182,14 @@ impl Books {
     pub async fn notify(
         &self,
         talk: Option<Uuid>,
+        about: Option<CameFrom>,
         title: &str,
         text: &str,
         urgent: bool,
         repeats: bool,
     ) -> Result<Notification> {
         let row: NotificationRow = sqlx::query_as(
-            "insert into notifications (conversation_id, title, text, urgent, repeats) values ($1, $2, $3, $4, $5)
+            "insert into notifications (conversation_id, title, text, urgent, repeats, about) values ($1, $2, $3, $4, $5, $6)
              returning *, false as read",
         )
         .bind(talk)
@@ -1036,6 +1197,7 @@ impl Books {
         .bind(text)
         .bind(urgent)
         .bind(repeats)
+        .bind(about.map(Json))
         .fetch_one(&self.pool)
         .await?;
         Ok(row.into())
@@ -1049,10 +1211,20 @@ impl Books {
     }
 
     /// The models this person has chosen.
-    pub async fn wishes(&self) -> Result<(Option<String>, BTreeMap<AiUse, String>)> {
-        let (model, Json(uses)): (_, Json<BTreeMap<AiUse, String>>) =
-            sqlx::query_as("select model, uses from settings").fetch_one(&self.pool).await?;
-        Ok((model, uses))
+    pub async fn wishes(&self) -> Result<(Option<String>, BTreeMap<AiUse, String>, Option<AiEffort>)> {
+        let (model, Json(uses), effort): (_, Json<BTreeMap<AiUse, String>>, Option<String>) =
+            sqlx::query_as("select model, uses, effort from settings").fetch_one(&self.pool).await?;
+        Ok((model, uses, effort.as_deref().and_then(from_word)))
+    }
+
+    /// Chooses how hard the AI thinks, also in the conversations that there are. A helper keeps what it was started with.
+    pub async fn set_effort(&self, effort: Option<AiEffort>) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("update settings set effort = $1").bind(effort.map(word)).execute(&mut *tx).await?;
+        sqlx::query("update conversations set effort = null where effort is not null and kind <> 'helper'")
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await
     }
 
     /// Chooses a model for one kind of work, or leaves it to the home again.
@@ -1073,7 +1245,9 @@ impl Books {
             .bind(name)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("update conversations set model = null where model is not null").execute(&mut *tx).await?;
+        sqlx::query("update conversations set model = null where model is not null and kind <> 'helper'")
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await
     }
 
@@ -1090,4 +1264,18 @@ pub fn word(value: impl Serialize) -> String {
 
 pub fn from_word<T: DeserializeOwned>(word: &str) -> Option<T> {
     serde_json::from_value(Value::String(word.into())).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::without_nul;
+
+    #[test]
+    fn only_the_nul_character_itself_goes_away() {
+        let code = json!({ "text": "let end = \"\\u0000\";", "all": ["a\0b"] });
+        let kept: serde_json::Value = serde_json::from_str(&without_nul(&code).unwrap()).unwrap();
+        assert_eq!(kept, json!({ "text": "let end = \"\\u0000\";", "all": ["ab"] }));
+    }
 }
