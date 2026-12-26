@@ -55,7 +55,7 @@ pub enum AppliesTo {
 }
 
 /// Something that people can give instructions for, such as all mail or one project. It is written as one word, too.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub struct Topic {
     /// Such as `mail`.
@@ -86,6 +86,11 @@ impl Topic {
 
     pub fn project(id: Uuid) -> Self {
         Self { part: PROJECT.into(), thing: Some(id) }
+    }
+
+    /// All of one part of what the hub does.
+    pub fn all(part: &str) -> Self {
+        Self { part: part.into(), thing: None }
     }
 
     /// Whether the AI works in there, and has its instructions in front of it anyway.
@@ -238,6 +243,24 @@ pub enum WikiValueNow {
 }
 
 impl WikiPage {
+    /// A change of it that changes nothing yet.
+    pub fn unchanged(&self) -> SaveWikiPage {
+        SaveWikiPage {
+            of: self.card.of,
+            id: Some(self.card.id),
+            folder: self.card.folder.clone(),
+            name: self.card.name.clone(),
+            about: self.card.about.clone(),
+            always: self.card.always,
+            applies_to: self.card.applies_to.clone(),
+            private: false,
+            text: self.text.clone(),
+            version: self.version,
+            shown: self.lines.iter().map(|line| line.number).collect(),
+            sources: self.sources.iter().map(|source| source.id).collect(),
+        }
+    }
+
     /// A line of this page as somebody reads it: words, links to other pages, and what comes from the databases.
     pub fn parts<'a>(&'a self, line: &'a WikiLine) -> Vec<LinePart<'a>> {
         if fence(&line.text).is_some() {

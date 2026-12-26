@@ -27,7 +27,8 @@ use jiff::ToSpan;
 use serde_json::{Value, json};
 
 use crate::{
-    access, clinic, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki,
+    access, clinic, coding, connectors, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks,
+    wiki,
 };
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
@@ -472,6 +473,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("electricity") => "Our electricity use",
             () if about("keep track of the boiler") => "Boiler service and pressure",
             () if about("boiler") => "Humming boiler",
+            () if about("notebook") => "The notebook",
             () if about("film") => "Living room for a film",
             () if about("loan") => "Loan payments",
             () if about("erik") => "The boat",
@@ -508,6 +510,12 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("game night") {
         return game_nights().turn(turn);
+    }
+    if about("plants alive") {
+        return plants().turn(turn);
+    }
+    if about("lend out") {
+        return loans().turn(turn);
     }
     if about("personal number") {
         return access::personal_number(turn, &result().unwrap_or_default());
@@ -548,6 +556,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("erik") {
         return mail::tell_erik(messages.last().map(text).filter(|_| turn > 0), turn);
+    }
+    if about("notebook") {
+        return connectors::notebook(&question, turn);
     }
     if about("film") || about("turn on movie night") {
         return film(question.contains("turn on"), turn);
@@ -703,6 +714,52 @@ impl Build {
             2 => Say { calls: vec![("save_screen", self.screen)], ..Say::default() },
             _ => Say { text: self.last, ..Say::default() },
         }
+    }
+}
+
+/// What the friends ask for.
+pub const PLANTS: &str = "Can you help us keep our plants alive?";
+
+fn plants() -> Build {
+    Build {
+        thinking: "They forget to water them. I create a table for the plants and a page that says which ones need water.",
+        first: "I'll create a page that shows which plants need water today.",
+        tables: &[
+            "create table if not exists plants (id uuid primary key references entities on delete cascade, spot text, \
+             every integer not null default 7, watered date not null default current_date, \
+             who uuid references people on delete set null)",
+            "comment on table plants is 'Plants at home, how many days they can go without water, and who waters them.'",
+            "with new as (insert into entities (kind, name) values ('plant', 'Basil'), ('plant', 'Monstera') returning id) \
+             insert into plants (id, spot, watered) select id, 'Kitchen', current_date - 7 from new",
+        ],
+        screen: json!({
+            "name": "Plants", "place": "home", "icon": "plant", "why": "Water the plants on time",
+            "about": "Which plants need water today, and who waters them",
+            "code": include_str!("screens/plants.js"),
+        }),
+        last: "The page Plants is ready. It shows which plants need water today.",
+    }
+}
+
+/// What the friends would like to have.
+fn loans() -> Build {
+    Build {
+        thinking: "No page here does that. I create a table for what is lent out, and a page that says who has it.",
+        first: "There's nothing like it yet, so I'll create a page.",
+        tables: &[
+            "create table if not exists loans (id uuid primary key references entities on delete cascade, \
+             borrower text not null, since date not null default current_date, back date)",
+            "comment on table loans is 'What we have lent out, to whom, and when it came back.'",
+            "with new as (insert into entities (kind, name) values ('loan', 'Drill'), ('loan', 'Tent') returning id, name) \
+             insert into loans (id, borrower, since) select id, case name when 'Tent' then 'Kari' else 'Erik' end, \
+             current_date - case name when 'Tent' then 41 else 5 end from new",
+        ],
+        screen: json!({
+            "name": "Lent out", "place": "home", "icon": "handshake", "why": "Know who has our things",
+            "about": "What you lent out, to whom and since when",
+            "code": include_str!("screens/loans.js"),
+        }),
+        last: "The page Lent out is ready. To send it to the other home, open it and select **Send a copy** in its menu.",
     }
 }
 

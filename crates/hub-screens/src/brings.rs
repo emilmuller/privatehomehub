@@ -4,6 +4,7 @@
 use hub_protocol::customize::is_spot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::elements::Element;
 
@@ -34,6 +35,10 @@ pub struct Brings {
     /// `draw`: it is an element for other programs, and has none of the above.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub element: Option<Element>,
+    /// It is a copy of what another home has made, and this is its name among the [guests](crate::Guest). The hub writes
+    /// that down, whatever the program says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_on: Option<Uuid>,
 }
 
 /// When the hub runs the function that puts things right. It also does so when it starts and when the program is new.
@@ -86,6 +91,10 @@ impl Brings {
     /// Leaves out what this version of the hub does not know, such as a page that is gone.
     pub(crate) fn known(mut self) -> Self {
         self.adds.retain(|spot| is_spot(spot));
+        if self.add_on.is_some() {
+            // A page from another home stands in for nothing here, and does not see what others keep under its name.
+            (self.replaces, self.everything) = (None, None);
+        }
         self
     }
 }

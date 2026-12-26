@@ -36,13 +36,20 @@ mod throttle;
 mod trial;
 mod wiki_data;
 
-use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    io,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use anyhow::Context;
 use axum_server::{Handle, tls_rustls::RustlsConfig};
 use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
+use hub_add_ons::AddOns;
 use hub_agent::{Agents, Arrival, AskError, Heard, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
@@ -50,6 +57,7 @@ use hub_backup::Backups;
 use hub_calendar::{Calendars, Viewer};
 use hub_changes::{Deleted, History};
 use hub_chat_ai::ChatAi;
+use hub_connectors::Connectors;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
 use hub_facts::Facts;
@@ -70,12 +78,13 @@ use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{
     Audience, HubKey, HubLink, RestorePoint, RestorePointReason,
-    ai::Absence,
+    ai::{Absence, Autonomy},
     normalize_username,
     notices::{Thing, ThingKind},
     wiki::Topic,
 };
 use hub_screens::{Screens, Things};
+use hub_skills::Skills;
 use hub_sources::Sources;
 use hub_to_dos::ToDos;
 use hub_updates::Updates;
@@ -262,6 +271,18 @@ impl Hub {
             !config.allow_local_web,
         )
         .await?;
+        let connectors = Connectors::open(hub_connectors::Setup {
+            safe: safe.clone(),
+            is_in: {
+                let circles = databases.private_homes.circles().clone();
+                Arc::new(move |circle, person| circles.for_person(circle, person).is_some())
+            },
+            live: live.clone(),
+            folder: data.join("connectors"),
+            only_public: !config.allow_local_web,
+            page: Some(hub_connectors::PAGE.into()),
+            registry: hub_connectors::REGISTRY.into(),
+        })?;
         let libraries = Libraries::open(databases.libraries.clone(), data.join("libraries")).await?;
         let screens = Screens::new(
             databases.home.clone(),
@@ -294,6 +315,8 @@ impl Hub {
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
         let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
+        // Mail reads what is new with the help of the assistant, so it comes later.
+        let mail_there: Arc<OnceLock<Mail>> = Arc::default();
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
@@ -314,6 +337,14 @@ impl Hub {
                 let accounts = outside_accounts.clone();
                 Box::new(move |user| hub_mail::is_used_by(&accounts, user))
             },
+            on_levels: {
+                let mail = mail_there.clone();
+                Box::new(move |user| {
+                    if let Some(mail) = mail.get() {
+                        mail.levels_changed(user);
+                    }
+                })
+            },
             devices: {
                 let vault = databases.vault.clone();
                 Box::new(move |user| {
@@ -329,9 +360,10 @@ impl Hub {
                 })
             },
             plugins: plugins.clone(),
+            connectors: connectors.clone(),
             homes: homes.clone(),
             screens: screens.clone(),
-            libraries,
+            libraries: libraries.clone(),
             index: index.clone(),
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),
@@ -374,7 +406,10 @@ impl Hub {
         let accounts = databases.vault.owners().await?;
         // Before anybody begins to work for them.
         let resting = databases.vault.owners_of_removed().await?;
-        resting.iter().for_each(|(user, _)| outside_accounts.set_resting(*user, true));
+        for (user, _) in &resting {
+            outside_accounts.set_resting(*user, true);
+            connectors.set_resting(*user, true);
+        }
         let backups = Backups::open(
             data.clone(),
             files.clone(),
@@ -419,6 +454,10 @@ impl Hub {
             journal: journal.clone(),
             contacts: contacts.clone(),
             to_dos: to_dos.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
             tasks: tasks(agents.clone(), databases.vault.clone()),
@@ -430,6 +469,7 @@ impl Hub {
             }),
             pretend: config.mail_service.clone(),
         })?;
+        let _ = mail_there.set(mail.clone());
         wikis.add_topics(Arc::new(mail.clone()));
         wikis.show_data(Arc::new(wiki_data::OnPages(screens.clone())));
         let posts = Posts::open(hub_posts::Setup {
@@ -554,6 +594,10 @@ impl Hub {
                 _ => None,
             },
             version: this_version(&updates),
+            friends: Box::new({
+                let homes = homes.clone();
+                move || homes.connected().into_iter().map(|home| home.name).collect()
+            }),
             accounts: Box::new({
                 let vault = databases.vault.clone();
                 move || {
@@ -573,6 +617,28 @@ impl Hub {
             }),
         });
         notices.add(features.clone());
+        let add_ons = AddOns::open(hub_add_ons::Setup {
+            pool: databases.add_ons.clone(),
+            home: databases.home.clone(),
+            restore_points: databases.restore_points.clone(),
+            private: databases.private_homes.clone(),
+            homes: homes.clone(),
+            screens: screens.clone(),
+            features: features.clone(),
+            libraries: libraries.clone(),
+            live: live.clone(),
+            is_owner: Box::new({
+                let vault = databases.vault.clone();
+                move |user| {
+                    let vault = vault.clone();
+                    Box::pin(async move {
+                        vault.owners().await.is_ok_and(|owners| owners.iter().any(|(owner, _)| *owner == user))
+                    })
+                }
+            }),
+        })
+        .await?;
+        notices.add(add_ons.clone());
         fronts.add(days.clone());
         fronts.add(notices.clone());
         fronts.add(weather.clone());
@@ -616,6 +682,7 @@ impl Hub {
             contacts: contacts.clone(),
             facts,
             features: features.clone(),
+            add_ons: add_ons.clone(),
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
@@ -641,6 +708,8 @@ impl Hub {
             fronts: fronts.clone(),
             days: days.clone(),
             sources: sources.clone(),
+            skills: Skills::new(internet.clone(), connectors.clone())?,
+            connectors,
             plugins: plugins.clone(),
             homes: homes.clone(),
             away: away.clone(),
@@ -747,6 +816,7 @@ impl Hub {
         jobs.keep("Photos", sources, Sources::work);
         jobs.keep("Updates", updates.clone(), Updates::work);
         jobs.keep("Customize", features, Features::work);
+        jobs.keep("Customize", add_ons, AddOns::work);
         jobs.keep("Other homes", homes.clone(), Homes::work);
         jobs.keep("Search", (index.clone(), audiences, live.clone()), |(index, audiences, live)| {
             index.work(audiences, live)
@@ -919,6 +989,13 @@ impl MailHandler {
 }
 
 impl hub_mail::Handler for MailHandler {
+    fn autonomy(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Autonomy>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            self.agents.autonomy(user, person, &Topic::mail_account(mailbox)).await
+        })
+    }
+
     fn since(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Timestamp>>> {
         Box::pin(async move {
             let (user, person) = self.owner(user).await?;
@@ -933,6 +1010,8 @@ impl hub_mail::Handler for MailHandler {
                 id: mail.mail,
                 thing: Thing { kind: ThingKind::Mail, id: mail.thread.to_string() },
                 from: mail.from,
+                address: mail.address,
+                written_by: mail.written_by,
                 title: mail.subject,
                 text: mail.text,
                 facts: mail.facts,

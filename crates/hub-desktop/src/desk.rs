@@ -13,10 +13,10 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
 use hub_app::{
-    About, Account, Destination, Earlier, Goal, GoesOn, Nudge, Openers, Opens, Says, Section, SignedOut, Things, Ways, app_id,
-    begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, had_start_window, is_opening, keep_in,
-    keep_windows_for_later, nudge, online, open::ShowText, open_thing_from_afar, own_section, reopen_windows, show, show_and, show_window,
-    shown_in, usual_place,
+    About, Account, Destination, Earlier, Goal, GoesOn, Nudge, Openers, Opens, Says, Section, SignedOut, Things, Ways,
+    app_id, begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, had_start_window, is_opening,
+    keep_in, keep_windows_for_later, nudge, online, open::ShowText, open_thing_from_afar, own_section, reopen_windows,
+    show, show_and, show_window, shown_in, usual_place,
 };
 use hub_client::{
     here::{Again, Start, try_again},

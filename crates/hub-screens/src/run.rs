@@ -34,11 +34,12 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::{
-    Brings, ScreenError,
+    Brings, Guest, ScreenError,
     brings::Offered,
     check, dates,
     elements::{self, is_element},
     handed::{There, ask_before_telling, texts_in},
+    homes::only_harmless,
 };
 
 /// People wait for it, so a screen that takes longer is broken.
@@ -70,6 +71,8 @@ pub struct Reach<'a> {
     /// Where else this person has a program with its name, if it shows [everything](Brings::everything). It can only read
     /// there. What somebody does with something from there is up to the program that it belongs to.
     pub elsewhere: &'a [Elsewhere],
+    /// What the program gets to instead of all this, if another home has made it.
+    pub guest: Option<&'a Guest>,
 }
 
 /// Another database with a program of the same name.
@@ -86,7 +89,22 @@ impl<'a> Reach<'a> {
     /// What a program gets to that is kept in `own`, the database of this audience.
     pub fn new(audience: Audience, own: &'a Home, family: &'a Home, house: Option<&'a Plugins>) -> Self {
         let family = (audience != Audience::Home).then_some(family);
-        Self { audience, own, family, house, knows: audience, elsewhere: &[] }
+        Self { audience, own, family, house, knows: audience, elsewhere: &[], guest: None }
+    }
+
+    /// The database that it works with, the way it gets to it.
+    pub(crate) fn runs_in(&self) -> &'a Home {
+        self.guest.map_or(self.own, |guest| &guest.own)
+    }
+
+    /// What it can read as well.
+    pub(crate) fn reads_in(&self) -> Option<&'a Home> {
+        self.guest.map_or(self.family, |guest| guest.family.as_ref())
+    }
+
+    /// A guest has no devices.
+    fn house(&self) -> Option<&'a Plugins> {
+        self.house.filter(|_| self.guest.is_none())
     }
 }
 
@@ -221,7 +239,13 @@ async fn go(
                     slow => slow,
                 });
             }
-            Ok(seen) => return check::read(seen, matches!(*task, Task::Try(_))),
+            Ok(seen) => {
+                let ran = check::read(seen, matches!(*task, Task::Try(_)))?;
+                return Ok(match reach.guest {
+                    Some(guest) => only_harmless(ran, guest),
+                    None => ran,
+                });
+            }
         }
     }
 }
@@ -291,8 +315,8 @@ async fn once(
 ) -> std::result::Result<Seen, Failure> {
     let changes = task.changes();
     let clocks = zone.iana_name().unwrap_or("UTC");
-    let mut own = open(reach.own, clocks).await?;
-    let mut family = match reach.family {
+    let mut own = open(reach.runs_in(), clocks).await?;
+    let mut family = match reach.reads_in() {
         Some(home) => Some(open(home, clocks).await?),
         None => None,
     };
@@ -328,7 +352,7 @@ async fn once(
     if changes && !matches!(**task, Task::Try(_)) && seen.refused.is_none() && seen.unshown.is_none() {
         // First, because if a door is blocked nothing else should look as if it were open.
         for (device, command) in orders {
-            let Some(house) = reach.house else { continue };
+            let Some(house) = reach.house() else { continue };
             house.use_device(device, command, false).await.map_err(|error| Failure::Refused(error.to_string()))?;
         }
         own_tx.commit().await?;
@@ -453,7 +477,7 @@ impl<'c> Links<'c> {
         Self {
             own,
             family,
-            house: reach.house,
+            house: reach.house(),
             changes,
             orders: vec![],
             is_own_known: reach.audience == Audience::Home && reach.knows != Audience::Home,

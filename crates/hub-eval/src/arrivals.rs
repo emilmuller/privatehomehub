@@ -6,11 +6,10 @@ use anyhow::Context;
 use hub_client::protocol::{
     Audience,
     ai::{
-        ConversationState, Notification,
+        Autonomy, ConversationState, Notification,
         handling::{Handled, Outcome, Reading},
     },
     calendar::{self, AgendaRequest, Occurrence},
-    mail::MailAccess,
     wiki::{NewInstruction, Topic},
 };
 use jiff::{ToSpan, civil::Date};
@@ -37,9 +36,7 @@ const SHWETA: &str = "Shweta Rao <shweta@friends.example>";
 
 /// Emil gets a mailbox whose mail the AI handles by itself.
 async fn turned_on(world: &World) -> anyhow::Result<Topic> {
-    let topic = Topic::mail_account(world.mailbox(MailAccess::Organize).await?);
-    world.emil.ai().turn_handling(&topic, true).await?;
-    Ok(topic)
+    Ok(Topic::mail_account(world.mailbox(Autonomy::WorksFreely).await?))
 }
 
 /// Waits until the AI is done with so many emails.

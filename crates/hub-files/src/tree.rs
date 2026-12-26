@@ -1,7 +1,7 @@
 //! Everything somebody can see at once, for computers that keep a copy of the tree, and what has changed since they last
 //! asked. See `0020_tree.sql`.
 
-use hub_protocol::{Audience, FileKind, Tree, TreeItem, TreeSpace};
+use hub_protocol::{Audience, FileKind, Tree, TreeItem, TreeSpace, free_name};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -73,9 +73,8 @@ impl Files {
         let mut spaces: Vec<(Audience, String)> = Vec::new();
         for (space, _) in viewer.spaces() {
             let label = clean_file_name(&space.label(viewer.person, &home, &circles))?;
-            let is_new = |name: &String| !spaces.iter().any(|(_, other)| other.to_lowercase() == name.to_lowercase());
-            let mut names = std::iter::once(label.clone()).chain((2..).map(|n| format!("{label} ({n})")));
-            spaces.push((space, names.find(is_new).unwrap_or(label)));
+            let is_taken = |name: &str| spaces.iter().any(|(_, other)| other.to_lowercase() == name.to_lowercase());
+            spaces.push((space, free_name(&label, true, is_taken)));
         }
         Ok(spaces)
     }

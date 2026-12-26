@@ -18,12 +18,10 @@ use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Global, Shar
 use hub_app::{Account, HubIs, Settled, before_sharing, failure, keep, online, stay_on, window_used_last};
 use hub_client::{
     Error,
-    protocol::{
-        Audience, LONGEST_NOTE, NewNote, NewPost, Note, NoteEnd, NoteStays, Post, Talk, Who,
-        access::{AboutToShare, Instead, Reach},
-    },
+    protocol::{Audience, NewNote, NewPost, Note, NoteEnd, NoteStays, Post, Talk, Who, access::Reach},
 };
 use hub_files_ui::{Here, Shot, bring_home};
+use hub_views::notes::before_other_homes_see;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -115,28 +113,6 @@ pub fn ids(shots: &[Shot]) -> Vec<Uuid> {
     shots.iter().map(Shot::id).collect()
 }
 
-/// What the assistant looks at before other homes see a post. `is_new` is one that can still become a note instead.
-fn about(text: &str, shots: &[Shot], reach: &Reach, is_new: bool) -> AboutToShare {
-    let wall = Instead {
-        id: "wall".into(),
-        label: "Add to wall instead".into(),
-        about:
-            "as a short note that only the people at home see, such as where somebody is or what is missing, and that \
-                is taken down once it is of no more use"
-                .into(),
-    };
-    AboutToShare {
-        kind: "post".into(),
-        text: text.into(),
-        files: ids(shots),
-        reach: reach.clone(),
-        for_some: true,
-        // Somebody writes a post for others.
-        for_nobody: false,
-        instead: Some(wall).filter(|_| is_new && text.chars().count() <= LONGEST_NOTE).into_iter().collect(),
-    }
-}
-
 /// Hears how to share it. Whoever is asked and would rather go back to it settles nothing, and this is cancelled.
 pub type Look = oneshot::Receiver<Settled>;
 
@@ -152,7 +128,7 @@ pub fn look(
     if reach.homes.is_empty() {
         return None;
     }
-    let what = about(text, shots, reach, is_new);
+    let what = before_other_homes_see(text, ids(shots), reach, is_new);
     let (tell, look) = oneshot::channel();
     let go = move |settled, _: &mut _, _: &mut App| drop(tell.send(settled));
     window.update(cx, |_, window, cx| before_sharing(what, window, cx, go)).ok()?;

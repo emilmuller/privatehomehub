@@ -52,10 +52,13 @@ impl Apps {
         })))
     }
 
-    /// Every permission there is, as OAuth calls them.
-    fn scopes(&self) -> Vec<String> {
-        let areas = self.0.areas.iter();
+    /// Every permission there is for what is at this path, as OAuth calls them. Only some parts have a path of their own.
+    fn scopes(&self, path: &str) -> Vec<String> {
+        let is_there = |area: &&Area| area.path.is_some_and(|there| there.trim_matches('/') == path.trim_matches('/'));
+        let own: Vec<_> = self.0.areas.iter().filter(is_there).collect();
+        let areas = if own.is_empty() { self.0.areas.iter().collect() } else { own };
         areas
+            .into_iter()
             .flat_map(|area| [Some(area.read()), area.can_write.then(|| area.write())])
             .flatten()
             .map(|permission| permission.to_string())
@@ -74,5 +77,5 @@ pub fn outside(apps: &Apps, features: Router) -> Router {
         .merge(token::router(apps.clone()))
         .merge(features)
         .fallback(async || ApiError::not_found())
-        .layer(middleware::from_fn_with_state(apps.0.door.clone(), door::guard))
+        .layer(middleware::from_fn_with_state(apps.clone(), door::guard))
 }

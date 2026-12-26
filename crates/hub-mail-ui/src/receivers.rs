@@ -266,7 +266,15 @@ impl Render for Receivers {
                 }
             }))
             .child(
-                div().flex_none().w(px(40.)).h(high(26.)).flex().items_center().text_caption(&style).child(self.label),
+                div()
+                    .flex_none()
+                    .w(px(40.))
+                    .h(high(26.))
+                    .flex()
+                    .items_center()
+                    .text_body(&style)
+                    .text_color(style.colors.text_secondary)
+                    .child(self.label),
             )
             .child(
                 div()

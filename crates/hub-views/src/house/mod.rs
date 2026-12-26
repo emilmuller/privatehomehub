@@ -1,10 +1,16 @@
 //! The devices at home: what they do, which room they are in, and what is worth knowing about all of them.
 
 mod notes;
+mod plugins;
+mod wishes;
 mod words;
 
 use hub_protocol::house::{Command, Device, DeviceKind};
+use uuid::Uuid;
+
 pub use notes::{AtHome, Note, Weight, at_home, notes, warmth, warmth_inside};
+pub use plugins::how_it_is;
+pub use wishes::{SETTLES, ToSend, Wishes};
 pub use words::{by_click, how, icon, is_busy, level, measure, plain, question};
 
 /// What stands under each other for one room, or for everything that is in none.
@@ -19,6 +25,31 @@ pub struct Room<'a> {
     /// Both, of what nobody looks for.
     pub more: Vec<&'a Device>,
     pub warmth: Option<(f64, String)>,
+}
+
+/// Those that were asked for by name, in that order. Otherwise all that fit and are worth seeing.
+pub fn find(all: &[Device], ids: &[Uuid], room: Option<&str>, kind: Option<DeviceKind>) -> Vec<Device> {
+    if !ids.is_empty() {
+        return ids.iter().filter_map(|id| all.iter().find(|device| device.id == *id).cloned()).collect();
+    }
+    let fits = |device: &&Device| {
+        let here = device.room.as_deref().unwrap_or_default();
+        room.is_none_or(|wanted| wanted.eq_ignore_ascii_case(here))
+            && kind.is_none_or(|kind| kind == device.kind)
+            && !device.hidden
+            && !device.minor
+    };
+    let mut found: Vec<Device> = all.iter().filter(fits).cloned().collect();
+    found.sort_by_key(|device| (device.kind, device.name.to_lowercase()));
+    found
+}
+
+/// The names of all rooms, in the order of the alphabet.
+pub fn names_of_rooms(all: &[Device]) -> Vec<String> {
+    let mut rooms: Vec<_> = all.iter().filter_map(|device| device.room.clone()).collect();
+    rooms.sort_by_key(|room| room.to_lowercase());
+    rooms.dedup();
+    rooms
 }
 
 /// The room with the most in it first, and what is in none of them at the end.

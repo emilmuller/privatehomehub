@@ -164,6 +164,7 @@ impl ScreenPage {
             Desktop(OnDesktop, bool),
             Change,
             Share,
+            Send,
             Hide,
             Remove,
         }
@@ -181,6 +182,11 @@ impl ScreenPage {
         };
         if self.screen.home.is_none() && self.screen.page {
             all.insert(1, (Picked::from("Share").icon(Icon::Named("share")), Act::Share));
+            // Only the home that has written it sends it.
+            if !self.screen.is_add_on {
+                let send = Picked::from("Send a copy").icon(Icon::Send).note("To another home, without your data");
+                all.insert(2, (send, Act::Send));
+            }
         }
         if let Some(what) = self.on_desktop(cx) {
             let is_there = is_on_desktop(&what, cx);
@@ -199,6 +205,10 @@ impl ScreenPage {
                 Act::Share => {
                     let half = page.half(cx);
                     share(ToShare::new(SCREENS, half.id, half.name), window, cx);
+                }
+                Act::Send => {
+                    let half = page.half(cx);
+                    hub_add_ons_ui::send(half.id, &half.name, window, cx);
                 }
                 Act::Hide => hide_shared(vec![page.screen.id], format!("“{}”", page.screen.name), cx),
                 Act::Remove => {

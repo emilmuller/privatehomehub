@@ -22,8 +22,8 @@ use hub_app::{
 };
 use hub_client::protocol::{
     ai::{
-        AiEvent, Answer, Begun, Computer, Content, ConversationChange, ConversationState, NewConversation, NewMessage,
-        Notification, computer::RunningCommand,
+        AiEffort, AiEvent, Answer, Begun, Computer, Content, ConversationChange, ConversationState, NewConversation,
+        NewMessage, Notification, computer::RunningCommand,
     },
     projects::{Project, ProjectChange},
 };
@@ -45,7 +45,7 @@ use crate::{
     helpers::Helpers,
     jobs::{self, Jobs},
     list::{self, List},
-    model::ModelInUse,
+    model::{self, ModelInUse},
     preview::Preview,
     project::{self, Folder},
     setup::{self, Setup},
@@ -153,6 +153,8 @@ pub(crate) struct Shows {
     title: Option<SharedString>,
     project: Option<Uuid>,
     computer: Option<Computer>,
+    /// What it is answered with, as far as it doesn't go by what the person has chosen.
+    model: (Option<String>, Option<AiEffort>),
     pub is_working: bool,
     /// It waits for an answer from the person.
     asks: bool,
@@ -167,6 +169,7 @@ impl Shows {
             title: conversation.map(|it| it.title.trim()).filter(|title| !title.is_empty()).map(SharedString::new),
             project: conversation.and_then(|it| it.project),
             computer: conversation.and_then(|it| it.computer.clone()),
+            model: conversation.map(|it| (it.model.clone(), it.effort)).unwrap_or_default(),
             is_working: chat.is_working(),
             asks: chat.question().is_some(),
             in_background: chat.talk().ready().map(Talk::in_background).unwrap_or_default(),
@@ -798,7 +801,7 @@ impl Page {
             (Shown::Chat(_), _) => "Write a message".into(),
             _ => "Ask anything".into(),
         };
-        let has_nothing_else = is_start && self.assistant.read(cx).waiting().next().is_none();
+        let has_nothing_else = is_start && self.assistant.read(cx).lists().waiting().next().is_none();
         composer::Now {
             place: self.writing_place(),
             computer: self.computer(cx),
@@ -901,9 +904,13 @@ impl Page {
             Shown::Tasks => access::of_tasks(cx),
             _ => access::of_chat(self.open_id(), cx),
         });
-        if has_model {
-            toolbar = toolbar.right(model);
-        }
+        let own = self.shows().map(|chat| chat.model.clone());
+        let own = own.and_then(|(name, effort)| model::of_its_own(name.as_ref(), effort, cx));
+        toolbar = match own {
+            Some(own) => toolbar.right(own),
+            None if has_model => toolbar.right(model),
+            None => toolbar,
+        };
         let buttons = [self.preview_button(cx), self.folder_button(cx).filter(|_| !is_start)];
         toolbar = buttons.into_iter().flatten().fold(toolbar, Toolbar::right);
         if let Some(id) = self.open_id() {
@@ -1018,9 +1025,15 @@ impl Page {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .child(smooth_box("trouble").children(trouble))
-                        .child(smooth_box("helpers").children(helpers))
-                        .child(smooth_box("background").children(background))
+                        .child(
+                            // Messages go by behind it, and a click is not for them.
+                            div()
+                                .w_full()
+                                .block_mouse_except_scroll()
+                                .child(smooth_box("trouble").children(trouble))
+                                .child(smooth_box("helpers").children(helpers))
+                                .child(smooth_box("background").children(background)),
+                        )
                         .child(composer),
                 ),
             )

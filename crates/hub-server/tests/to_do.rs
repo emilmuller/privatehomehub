@@ -262,6 +262,7 @@ async fn a_task_leads_back_to_what_it_is_about() {
     assert_eq!(named, [("Tasks", Audience::Private), ("Chores", Audience::Home), ("Shopping", Audience::Home)]);
 
     // The photo is only Emil's, so the family sees what to do and not why.
+    let me = emil.me().await.unwrap().person;
     let photo = Thing::new(ThingKind::File, Uuid::now_v7());
     let source = |audience| Some(Source { thing: photo.clone(), title: "Broken gate.jpg".into(), audience });
     let gate = NewTask {
@@ -269,6 +270,7 @@ async fn a_task_leads_back_to_what_it_is_about() {
         due: Some(today.checked_add(30.days()).unwrap()),
         notes: "The hinge is 40 mm".into(),
         list: Some(lists[1].id),
+        who: Some(me.id),
         source: source(Audience::Private),
         ..NewTask::default()
     };
@@ -295,6 +297,8 @@ async fn a_task_leads_back_to_what_it_is_about() {
     assert!(names(&later).contains(&"Buy a hinge"), "{:?}", names(&later));
     let tag = later.iter().find(|item| item.title == "Buy a hinge").unwrap().tags.first().unwrap();
     assert_eq!((tag.text.as_str(), tag.press.is_some()), ("Broken gate.jpg", true));
+    let gate = later.iter().find(|item| item.title == "Fix the gate").unwrap();
+    assert_eq!(gate.person, Some(me.name), "who it is assigned to");
 
     // Only those who see a task can change it.
     let secret = emil.tasks_of(&photo).await.unwrap().into_iter().find(|one| one.audience == Audience::Private);

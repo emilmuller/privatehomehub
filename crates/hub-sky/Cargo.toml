@@ -6,16 +6,24 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Only for apps.
+draw = ["dep:anyhow", "dep:bytemuck", "dep:hub-dates", "dep:hub-earth", "dep:hub-gpu", "dep:jiff"]
+
 [dependencies]
-anyhow.workspace = true
-bytemuck = { workspace = true, features = ["derive"] }
-hub-dates.workspace = true
-hub-earth.workspace = true
-hub-gpu.workspace = true
-jiff.workspace = true
+anyhow = { workspace = true, optional = true }
+bytemuck = { workspace = true, features = ["derive"], optional = true }
+hub-dates = { workspace = true, optional = true }
+hub-earth = { workspace = true, optional = true }
+hub-gpu = { workspace = true, optional = true }
+jiff = { workspace = true, optional = true }
 
 [dev-dependencies]
 image.workspace = true
+
+[[example]]
+name = "look"
+required-features = ["draw"]
 
 [lints]
 workspace = true

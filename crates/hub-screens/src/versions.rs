@@ -41,6 +41,17 @@ impl Row {
         Self { id: Uuid::nil(), screen, name, icon, about, code, broken: None, brings: None }
     }
 
+    pub(crate) fn made_of(id: Uuid, name: &str, code: &str, brings: Brings) -> Self {
+        let (name, code) = (name.to_owned(), code.to_owned());
+        let (icon, about) = Default::default();
+        Self { id, screen: id, name, icon, about, code, broken: None, brings: Some(brings) }
+    }
+
+    /// Which [guest](crate::Guest) it is, if another home has made it.
+    pub fn add_on(&self) -> Option<Uuid> {
+        self.brings.as_ref()?.add_on
+    }
+
     pub fn brings(&self) -> Brings {
         self.brings.clone().unwrap_or_else(|| Brings::guess(&self.code)).known()
     }
@@ -66,6 +77,7 @@ impl Row {
             element: brings.element.map(|element| element.tag),
             adds: adds.collect(),
             replaces: brings.replaces,
+            is_add_on: brings.add_on.is_some(),
             home: None,
         }
     }
@@ -136,10 +148,12 @@ pub(crate) async fn list_in(connection: &mut PgConnection) -> Result<Vec<Row>, S
     }
 }
 
-/// Returns the id of the new version.
+/// Returns the id of the new version. What came from another home stays that way, whoever changes it.
 pub async fn save(home: &Home, change: &Change<'_>) -> Result<Uuid, ScreenError> {
     let insert = "insert into screens (screen, name, icon, about, code, why, brings, made_by, by_assistant, from_hub)
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id";
+        values ($1, $2, $3, $4, $5, $6, coalesce($7, '{}') || coalesce((
+            select jsonb_build_object('add_on', brings -> 'add_on') from screens where screen = $1 and brings ? 'add_on' limit 1
+        ), '{}'), $8, $9, $10) returning id";
     let run = async || -> Result<Uuid, ScreenError> {
         let query = sqlx::query_scalar(insert).bind(change.screen).bind(change.name).bind(change.icon);
         let query = query.bind(change.about).bind(change.code).bind(change.why).bind(change.brings.map(Json));

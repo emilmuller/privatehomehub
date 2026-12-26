@@ -10,9 +10,9 @@ use hub_protocol::{
     access::Saved,
     activity::Sent,
     ai::{
-        AiEffort, AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification,
-        WaitsFor,
-        computer::{FileChange, Picture},
+        AiEffort, AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Effects, Made,
+        Notification, WaitsFor,
+        computer::{FileChange, Picture, Rules},
         handling::CameFrom,
         record::{Kept, Record},
     },
@@ -48,10 +48,7 @@ pub enum Origin {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Body {
     /// The instructions and tools from here on. Not shown to people.
-    Setup {
-        system: String,
-        tools: Vec<ToolDefinition>,
-    },
+    Setup { system: String, tools: Vec<ToolDefinition> },
     Person {
         content: Vec<Content>,
         /// What the hub adds for the AI, such as the time.
@@ -63,11 +60,12 @@ pub enum Body {
     Notice {
         text: String,
         note: String,
+        /// Of the helper that this is the report of.
+        #[serde(default, skip_serializing_if = "Effects::is_empty")]
+        effects: Effects,
     },
     /// What the AI should have in mind, by topic. A later one replaces the topics it contains. Not shown to people.
-    Background {
-        topics: Vec<(String, String)>,
-    },
+    Background { topics: Vec<(String, String)> },
     Ai {
         reply: Reply,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,16 +80,11 @@ pub enum Body {
         extras: Extras,
     },
     /// Replaces everything before `keeps_from` for the AI.
-    Summary {
-        text: String,
-        keeps_from: Option<Uuid>,
-    },
+    Summary { text: String, keeps_from: Option<Uuid> },
     /// After a pause the provider remembers nothing and reads everything again. From here on the AI sees everything
     /// before `keeps_from` without the details of its steps, and what it thought before this entry is gone. Not shown
     /// to people.
-    Pause {
-        keeps_from: Uuid,
-    },
+    Pause { keeps_from: Uuid },
 }
 
 /// What a result can have besides its text.
@@ -103,6 +96,10 @@ pub struct Extras {
     /// Only people see these. The AI knows what it did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// What a project wants for the file that it was about. They become a part of the conversation with the result, unless
+    /// they are in there already.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rules>,
     /// Where those files are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_on: Option<Computer>,
@@ -224,6 +221,13 @@ impl Talk {
     /// Whether this is one time that a task does its work.
     pub fn is_run(&self) -> bool {
         self.shown.task.is_some() && self.shown.parent.is_some()
+    }
+
+    /// The conversation that what happens here belongs to. What a helper does belongs to the one it works for, because
+    /// that is where people look for it.
+    pub fn whole(&self) -> Uuid {
+        let is_helper = self.shown.kind == ConversationKind::Helper;
+        self.shown.parent.filter(|_| is_helper).unwrap_or(self.shown.id)
     }
 }
 
@@ -380,6 +384,18 @@ pub struct StoredCall {
     pub began_at: Option<Timestamp>,
 }
 
+/// A call that needs the person to sign in to a website.
+#[derive(Debug, FromRow)]
+pub struct WaitingSignIn {
+    pub id: Uuid,
+    /// The website as people read it. Empty if only they can say which one it is.
+    pub site: String,
+    /// What the AI called it.
+    pub wanted: Option<String>,
+    /// Whether something from outside is the reason, such as an email.
+    pub from_outside: bool,
+}
+
 #[derive(FromRow)]
 struct CallRow {
     id: Uuid,
@@ -428,11 +444,17 @@ pub struct Letter {
     /// It says something that only the person may know.
     pub private: bool,
     pub pressed: Option<String>,
+    effects: Option<Json<Effects>>,
 }
 
 impl Letter {
     pub fn origin(&self) -> Origin {
         from_word(&self.origin).unwrap_or(Origin::Schedule)
+    }
+
+    /// What the helper did whose report this is.
+    pub fn effects(&self) -> Effects {
+        self.effects.as_ref().map(|effects| effects.0.clone()).unwrap_or_default()
     }
 
     /// Somebody wants to be heard right now.
@@ -454,6 +476,8 @@ pub struct NewLetter {
     pub private: bool,
     /// See [`hub_protocol::ai::NewMessage::pressed`].
     pub pressed: Option<String>,
+    /// What a helper did, with its report.
+    pub effects: Effects,
 }
 
 impl NewLetter {
@@ -469,6 +493,7 @@ impl NewLetter {
             schedule: None,
             private,
             pressed: None,
+            effects: Effects::default(),
         }
     }
 }
@@ -754,6 +779,13 @@ impl Books {
         Ok(row.map(Talk::from))
     }
 
+    /// The conversation that this work belongs to, see [`Talk::whole`].
+    pub async fn talk_of_run(&self, run: Uuid) -> Result<Option<Uuid>> {
+        let query = "select case c.kind when 'helper' then c.parent_id else c.id end from runs r
+                         join conversations c on c.id = r.conversation_id where r.id = $1";
+        Ok(sqlx::query_scalar::<_, Option<Uuid>>(query).bind(run).fetch_optional(&self.pool).await?.flatten())
+    }
+
     /// All that work for this conversation, the first one first.
     pub async fn helpers(&self, parent: Uuid) -> Result<Vec<Talk>> {
         let query = format!("{TALKS} where c.kind = 'helper' and c.parent_id = $1 order by c.id");
@@ -904,6 +936,16 @@ impl Books {
             .bind(talk)
             .fetch_optional(&self.pool)
             .await
+    }
+
+    /// How the latest work on it ended, if it is over.
+    pub async fn last_run(&self, talk: Uuid) -> Result<Option<RunState>> {
+        let state: Option<String> =
+            sqlx::query_scalar("select state from runs where conversation_id = $1 order by id desc limit 1")
+                .bind(talk)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(state.and_then(|state| from_word(&state)))
     }
 
     pub async fn start_run(&self, talk: Uuid, origin: Origin) -> Result<Run> {
@@ -1066,6 +1108,27 @@ impl Books {
         Ok(planned.flatten().map(|planned| planned.0))
     }
 
+    /// A call has stopped in the middle, because a connector needs something from somebody. `kept` is how it goes on.
+    pub async fn call_stops(&self, id: Uuid, waits_for: &WaitsFor, kept: Option<&hub_connectors::Kept>) -> Result<()> {
+        sqlx::query(
+            "update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null, began_at = null
+             where id = $1",
+        )
+        .bind(id)
+        .bind(Json(waits_for))
+        .bind(kept.map(Json))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// How a call goes on that has stopped in the middle.
+    pub async fn goes_on_with(&self, id: Uuid) -> Result<Option<hub_connectors::Kept>> {
+        let kept: Option<Option<Json<hub_connectors::Kept>>> =
+            sqlx::query_scalar("select planned from calls where id = $1").bind(id).fetch_optional(&self.pool).await?;
+        Ok(kept.flatten().map(|kept| kept.0))
+    }
+
     pub async fn call_done(&self, id: Uuid, output: &str, failed: bool, extras: &Extras) -> Result<()> {
         sqlx::query(
             "update calls set state = 'done', waits_for = null, output = $2, failed = $3, extras = $4
@@ -1114,15 +1177,26 @@ impl Books {
         .await
     }
 
-    /// The calls that wait until the person has signed in to one of these websites.
-    pub async fn waiting_sign_ins(&self, sites: &[String]) -> Result<Vec<Uuid>> {
-        let sites: Vec<String> = sites.iter().map(|site| hub_sites::readable(site)).collect();
-        sqlx::query_scalar(
-            "select id from calls where state = 'waiting' and answer is null and waits_for->>'type' = 'sign_in'
-                 and waits_for->>'site' = any($1) order by began_at, id",
+    /// What waits until the person has signed in to a website, the oldest first.
+    pub async fn waiting_sign_ins(&self) -> Result<Vec<WaitingSignIn>> {
+        sqlx::query_as(
+            "select a.id, a.waits_for->>'site' as site, a.input->>'site' as wanted, c.from_outside
+             from calls a join conversations c on c.id = a.conversation_id
+             where a.state = 'waiting' and a.answer is null and a.waits_for->>'type' = 'sign_in' order by a.id",
         )
-        .bind(sites)
         .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Lets a call begin once more that waits for an answer, because there is something else to ask now, or nothing.
+    /// Returns its conversation.
+    pub async fn ask_anew(&self, id: Uuid) -> Result<Option<Uuid>> {
+        sqlx::query_scalar(
+            "update calls set state = 'new', waits_for = null where id = $1 and state = 'waiting' and answer is null
+             returning conversation_id",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
         .await
     }
 
@@ -1146,8 +1220,8 @@ impl Books {
         let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet, pressed)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10) returning id",
+                 quiet, pressed, effects)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -1159,6 +1233,7 @@ impl Books {
         .bind(letter.notice)
         .bind(letter.quiet)
         .bind(&letter.pressed)
+        .bind(Some(&letter.effects).filter(|effects| !effects.is_empty()).map(Json))
         .fetch_one(connection)
         .await
     }

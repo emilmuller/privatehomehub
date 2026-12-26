@@ -139,6 +139,8 @@ pub struct Live {
     said: Option<Said>,
     /// What is wrong with the program, for the AI that repairs it.
     broken: Option<String>,
+    /// See [`Self::from_elsewhere`].
+    is_from_elsewhere: bool,
     /// Whether people read what is wrong.
     shows_problem: bool,
     /// Counts what was said, so that a new one stays for its full time.
@@ -203,6 +205,7 @@ impl Live {
             came: HashMap::new(),
             said: None,
             broken: None,
+            is_from_elsewhere: false,
             shows_problem: false,
             sayings: 0,
         };
@@ -217,6 +220,11 @@ impl Live {
         this.look = Loaded::Ready(look);
         this.is_picture = true;
         this
+    }
+
+    /// It is of another home, and nobody here has added it. The assistant cannot change it.
+    pub fn from_elsewhere(self) -> Self {
+        Self { is_from_elsewhere: true, ..self }
     }
 
     pub fn rename(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -524,6 +532,14 @@ impl Live {
                     open_address(address, cx);
                 }
             }
+            Act::LinkOf { address, from } => {
+                if is_safe(address) {
+                    let words = format!("“{from}” is from another home and wants to open this address:\n\n{address}");
+                    let address = address.clone();
+                    let open = move |cx: &mut App| open_address(&address, cx);
+                    Sure::ask("Open this link?", words, "Open", "Cancel", open, window, cx);
+                }
+            }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
             Act::Open(thing) => open_thing(thing, window, cx),
         }
@@ -739,15 +755,18 @@ impl Live {
             Room::Page => "Part of this screen has an error",
             Room::Between | Room::Added | Room::Widget => "This has an error",
         };
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .pt(px(8.))
-            .child(Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix))
-            .child(Button::new("details", "Details").unfolds(self.shows_problem).kind(Kind::Subtle).on_click(unfold));
-        let notice =
-            Notice::new(Tone::Caution, what).text("The assistant can fix it.").child(buttons).children(details);
+        let (who, fix) = match self.is_from_elsewhere {
+            true => ("The home that sent it can send a new version.", None),
+            false => {
+                let fix = Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix);
+                ("The assistant can fix it.", Some(fix))
+            }
+        };
+        let buttons =
+            div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).children(fix).child(
+                Button::new("details", "Details").unfolds(self.shows_problem).kind(Kind::Subtle).on_click(unfold),
+            );
+        let notice = Notice::new(Tone::Caution, what).text(who).child(buttons).children(details);
         // What somebody just pressed stays where it is, so it comes below, unless nobody would see it there.
         let line = match self.program.room {
             Room::Page => div().pb(px(18.)),

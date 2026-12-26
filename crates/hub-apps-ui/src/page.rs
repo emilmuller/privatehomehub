@@ -11,13 +11,13 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Copyable, Field, Icon, Kind, LineAbove, Notice, StyledText, Sure, Tone,
-    empty_page, page, paper, section, smooth,
+    empty_page, letter_tile, page, paper, section, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     decide::{About, Decide},
-    look::{permissions, tile},
+    look::permissions,
 };
 
 /// Letters in the code of an app that wants to connect.
@@ -237,7 +237,7 @@ impl Page {
             .px(CARD_EDGE)
             .py(px(12.))
             .when(!first, |this| this.line_above(&style))
-            .child(tile(&app.name, px(38.), cx))
+            .child(letter_tile(&app.name, px(38.), cx))
             .child(
                 div()
                     .flex()

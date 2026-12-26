@@ -36,6 +36,7 @@ pub type Furnish = Arc<dyn Fn(Home, Audience) -> BoxFuture<'static, anyhow::Resu
 #[derive(Clone)]
 pub struct PrivateHomes {
     databases: PerAccount<PrivateHome>,
+    door: AccountDatabases,
     furnish: Arc<[Furnish]>,
     live: Live,
     circles: Circles,
@@ -43,7 +44,7 @@ pub struct PrivateHomes {
 
 impl PrivateHomes {
     pub fn new(databases: &AccountDatabases, furnish: Vec<Furnish>, live: Live, circles: Circles) -> Self {
-        Self { databases: databases.each("private"), furnish: furnish.into(), live, circles }
+        Self { databases: databases.each("private"), door: databases.clone(), furnish: furnish.into(), live, circles }
     }
 
     pub fn circles(&self) -> &Circles {
@@ -69,6 +70,17 @@ impl PrivateHomes {
         try_join_all(all.map(async |(audience, owner)| Ok((audience, self.open(owner).await?)))).await
     }
 
+    /// Every database that this person may see, beginning with the one that the fewest people see: their own, those of
+    /// their circles, and that of the family.
+    ///
+    /// Whoever looks for something by its id goes through them in this order, because the same id can be in two of them:
+    /// a restore point brings back what has moved since, and somebody can make up an id. This way, a change goes to where
+    /// fewer people see it, and nobody learns anything by putting something with the same id where everyone sees it.
+    pub async fn everywhere(&self, family: &Home, user: Uuid, person: Uuid) -> Result<Vec<(Audience, Home)>> {
+        let own = self.reach(user, person).await?.into_iter().map(|(audience, own)| (audience, own.home));
+        Ok(own.chain([(Audience::Home, family.clone())]).collect())
+    }
+
     /// `user` is the id of the account, not of the person it belongs to, or that of a circle.
     pub async fn open(&self, user: Uuid) -> Result<PrivateHome> {
         self.databases.open(user, async |database| self.make(user, database).await).await
@@ -89,6 +101,7 @@ impl PrivateHomes {
         let restore_points = RestorePoints::new(admin.clone(), its, &self.live, To::User(user));
         restore_points.clean_up().await?;
         let home = Home::open(database.pool(), &restore_points, &self.live, To::User(user)).await?;
+        home.open_door(&self.door);
         let audience = if self.circles.is_known(user) { Audience::Circle(user) } else { Audience::Private };
         for furnish in self.furnish.iter() {
             // The feature tries again when somebody uses it. Until then the rest of the database is still good.

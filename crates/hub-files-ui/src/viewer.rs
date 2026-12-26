@@ -31,6 +31,7 @@ use hub_ui::{
     motion::{INSPECTOR, Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
     on_photo, open_menu, page_bounds, progress_ring_on, region, smooth, window_menu_button,
 };
+use hub_views::{files::size_of, photos};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
@@ -1642,14 +1643,6 @@ impl Viewer {
 /// How large the window of a photo is the first time.
 const APART: (f32, f32) = (1000., 740.);
 
-fn size_of(file: &File) -> String {
-    let size = words::size(file.size as i64);
-    match (file.width, file.height) {
-        (Some(width), Some(height)) => format!("{width} × {height}, {size}"),
-        _ => size.to_string(),
-    }
-}
-
 fn key_of(photo: Uuid) -> SharedString {
     format!("{}:{photo}", PHOTOS.id).into()
 }
@@ -1663,11 +1656,7 @@ enum Owner<'a> {
 }
 
 fn title_of(photo: &WallPhoto) -> SharedString {
-    if let Some(within) = &photo.within {
-        return if within.about.is_empty() { &within.name } else { &within.about }.clone().into();
-    }
-    let taken = photo.taken_at.to_zoned_datetime(TimeZone::system());
-    format!("Photo, {}", taken.strftime("%-d %B %Y")).into()
+    photos::title(photo, &TimeZone::system()).into()
 }
 
 /// One photo, for a window or a tab, when only its id is known.
