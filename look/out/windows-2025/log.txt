@@ -31,3 +31,5 @@
 ?? build.log
 17:23:05 did 7-flush.sh: 0
 ?? build.log
+17:23:17 stopped
+?? build.log
