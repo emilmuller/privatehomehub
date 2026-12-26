@@ -33,20 +33,53 @@ pub fn clean_name(text: &str) -> Result<String, NameError> {
 /// A name as every system can store it in a folder. Names come from other people, so they must not lead anywhere or mean
 /// something to the system either. Empty if nothing is left.
 pub fn file_name(name: &str) -> String {
-    /// Windows reads these as devices, whatever comes after a dot.
-    const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "com", "lpt"];
-
     let is_bad = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
     let name: String = name.chars().map(|c| if is_bad(c) { '_' } else { c }).collect();
     let name = name.trim_matches(['.', ' ']);
+    if is_device(name) { format!("_{name}") } else { name.into() }
+}
+
+/// The same for a name that has to be there.
+pub fn safe_name(name: &str) -> String {
+    let name = file_name(name);
+    if name.is_empty() { "File".into() } else { name }
+}
+
+/// Whether Windows takes a file with this name for a device, which it does whatever comes after a dot.
+pub fn is_device(name: &str) -> bool {
     let first = name.split('.').next().unwrap_or_default().trim_end().to_lowercase();
-    let (word, number) = first.split_at(first.floor_char_boundary(3));
-    let is_device = match DEVICES.iter().position(|device| *device == word) {
-        Some(at) if at < 4 => number.is_empty(),
-        Some(_) => matches!(number.as_bytes(), [b'1'..=b'9']),
-        None => false,
-    };
-    if is_device { format!("_{name}") } else { name.into() }
+    match first.split_at(first.floor_char_boundary(3)) {
+        ("con" | "prn" | "aux" | "nul", number) => number.is_empty(),
+        ("com" | "lpt", number) => matches!(number, "¹" | "²" | "³") || matches!(number.as_bytes(), [b'0'..=b'9']),
+        _ => false,
+    }
+}
+
+/// The name of a file without its ending, and the ending with its dot. A folder has none.
+pub fn split_name(name: &str, is_folder: bool) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && !is_folder => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+/// `Letter.pdf`, `Letter (2).pdf`, `Letter (3).pdf` and so on.
+pub fn numbered(name: &str, is_folder: bool) -> impl Iterator<Item = String> + use<> {
+    /// As long as file systems allow. A very long name gives up its end for the number.
+    const LONGEST: usize = 255;
+
+    let (stem, ending) = split_name(name, is_folder);
+    let (stem, ending) = (stem.to_owned(), ending.to_owned());
+    std::iter::once(name.to_owned()).chain((2..).map(move |number| {
+        let number = format!(" ({number}){ending}");
+        let room = LONGEST.saturating_sub(number.len());
+        stem[..stem.floor_char_boundary(room)].trim_end().to_owned() + &number
+    }))
+}
+
+/// The first of these names that is not taken, so that nothing is written over.
+pub fn free_name(name: &str, is_folder: bool, is_taken: impl Fn(&str) -> bool) -> String {
+    numbered(name, is_folder).find(|name| !is_taken(name)).expect("numbers never end")
 }
 
 /// Makes a password typed on one system match the same password typed on another. A Mac and a Windows PC can encode
@@ -82,14 +115,37 @@ mod tests {
             ("LPT1", "_LPT1"),
             ("Conny.txt", "Conny.txt"),
             ("Com", "Com"),
+            ("com¹", "_com¹"),
         ] {
             assert_eq!(file_name(name), file);
         }
     }
 
     #[test]
+    fn a_copy_gets_a_number() {
+        let free = |name: &str, is_folder| {
+            let taken = ["letter.pdf", "letter (2).pdf", "v1.2", ".env"];
+            free_name(name, is_folder, |name| taken.contains(&&*name.to_lowercase()))
+        };
+        assert_eq!(free("Other.pdf", false), "Other.pdf");
+        assert_eq!(free("Letter.pdf", false), "Letter (3).pdf");
+        assert_eq!(free("v1.2", true), "v1.2 (2)");
+        assert_eq!(free(".env", false), ".env (2)");
+        assert_eq!(numbered("a.b.pdf", false).nth(1).unwrap(), "a.b (2).pdf");
+        let copy = numbered(&format!("{}.txt", "ä".repeat(125)), false).nth(1).unwrap();
+        assert!(copy.len() <= 255 && copy.ends_with("ä (2).txt"));
+    }
+
+    #[test]
     fn names_are_tidied() {
         assert_eq!(clean_name("  Emil \n Müller "), Ok("Emil Müller".into()));
         assert_eq!(clean_name(" \t "), Err(NameError::NameLength));
+    }
+
+    #[test]
+    fn names_lead_nowhere() {
+        assert_eq!(safe_name("../../etc/passwd"), "_.._etc_passwd");
+        assert_eq!(safe_name("note.txt:hidden"), "note.txt_hidden");
+        assert_eq!(safe_name(".."), "File");
     }
 }

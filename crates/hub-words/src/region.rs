@@ -64,6 +64,11 @@ impl Region {
         }
     }
 
+    /// Such as `72 km/h` or `45 mph`, for metres a second.
+    pub fn speed(&self, speed: f64) -> String {
+        if self.counts_in_miles() { format!("{:.0} mph", speed * 2.23694) } else { format!("{:.0} km/h", speed * 3.6) }
+    }
+
     /// Such as `−3°`.
     pub fn temperature(&self, celsius: f64) -> String {
         let degrees = if self.counts_in_fahrenheit() { celsius * 1.8 + 32.0 } else { celsius }.round() as i32;

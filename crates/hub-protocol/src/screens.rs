@@ -51,6 +51,9 @@ pub struct Screen {
     /// Set if another home shares it. Its program and what it shows stay there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<HomeOf>,
+    /// Another home has sent it as a copy, so it only gets to what somebody has allowed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_add_on: bool,
 }
 
 impl Screen {
@@ -242,6 +245,8 @@ pub enum Act {
     Share { id: Uuid, name: String },
     /// Opens a page on the internet in the browser.
     Link(String),
+    /// The same for a page that another home has sent. People see the address before anything goes there.
+    LinkOf { address: String, from: String },
     /// Opens something in the part of the app that it belongs to, such as an email.
     Open(Thing),
 }
