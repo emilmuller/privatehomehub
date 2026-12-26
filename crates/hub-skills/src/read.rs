@@ -11,6 +11,7 @@ use hub_agent_files::{
     skill::{self, Problem, Skill},
 };
 use hub_protocol::skills::{FileOffer, InstructionsOffer, SkillOffer};
+use hub_words::cut;
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -363,19 +364,11 @@ impl Hidden {
     fn warnings(self) -> Vec<String> {
         let words = self.words.split_whitespace().collect::<Vec<_>>().join(" ");
         let warning = match (words.is_empty(), self.has_marks) {
-            (false, _) => format!("Hidden text that your assistant would read: “{}”", cut(&words)),
+            (false, _) => format!("Hidden text that your assistant would read: “{}”", cut(&words, 300)),
             (true, true) => "Invisible characters, which can hide instructions from you".into(),
             (true, false) => return vec![],
         };
         vec![warning]
-    }
-}
-
-/// The start of it, if it's long.
-fn cut(words: &str) -> String {
-    match words.char_indices().nth(300) {
-        Some((end, _)) => format!("{}…", &words[..end]),
-        None => words.to_owned(),
     }
 }
 

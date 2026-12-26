@@ -17,8 +17,9 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{
-    Exactly, Failure, Job, Output, Place, Request, Spot, Work, element, sharing,
-    skill::{Edit, edited, new_parts},
+    Exactly, Failure, Job, Output, Place, Request, Spot, Work,
+    edits::{Edit, edited, new_parts},
+    element, sharing,
 };
 use crate::{
     account::{Account, WorksFor, lock},

@@ -9,10 +9,11 @@
 //! [`WebsiteRight`]. Whatever could be about money, an agreement or an account is never part of that.
 
 use hub_browser::{Deed, Step, may_act};
+use hub_words::shortened;
 
 use hub_protocol::ai::WebsiteRight;
 
-use super::{Work, consent::plain, first_words};
+use super::{Work, consent::plain};
 use crate::{account::lock, chat};
 
 const DOES_IT_COUNT: &str = "\
@@ -136,7 +137,7 @@ fn question(deed: &Deed) -> Option<String> {
 
 fn asked(address: &str, page: &str, kind: &str, name: &str, leads_to: &str, does: &str) -> String {
     let host = hub_sites::host(address).unwrap_or_default();
-    let about = |text: &str, most| plain(&first_words(text, most));
+    let about = |text: &str, most| plain(&shortened(text, most));
     format!(
         "<website>{}</website>\n<page>{}</page>\n<kind>{}</kind>\n<name>{}</name>\n<leads_to>{}</leads_to>\n<does>{}</does>\n\nDoes it need a yes?",
         plain(&host),

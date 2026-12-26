@@ -3,7 +3,7 @@
 use hub_client::protocol::calendar::When;
 use hub_ui::region;
 use hub_views::calendar;
-pub use hub_views::calendar::{day, span, week_number};
+pub use hub_views::calendar::{day, week_number};
 use jiff::{ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 
 /// What the clocks say here at that time. Whole days are the same everywhere.

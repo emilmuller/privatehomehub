@@ -1,18 +1,16 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, SharedString, Window, div, px};
-use hub_app::{
-    Account, Loaded, Part, Section, failure, online,
-    words::{ago, capital, size},
-};
+use hub_app::{Account, Loaded, Part, Section, failure, online};
 use hub_client::{
     Error, Session,
-    protocol::updates::{Doing, LastUpdate, NewVersion as NewHub, UPDATES as TOPIC, Updates as Hub},
+    protocol::updates::{Doing, UPDATES as TOPIC, Updates as Hub},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, share_ring,
-    smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, region, row,
+    share_ring, smooth,
 };
-use jiff::{Timestamp, tz::TimeZone};
+use hub_views::updates as words;
+use jiff::ZonedDateTime;
 
 use super::licenses::show_licenses;
 use crate::updates::{self, NewVersion};
@@ -83,7 +81,7 @@ impl Updates {
             }
             Doing::Nothing => Icon::Success.size(px(20.)).text_color(style.colors.accent_text).into_any_element(),
         };
-        let (title, words) = say(hub);
+        let (title, words) = words::now(hub, &ZonedDateTime::now(), &region());
         let news = match &hub.next {
             Some(next) => Some((format!("What's new in version {}", next.version), &next.news)),
             None => Some((format!("What's new in version {}", hub.version), &hub.news)),
@@ -97,7 +95,8 @@ impl Updates {
             )
             .when(hub.obstacle.is_none(), |this| this.child(self.by_itself(hub.automatic, cx)))
             .children(hub.last.as_ref().map(|last| {
-                let (icon, title, words) = say_last(last);
+                let icon = if last.went_back.is_some() { Icon::Undo } else { Icon::History };
+                let (title, words) = words::last(last, &ZonedDateTime::now(), &region());
                 row(icon.size(px(20.)).text_color(style.colors.text_secondary), title, words, Vec::new(), false, cx)
             }))
     }
@@ -214,69 +213,6 @@ fn open_source(cx: &gpui_kit::App) -> Card {
 
 fn is_in_charge(cx: &gpui_kit::App) -> bool {
     cx.global::<Account>().me.role.is_in_charge()
-}
-
-/// How it stands with the hub: a title, and a few words about it.
-fn say(hub: &Hub) -> (String, String) {
-    if let Some(obstacle) = &hub.obstacle {
-        return (format!("Your hub is on version {}", hub.version), obstacle.clone());
-    }
-    let looked = || match hub.looked_at {
-        Some(at) => format!("Version {}. Last checked {}.", hub.version, ago(at)),
-        None => format!("Version {}.", hub.version),
-    };
-    let Some(NewHub { version, bytes, failed, .. }) = &hub.next else {
-        return match hub.doing {
-            Doing::Looking => ("Checking for updates…".into(), looked()),
-            _ => ("Your hub is up to date".into(), looked()),
-        };
-    };
-    match hub.doing {
-        Doing::Getting { done } => {
-            (format!("Downloading version {version}"), format!("{:.0} % of {}.", done * 100., size(*bytes as i64)))
-        }
-        Doing::Installing => (
-            format!("Installing version {version}"),
-            "Your hub will be offline for a minute or two. If the update fails, the current version is restored."
-                .into(),
-        ),
-        _ if *failed => (
-            format!("Couldn't update to version {version}"),
-            format!("Your hub is back on version {}. No data was lost.", hub.version),
-        ),
-        Doing::Ready { at: Some(at) } => (
-            format!("Version {version} will be installed {}", when(at)),
-            "Your hub will be offline for a minute or two. If the update fails, the current version is restored."
-                .into(),
-        ),
-        Doing::Nothing | Doing::Looking | Doing::Ready { at: None } => (
-            format!("Version {version} is available"),
-            "Your hub will be offline for a minute or two. If the update fails, the current version is restored."
-                .into(),
-        ),
-    }
-}
-
-/// In the time of whoever looks, not in that of the hub.
-fn when(at: Timestamp) -> String {
-    let at = at.to_zoned_datetime(TimeZone::system());
-    match at.hour() {
-        0..=5 => at.strftime("tonight at %-H:%M").to_string(),
-        _ => at.strftime("at %-H:%M").to_string(),
-    }
-}
-
-fn say_last(last: &LastUpdate) -> (Icon, String, String) {
-    let LastUpdate { from, to, at, went_back } = last;
-    let when = capital(&ago(*at));
-    match went_back {
-        None => (Icon::History, format!("Updated to version {to}"), format!("{when}, from version {from}.")),
-        Some(reason) => (
-            Icon::Undo,
-            format!("Couldn't update to version {to}"),
-            format!("{when}, restored version {from}. {}.", capital(reason.trim_end_matches('.'))),
-        ),
-    }
 }
 
 fn list(title: String, news: &[String], cx: &Context<Updates>) -> Div {
