@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div, px};
 use hub_app::{
     Account, Loaded, online, show,
     words::{dollars, many},
@@ -205,6 +205,8 @@ impl Helpers {
         let opens = title.clone();
         div()
             .id(("helper", number))
+            .role(Role::Button)
+            .aria_label(title.clone())
             .flex()
             .items_center()
             .gap(px(12.))
@@ -273,6 +275,9 @@ impl Render for Helpers {
             let words: Vec<String> = [Some(format!("{busy} of {count} working")), cost].into_iter().flatten().collect();
             div()
                 .id("fold-helpers")
+                .role(Role::Button)
+                .aria_label(NAME)
+                .aria_expanded(!is_folded)
                 .flex()
                 .items_center()
                 .gap(px(8.))

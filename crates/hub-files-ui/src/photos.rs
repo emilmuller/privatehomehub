@@ -1147,7 +1147,7 @@ impl Photos {
             ));
             toolbar.right(search)
         };
-        toolbar.right(pick::upload_button(self.uploads.clone(), cx))
+        toolbar.right(pick::upload_photos(self.uploads.clone(), cx))
     }
 
     fn album(&self, id: Uuid) -> Option<&Album> {
@@ -1971,7 +1971,7 @@ impl Render for Photos {
             .child(photos)
             .children(self.actions(window, cx));
         let page = page.child(self.uploads.clone());
-        let page = drop_zone(page, self.uploads.clone(), None, true, cx);
+        let page = drop_zone(page, &self.uploads, None, true, cx);
         let places = side("photo-places-list", Edge::Left, 208., places, cx);
         with_list(places, screen(toolbar, page, cx), AfterClick::Goes, window, cx)
     }

@@ -24,6 +24,22 @@ impl Session {
         parent: Option<Uuid>,
         progress: impl FnMut(Progress),
     ) -> Result<File, Error> {
+        self.upload_new(path, (space, parent), false, progress).await
+    }
+
+    /// The same without saying where it belongs. It stays private until the assistant has found a place for it, see
+    /// [`NewUpload::unsorted`].
+    pub async fn upload_unsorted(&self, path: &Path, progress: impl FnMut(Progress)) -> Result<File, Error> {
+        self.upload_new(path, (Audience::Private, None), true, progress).await
+    }
+
+    async fn upload_new(
+        &self,
+        path: &Path,
+        (space, parent): (Audience, Option<Uuid>),
+        unsorted: bool,
+        progress: impl FnMut(Progress),
+    ) -> Result<File, Error> {
         let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut file = tokio::fs::File::open(path).await?;
         let meta = file.metadata().await?;
@@ -37,6 +53,7 @@ impl Session {
             modified_at: meta.modified().ok().and_then(|time| Timestamp::try_from(time).ok()),
             replaces: None,
             history: None,
+            unsorted,
         };
         self.send_file(&mut file, &new, progress).await
     }

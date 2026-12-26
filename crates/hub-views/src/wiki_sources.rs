@@ -1,10 +1,14 @@
 //! Where something on a page of the wiki is known from: what it is called, and what number it has.
 
-use hub_protocol::wiki::{NewWikiSource, SaidIn, WikiSource};
+use hub_protocol::{
+    tables::RowOrigin,
+    wiki::{NewWikiSource, SaidIn, WikiSource},
+};
 use hub_words::shortened;
 use jiff::tz::TimeZone;
+use uuid::Uuid;
 
-use crate::kinds::kind_in_words;
+use crate::{activity::name_of, kinds::kind_in_words};
 
 /// Longer words are cut, because this is for a glance.
 const LONGEST: usize = 280;
@@ -50,6 +54,21 @@ pub fn details(source: &WikiSource, zone: &TimeZone) -> String {
         words.push("From outside your home".into());
     }
     words.join(" · ")
+}
+
+/// Where the values of a row are from: what says so, or who entered them, and below that when, and for which columns.
+pub fn origin(origin: &RowOrigin, me: Option<Uuid>, zone: &TimeZone) -> (String, String) {
+    let on = origin.at.to_zoned_datetime(zone.clone()).strftime("%-d %B %Y").to_string();
+    let (first, second) = match &origin.source {
+        Some(source) => (title(source), details(source, zone)),
+        None if origin.by_assistant => ("Added by the assistant".into(), on),
+        None => {
+            let by = name_of(origin.by.as_ref(), me);
+            (format!("Added by {}", if by == "You" { "you" } else { by }), on)
+        }
+    };
+    let columns = origin.columns.join(", ");
+    (first, [second, columns].into_iter().filter(|words| !words.is_empty()).collect::<Vec<_>>().join(" · "))
 }
 
 /// The number that each source of a page has for whoever reads it. Somebody who wrote on the page twice in one day is one

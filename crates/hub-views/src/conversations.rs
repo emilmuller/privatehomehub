@@ -290,7 +290,6 @@ mod tests {
             name: "Garden".into(),
             archived,
             icon: String::new(),
-            about: String::new(),
             audience: Audience::Private,
             made_by: None,
             computer: None,

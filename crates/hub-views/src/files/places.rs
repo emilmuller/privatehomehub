@@ -139,6 +139,12 @@ impl Folders {
         way
     }
 
+    /// The way to a folder from the one at the top, such as `Bills › 2026`. The one at the top has none.
+    pub fn way_within(&self, place: &Where) -> Option<String> {
+        let names: Vec<String> = self.way_to(place).iter().skip(1).map(|step| self.name(step)).collect();
+        (!names.is_empty()).then(|| names.join(" › "))
+    }
+
     /// Where new things go in a place, if they can.
     pub fn target(&self, place: &Where) -> Option<Destination> {
         match place {

@@ -327,7 +327,7 @@ async fn may_see(mine: Mine) -> Reply<Vec<AiMaySee>> {
             asks: one.asks
                 && match one.what {
                     AiSees::Photos => has_photos,
-                    AiSees::Other => false,
+                    AiSees::Uploads | AiSees::Other => false,
                 },
             ..one
         }));
@@ -361,6 +361,8 @@ async fn let_see(mine: Mine, choice: Sent<LetAiSee>) -> Reply<Vec<AiMaySee>> {
     let consents = &agents.0.shared.consents;
     consents.set((what, whose), allowed, now.model.as_ref(), who.person_id).map_err(anyhow::Error::from)?;
     agents.0.shared.files.judge_changed();
+    // Some may have waited for that.
+    mine.account.something_arrived.notify_one();
     may_see(mine).await
 }
 
@@ -1116,6 +1118,7 @@ impl From<ProjectError> for ApiError {
             ProjectError::NotYours => Self::refused(error.to_string()),
             ProjectError::Home(error) => error.into(),
             ProjectError::Database(error) => error.into(),
+            ProjectError::Wiki(error) => error.into(),
             other => Self::bad_request(other.to_string()),
         }
     }

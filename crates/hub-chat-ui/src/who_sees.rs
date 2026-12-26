@@ -35,7 +35,7 @@ pub fn who_sees(choices: &[Viewers], on_pick: OnPick, cx: &App) -> Div {
         };
         let is_best = index == 0 && has_others;
         let (viewers, on_pick) = (viewers.clone(), on_pick.clone());
-        choice_row(("viewers", index), &style)
+        choice_row(("viewers", index), name.clone(), &style)
             .py(px(8.))
             .on_click(move |_, window, cx| on_pick(viewers.clone(), window, cx))
             // The icons take as much room, so that all the names begin at the same place.

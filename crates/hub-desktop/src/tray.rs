@@ -68,6 +68,7 @@ mod windows {
 
     use gpui_kit::{App, Global};
     use hub_app::{About, Account, Badges, Nudge, Or, Says, nudge, take_back, when_badges, when_none_is_left};
+    use hub_pages_ui::sections::SETTINGS;
     use hub_ui::clock_icon;
     use tokio::sync::mpsc;
     use tray_icon::{
@@ -76,8 +77,7 @@ mod windows {
     };
 
     use crate::{
-        NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, search, sections::SETTINGS, single::Ask,
-        start_by_itself,
+        NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, search, single::Ask, start_by_itself,
     };
 
     /// The icon goes away with this.

@@ -132,6 +132,7 @@ GET /wiki/{of}/pages/{id}/history
 # With the tool query
 GET /wiki/tables
 GET /wiki/{of}/table
+GET /wiki/{of}/table/origins
 
 # With the tool read_letter
 POST /papers
