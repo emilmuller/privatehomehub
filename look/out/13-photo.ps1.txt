@@ -1,0 +1,13 @@
+closed: Messages; 
+Photos is at 0 244 1196 788
+--- a photo opens
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- the whole screen
+6520 1920x1080 at 0,0 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- as before
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+press Square at 602 993
+press Close at 1301 197
