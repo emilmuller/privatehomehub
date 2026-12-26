@@ -397,8 +397,6 @@ mod tests {
             members: vec![member(1), member(0)],
             homes: vec![],
             link: None,
-            group: None,
-            guest_of: None,
             messages: messages.into(),
             forgotten: vec![],
             growing: vec![],
