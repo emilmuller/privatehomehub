@@ -1,0 +1,73 @@
+press Add mailbox at 1247 565
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\someone@post.example' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\5-forms.ps1:3 char:1
++ Type 'someone@post.example'; Type '{ENTER}'; Wait 1; Shot 5-mail-2; W ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...ne@post.example:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ENTER}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\5-forms.ps1:3 char:30
++ Type 'someone@post.example'; Type '{ENTER}'; Wait 1; Shot 5-mail-2; W ...
++                              ~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...homehub\{ENTER}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+--- mail
+[Settings]
+Window "Add mailbox" at 1174,304 496x333
+TitleBar "Add mailbox" at 1182,312 480x23
+MenuBar "System Menu Bar" at 1182,312 22x22
+MenuItem "System" at 1182,312 22x22
+TitleBar "Settings" at 932,332 980x23
+MenuBar "System Menu Bar" at 932,332 22x22
+MenuItem "System" at 932,332 22x22
+Button "Menu" at 945,335 30x30
+Edit "Search settings" at 975,377 166x28
+Button "Your profile" at 940,416 186x54
+Button "Switch user or sign out" at 1128,431 24x24
+ListItem "Appearance" at 940,507 212x32
+ListItem "Background" at 940,540 212x32
+ListItem "Widgets" at 940,573 212x32
+ListItem "Customize" at 940,606 212x32
+ListItem "Sign-in and security" at 940,639 212x32
+ListItem "Privacy" at 940,672 212x32
+ListItem "Connections" at 940,705 212x32
+ListItem "Import" at 940,738 212x32
+ListItem "Export" at 940,771 212x32
+ListItem "Mail" at 940,840 212x32
+ListItem "Calendar" at 940,873 212x32
+ListItem "Map" at 940,906 212x32
+ListItem "Calls" at 940,939 212x32
+ListItem "General" at 940,1008 212x32
+ListItem "Notifications" at 940,1041 212x32
+ListItem "File Explorer" at 940,1074 212x32
+ListItem "Default apps" at 940,1107 212x32
+ListItem "Assistant" at 940,1176 212x32
+ListItem "AI models" at 940,1209 212x32
+ListItem "Computers" at 940,1242 212x32
+ListItem "Your home" at 940,1311 212x32
+ListItem "Activity" at 940,1344 212x32
+ListItem "Storage and backup" at 940,1377 212x32
+ListItem "Updates" at 940,1410 212x32
+TabItem "Mailboxes" at 1180,430 92x30
+TabItem "Rules" at 1272,430 61x30
+TabItem "Subscriptions" at 1333,430 117x30
+TabItem "Templates" at 1450,430 94x30
+TabItem "Automatic replies" at 1544,430 141x30
+Button "Open" at 1816,494 65x30
+Button "Add mailbox" at 1180,550 134x30
+Button "Minimize" at 1774,324 46x52
+Button "Maximize" at 1820,324 46x52
+Button "Close" at 1866,324 46x52
+
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ESC}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\5-forms.ps1:4 char:1
++ Type '{ESC}'; Wait 2
++ ~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\{ESC}:String) [Get-Content], ItemNot 
+   FoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
