@@ -27,6 +27,7 @@ mod earlier;
 mod finding;
 mod history;
 mod invitations;
+mod inviting;
 mod journal;
 mod looks;
 mod noticing;
@@ -71,7 +72,7 @@ use hub_protocol::{
     ai::{AiChoice, Schedule},
     mail::{
         AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindNews, FindThreads, MAIL, MailAccess,
-        MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads,
+        MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
     },
     notices::{Thing, ThingKind},
     papers::Paper,
@@ -254,14 +255,6 @@ fn servers_of(account: &Account) -> Option<Servers> {
     account.used_for::<Use>(PART).servers
 }
 
-/// Whether something could be an email address.
-fn is_address(text: &str) -> bool {
-    let is_fine = |part: &str| {
-        !part.is_empty() && !part.contains(|c: char| c.is_whitespace() || c.is_control() || "<>,;\"()".contains(c))
-    };
-    text.split_once('@').is_some_and(|(name, domain)| is_fine(name) && is_fine(domain) && !domain.contains('@'))
-}
-
 impl Mail {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let pretend = setup.pretend.as_deref().and_then(|both| both.split_once('/')).and_then(|(has, sends)| {
@@ -437,8 +430,10 @@ impl Mail {
             self.ideas(reader, &store, &[thread.line.id]).await?.remove(&thread.line.id).unwrap_or_default();
         let mails: Vec<Uuid> = thread.mails.iter().map(|mail| mail.id).collect();
         let mut invitations = self.invitations(reader, &store, &mails).await?;
+        let mut answers = self.guest_answers(&store, &mails).await?;
         for mail in &mut thread.mails {
             mail.invitation = invitations.remove(&mail.id).map(Box::new);
+            mail.guest_answer = answers.remove(&mail.id).map(Box::new);
         }
         self.who(reader).await.in_thread(&mut thread);
         if reader.is_assistant {

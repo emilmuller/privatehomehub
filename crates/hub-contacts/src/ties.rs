@@ -8,7 +8,7 @@
 //! they are there again when somebody undoes that.
 
 use hub_home::Home;
-use hub_protocol::{Audience, contacts::Contact};
+use hub_protocol::{Audience, calendar::Reply, contacts::Contact};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -19,10 +19,43 @@ use crate::{Contacts, Result, store::Store};
 pub struct Ties(PgPool);
 
 /// A contact, and what it belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tie {
     pub contact: Uuid,
     pub thing: Uuid,
+    /// What they said about coming to it. Nothing if nobody asked them.
+    pub reply: Option<Reply>,
+    /// The person who has invited them by mail.
+    pub invited_by: Option<Uuid>,
+}
+
+type TieRow = (Uuid, Uuid, Option<String>, Option<Uuid>);
+
+impl Tie {
+    /// Nobody has asked them about it.
+    pub fn new(contact: Uuid, thing: Uuid) -> Self {
+        Self { contact, thing, reply: None, invited_by: None }
+    }
+
+    fn read((contact, thing, reply, invited_by): TieRow) -> Self {
+        let reply = reply.and_then(|reply| match reply.as_str() {
+            "waiting" => Some(Reply::Waiting),
+            "yes" => Some(Reply::Yes),
+            "maybe" => Some(Reply::Maybe),
+            "no" => Some(Reply::No),
+            _ => None,
+        });
+        Self { reply, invited_by, ..Self::new(contact, thing) }
+    }
+}
+
+fn word(reply: Reply) -> &'static str {
+    match reply {
+        Reply::Waiting => "waiting",
+        Reply::Yes => "yes",
+        Reply::Maybe => "maybe",
+        Reply::No => "no",
+    }
 }
 
 impl Ties {
@@ -33,14 +66,18 @@ impl Ties {
 
     /// All contacts that belong to one of these, in the order they were added.
     pub async fn to(&self, things: &[Uuid]) -> Result<Vec<Tie>> {
-        let ties = "select contact, thing from ties where thing = any($1) order by created_at, contact";
-        Ok(sqlx::query_as(ties).bind(things).fetch_all(&self.0).await?)
+        let ties =
+            "select contact, thing, reply, invited_by from ties where thing = any($1) order by created_at, contact";
+        let ties: Vec<TieRow> = sqlx::query_as(ties).bind(things).fetch_all(&self.0).await?;
+        Ok(ties.into_iter().map(Tie::read).collect())
     }
 
     /// Everything that one of these contacts belongs to.
     pub async fn of(&self, contacts: &[Uuid]) -> Result<Vec<Tie>> {
-        let ties = "select contact, thing from ties where contact = any($1) order by created_at, thing";
-        Ok(sqlx::query_as(ties).bind(contacts).fetch_all(&self.0).await?)
+        let ties =
+            "select contact, thing, reply, invited_by from ties where contact = any($1) order by created_at, thing";
+        let ties: Vec<TieRow> = sqlx::query_as(ties).bind(contacts).fetch_all(&self.0).await?;
+        Ok(ties.into_iter().map(Tie::read).collect())
     }
 
     /// `by` is the person who does it.
@@ -64,20 +101,41 @@ impl Ties {
         Ok(())
     }
 
+    /// What these contacts say about coming. `invited_by` is the person who has asked them by mail, if somebody has.
+    pub async fn reply(
+        &self,
+        things: &[Uuid],
+        contacts: &[Uuid],
+        reply: Option<Reply>,
+        invited_by: Option<Uuid>,
+    ) -> Result<()> {
+        sqlx::query("update ties set reply = $3, invited_by = $4 where thing = any($1) and contact = any($2)")
+            .bind(things)
+            .bind(contacts)
+            .bind(reply.map(word))
+            .bind(invited_by)
+            .execute(&self.0)
+            .await?;
+        Ok(())
+    }
+
     /// Nobody can see these contacts any more, and nobody can bring them back.
     async fn forget(&self, contacts: &[Uuid]) -> Result<()> {
         sqlx::query("delete from ties where contact = any($1)").bind(contacts).execute(&self.0).await?;
         Ok(())
     }
 
-    /// Whatever belongs to `from` belongs to `to` as well, also what whoever does this cannot see.
-    pub async fn copy(&self, from: Uuid, to: Uuid) -> Result<()> {
+    /// Whatever belongs to `from` belongs to `to` as well, also what whoever does this cannot see. If `to` is a part of it,
+    /// what they said counts for that too. Otherwise nobody has asked them about it yet.
+    pub async fn copy(&self, from: Uuid, to: Uuid, is_part: bool) -> Result<()> {
         sqlx::query(
-            "insert into ties (contact, thing, added_by, created_at)
-             select contact, $2, added_by, created_at from ties where thing = $1 on conflict do nothing",
+            "insert into ties (contact, thing, added_by, created_at, reply, invited_by)
+             select contact, $2, added_by, created_at, case when $3 then reply end, case when $3 then invited_by end
+             from ties where thing = $1 on conflict do nothing",
         )
         .bind(from)
         .bind(to)
+        .bind(is_part)
         .execute(&self.0)
         .await?;
         Ok(())

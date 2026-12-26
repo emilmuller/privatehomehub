@@ -29,7 +29,9 @@ use crate::{
     content::{self, bare_subject},
     digest::told,
     history::By,
-    invalid, is_address,
+    invalid,
+    inviting::Telling,
+    is_address,
     server::Trouble,
     store::{DraftRow, MailRow, MailboxRow, Store},
     sync::Stopped,
@@ -105,6 +107,8 @@ fn receivers(mail: &MailRow, mailbox: &MailboxRow, everybody: bool) -> (Vec<Part
 pub(crate) enum As<'a> {
     /// It goes out.
     Sent,
+    /// It goes out and tells the guests of an event something.
+    Told(&'a Telling),
     /// The service keeps it as a draft with this id.
     Draft(&'a str),
 }
@@ -367,9 +371,25 @@ impl Mail {
             return Ok(());
         }
         self.drafts_changed(user);
+        let viewer = row.event_for.map(|person| Viewer { user, person });
+        let telling = match row.tells().zip(viewer) {
+            Some((tells, viewer)) => match self.what_to_tell(viewer, &store, tells).await {
+                Ok(Some(telling)) => Some(telling),
+                // Somebody deleted the event meanwhile, or nobody comes to it any more.
+                Ok(None) => {
+                    store.set_draft_state(id, &["sending"], &DraftState::Writing).await?;
+                    store.remove_draft(id).await?;
+                    self.drafts_changed(user);
+                    return Ok(self.notices_changed(user));
+                }
+                Err(error) => return self.try_later(user, &store, &row, error.into()).await,
+            },
+            None => None,
+        };
         let give = async {
             let mailbox = store.mailbox(row.mailbox).await?;
-            let raw = self.compose(user, &store, &row, &mailbox, As::Sent).await?;
+            let what = telling.as_ref().map_or(As::Sent, As::Told);
+            let raw = self.compose(user, &store, &row, &mailbox, what).await?;
             let content = row.content();
             let everybody: Vec<String> =
                 [content.to, content.cc, content.bcc].into_iter().flatten().map(|party| party.address).collect();
@@ -383,6 +403,9 @@ impl Mail {
                 let keep = !KEEPS_SENT.contains(&account.service.as_str());
                 // From here on a problem of the hub must not look as if the mail had not gone out.
                 let content = content::read(&raw).ok_or(MailError::NotFound)?;
+                if let Some((telling, viewer)) = telling.as_ref().zip(viewer) {
+                    self.has_told(viewer, &store, &row, telling, &content).await;
+                }
                 let (mail, thread) = store.sent(id, &mailbox, content, keep.then_some(&raw)).await?;
                 let by = By::new(if row.sent_by_assistant { Author::Assistant } else { Author::Person });
                 // What the person sends is in the conversation anyway.
@@ -392,11 +415,11 @@ impl Mail {
                     store.note(&[thread], &by.did(vec![Did::Sent { mail, to: to.join(", ") }])).await?;
                 }
                 let answer = row.answers.zip(row.content().answer);
-                if let (Some((mail, answer)), Some(person)) = (answer, row.event_for) {
-                    self.has_answered(Viewer { user, person }, &store, mail, answer, &by).await;
+                if let (Some((mail, answer)), Some(viewer)) = (answer, viewer) {
+                    self.has_answered(viewer, &store, mail, answer, &by).await;
                 }
-                if let (Some(event), Some(person)) = (row.event, row.event_for) {
-                    let is_kept = self.keep_appointment(Viewer { user, person }, event.0).await;
+                if let (Some(event), Some(viewer)) = (row.event, viewer) {
+                    let is_kept = self.keep_appointment(viewer, event.0).await;
                     if let Some(thread) = row.thread.filter(|_| is_kept) {
                         store.remembered(thread).await?;
                     }
@@ -523,19 +546,25 @@ impl Mail {
             text = hub_format::to_plain(&typed::whole(ready));
             page = ready.clone();
         }
-        let mut answer = None;
-        if let (Some(says), Some(id)) = (content.answer, row.answers)
+        // What the calendars of others read, and what they should do with it.
+        let mut for_calendars = None;
+        if let As::Told(telling) = what {
+            let host = Party::new(mailbox.name.clone(), mailbox.address.clone());
+            let file;
+            (text, page, file) = telling.in_full(&host, content.text.trim(), &self.zone().await)?;
+            for_calendars = Some((if telling.is_cancelled() { "CANCEL" } else { "REQUEST" }, file));
+        } else if let (Some(says), Some(id)) = (content.answer, row.answers)
             && let Some((words, file)) = self.answer_in_full(store, mailbox, id, says, &text).await?
         {
             // Whoever reads it has their own words in the invitation, and knows by the file who it is.
             page = format!("<p>{}</p>", escaped(&words).replace("\n\n", "</p><p>").replace('\n', "<br>"));
             text = words;
-            answer = Some(file);
+            for_calendars = Some(("REPLY", file));
         } else if !mailbox.signature.is_empty() && row.signs && ready.is_none() {
             text += &format!("\n\n-- \n{}", hub_format::to_plain(&mailbox.signature));
             page += &signature_page(mailbox);
         }
-        let quotes = answer.is_none() && row.quotes && ready.is_none();
+        let quotes = for_calendars.is_none() && row.quotes && ready.is_none();
         let below = if quotes { self.below(user, store, row).await? } else { None }.unwrap_or_default();
         if !below.html.is_empty() {
             text += &format!("\n\n{}", below.plain);
@@ -547,7 +576,7 @@ impl Mail {
         }
 
         let id = match what {
-            As::Sent => new_id(mailbox),
+            As::Sent | As::Told(_) => new_id(mailbox),
             As::Draft(id) => id.to_owned(),
         };
         let mut mail = MessageBuilder::new()
@@ -575,17 +604,21 @@ impl Mail {
                 _ if row.answers.is_some() => mail.in_reply_to(original.message_id).references(refs),
                 // So that whoever goes on with it still knows what it passes on.
                 As::Draft(_) => mail.references(original.message_id),
-                As::Sent => mail,
+                As::Sent | As::Told(_) => mail,
             };
         }
 
         let mut words = vec![MimePart::new("text/plain", text), MimePart::new("text/html", page)];
         // The calendars of others only look for it here (RFC 6047, 2.4). The last one is what a program should prefer.
-        words.extend(answer.map(|file| {
-            let kind = ContentType::new("text/calendar").attribute("method", "REPLY").attribute("charset", "utf-8");
-            MimePart::new(kind, file)
+        words.extend(for_calendars.iter().map(|(method, file)| {
+            let kind = ContentType::new("text/calendar").attribute("method", *method).attribute("charset", "utf-8");
+            MimePart::new(kind, file.clone())
         }));
         let (mut shown, mut files) = (vec![], vec![]);
+        // Others only see it among the files. Nobody needs that for an answer.
+        if let Some((_, file)) = for_calendars.filter(|(method, _)| *method != "REPLY") {
+            files.push(MimePart::new("application/ics", file).attachment("invite.ics"));
+        }
         for (name, mime, cid, content) in store.draft_files(row.id).await? {
             match cid.filter(|_| ready.is_some()) {
                 Some(cid) => shown.push((name, mime, cid, content)),

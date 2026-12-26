@@ -44,6 +44,8 @@ pub enum InvitationState {
     Asks,
     /// Nobody asks. It is only something for the calendar, such as a booking.
     Offers,
+    /// The person invites the others.
+    Hosts,
     Cancelled,
     /// A later mail says something else about it.
     Outdated,

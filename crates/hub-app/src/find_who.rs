@@ -1,5 +1,5 @@
-//! Finding somebody by name, such as for a photo or an event: those who live here, and the contacts that whoever looks can
-//! see.
+//! Finding somebody by name or email address, such as for a photo or an event: those who live here, and the contacts that
+//! whoever looks can see.
 
 use std::rc::Rc;
 
@@ -16,12 +16,13 @@ use gpui_kit::{
 };
 use hub_client::protocol::{
     Audience,
-    contacts::{CONTACTS, Contact, Contacts},
+    contacts::{CONTACTS, Contact, Contacts, Way, Ways},
+    mail::is_address,
 };
 use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Notice, Scrolls, StyledText, Tone, flyout, high};
 use uuid::Uuid;
 
-use crate::{HomePeople, Loaded, ask_hub, seen_by_icon, seen_by_whom};
+use crate::{HomePeople, Loaded, ask_hub, seen_by_icon, seen_by_whom, words::capital};
 
 /// Somebody to choose.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,7 +31,7 @@ pub struct Known {
     pub name: SharedString,
     /// Who can see them, if they are a contact. Everyone at home knows those who live here.
     pub contact: Option<Audience>,
-    /// What a contact has to do with the family.
+    /// What a contact has to do with the family, or the address by which somebody finds them.
     about: SharedString,
 }
 
@@ -81,8 +82,51 @@ impl Focusable for FindWho {
 /// What a row stands for.
 enum Row {
     Known(Known),
-    /// Nobody is called like that yet.
-    New(SharedString),
+    New(New),
+}
+
+/// Somebody who is not in the contacts yet.
+#[derive(Debug, Clone, PartialEq)]
+struct New {
+    name: String,
+    /// If that is what somebody has entered.
+    address: Option<String>,
+}
+
+impl New {
+    fn read(typed: &str) -> Self {
+        // As mail programs write it: `Kari Berg <kari@example.com>`.
+        let (name, address) = match typed.strip_suffix('>').and_then(|typed| typed.rsplit_once('<')) {
+            Some((name, address)) => (name.trim().trim_matches('"').trim(), address.trim()),
+            None => ("", typed),
+        };
+        let is_whole = address.rsplit_once('.').is_some_and(|(_, end)| end.len() > 1);
+        match is_address(address) && is_whole {
+            true if name.is_empty() => Self { name: name_in(address), address: Some(address.into()) },
+            true => Self { name: name.into(), address: Some(address.into()) },
+            false => Self { name: typed.into(), address: None },
+        }
+    }
+
+    fn contact(self) -> Contact {
+        let emails = self.address.into_iter().map(|value| Way { label: String::new(), value }).collect();
+        Contact { name: self.name, ways: Ways { emails, ..Ways::default() }, ..Contact::new() }
+    }
+}
+
+/// What somebody with this address is most likely called: `Kari Berg` for `kari.berg@example.com`, and `Smile` for
+/// `post@smile.example`.
+fn name_in(address: &str) -> String {
+    /// Whoever reads the mail of a business.
+    const DESKS: [&str; 10] =
+        ["info", "post", "mail", "contact", "kontakt", "hello", "hei", "office", "admin", "support"];
+    let (name, domain) = address.split_once('@').unwrap_or((address, ""));
+    let name = name.split('+').next().unwrap_or(name);
+    let name =
+        if DESKS.contains(&name.to_lowercase().as_str()) { domain.rsplit('.').nth(1).unwrap_or(domain) } else { name };
+    let parts = name.split(['.', '_', '-']).map(|part| part.trim_end_matches(|sign: char| sign.is_ascii_digit()));
+    let parts: Vec<String> = parts.filter(|part| !part.is_empty()).map(capital).collect();
+    if parts.is_empty() { address.into() } else { parts.join(" ") }
 }
 
 impl FindWho {
@@ -138,13 +182,32 @@ impl FindWho {
             contact: None,
             about: SharedString::default(),
         });
-        let contacts = self.contacts.ready().into_iter().flat_map(|all| &all.contacts).map(Known::contact);
-        let all: Vec<Known> = at_home.chain(contacts).collect();
-        let is_there = all.iter().any(|known| known.name.to_lowercase() == typed.to_lowercase());
-        let fits = |known: &Known| !self.without.contains(&known.id) && known.is_called(&words);
-        let mut rows: Vec<Row> = all.into_iter().filter(fits).map(Row::Known).collect();
+        let contacts = || self.contacts.ready().into_iter().flat_map(|all| &all.contacts);
+        // Each is there once, by the name or else by the address.
+        let found = contacts().map(|contact| {
+            let known = Known::contact(contact);
+            let is_at = |way: &&Way| !typed.is_empty() && way.value.to_lowercase().contains(&typed.to_lowercase());
+            match contact.ways.emails.iter().find(is_at).filter(|_| !known.is_called(&words)) {
+                Some(way) => (Known { about: way.value.clone().into(), ..known }, true),
+                None => (known, false),
+            }
+        });
+        let new = New::read(&typed);
+        let is_there = match &new.address {
+            Some(address) => {
+                contacts().flat_map(|one| &one.ways.emails).any(|way| way.value.eq_ignore_ascii_case(address))
+            }
+            None => {
+                let mut names = HomePeople::all(cx).iter().map(|one| &one.name).chain(contacts().map(|one| &one.name));
+                names.any(|name| name.to_lowercase() == typed.to_lowercase())
+            }
+        };
+        let fits =
+            |(known, is_at): &(Known, bool)| !self.without.contains(&known.id) && (*is_at || known.is_called(&words));
+        let all = at_home.map(|known| (known, false)).chain(found);
+        let mut rows: Vec<Row> = all.filter(fits).map(|(known, _)| Row::Known(known)).collect();
         if !typed.is_empty() && !is_there && self.contacts.ready().is_some() {
-            rows.push(Row::New(typed.into()));
+            rows.push(Row::New(new));
         }
         rows
     }
@@ -162,8 +225,8 @@ impl FindWho {
     fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
         match self.rows(cx).into_iter().nth(index) {
             Some(Row::Known(known)) => cx.emit(WhoPicked(known)),
-            Some(Row::New(name)) => {
-                let contact = Contact { name: name.into(), ..Contact::new() };
+            Some(Row::New(new)) => {
+                let contact = new.contact();
                 let known = Known::contact(&contact);
                 let saved = ask_hub(async move |session| session.save_contact(&contact).await, cx);
                 cx.spawn(async move |this, cx| {
@@ -191,7 +254,7 @@ impl FindWho {
                 let picture = Avatar::new(known.name.clone()).of(of).size(px(28.)).into_any_element();
                 (picture, known.name.clone(), known.about.clone())
             }
-            Row::New(name) => {
+            Row::New(New { name, .. }) => {
                 let icon = Icon::PersonAdd.size(px(18.)).text_color(c.accent_text);
                 let picture = div().w(px(28.)).flex().justify_center().child(icon).into_any_element();
                 (picture, format!("Add “{name}” to contacts").into(), "Only visible to you until you share it".into())
@@ -257,7 +320,11 @@ impl Render for FindWho {
             .collect();
         let nothing = list.is_empty().then(|| {
             let words = div().px(px(8.)).py(px(12.)).text_caption(&style);
-            words.child(if self.contacts.ready().is_some() { "Enter a name to add someone" } else { "Loading…" })
+            words.child(if self.contacts.ready().is_some() {
+                "Enter a name or email address to add someone"
+            } else {
+                "Loading…"
+            })
         });
         div()
             .w(px(288.))
@@ -340,5 +407,21 @@ impl Render for AddWho {
             .open(self.is_open)
             .track_focus(&self.find.focus_handle(cx))
             .on_open_change(move |open, window, cx| change(open, window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_enough_for_somebody_new() {
+        let new = |name: &str, address: Option<&str>| New { name: name.into(), address: address.map(str::to_owned) };
+        assert_eq!(New::read("Kari Berg"), new("Kari Berg", None));
+        assert_eq!(New::read("kari@friends"), new("kari@friends", None));
+        assert_eq!(New::read("kari.berg82@friends.example").name, "Kari Berg");
+        assert_eq!(New::read("post@smile.example"), new("Smile", Some("post@smile.example")));
+        assert_eq!(New::read("Kari <k@friends.example>"), new("Kari", Some("k@friends.example")));
+        assert_eq!(name_in("82@friends.example"), "82@friends.example");
     }
 }

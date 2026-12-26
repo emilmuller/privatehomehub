@@ -217,7 +217,10 @@ impl Drawer<'_> {
         let mut what = format!("“{}” {what}.", self.name);
         if !lines.is_empty() {
             let lines = lines.into_iter().map(|(name, value)| format!("\n{}: {value}", in_words(name)));
-            what.push('\n');
+            // A form has little room, and a question a lot.
+            if !in_form {
+                what.push('\n');
+            }
             what.extend(lines);
         }
         Shares { element: self.version, title: format!("{title} {who}?"), what, yes: yes.into() }

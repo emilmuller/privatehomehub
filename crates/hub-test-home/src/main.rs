@@ -15,6 +15,7 @@ mod facts;
 mod family;
 mod files;
 mod friends;
+mod guests;
 mod house;
 mod ideas;
 mod keepsakes;

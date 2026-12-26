@@ -25,6 +25,8 @@ const TITLE: Pixels = px(42.);
 const SIDE: Pixels = px(22.);
 /// How wide a question is.
 const QUESTION: Pixels = px(340.);
+/// How much more something can need that people look at for a while.
+const ROOM_TO_GROW: Pixels = px(96.);
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseDialog, Some(KEYS))]);
@@ -139,7 +141,9 @@ fn open<A: Into<Asked>>(
     let mut origin = point(around.center().x - width / 2., around.center().y - up);
     let display = window.display(cx);
     if let Some(screen) = display.as_ref().map(|display| display.visible_bounds().inset(px(8.))) {
-        let height = known.unwrap_or(px(720.)).min(screen.size.height);
+        // Nobody can move it up later, when something more comes into it.
+        let to_grow = if look == Look::Beside { ROOM_TO_GROW } else { px(0.) };
+        let height = known.map_or(px(720.), |known| known + to_grow).min(screen.size.height);
         // Something small is next to what was clicked, and does not cover it.
         let pointer = window.mouse_position();
         if kind == WindowKind::Floating && Bounds::new(Point::default(), around.size).contains(&pointer) {
@@ -271,7 +275,9 @@ impl Render for DialogWindow {
                         .px(px(48.))
                         .child(div().text_subtitle(&style).truncate().child(self.title.clone())),
                 )
-                .children(close_button(TITLE, window, cx))
+                .children(
+                    close_button(window, cx).map(|button| div().absolute().top_0().right_0().h_full().child(button)),
+                )
         });
         let content = div().relative().child(self.view.clone());
         let content = match self.look {
@@ -345,9 +351,11 @@ pub struct Sure {
     yes: SharedString,
     no: SharedString,
     stress: Stress,
-    /// Whether they do not want to be asked again. None where they always are.
-    never_again: Option<bool>,
     act: Rc<dyn Fn(bool, &mut App)>,
+    /// What the other button does, if it does not only close the question.
+    instead: Option<Rc<dyn Fn(&mut App)>>,
+    /// Whether they do not want to be asked again, which `act` hears. None where they always are.
+    never_again: Option<bool>,
 }
 
 /// What stands out in a question.
@@ -361,6 +369,26 @@ enum Stress {
 }
 
 impl Sure {
+    fn new(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        yes: impl Into<SharedString>,
+        no: impl Into<SharedString>,
+        stress: Stress,
+        act: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            words: words.into(),
+            yes: yes.into(),
+            no: no.into(),
+            stress,
+            act: Rc::new(move |_, cx| act(cx)),
+            instead: None,
+            never_again: None,
+        }
+    }
+
     fn open(self, window: &mut Window, cx: &mut App) {
         open(self.title.clone(), QUESTION, Look::Question, |_, cx| cx.new(|_| self), window, cx);
     }
@@ -375,9 +403,7 @@ impl Sure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (title, words, yes, no) = (title.into(), words.into(), yes.into(), no.into());
-        let act = Rc::new(move |_, cx: &mut App| act(cx));
-        Self { title, words, yes, no, stress: Stress::Yes, never_again: None, act }.open(window, cx);
+        Self::new(title, words, yes, no, Stress::Yes, act).open(window, cx);
     }
 
     /// The same for something that people do again and again, such as a tick each day. They can say that they do not want
@@ -390,9 +416,21 @@ impl Sure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (title, words, yes, no) = (title.into(), words.into(), yes.into(), "Cancel".into());
-        let act = Rc::new(act);
-        Self { title, words, yes, no, stress: Stress::Yes, never_again: Some(false), act }.open(window, cx);
+        let asked = Self::new(title, words, yes, "Cancel", Stress::Yes, |_| {});
+        Self { act: Rc::new(act), never_again: Some(false), ..asked }.open(window, cx);
+    }
+
+    /// The same where both are something to do. Whoever only closes the question has not decided.
+    pub fn either(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        (yes, act): (impl Into<SharedString>, impl Fn(&mut App) + 'static),
+        (no, instead): (impl Into<SharedString>, impl Fn(&mut App) + 'static),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let asked = Self::new(title, words, yes, no, Stress::Yes, act);
+        Self { instead: Some(Rc::new(instead)), ..asked }.open(window, cx);
     }
 
     /// The same for something that nobody can bring back. `yes` is red, and the other button cancels.
@@ -404,9 +442,7 @@ impl Sure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (title, words, yes, no) = (title.into(), words.into(), yes.into(), "Cancel".into());
-        let act = Rc::new(move |_, cx: &mut App| act(cx));
-        Self { title, words, yes, no, stress: Stress::Loss, never_again: None, act }.open(window, cx);
+        Self::new(title, words, yes, "Cancel", Stress::Loss, act).open(window, cx);
     }
 
     /// The same for something that is most likely a mistake, so that `no` is what stands out.
@@ -419,9 +455,7 @@ impl Sure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (title, words, yes, no) = (title.into(), words.into(), yes.into(), no.into());
-        let act = Rc::new(move |_, cx: &mut App| act(cx));
-        Self { title, words, yes, no, stress: Stress::No, never_again: None, act }.open(window, cx);
+        Self::new(title, words, yes, no, Stress::No, act).open(window, cx);
     }
 }
 
@@ -432,7 +466,13 @@ impl Render for Sure {
             close_dialog(window, cx);
             act(never_again == Some(true), cx);
         });
-        let no = Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx));
+        let instead = self.instead.clone();
+        let no = Button::new("no", self.no.clone()).on_click(move |_, window, cx| {
+            close_dialog(window, cx);
+            if let Some(instead) = &instead {
+                instead(cx);
+            }
+        });
         let (yes, no) = match self.stress {
             Stress::Yes => (yes.kind(Kind::Primary), no),
             Stress::Loss => (yes.kind(Kind::Danger), no),
@@ -448,18 +488,26 @@ impl Render for Sure {
             .child(div().text_strong(&style).child(self.title.clone()))
             .child(div().text_note(&style).child(self.words.clone()))
             .children(never_again.map(|is_on| {
-                let turn = cx.listener(|this, is_on: &bool, _, cx| {
+                let turn = Rc::new(cx.listener(|this, is_on: &bool, _, cx| {
                     this.never_again = Some(*is_on);
                     cx.notify();
+                }));
+                let tick = Tick::new("never-again", "Don't ask again", is_on).size(px(18.)).on_change({
+                    let turn = turn.clone();
+                    move |is_on, window, cx| turn(&is_on, window, cx)
                 });
-                let tick = Tick::new("never-again", "Don't ask again", is_on).size(px(18.));
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .pt(px(8.))
-                    .child(tick.on_change(move |is_on, window, cx| turn(&is_on, window, cx)))
-                    .child(div().text_note(&style).child("Don't ask again"))
+                // The words count as well. Without `occlude`, a press on them would move the window.
+                div().flex().pt(px(8.)).child(
+                    div()
+                        .id("never-again-words")
+                        .occlude()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .on_click(move |_, window, cx| turn(&!is_on, window, cx))
+                        .child(tick)
+                        .child(div().text_note(&style).child("Don't ask again")),
+                )
             }))
             .child(div().flex().gap(px(8.)).pt(px(12.)).child(button(no)).child(button(yes)))
     }

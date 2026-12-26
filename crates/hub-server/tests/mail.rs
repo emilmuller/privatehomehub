@@ -16,7 +16,10 @@ use hub_client::{
         Audience, Destination, ProblemCode,
         accounts::{NewAccount, Part, Places},
         activity::{Filter, Item, State},
-        calendar::{CalendarContent, EditEvent, EventDetails, EventStatus, Scope},
+        calendar::{
+            CalendarContent, DeleteEvent, EditEvent, Event, EventDetails, EventStatus, Guest as Coming, Reply, Scope,
+            When,
+        },
         contacts::{Contact, Introduce, Way, Ways, Whom},
         mail::*,
         notices::{Does, Notice, PressNotice, TakeBack, ThingKind},
@@ -1544,5 +1547,184 @@ async fn nobody_else_can_change_what_somebody_has_agreed_to() {
     // Whatever they have can still be taken out by hand.
     assert!(emil.take_back_answer(mail).await.is_ok());
     assert!(anna.event(shown.id).await.is_err());
+    hub.running.stop().await.unwrap();
+}
+
+/// The mail that a calendar program sends when somebody answers an invitation.
+fn answer(who: &str, id: &str, method: &str, event: Uuid, sequence: u32, said: &str) -> String {
+    let file = format!(
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Friends//EN\nMETHOD:{method}\nBEGIN:VEVENT\nUID:{event}\n\
+         DTSTAMP:{}\nDTSTART:20300301T170000Z\nDTEND:20300301T180000Z\nSEQUENCE:{sequence}\nSUMMARY:Dinner\n\
+         ORGANIZER:mailto:{EMIL}\nATTENDEE;PARTSTAT={said}:mailto:{who}\nCOMMENT:We bring cake\n\
+         END:VEVENT\nEND:VCALENDAR\n",
+        Timestamp::now().strftime("%Y%m%dT%H%M%SZ"),
+    );
+    format!(
+        "From: {who}\nTo: {EMIL}\nSubject: Re: Dinner\nMessage-ID: <{id}@friends.example>\nDate: {}\n\
+         MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=in\n\n--in\nContent-Type: text/plain\n\n\
+         An answer\n--in\nContent-Type: text/calendar; charset=utf-8; method={method}\n\n{file}\n--in--\n",
+        Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000"),
+    )
+}
+
+/// Waits until the guests of an event are like this.
+async fn guest_list(session: &Session, what: &str, event: Uuid, fits: fn(&GuestList) -> bool) -> GuestList {
+    let session = session.clone();
+    within(what, move || {
+        let session = session.clone();
+        Box::pin(async move { Some(session.guest_list(event).await.unwrap()).filter(fits) })
+    })
+    .await
+}
+
+fn of(list: &GuestList, contact: Uuid) -> &EventGuest {
+    list.guests.iter().find(|one| one.contact == contact).expect("they come")
+}
+
+async fn change(session: &Session, event: &Event, details: EventDetails) -> Event {
+    let version = session.event(event.id).await.unwrap().version;
+    let edit = EditEvent { version, scope: Scope::All, original: None, details, undo: None };
+    session.change_event(event.id, &edit).await.unwrap()
+}
+
+#[tokio::test]
+async fn guests_are_invited_and_answer() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    let mailbox = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let contact = |name: &str, address: &str| {
+        let emails = vec![Way { label: String::new(), value: address.into() }];
+        Contact { name: name.into(), ways: Ways { emails, ..Ways::default() }, ..Contact::new() }
+    };
+    let (kari, bo) = (contact("Kari Berg", "kari@friends.example"), contact("Bo", "bo@friends.example"));
+    let per = Contact { name: "Per".into(), ..Contact::new() };
+    for one in [&kari, &bo, &per] {
+        emil.save_contact(one).await.unwrap();
+    }
+    let family = emil.calendars().await.unwrap().into_iter();
+    let family = family.filter(|one| one.details.content == CalendarContent::Events);
+    let family = family.clone().find(|one| one.audience == Audience::Home).unwrap();
+    let at = |hour: i8| jiff::civil::date(2030, 3, 1).at(hour, 0, 0, 0);
+    let when = |hour| When::Times { start: at(hour), end: at(hour + 1), time_zone: "UTC".into(), end_time_zone: None };
+    let coming = |all: &[&Contact]| Some(all.iter().map(|one| Coming::new(one.id, "", Audience::Private)).collect());
+    let details: EventDetails = serde_json::from_value(serde_json::json!({
+        "calendar": family.id, "title": "Dinner", "location": "At ours", "when": when(17), "reminders": [30],
+        "guests": coming(&[&kari, &per]) as Option<Vec<Coming>>,
+    }))
+    .unwrap();
+    let event = emil.add_event(&details).await.unwrap();
+
+    // Nobody hears of it before the person says so.
+    let list = emil.guest_list(event.id).await.unwrap();
+    assert_eq!((list.mailbox, list.guests.len(), list.is_outdated()), (None, 2, false));
+    assert_eq!(list.waiting().map(|(one, news)| (one.contact, news)).collect::<Vec<_>>(), [(kari.id, News::Invite)]);
+    let list =
+        emil.tell_guests(event.id, &TellGuests { words: "See you!".into(), ..Default::default() }).await.unwrap();
+    assert!(list.mailbox == Some(mailbox.id) && list.waiting().next().is_none() && of(&list, kari.id).is_on_its_way);
+    // Whoever thinks again within a moment has invited nobody.
+    let list = emil.stop_telling(event.id).await.unwrap();
+    assert!(!of(&list, kari.id).is_on_its_way && emil.mail_drafts().await.unwrap().is_empty());
+    emil.tell_guests(event.id, &TellGuests { words: "See you!".into(), ..Default::default() }).await.unwrap();
+    // What it says is how the event is once it leaves.
+    let details = EventDetails { title: "Big dinner".into(), ..emil.event(event.id).await.unwrap().details };
+    change(&emil, &event, details.clone()).await;
+    let raw = sent(&service, 1).await;
+    for part in [
+        "method=REQUEST",
+        "METHOD:REQUEST",
+        "SUMMARY:Big dinner",
+        "SEQUENCE:0",
+        "See you!",
+        ":mailto:emil@post.example",
+        "mailto:kari@friends.example",
+        "filename=invite.ics",
+    ] {
+        assert!(raw.replace('"', "").contains(part), "{part} is not in {raw}");
+    }
+    assert!(!raw.contains("VALARM") && !raw.contains("Per"), "{raw}");
+    let list = guest_list(&emil, "the invitation", event.id, |list| list.guests.iter().any(|one| one.is_invited)).await;
+    assert!(!list.is_outdated() && list.changed.is_empty() && of(&list, kari.id).answer.is_none());
+    let guests = emil.event(event.id).await.unwrap().details.guests.unwrap();
+    let invited = guests.iter().find(|guest| guest.contact == kari.id).unwrap();
+    assert_eq!((invited.reply, invited.invited_by.is_some()), (Some(Reply::Waiting), true));
+    // Anna sees the event, but not whom Emil knows, nor their mail.
+    assert!(anna.event(event.id).await.unwrap().details.guests.unwrap().is_empty());
+    assert!(refusal(anna.guest_list(event.id).await.unwrap_err()) == ProblemCode::NotFound);
+
+    // Somebody else cannot answer for her.
+    service.deliver(EMIL, &answer("mallory@else.example", "a", "REPLY", event.id, 0, "DECLINED"));
+    let forged = answer("kari@friends.example", "b", "REPLY", event.id, 0, "DECLINED");
+    service.deliver(EMIL, &forged.replacen("From: kari@friends.example", "From: mallory@else.example", 1));
+    service.deliver(EMIL, &answer("kari@friends.example", "c", "REPLY", event.id, 0, "ACCEPTED"));
+    let list =
+        guest_list(&emil, "the answer", event.id, |list| list.guests.iter().any(|one| one.answer.is_some())).await;
+    assert_eq!((of(&list, kari.id).answer, of(&list, kari.id).words.as_str()), (Some(Answer::Yes), "We bring cake"));
+    let mut heard = vec![];
+    for thread in threads(&emil, INBOX, |found| !found.is_empty()).await {
+        let mails = emil.mail_thread(thread.id).await.unwrap().mails.into_iter();
+        heard.extend(mails.filter_map(|mail| Some((mail.guest_answer?, mail.files.len()))));
+    }
+    heard.sort_by_key(|(one, _)| one.heard != Heard::Yes);
+    let said: Vec<_> = heard.iter().map(|(one, files)| (one.heard, one.answer, one.event, *files)).collect();
+    let no = (Heard::Unknown, Some(Answer::No), Some(event.id), 0);
+    assert_eq!(said, [(Heard::Yes, Some(Answer::Yes), Some(event.id), 0), no, no]);
+
+    // Moving it is news for her, and everybody has to answer again.
+    let later = EventDetails { when: when(19), guests: coming(&[&kari, &per, &bo]), ..details.clone() };
+    change(&emil, &event, later.clone()).await;
+    let list = emil.guest_list(event.id).await.unwrap();
+    let news: Vec<_> = list.waiting().map(|(one, news)| (one.contact, news)).collect();
+    assert_eq!(
+        (list.changed.as_slice(), news.as_slice()),
+        (&[Changed::Time][..], &[(kari.id, News::Update), (bo.id, News::Invite)][..])
+    );
+    let notices = emil.notices().await.unwrap();
+    let notice = notices.iter().find(|notice| notice.id.contains("guests-")).unwrap_or_else(|| panic!("{notices:?}"));
+    assert_eq!(notice.title, "Kari Berg doesn't know the new time of Big dinner");
+    emil.tell_guests(event.id, &TellGuests::default()).await.unwrap();
+    sent(&service, 3).await;
+    let both = service.sent().into_iter().skip(1).map(|one| String::from_utf8(one.raw).unwrap());
+    let update = both.clone().find(|raw| raw.contains("Updated invitation: Big dinner")).expect("an update");
+    assert!(update.contains("SEQUENCE:1") && !update.contains("PARTSTAT=3DACCEPTED;CN=3DKari"), "{update}");
+    let is_heard =
+        |list: &GuestList| list.guests.iter().filter(|one| one.is_invited).count() == 2 && !list.is_outdated();
+    let list = guest_list(&emil, "the update", event.id, is_heard).await;
+    assert!(list.guests.iter().all(|guest| guest.answer.is_none()));
+    // An answer to the earlier time says nothing about this one.
+    service.deliver(EMIL, &answer("kari@friends.example", "d", "REPLY", event.id, 0, "ACCEPTED"));
+    service.deliver(EMIL, &answer("bo@friends.example", "e", "REPLY", event.id, 1, "TENTATIVE"));
+    let list =
+        guest_list(&emil, "his answer", event.id, |list| list.guests.iter().any(|one| one.answer.is_some())).await;
+    assert_eq!((of(&list, kari.id).answer, of(&list, bo.id).answer), (None, Some(Answer::Maybe)));
+    // She has called.
+    emil.say_guest_reply(event.id, kari.id, Reply::No).await.unwrap();
+    assert_eq!(of(&emil.guest_list(event.id).await.unwrap(), kari.id).answer, Some(Answer::No));
+
+    // Nobody has to hear of everything.
+    let place = EventDetails { location: "In the garden".into(), ..later.clone() };
+    change(&emil, &event, place.clone()).await;
+    assert_eq!(emil.guest_list(event.id).await.unwrap().changed, [Changed::Place]);
+    let list = emil.tell_guests(event.id, &TellGuests { quietly: true, ..Default::default() }).await.unwrap();
+    assert!(!list.is_outdated() && emil.mail_drafts().await.unwrap().is_empty());
+
+    // Whoever does not come any more, and then everybody, hears that as well.
+    change(&emil, &event, EventDetails { guests: coming(&[&bo]), ..place }).await;
+    let list = emil.guest_list(event.id).await.unwrap();
+    assert_eq!(list.waiting().map(|(one, news)| (one.contact, news)).collect::<Vec<_>>(), [(kari.id, News::Cancel)]);
+    let all = DeleteEvent { scope: Scope::All, original: None, undo: None };
+    emil.delete_event(event.id, &all).await.unwrap();
+    let list = emil.guest_list(event.id).await.unwrap();
+    assert!(list.guests.len() == 2 && list.waiting().all(|(_, news)| news == News::Cancel));
+    let notices = emil.notices().await.unwrap();
+    let notice = notices.iter().find(|notice| notice.id.contains("guests-")).unwrap_or_else(|| panic!("{notices:?}"));
+    assert_eq!(notice.title, "Bo and Kari Berg still expect Big dinner");
+    let Does::Touch(with) = notice.presses[0].does.clone() else { panic!("it offers something else") };
+    emil.press_notice(&PressNotice { id: notice.id.clone(), with: Some(with) }).await.unwrap();
+    let raw = sent(&service, 4).await;
+    assert!(
+        raw.contains("METHOD:CANCEL") && raw.contains("STATUS:CANCELLED") && raw.contains("Cancelled: Big dinner"),
+        "{raw}"
+    );
+    guest_list(&emil, "the end", event.id, |list| list.guests.is_empty()).await;
     hub.running.stop().await.unwrap();
 }
