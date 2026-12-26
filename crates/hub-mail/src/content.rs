@@ -597,7 +597,7 @@ mod tests {
             "Authentication-Results: mx.google.example;\n       dkim=pass header.i=@bank.example;\n       dmarc=";
         assert_eq!(proven(&format!("{google}pass (p=REJECT) header.from=bank.example")), Some(true));
         assert_eq!(proven(&format!("{google}fail (p=NONE) header.from=bank.example")), Some(false));
-        assert_eq!(proven(&format!("{google}none")), None);
+        assert_eq!(proven(&format!("{google}none")), Some(true), "the bank signed it");
         assert_eq!(proven("X-Nothing: here"), None);
         // Services may write several, and whoever sends it can only write below them.
         let several = |result: &str| {
