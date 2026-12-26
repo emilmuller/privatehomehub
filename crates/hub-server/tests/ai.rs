@@ -1029,11 +1029,11 @@ async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
             }
             () if last.contains("count to one") => say("ONE"),
             () if last.contains("count to two") => say("TWO"),
-            () if last.contains("one that asks") => {
-                call("delegate", json!({ "title": "Asks", "task": "find a color" }))
+            () if last.contains("a slow one") => call("delegate", json!({ "title": "Slow", "task": "find a color" })),
+            () if last.contains("find a color") => {
+                Say { text: "Blue is it, I think".into(), slowly: Some(Duration::from_secs(60)), ..Say::default() }
             }
-            () if last.contains("find a color") => call("ask_person", json!({ "question": "Which color?" })),
-            () if last.contains("“Asks” was stopped") => say("Then without it."),
+            () if last.contains("“Slow” was stopped") => say("Then without it."),
             () => say("OK"),
         }
     })
@@ -1048,11 +1048,12 @@ async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
     assert_eq!(ai.change(id, &change).await.unwrap().effort, Some(AiEffort::Highest));
     ai.say(id, "Please open the tools").await.unwrap();
     until_idle(&ai, id).await;
-    let told = model.seen.lock().unwrap().last().unwrap().to_string();
-    assert!(
-        told.contains("- Home: runs at home, free") && told.contains("- Away, the one that you are: Outside"),
-        "{told}"
-    );
+    // The conversation may get its title after that.
+    let told = |seen: &Value| {
+        let all = seen.to_string();
+        all.contains("- Home: runs at home, free") && all.contains("- Away, the one that you are: Outside")
+    };
+    assert!(model.seen.lock().unwrap().iter().any(told));
 
     ai.say(id, "Please start three").await.unwrap();
     let told = until(&ai, id, "that both are done", |details| {
@@ -1079,16 +1080,11 @@ async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
     assert!(results(&ai.conversation(id).await.unwrap()).pop().unwrap().0.contains("It keeps its model, Away."));
 
     // Whoever stops one of them wants the rest to go on.
-    ai.say(id, "Please start one that asks").await.unwrap();
-    let asks = async || ai.helpers(id).await.unwrap().into_iter().find(|one| one.doing.is_some());
-    let asks = loop {
-        match asks().await {
-            Some(helper) if helper.conversation.state == ConversationState::Waiting => break helper,
-            _ => tokio::time::sleep(Duration::from_millis(50)).await,
-        }
-    };
-    assert_eq!(asks.conversation.asks.as_deref(), Some("Which color?"));
-    ai.stop(asks.conversation.id).await.unwrap();
+    ai.say(id, "Please start a slow one").await.unwrap();
+    until_idle(&ai, id).await;
+    let slow = ai.helpers(id).await.unwrap().pop().unwrap().conversation;
+    assert_eq!((slow.title.as_str(), slow.state), ("Slow", ConversationState::Working));
+    ai.stop(slow.id).await.unwrap();
     until(&ai, id, "that it hears about it", |details| answers(details).pop().unwrap() == "Then without it.").await;
 
     // What is said to a model at home stays there.

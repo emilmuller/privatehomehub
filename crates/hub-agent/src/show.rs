@@ -231,7 +231,8 @@ mod tests {
         for (text, headline, rest) in [
             (due("New mail", "Its id is 1.\nSort it."), "Task “New mail” started", "Its id is 1.\nSort it."),
             (arrived("New email from Lars", "The car is ready."), "New email from Lars", "The car is ready."),
-            (report("Trains", "At 9."), "Helper “Trains” finished", "At 9."),
+            (report("Trains", Ending::Finished, "At 9."), "Helper “Trains” finished", "At 9."),
+            (report("Trains", Ending::Stopped, "By Kari."), "Helper “Trains” was stopped", "By Kari."),
         ] {
             let EntryBody::Notice { text, report } = notice(&text) else { panic!("{text}") };
             assert_eq!((&*text, report.as_deref()), (headline, Some(rest)));
