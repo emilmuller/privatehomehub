@@ -1,0 +1,123 @@
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$out = if ($env:LOOK_OUT) { $env:LOOK_OUT } else { "out" }
+Add-Type -ReferencedAssemblies System.Drawing @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading;
+public static class Win {
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder t, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder t, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr Long(IntPtr h, int i);
+  struct R { public int l, t, r, b; }
+  static Win() { SetProcessDpiAwarenessContext((IntPtr)(-4)); }
+  public static void Move(int x, int y) { SetCursorPos(x, y); mouse_event(1, 0, 0, 0, IntPtr.Zero); Thread.Sleep(40); }
+  public static void Click(int x, int y) { Move(x, y); Thread.Sleep(150); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  public static void Right(int x, int y) { Move(x, y); Thread.Sleep(150); mouse_event(8, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
+  public static void Down(int x, int y) { Move(x, y); Thread.Sleep(150); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); }
+  public static void Up() { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  public static void Glide(int x, int y, int tox, int toy, int steps) { for (int i = 1; i <= steps; i++) { SetCursorPos(x + (tox - x) * i / steps, y + (toy - y) * i / steps); Thread.Sleep(16); } }
+  public static void Wheel(int d) { mouse_event(0x800, 0, 0, d, IntPtr.Zero); }
+  public static void Keys(params int[] ks) { foreach (int k in ks) keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(50); Array.Reverse(ks); foreach (int k in ks) keybd_event((byte)k, 0, 2, IntPtr.Zero); }
+  public static int[] Rect(string title) { int[] found = null;
+    EnumWindows((h, l) => { if (found != null || !IsWindowVisible(h)) return true;
+      var t = new StringBuilder(200); GetWindowText(h, t, 200); if (t.ToString() != title) return true;
+      R r; GetWindowRect(h, out r); found = new[] { r.l, r.t, r.r - r.l, r.b - r.t }; return true; }, IntPtr.Zero);
+    return found; }
+  public static int[] Front() { R r; GetWindowRect(GetForegroundWindow(), out r); return new[] { r.l, r.t, r.r - r.l, r.b - r.t }; }
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool Set(uint a, int b, IntPtr c, uint f);
+  // How large everything is: so many steps from what Windows recommends.
+  public static bool Scale(int steps) { return Set(0x9F, steps, IntPtr.Zero, 1); }
+  public static string List() {
+    var all = new StringBuilder(); var front = GetForegroundWindow();
+    EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true;
+      var t = new StringBuilder(200); GetWindowText(h, t, 200); var c = new StringBuilder(200); GetClassName(h, c, 200);
+      R r; GetWindowRect(h, out r); uint p; GetWindowThreadProcessId(h, out p);
+      if (r.r - r.l < 2) return true;
+      all.AppendFormat("{0,8:x} {1,6} {2}x{3} at {4},{5} style {6:x} ex {7:x} owner {8:x} [{9}] {10}{11}\n", h.ToInt64(), p, r.r - r.l, r.b - r.t, r.l, r.t, Long(h, -16).ToInt64(), Long(h, -20).ToInt64(), GetWindow(h, 4).ToInt64(), c, t, h == front ? "   <- in front" : ""); return true; }, IntPtr.Zero);
+    return all.ToString(); }
+}
+"@
+function Shot($name, $quality = 82) {
+  $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height
+  $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($s.Location, [System.Drawing.Point]::Empty, $s.Size)
+  $e = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | ? { $_.MimeType -eq 'image/jpeg' }
+  $p = New-Object System.Drawing.Imaging.EncoderParameters 1
+  $p.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]$quality)
+  $b.Save("$PWD\look\$out\$name.jpg", $e, $p); $g.Dispose(); $b.Dispose()
+}
+function Wait($s) { Start-Sleep -Milliseconds ([int]($s * 1000)) }
+# The middle of a window with this title.
+function Middle($title) { $r = [Win]::Rect($title); if (!$r) { "no window $title"; return }; ,@([int]($r[0] + $r[2] / 2), [int]($r[1] + $r[3] / 2)) }
+function Names($what) { "--- $what"; [Win]::List() -split "`n" | % { if ($_ -match '^\s*(\S+)\s+(\d+) (\S+) at (\S+) .*\[(.*?)\] (.*)$') { "$($matches[2]) $($matches[3]) at $($matches[4]) [$($matches[5])] $($matches[6])" } } }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase @"
+using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Threading; using System.Windows.Automation;
+public static class Bar {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(1, 0, 0, 0, IntPtr.Zero); Thread.Sleep(200); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  struct R { public int l, t, r, b; }
+  public static int[] Field() {
+    var f = FindWindowEx(FindWindow("Shell_TrayWnd", null), IntPtr.Zero, "HomeHubTaskbarField", null);
+    if (f == IntPtr.Zero || !IsWindowVisible(f)) return null;
+    R r; GetWindowRect(f, out r); return new[] { r.l, r.t, r.r, r.b }; }
+  public class One { public string Name, Id; public int L, T, Right, B; public override string ToString() { return L + "-" + Right + " " + Name + " (" + Id + ")"; } }
+  public static List<One> Buttons() {
+    var ask = new CacheRequest(); ask.Add(AutomationElement.BoundingRectangleProperty); ask.Add(AutomationElement.NameProperty); ask.Add(AutomationElement.AutomationIdProperty);
+    var all = new List<One>();
+    using (ask.Activate()) {
+      var bar = AutomationElement.FromHandle(FindWindow("Shell_TrayWnd", null));
+      foreach (AutomationElement e in bar.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))) {
+        var r = e.Cached.BoundingRectangle; if (r.IsEmpty) continue;
+        all.Add(new One { Name = e.Cached.Name, Id = e.Cached.AutomationId, L = (int)r.Left, T = (int)r.Top, Right = (int)r.Right, B = (int)r.Bottom }); } }
+    return all; }
+  // Watches for so many seconds, and says when the field moves, and how long it lies over a button.
+  public static string Watch(double seconds) {
+    var said = new StringBuilder(); var clock = Stopwatch.StartNew(); string last = null; double since = -1, worst = 0; string over = null; int looks = 0;
+    while (clock.Elapsed.TotalSeconds < seconds) {
+      var f = Field(); List<One> all; try { all = Buttons(); } catch (Exception e) { said.AppendLine("cannot look: " + e.Message); Thread.Sleep(50); continue; }
+      looks++; double now = clock.Elapsed.TotalSeconds;
+      string at = f == null ? "hidden" : f[0] + "-" + f[2];
+      int end = 0; One hit = null;
+      foreach (var b in all) { if (f != null && b.L < f[2] && b.Right > f[0]) hit = b; if (f != null && b.Right <= f[0]) end = Math.Max(end, b.Right); }
+      if (at != last) { said.AppendFormat("{0,6:0.00} field {1}, {2} buttons, the one before it ends at {3}\n", now, at, all.Count, end); last = at; }
+      if (hit != null && since < 0) { since = now; over = hit.ToString(); }
+      if (hit == null && since >= 0) { said.AppendFormat("{0,6:0.00} lay over {1} for {2:0.00} s\n", now, over, now - since); worst = Math.Max(worst, now - since); since = -1; }
+      Thread.Sleep(20); }
+    if (since >= 0) { said.AppendFormat("still over {0} after {1:0.00} s\n", over, clock.Elapsed.TotalSeconds - since); worst = Math.Max(worst, clock.Elapsed.TotalSeconds - since); }
+    said.AppendFormat("{0} looks, worst {1:0.00} s\n", looks, worst); return said.ToString(); }
+  // What stands in menus and in the Start menu.
+  public static string Find(string words, bool click) {
+    var said = new StringBuilder();
+    foreach (AutomationElement top in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition)) {
+      AutomationElementCollection all; try { all = top.FindAll(TreeScope.Descendants, Condition.TrueCondition); } catch { continue; }
+      foreach (AutomationElement e in all) { try {
+        var name = e.Current.Name; if (name == null || name.IndexOf(words, StringComparison.OrdinalIgnoreCase) < 0) continue;
+        var r = e.Current.BoundingRectangle; if (r.IsEmpty || e.Current.IsOffscreen) continue;
+        said.AppendFormat("{0} \"{1}\" at {2},{3} {4}x{5} in {6}\n", e.Current.ControlType.ProgrammaticName, name, (int)r.Left, (int)r.Top, (int)r.Width, (int)r.Height, top.Current.ClassName);
+        if (click) { Click((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2)); return said.ToString(); } } catch { } } }
+    return said.Length == 0 ? "nothing called " + words : said.ToString(); }
+}
+"@
+function Bar { "field: $([Bar]::Field())"; [Bar]::Buttons() | % { "$_" } }
+# The part of the screen with the taskbar.
+function Strip($name) {
+  $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $h = 96
+  $b = New-Object System.Drawing.Bitmap $s.Width, $h
+  $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, $s.Height - $h, 0, 0, (New-Object System.Drawing.Size $s.Width, $h))
+  $b.Save("$PWD\look\$out\$name.png"); $g.Dispose(); $b.Dispose()
+}

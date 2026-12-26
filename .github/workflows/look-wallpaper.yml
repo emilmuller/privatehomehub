@@ -1,0 +1,32 @@
+name: Look at the wallpaper
+
+# Only on the branch of whoever works on the wallpaper: a Windows desktop to try it on. It does what stands in look/do, and
+# puts pictures of the screen into look/out.
+on:
+  push:
+    branches: ["claude/project-thread-k9fvxa"]
+    paths: [.github/workflows/look-wallpaper.yml]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash look/run.sh
+        env:
+          ON: ${{ matrix.on }}
