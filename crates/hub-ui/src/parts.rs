@@ -248,11 +248,9 @@ impl RenderOnce for Notice {
             .flex()
             .w_full()
             .gap(px(12.))
-            .px(px(14.))
+            .px(px(16.))
             .py(px(12.))
-            .rounded(style.metrics.control_radius + px(2.))
-            .border_1()
-            .border_color(color.opacity(0.22))
+            .rounded(style.metrics.card_radius)
             .bg(background)
             .child(icon.size(px(16.)).mt(px(1.5)).text_color(color))
             .child(
@@ -469,7 +467,11 @@ impl RenderOnce for Launcher {
         let (left, bottom) = ((size.width - now) / 2., below + lift);
         let badge = (self.waiting > 0).then(|| {
             let right = (size.width + now) / 2.;
-            div().absolute().left(right - px(10.)).bottom(bottom + now - px(11.)).child(badge(self.waiting, &style))
+            div()
+                .absolute()
+                .left(right - px(10.))
+                .bottom(bottom + now - px(11.))
+                .child(icon_badge(self.waiting, &style))
         });
         div()
             .id(self.id)
@@ -507,9 +509,14 @@ impl RenderOnce for Launcher {
     }
 }
 
-/// A small lamp with the number of new things in it.
+/// How many new things there are, in a list.
 pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    number(count, style.colors.waiting, style.colors.on_waiting, style)
+    number(count, style.colors.accent, style.colors.on_accent, style)
+}
+
+/// The same on the icon of an app, where it is red as everywhere else.
+pub fn icon_badge(count: usize, style: &Style) -> impl IntoElement + use<> {
+    number(count, style.colors.alert, gpui_kit::white(), style)
 }
 
 /// The same for what nobody wants to be reminded of, such as a muted chat.

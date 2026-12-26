@@ -2,11 +2,13 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Entity, KeyBinding, SharedString, Window, actions, div, px};
-use hub_app::{Account, InTab, Part, Section, show};
+use gpui_kit::{
+    AnyElement, AnyView, App, Context, Entity, Hsla, KeyBinding, SharedString, Window, actions, div, px, rgb,
+};
+use hub_app::{ASSISTANT_MAY, Account, BRING, InTab, Part, Section, show};
 use hub_ui::{
-    ActiveStyle, Avatar, Field, Icon, ListKey, ListKeys, Platform, Reachable, Scrolls, StyledText, page_bounds,
-    scroll_to_place, search_key, side_heading, turns, wide, window_menu_button,
+    ActiveStyle, Avatar, Field, Icon, LIGHTS, ListKey, ListKeys, Reachable, Scrolls, StyledText, icon_tile, main_row,
+    page_bounds, scroll_to_place, search_key, side_heading, turns, wide, window_buttons, window_menu_button,
 };
 
 use crate::{
@@ -66,6 +68,26 @@ fn found(sections: &[&'static Section], words: &str) -> Vec<Line> {
     lines.collect()
 }
 
+/// The tile beside its name, so that people find a page again by its color.
+fn color_of(section: &str) -> Hsla {
+    let color = match section {
+        "appearance" | "quick-add" => 0x1c7ef0,
+        "home-screen" | "files-here" => 0x3f9cf5,
+        "customize" | "updates" | "default-apps" => 0x7d7d85,
+        "security" | "ai-computers" => 0x5257d8,
+        "accounts" | "apps" => 0x1f9fc4,
+        BRING | "export" | "backups" => 0x2ba84a,
+        "notifications" => 0xf03e35,
+        "calls" => 0x2fb350,
+        ASSISTANT_MAY | "ai-models" => 0xa04fd8,
+        "your-home" => 0xf08a12,
+        "activity" => 0xe8476f,
+        "plugins" => 0x14a08e,
+        _ => 0x7d7d85,
+    };
+    rgb(color).into()
+}
+
 impl Settings {
     pub fn new(section: Option<&'static Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let first = || SETTINGS_FOR.iter().flat_map(|(_, all)| *all).find(|section| section.is_for_me(cx));
@@ -112,9 +134,13 @@ impl Settings {
 
     fn line(&self, line: Line, cx: &mut Context<Self>) -> AnyElement {
         let is_here = line.key() == self.here();
+        main_row(is_here, cx, |cx| self.draw_line(line, is_here, cx))
+    }
+
+    fn draw_line(&self, line: Line, is_here: bool, cx: &mut Context<Self>) -> AnyElement {
         let go = cx.listener(move |this, _, window, cx| this.go(line, window, cx));
         let Some(part) = line.part else {
-            let icon = line.section.icon.size(wide(18.)).painted();
+            let icon = icon_tile(line.section.icon, color_of(line.section.id), wide(20.));
             let row = self.keys.item_with(line.section.id, icon, line.section.name, None, is_here, cx);
             return row.on_click(go).into_any_element();
         };
@@ -128,7 +154,7 @@ impl Settings {
             .gap(px(9.))
             .py(px(5.))
             .px(px(10.))
-            .child(part.icon.size(wide(18.)).painted())
+            .child(icon_tile(part.icon, color_of(line.section.id), wide(20.)))
             .child(
                 div()
                     .flex_1()
@@ -173,7 +199,6 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let mine = SETTINGS_FOR.iter().flat_map(|(_, all)| *all).filter(|section| section.is_for_me(cx));
         let mine: Vec<&'static Section> = mine.collect();
         let words = self.search.read(cx).value().trim().to_owned();
@@ -215,8 +240,9 @@ impl Render for Settings {
             let groups: Vec<_> = groups.collect();
             std::iter::once(self.account(cx).into_any_element()).chain(groups).collect()
         };
-        let menu = window_menu_button(window, cx).filter(|_| page_bounds(window, cx).top() == px(0.));
-        let mac = style.platform == Platform::MacOs;
+        let menu = window_menu_button(window, cx);
+        let has_corner = page_bounds(window, cx).top() == px(0.);
+        let buttons = has_corner.then(|| window_buttons(style.metrics.title_bar_height, window, cx)).flatten();
         div()
             .key_context("Settings")
             .on_action(cx.listener(|this, _: &FindSetting, window, cx| {
@@ -225,44 +251,39 @@ impl Render for Settings {
             .flex()
             .size_full()
             .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .w(wide(LIST))
-                    .h_full()
-                    .bg(c.side)
-                    .border_r_1()
-                    .border_color(c.divider)
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .h(style.metrics.title_bar_height)
-                            .gap(px(6.))
-                            .px(px(9.))
-                            .child(hub_ui::drag_area())
-                            .children(menu)
-                            .when(!mac, |this| this.child(div().relative().text_subtitle(&style).child("Settings"))),
-                    )
-                    .child(div().flex_none().px(px(8.)).pb(px(6.)).child(field))
-                    .child(
-                        self.keys
-                            .over(div(), rows, here.as_ref(), on_key, cx)
-                            .id("settings-list")
-                            .track_scroll(self.keys.scroll())
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h_0()
-                            .scrolls()
-                            .px(px(8.))
-                            .pb(px(12.))
-                            .children(content),
-                    ),
+                div().flex_none().w(wide(LIST)).h_full().child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .h(style.metrics.title_bar_height)
+                                .pl(if has_corner { LIGHTS - px(4.) } else { px(8.) })
+                                .child(hub_ui::drag_area())
+                                .children(buttons)
+                                .children(menu.filter(|_| has_corner)),
+                        )
+                        .child(div().flex_none().px(px(8.)).pb(px(6.)).child(field))
+                        .child(
+                            self.keys
+                                .over(div(), rows, here.as_ref(), on_key, cx)
+                                .id("settings-list")
+                                .track_scroll(self.keys.scroll())
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .scrolls()
+                                .px(px(8.))
+                                .pb(px(12.))
+                                .children(content),
+                        ),
+                ),
             )
             .child(div().flex_1().min_w_0().h_full().child(turns("setting", self.page.clone(), window, cx)))
     }

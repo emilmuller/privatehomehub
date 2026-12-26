@@ -36,6 +36,7 @@ pub enum Source {
 
 /// The app under the name that people download it by. It puts itself in place when they open it.
 const SETUP_FILE: &str = "PrivateHomeHubSetup.exe";
+const HELPER_SCRIPT: &str = "helper.sh";
 
 impl FromStr for Source {
     type Err = Error;
@@ -61,6 +62,15 @@ impl Source {
         match self {
             Self::GitHub(url) => at(url, &format!("releases/latest/download/{SETUP_FILE}")).ok(),
             Self::Web(url) => at(url, SETUP_FILE).ok(),
+            Self::Folder(_) => None,
+        }
+    }
+
+    /// The script that lets the AI work on a computer without the app.
+    pub fn helper(&self) -> Option<Url> {
+        match self {
+            Self::GitHub(url) => at(url, &format!("releases/latest/download/{HELPER_SCRIPT}")).ok(),
+            Self::Web(url) => at(url, HELPER_SCRIPT).ok(),
             Self::Folder(_) => None,
         }
     }

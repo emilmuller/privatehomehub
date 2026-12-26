@@ -12,7 +12,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px, quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
-use hub_ui::{ActiveStyle, Icon, StyledText, progress_ring, takes_steps};
+use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, capsule, progress_ring, raised, takes_steps};
 use uuid::Uuid;
 
 use crate::{
@@ -58,7 +58,8 @@ pub struct MapView {
     /// Only to look at.
     is_still: bool,
     covered: (f32, f32),
-    radius: Pixels,
+    /// Without one it goes up to the edges of a window.
+    radius: Option<Pixels>,
     /// How near it goes for a single marker.
     closest: f64,
     grabbed: Option<Point<Pixels>>,
@@ -107,6 +108,7 @@ const DOUBLE: Duration = Duration::from_millis(230);
 const VISIT: f64 = 16.6;
 /// How wide the card at a marker is, how far from the marker, and how far from the edge of the map.
 const CARD: f32 = 300.;
+const CARD_RADIUS: Pixels = px(12.);
 const GAP: f32 = 8.;
 const EDGE: f32 = 8.;
 /// Narrower than this, faces are smaller.
@@ -130,7 +132,7 @@ impl MapView {
             leading: None,
             is_still: false,
             covered: (0., 0.),
-            radius: px(0.),
+            radius: Some(px(0.)),
             closest: 15.4,
             is_moved: false,
             click: Task::ready(()),
@@ -151,7 +153,13 @@ impl MapView {
     }
 
     pub fn rounded(mut self, radius: Pixels) -> Self {
-        self.radius = radius;
+        self.radius = Some(radius);
+        self
+    }
+
+    /// It goes up to the edges of the window, and its corners are those of the window.
+    pub fn whole_page(mut self) -> Self {
+        self.radius = None;
         self
     }
 
@@ -557,37 +565,35 @@ impl MapView {
     }
 
     /// Above its marker, or below it where there is no room.
-    fn card(&self, circles: &[(f32, f32, f32)], cx: &App) -> Option<AnyElement> {
+    fn card(&self, circles: &[(f32, f32, f32)]) -> Option<AnyElement> {
         let (id, card) = self.card.as_ref()?;
         let place = self.markers.iter().position(|moving| moving.marker.id == *id)?;
         let ((x, y, radius), (wide, high)) = (circles[place], self.size.get());
         if x < 0. || y < -radius || x > wide || y > high + radius {
             return None;
         }
-        let style = cx.style();
-        let c = &style.colors;
         let height = self.card_height.clone();
         let width = CARD.min(wide - 2. * EDGE);
         let over = y - radius - GAP;
         // The tip of a pin is there, or the name of a person.
         let under = y + radius + 26. + GAP;
         let has_room = over - self.card_height.get() >= EDGE || over >= high - under;
-        let sheet = div()
-            .id("map-card")
+        let place = div()
             .absolute()
+            .flex()
+            .flex_col()
             .left(px((x - width / 2.).clamp(EDGE, (wide - width - EDGE).max(EDGE))))
             .map(|this| match has_room {
                 true => this.bottom(px(high - over)).max_h(px((over - EDGE).max(0.))),
                 false => this.top(px(under)).max_h(px((high - under - EDGE).max(0.))),
             })
             .w(px(width))
-            .overflow_y_scroll()
             .occlude()
-            .rounded(px(12.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow(vec![gpui_kit::BoxShadow::new(px(0.), px(4.), c.shadow).blur_radius(px(16.))])
+            .child(raised(CARD_RADIUS));
+        let sheet = div()
+            .id("map-card")
+            .min_h_0()
+            .overflow_y_scroll()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation());
@@ -601,23 +607,13 @@ impl MapView {
             |_, (), _, _| {},
         );
         let inside = div().relative().child(card.clone()).child(measure.absolute().inset_0());
-        Some(sheet.child(inside).into_any_element())
+        Some(place.child(sheet.child(inside)).into_any_element())
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let sheet = || {
-            div()
-                .flex()
-                .flex_col()
-                .rounded(px(10.))
-                .overflow_hidden()
-                .bg(c.flyout)
-                .border_1()
-                .border_color(c.flyout_border)
-                .shadow(vec![gpui_kit::BoxShadow::new(px(0.), px(2.), c.shadow).blur_radius(px(8.))])
-        };
+        let sheet = || div().flex().flex_col().rounded(px(18.)).overflow_hidden().on_glass(capsule(px(18.)));
         let button = |id: &'static str, icon: Icon, name: &'static str| {
             div()
                 .id(id)
@@ -626,7 +622,7 @@ impl MapView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(34.))
+                .size(px(36.))
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -753,7 +749,7 @@ impl Render for MapView {
             names = self.cells.names();
             let circles = self.circles(look);
             markers = self.markers(&circles, cx);
-            markers.extend(self.card(&circles, cx));
+            markers.extend(self.card(&circles));
             let frame = look.frame(size_now, 1.);
             under = self
                 .markers
@@ -788,7 +784,7 @@ impl Render for MapView {
                 }
             },
             move |bounds, (), window, _| {
-                let corners = Corners::all(radius);
+                let corners = Corners::all(radius.unwrap_or_default());
                 let flat = |color| quad(bounds, corners, color, px(0.), color, gpui_kit::BorderStyle::Solid);
                 window.paint_quad(flat(gpui_kit::Hsla::from(ground)));
                 let Some(frame) = frame else { return };
@@ -859,7 +855,7 @@ impl Render for MapView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .rounded(self.radius)
+            .rounded(self.radius.unwrap_or_default())
             .child(canvas(move |bounds, _, _| at_paint.set(bounds.origin), |_, _, _, _| {}).absolute().inset_0())
             .child(takes_steps())
             .child(map)

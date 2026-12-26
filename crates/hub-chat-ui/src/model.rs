@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Window, div};
 use hub_app::{ASSISTANT_MAY, Account, failure, go_to, go_to_part, online};
 use hub_client::protocol::ai::AiChoice;
-use hub_ui::{Button, Icon, Kind, Picked, menu};
+use hub_ui::{Button, Icon, Kind, Picked, Tools, menu};
 
 use crate::{
     assistant::Assistant,
@@ -65,7 +65,7 @@ impl Render for ModelInUse {
             .map(|(index, choice)| {
                 let picked = Picked::from(choice.name.clone()).note(place(choice).1);
                 let picked = if first_own == Some(index) { picked.heading(OWN_MODELS).divided() } else { picked };
-                if choice.name == now.name { picked.icon(Icon::Check) } else { picked.icon(place(choice).0) }
+                picked.icon(place(choice).0).chosen(choice.name == now.name)
             })
             .collect();
         options.push(Picked::from("Manage models").icon(Icon::Chip).divided());
@@ -84,6 +84,6 @@ impl Render for ModelInUse {
             None if is_in_charge => go_to(MODELS.id, cx),
             None => go_to_part(ASSISTANT_MAY, OWN_MODELS, cx),
         };
-        menu("models", trigger, Anchor::TopRight, options, pick).into_any_element()
+        Tools::new().tool(menu("models", trigger, Anchor::TopRight, options, pick)).into_any_element()
     }
 }

@@ -24,6 +24,7 @@ mod folders;
 mod hands;
 mod history;
 mod pages;
+mod parcels;
 mod pictures;
 mod place;
 mod printed;

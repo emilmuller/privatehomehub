@@ -254,7 +254,7 @@ fn lay(
     row
         // What is new has the one orange thing in the row.
         .when(is_new, |this| {
-            this.child(div().absolute().left(px(4.)).top(px(24.)).size(px(7.)).rounded_full().bg(c.waiting))
+            this.child(div().absolute().left(px(4.)).top(px(24.)).size(px(7.)).rounded_full().bg(c.accent))
         })
         .child(
             div()

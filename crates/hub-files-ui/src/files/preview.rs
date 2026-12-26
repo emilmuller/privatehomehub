@@ -14,7 +14,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use super::{Explorer, as_photo, deeds::Deed, habits::View, order, places::Where, things};
+use super::{Explorer, as_photo, deeds::Deed, habits::View, order, pages::Pages, places::Where, things};
 use crate::{
     cover::{between, whole},
     text::Reader,
@@ -41,6 +41,7 @@ pub struct Preview {
     /// 0 where the file is in the list, 1 when it's open.
     open: Glide,
     text: Option<Entity<Reader>>,
+    pages: Option<Entity<Pages>>,
 }
 
 impl Explorer {
@@ -58,8 +59,8 @@ impl Explorer {
         let Some(file) = self.to_preview() else { return };
         let mut open = Glide::still(0.);
         open.send(1., GROWS, cx);
-        let text = self.text_of(&file, cx);
-        self.preview = Some(Preview { file, open, text });
+        let (text, pages) = (self.text_of(&file, cx), self.pages_of(&file, cx));
+        self.preview = Some(Preview { file, open, text, pages });
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -86,6 +87,11 @@ impl Explorer {
         is_shown.then(|| cx.new(|cx| Reader::glance(file, cx)))
     }
 
+    fn pages_of(&self, file: &File, cx: &mut Context<Self>) -> Option<Entity<Pages>> {
+        let is_shown = file.has_preview && as_photo(file).is_none();
+        is_shown.then(|| cx.new(|cx| Pages::new(file, &self.pictures, cx)))
+    }
+
     /// Follows what is chosen.
     fn follow_chosen(&mut self, cx: &mut Context<Self>) {
         if !self.is_previewing() {
@@ -93,11 +99,11 @@ impl Explorer {
         }
         let Some(file) = self.to_preview() else { return self.end_preview(cx) };
         let Some(before) = self.preview.as_ref().map(|preview| preview.file.id) else { return };
-        let text = (before != file.id).then(|| self.text_of(&file, cx));
+        let new = (before != file.id).then(|| (self.text_of(&file, cx), self.pages_of(&file, cx)));
         if let Some(preview) = &mut self.preview {
             preview.file = file;
-            if let Some(text) = text {
-                preview.text = text;
+            if let Some((text, pages)) = new {
+                (preview.text, preview.pages) = (text, pages);
             }
         }
     }
@@ -140,12 +146,15 @@ impl Explorer {
             self.preview = None;
             return None;
         }
-        let text = preview.text.clone();
+        let (text, pages) = (preview.text.clone(), preview.pages.clone());
         let picture = as_photo(&file).filter(|_| file.has_preview);
         let page = page_bounds(window, cx).size;
         let most = ((page.width.as_f32() - 2. * EDGE).max(LEAST), page.height.as_f32() - 2. * EDGE);
+        let (shape, room) = (shape(&file), (most.0, most.1 - HEAD));
         let (width, height) = match (&picture, &text) {
-            (Some(_), _) => fitted(&file, (most.0, most.1 - HEAD)),
+            // Paper is measured in points, and nobody reads from it at arm's length.
+            _ if pages.is_some() => fitted((shape.0 * 2., shape.1 * 2.), room),
+            (Some(_), _) => fitted(shape, room),
             (None, Some(_)) => (TEXT.0.min(most.0), (TEXT.1.min(most.1) - HEAD).max(120.)),
             (None, None) => (FACTS.0.min(most.0), FACTS.1),
         };
@@ -161,7 +170,9 @@ impl Explorer {
         // The words come when there is room for them.
         let shown = ((open - 0.55) / 0.45).clamp(0., 1.);
         let radius = px(mix(6., RADIUS, open));
+        let count = pages.as_ref().map(|pages| pages.read(cx).at());
         let body = match (picture, text) {
+            _ if pages.is_some() => div().size_full().children(pages).into_any_element(),
             (Some(it), _) => {
                 let corners = Corners { bottom_left: radius, bottom_right: radius, ..Default::default() };
                 let picture = whole(&it, true, corners, &self.pictures, window, cx);
@@ -174,8 +185,8 @@ impl Explorer {
             }
             (None, None) => div().size_full().opacity(shown).child(self.facts(&file, cx)).into_any_element(),
         };
-        let head = div().flex_none().overflow_hidden().h(px(HEAD * open)).child(self.head_of_preview(&file, cx));
-        let card = floats(cx)
+        let head = div().flex_none().overflow_hidden().h(px(HEAD * open)).child(self.head_of_preview(&file, count, cx));
+        let card = floats()
             .id("preview")
             .role(Role::Dialog)
             .aria_label(file.title().to_owned())
@@ -196,7 +207,7 @@ impl Explorer {
         Some(card.into_any_element())
     }
 
-    fn head_of_preview(&self, file: &File, cx: &mut Context<Self>) -> AnyElement {
+    fn head_of_preview(&self, file: &File, page: Option<(usize, usize)>, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let close = Button::icon_only("close-preview", Icon::Close, "Close (Space)")
             .kind(Kind::Subtle)
@@ -208,7 +219,16 @@ impl Explorer {
         }));
         let open = (self.here != Where::Trash).then_some(open);
         let row = div().flex().items_center().gap(px(8.)).h(px(HEAD)).px(px(8.));
-        let name = div().flex_1().min_w_0().px(px(8.)).text_strong(&style).truncate().child(file.title().to_owned());
+        let page = page.filter(|(_, count)| *count > 1).map(|(page, count)| format!("Page {page} of {count}"));
+        let name = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_baseline()
+            .gap(px(8.))
+            .px(px(8.))
+            .child(div().min_w_0().text_strong(&style).truncate().child(file.title().to_owned()))
+            .children(page.map(|page| div().flex_none().text_caption(&style).child(page)));
         match style.platform {
             // Where the buttons of windows are, so that nobody has to look for it.
             Platform::MacOs => row.child(close).child(name).children(open),
@@ -265,8 +285,7 @@ fn shape(file: &File) -> (f32, f32) {
 }
 
 /// As large as there is room, in the shape of the picture. A small one isn't blown up.
-fn fitted(file: &File, room: (f32, f32)) -> (f32, f32) {
-    let (width, height) = shape(file);
+fn fitted((width, height): (f32, f32), room: (f32, f32)) -> (f32, f32) {
     let scale = (room.0 / width).min(room.1 / height).min((LEAST / width).max(1.));
     ((width * scale).max(LEAST), (height * scale).max(160.).min(room.1))
 }

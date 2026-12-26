@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{OtherHomes, ToShare, hide_shared, seen_by, seen_by_icon, share};
 use hub_client::protocol::{
     Audience,
@@ -85,11 +85,11 @@ impl ScreenPage {
     }
 
     /// Whose one is to be seen, where several share this place.
-    fn whose(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn whose(&self, toolbar: Toolbar, cx: &mut Context<Self>) -> Toolbar {
         /// More than these need too much room next to each other.
         const SIDE_BY_SIDE: usize = 3;
         if self.screen.others.is_empty() {
-            return None;
+            return toolbar;
         }
         let all: Vec<Twin> = self.screen.all().collect();
         let now = all.iter().position(|one| one.id == self.seen).unwrap_or(0);
@@ -100,12 +100,12 @@ impl ScreenPage {
         };
         let names = all.iter().map(|one| seen_by(one.audience, cx));
         if all.len() <= SIDE_BY_SIDE {
-            return Some(Segmented::of("whose", names.collect(), now, pick).into_any_element());
+            return toolbar.right(Segmented::of("whose", names.collect(), now, pick));
         }
         let icons = all.iter().map(|one| seen_by_icon(one.audience));
         let options: Vec<_> = names.zip(icons).map(|(name, icon)| Picked::from(name).icon(icon)).collect();
         let button = Button::new("whose", seen_by(all[now].audience, cx)).icon(seen_by_icon(all[now].audience));
-        Some(menu("whose-menu", button, Anchor::TopRight, options, pick).into_any_element())
+        toolbar.right(menu("whose-menu", button, Anchor::TopRight, options, pick))
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
@@ -169,10 +169,7 @@ impl ScreenPage {
         if !about.is_empty() {
             toolbar = toolbar.detail(about.join(". "));
         }
-        if let Some(whose) = self.whose(cx) {
-            toolbar = toolbar.right(div().pr(px(4.)).child(whose));
-        }
-        toolbar.right(menu("screen-menu", more, Anchor::TopRight, options, pick))
+        self.whose(toolbar, cx).right(menu("screen-menu", more, Anchor::TopRight, options, pick))
     }
 }
 

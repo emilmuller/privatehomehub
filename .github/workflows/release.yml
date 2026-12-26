@@ -66,6 +66,11 @@ jobs:
           - { part: hub, on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { part: hub, on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
           - { part: app, on: windows-2025, target: x86_64-pc-windows-msvc }
+          # For computers without the app, and there is none for the Mac yet.
+          - { part: helper, on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { part: helper, on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { part: helper, on: macos-15, target: aarch64-apple-darwin }
+          - { part: helper, on: macos-15-intel, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.on }}
     timeout-minutes: 150
     env:
@@ -103,6 +108,10 @@ jobs:
         if: matrix.part == 'app'
         run: cargo build --profile app --locked --bin homehub
 
+      - name: Build the helper
+        if: matrix.part == 'helper'
+        run: cargo build --release --locked --bin homehub-helper
+
       - name: Get the libraries of Microsoft that PostgreSQL needs
         if: matrix.part == 'hub' && runner.os == 'Windows'
         run: |
@@ -135,6 +144,15 @@ jobs:
         run: |
           target/release/homehub-release pack --part hub --target "$TARGET" --from target/release --to out
           case "$TARGET" in *linux*) gzip -9 < target/release/homehub-server > "out/homehub-server-$TARGET.gz" ;; esac
+          ls -l out
+
+      - name: Pack the helper
+        if: matrix.part == 'helper'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          target/release/homehub-release pack --part helper --target "$TARGET" --from target/release --to out
+          gzip -9 < target/release/homehub-helper > "out/homehub-helper-$TARGET.gz"
           ls -l out
 
       # The installer has the package in it.

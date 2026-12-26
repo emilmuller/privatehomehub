@@ -8,12 +8,12 @@ use gpui_kit::{
 use hub_app::{Circles, DraggedFiles, ToShare, edit_group, faces, go_to, share};
 use hub_client::protocol::{Audience, Circle, homes::FILES};
 use hub_ui::{
-    ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, branches, fold_arrow,
+    ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, Tools, branches, fold_arrow,
     home_sign, in_order, open_menu, shortcut, side, side_heading, side_item, side_title,
 };
 use uuid::Uuid;
 
-use super::{Explorer, TREE, deeds::Deed, places::Where, spans};
+use super::{Explorer, TREE, deeds::Deed, places::Where};
 use crate::uploads::Target;
 
 const DEEPER: f32 = 14.;
@@ -121,10 +121,8 @@ impl Explorer {
             .child(rows)
             .child(div().flex_none().h(px(10.)))
             .child(trash);
-        // The path is above it then, and the corner of the window says that these are the files.
-        let title = (!spans(cx)).then(|| side_title("Files", div(), window, cx));
-        let list = list.when(title.is_none(), |this| this.pt(px(8.)));
-        let content = div().size_full().flex().flex_col().children(title).child(list);
+        let title = side_title("Files", Tools::new(), window, cx);
+        let content = div().size_full().flex().flex_col().child(title).child(list);
         side(TREE.0, Edge::Left, TREE.1, content, cx)
     }
 
@@ -251,7 +249,7 @@ impl Explorer {
                 self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
             Where::Top(space) => {
-                let faces = faces(space, 16., cx.style().colors.side, cx);
+                let faces = faces(space, 16., c.window, cx);
                 self.tree_keys.item(id, place.icon(), name, is_here, cx).children(faces)
             }
             _ => self.tree_keys.item(id, place.icon(), name, is_here, cx),

@@ -53,6 +53,12 @@ pub fn app_for_others() -> Option<String> {
     source.app().filter(|_| trusts_somebody()).map(Into::into)
 }
 
+/// What people type on a computer without the app, so that the AI can work there.
+pub fn helper_command() -> Option<String> {
+    let source: Source = RELEASES.parse().ok()?;
+    source.helper().filter(|_| trusts_somebody()).map(|script| format!("curl -fsSL {script} | sh"))
+}
+
 pub fn version() -> Version {
     VERSION.parse().expect("the version of this program is one")
 }

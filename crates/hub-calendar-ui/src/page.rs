@@ -19,9 +19,9 @@ use hub_app::{
 use hub_client::protocol::{Person, calendar::*, colors::GRAY, weather::Forecast};
 use hub_files_ui::Shelf;
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, daylight::Days,
-    list_folds, list_room, menu, motion::Slides, open_menu, page_width, region, screen, smooth, status_bar, wide,
-    with_list,
+    ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools,
+    daylight::Days, list_folds, list_room, menu, motion::Slides, open_menu, page_width, region, screen, smooth,
+    status_bar, wide, with_list,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -799,14 +799,12 @@ impl CalendarPage {
             }));
         let mut toolbar = Toolbar::new(heading);
         if !folds {
-            toolbar = toolbar.detail(detail.trim().to_owned()).lead(div().ml(px(-8.)).occlude().child(panel));
+            toolbar = toolbar.goes_on(detail.trim().to_owned()).lead(div().ml(px(-8.)).occlude().child(panel));
         }
-        toolbar = toolbar.left(arrow("back", Icon::ChevronLeft, "Previous", -1));
-        if !folds {
-            let today = Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx)));
-            toolbar = toolbar.left(today);
-        }
-        toolbar = toolbar.left(arrow("on", Icon::ChevronRight, "Next", 1));
+        let today = Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx)));
+        let steps = Tools::new().tool(arrow("back", Icon::ChevronLeft, "Previous", -1));
+        let steps = if folds { steps } else { steps.tool(today) };
+        let steps = steps.tool(arrow("on", Icon::ChevronRight, "Next", 1));
         // Otherwise it is on the panel.
         if !shows_panel && room > px(960.) {
             let width = (room - px(820.)).clamp(px(170.), px(320.));
@@ -814,21 +812,19 @@ impl CalendarPage {
         }
         let views = Segmented::new("view", VIEW_NAMES, view, move |index, window, cx| pick(&index, window, cx));
         let new = cx.listener(|this, _, window, cx| this.new_event_now(window, cx));
-        let new = if room > px(1020.) {
-            Button::new("new", "New event").icon(Icon::Add).primary().on_click(new)
-        } else {
-            Button::icon_only("new", Icon::Add, "New event").on_click(new)
-        };
+        let new = Button::icon_only("new", Icon::Add, "New event").primary().on_click(new);
         toolbar = match folds {
-            true if room < px(ROOM_FOR_VIEW) => toolbar.right(self.view_menu(view, true, cx)),
-            _ if folds || room < px(ROOM_FOR_VIEWS) => toolbar.right(self.view_menu(view, false, cx)).right(new),
-            _ => toolbar.right(div().pr(px(4.)).child(views)).right(div().pr(px(4.)).child(new)),
+            true if room < px(ROOM_FOR_VIEW) => toolbar.right(steps).right(self.view_menu(view, true, cx)),
+            _ if folds || room < px(ROOM_FOR_VIEWS) => {
+                toolbar.right(self.view_menu(view, false, cx)).right(steps).right(new)
+            }
+            _ => toolbar.middle(views).right(steps).right(new),
         };
         if shows_panel { toolbar.inner() } else { toolbar }
     }
 
     /// The same as a menu, where there is no room for all of it. `is_all` has everything else in it as well.
-    fn view_menu(&self, view: usize, is_all: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn view_menu(&self, view: usize, is_all: bool, cx: &mut Context<Self>) -> Menu {
         let mut options: Vec<Picked> = VIEW_NAMES.iter().map(|name| Picked::from(*name)).collect();
         options[view] = options[view].clone().chosen(true);
         options.push(Picked::from("Go to today").icon(Icon::Calendar).divided());
