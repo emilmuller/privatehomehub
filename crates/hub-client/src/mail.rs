@@ -3,7 +3,7 @@ use hub_protocol::{
     accounts::NewAccount,
     mail::{
         AboutAddress, AnswerInvitation, Away, Change, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, GuestList, Invitation, Label, MailActivity, MailNews, MailPage, Mailbox,
+        FileLook, FindNews, FindThreads, GuestList, Invitation, Label, MailNews, MailPage, Mailbox,
         MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription,
         Subscription, TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
@@ -69,12 +69,6 @@ impl Session {
     /// What happened to a conversation, by whom and why, the newest first.
     pub async fn mail_history(&self, thread: Uuid) -> Result<Vec<Deed>, Error> {
         self.get(&format!("/mail/threads/{thread}/history")).await
-    }
-
-    /// What the AI, the rules, the hub and other programs did to all the mail, or what was before `before`.
-    pub async fn mail_activity(&self, before: Option<i64>) -> Result<MailActivity, Error> {
-        let before = before.map(|before| format!("?before={before}")).unwrap_or_default();
-        self.get(&format!("/mail/activity{before}")).await
     }
 
     /// Has the AI read a whole conversation, for its points and what could be done about it.

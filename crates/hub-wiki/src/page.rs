@@ -70,6 +70,19 @@ impl Cover {
         Self { always: always && applies_to.is_none(), applies_to: applies_to.map(AppliesTo::to_string), ..self }
     }
 
+    /// With what `to` says, wherever this still says the same as `from`.
+    pub fn back(self, from: &Self, to: &Self) -> Self {
+        fn earlier<T: PartialEq + Clone>(now: T, from: &T, to: &T) -> T {
+            if now == *from { to.clone() } else { now }
+        }
+        Self {
+            folder: earlier(self.folder, &from.folder, &to.folder),
+            name: earlier(self.name, &from.name, &to.name),
+            always: earlier(self.always, &from.always, &to.always),
+            applies_to: earlier(self.applies_to, &from.applies_to, &to.applies_to),
+        }
+    }
+
     /// With what is different between these two.
     pub fn changed(self, before: &Self, after: Self) -> Self {
         fn newer<T: PartialEq>(now: T, before: &T, after: T) -> T {

@@ -95,7 +95,6 @@ GET /files/{id}/tags
 GET /files/{id}/talk
 GET /folders
 GET /mail/about-address
-GET /mail/activity
 GET /mail/drafts/{id}
 GET /mail/mails/{id}/files
 GET /mail/mails/{id}/files/{index}
@@ -121,7 +120,6 @@ GET /photos/wall
 GET /screens
 GET /trash
 GET /wiki
-GET /wiki/history
 GET /wiki/instructions
 GET /wiki/memos
 GET /wiki/questions

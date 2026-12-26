@@ -175,7 +175,7 @@ impl Wiki {
         draft.cover_with(cover).await?;
         let private = wanted.lines.iter().any(|line| line.private);
         let says = format!("Restored version {version}");
-        draft.finish(self, Some(who), Why { says: &says, private, sources: &[] }).await?;
+        draft.finish(self, Some(who), Why { says: &says, private, ..Why::default() }).await?;
         self.page(page, None, Sight::All).await
     }
 
@@ -198,7 +198,7 @@ impl Wiki {
         line.against = line.against.filter(|against| *against != wrong.id);
         draft.add(right.place.clone(), line).await?;
         let private = right.private || wrong.private;
-        draft.finish(self, Some(who), Why { says: "Resolved a conflict", private, sources: &[] }).await?;
+        draft.finish(self, Some(who), Why { says: "Resolved a conflict", private, ..Why::default() }).await?;
         self.page(page, None, Sight::All).await
     }
 }

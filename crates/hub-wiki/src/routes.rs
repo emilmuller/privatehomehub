@@ -24,7 +24,7 @@ type Result<T> = std::result::Result<T, ApiError>;
 /// Memos in one answer.
 const AT_ONCE: u32 = 50;
 
-/// Changes of a page, or of everything.
+/// Changes of a page.
 const MOST_EDITS: u32 = 200;
 
 /// How long the text of a page can be, with some room for the rest.
@@ -51,7 +51,6 @@ struct RouterState {
 pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
     Router::new()
         .route("/wiki", get(cards))
-        .route("/wiki/history", get(all_history))
         .route("/wiki/memos", get(memos).post(remember))
         .route("/wiki/questions", get(questions))
         .route("/wiki/settle", post(settle))
@@ -171,22 +170,12 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn all_history(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<WikiEdit>>> {
-    let mut edits = Vec::new();
-    for wiki in wikis.all_of(me.user_id, me.person_id).await? {
-        edits.extend(wiki.history(None, MOST_EDITS, Sight::All).await?);
-    }
-    edits.sort_by_key(|edit| std::cmp::Reverse(edit.at));
-    edits.truncate(MOST_EDITS as usize);
-    Ok(Json(edits))
-}
-
 async fn history(
     State(wikis): State<Wikis>,
     me: SignedIn,
     Path((of, id)): Path<(Audience, Uuid)>,
 ) -> Result<Json<Vec<WikiEdit>>> {
-    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.history(Some(id), MOST_EDITS, Sight::All).await?))
+    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.history(id, MOST_EDITS, Sight::All).await?))
 }
 
 async fn go_back(

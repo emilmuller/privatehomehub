@@ -102,7 +102,7 @@ impl Rules {
             about += &format!(". Only {}", mailbox.address);
         }
         let does: Vec<String> = rule.details.changes.iter().map(|change| does(change, post)).collect();
-        let title = capital(&words::fitting(&rule.details.fits));
+        let title = capital(&rule.details.fits.in_words());
         let icon = if rule.details.fits.about.is_empty() { Icon::Named("filter") } else { Icon::Assistant };
         let c = cx.style().colors.clone();
         let front = icon.size(px(20.)).text_color(if rule.details.is_on { c.accent_text } else { c.text_disabled });

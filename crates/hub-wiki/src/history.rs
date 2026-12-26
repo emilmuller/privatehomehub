@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use hub_protocol::wiki::{WikiChange, WikiEdit};
-use jiff_sqlx::Timestamp as SqlTimestamp;
+use jiff::Timestamp;
+use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::FromRow;
 use uuid::Uuid;
 
@@ -17,18 +18,41 @@ use crate::{
 const MOST_CHANGES: usize = 3;
 
 #[derive(FromRow)]
-struct Edit {
-    page: Uuid,
-    name: String,
-    version: i32,
+pub(crate) struct Edit {
+    pub page: Uuid,
+    /// What it is called now.
+    pub name: String,
+    pub version: i32,
     by_person: Option<Uuid>,
     by_name: String,
-    why: String,
-    at: SqlTimestamp,
+    pub why: String,
+    pub at: SqlTimestamp,
     is_gone: bool,
     moved_to: Option<String>,
-    former_name: Option<String>,
-    former_folder: Option<String>,
+    pub former_name: Option<String>,
+    pub former_folder: Option<String>,
+    pub new_name: String,
+    pub new_folder: String,
+    pub change: Option<Uuid>,
+    pub person: Option<Uuid>,
+    pub is_assistant: bool,
+    pub is_move: bool,
+    pub undone_by: Option<Uuid>,
+    pub undone_at: Option<SqlTimestamp>,
+    /// The page began with it.
+    pub is_first: bool,
+    /// Nothing was left on the page.
+    pub is_last: bool,
+}
+
+/// Which edits somebody wants to see, the last first.
+#[derive(Clone, Copy)]
+pub(crate) enum Which<'a> {
+    Page(Uuid),
+    /// Those that are changes in Activity, before some moment.
+    Changes(Option<Timestamp>),
+    /// Those that belong to these changes in Activity.
+    Among(&'a [Uuid]),
 }
 
 /// A line, and the edits in which it came and went.
@@ -41,21 +65,9 @@ struct Kept {
 }
 
 impl Wiki {
-    /// What was done to a page, or to all of them, the last first.
-    pub async fn history(&self, page: Option<Uuid>, most: u32, sight: Sight) -> Result<Vec<WikiEdit>> {
-        let edits: Vec<Edit> = sqlx::query_as(
-            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null as is_gone,
-                    p.moved_to, nullif(b.name, e.name) as former_name, nullif(b.folder, e.folder) as former_folder
-             from edits e join pages p on p.id = e.page
-                  left join edits b on b.page = e.page and b.version = e.version - 1
-             where ($1::uuid is null or e.page = $1) and ($3 or not e.private)
-             order by e.at desc, e.version desc limit $2",
-        )
-        .bind(page)
-        .bind(i64::from(most))
-        .bind(sight == Sight::All)
-        .fetch_all(&self.pool)
-        .await?;
+    /// What was done to a page, the last first.
+    pub async fn history(&self, page: Uuid, most: u32, sight: Sight) -> Result<Vec<WikiEdit>> {
+        let edits = self.edits(Which::Page(page), most, sight).await?;
         let mut changes = self.what_changed(&edits, sight).await?;
         let edits = edits.into_iter().map(|edit| {
             let moved_to = edit.moved_to.and_then(|to| to.parse().ok());
@@ -81,9 +93,39 @@ impl Wiki {
         Ok(edits.collect())
     }
 
+    pub(crate) async fn edits(&self, which: Which<'_>, most: u32, sight: Sight) -> Result<Vec<Edit>> {
+        let (page, before, among) = match which {
+            Which::Page(page) => (Some(page), None, None),
+            Which::Changes(before) => (None, before, None),
+            Which::Among(changes) => (None, None, Some(changes)),
+        };
+        Ok(sqlx::query_as(
+            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null as is_gone,
+                    p.moved_to, nullif(b.name, e.name) as former_name, nullif(b.folder, e.folder) as former_folder,
+                    e.name as new_name, e.folder as new_folder, e.change, e.person, e.is_assistant, e.is_move,
+                    e.undone_by, e.undone_at, b.page is null as is_first,
+                    not exists (select from lines l where l.page = e.page and l.made_in <= e.version
+                                    and (l.gone_in is null or l.gone_in > e.version)) as is_last
+             from edits e join pages p on p.id = e.page
+                  left join edits b on b.page = e.page and b.version = e.version - 1
+             where ($1::uuid is null or e.page = $1) and ($3 or not e.private)
+                   and ($4::timestamptz is null or e.at < $4) and ($5::uuid[] is null or e.change = any($5))
+                   and (not $6 or e.change is not null)
+             order by e.at desc, e.version desc limit $2",
+        )
+        .bind(page)
+        .bind(i64::from(most))
+        .bind(sight == Sight::All)
+        .bind(before.map(ToSqlx::to_sqlx))
+        .bind(among)
+        .bind(matches!(which, Which::Changes(_)))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// The lines that are different since each of these, in the order of the page. Whoever may not see a source does not see
     /// here either what rested on it.
-    async fn what_changed(&self, edits: &[Edit], sight: Sight) -> Result<HashMap<(Uuid, i32), Vec<WikiChange>>> {
+    pub(crate) async fn what_changed(&self, edits: &[Edit], sight: Sight) -> Result<HashMap<(Uuid, i32), Vec<WikiChange>>> {
         let (pages, versions): (Vec<Uuid>, Vec<i32>) = edits.iter().map(|edit| (edit.page, edit.version)).unzip();
         // Those that others took the place of are needed for what they said before.
         let query = format!(

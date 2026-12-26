@@ -1,10 +1,13 @@
 //! Everything that happened in the last 30 days: what people changed, what the assistant did and why, and what the hub
 //! does automatically. One line for each, and all there is to know about it after a press.
+//!
+//! This is the only list of what was done. An app that shows what happened there shows its part of this one, with
+//! [`open`] or [`Activity::of`].
 
 use std::collections::HashSet;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, ElementId, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, ElementId, SharedString, Window, div, px};
 use hub_app::{
     Account, HomeAssistant, Loaded, Section, change_details, failure, on_change, online, seen_by, told, turn_back,
     words::{day_name, many},
@@ -17,13 +20,13 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience, Person,
-        activity::{ACTIVITY as TOPIC, Activity as Page, By, Filter, Item, State},
+        activity::{ACTIVITY as TOPIC, Activity as Page, Area, By, Filter, Item, State},
         changes::{CHANGES, Change, ChangedThing, Field, How, Said},
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, DetailRows, Icon, Kind, Notice, Segmented, StyledText, Tone, fold_arrow,
-    home_sign, in_order, page, region, smooth,
+    ActiveStyle, Avatar, Button, Card, Choice, DetailRows, Icon, Kind, Notice, Picked, Segmented, StyledText, Tone,
+    fold_arrow, home_sign, in_order, open_one_beside, page, region, smooth,
 };
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -31,6 +34,7 @@ use uuid::Uuid;
 pub const ACTIVITY: Section =
     Section::new("activity", "Activity", Icon::History, |_, cx| cx.new(Activity::new).into()).setting();
 
+const WIDTH: f32 = 620.;
 /// Fields that stand under the title. All of them are there after a press.
 const FEW: usize = 2;
 
@@ -42,9 +46,20 @@ const FILTERS: [(Filter, &str); 5] = [
     (Filter::Outside, "Sent outside"),
 ];
 
-struct Activity {
+/// Shows what happened in one app, in a window of its own.
+pub fn open(area: Area, window: &mut Window, cx: &mut App) {
+    let make = move |_: &mut Window, cx: &mut App| cx.new(|cx| Activity::of(area, cx));
+    let title = format!("{} activity", area.name());
+    open_one_beside(format!("activity-{}", area.id()), title, px(WIDTH), make, window, cx);
+}
+
+pub struct Activity {
     all: Loaded<Page>,
     filter: Filter,
+    /// Only what happened in this app.
+    area: Option<Area>,
+    /// It is a part of this app, where nobody chooses another one.
+    is_part: bool,
     /// How many parts of the list somebody has asked for.
     parts: usize,
     is_loading: bool,
@@ -58,10 +73,21 @@ struct Activity {
 
 impl Activity {
     fn new(cx: &mut Context<Self>) -> Self {
-        on_change(cx, &[TOPIC, CHANGES], |this: &mut Self, cx| this.load(cx));
+        Self::with(None, cx)
+    }
+
+    /// What happened in one app, for a page of that app.
+    pub fn of(area: Area, cx: &mut Context<Self>) -> Self {
+        Self::with(Some(area), cx)
+    }
+
+    fn with(area: Option<Area>, cx: &mut Context<Self>) -> Self {
+        on_change(cx, &[TOPIC, CHANGES, "order"], |this: &mut Self, cx| this.load(cx));
         let mut this = Self {
             all: Loaded::Loading,
             filter: Filter::default(),
+            area,
+            is_part: area.is_some(),
             parts: 1,
             is_loading: false,
             is_old: false,
@@ -79,15 +105,15 @@ impl Activity {
             self.is_old = true;
             return;
         }
-        let (session, filter, parts) = (Account::session(cx), self.filter, self.parts);
-        let answer = online(cx, async move { fetch(session, filter, parts).await });
+        let (session, area, filter, parts) = (Account::session(cx), self.area, self.filter, self.parts);
+        let answer = online(cx, async move { fetch(session, area, filter, parts).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.is_loading = false;
                 match answer {
                     // Somebody has chosen another part of it meanwhile.
-                    Ok(_) if this.filter != filter => {}
+                    Ok(_) if (this.area, this.filter) != (area, filter) => {}
                     Ok(all) => this.all = Loaded::Ready(all),
                     // What is there already is better than nothing.
                     Err(error) if this.all.ready().is_none() => this.all = Loaded::Failed(failure(&error, cx)),
@@ -320,10 +346,10 @@ impl Activity {
     }
 }
 
-async fn fetch(session: Session, filter: Filter, parts: usize) -> Result<Page, Error> {
+async fn fetch(session: Session, area: Option<Area>, filter: Filter, parts: usize) -> Result<Page, Error> {
     let mut all = Page::default();
     for _ in 0..parts {
-        let part = session.activity(all.next, filter).await?;
+        let part = session.activity_in(area, all.next, filter).await?;
         all.items.extend(part.items);
         all.next = part.next;
         if all.next.is_none() {
@@ -453,26 +479,44 @@ impl Render for Activity {
             FILTERS.iter().position(|(filter, _)| *filter == self.filter).unwrap_or(0),
             move |index, window, cx| choose(&index, window, cx),
         );
+        let areas = (!self.is_part).then(|| {
+            let choose = cx.listener(|this, index: &usize, _, cx| {
+                (this.area, this.parts) = (index.checked_sub(1).map(|index| Area::ALL[index]), 1);
+                this.load(cx);
+                cx.notify();
+            });
+            let options = std::iter::once("All apps").chain(Area::ALL.map(Area::name)).map(Picked::from).collect();
+            let chosen = self.area.and_then(|area| Area::ALL.iter().position(|one| *one == area));
+            Choice::new("area", options, Some(chosen.map_or(0, |index| index + 1)))
+                .on_pick(move |index, window, cx| choose(&index, window, cx))
+        });
         let list = match self.all.ready().cloned() {
             Some(all) => self.list(&all, cx),
             None => self.all.show(cx, |_| div().into_any_element()),
         };
         let said = self.said.clone().map(|(tone, words)| Notice::new(tone, words));
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(filters)
+                    .children(areas),
+            )
+            .child(smooth("said").in_gap(px(16.)).children(said))
+            .child(list);
+        if self.is_part {
+            return body.into_any_element();
+        }
         let about =
             "What people, the assistant and the hub did in the last 30 days, and what was sent outside your home.";
-        page(
-            ACTIVITY.id,
-            ACTIVITY.name,
-            about,
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(div().flex().child(filters))
-                .child(smooth("said").in_gap(px(16.)).children(said))
-                .child(list),
-            cx,
-        )
+        page(ACTIVITY.id, ACTIVITY.name, about, body, cx).into_any_element()
     }
 }
 

@@ -348,40 +348,6 @@ pub fn labeled(name: &str, on: bool, count: usize) -> String {
     if count == 1 { what } else { format!("{what}: {count} conversations") }
 }
 
-/// Which mail a rule is for, such as `from @shop.example, subject contains “sale”`.
-pub fn fitting(fits: &Fits) -> String {
-    let any = |all: &[String]| match all {
-        [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
-        all => all.join(", "),
-    };
-    let quoted = |all: &[String]| any(&all.iter().map(|one| format!("“{one}”")).collect::<Vec<_>>());
-    let mut parts = vec![];
-    if !fits.from.is_empty() {
-        parts.push(format!("from {}", any(&fits.from)));
-    }
-    if fits.from_stranger == Some(true) {
-        parts.push("from someone new".into());
-    }
-    if !fits.to.is_empty() {
-        parts.push(format!("to {}", any(&fits.to)));
-    }
-    if !fits.subject.is_empty() {
-        parts.push(format!("subject contains {}", quoted(&fits.subject)));
-    }
-    if !fits.words.is_empty() {
-        parts.push(format!("contains {}", quoted(&fits.words)));
-    }
-    match fits.has_files {
-        Some(true) => parts.push("has attachments".into()),
-        Some(false) => parts.push("has no attachments".into()),
-        None => {}
-    }
-    if !fits.about.trim().is_empty() {
-        parts.push(format!("is about “{}”", fits.about.trim()));
-    }
-    parts.join(", ")
-}
-
 /// Whether a conversation leaves the place it is seen in when somebody does this.
 pub fn leaves(place: Place, change: Change) -> bool {
     match (place, change) {
@@ -502,7 +468,7 @@ mod tests {
             has_files: Some(true),
             ..Fits::default()
         };
-        assert_eq!(fitting(&fits), "from kari@x.example or @shop.example, subject contains “sale”, has attachments");
+        assert_eq!(fits.in_words(), "from kari@x.example or @shop.example, subject contains “sale”, has attachments");
         let about = Fits { about: "invitations for the kids".into(), ..Fits::default() };
         assert_eq!(fitting(&about), "is about “invitations for the kids”");
     }

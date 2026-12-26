@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::{accounts::Service, calendar::EventDetails, contacts::Known};
 
-pub use history::{Author, Deed, Did, MailActivity, MailDeed};
+pub use history::{Author, Deed, Did};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
 pub use inviting::{Changed, EventGuest, GuestAnswer, GuestList, Heard, News, TellGuests, Tells};
 
@@ -730,6 +730,40 @@ pub struct Fits {
 }
 
 impl Fits {
+    /// Which mail a rule is for, such as `from @shop.example, subject contains “sale”`.
+    pub fn in_words(&self) -> String {
+        let any = |all: &[String]| match all {
+            [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+            all => all.join(", "),
+        };
+        let quoted = |all: &[String]| any(&all.iter().map(|one| format!("“{one}”")).collect::<Vec<_>>());
+        let mut parts = vec![];
+        if !self.from.is_empty() {
+            parts.push(format!("from {}", any(&self.from)));
+        }
+        if self.from_stranger == Some(true) {
+            parts.push("from someone new".into());
+        }
+        if !self.to.is_empty() {
+            parts.push(format!("to {}", any(&self.to)));
+        }
+        if !self.subject.is_empty() {
+            parts.push(format!("subject contains {}", quoted(&self.subject)));
+        }
+        if !self.words.is_empty() {
+            parts.push(format!("contains {}", quoted(&self.words)));
+        }
+        match self.has_files {
+            Some(true) => parts.push("has attachments".into()),
+            Some(false) => parts.push("has no attachments".into()),
+            None => {}
+        }
+        if !self.about.trim().is_empty() {
+            parts.push(format!("is about “{}”", self.about.trim()));
+        }
+        parts.join(", ")
+    }
+
     /// Everything fits this, which nobody means.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()

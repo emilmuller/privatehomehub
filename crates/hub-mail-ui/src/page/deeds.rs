@@ -483,7 +483,11 @@ impl MailPage {
             Deed::Block(who) => self.block(threads, who, window, cx),
             Deed::Erase => self.ask_to_erase(threads, window, cx),
             Deed::Rule(who) => RuleForm::begin(&who, window, cx),
-            Deed::Activity => self.show_activity(threads.first().copied(), window, cx),
+            Deed::Activity => {
+                if let Some(thread) = threads.first() {
+                    self.show_activity(*thread, window, cx);
+                }
+            }
         }
     }
 

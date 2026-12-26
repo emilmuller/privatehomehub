@@ -50,11 +50,6 @@ impl Session {
         self.post("/wiki/settle", settle).await
     }
 
-    /// What was done lately on all pages, the last first.
-    pub async fn wiki_history(&self) -> Result<Vec<WikiEdit>, Error> {
-        self.get("/wiki/history").await
-    }
-
     pub async fn wiki_page_history(&self, of: Audience, id: Uuid) -> Result<Vec<WikiEdit>, Error> {
         self.get(&format!("/wiki/{of}/pages/{id}/history")).await
     }
