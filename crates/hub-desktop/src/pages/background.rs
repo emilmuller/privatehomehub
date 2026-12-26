@@ -32,6 +32,8 @@ const SCENES: &str = "Scenes";
 
 /// Space between two pictures to choose from.
 const GAP: f32 = 16.;
+/// How far the ring around the chosen picture goes beyond it. The pictures line up with the text of the page, not the ring.
+const RING: f32 = 6.;
 
 /// What is behind Home, the sign-in and the desktop: a photo of the hub, or one of the scenes, which move as soon as
 /// somebody points at them.
@@ -221,7 +223,7 @@ fn tile(
         .child(frame)
         .child(
             div()
-                .px(px(6.))
+                .px(px(RING))
                 .child(div().truncate().text_strong(&style).child(name))
                 .child(div().truncate().text_caption(&style).child(about)),
         )
@@ -233,7 +235,7 @@ impl Render for BackgroundPage {
         // Next to the edges of the page there is some space.
         let room = (page_width(window, cx).as_f32() - 56.).min(PAGE_WIDTH.as_f32());
         let columns = ((room / 220.) as u16).clamp(1, 3);
-        let grid = |tiles: Vec<AnyElement>| div().grid().grid_cols(columns).gap(px(GAP)).children(tiles);
+        let grid = |tiles: Vec<AnyElement>| div().mx(px(-RING)).grid().grid_cols(columns).gap(px(GAP)).children(tiles);
         let photos = grid(self.photos(window, cx).into());
         let scenes = grid(self.scenes(window, cx));
         let who = div().text_note(&cx.style()).child(Self::who_sees_it(cx));

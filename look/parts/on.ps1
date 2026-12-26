@@ -18,7 +18,6 @@ function Press($title, $name) {
 $p = Get-Process homehub | sort StartTime | select -First 1
 Things "Settings" | select -First 120 | % { "$($_.Current.ControlType.ProgrammaticName) '$($_.Current.Name)' $($_.Current.BoundingRectangle)" }
 Press "Settings" "Snowy church*"; Wait 3; Shot 3-a-church
-$r = [Win]::Rect("Settings"); [Win]::Move($r[0] + $r[2] - 200, $r[1] + [int]($r[3] / 2)); 1..12 | % { [Win]::Wheel(-240); Wait 0.05 }; Wait 1; Shot 3-b-below
 Things "Settings" | ? { $_.Current.Name -match 'wallpaper|^On$|^Off$' } | % { "$($_.Current.ControlType.ProgrammaticName) '$($_.Current.Name)' $($_.Current.BoundingRectangle)" }
 Press "Settings" "Off"; Wait 12; Shot 3-b-on
 [Tree]::Desktop()

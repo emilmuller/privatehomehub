@@ -8,6 +8,7 @@ use hub_protocol::background::Scene;
 use hub_scenes::Stage;
 
 use crate::{
+    effects::may_move,
     live::{Began, Live},
     outside::scene::{Down, is_here, show},
     picture::for_screen,
@@ -16,8 +17,8 @@ use crate::{
 /// Somebody who only passes by does not want to see all of them move.
 const LINGER: Duration = Duration::from_millis(140);
 
-/// Fills whatever it is put in. The scene moves while the pointer is over it, unless this computer would have to download
-/// it for that.
+/// Fills whatever it is put in. The scene moves while the pointer is over it, unless nothing moves on this computer or it
+/// would have to download the scene for that.
 pub struct ScenePreview {
     scene: Scene,
     still: Option<Arc<RenderImage>>,
@@ -57,7 +58,7 @@ impl ScenePreview {
             self.waking = Task::ready(());
             (self.live, self.is_live) = (None, false);
             cx.notify();
-        } else if self.live.is_none() && is_here(self.scene) {
+        } else if self.live.is_none() && may_move(cx) && is_here(self.scene) {
             self.waking = cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(LINGER).await;
                 this.update_in(cx, |this, window, cx| {
