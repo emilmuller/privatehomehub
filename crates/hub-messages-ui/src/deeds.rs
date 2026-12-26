@@ -51,11 +51,13 @@ pub fn deeds(
         all.extend(options.iter().take(2).cloned().enumerate().map(|(index, option)| (option, Deed::Group(index))));
     }
     if !chat.gone {
-        if is_group {
+        if is_group && chat.can_be_changed() {
             all.push((Picked::from("Add people").icon(Icon::PersonAdd), Deed::Add));
             all.push((Picked::from("Edit name and picture").icon(Icon::Edit), Deed::Describe));
         }
         match chat.homes.as_slice() {
+            // Removing it is always possible.
+            [_] if !chat.can_be_changed() && !chat.has_ai() => {}
             [home] => {
                 let has_ai = chat.has_ai();
                 let words = format!("{} {}", if has_ai { "Remove" } else { "Add" }, HomeAssistant::called(cx));

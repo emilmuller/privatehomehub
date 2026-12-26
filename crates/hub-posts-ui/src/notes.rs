@@ -54,7 +54,9 @@ impl Notes {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| match answer {
-                Ok(()) => gone("Note removed", move |session| async move { session.put_on_wall(id).await.map(drop) }, cx),
+                Ok(()) => {
+                    gone("Note removed", move |session| async move { session.put_on_wall(id).await.map(drop) }, cx)
+                }
                 Err(error) => {
                     did_not_work("Couldn't remove the note.", &error, cx);
                     this.fetch.clone()(cx);

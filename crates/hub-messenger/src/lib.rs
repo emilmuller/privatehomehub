@@ -52,6 +52,13 @@ pub enum Error {
     /// Something no app of ours would send.
     #[error("refused {0}")]
     Forged(&'static str),
+    /// Somebody changed the chat who may not do that. The hub cannot know, so it stays like that until somebody who may
+    /// changes it back.
+    #[error("refused {why}")]
+    NotAllowed { why: &'static str, by: Address, changed: jiff::Timestamp },
+    /// [`state::ChatState::needs`] something that this version does not know.
+    #[error("the chat has rules of a newer version")]
+    OtherRules,
     #[error("the encryption failed: {0}")]
     Encryption(String),
     #[error("lost track of the chat")]

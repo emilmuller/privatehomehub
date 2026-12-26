@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, div, px};
+use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, StyleRefinement, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::bubble::{self, Side};
 use hub_client::messenger::{Address, Body, ChatView, MemberRole, Message, Sharing};
@@ -119,7 +119,8 @@ impl Conversation {
             _ => somebody.words(cx),
         };
         let map = match self.maps.get(&sharing.id) {
-            Some(map) => div().size_full().child(map.clone()),
+            // The rest of the chat stays as it is when more of the map arrives.
+            Some(map) => div().size_full().child(map.clone().cached(StyleRefinement::default().size_full())),
             None => {
                 let sign = Icon::Named("place").size(px(26.)).text_color(quiet);
                 div()
