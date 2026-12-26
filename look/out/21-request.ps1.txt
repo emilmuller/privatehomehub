@@ -1,0 +1,28 @@
+press Request at 1846 366
+--- request
+8172 1920x48 at 0,1032 [Shell_TrayWnd] 
+12800 516x542 at 1314,304 [GpuiFast::Window] New feature request   <- in front
+12800 1096x788 at 824,8 [GpuiFast::Window] People
+12800 656x748 at 632,117 [GpuiFast::Window] Private Home Hub
+12800 996x708 at 0,324 [GpuiFast::Window] Settings
+8172 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+7632 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+12800 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+12800 362x172 at 1548,200 [GpuiFast::Window] Weather
+12800 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+12800 362x172 at 1548,564 [GpuiFast::Window] For you
+8172 1920x1080 at 0,0 [Progman] Program Manager
+--- what it says
+[New feature request]
+TitleBar "New feature request" at 1322,312 500x23
+MenuBar "System Menu Bar" at 1322,312 22x22
+MenuItem "System" at 1322,312 22x22
+Window "New feature request" at 1322,304 500x534
+Button "Close" at 1776,304 46x42
+Edit "Title" at 1355,382 434x28
+Edit "What's missing" at 1345,455 454x84
+Edit "How it could work (optional)" at 1345,582 454x84
+ComboBox "Visible to" at 1344,708 456x34
+Button "Cancel" at 1661,788 75x30
+Button "Add" at 1744,788 56x30
+
