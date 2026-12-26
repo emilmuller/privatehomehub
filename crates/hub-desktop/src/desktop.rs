@@ -10,6 +10,7 @@ use hub_ui::{
     motion::{Appears, USUAL},
     over_photo, set_night, set_title, show_window_menu,
 };
+use uuid::Uuid;
 
 use uuid::Uuid;
 
