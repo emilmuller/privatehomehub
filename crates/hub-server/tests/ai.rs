@@ -1991,7 +1991,7 @@ async fn an_instruction_and_its_task_are_one_thing() {
     let id = new_chat(&ai).await;
     ai.say(id, "Hello").await.unwrap();
     until_idle(&ai, id).await;
-    let seen = model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let seen = model.seen.lock().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
     let mind = Seen::text(&seen.messages()[0]);
     assert!(mind.contains("Call me Captain") && !mind.contains("plan the week"), "{mind}");
 
