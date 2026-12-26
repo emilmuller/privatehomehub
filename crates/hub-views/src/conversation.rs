@@ -21,8 +21,8 @@ use hub_protocol::{
     activity::Sent,
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Computer, Content, Conversation,
-        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, SAID_NO,
-        STOPPED, WaitsFor,
+        ConversationDetails, ConversationKind, ConversationState, Draft, Effects, Entry, EntryBody, Made, Queued,
+        SAID_NO, STOPPED, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
         record::{Did, Record, WebPage},
     },
@@ -64,8 +64,6 @@ pub enum Row {
     Saved {
         number: usize,
         saved: Arc<[Saved]>,
-        /// What can be undone of it.
-        deeds: Arc<[Uuid]>,
     },
     /// The end of everything the AI did and said without anybody in between.
     Foot {
@@ -99,7 +97,7 @@ pub struct Turn {
     pub last: Option<Uuid>,
     /// What left the home, besides what the models read.
     pub sent: Vec<Sent>,
-    /// What it may have changed.
+    /// What it may have changed, which can be undone.
     pub deeds: Vec<Uuid>,
     /// The web pages that the answer is based on.
     pub sources: Vec<WebPage>,
@@ -516,8 +514,8 @@ enum Piece {
         built: Option<Built>,
         shown: Option<Shown>,
     },
-    /// With what a helper has to say.
-    Notice(Arc<str>, Option<Arc<str>>),
+    /// With what a helper has to say, and what it did.
+    Notice(Arc<str>, Option<Arc<str>>, Effects),
     Interrupted,
     Shortened,
     /// With what the model wrote.
@@ -854,8 +852,8 @@ impl Talk {
                 self.queued.retain(|queued| queued.content != content);
                 self.pieces.push(Piece::Person(said(&content, None)));
             }
-            EntryBody::Notice { text, report } => {
-                self.pieces.push(Piece::Notice(text.into(), report.map(Into::into)));
+            EntryBody::Notice { text, report, effects } => {
+                self.pieces.push(Piece::Notice(text.into(), report.map(Into::into), effects));
             }
             EntryBody::Ai { parts, interrupted, made } => {
                 self.pieces.extend(parts.into_iter().filter_map(piece));
@@ -978,7 +976,7 @@ impl Talk {
                     rows.turn.took += made.milliseconds;
                     rows.turn.last = *wrote;
                 }
-                Piece::Notice(text, Some(report)) => {
+                Piece::Notice(text, Some(report), Effects { sent, deed, saved }) => {
                     rows.finish();
                     // The rest of what happens by itself are commands on somebody's computer.
                     let kind = match () {
@@ -987,11 +985,22 @@ impl Talk {
                         () if text.starts_with("New email from ") => StepKind::Mail,
                         () => StepKind::Computer,
                     };
-                    rows.step(Step { kind, title: text.clone(), output: report.clone(), ..Step::default() });
+                    // What a helper did belongs to the answer that is based on its report.
+                    rows.turn.sent.extend(sent.iter().cloned());
+                    rows.turn.deeds.extend(deed);
+                    saved.iter().cloned().for_each(|one| one.add_to(&mut rows.saved));
+                    rows.step(Step {
+                        kind,
+                        title: text.clone(),
+                        output: report.clone(),
+                        sent: sent.clone().into(),
+                        saved: saved.clone().into(),
+                        ..Step::default()
+                    });
                     // Why it does something is not a part of what it does.
                     rows.has_begun = matches!(kind, StepKind::Time | StepKind::Mail);
                 }
-                Piece::Notice(text, None) => {
+                Piece::Notice(text, None, _) => {
                     rows.finish();
                     rows.push(Row::Notice(text.clone()));
                 }
@@ -1178,8 +1187,7 @@ impl Rows {
     /// What it saved so far. It may still be at work.
     fn show_saved(&mut self) {
         if !self.saved.is_empty() {
-            let (saved, deeds) = (self.saved.clone().into(), self.turn.deeds.clone().into());
-            self.push(Row::Saved { number: self.turns, saved, deeds });
+            self.push(Row::Saved { number: self.turns, saved: self.saved.clone().into() });
         }
     }
 

@@ -13,6 +13,7 @@ use hub_map::Spot;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Picked, StyledText, menu, open_menu, progress_ring, region, side_heading,
 };
+use hub_views::map::short_address;
 use uuid::Uuid;
 
 use crate::{
@@ -287,7 +288,7 @@ impl MapPage {
         let website = place.website.as_ref().and_then(|url| {
             // Anybody can write anything into the data.
             let is_web = url.starts_with("https://") || url.starts_with("http://");
-            is_web.then(|| link("website", Icon::Globe, short(url).to_owned().into(), url.clone()))
+            is_web.then(|| link("website", Icon::Globe, short_address(url).to_owned().into(), url.clone()))
         });
         let phone = place.phone.as_ref().map(|phone| {
             let digits: String = phone.chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
@@ -350,21 +351,5 @@ impl MapPage {
             let _ = this.update(cx, |this, cx| this.act_on_shown(acts[index], window, cx));
         })
         .into_any_element()
-    }
-}
-
-/// `cafe.no/menu` of `https://www.cafe.no/menu/?from=map`.
-fn short(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let rest = rest.strip_prefix("www.").unwrap_or(rest);
-    rest.split(['?', '#']).next().unwrap_or(rest).trim_end_matches('/')
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn an_address_is_short() {
-        assert_eq!(super::short("https://www.cafe.no/menu/?from=map"), "cafe.no/menu");
-        assert_eq!(super::short("http://cafe.no"), "cafe.no");
     }
 }

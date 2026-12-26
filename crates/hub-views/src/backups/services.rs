@@ -1,6 +1,6 @@
 //! What to ask for each storage service. Their settings are all a little different, and most of it nobody needs to know.
 
-use hub_client::protocol::{PlaceConfig, S3, Secret, WebDav};
+use hub_protocol::{PlaceConfig, S3, Secret, WebDav};
 
 /// One thing to fill in.
 pub struct Question {
@@ -10,7 +10,7 @@ pub struct Question {
 }
 
 pub struct Service {
-    /// Goes with [`Offer::id`](hub_client::protocol::Offer).
+    /// Goes with [`Offer::id`](hub_protocol::Offer).
     pub id: &'static str,
     /// The same as in the offer, for where there are no prices.
     pub name: &'static str,

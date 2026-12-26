@@ -969,7 +969,7 @@ fn message(body: &Body) -> Option<Message> {
             });
             Some(Message::User { content: std::iter::once(note).chain(content).collect() })
         }
-        Body::Notice { text, note } => Some(Message::user(format!("{note}\n[Message from the hub]\n{text}"))),
+        Body::Notice { text, note, .. } => Some(Message::user(format!("{note}\n[Message from the hub]\n{text}"))),
         Body::Ai { reply, .. } => Some(Message::Assistant(reply.clone())),
         Body::Result { call, name, output, failed, extras } => Some(Message::Tool {
             call_id: call.clone(),
@@ -1133,7 +1133,7 @@ pub async fn summarise(
 fn told(body: &Body, in_short: bool) -> Option<String> {
     Some(match body {
         Body::Person { content, note, .. } => format!("{note} Person: {}", text_of(content)),
-        Body::Notice { text, note } => format!("{note} Hub: {}", tools::cut(text, 4000)),
+        Body::Notice { text, note, .. } => format!("{note} Hub: {}", tools::cut(text, 4000)),
         Body::Ai { reply, .. } => {
             let calls = reply
                 .calls()

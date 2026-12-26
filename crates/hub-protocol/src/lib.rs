@@ -78,7 +78,10 @@ pub use known::{Extra, List};
 pub use link::{HubLink, LinkError};
 pub use live::Changed;
 pub use messages::*;
-pub use names::{NameError, clean_name, file_name, normalize_password, normalize_username};
+pub use names::{
+    NameError, clean_name, file_name, free_name, is_device, normalize_password, normalize_username, numbered,
+    safe_name, split_name,
+};
 pub use place::{
     AllowWeather, ChangePlace, FindPlaces, Location, MOST_CLOCKS, MapArea, MapPlace, NewHubName, NewPlace, Outside,
     PhotosThere, PlaceShown, SavePlace, SavedPlace, ShowPlace, ShownIn, StartByItself, Weather,

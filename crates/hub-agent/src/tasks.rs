@@ -92,7 +92,8 @@ yourself. What belongs to one person or one thing never goes to another.
 stopped you and what they can do now. If this app is missing something for it, note that with feature_requests first, and say in the \
 message that you did. A page that is down or someone who has not answered yet is nothing that is missing.
 - End with one sentence for that list, about what you did and for whom, in the language of their task and not longer than 15 words. If \
-there was nothing to do, answer only with the word none.
+you could not finish, begin it with what did not work, so that nobody takes it for done. If there was nothing to do, answer only with \
+the word none.
 When {person} writes here, they want something about this time changed. If it should be so from now on, put it into the instructions \
 of the task with change_schedule as well.";
 

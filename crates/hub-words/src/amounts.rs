@@ -12,7 +12,17 @@ pub fn count(number: u64) -> String {
 
 /// What something cost, such as `$1.20`.
 pub fn dollars(amount: f64) -> String {
-    if amount > 0. && amount < 0.01 { "less than $0.01".into() } else { format!("${amount:.2}") }
+    money(amount, "USD")
+}
+
+/// An amount of a currency, such as `€1.20`.
+pub fn money(amount: f64, currency: &str) -> String {
+    let sign = match currency {
+        "USD" => "$",
+        "EUR" => "€",
+        other => return format!("{amount:.2} {other}"),
+    };
+    if amount > 0. && amount < 0.01 { format!("less than {sign}0.01") } else { format!("{sign}{amount:.2}") }
 }
 
 /// Such as `48 MB`.
@@ -53,6 +63,7 @@ mod tests {
     #[test]
     fn a_little_money_is_not_nothing() {
         assert_eq!([0., 0.004, 0.01, 12.5].map(dollars).join(" "), "$0.00 less than $0.01 $0.01 $12.50");
+        assert_eq!([money(1.2, "EUR"), money(1.2, "NOK")], ["€1.20", "1.20 NOK"]);
     }
 
     #[test]

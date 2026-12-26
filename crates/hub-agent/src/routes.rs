@@ -21,9 +21,9 @@ use hub_protocol::{
         AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending, AiStatus,
         AiTrouble, AiUse, AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChooseEffort,
         ChooseForUse, ChooseModel, Computer, Content, Conversation, ConversationChange, ConversationDetails,
-        ConversationKind, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending,
-        NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange,
-        Skill, SkillGoBack, SkillName, SkillVersion, Undone, Viewers, WaitsFor, Website,
+        ConversationKind, Effects, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround,
+        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Viewers, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
@@ -712,6 +712,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         schedule: None,
         private: false,
         pressed: message.pressed,
+        effects: Effects::default(),
     };
     let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
     mine.account.show_queue(id).await?;

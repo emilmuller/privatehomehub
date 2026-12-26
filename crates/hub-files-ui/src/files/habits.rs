@@ -4,11 +4,9 @@ use std::{collections::HashMap, fs, path::PathBuf, time::Duration};
 
 use gpui_kit::{App, Context, Entity, Task};
 use hub_app::{keep, own_folder};
-use hub_views::file_order::Column;
+use hub_views::files::{order::Column, places::Where};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-use super::places::Where;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

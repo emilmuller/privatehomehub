@@ -10,7 +10,7 @@ use anyhow::Context;
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use hub_ai::{Part, Reply, Stop, ToolCall, Usage};
-use hub_protocol::ai::AiEvent;
+use hub_protocol::ai::{AiEvent, Effects};
 use jiff::Timestamp;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -200,7 +200,7 @@ impl Post {
                 (id, None)
             }
         };
-        let mut bodies = vec![Body::Notice { text: notice, note: String::new() }];
+        let mut bodies = vec![Body::Notice { text: notice, note: String::new(), effects: Effects::default() }];
         if let Some(Question { choices, asked_from, schedule }) = question {
             let id = Uuid::now_v7();
             let input = json!({ "question": text, "choices": choices });
