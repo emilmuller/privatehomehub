@@ -15,6 +15,7 @@ mod check;
 mod dates;
 mod elements;
 mod for_home;
+mod guest;
 mod handed;
 mod heal;
 mod homes;
@@ -35,6 +36,7 @@ pub use allowed::{
 };
 pub use brings::{Brings, Every, Rules};
 pub use elements::{Acting, Element, acting_in, is_element, is_tag, sharing, uses};
+pub use guest::{Brought, Guest, bring};
 pub use heal::Watch;
 pub use homes::{SeenPage, between_homes};
 pub use hub_design::{is_icon, no_icon};
@@ -296,7 +298,8 @@ struct Kept {
 impl Kept {
     /// Whether it is the page with the same name that these people have.
     fn is_like(&self, row: &Row, audience: Option<Audience>) -> bool {
-        Some(self.audience) == audience && self.row.brings().page && is_same(&self.row.name, &row.name)
+        let is_ours = row.add_on().is_none() && self.row.add_on().is_none();
+        is_ours && Some(self.audience) == audience && self.row.brings().page && is_same(&self.row.name, &row.name)
     }
 
     fn reach<'a>(&'a self, screens: &'a Screens) -> Reach<'a> {
@@ -388,7 +391,9 @@ impl Screens {
         for one in kept {
             // Two that stand in for different pages, or are none, do not share a place. Nor do two for the same people.
             let shares_place = |screen: &&mut Screen| {
-                let has_room = screen.page && one.page && screen.all().all(|other| other.audience != one.audience);
+                let is_ours = !screen.is_add_on && !one.is_add_on;
+                let has_room =
+                    is_ours && screen.page && one.page && screen.all().all(|other| other.audience != one.audience);
                 has_room && screen.replaces == one.replaces && is_same(&screen.name, &one.name)
             };
             match all.iter_mut().find(shares_place) {
@@ -409,6 +414,7 @@ impl Screens {
     async fn elsewhere(&self, asking: Asking, name: &str) -> Result<Vec<Elsewhere>, ScreenError> {
         let all = self.all(asking).await?.into_iter();
         let others = all.filter(|one| one.audience != Audience::Private && one.row.brings().page);
+        let others = others.filter(|one| one.row.add_on().is_none());
         let others: Vec<Kept> = others.filter(|one| is_same(&one.row.name, name)).collect();
         let people: Vec<_> = self.family.people().await?.into_iter().map(|person| (person.id, person.name)).collect();
         let circles = self.private.circles().of(asking.person);
@@ -446,6 +452,8 @@ impl Screens {
             false => vec![],
         };
         let (reach, row) = (Reach { elsewhere: &elsewhere, ..kept.reach(self) }, &kept.row);
+        let guest = Guest::of(&reach, row).await?;
+        let reach = Reach { guest: guest.as_ref(), ..reach };
         let mut said = None;
         if let Some(doing) = act.take_if(|doing| doing.of.is_none() && doing.at.is_some_and(|at| at != kept.audience)) {
             // Whoever sees both screens can do it in the other one as well, and that one says what happens then.
@@ -565,7 +573,8 @@ async fn thing(reach: Reach<'_>, Subject { spot, id, day }: Subject) -> Result<O
         return Ok(Some(On { spot, thing: json!({ "day": day }) }));
     };
     let own = if reach.family.is_some() { "private" } else { "home" };
-    for (home, place) in std::iter::once((reach.own, own)).chain(reach.family.map(|family| (family, "home"))) {
+    for (home, place) in std::iter::once((reach.runs_in(), own)).chain(reach.reads_in().map(|family| (family, "home")))
+    {
         let query = sqlx::query_scalar("select name from entities where id = $1 and kind = $2").bind(id).bind(kind);
         let name: Option<String> = query.fetch_optional(&mut *home.connection().await?).await?;
         if let Some(name) = name {

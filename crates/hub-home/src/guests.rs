@@ -1,0 +1,240 @@
+//! Programs that get to less than the people they work for, such as a page that another home has sent.
+//!
+//! Each of them is a guest: it has a role of its own in PostgreSQL, which owns nothing and gets to nothing but its
+//! [`Limits`]. So nothing depends on what the program looks like, on how it writes its queries, or on somebody having read
+//! it. What has a table of its own is allowed or not. Everything that shares `entities` is told apart by its kind, and a
+//! guest does not find out that there is more.
+//!
+//! The limits are kept in the database they are about. A restore point takes them along, and bringing one back never
+//! leaves a program there without them.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
+};
+
+use hub_postgres::{AccountDatabases, quote_name, quote_text};
+use serde::{Deserialize, Serialize};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool, types::Json};
+use uuid::Uuid;
+
+use crate::{Home, HomeError, Result};
+
+/// All that a guest gets to in one database.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Limits {
+    /// The tables that came with it, where it can do everything: what it calls them, and their names here.
+    pub tables: BTreeMap<String, String>,
+    /// The kinds of its own things in `entities`.
+    pub kinds: BTreeSet<String>,
+    /// What belongs to others.
+    pub lent: Vec<Lent>,
+}
+
+/// Something that others keep, as far as a guest can use it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lent {
+    /// The kinds of such things in `entities`.
+    pub kinds: Vec<String>,
+    pub tables: Vec<LentTable>,
+    /// Whether it can also add, change and delete them.
+    pub can_change: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LentTable {
+    pub name: String,
+    /// All of them if there are none.
+    pub columns: Vec<String>,
+}
+
+impl Limits {
+    /// The same without changing anything that belongs to others.
+    pub fn only_reading(&self) -> Self {
+        let lent = self.lent.iter().map(|lent| Lent { can_change: false, ..lent.clone() });
+        Self { tables: BTreeMap::new(), kinds: BTreeSet::new(), lent: lent.collect() }
+    }
+}
+
+/// How guests get in, and those who are there. Empty as long as nobody has said how, and then nobody gets in.
+#[derive(Clone, Default)]
+pub(crate) struct Guests {
+    door: Arc<OnceLock<AccountDatabases>>,
+    inside: Arc<Mutex<HashMap<Uuid, PgPool>>>,
+}
+
+/// What everybody has in `entities` and `links`, told apart by who asks. Whoever owns the tables sees all of it. What is
+/// in `attributes` can be about anything, so no guest reads that.
+pub(crate) const HOUSE_RULES: &str = "
+    create table if not exists hub.guests (
+        id     uuid primary key,
+        role   text not null unique,
+        limits jsonb not null,
+        brought jsonb
+    );
+    comment on table hub.guests is 'What programs from other homes get to in this database.';
+    comment on column hub.guests.brought is 'What came along with the program for its own use.';
+    create or replace function hub.guest_kinds(to_change boolean) returns text[]
+    language sql stable security definer set search_path = pg_catalog, pg_temp as $$
+        select coalesce(array_agg(kind), '{}') from hub.guests g, lateral (
+            select jsonb_array_elements_text(g.limits -> 'kinds') as kind
+            union all
+            select jsonb_array_elements_text(lent -> 'kinds') from jsonb_array_elements(g.limits -> 'lent') lent
+            where not to_change or (lent -> 'can_change')::boolean
+        ) allowed
+        where g.role = session_user
+    $$;
+    do $$
+    begin
+        if exists (select from pg_class where oid = 'public.entities'::regclass and not relrowsecurity) then
+            alter table public.entities enable row level security;
+        end if;
+        if exists (select from pg_class where oid = to_regclass('public.links') and not relrowsecurity) then
+            alter table public.links enable row level security;
+        end if;
+        if not exists (select from pg_policy where polrelid = 'public.entities'::regclass and polname = 'guests_see') then
+            create policy guests_see on public.entities for select
+                using (kind = any ((select hub.guest_kinds(false))::text[]));
+            create policy guests_add on public.entities for insert
+                with check (kind = any ((select hub.guest_kinds(true))::text[]));
+            create policy guests_change on public.entities for update
+                using (kind = any ((select hub.guest_kinds(true))::text[]))
+                with check (kind = any ((select hub.guest_kinds(true))::text[]));
+            create policy guests_delete on public.entities for delete
+                using (kind = any ((select hub.guest_kinds(true))::text[]));
+        end if;
+        if to_regclass('public.links') is not null and not exists (
+            select from pg_policy where polrelid = to_regclass('public.links') and polname = 'guests_see'
+        ) then
+            -- What is asked in here is asked by the guest, who only finds what it can see.
+            create policy guests_see on public.links for select
+                using (exists (select from public.entities e where e.id = from_id)
+                    and exists (select from public.entities e where e.id = to_id));
+            create policy guests_add on public.links for insert
+                with check (exists (select from public.entities e where e.id = from_id)
+                    and exists (select from public.entities e where e.id = to_id)
+                    and exists (select from public.entities e where e.id in (from_id, to_id)
+                        and e.kind = any ((select hub.guest_kinds(true))::text[])));
+            create policy guests_delete on public.links for delete
+                using (exists (select from public.entities e where e.id in (from_id, to_id)
+                    and e.kind = any ((select hub.guest_kinds(true))::text[])));
+        end if;
+    end
+    $$;
+";
+
+/// What every guest can do in the tables that are told apart by who asks.
+const FOR_ALL: &str = "
+    grant select (id, kind, name, created_at, updated_at), insert (id, kind, name), update (name, updated_at), delete
+        on public.entities to {role};
+    grant select (id, from_id, relation, to_id, created_at), insert (id, from_id, relation, to_id), delete
+        on public.links to {role};
+";
+
+fn role_of(id: Uuid) -> String {
+    format!("guest_{}", id.simple())
+}
+
+impl Home {
+    /// Lets [`let_in`](Self::let_in) make a role for each guest.
+    pub fn open_door(&self, databases: &AccountDatabases) {
+        let _ = self.guests.door.set(databases.clone());
+    }
+
+    /// Prepares the role of a guest. It cannot do anything yet.
+    pub async fn expect(&self, id: Uuid) -> Result<()> {
+        self.pool_of(id).await.map(drop)
+    }
+
+    /// Lets a guest get to all of this and nothing else, whatever it was before. Call [`expect`](Self::expect) first. This
+    /// is for the transaction that also makes its tables, and holds once that is finished.
+    pub async fn let_in(connection: &mut PgConnection, id: Uuid, limits: &Limits) -> Result<()> {
+        let role = role_of(id);
+        sqlx::query(
+            "insert into hub.guests (id, role, limits) values ($1, $2, $3)
+             on conflict (id) do update set limits = excluded.limits",
+        )
+        .bind(id)
+        .bind(&role)
+        .bind(Json(limits))
+        .execute(&mut *connection)
+        .await?;
+        let role = quote_name(&role);
+        let mut rules = format!(
+            "revoke all on all tables in schema public from {role};
+             revoke execute on all functions in schema public from public;
+             drop schema if exists {role} cascade;
+             create schema {role};
+             grant usage on schema {role}, public to {role};"
+        );
+        rules += &FOR_ALL.replace("{role}", &role);
+        for (called, name) in &limits.tables {
+            let table = quote_name(name);
+            rules += &format!("grant select, insert, update, delete on public.{table} to {role};");
+            if called != name {
+                let view = format!("{role}.{}", quote_name(called));
+                rules += &format!(
+                    "create view {view} with (security_invoker = true) as select * from public.{table};
+                     grant select, insert, update, delete on {view} to {role};"
+                );
+            }
+        }
+        for lent in &limits.lent {
+            for LentTable { name, columns } in &lent.tables {
+                let columns: Vec<String> = columns.iter().map(|column| quote_name(column)).collect();
+                let columns = if columns.is_empty() { String::new() } else { format!("({})", columns.join(", ")) };
+                let ways = if lent.can_change {
+                    format!("select {columns}, insert, update, delete")
+                } else {
+                    format!("select {columns}")
+                };
+                rules += &format!("grant {ways} on public.{} to {role};", quote_name(name));
+            }
+        }
+        sqlx::raw_sql(AssertSqlSafe(rules)).execute(&mut *connection).await?;
+        invite(connection, &role).await
+    }
+
+    /// This database the way a guest gets to it, with what it can do here. `None` if nobody has let it in.
+    pub async fn guest(&self, id: Uuid) -> Result<Option<(Self, Limits)>> {
+        let mut connection = self.connection().await?;
+        let query = "select limits, has_database_privilege(role, current_database(), 'connect') from hub.guests
+            where id = $1 and exists (select from pg_roles where rolname = role)";
+        let known: Option<(Json<Limits>, bool)> =
+            sqlx::query_as(query).bind(id).fetch_optional(&mut *connection).await?;
+        let Some((Json(limits), is_invited)) = known else { return Ok(None) };
+        if !is_invited {
+            // A database that was brought back lets in nobody but its owner.
+            invite(&mut connection, &quote_name(&role_of(id))).await?;
+        }
+        drop(connection);
+        Ok(Some((Self { pool: self.pool_of(id).await?, ..self.clone() }, limits)))
+    }
+
+    async fn pool_of(&self, id: Uuid) -> Result<PgPool> {
+        let find = || self.guests.inside.lock().unwrap_or_else(PoisonError::into_inner).get(&id).cloned();
+        if let Some(pool) = find() {
+            return Ok(pool);
+        }
+        let door = self.guests.door.get().ok_or(HomeError::NoGuests)?;
+        let role = role_of(id);
+        let pool = door.guest(&role, &self.database(), &format!("{role}, public")).await?;
+        Ok(match self.guests.inside.lock().unwrap_or_else(PoisonError::into_inner).entry(id) {
+            Entry::Occupied(there) => there.get().clone(),
+            Entry::Vacant(place) => place.insert(pool).clone(),
+        })
+    }
+}
+
+/// Lets the role connect. Temporary tables are how a [`Preview`](crate::Preview) shows itself.
+async fn invite(connection: &mut PgConnection, role: &str) -> Result<()> {
+    let words = format!(
+        "do $$ begin execute format('grant connect, temporary on database %I to %s', current_database(), {}); end $$",
+        quote_text(role)
+    );
+    sqlx::raw_sql(AssertSqlSafe(words)).execute(connection).await?;
+    Ok(())
+}

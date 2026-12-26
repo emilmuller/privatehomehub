@@ -420,6 +420,14 @@ impl Live {
                     open_address(address, cx);
                 }
             }
+            Act::LinkOf { address, from } => {
+                if is_safe(address) {
+                    let words = format!("“{from}” is from another home and wants to open this address:\n\n{address}");
+                    let address = address.clone();
+                    let open = move |cx: &mut App| open_address(&address, cx);
+                    Sure::ask("Open this link?", words, "Open", "Cancel", open, window, cx);
+                }
+            }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
             Act::Open(thing) => open_thing(thing, window, cx),
         }
