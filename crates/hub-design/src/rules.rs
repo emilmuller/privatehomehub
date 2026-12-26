@@ -3,9 +3,10 @@
 use std::ops::Range;
 
 use hub_protocol::{
-    design::{Amount, Fill, Ink, Length, LiveText, Node, Order, Role, Span, Stop, Tone},
+    design::{Amount, Fill, Ink, Length, Node, Order, Role, Span, Stop, Tone},
     screens::Part,
 };
+use jiff::Timestamp;
 
 use crate::{Rgba, Scheme, Surface, Use};
 
@@ -21,8 +22,8 @@ pub fn is_large(size: f32, weight: u16) -> bool {
 
 /// Whether the digits of these words are all as wide as each other. Those that change every second are. Large ones that
 /// stand still would only look as if there were gaps between them, whatever their design says.
-pub fn has_even_digits(span: &Span, says_so: bool, size: f32) -> bool {
-    span.live.as_ref().is_some_and(LiveText::ticks) || says_so && size < 18.
+pub fn has_even_digits(span: &Span, says_so: bool, size: f32, now: Timestamp) -> bool {
+    span.live.as_ref().is_some_and(|live| live.ticks(now)) || says_so && size < 18.
 }
 
 /// Whether an icon has one color, that of the words around it, instead of its own ones. It has where somebody chose a

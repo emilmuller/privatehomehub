@@ -10,6 +10,7 @@ use gpui_kit::{
 use hub_client::protocol::design::{Align, Ink, Node, Paint, Role, Span, Tone, Type};
 use hub_design::{Measure, Rgba, Use, has_even_digits};
 use hub_ui::{Letters, Style, StyledText as _, pt};
+use jiff::Timestamp;
 use serde_json::Map;
 
 use super::{Around, Artist, look::hsla, told};
@@ -81,12 +82,12 @@ impl Words {
     }
 
     /// How one of the spans among them looks.
-    fn of(&self, span: &Span) -> Self {
+    fn of(&self, span: &Span, now: Timestamp) -> Self {
         Self {
             weight: span.weight.or(self.weight),
             italic: span.italic || self.italic,
             mono: span.mono || self.mono,
-            even: has_even_digits(span, self.even, self.size),
+            even: has_even_digits(span, self.even, self.size, now),
             ..self.clone()
         }
     }
@@ -127,6 +128,7 @@ pub struct Ruler<'a> {
     pub system: &'a WindowTextSystem,
     /// How large a point is.
     pub points: f32,
+    pub now: Timestamp,
 }
 
 impl Measure for Ruler<'_> {
@@ -140,7 +142,7 @@ impl Measure for Ruler<'_> {
         if text.is_empty() {
             return 0.;
         }
-        let run = TextRun { len: text.len(), font: words.of(span).font(self.style), ..TextRun::default() };
+        let run = TextRun { len: text.len(), font: words.of(span, self.now).font(self.style), ..TextRun::default() };
         let line = self.system.shape_line(text.to_owned().into(), words.letters().size, &[run], None);
         // Anything narrower than the words breaks them, so there is no rounding down.
         line.width.as_f32().ceil() / self.points
@@ -171,7 +173,7 @@ impl Artist<'_, '_, '_, '_> {
                 }
                 None => text.push_str(&span.text),
             }
-            let font = words.of(span).font(&style);
+            let font = words.of(span, self.now).font(&style);
             let run = TextRun {
                 len: 0,
                 font: font.clone(),

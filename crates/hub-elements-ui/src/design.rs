@@ -419,7 +419,8 @@ impl Artist<'_, '_, '_, '_> {
         // they run into what is next to them.
         let gives_way = around.in_row && !place.floats && place.shrink != Some(0.) && place.least[0].is_none();
         let narrowest = gives_way.then(|| {
-            let ruler = Ruler { style: &self.draw.style, system: self.draw.window.text_system(), points };
+            let ruler =
+                Ruler { style: &self.draw.style, system: self.draw.window.text_system(), points, now: self.now };
             hub_design::least(node, &around.words, &ruler)
         });
         let is_fixed = |measure: Option<Measure>| matches!(measure, Some(Measure::Points(_)));

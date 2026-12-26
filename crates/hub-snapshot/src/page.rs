@@ -394,7 +394,7 @@ impl Writer<'_> {
         if let Some(weight) = span.weight {
             let _ = write!(look, "font-weight:{weight};");
         }
-        if has_even_digits(span, around.words.even, around.words.size) {
+        if has_even_digits(span, around.words.even, around.words.size, self.now) {
             look.push_str("font-variant-numeric:tabular-nums;");
         }
         if let Some(back) = span.back {
