@@ -88,6 +88,7 @@ mod slider;
 mod smooth;
 mod spring;
 mod style;
+mod swatches;
 mod system;
 mod taskbar;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such a taskbar"))]
@@ -118,7 +119,7 @@ pub use choose::{
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
-pub use colors::{Colors, contrast, legible};
+pub use colors::{Colors, contrast, hue, legible};
 pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
@@ -199,7 +200,8 @@ pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
     TextSize, font_for_pictures, high, home_place, outlook, pt, set_night, set_place, set_weather, small_letters, wide,
 };
-pub use system::lets_through;
+pub use swatches::{Swatch, Swatches};
+pub use system::{AccentColor, lets_through};
 pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,

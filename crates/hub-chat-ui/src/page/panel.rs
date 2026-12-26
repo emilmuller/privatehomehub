@@ -170,7 +170,7 @@ impl Page {
                     this.show(id, cx);
                     this.write(window, cx);
                 }))
-                .child(div().flex_none().size(px(7.)).rounded_full().bg(c.waiting))
+                .child(crate::list::waits(&style))
                 .child(div().flex_1().min_w_0().truncate().text_body(&style).child(title))
                 .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(what))
         };

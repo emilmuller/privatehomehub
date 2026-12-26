@@ -107,7 +107,7 @@ pub fn name_in_list(calendar: &Calendar, cx: &App) -> String {
 
 /// A calendar in a list to choose from, with whoever else can see it.
 pub fn as_option(calendar: &Calendar, cx: &App) -> hub_ui::Picked {
-    hub_ui::Picked::from(name_in_list(calendar, cx)).color(Tint::of(&calendar.details.color, &cx.style()).solid)
+    hub_ui::Picked::from(name_in_list(calendar, cx)).color(Tint::of(&calendar.details.color, &cx.style()).plain)
 }
 
 /// Such as `30 minutes before`. Other calendar programs know more kinds than the form has.

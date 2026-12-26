@@ -393,6 +393,8 @@ mod tests {
             id: Uuid::nil(),
             kind: ChatKind::Group,
             title: String::new(),
+            group: None,
+            guest_of: None,
             emblem: Emblem::Members,
             group: None,
             guest_of: None,

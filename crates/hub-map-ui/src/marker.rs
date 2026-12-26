@@ -272,7 +272,7 @@ pub fn draw(marker: &Marker, radius: Pixels, cx: &App) -> AnyElement {
                         .right(px(-9.))
                         .px(px(6.))
                         .rounded_full()
-                        .bg(style.colors.accent)
+                        .bg(style.colors.accent_ground)
                         .text_caption(&style)
                         .text_color(style.colors.on_accent)
                         .font_weight(FontWeight::SEMIBOLD)

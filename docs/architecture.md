@@ -9,6 +9,7 @@ flowchart LR
     desktop[hub-desktop] --> screens[screens of features]
     screens --> app[hub-app]
     app --> ui[hub-ui]
+    ui --> colors[hub-colors]
     ui --> icons[hub-icons]
     ui --> earth[hub-earth]
     earth --> gpu[hub-gpu]
@@ -218,6 +219,7 @@ flowchart LR
 | `hub-models` | What all models on the hub have in common: they are downloaded once, and leave memory when nobody needs them |
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
+| `hub-colors` | The colors of macOS that every other color of the hub is one of or made from. No I/O. |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels, in lines, painted or as the icon of an app |
 | `hub-screens` | What the AI builds into the app: screens, additions, rules and how the pages are arranged. Runs the programs and says what is to be seen |
 | `hub-design` | Reads what the AI designs with HTML, SVG and Tailwind classes, says what an app cannot draw, and chooses colors that fit the app and can be read. No I/O. |
@@ -640,7 +642,16 @@ What stands on them is in `hub-widgets-ui`. `Kind` is what a widget can show, an
 - **Who wants more or less of it** chooses that in Settings > Appearance: with "High" one sees through pages as well, and with "Off", or when transparency is turned off in the system, windows are solid. They are on Linux, too, where no system says what is behind a window. On a Mac, the system blurs it.
 - To look at it without Windows, `HUB_GLASS=1 HUB_BEHIND=desktop.jpg` puts a picture behind each window. `cargo run --release -p hub-glass --example window -- folder` measures the glass on Windows, and `cargo run -p hub-glass --example look` draws panes on Linux. After a change in `glass.wgsl`, `cargo run -p hub-glass --example translate` makes the shader for Windows from it.
 
-**There are no themes.** The app takes from the system whether it is light or dark, the accent color, the size of text and whether anything shows through windows, and changes at once when somebody changes it there (`Style::follow_system`). In Settings > Appearance people can choose light or dark for this app alone, or dark from sunset to sunrise (`Appearance`). `Colors::new` works out every other color from the greys of macOS and that accent, and makes it darker or lighter until everything on it can be read. The tests check the contrast for odd accents too. Orange always means that something waits, and red that something is wrong.
+**Every color is one of macOS** (`hub-colors`): the thirteen system colors (`Hue`), each for light and dark and once more for words (`ink`), the eight accent colors and the greys. The values come from Apple's guidelines and from measuring pictures of macOS 27. No page has colors of its own. The tiles of the icons go from a lighter to a darker one around the system color of the same name, and a test in `hub-icons` compares them.
+
+- `Colors::new` in `hub-ui` gives each color its meaning, and makes it darker or lighter until everything on it can be read. The tests check that for odd accents too. Orange always means that something waits, and red that something is wrong. The number on an icon is red, as on a Mac.
+- `accent` is for what has no words on it, such as a switch or a bar. Behind words it is `accent_ground`, which is a little deeper.
+- What has a color of its own, such as a calendar, a tag, a line in a chart or a warning about the weather, takes a `Hue`: `hue` for what is filled with it and `Colors::hue_text` for words. `Tint` does that for a color that somebody picked, and makes do with whatever other programs send. People pick colors in `Swatches`.
+- The order of the colors in a chart (`paint.rs` in `hub-elements-ui`) was chosen by measuring how far apart neighbors are for people who see red and green the same.
+- The AI writes the color names of Tailwind, and gets those of macOS (`palette` in `hub-design`).
+- Not from there are the colors of the map, of the sky and of the logos of other companies.
+
+**There are no themes.** The app takes from the system whether it is light or dark, the size of text and whether anything shows through windows, and changes at once when somebody changes it there (`Style::follow_system`). In Settings > Appearance people can choose light or dark for this app alone, or dark from sunset to sunrise (`Appearance`), and the accent color (`AccentColor`). On Windows that is blue until somebody picks another one or "Same as Windows", because the accent of Windows is often one that doesn't go with the rest. On a Mac and on Linux it is the one of the system.
 
 - Things only move behind the sign-in and Home, never where people read or work.
 - Whatever a graphics card draws and moves in the app is a `hub_ui::live::Live`, also the weather. It draws in the background, learns how much the card can do, gets slower when nobody does anything, and gives back the graphics card a moment after nobody can see it any more. If the card cannot do it, there is a still picture instead, and Settings > Appearance says why (`Trouble`).
