@@ -71,7 +71,9 @@ impl Found {
     /// The lines never change, so their names are enough.
     fn version(&self) -> u64 {
         let lines = self.lines.iter().map(|line| line.id.to_string());
-        version_from([VERSION.into(), self.row.folder.clone(), self.row.name.clone()].into_iter().chain(lines))
+        version_from(
+            [VERSION.into(), self.row.cover.folder.clone(), self.row.cover.name.clone()].into_iter().chain(lines),
+        )
     }
 
     fn thing(&self, seen: &Seen) -> Thing {
@@ -107,8 +109,8 @@ impl Found {
             key: Key::new(PAGES, self.id()),
             version: self.version(),
             kind: "wiki".into(),
-            title: self.row.name.clone(),
-            within: self.row.folder.clone(),
+            title: self.row.cover.name.clone(),
+            within: self.row.cover.folder.clone(),
             parts,
             at: self.lines.iter().map(|line| line.made_at.to_jiff()).max(),
             labels,

@@ -205,7 +205,7 @@ impl Colors {
         let on_accent = rgb(if contrast(rgb(WHITE), fill) >= 4.4 { WHITE } else { BLACK });
         let said = if dark { legible(fill, rgb(WHITE), 5.5) } else { fill };
         Self {
-            text: ink(0.85),
+            text: ink(readable(dark, ground, 0.85, 7.1)),
             // Apple has 0.5 for this, and 0.26 for what matters less. Both are hard to read when they are small.
             text_secondary: ink(readable(dark, ground, either_f(dark, 0.5, 0.55), 5.5)),
             text_tertiary: ink(readable(dark, ground, 0.5, 4.6)),

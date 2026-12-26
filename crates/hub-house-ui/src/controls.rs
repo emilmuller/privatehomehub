@@ -63,7 +63,7 @@ fn button(device: &Device, name: &'static str, label: &'static str, icon: &'stat
 }
 
 /// How bright, how warm and which color.
-fn light(device: &Device, cx: &App) -> Vec<AnyElement> {
+fn light(device: &Device) -> Vec<AnyElement> {
     let details = &device.details;
     let mut parts = Vec::new();
     let (warmest, coolest) = (details.warmest.unwrap_or(2000.), details.coolest.unwrap_or(6500.));
@@ -261,7 +261,7 @@ impl Render for Controls {
         });
         // Somebody has to say yes to every step then, which is no way to drag.
         let level = level.filter(|_| !device.needs_care("level"));
-        let lamp = if device.kind == DeviceKind::Light { light(&device, cx) } else { Vec::new() };
+        let lamp = if device.kind == DeviceKind::Light { light(&device) } else { Vec::new() };
         let deeds = deeds(&device);
         let deeds = (!deeds.is_empty()).then(|| div().flex().flex_wrap().justify_center().gap(px(8.)).children(deeds));
         let trouble = self.house.read(cx).trouble(self.id);

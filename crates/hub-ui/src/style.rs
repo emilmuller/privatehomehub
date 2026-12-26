@@ -14,9 +14,11 @@ use gpui_kit::{
     App, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, TextSystem, Window,
     WindowAppearance, font, px,
 };
+use hub_icons::Look;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    app_icon::IconStyle,
     code_colors::code_colors,
     colors::Colors,
     outside::{Place, Sky, Weather},
@@ -242,7 +244,7 @@ pub struct Metrics {
 }
 
 /// Keeps a window in the style of the app, see [`Style::follow_system`].
-pub type Follows = [Subscription; 10];
+pub type Follows = [Subscription; 11];
 
 /// How large letters are, and how high a line of them is. The two belong together: neither changes alone.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -302,6 +304,8 @@ pub struct Style {
     /// How much comes through windows, if anything does.
     pub(crate) through: Option<Transparency>,
     pub colors: Colors,
+    /// What the icon of every part of the app looks like, see [`IconStyle`].
+    pub app_icons: Look,
     pub metrics: Metrics,
     pub text_font: SharedString,
     /// The one that the app starts with, also when somebody has chosen another one for all text.
@@ -392,6 +396,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.set_global(Night::default());
     cx.set_global(Transparency::default());
     cx.set_global(AccentColor::default());
+    cx.set_global(IconStyle::default());
     system::init(Platform::current(), cx);
     apply(cx.window_appearance(), cx);
     // The sun goes down without telling anybody.
@@ -441,6 +446,7 @@ impl Style {
             cx.observe_global_in::<System>(window, again),
             cx.observe_global_in::<Transparency>(window, again),
             cx.observe_global_in::<AccentColor>(window, again),
+            cx.observe_global_in::<IconStyle>(window, again),
             // Its glass depends on the screen that it is on.
             cx.observe_window_bounds(window, |_, window, cx| window_glass::fit(window, cx)),
         ]
@@ -468,6 +474,7 @@ impl Style {
             on_photo: false,
             through,
             colors: Colors::new(platform, dark, accent, through),
+            app_icons: Look::Default,
             metrics: Metrics::of(1.),
             reading_font: text_font.clone(),
             reading_scale: 1.,
@@ -586,10 +593,11 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     let scale = cx.global::<TextSize>().scale(cx);
     TEXT_SCALE.store(scale.to_bits(), Relaxed);
     let fonts = cx.text_system().all_font_names();
-    let style = Style::new(Platform::current(), dark, accent, wants_through(cx), &fonts)
+    let mut style = Style::new(Platform::current(), dark, accent, wants_through(cx), &fonts)
         .with_text(scale)
         .with_reading(cx.global::<ReadingFont>(), &fonts)
         .matched(|name| small_letters(name, px(16.), cx).into());
+    style.app_icons = cx.global::<IconStyle>().look(style.colors.accent);
     if cx.try_global::<ActiveStyleGlobal>().is_some_and(|current| *current.0 == style) {
         return;
     }

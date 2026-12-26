@@ -18,6 +18,7 @@
 
 mod ambience;
 mod apart;
+mod app_icon;
 mod arranged;
 mod assistant_icon;
 mod busy;
@@ -52,7 +53,6 @@ mod halo;
 mod home_tile;
 mod icon;
 mod icon_choice;
-mod icon_tile;
 mod in_front;
 mod in_view;
 #[cfg(target_os = "windows")]
@@ -102,6 +102,7 @@ mod window_icon;
 
 pub use ambience::screen_about;
 pub use apart::{Alone, Apart, Does, alone, apart};
+pub use app_icon::{AppIcon, IconStyle};
 pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
@@ -151,9 +152,9 @@ pub use home_tile::{
     HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_number,
     tile_picture, tile_row, tile_words,
 };
+pub use hub_icons::Look as IconLook;
 pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
-pub use icon_tile::icon_tile;
 pub use in_front::in_front;
 pub use in_view::InView;
 #[cfg(target_os = "windows")]
@@ -174,7 +175,7 @@ pub use parts::{
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, home_sign_of, together};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
@@ -208,7 +209,7 @@ pub use window::{
     see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
-pub use window_icon::{IconFile, icon_png, keep_icon_file, set_window_face, set_window_icon};
+pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_face, set_window_icon};
 
 use gpui_kit::App;
 

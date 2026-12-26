@@ -59,8 +59,8 @@ impl Avatar {
         self
     }
 
-    /// It goes along from one page to the next, see [`travels`](crate::travels). For somebody whose page opens with a click
-    /// on their picture, or on what is around it.
+    /// It goes along from one page to the next, see [`travels`](crate::travels). Only for signing in, where somebody
+    /// clicks their picture and nothing else stays on the screen.
     pub fn travels(self) -> Travels {
         let id = self.person.map_or_else(|| ElementId::Name(self.name.clone()), ElementId::Uuid);
         travels(id, size(self.size, self.size), |size, _, _| self.size(size.width))
@@ -231,12 +231,6 @@ pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
         .bg(linear_gradient(150., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
         .text_color(white())
         .child(Icon::Home.size(size * 0.5).plain())
-}
-
-/// The same, which goes along from the card of a home to its page, see [`travels`](crate::travels).
-pub fn home_sign_of(home: Uuid, name: &str, wide: Pixels) -> Travels {
-    let name = name.to_owned();
-    travels(home, size(wide, wide), move |size, _, _| home_sign(&name, size.width))
 }
 
 /// The two colours that stand for a name, light and deep. The same name always gets the same ones.
@@ -479,12 +473,19 @@ pub struct Profile {
     id: ElementId,
     name: SharedString,
     person: Uuid,
+    is_named: bool,
     open: bool,
 }
 
 impl Profile {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, person: Uuid) -> Self {
-        Self { id: id.into(), name: name.into(), person, open: false }
+        Self { id: id.into(), name: name.into(), person, is_named: false, open: false }
+    }
+
+    /// With the name next to the picture, where there is room for it.
+    pub fn named(mut self) -> Self {
+        self.is_named = true;
+        self
     }
 }
 
@@ -513,10 +514,12 @@ impl RenderOnce for Profile {
             .flex()
             .items_center()
             .justify_center()
-            .size(px(36.))
+            .h(px(36.))
+            .map(|this| if self.is_named { this.gap(px(8.)).px(px(6.)) } else { this.w(px(36.)) })
             .rounded(radius)
             .track_focus(&focus.handle)
             .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))
+            .when(self.is_named, |this| this.child(div().text_body(&style).child(self.name.clone())))
             .children(focus.ring(radius, &style))
             .lights(self.open, [(none, none), (style.colors.subtle_hover, none)])
     }

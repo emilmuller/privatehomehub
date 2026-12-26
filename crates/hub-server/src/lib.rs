@@ -396,6 +396,7 @@ impl Hub {
             person: person(databases.vault.clone()),
             pretend: config.mail_service.clone(),
         })?;
+        wikis.add_topics(Arc::new(mail.clone()));
         let posts = Posts::open(
             databases.posts.clone(),
             databases.home.clone(),

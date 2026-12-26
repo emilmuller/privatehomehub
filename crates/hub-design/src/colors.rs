@@ -208,7 +208,7 @@ impl Scheme {
         let [r, g, b, opacity] = color.0;
         let stronger = (1..=10).map(|step| Rgba([r, g, b, opacity + (1. - opacity) * step as f32 / 10.]));
         let enough = |color: &Rgba| {
-            let is_white = color.0[3] > 0.99 && color.luminance() > 0.85;
+            let is_white = color.0[3] > 0.99 && color.luminance() > 0.99;
             let least = match for_ {
                 Use::LargeWords if is_white => 2.4,
                 _ if is_white => 3.,
@@ -217,7 +217,11 @@ impl Scheme {
             color.over(on.color).contrast(on.color) >= least
         };
         // The other one instead of something in between, which would look dirty.
-        let other = Rgba::hex(if on.color.luminance() < 0.18 { 0xffffff } else { 0 }).faded(0.9);
+        let other = match on.color.luminance() {
+            dark if dark < 0.18 => Rgba::hex(0xffffff).faded(0.9),
+            strong if strong < 0.3 => Rgba::hex(0xffffff),
+            _ => Rgba::hex(0).faded(0.9),
+        };
         stronger.into_iter().find(enough).unwrap_or(other)
     }
 

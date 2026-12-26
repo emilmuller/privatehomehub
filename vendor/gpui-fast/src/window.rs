@@ -1092,7 +1092,7 @@ pub(crate) struct Frame {
     pub(crate) inspector_hitboxes: FxHashMap<HitboxId, crate::InspectorElementId>,
     pub(crate) tab_stops: TabStopMap,
     pub(crate) retained: crate::fast::retained::RetainedSubtrees,
-    pub(crate) hover_looks: Vec<crate::fast::hover_look::HoverLook>,
+    pub(crate) looks: crate::fast::hover_look::FrameLooks,
 }
 
 #[derive(Clone, Default)]
@@ -1159,7 +1159,7 @@ impl Frame {
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
             retained: crate::fast::retained::RetainedSubtrees::default(),
-            hover_looks: Vec::new(),
+            looks: Default::default(),
         }
     }
 
@@ -1180,7 +1180,7 @@ impl Frame {
         self.deferred_draws.clear();
         self.tab_stops.clear();
         crate::fast::retained::RetainedSubtrees::clear(&mut self.retained);
-        self.hover_looks.clear();
+        self.looks.clear();
         self.focus = None;
 
         #[cfg(any(test, feature = "test-support"))]
@@ -1623,6 +1623,7 @@ pub struct Window {
     pub(crate) default_prevented: bool,
     pub(crate) mouse_position: Point<Pixels>,
     pub(crate) mouse_hit_test: HitTest,
+    pub(crate) fast_clicked: Option<crate::fast::press::Clicked>,
     pub(crate) fast_pointer_outside: bool,
     modifiers: Modifiers,
     capslock: Capslock,
@@ -2835,6 +2836,7 @@ impl Window {
             default_prevented: true,
             mouse_position,
             mouse_hit_test: HitTest::default(),
+            fast_clicked: None,
             fast_pointer_outside: false,
             modifiers,
             capslock,
@@ -4411,6 +4413,7 @@ impl Window {
         self.text_system().finish_frame();
         crate::fast::global_id::GlobalIdCache::finish_frame(&mut self.global_ids);
         crate::fast::retained::finish_retained_frame(self);
+        crate::fast::hover_look::present(self);
         self.next_frame.finish(&mut self.rendered_frame);
 
         self.invalidator.set_phase(DrawPhase::Focus);

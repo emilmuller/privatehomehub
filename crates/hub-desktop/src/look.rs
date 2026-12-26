@@ -5,8 +5,8 @@ use std::{fs, io, path::PathBuf};
 use gpui_kit::{App, BorrowAppContext, Global};
 use hub_app::{Account, own_folder};
 use hub_ui::{
-    AccentColor, Appearance, EffectsChoice, Place, ReadingFont, TextSize, Transparency, choose_effects, effects_choice,
-    home_place, init_effects, remember_glass_in, set_place,
+    AccentColor, Appearance, EffectsChoice, IconStyle, Place, ReadingFont, TextSize, Transparency, choose_effects,
+    effects_choice, home_place, init_effects, remember_glass_in, set_place,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -22,6 +22,7 @@ struct Look {
     appearance: Appearance,
     accent: AccentColor,
     transparency: Transparency,
+    icons: IconStyle,
     effects: EffectsChoice,
     /// For whoever used the app last. Everybody has their own once they are in.
     text: TextSize,
@@ -51,6 +52,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(look.appearance);
     cx.set_global(look.accent);
     cx.set_global(look.transparency);
+    cx.set_global(look.icons);
     if let Some(folder) = folder() {
         remember_glass_in(folder.join("trying-glass"));
     }
@@ -86,6 +88,11 @@ pub fn set_transparency(transparency: Transparency, cx: &mut App) {
 
 pub fn set_effects(choice: EffectsChoice, cx: &mut App) {
     choose_effects(choice, cx);
+    save(cx);
+}
+
+pub fn set_icon_style(style: IconStyle, cx: &mut App) {
+    cx.set_global(style);
     save(cx);
 }
 
@@ -163,11 +170,12 @@ pub fn save(cx: &App) {
     let (appearance, accent, text) =
         (*cx.global::<Appearance>(), *cx.global::<AccentColor>(), *cx.global::<TextSize>());
     let (font, transparency) = (cx.global::<ReadingFont>().clone(), *cx.global::<Transparency>());
-    let effects = effects_choice(cx);
+    let (effects, icons) = (effects_choice(cx), *cx.global::<IconStyle>());
     let look = Look {
         appearance,
         accent,
         transparency,
+        icons,
         effects,
         text,
         font,
