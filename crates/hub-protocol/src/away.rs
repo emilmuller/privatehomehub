@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Bytes;
+use crate::{Bytes, known::all_known};
 
 /// Said when devices find their way to the hub another way than before, or not any more.
 pub const AWAY: &str = "away";
@@ -17,7 +17,7 @@ pub struct Place {
     #[serde(rename = "r", default)]
     pub relays: Vec<String>,
     /// Its own addresses, at home and as the internet sees them.
-    #[serde(rename = "a", default)]
+    #[serde(rename = "a", default, deserialize_with = "all_known")]
     pub addresses: Vec<SocketAddr>,
 }
 

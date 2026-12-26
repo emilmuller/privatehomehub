@@ -77,7 +77,9 @@ async fn two_people_talk() {
         })
         .await;
     anna.chats.say(chat, Content::React { message: hello, emoji: Some("❤️".into()) }).unwrap();
-    anna.chats.say(chat, Content::Text(Text { text: "Dinner?".into(), answers: Some(hello), files: vec![] })).unwrap();
+    anna.chats
+        .say(chat, Content::Text(Text { text: "Dinner?".into(), answers: Some(hello), ..Text::default() }))
+        .unwrap();
     emil.chats.say(chat, Content::Edit { message: hello, text: "Hello Anna!".into() }).unwrap();
     // Nobody can edit what somebody else said.
     anna.chats.say(chat, Content::Edit { message: hello, text: "I am silly".into() }).unwrap();
@@ -653,7 +655,7 @@ async fn speaks(who: &Person, chat: Uuid, sound: Vec<u8>) -> (Uuid, Uuid) {
     let prepared = Prepared { waves: Some(vec![90; 40]), seconds: Some(4), ..Prepared::new(&source).unwrap() };
     let file = who.session.attach(chat, source, prepared, |_| ()).await.unwrap();
     let spoken = file.id;
-    let text = Text { text: String::new(), answers: None, files: vec![file] };
+    let text = Text { files: vec![file], ..Text::default() };
     (who.chats.say(chat, Content::Text(text)).unwrap(), spoken)
 }
 

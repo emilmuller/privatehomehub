@@ -17,9 +17,13 @@ use hub_protocol::{
 };
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Messages, MessagesError, Result, Sender, between::By};
+use crate::{
+    Messages, MessagesError, Result, Sender,
+    between::{By, MOST_PEOPLE},
+};
 
 /// Whoever opens an old link within this time learns that it has expired.
 const KEEP_DAYS: i32 = 30;
@@ -48,6 +52,9 @@ pub enum GuestWish {
         guest: Uuid,
         room: Bytes,
     },
+    /// Something that only newer versions can do.
+    #[serde(untagged)]
+    Unknown(Value),
 }
 
 impl Messages {
@@ -96,7 +103,7 @@ impl Messages {
 
     /// Asks another home who is at the door there.
     pub(crate) async fn learn_guests(&self, home: Uuid) -> Result<()> {
-        let guests: Vec<Guest> = self.0.homes.get(home, "/chats/guests").await?;
+        let guests: Vec<Guest> = self.0.homes.list(home, "/chats/guests", MOST_PEOPLE).await?;
         self.keep_guests(home, guests).await;
         Ok(())
     }
@@ -131,6 +138,7 @@ impl Messages {
                 return Err(MessagesError::bad("This is too large"));
             }
             GuestWish::Tell { guest, room } => self.0.guests.tell(chat, guest, room),
+            GuestWish::Unknown(_) => return Err(MessagesError::NotSupported),
         };
         if is_done { Ok(()) } else { Err(MessagesError::NotFound) }
     }

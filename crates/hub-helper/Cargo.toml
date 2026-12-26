@@ -31,6 +31,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+hub-conformance.workspace = true
 hub-postgres.workspace = true
 hub-server.workspace = true
 image.workspace = true

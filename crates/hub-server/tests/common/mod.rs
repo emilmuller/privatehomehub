@@ -4,6 +4,7 @@
 pub mod friends;
 pub mod model;
 pub mod people;
+pub mod program;
 pub mod ways;
 
 use std::{
@@ -150,6 +151,8 @@ pub fn config(data: &Path, listen: &str) -> Config {
         mail_service: None,
         // No test needs a map, and the real one is large.
         map: Some("http://127.0.0.1:9/no.pmtiles".into()),
+        // Every home that is connected with this one is newer than it, and so is this one for them.
+        between_homes: Some(hub_conformance::newer),
     }
 }
 

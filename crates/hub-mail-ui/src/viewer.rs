@@ -9,8 +9,8 @@ use gpui_kit::{
 use hub_app::words::size as size_of;
 use hub_client::protocol::mail::MailFile;
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Notice, Scrolls, StyledText, Tone, motion::Opener, on_photo, over_window,
-    progress_ring_on,
+    ActiveStyle, Button, FileIcon, Icon, Notice, Scrolls, StyledText, Tone, WindowMenuArea, motion::Opener, on_photo,
+    over_window, progress_ring_on,
 };
 use uuid::Uuid;
 
@@ -317,6 +317,7 @@ impl Viewer {
             .pl(px(16.))
             .pr(px(10.))
             .window_control_area(WindowControlArea::Drag)
+            .offers_window_menu()
             .child(FileIcon::of(&self.file().name).size(px(20.)))
             .child(
                 div()

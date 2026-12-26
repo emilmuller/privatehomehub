@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Bytes, Era, HubKey};
+use crate::{Bytes, Era, HubKey, known::More};
 
 /// Who somebody is in chats: a home and an account in it. The account alone would not do, because each hub makes up its
 /// own, and could make up one of another home.
@@ -100,10 +100,12 @@ pub struct ChatMember {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LetterKind {
-    /// Something a person sent, or their app did for them.
-    Message,
     /// The group changed: other people, another name, or simply new keys.
     Change,
+    /// Something a person sent, or their app did for them. Devices find out by themselves what it is, so this also stands
+    /// for a word that nobody here knows.
+    #[serde(other)]
+    Message,
 }
 
 /// Something that everybody in a chat gets, in the same order.
@@ -122,6 +124,8 @@ pub struct Letter {
     pub data: Bytes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<Spot>,
+    #[serde(default, skip_serializing_if = "More::is_empty")]
+    pub more: More,
 }
 
 impl Letter {
@@ -204,6 +208,10 @@ pub struct NewLetter {
     /// they are.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// What newer versions tell each other about it, by the name of the feature. Every hub on the way passes it on as it
+    /// is, and can read it. What is only for the people in the chat belongs into `data`.
+    #[serde(default, skip_serializing_if = "More::is_empty")]
+    pub more: More,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

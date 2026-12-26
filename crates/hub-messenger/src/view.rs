@@ -6,7 +6,7 @@ use std::{
 };
 
 use hub_protocol::{
-    Circle, HubKey,
+    Circle, Extra, HubKey,
     ai::ChatAnswer,
     chats::{ChatOptions, Contact, PublicIdentity},
 };
@@ -93,6 +93,8 @@ pub struct ChatView {
     pub gone: bool,
     /// It was started on this device, and the hub does not know it yet.
     pub is_new: bool,
+    /// An admin with a newer app gave the group rules that this version does not know, so it cannot be changed here.
+    pub has_other_rules: bool,
     /// The home that keeps the chat. Only people of this one, of that one, and whom it knows can come in.
     pub keeper: HubKey,
     /// The home that keeps the chat does not answer, so what is written waits on this device. Its name.
@@ -130,6 +132,11 @@ impl ChatView {
 
     pub fn member(&self, address: Address) -> Option<&MemberView> {
         self.members.iter().find(|member| member.address == address)
+    }
+
+    /// Whether this person can change anything about the chat itself from here.
+    pub fn can_be_changed(&self) -> bool {
+        !self.gone && !self.has_other_rules
     }
 
     pub fn me(&self) -> Option<&MemberView> {
@@ -230,6 +237,8 @@ pub enum Body {
         kept: Vec<Kept>,
         /// What is said in its voice messages, by the id of the file, once an AI has written it down.
         heard: Vec<(Uuid, String)>,
+        /// What else is in it that this version does not know, in the words of whoever sent it.
+        unknown: Vec<String>,
         delivery: Delivery,
     },
     /// Somebody shares, or shared, where they are.
@@ -247,6 +256,8 @@ pub enum Body {
     Event(Event),
     /// Sealed with keys this device never had.
     Unreadable,
+    /// Something that this version does not know, and its app did not say what it is.
+    Unknown,
 }
 
 /// Something that an AI has made a memo of.
@@ -408,7 +419,11 @@ pub(crate) fn chat<'a>(
             && message.number.is_some_and(|number| number > read)
             && matches!(
                 message.body,
-                Body::Text { .. } | Body::Location { .. } | Body::Call { end: CallEnd::Missed, .. } | Body::Unreadable
+                Body::Text { .. }
+                    | Body::Location { .. }
+                    | Body::Call { end: CallEnd::Missed, .. }
+                    | Body::Unreadable
+                    | Body::Unknown
             )
     };
     // The same on all devices, also on one that has only now come in. Before it is in, it doesn't know better.
@@ -428,6 +443,7 @@ pub(crate) fn chat<'a>(
         options: row.hub.as_ref().filter(|_| !row.gone).map(|hub| hub.options).unwrap_or_default(),
         gone: row.gone,
         is_new: row.start.is_some(),
+        has_other_rules: !row.state.has_known_rules(),
         keeper: match (&row.hub, &row.start) {
             (Some(hub), _) => hub.keeper,
             (None, start) => start.as_ref().map_or(me.home, |start| start.keeper),
@@ -468,9 +484,8 @@ fn messages<'a>(
                     all.push(item.letter, Some(item.number), item.at, item.from, Body::Event(event.clone()));
                 }
             }
-            What::Unreadable | What::Unknown(_) => {
-                all.push(item.letter, Some(item.number), item.at, item.from, Body::Unreadable);
-            }
+            What::Unreadable => all.push(item.letter, Some(item.number), item.at, item.from, Body::Unreadable),
+            What::Unknown(_) => all.push(item.letter, Some(item.number), item.at, item.from, Body::Unknown),
         }
     }
     for message in &mut all.messages {
@@ -535,6 +550,7 @@ impl Folding<'_> {
                     reactions: Vec::new(),
                     kept: Vec::new(),
                     heard: Vec::new(),
+                    unknown: Extra::checked(said.extras.clone()).into_iter().map(|extra| extra.text).collect(),
                     delivery,
                 };
                 self.push(id, number, at, from, body);
@@ -605,7 +621,24 @@ impl Folding<'_> {
             | Content::LocationForAi { .. }
             | Content::LocationEnds { .. }
             | Content::Leave => {}
-            Content::Unknown(_) => self.push(id, number, at, from, Body::Unreadable),
+            Content::Unknown(all) => match all["text"].as_str() {
+                Some(words) if words.trim().is_empty() => {}
+                Some(words) => {
+                    let body = Body::Text {
+                        text: String::new(),
+                        edited: false,
+                        answers: None,
+                        files: Vec::new(),
+                        answer: None,
+                        reactions: Vec::new(),
+                        kept: Vec::new(),
+                        unknown: vec![words.into()],
+                        delivery,
+                    };
+                    self.push(id, number, at, from, body);
+                }
+                None => self.push(id, number, at, from, Body::Unknown),
+            },
         }
     }
 
@@ -650,7 +683,9 @@ fn ais_that_were_here(items: &BTreeMap<(i64, Uuid), Item>) -> HashMap<Address, &
 
 fn quote(original: &Message) -> Option<Quote> {
     let text = match &original.body {
-        Body::Text { text, files, .. } if text.is_empty() => files.first()?.name.clone(),
+        Body::Text { text, files, unknown, .. } if text.is_empty() => {
+            files.first().map(|file| &file.name).or(unknown.first())?.clone()
+        }
         Body::Text { text, .. } => text.chars().take(200).collect(),
         _ => return None,
     };
@@ -667,6 +702,7 @@ fn replied(answers: Option<Quote>, reply: &ChatAnswer, delivery: Delivery) -> Bo
         reactions: Vec::new(),
         kept: Vec::new(),
         heard: Vec::new(),
+        unknown: Vec::new(),
         delivery,
     }
 }
