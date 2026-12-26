@@ -159,8 +159,9 @@ are installed. `~` is a folder of its own that stays for this project, so caches
 install` adds are there the next time.
 - Packages can be installed, and public code can be cloned. For any other host, name it in `hosts`. What the sandbox \
 blocks says so in the output.
-- Servers that you start there can be reached from other commands, from use_page and from the browser of the person. For \
-a server that the person runs outside, such as a database, put `localhost:5432` into `hosts`.
+- Servers on this computer can be reached at localhost, whether they run in the sandbox or not. So a server that you \
+start there works in other commands, in use_page and in the browser of the person.
+- Temporary files belong into `$TMPDIR`, because `/tmp` isn't there on every computer.
 - Sign-ins and keys of the person aren't there. So `git push`, private repositories, `ssh`, Docker and apps with windows \
 don't work inside. The settings and hooks of the repository in .git can't be changed there.
 - What can't work inside runs with `outside`. The person is asked each time, so first look for a way that works inside, \

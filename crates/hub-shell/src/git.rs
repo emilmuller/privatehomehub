@@ -206,8 +206,6 @@ mod tests {
     fn the_memory_of_a_repository_is_found() {
         let place = tempfile::tempdir().unwrap();
         let place = place.path().canonicalize().unwrap();
-        // git doesn't understand this way to write it, which Windows prefers.
-        let place = PathBuf::from(place.to_str().unwrap().trim_start_matches(r"\\?\"));
         let person = Person { home: place.join("home"), ..Person::default() };
         let (first, other) = (place.join("home/first"), place.join("home/other"));
         fs::create_dir_all(first.join("app/src")).unwrap();
@@ -236,7 +234,9 @@ mod tests {
         assert_eq!(Repository::around(&liar, &person), Repository::default());
 
         // One in another one.
-        git(&first, &["submodule", "add", other.to_str().unwrap(), "parts/other"]);
+        // git doesn't understand the way to write it that Windows prefers.
+        let from = other.to_str().unwrap().trim_start_matches(r"\\?\");
+        git(&first, &["submodule", "add", from, "parts/other"]);
         let part = memory.join("modules/parts/other");
         let found = Repository::around(&first.join("parts/other"), &person);
         assert_eq!(found.writes, [part.clone()]);

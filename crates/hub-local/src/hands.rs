@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::{
     about::{programs, system},
-    calls::{Calls, Earlier, Letter, only_looks},
+    calls::{self, Calls, Earlier, Letter, only_looks},
     commands::{Commands, Happened},
     folders::Folders,
     history::{History, Trouble},
@@ -87,14 +87,15 @@ impl Hands {
         runner: Runner,
     ) -> Arc<Self> {
         let (tell, happened) = mpsc::unbounded_channel();
-        let commands = Commands::new(tell, book.as_ref().map(|book| book.printed().to_owned()));
+        let book = book.map(Arc::new);
+        let commands = Commands::new(tell, book.clone());
         let (python, runner) = (Arc::new(python), Arc::new(runner));
         let tools = Tools { folders, history, commands, pages, python, runner, desks: Mutex::default() };
         Arc::new(Self {
             worker,
             tools,
             happened: Mutex::new(Some(happened)),
-            book: book.map(Arc::new),
+            book,
             taken: Arc::default(),
             was_ready: watch::Sender::new(false),
             is_there: Notify::new(),
@@ -150,14 +151,11 @@ impl Hands {
         }
     }
 
-    /// Files are not for the threads that everything else runs on.
     async fn write_down<T: Send + 'static>(
         &self,
         what: impl FnOnce(&Calls) -> Result<T, Trouble> + Send + 'static,
     ) -> Option<T> {
-        let book = self.book.clone()?;
-        let written = tokio::task::spawn_blocking(move || what(&book)).await.ok()?;
-        written.inspect_err(|error| tracing::warn!("What the hub asked for cannot be written down: {error}")).ok()
+        calls::write_down(self.book.clone(), what).await
     }
 
     async fn listen(self: &Arc<Self>) {
@@ -267,11 +265,7 @@ impl Hands {
                         });
                     }
                 }
-                Happened::GoesOn(going) => drop(self.write_down(move |book| book.goes_on(&going)).await),
-                Happened::Over(step) => {
-                    self.write_down(move |book| book.is_over(&step)).await;
-                    self.changes.send_modify(|changes| *changes += 1);
-                }
+                Happened::Over => self.changes.send_modify(|changes| *changes += 1),
                 Happened::News(conversation, news) => {
                     let (id, letter) = (Uuid::now_v7(), Letter { conversation, news });
                     let copy = letter.clone();

@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use hub_sandbox::{Network, Program};
+use hub_sandbox::Program;
 
 use crate::{
     git::Repository,
@@ -35,8 +35,7 @@ pub struct Order {
     pub text: String,
     /// Whether it only reaches its folder, see the [crate](crate).
     pub in_sandbox: bool,
-    /// What it reaches from there besides packages and code: hosts on the internet, or `localhost:5432` for a server on
-    /// this computer.
+    /// What it reaches from there besides packages, code and the servers on this computer.
     pub hosts: Vec<String>,
     /// Whether somebody writes something to it.
     pub has_stdin: bool,
@@ -74,16 +73,11 @@ impl Runner {
             command.stdin(if order.has_stdin { Stdio::piped() } else { Stdio::null() });
             return Process::start(command, order.goes_with_app, None).map_err(cannot);
         }
-        let (here, internet): (Vec<_>, Vec<_>) = order.hosts.iter().partition(|host| port_here(host).is_some());
-        let internet: Vec<_> = internet.into_iter().cloned().collect();
-        let proxy = Proxy::open(&internet, tell).await.map_err(cannot)?;
-        let ports = here.into_iter().filter_map(|host| port_here(host)).chain([proxy.port]).collect();
+        let proxy = Proxy::open(&order.hosts, tell).await.map_err(cannot)?;
         let (own, port) = (self.own.clone(), proxy.port);
         // It looks at many folders, and asks git for something.
         let prepare = move || prepared(&order, shell.line(&order.text), &own, port);
-        let mut program =
-            tokio::task::spawn_blocking(prepare).await.map_err(|error| error.to_string())?.map_err(cannot)?;
-        program.network = Some(Network { ports });
+        let program = tokio::task::spawn_blocking(prepare).await.map_err(|error| error.to_string())?.map_err(cannot)?;
         Process::start_in_sandbox(&program, Some(Box::new(proxy))).map_err(cannot)
     }
 
@@ -104,13 +98,6 @@ impl Runner {
             shell => Ok(shell),
         }
     }
-}
-
-/// The port of a server on this computer, for something like `localhost:5432`.
-fn port_here(host: &str) -> Option<u16> {
-    let host = host.trim();
-    let (name, port) = host.strip_prefix("http://").unwrap_or(host).trim_end_matches('/').rsplit_once(':')?;
-    ["localhost", "127.0.0.1", "[::1]"].contains(&name).then(|| port.parse().ok())?
 }
 
 fn prepared(order: &Order, line: Line, own: &Path, port: u16) -> io::Result<Program> {
@@ -143,20 +130,7 @@ fn prepared(order: &Order, line: Line, own: &Path, port: u16) -> io::Result<Prog
         reads,
         writes,
         keeps,
-        network: None,
+        has_localhost: true,
         has_stdin: order.has_stdin,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::port_here;
-
-    #[test]
-    fn servers_on_this_computer_are_known_by_their_port() {
-        assert_eq!(port_here("localhost:5432"), Some(5432));
-        assert_eq!(port_here("http://127.0.0.1:80/"), Some(80));
-        assert_eq!(port_here("[::1]:3000"), Some(3000));
-        assert_eq!((port_here("localhost"), port_here("example.com:80"), port_here("localhost:x")), (None, None, None));
-    }
 }

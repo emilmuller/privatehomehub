@@ -434,7 +434,7 @@ async fn it_works_with_what_runs_in_the_background() {
         match tokio::time::timeout(Duration::from_secs(5), here.told.recv()).await.unwrap().unwrap() {
             Happened::Now(now, _) => seen.push((now.number, now.state, now.printed)),
             Happened::News(_, news) => break news,
-            Happened::GoesOn(_) | Happened::Over(_) => {}
+            Happened::Over => {}
         }
     };
     assert!(news.now && news.text.contains("Command 2") && news.text.contains("ended. Exit code 4"), "{}", news.text);

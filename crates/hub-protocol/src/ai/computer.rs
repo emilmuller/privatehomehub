@@ -97,8 +97,8 @@ pub struct Program {
     /// For what keeps running, such as a server. You get what it prints in the first seconds, and its number.
     #[serde(default)]
     pub background: bool,
-    /// Only for a sandbox: what else it has to reach, such as `api.example.com`, or `localhost:5432` for a server that
-    /// runs on this computer outside of the sandbox. The person is asked about each new one.
+    /// Only for a sandbox: what else on the internet it has to reach, such as `api.example.com`. The person is asked about
+    /// each new one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<String>,
     /// Runs it without the sandbox, where it reaches what the person does. They are asked, so only use it for what cannot
@@ -109,15 +109,12 @@ pub struct Program {
 
 impl Program {
     /// What it reaches from a sandbox besides packages and code, in one way of writing it for whoever asks about it and
-    /// whoever lets it through: `api.example.com`, `*.example.com` for all below it, or `localhost:5432`.
+    /// whoever lets it through: `api.example.com`, or `*.example.com` for all below it.
     pub fn reaches(&self) -> Vec<String> {
         let tidy = |host: &String| {
             let host = host.trim().to_lowercase();
             let host = host.split_once("://").map_or(&*host, |(_, rest)| rest);
             let host = host.split(['/', '?', '#']).next()?.rsplit('@').next()?;
-            if ["localhost:", "127.0.0.1:", "[::1]:"].iter().any(|here| host.starts_with(here)) {
-                return host.rsplit_once(':')?.1.parse::<u16>().is_ok().then(|| host.to_owned());
-            }
             let host = host.split_once(':').map_or(host, |(host, _)| host).trim_end_matches('.');
             let name = host.strip_prefix("*.").unwrap_or(host);
             let is_name = name.contains('.') && name.chars().all(|it| it.is_alphanumeric() || "-._".contains(it));
@@ -290,20 +287,15 @@ mod tests {
             "https://API.example.com/v1?x=1",
             "api.example.com:443",
             "*.example.com",
-            "http://localhost:5432/",
             "[::1]:80",
             "github.com@evil.example",
             "*",
             "*.com",
-            "localhost",
-            "localhost:x",
+            "localhost:5432",
             "a b.com",
             "",
         ];
         let program = Program { hosts: hosts.map(Into::into).into(), ..Program::default() };
-        assert_eq!(
-            program.reaches(),
-            ["*.example.com", "[::1]:80", "api.example.com", "evil.example", "localhost:5432"]
-        );
+        assert_eq!(program.reaches(), ["*.example.com", "api.example.com", "evil.example"]);
     }
 }

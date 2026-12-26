@@ -2,7 +2,7 @@
 
 use std::{
     fmt::Write,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -25,7 +25,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    calls::{Going, printed_by},
+    calls::{Calls, Going, printed_by, write_down},
     lock,
     printed::{Copy, Printed},
 };
@@ -61,17 +61,15 @@ pub enum Happened {
     /// How a command is getting on, and whom to wake if the hub didn't get that.
     Now(RunningCommand, Arc<Notify>),
     News(Uuid, ComputerNews),
-    /// The AI does not wait for this command any more, but it still runs.
-    GoesOn(Going),
-    /// It is over now.
-    Over(Step),
+    /// A command is over.
+    Over,
 }
 
 pub struct Commands {
     all: Mutex<Vec<Arc<Job>>>,
     tell: UnboundedSender<Happened>,
-    /// Where to keep what they print.
-    copies: Option<PathBuf>,
+    /// Remembers what still runs and keeps what it prints, for when this app is closed in the middle of it.
+    book: Option<Arc<Calls>>,
 }
 
 struct Job {
@@ -104,8 +102,8 @@ struct Job {
 }
 
 impl Commands {
-    pub fn new(tell: UnboundedSender<Happened>, copies: Option<PathBuf>) -> Self {
-        Self { all: Mutex::default(), tell, copies }
+    pub fn new(tell: UnboundedSender<Happened>, book: Option<Arc<Calls>>) -> Self {
+        Self { all: Mutex::default(), tell, book }
     }
 
     /// Runs a command in the shell, see [`run`](Self::run).
@@ -145,7 +143,7 @@ impl Commands {
     {
         let job = self.add(step, input);
         tokio::spawn(show(job.clone(), self.tell.clone()));
-        tokio::spawn(keep(job.clone(), begin(Tell(job.clone())), self.tell.clone()));
+        tokio::spawn(keep(job.clone(), begin(Tell(job.clone())), self.tell.clone(), self.book.clone()));
         let mut waiting = StopOnDrop(Some(job.clone()));
         if input.background {
             job.settle(BEGINNING, QUIET).await;
@@ -166,7 +164,13 @@ impl Commands {
         match state {
             CommandState::Running => {
                 job.in_background.send_replace(true);
-                let _ = self.tell.send(Happened::GoesOn(job.going()));
+                // Before anybody hears that it goes on.
+                let going = job.going();
+                write_down(self.book.clone(), move |book| book.goes_on(&going)).await;
+                if !job.is_running() {
+                    let step = step.clone();
+                    write_down(self.book.clone(), move |book| book.is_over(&step)).await;
+                }
             }
             _ => job.end_is_known.store(true, Relaxed),
         }
@@ -195,7 +199,7 @@ impl Commands {
         if let Some(oldest) = over.clone().map(|job| job.number).min().filter(|_| over.count() >= KEPT) {
             all.retain(|job| job.step.conversation != step.conversation || job.number != oldest);
         }
-        let copy = self.copies.as_ref().map(|folder| Copy::new(printed_by(folder, step)));
+        let copy = self.book.as_ref().map(|book| Copy::new(printed_by(book.printed(), step)));
         let job = Arc::new(Job {
             step: step.clone(),
             number,
@@ -445,6 +449,7 @@ async fn keep(
     job: Arc<Job>,
     begin: impl Future<Output = Result<Process, String>> + Send,
     tell: UnboundedSender<Happened>,
+    book: Option<Arc<Calls>>,
 ) {
     let begun = tokio::select! {
         begun = begin => Some(begun),
@@ -474,7 +479,9 @@ async fn keep(
         let _ = tell.send(Happened::News(job.step.conversation, ComputerNews { text, now: true }));
     }
     lock(&job.printed).1 = None;
-    let _ = tell.send(Happened::Over(job.step.clone()));
+    let step = job.step.clone();
+    write_down(book, move |book| book.is_over(&step)).await;
+    let _ = tell.send(Happened::Over);
 }
 
 async fn watch_over(job: &Arc<Job>, mut process: Process) -> CommandState {

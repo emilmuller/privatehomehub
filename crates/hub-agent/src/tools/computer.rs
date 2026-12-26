@@ -156,11 +156,6 @@ async fn has_sandbox(work: &Work, only_a_script: bool) -> Result<bool, Failure> 
     Ok(about.has_sandbox_for_commands || only_a_script && computer.is_own && about.has_sandbox)
 }
 
-/// Such as `localhost:5432`.
-fn is_a_server_here(host: &str) -> bool {
-    ["localhost:", "127.0.0.1:", "[::1]:"].iter().any(|start| host.starts_with(start))
-}
-
 /// Something that the AI wants to run.
 struct Wish<'a> {
     judged: Judged,
@@ -186,14 +181,7 @@ fn may_run(work: &Work, wish: Wish<'_>, has_sandbox: bool) -> Asked {
         "" => String::new(),
         purpose => format!("{purpose}. "),
     };
-    let to_reach: Vec<_> = hosts
-        .iter()
-        .flat_map(|host| match is_a_server_here(host) {
-            // Another one can answer there on another computer, or for another project.
-            true => keys(work, &[format!("server:{host}")]),
-            false => vec![format!("web:{host}")],
-        })
-        .collect();
+    let to_reach: Vec<_> = hosts.iter().map(|host| format!("web:{host}")).collect();
     let reaches = if hosts.is_empty() { String::new() } else { format!(" to connect to {}", hosts.join(" and ")) };
     if is_free {
         return Ok(Some(Request {
