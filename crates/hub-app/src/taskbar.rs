@@ -2,16 +2,16 @@
 //! and how far something is, and its menu does things right away, also when the app does not run.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, HashSet},
     io,
     path::PathBuf,
     sync::{Mutex, PoisonError},
 };
 
-use gpui_kit::{App, Global, SvgRenderer, Task, Window};
+use gpui_kit::{App, Global, Task, Window};
 use hub_ui::{
-    Coming, Going, Icon, IconFile, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask, icon_file_changed, keep_icon_file,
-    set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
+    Coming, Going, Icon, IconFile, IconLook, IconPainter, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask,
+    icon_file_changed, keep_icon_file, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
 };
 
 use crate::{
@@ -66,7 +66,7 @@ pub(crate) fn join(key: &str, window: &mut Window, cx: &mut App) {
             return tracing::warn!(%error, "a window has no place of its own on the taskbar");
         }
     };
-    let (is_there, painter) = (path.exists(), cx.svg_renderer());
+    let (is_there, painter) = (path.exists(), IconPainter::of(cx));
     let keeping = cx.background_executor().spawn(async move { keep_icons(&[icon], &painter) });
     let (id, name) = (app_id_of(Some(key)), whole.title);
     let give = move |window: &Window| {
@@ -102,7 +102,7 @@ pub fn fill_taskbar_menus(menus: Vec<(Option<&'static str>, Vec<Quick>)>, cx: &m
         Ok(menus) => menus,
         Err(error) => return tracing::warn!(%error, "the icons on the taskbar have no menus"),
     };
-    let painter = cx.svg_renderer();
+    let painter = IconPainter::of(cx);
     let last = cx.default_global::<Menus>();
     if last.known == menus {
         return;
@@ -133,22 +133,22 @@ pub fn icon_path(icon: Icon) -> io::Result<PathBuf> {
     Ok(folder.join("icons").join(format!("{}.{}", icon.name(), IconFile::HERE.ending())))
 }
 
-/// Paints the files of icons that are not there yet, and of those that have another drawing since an update.
-pub fn keep_icons(icons: &[Icon], painter: &SvgRenderer) {
-    /// Those that are right. No drawing changes while the app runs.
-    static KEPT: Mutex<BTreeSet<&str>> = Mutex::new(BTreeSet::new());
+/// The icons whose files are right, and the style they are in. No drawing changes while the app runs.
+static KEPT: Mutex<BTreeMap<&str, (Icon, IconLook)>> = Mutex::new(BTreeMap::new());
 
+/// Paints the files of icons that are not there yet, and of those that have another drawing since an update.
+pub fn keep_icons(icons: &[Icon], painter: &IconPainter) {
     let keep = |icon: Icon| -> io::Result<()> {
         // One after the other, so that nobody reads what somebody else is still writing.
         let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-        if kept.contains(icon.name()) {
+        if kept.get(icon.name()).is_some_and(|(_, look)| *look == painter.look()) {
             return Ok(());
         }
         let path = icon_path(icon)?;
         if keep_icon_file(icon, IconFile::HERE, &path, painter)? {
             icon_file_changed(&path);
         }
-        kept.insert(icon.name());
+        kept.insert(icon.name(), (icon, painter.look()));
         Ok(())
     };
     for icon in icons {
@@ -156,6 +156,17 @@ pub fn keep_icons(icons: &[Icon], painter: &SvgRenderer) {
             tracing::warn!(%error, icon = icon.name(), "the system has no file for an icon");
         }
     }
+}
+
+/// Paints all files again after people have chosen another style for icons.
+pub(crate) fn follow_style(cx: &App) {
+    let painter = IconPainter::of(cx);
+    let painting = async move {
+        let kept: Vec<Icon> =
+            KEPT.lock().unwrap_or_else(PoisonError::into_inner).values().map(|(icon, _)| *icon).collect();
+        keep_icons(&kept, &painter);
+    };
+    cx.background_executor().spawn(painting).detach();
 }
 
 /// Says on every window what is new there and how far something is. A chat with a window of its own speaks for itself, the

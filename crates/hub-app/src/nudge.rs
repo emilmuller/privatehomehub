@@ -15,8 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, Global, SharedString, SvgRenderer, SystemNotification, SystemNotificationAction};
-use hub_ui::icon_png;
+use gpui_kit::{App, Global, SharedString, SystemNotification, SystemNotificationAction};
+use hub_ui::{Icon, IconPainter};
 use serde::{Deserialize, Serialize};
 
 use crate::{own_folder, windows::app_id};
@@ -155,7 +155,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.set_global(Nudges::default());
     cx.set_app_identity(app_id(), "Private Home Hub");
     if cfg!(windows) {
-        let painter = cx.svg_renderer();
+        let painter = IconPainter::of(cx);
         let show = async move {
             if let Err(error) = show_our_icon(&painter) {
                 tracing::warn!(%error, "notifications have no icon");
@@ -187,9 +187,10 @@ pub(crate) fn enter(cx: &mut App) {
 }
 
 /// Windows only knows the name of the app so far.
-fn show_our_icon(painter: &SvgRenderer) -> io::Result<()> {
+fn show_our_icon(painter: &IconPainter) -> io::Result<()> {
     let folder = crate::folder().ok_or_else(|| io::Error::other("this user has no folder for app data"))?.join("icons");
-    let picture = icon_png("homehub", 96, painter).ok_or_else(|| io::Error::other("the icon cannot be painted"))?;
+    let picture = painter.png(Icon::Named("homehub"), 96);
+    let picture = picture.ok_or_else(|| io::Error::other("the icon cannot be painted"))?;
     let path = folder.join("homehub.png");
     fs::create_dir_all(&folder)?;
     fs::write(&path, picture)?;

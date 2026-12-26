@@ -127,7 +127,7 @@ pub fn remembered(output: &str) -> Option<Uuid> {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ForgetInput {
-    /// The id of a memo, as search, read_page and remember show it.
+    /// The id of a memo, as search, open and remember show it.
     id: Uuid,
 }
 

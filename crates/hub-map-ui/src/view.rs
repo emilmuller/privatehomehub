@@ -7,19 +7,24 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AnyView, App, Bounds, Context, Corners, CursorStyle, Entity, EventEmitter,
-    Global, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, RenderImage, Role,
-    ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px, quad, rgb, size,
+    Animation, AnimationExt, AnyElement, AnyView, App, Bounds, Context, Corners, CursorStyle, Div, Entity,
+    EventEmitter, Global, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
+    RenderImage, Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px,
+    quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
-use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, capsule, progress_ring, raised, takes_steps};
+use hub_ui::{
+    ActiveStyle, Icon, OnGlass, StyledText, capsule,
+    motion::{Leaving, Rise},
+    progress_ring, raised, takes_steps,
+};
 use uuid::Uuid;
 
 use crate::{
     Pieces,
     camera::{FARTHEST, Flight, Look},
-    cells::{Cell, Cells, HasCells, palette, place},
-    marker::{self, Looks, Marker, Moving},
+    cells::{Cell, Cells, HasCells, Naming, palette, place},
+    marker::{self, Looks, Marker, Moving, Tag, Wanted},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,11 +49,17 @@ pub struct MapView {
     cells: Cells,
     look: Option<Look>,
     flight: Option<Flight>,
+    /// Whether there are pictures for all of the way.
+    is_prepared: bool,
     /// The size it had when it was drawn last, in pixels of the layout.
     size: Rc<Shared<(f32, f32)>>,
     markers: Vec<Moving>,
     /// What stands at one of the markers and tells more about it.
     card: Option<(Uuid, AnyView)>,
+    /// It waits until the map is nearly there.
+    is_card_open: bool,
+    /// The one before it, at the place where it was.
+    last_card: Option<LastCard>,
     /// How high the card was when it was drawn last.
     card_height: Rc<Shared<f32>>,
     /// It keeps everybody in view, until somebody moves it.
@@ -77,6 +88,16 @@ pub struct MapView {
     last_frame: Instant,
     _changes: Subscription,
 }
+
+/// A card that was closed, or whose place is not what somebody looks at any more.
+struct LastCard {
+    view: AnyView,
+    marker: Marker,
+    leaving: Leaving,
+}
+
+/// A picture of a part of the map.
+type Piece = (Tile, Arc<RenderImage>);
 
 impl HasCells for MapView {
     fn cells(&mut self) -> &mut Cells {
@@ -108,9 +129,12 @@ const DOUBLE: Duration = Duration::from_millis(230);
 const VISIT: f64 = 16.6;
 /// How wide the card at a marker is, how far from the marker, and how far from the edge of the map.
 const CARD: f32 = 300.;
+const OPENING: Duration = Duration::from_millis(170);
 const CARD_RADIUS: Pixels = px(12.);
 const GAP: f32 = 8.;
 const EDGE: f32 = 8.;
+/// After this much of the time that a journey takes, the card of the place where it goes opens.
+const NEARLY: f64 = 0.55;
 /// Narrower than this, faces are smaller.
 const SMALL: f32 = 420.;
 
@@ -124,9 +148,12 @@ impl MapView {
             cells: Cells::new(cx.style().dark),
             look: None,
             flight: None,
+            is_prepared: false,
             size: Rc::default(),
             markers: Vec::new(),
             card: None,
+            is_card_open: false,
+            last_card: None,
             card_height: Rc::default(),
             follows: true,
             leading: None,
@@ -189,10 +216,18 @@ impl MapView {
         cx.notify();
     }
 
-    /// Puts something at the marker with this id, which stays there while the map moves.
+    /// Puts something at the marker with this id, which stays there while the map moves. What was at another marker
+    /// closes there. Give it before the markers, and as a view of its own for every marker, because both can be seen for a
+    /// moment.
     pub fn set_card(&mut self, card: Option<(Uuid, AnyView)>, cx: &mut Context<Self>) {
         if self.card.as_ref().map(|(id, _)| id) != card.as_ref().map(|(id, _)| id) {
-            self.card = card;
+            let last = std::mem::replace(&mut self.card, card).filter(|_| self.is_card_open);
+            if let Some((id, view)) = last
+                && let Some(moving) = self.markers.iter().find(|moving| moving.marker.id == id)
+            {
+                self.last_card = Some(LastCard { view, marker: moving.marker.clone(), leaving: Leaving::now() });
+            }
+            self.is_card_open = false;
             cx.notify();
         }
     }
@@ -207,6 +242,9 @@ impl MapView {
         (self.leading, self.follows) = (None, false);
         let size = if self.is_shown() { self.size.get() } else { (900., 700.) };
         let Some(best) = Look::around(spots, size, closest) else { return };
+        // A card at the marker needs more room above it than there is below.
+        let lower = if self.card.is_some() { (size.1 * 0.16).min(140.) } else { 0. };
+        let best = best.moved((0., lower)).filling(size, 1.);
         // Somebody who looks closer stays that close.
         let is_seen = |now: &Look| now.sees(spots, size, self.covered) && now.zoom > best.zoom - 1.2;
         if !self.goal().is_some_and(|now| is_seen(&now)) {
@@ -251,9 +289,10 @@ impl MapView {
     }
 
     fn fly(&mut self, to: Look, cx: &mut Context<Self>) {
-        self.speed = (0., 0.);
+        let is_rolling = self.speed != (0., 0.) || self.flight.is_some_and(|flight| flight.passed() > 0.);
+        (self.speed, self.is_prepared) = ((0., 0.), false);
         self.flight = match self.look {
-            Some(look) if !cx.reduce_motion() => Some(Flight::new(look, to)),
+            Some(look) if !cx.reduce_motion() => Some(Flight::new(look, to, self.size.get(), is_rolling)),
             _ => {
                 self.look = Some(to);
                 None
@@ -288,13 +327,14 @@ impl MapView {
             self.look = self.look.or(Some(Look { center: World { x: 0.5, y: 0.4 }, zoom: FARTHEST }.sharp(scale)));
             return;
         };
-        let best = best.sharp(scale).moved((covered / 2., 0.));
+        let best = best.sharp(scale).moved((covered / 2., 0.)).filling(size, scale);
         let Some(now) = self.goal() else {
             self.look = Some(best);
             return;
         };
         let is_right = now.sees(&spots, size, (covered, self.covered.1)) && (best.zoom - now.zoom).abs() < 1.1;
-        if !is_right {
+        // At the edge of the world it cannot be any better.
+        if !is_right && !now.is_like(&best) {
             self.fly(best, cx);
         }
     }
@@ -321,7 +361,15 @@ impl MapView {
         if self.flight.is_none() {
             self.look = self.look.map(|look| look.sharp(scale));
         }
-        self.flight.is_some() || self.speed != (0., 0.) || self.markers.iter().any(Moving::is_moving)
+        // Also when the window grows, or somebody pushes the map over its edge.
+        if self.is_shown() {
+            let size = self.size.get();
+            self.look = self.look.map(|look| look.filling(size, scale));
+        }
+        self.flight.is_some()
+            || self.speed != (0., 0.)
+            || self.cells.is_appearing()
+            || self.markers.iter().any(Moving::is_moving)
     }
 
     // What people do with it
@@ -330,7 +378,7 @@ impl MapView {
         let (Some(look), Some(goal)) = (self.look, self.goal()) else { return };
         let size = self.size.get();
         let at = at.unwrap_or((size.0 / 2., size.1 / 2.));
-        let to = goal.zoomed(by, at, size).sharp(scale);
+        let to = goal.zoomed(by, at, size, scale).sharp(scale).filling(size, scale);
         self.follows = false;
         self.speed = (0., 0.);
         self.flight = Some(Flight::quick(look, to));
@@ -350,7 +398,7 @@ impl MapView {
                 self.follows = false;
                 self.flight = None;
                 let by = f64::from(f32::from(pixels.y)) / 130.;
-                self.look = self.look.map(|look| look.zoomed(by, at, self.size.get()));
+                self.look = self.look.map(|look| look.zoomed(by, at, self.size.get(), scale));
                 cx.notify();
             }
         }
@@ -434,17 +482,30 @@ impl MapView {
 
     // Drawing
 
-    /// The pictures for what is in view, and orders for those that are missing.
-    fn pictures(&mut self, look: Look, scale: f32, cx: &mut Context<Self>) -> Vec<(Tile, Arc<RenderImage>)> {
+    /// The pictures for what is in view, and orders for those that are missing. In groups from the back to the front, with
+    /// how much there is of each, from 0 to 1.
+    fn pictures(&mut self, look: Look, scale: f32, cx: &mut Context<Self>) -> Vec<(f32, Vec<Piece>)> {
         let size = self.size.get();
-        let goal = self.goal().unwrap_or(look).sharp(scale);
+        let goal = self.goal().unwrap_or(look).sharp(scale).filling(size, scale);
         let frame = goal.frame(size, scale);
         let pixels = (512. * (goal.zoom - goal.zoom.floor()).exp2() * f64::from(scale)).round() as u32;
         let tiles = frame.tiles();
         let map = self.pieces.read(cx).map();
 
+        // On the way there, coarser ones are enough. They are drawn before it sets off.
+        let mut passed: Vec<Tile> = Vec::new();
+        for stop in self.flight.iter().flat_map(Flight::stops) {
+            let coarser = Look { zoom: (stop.zoom - 1.).max(0.), ..stop };
+            for tile in stop.filling(size, scale).frame(size, scale).tiles() {
+                let tile = tile.above(coarser.zoom.floor() as u8);
+                if !passed.contains(&tile) {
+                    passed.push(tile);
+                }
+            }
+        }
+
         // The rough map is quick to get, and better than nothing until the detailed one is there.
-        let mut wanted: Vec<Tile> = tiles.clone();
+        let mut wanted: Vec<Tile> = passed.iter().chain(&tiles).copied().collect();
         for (from, z) in [(15., Tile::STREETS), (12., 11)] {
             if goal.zoom >= from {
                 wanted.extend(tiles.iter().map(|tile| tile.above(z)));
@@ -457,6 +518,16 @@ impl MapView {
             }
         });
 
+        let mut is_ready = true;
+        for tile in passed {
+            let cell = Cell { tile, pixels: 512 };
+            self.cells.want(cell, 1., &map, cx);
+            is_ready &= self.cells.get(cell).is_some();
+        }
+        if self.flight.as_mut().is_some_and(|flight| flight.set_off(is_ready)) {
+            self.is_prepared = is_ready;
+        }
+
         let mut sharp = Vec::new();
         for tile in &tiles {
             let cell = Cell { tile: *tile, pixels };
@@ -464,21 +535,34 @@ impl MapView {
             sharp.extend(self.cells.get(cell).map(|image| (*tile, image)));
         }
         if sharp.len() == tiles.len() && self.flight.is_none() {
-            return sharp;
+            return vec![(1., sharp)];
         }
         let is_sharp = |cell: &Cell| cell.pixels == pixels && tiles.contains(&cell.tile);
         let others = self.cells.all().into_iter().filter(|(cell, _)| !is_sharp(cell));
-        others.map(|(cell, image)| (cell.tile, image)).chain(sharp).collect()
+        let sharp = sharp.into_iter().map(|(tile, image)| (Cell { tile, pixels }, image));
+        let fades = self.is_prepared && self.flight.is_some_and(|flight| flight.is_journey());
+        let mut groups: Vec<(f32, Vec<Piece>)> = Vec::new();
+        for (cell, image) in others.chain(sharp) {
+            // Seen from far above, the streets of a single town would be a patch on the map.
+            let level = f64::from(cell.tile.z) + (f64::from(cell.pixels) / 512. / f64::from(scale)).log2();
+            let there = if fades { 1. - ((level - look.zoom - 0.9) / 0.7).clamp(0., 1.) as f32 } else { 1. };
+            match groups.last_mut() {
+                _ if there == 0. => {}
+                Some((same, pieces)) if *same == there => pieces.push((cell.tile, image)),
+                _ => groups.push((there, vec![(cell.tile, image)])),
+            }
+        }
+        groups
     }
 
     /// The middle and the radius of every marker in the window. Whoever is at the same place stands next to the others.
-    fn circles(&self, look: Look) -> Vec<(f32, f32, f32)> {
+    fn circles(&self, look: Look, place_of: fn(&Moving) -> World) -> Vec<(f32, f32, f32)> {
         let size = self.size.get();
         let frame = look.frame(size, 1.);
         let (mut circles, mut taken) = (Vec::new(), Vec::new());
         for moving in &self.markers {
             let radius = moving.marker.radius(size.0 < SMALL);
-            let (x, y) = frame.place(moving.place());
+            let (x, y) = frame.place(place_of(moving));
             // A place does not move for anybody.
             let is_free = moving.marker.is_place();
             let x = if is_free { x } else { marker::beside(&taken, (x, y, radius)) };
@@ -490,23 +574,37 @@ impl MapView {
         circles
     }
 
+    /// What is written under them.
+    fn tags(&self, circles: &[(f32, f32, f32)]) -> Vec<Tag> {
+        let is_small = self.size.get().0 < SMALL;
+        let people = self.markers.iter().filter(|moving| moving.marker.is_somebody()).count();
+        let wanted = self.markers.iter().zip(circles).map(|(moving, circle)| {
+            let name = match &moving.marker.looks {
+                Looks::Person { words, .. } if !is_small || people > 1 => Some(words.clone()),
+                Looks::Place { name, has_name: true, .. } => Some(name.clone()),
+                _ => None,
+            };
+            Wanted { circle: *circle, name, must: moving.marker.is_somebody() }
+        });
+        marker::tags(&wanted.collect::<Vec<_>>())
+    }
+
+    /// Writes the names on the map around everything that lies on it.
+    fn write_names(&mut self, look: Look, scale: f32, cx: &mut Context<Self>) {
+        // Whoever is on their way gets there before the names do.
+        let circles = self.circles(look, Moving::goal);
+        let tags = self.tags(&circles);
+        let taken = circles.into_iter().map(marker::room_of).chain(tags.iter().map(Tag::room)).collect();
+        let (map, arrived) = (self.pieces.read(cx).map(), self.pieces.read(cx).arrived());
+        let (letters, size) = (letters(cx), self.size.get());
+        let naming = Naming { look, size, scale, map: &map, arrived, letters: &letters, taken };
+        self.cells.name(naming, cx);
+    }
+
     fn markers(&self, circles: &[(f32, f32, f32)], cx: &mut Context<Self>) -> Vec<AnyElement> {
         let size = self.size.get();
-        let is_small = size.0 < SMALL;
-        let people = self.markers.iter().filter(|moving| moving.marker.is_somebody()).count();
-        let name = |marker: &Marker| match &marker.looks {
-            Looks::Person { words, .. } if !is_small || people > 1 => Some(words.clone()),
-            Looks::Place { name, has_name: true, .. } => Some(name.clone()),
-            _ => None,
-        };
-        let names: Vec<_> = self.markers.iter().map(|moving| name(&moving.marker)).collect();
-        let wanted = self.markers.iter().zip(circles).zip(&names).map(|((moving, circle), name)| {
-            (*circle, name.as_ref().map_or(0, |name| name.chars().count()), moving.marker.is_somebody())
-        });
-        let room = marker::has_room(&wanted.collect::<Vec<_>>());
-        let names = names.into_iter().zip(room).map(|(name, has_room)| name.filter(|_| has_room));
         let mut drawn = Vec::new();
-        for ((moving, &(x, y, radius)), name) in self.markers.iter().zip(circles).zip(names) {
+        for (moving, &(x, y, radius)) in self.markers.iter().zip(circles) {
             let marker = &moving.marker;
             if x < -60. || y < -60. || x > size.0 + 60. || y > size.1 + 60. {
                 continue;
@@ -548,27 +646,52 @@ impl MapView {
                         )
                 });
             drawn.push(face.into_any_element());
-            if let Some(name) = name {
-                // Wider than any name, so that its middle is below the face.
-                let label = div()
-                    .absolute()
-                    .left(px(x - 90.))
-                    .top(px(y + radius + marker::BELOW))
-                    .w(px(180.))
-                    .flex()
-                    .justify_center()
-                    .child(marker::label(name, cx));
-                drawn.push(label.into_any_element());
-            }
+        }
+        for Tag { words, x, top } in self.tags(circles) {
+            // Wider than any name, so that its middle is below the face.
+            let label = div()
+                .absolute()
+                .left(px(x - 180.))
+                .top(px(top))
+                .w(px(360.))
+                .flex()
+                .justify_center()
+                .child(marker::label(words, cx));
+            drawn.push(label.into_any_element());
         }
         drawn
     }
 
+    /// The card that is open, and the one before it for as long as it can still be seen.
+    fn cards(&mut self, look: Look, circles: &[(f32, f32, f32)], window: &Window, cx: &App) -> Vec<AnyElement> {
+        let mut cards = Vec::new();
+        if let Some(last) = &self.last_card {
+            match last.leaving.left(window, cx) {
+                Some(left) => {
+                    let (x, y) = look.frame(self.size.get(), 1.).place(last.marker.spot.on_map());
+                    let radius = last.marker.radius(self.size.get().0 < SMALL);
+                    let card = self.card_at((x, y - last.marker.lift(), radius), last.view.clone(), None);
+                    cards.extend(card.map(|card| card.opacity(left).into_any_element()));
+                }
+                None => self.last_card = None,
+            }
+        }
+        let is_near = !self.flight.is_some_and(|flight| flight.is_journey() && flight.passed() < NEARLY);
+        if let Some((id, view)) = self.card.clone()
+            && let Some(place) = self.markers.iter().position(|moving| moving.marker.id == id)
+        {
+            self.is_card_open |= is_near;
+            if self.is_card_open {
+                cards.extend(self.card_at(circles[place], view, Some(id)).map(IntoElement::into_any_element));
+            }
+        }
+        cards
+    }
+
     /// Above its marker, or below it where there is no room.
-    fn card(&self, circles: &[(f32, f32, f32)]) -> Option<AnyElement> {
-        let (id, card) = self.card.as_ref()?;
-        let place = self.markers.iter().position(|moving| moving.marker.id == *id)?;
-        let ((x, y, radius), (wide, high)) = (circles[place], self.size.get());
+    /// With the id of a marker it comes out of it, once. Without one, nobody can click on it any more.
+    fn card_at(&self, (x, y, radius): (f32, f32, f32), card: AnyView, opens: Option<Uuid>) -> Option<Div> {
+        let (wide, high) = self.size.get();
         if x < 0. || y < -radius || x > wide || y > high + radius {
             return None;
         }
@@ -588,8 +711,7 @@ impl MapView {
                 false => this.top(px(under)).max_h(px((high - under - EDGE).max(0.))),
             })
             .w(px(width))
-            .occlude()
-            .child(raised(CARD_RADIUS));
+            .when(opens.is_some(), Div::occlude);
         let sheet = div()
             .id("map-card")
             .min_h_0()
@@ -600,14 +722,19 @@ impl MapView {
         let measure = canvas(
             move |bounds, window, _| {
                 let now = f32::from(bounds.size.height);
-                if (height.replace(now) - now).abs() > 0.5 {
+                if opens.is_some() && (height.replace(now) - now).abs() > 0.5 {
                     window.request_animation_frame();
                 }
             },
             |_, (), _, _| {},
         );
-        let inside = div().relative().child(card.clone()).child(measure.absolute().inset_0());
-        Some(place.child(sheet.child(inside)).into_any_element())
+        let inside = div().relative().child(card).child(measure.absolute().inset_0());
+        let whole = div().min_h_0().flex().flex_col().child(raised(CARD_RADIUS)).child(sheet.child(inside));
+        let from = if has_room { 10. } else { -10. };
+        Some(match opens {
+            Some(id) => place.child(whole.rise_for(OPENING, from, ("map-card", id.as_u128() as u64), 0)),
+            None => place.child(whole.relative()),
+        })
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -734,22 +861,31 @@ impl Render for MapView {
         let style = cx.style();
         let ground = rgb(palette(style.dark).land());
         let mut pictures = Vec::new();
-        let mut names = None;
+        let mut names = Vec::new();
         let mut markers = Vec::new();
         let mut under = Vec::new();
         let size_now = self.size.get();
         let look = self.look.filter(|_| self.is_shown());
         if let Some(look) = look {
             pictures = self.pictures(look, scale, cx);
-            if self.flight.is_none() {
-                let (map, arrived) = (self.pieces.read(cx).map(), self.pieces.read(cx).arrived());
-                let letters = letters(cx);
-                self.cells.name(look, size_now, scale, (&map, arrived), &letters, cx);
+            // On a journey those of the other place are written on the way.
+            match self.flight {
+                None => self.write_names(look, scale, cx),
+                Some(flight) if flight.is_journey() && flight.passed() > 0.4 => {
+                    self.write_names(flight.to.sharp(scale).filling(size_now, scale), scale, cx);
+                }
+                Some(_) => {}
             }
-            names = self.cells.names();
-            let circles = self.circles(look);
+            names = self.cells.shown_names(cx);
+            if self.flight.is_some_and(|flight| flight.is_journey()) {
+                for (names, there) in &mut names {
+                    let grown = (names.frame.zoom - look.zoom).abs() as f32;
+                    *there *= 1. - ((grown - 0.3) / 0.6).clamp(0., 1.);
+                }
+            }
+            let circles = self.circles(look, Moving::place);
             markers = self.markers(&circles, cx);
-            markers.extend(self.card(&circles));
+            markers.extend(self.cards(look, &circles, window, cx));
             let frame = look.frame(size_now, 1.);
             under = self
                 .markers
@@ -775,7 +911,7 @@ impl Render for MapView {
         let frame = look.map(|look| look.frame(size_now, scale));
         let size_then = self.size.clone();
         let this = cx.weak_entity();
-        let map = canvas(
+        let measure = canvas(
             move |bounds, _, cx| {
                 let now = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                 if size_then.replace(now) != now {
@@ -787,30 +923,42 @@ impl Render for MapView {
                 let corners = Corners::all(radius.unwrap_or_default());
                 let flat = |color| quad(bounds, corners, color, px(0.), color, gpui_kit::BorderStyle::Solid);
                 window.paint_quad(flat(gpui_kit::Hsla::from(ground)));
-                let Some(frame) = frame else { return };
-                // Whole pixels, or it would be blurred.
-                let snap = |at: f32| (at * scale).round() / scale;
-                let at = |(x, y): (f32, f32)| {
-                    point(px(snap(f32::from(bounds.origin.x) + x)), px(snap(f32::from(bounds.origin.y) + y)))
-                };
+            },
+        );
+        let corners = Corners::all(radius.unwrap_or_default());
+        let ground = pictures.into_iter().zip(std::iter::repeat(frame)).filter_map(|((there, pictures), frame)| {
+            let frame = frame?;
+            let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+                let at = whole_pixels(bounds.origin, scale);
                 for (tile, image) in pictures {
                     let (from, to) = place(&frame, tile);
                     let square = Bounds::from_corners(at(from), at(to));
                     let _ = window.paint_image(bounds, square, corners, image, 0, false);
                 }
-                if let Some(names) = names {
-                    let grown = (frame.zoom - names.frame.zoom).exp2() as f32;
-                    let corner = frame.place(names.frame.spot(0., 0.));
-                    let (wide, high) = (names.frame.width * grown, names.frame.height * grown);
-                    let corner = at(corner);
-                    let picture = names.image.size(0);
-                    let exact = if (grown - 1.).abs() < 1e-4 {
-                        size(px(picture.width.0 as f32 / scale), px(picture.height.0 as f32 / scale))
-                    } else {
-                        size(px(wide), px(high))
-                    };
-                    let _ = window.paint_image(bounds, Bounds::new(corner, exact), corners, names.image, 0, false);
-                }
+            };
+            Some(layer(there).child(canvas(|_, _, _| {}, paint).size_full()))
+        });
+        let names = names.into_iter().zip(std::iter::repeat(frame)).filter_map(|((names, there), frame)| {
+            let frame = frame.filter(|_| there > 0.)?;
+            let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+                let at = whole_pixels(bounds.origin, scale);
+                let grown = (frame.zoom - names.frame.zoom).exp2() as f32;
+                let corner = at(frame.place(names.frame.spot(0., 0.)));
+                let (wide, high) = (names.frame.width * grown, names.frame.height * grown);
+                let picture = names.image.size(0);
+                let exact = if (grown - 1.).abs() < 1e-4 {
+                    size(px(picture.width.0 as f32 / scale), px(picture.height.0 as f32 / scale))
+                } else {
+                    size(px(wide), px(high))
+                };
+                let _ = window.paint_image(bounds, Bounds::new(corner, exact), corners, names.image, 0, false);
+            };
+            Some(layer(there).child(canvas(|_, _, _| {}, paint).size_full()))
+        });
+        let (ground, names): (Vec<_>, Vec<_>) = (ground.collect(), names.collect());
+        let under = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
                 for Under { spot, x, y, radius, unsure, heading } in under {
                     let middle = bounds.origin + point(px(x), px(y));
                     if unsure > radius {
@@ -842,8 +990,7 @@ impl Render for MapView {
                     }
                 }
             },
-        )
-        .size_full();
+        );
 
         let origin = Rc::new(Shared::new(Point::<Pixels>::default()));
         let is_grabbed = self.grabbed.is_some();
@@ -858,7 +1005,10 @@ impl Render for MapView {
             .rounded(self.radius.unwrap_or_default())
             .child(canvas(move |bounds, _, _| at_paint.set(bounds.origin), |_, _, _, _| {}).absolute().inset_0())
             .child(takes_steps())
-            .child(map)
+            .child(measure.absolute().inset_0())
+            .children(ground)
+            .children(names)
+            .child(under.absolute().inset_0())
             .children(waits)
             .children(markers)
             .child(self.thanks(cx))
@@ -899,4 +1049,15 @@ impl Render for MapView {
                     .child(self.buttons(cx)),
             })
     }
+}
+
+/// Something as large as the map, and how much there is of it.
+fn layer(there: f32) -> Div {
+    div().absolute().inset_0().opacity(there)
+}
+
+/// Points of the map in the window. Between pixels, pictures would be blurred.
+fn whole_pixels(origin: Point<Pixels>, scale: f32) -> impl Fn((f32, f32)) -> Point<Pixels> {
+    let snap = move |at: f32| px((at * scale).round() / scale);
+    move |(x, y)| point(snap(f32::from(origin.x) + x), snap(f32::from(origin.y) + y))
 }

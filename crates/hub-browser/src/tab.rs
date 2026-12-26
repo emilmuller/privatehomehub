@@ -346,7 +346,7 @@ impl Tab {
         let went = self.connection.call(Some(&session), "Page.navigate", json!({ "url": url.as_str() })).await?;
         match went["errorText"].as_str() {
             Some("net::ERR_ABORTED") => {
-                Err(BrowserError::Page("This is a file to download, not a page. Try web_fetch".into()))
+                Err(BrowserError::Page("This is a file to download, not a page. Try open".into()))
             }
             Some("net::ERR_TUNNEL_CONNECTION_FAILED" | "net::ERR_PROXY_CONNECTION_FAILED") => {
                 let reason = match self.reach().internet {

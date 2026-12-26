@@ -7,7 +7,7 @@ use gpui_kit::{App, Div, ElementId, FontWeight, HighlightStyle, Role, Stateful, 
 use hub_app::{Hit, Reference, kind_in_words, words::ago};
 use hub_client::protocol::search::Found;
 use hub_files_ui::Shelf;
-use hub_ui::{ActiveStyle, StyledText, high};
+use hub_ui::{ActiveStyle, AppIcon, StyledText, high};
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use uuid::Uuid;
 
@@ -30,7 +30,7 @@ pub fn line(id: impl Into<ElementId>, hit: &Hit, is_chosen: bool, shelf: &Shelf,
     });
     let picture = match hit.picture {
         Some(picture) => shelf.square(picture, px(28.), hit.icon, cx),
-        None if hit.is_place => hit.icon.size(px(24.)).painted().into_any_element(),
+        None if hit.is_place => AppIcon::new(hit.icon, px(24.)).into_any_element(),
         None => hit.icon.size(px(16.)).text_color(hit.color.unwrap_or(c.text_secondary)).into_any_element(),
     };
     div()

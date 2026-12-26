@@ -10,8 +10,8 @@ use gpui_kit::{
 use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, Picture, Reachable, Scrolls, Side,
-    StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Rise, page_width, paper,
+    ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, Picture, Reachable, Scrolls,
+    Side, StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Rise, page_width, paper,
     progress_ring, screen, side, side_heading, side_icon, side_item, side_title, smooth, wide, with_list,
 };
 
@@ -448,7 +448,7 @@ fn nothing(cx: &App) -> AnyElement {
         .justify_center()
         .gap(px(8.))
         .px(px(28.))
-        .child(Icon::Named("smart-home").size(px(72.)))
+        .child(AppIcon::new(Icon::Named("smart-home"), px(72.)))
         .child(div().pt(px(8.)).text_title(&style).child("Set up your smart home"))
         .child(
             div().max_w(px(400.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(words),

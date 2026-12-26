@@ -1239,12 +1239,15 @@ impl Thread {
         }
         if work.is_unasked() {
             let calls = self.account.books.calls(call.conversation).await?;
-            let same_step = calls.iter().take_while(|one| one.id != call.id).map(|one| one.call.name.as_str());
-            let before = self.path().iter().filter_map(|entry| match &entry.body {
-                Body::Result { name, .. } => Some(name.as_str()),
+            let same_step = calls.iter().take_while(|one| one.id != call.id).map(|one| &one.call);
+            let replies = self.path().iter().filter_map(|entry| match &entry.body {
+                Body::Ai { reply, .. } => Some(reply),
                 _ => None,
             });
-            if initiative::has_seen_enough(before.chain(same_step), tool.name()) {
+            let is_now = |one: &&hub_ai::ToolCall| calls.iter().any(|now| now.call.id == one.id);
+            let earlier = replies.flat_map(|reply| reply.calls()).filter(|one| !is_now(one));
+            let all = earlier.chain(same_step).map(|one| (one.name.as_str(), &one.input));
+            if initiative::has_seen_enough(all, (tool.name(), input)) {
                 return Ok(Some(Err(Failure(initiative::ENOUGH.into()))));
             }
         }
