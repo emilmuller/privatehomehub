@@ -176,7 +176,7 @@ pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, main_row, on_photo, over_photo};
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather, expect_earth};
-pub use page::{PAGE_EDGE, PAGE_WIDTH, heading, note_width, page, page_column, row};
+pub use page::{PAGE_EDGE, PAGE_WIDTH, heading, note_width, offer, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
     Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, fold_arrow, front, head,
@@ -213,9 +213,9 @@ pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top, left_of_window,
-    let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
-    see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
+    CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, hide_from_captures, is_screen_taken, keep_on_top,
+    left_of_window, let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow,
+    screen_in_use, see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
 pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_emoji, set_window_face, set_window_icon};

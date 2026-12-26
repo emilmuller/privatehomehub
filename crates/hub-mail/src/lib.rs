@@ -76,8 +76,8 @@ use hub_protocol::{
     Destination, Era,
     ai::{AiChoice, Schedule},
     mail::{
-        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindThreads, MAIL, MailAccess,
-        MailFile, Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
+        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindThreads, MAIL, MailAccess, MailFile,
+        Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
     },
     notices::{Thing, ThingKind},
     papers::Paper,
@@ -489,7 +489,18 @@ impl Mail {
         {
             return invalid("This time has passed");
         }
-        store.change(&threads, &[change.change], &reader.into()).await?;
+        match change.change {
+            Change::Read(on) => {
+                let marked = store.mark_read(&change.threads, on, &reader.into()).await?;
+                if reader.is_assistant && on {
+                    self.has_read_for_them(reader.user, marked).await;
+                }
+                if !on {
+                    self.unread_again(reader.user, &store).await;
+                }
+            }
+            change => store.change(&threads, &[change], &reader.into()).await?,
+        }
         // A reminder can be over already, if somebody takes back that they have dealt with it.
         if let Change::Snooze(Some(until)) | Change::Remind(Some(until)) = change.change {
             self.wake_at(reader.user, until);

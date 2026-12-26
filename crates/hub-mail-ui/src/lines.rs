@@ -1,12 +1,12 @@
 //! What one conversation looks like in the list.
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, Pixels, Point, Role, SharedString,
     Stateful, Toggled, Window, div, px,
 };
-use hub_app::drag_label;
-use hub_chat_ui::days::short_time;
+use hub_app::{HomeAssistant, drag_label, words::short_time};
 use hub_client::protocol::mail::{Draft, DraftState, Label, Party, ThreadLine};
 use hub_ui::{ActiveStyle, Icon, StyledText, high};
 use jiff::ZonedDateTime;
@@ -78,6 +78,16 @@ fn sign(icon: Icon, color: Option<Hsla>) -> AnyElement {
     color.into_iter().fold(sign, |sign, color| sign.text_color(color)).into_any_element()
 }
 
+fn read_by_assistant(id: Uuid, cx: &App) -> AnyElement {
+    let words: SharedString = format!("{} marked this as read", HomeAssistant::begins(cx)).into();
+    div()
+        .id(("read-by-assistant", id.as_u64_pair().1))
+        .flex_none()
+        .child(sign(Icon::Assistant, Some(cx.style().colors.text_tertiary)))
+        .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+        .into_any_element()
+}
+
 fn state(words: &'static str, cx: &App) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
@@ -123,6 +133,8 @@ pub fn draw(
     };
     let chips = look.labels.iter().take(2).map(|label| labels::chip(label, cx).into_any_element());
     let signs = [
+        // Where the orange dot was, there is nothing now, so this says who has read it.
+        line.read_by_assistant.then(|| read_by_assistant(line.id, cx)),
         line.is_doubtful.then(|| sign(Icon::Warning, Some(c.critical))),
         line.has_files.then(|| sign(Icon::Attach, Some(c.text_tertiary))),
         line.to_remember.then(|| sign(Icon::Calendar, None)),
@@ -143,7 +155,11 @@ pub fn draw(
         chips: chips.chain(state).collect(),
         is_new: line.unread,
         is_chosen: look.is_chosen,
-        ends: if line.is_doubtful { ". Suspicious" } else { "" },
+        ends: match line {
+            _ if line.is_doubtful => ". Suspicious",
+            _ if line.read_by_assistant => ". Marked as read by the assistant",
+            _ => "",
+        },
     };
     lay(shown, count, tools, TOOLS, choose, cx)
 }

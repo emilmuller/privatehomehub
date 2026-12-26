@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, Image, ImageFormat, ObjectFit, RenderImage, SharedString, Window, div, img,
     px,
 };
-use hub_app::{Account, online};
+use hub_app::{Account, online, words::listed};
 use hub_client::protocol::ai::{
     Made,
     record::{Act, Did, Kept, Record, WebPage},
@@ -43,7 +43,7 @@ pub fn words(act: &Act) -> Option<SharedString> {
         Did::Searched { queries, .. } if queries.is_empty() => "Searching the web".into(),
         Did::Searched { queries, .. } => {
             let queries: Vec<String> = queries.iter().map(|query| format!("“{query}”")).collect();
-            format!("Searching for {}", list(&queries))
+            format!("Searching for {}", listed(&queries))
         }
         Did::Opened { page, .. } if page.title.is_empty() => format!("Opening {}", address(page)),
         Did::Opened { page, .. } => format!("Opening “{}”", page.title),
@@ -82,7 +82,7 @@ fn found(pages: &[WebPage]) -> SharedString {
         sites.truncate(NAMED);
         sites.push(format!("{more} other sites"));
     }
-    format!("Found {} on {}", counted(pages.len(), "page"), list(&sites)).into()
+    format!("Found {} on {}", counted(pages.len(), "page"), listed(&sites)).into()
 }
 
 pub fn last_line(text: &str) -> Option<SharedString> {
@@ -120,14 +120,6 @@ pub fn time(milliseconds: u64) -> String {
         () if seconds < 90. => format!("{seconds:.0} s"),
         () if seconds < 3600. => format!("{:.0} min {:02.0} s", (seconds / 60.).floor(), (seconds % 60.).floor()),
         () => format!("{:.0} h {:.0} min", (seconds / 3600.).floor(), (seconds % 3600. / 60.).floor()),
-    }
-}
-
-/// `a, b and c`.
-fn list(all: &[String]) -> String {
-    match all {
-        [before @ .., last] if !before.is_empty() => format!("{} and {last}", before.join(", ")),
-        all => all.concat(),
     }
 }
 
@@ -436,7 +428,7 @@ fn draw_still(
         .rounded(radius)
         .overflow_hidden()
         .border_1()
-        .border_color(c.card_border)
+        .border_color(c.edge)
         .bg(c.subtle_hover)
         .cursor_pointer()
         .hover(|this| this.border_color(c.accent_text))

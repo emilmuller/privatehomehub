@@ -95,6 +95,8 @@ pub enum ThingKind {
     Chat,
     /// A conversation between people.
     Conversation,
+    /// A post, or a note on the wall.
+    Post,
     Weather,
     /// The devices of the house. The id is the one of a device.
     House,

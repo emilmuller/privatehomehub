@@ -7,6 +7,7 @@ use axum::{
 use hub_home::Home;
 use hub_protocol::{
     Audience,
+    screens::{Look, Touch},
     wiki::{
         AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
         WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
@@ -17,7 +18,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{For, NewMemo, Person, Sight, WikiError, Wikis};
+use crate::{For, NewMemo, Person, Sight, Wiki, WikiError, Wikis};
 
 type Result<T> = std::result::Result<T, ApiError>;
 
@@ -61,6 +62,7 @@ pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
         .route("/wiki/{of}/pages/{id}/instructions/{line}", delete(withdraw))
         .route("/wiki/{of}/pages/{id}", get(page).delete(remove))
         .route("/wiki/{of}/pages/{id}/history", get(history))
+        .route("/wiki/{of}/pages/{id}/lines/{line}", post(look))
         .route("/wiki/{of}/pages/{id}/versions/{version}", post(go_back))
         .route("/wiki/{of}/sources", post(add_source))
         .route("/wiki/{of}/memos/{id}", delete(forget))
@@ -86,24 +88,60 @@ async fn cards(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<Wiki
 #[derive(Deserialize)]
 struct Version {
     version: Option<u32>,
+    /// What blocks of data show is written in the lines.
+    #[serde(default)]
+    as_text: bool,
 }
 
 async fn page(
     State(wikis): State<Wikis>,
     me: SignedIn,
     Path((of, id)): Path<(Audience, Uuid)>,
-    Query(Version { version }): Query<Version>,
+    Query(Version { version, as_text }): Query<Version>,
+    Query(here): Query<Here>,
 ) -> Result<Json<WikiPage>> {
-    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.page(id, version, Sight::All).await?))
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    let mut page = wiki.page(id, version, Sight::All).await?;
+    if as_text {
+        page = wiki.with_blocks_as_text(page).await;
+    }
+    Ok(Json(here.shown(&wiki, page, &me).await))
+}
+
+/// Where whoever looks is, for times.
+#[derive(Deserialize)]
+struct Here {
+    time_zone: Option<String>,
+}
+
+impl Here {
+    /// The page with what it shows from the databases between its words.
+    async fn shown(self, wiki: &Wiki, page: WikiPage, me: &SignedIn) -> WikiPage {
+        wiki.with_values(page, Some(me.person_id), self.time_zone).await
+    }
+}
+
+/// What the block of data in a line of a page shows, after doing what somebody has pressed there.
+async fn look(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path((of, page, line)): Path<(Audience, Uuid, u32)>,
+    Body(touch): Body<Touch>,
+) -> Result<Json<Look>> {
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    Ok(Json(wiki.look(page, line, touch, Some(me.person_id)).await?))
 }
 
 async fn save(
     State(wikis): State<Wikis>,
     State(home): State<Home>,
     me: SignedIn,
+    Query(here): Query<Here>,
     Body(change): Body<SaveWikiPage>,
 ) -> Result<Json<SavedWikiPage>> {
-    Ok(Json(wikis.of(change.of, me.user_id, me.person_id).await?.save(&person(&home, &me).await?, &change).await?))
+    let wiki = wikis.of(change.of, me.user_id, me.person_id).await?;
+    let SavedWikiPage { page, both } = wiki.save(&person(&home, &me).await?, &change).await?;
+    Ok(Json(SavedWikiPage { page: here.shown(&wiki, page, &me).await, both }))
 }
 
 /// What this person can give instructions for, besides everything.
@@ -194,19 +232,23 @@ async fn go_back(
     State(home): State<Home>,
     me: SignedIn,
     Path((of, id, version)): Path<(Audience, Uuid, u32)>,
+    Query(here): Query<Here>,
 ) -> Result<Json<WikiPage>> {
-    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.go_back(&person(&home, &me).await?, id, version).await?))
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    let page = wiki.go_back(&person(&home, &me).await?, id, version).await?;
+    Ok(Json(here.shown(&wiki, page, &me).await))
 }
 
 async fn settle(
     State(wikis): State<Wikis>,
     State(home): State<Home>,
     me: SignedIn,
+    Query(here): Query<Here>,
     Body(SettleWiki { of, page, right, wrong }): Body<SettleWiki>,
 ) -> Result<Json<WikiPage>> {
-    Ok(Json(
-        wikis.of(of, me.user_id, me.person_id).await?.settle(&person(&home, &me).await?, page, right, wrong).await?,
-    ))
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    let page = wiki.settle(&person(&home, &me).await?, page, right, wrong).await?;
+    Ok(Json(here.shown(&wiki, page, &me).await))
 }
 
 #[derive(Deserialize)]

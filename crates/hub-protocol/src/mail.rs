@@ -276,6 +276,9 @@ pub struct ThreadLine {
     pub at: Timestamp,
     pub mails: u32,
     pub unread: bool,
+    /// The assistant has marked it as read, and nobody has opened it since.
+    #[serde(default)]
+    pub read_by_assistant: bool,
     pub flagged: bool,
     pub has_files: bool,
     pub kind: Kind,
@@ -608,7 +611,7 @@ pub struct FileLook {
 }
 
 /// Does something with conversations, by their ids or by those of mails in them. Each of these can be undone with another
-/// one.
+/// one. Whether something is read is up to each mail, so with the id of a mail only that one is marked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeThreads {
     pub threads: Vec<Uuid>,

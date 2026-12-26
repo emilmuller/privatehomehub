@@ -10,18 +10,19 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_index::{Audience, Index, Key, OPEN, OUTSIDE, Part, Source, Thing, version_from};
+use hub_protocol::wiki_data::LiveBlock;
 use uuid::Uuid;
 
 use crate::{
     Inner, Wiki, Wikis,
     page::{Line, PageRow, Seen, Sight, Source as From},
-    text::{heading, without_links},
+    text::{heading, without_links, without_values},
 };
 
 pub const PAGES: &str = "wiki";
 pub const MEMOS: &str = "memos";
 /// Another one has all pages read again, after a change to [`Found::thing`].
-const VERSION: &str = "2";
+const VERSION: &str = "3";
 
 /// Lets everything be found that is in one of the wikis.
 pub fn add_to(index: &Index, wikis: &Wikis) {
@@ -89,8 +90,10 @@ impl Found {
                 let name = level.map(|level| without_links(line.text[level..].trim()));
                 parts.push(Part { name, id: Some(self.row.id), ..Part::default() });
             }
-            if let Some(part) = parts.last_mut().filter(|_| level.is_none()) {
-                part.text += &without_links(&line.text);
+            // A query says how to find something, and nobody searches for that.
+            let is_live = LiveBlock::read(&line.text).is_some();
+            if let Some(part) = parts.last_mut().filter(|_| level.is_none() && !is_live) {
+                part.text += &without_links(&without_values(&line.text));
                 part.text.push('\n');
             }
         }

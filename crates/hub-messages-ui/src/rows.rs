@@ -2,12 +2,13 @@
 //! nothing, so it can be tested without a window.
 
 use gpui_kit::SharedString;
-use hub_app::words::length;
-use hub_chat_ui::{days::day_name, written::in_words};
+use hub_app::words::{capital, day_name, length};
+use hub_chat_ui::written::in_words;
 use hub_client::{
     messenger::{Address, AiMark, Body, CallEnd, ChatKind, ChatView, Delivery, Event, Kept, Message},
     protocol::HubKey,
 };
+use hub_ui::Region;
 use jiff::{SignedDuration, ZonedDateTime, tz::TimeZone};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
@@ -75,8 +76,15 @@ impl Row {
 }
 
 /// `new_after` is the number of the last letter that had been seen when the chat was opened.
-pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: &ZonedDateTime) -> Vec<Row> {
+pub fn rows(
+    chat: &ChatView,
+    writers: Vec<Writer>,
+    new_after: Option<i64>,
+    now: &ZonedDateTime,
+    region: &Region,
+) -> Vec<Row> {
     let zone = now.time_zone();
+    let time = |message: &Message| region.time(zone.to_datetime(message.at).time());
     let mut rows = vec![Row::Beginning];
     let mut day = None;
     let mut is_new = false;
@@ -100,7 +108,7 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
                 continue;
             }
             _ if is_aside(message) => {
-                let time = message.at.to_zoned_datetime(zone.clone()).strftime("%H:%M");
+                let time = time(message);
                 rows.extend(call_in_words(message).map(|(_, words)| Row::Happened(format!("{words} · {time}").into())));
                 continue;
             }
@@ -135,7 +143,7 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
         let goes_on = messages.get(index + 1).is_some_and(|next| {
             is_said(next) && is_same_day(message.at, next.at, zone) && next.at.duration_since(message.at) < SAME_BREATH
         });
-        let time: SharedString = message.at.to_zoned_datetime(zone.clone()).strftime("%H:%M").to_string().into();
+        let time = SharedString::from(time(message));
         let note = match word {
             Some(word) if closes || matches!(delivery, Some(Delivery::Failed)) => {
                 Some(format!("{time} · {word}").into())
@@ -216,12 +224,11 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
             let person = call(changed, name);
             capital(&format!("{person} {} using a new safety number after a password reset", is(&person)))
         }
+        Event::NotAllowed { .. } => {
+            format!("{who} changed this chat without permission. It's restored automatically when an admin is online")
+        }
         Event::Unknown(_) => return None,
     })
-}
-
-fn capital(text: &str) -> String {
-    hub_app::words::capital(text)
 }
 
 /// Over a message, and before it in a list.
@@ -255,7 +262,8 @@ pub fn last_words(chat: &ChatView) -> Option<String> {
 /// One line that stands for a message, for lists and quotes.
 pub fn in_short(message: &Message) -> String {
     match &message.body {
-        Body::Text { text, files, .. } if text.trim().is_empty() => match files.as_slice() {
+        Body::Text { text, files, unknown, .. } if text.trim().is_empty() => match files.as_slice() {
+            [] => in_words(unknown.first().map_or("", String::as_str)),
             [file] if file.is_picture() => "📷 Photo".into(),
             [file] if file.is_video() => "🎬 Video".into(),
             [file] if file.is_voice() => match file.seconds {
@@ -273,7 +281,8 @@ pub fn in_short(message: &Message) -> String {
         Body::Location { .. } => "📍 Live location".into(),
         Body::Call { .. } => call_in_words(message).map(|(_, words)| words).unwrap_or_default(),
         Body::TakenBack => "Deleted message".into(),
-        Body::Unreadable => "Unsupported message".into(),
+        Body::Unreadable => "Unreadable message".into(),
+        Body::Unknown => "Unsupported message".into(),
         Body::Event(_) => String::new(),
     }
 }
@@ -367,6 +376,7 @@ mod tests {
             answer: None,
             reactions: vec![],
             kept: vec![],
+            unknown: vec![],
             delivery: Delivery::Read,
         }
     }
@@ -393,8 +403,6 @@ mod tests {
             members: vec![member(1), member(0)],
             homes: vec![],
             link: None,
-            group: None,
-            guest_of: None,
             messages: messages.into(),
             forgotten: vec![],
             growing: vec![],
@@ -403,6 +411,7 @@ mod tests {
             options: Default::default(),
             gone: false,
             is_new: false,
+            has_other_rules: false,
             keeper: address(0).home,
             waits_for: None,
             at: jiff::Timestamp::UNIX_EPOCH,
@@ -446,7 +455,7 @@ mod tests {
         ]);
         let writers = vec![Writer { person: None, name: "Alice".into(), home: None, is_ai: false }];
         assert_eq!(
-            in_words(&rows(&chat, writers, Some(6), &now)),
+            in_words(&rows(&chat, writers, Some(6), &now, &Region::from_locale("nb-NO"))),
             [
                 "beginning",
                 "— Yesterday",
@@ -474,7 +483,7 @@ mod tests {
             message(4, 1, "22T09:30", text("And bread")),
         ]);
         assert_eq!(
-            in_words(&rows(&chat, Vec::new(), None, &now))[2..],
+            in_words(&rows(&chat, Vec::new(), None, &now, &Region::from_locale("nb-NO")))[2..],
             [
                 "named alone Milk?",
                 // How far one's own message has come is always there.
