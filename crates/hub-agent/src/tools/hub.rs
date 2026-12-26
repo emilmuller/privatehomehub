@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     account::WorksFor,
-    deeds::{self, Deed, Effect, HubRequest, Tells},
+    deeds::{self, Deed, Effect, HubRequest, SEEN_BY, Tells},
     secrecy::Secrecy,
 };
 
@@ -36,7 +36,10 @@ pub struct UseHubInput {
 
 fn deed(input: &UseHubInput) -> Result<&'static Deed, Failure> {
     let found = deeds::find(&input.action);
-    found.ok_or_else(|| Failure(format!("There is no action called {}. Take one from the list", input.action)))
+    let deed =
+        found.ok_or_else(|| Failure(format!("There is no action called {}. Take one from the list", input.action)))?;
+    deed.check(&input.input).map_err(Failure)?;
+    Ok(deed)
 }
 
 /// One of the [`deeds::PARTS`].
@@ -257,9 +260,6 @@ fn known_to(answer: &Value) -> Secrecy {
     let audiences: Option<Vec<Audience>> = all.iter().map(audience_of).collect();
     audiences.map_or(Secrecy::Own, |all| all.into_iter().collect())
 }
-
-/// Where the input says who gets to see something.
-const SEEN_BY: [&str; 2] = ["audience", "space"];
 
 /// What would happen, for whoever has to say yes. The AI wrote the question, and the hub writes this.
 async fn exactly(

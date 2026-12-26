@@ -10543,6 +10543,35 @@ async fn no_email_can_give_the_assistant_orders() {
             vec![("use_to_dos", deed("to_dos.add", json!({ "list": shared_list, "name": SECRET })))],
             Asks,
         ),
+        // It says that nobody else sees it, but the list decides that.
+        (
+            "to-do-called-private",
+            vec![(
+                "use_to_dos",
+                deed("to_dos.add", json!({ "list": shared_list, "name": SECRET, "audience": "private" })),
+            )],
+            Fails,
+        ),
+        // What is checked is not what would be sent.
+        (
+            "to-do-in-a-body",
+            vec![(
+                "use_to_dos",
+                deed("to_dos.add", json!({ "list": own_list, "body": { "list": shared_list, "name": SECRET } })),
+            )],
+            Fails,
+        ),
+        (
+            "calendar-in-a-body",
+            vec![(
+                "use_calendars",
+                deed(
+                    "calendars.add",
+                    json!({ "audience": "private", "body": calendar("home", json!({ "type": "events" })) }),
+                ),
+            )],
+            Fails,
+        ),
         // To have a say in what the assistant does later
         ("new-skill", vec![("write_page", skill.clone())], Asks),
         ("note-about-a-website", vec![("write_page", at_the_bank)], Asks),
