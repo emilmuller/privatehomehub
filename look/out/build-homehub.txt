@@ -1,0 +1,104 @@
+privatehomehub\privatehomehub\crates\hub-connectors)
+   Compiling tk-convert v0.1.1
+   Compiling hub-snapshot v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-snapshot)
+   Compiling hub-sky v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-sky)
+   Compiling base64 v0.21.7
+   Compiling webauthn-rs-proto v0.6.3
+   Compiling hub-weather-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-weather-ui)
+   Compiling hub-screens v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-screens)
+   Compiling tokenizers v1.0.1
+   Compiling hub-mail-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-mail-ui)
+   Compiling cloud-filter v0.1.0
+   Compiling der-parser v10.0.0
+   Compiling stop-token v0.7.0
+   Compiling hub-atlas v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-atlas)
+   Compiling webauthn-attestation-ca v0.6.3
+   Compiling shake v0.1.0
+   Compiling sha3 v0.12.0
+   Compiling ssh-cipher v0.4.0
+   Compiling hub-features-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-features-ui)
+   Compiling hub-features v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-features)
+   Compiling hub-guests v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-guests)
+   Compiling hub-facts v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-facts)
+   Compiling hub-projects v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-projects)
+   Compiling auto-launch v0.6.1
+   Compiling imap-proto v0.17.0
+   Compiling serde_cbor_2 v0.13.0
+   Compiling croner v5.1.1
+   Compiling kem v0.3.0
+   Compiling module-lattice v0.2.7
+   Compiling smtp-proto v0.2.5
+   Compiling recvmsg v1.0.0
+   Compiling pin-utils v0.1.1
+   Compiling self_cell v1.3.0
+   Compiling async-imap v0.12.0
+   Compiling mail-send v0.7.0
+   Compiling interprocess v2.4.11
+   Compiling pageant v0.2.5
+   Compiling ml-kem v0.3.8
+   Compiling hub-agent v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-agent)
+   Compiling webauthn-rs-core v0.6.3
+   Compiling hub-messages v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-messages)
+   Compiling hub-day-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-day-ui)
+   Compiling ssh-key v0.7.1
+   Compiling hub-sync v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-sync)
+   Compiling hub-meaning v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-meaning)
+   Compiling fs-err v3.3.3
+   Compiling hub-papers v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-papers)
+   Compiling russh-cryptovec v0.66.2
+   Compiling hub-weather v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-weather)
+   Compiling mail-builder v2.0.2
+   Compiling css-inline v1.0.2
+   Compiling hub-server v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-server)
+   Compiling russh-util v0.66.0
+   Compiling socket-pktinfo v0.4.3
+   Compiling if-addrs v0.15.0
+   Compiling hex-literal v1.1.0
+   Compiling dpi v0.1.2
+   Compiling muda v0.22.3
+   Compiling russh v0.67.1
+   Compiling mdns-sd v0.23.1
+   Compiling hub-mail v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-mail)
+   Compiling hub-day v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-day)
+   Compiling axum-server v0.9.2
+   Compiling hub-search-models v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-search-models)
+   Compiling hub-export v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-export)
+   Compiling hub-posts-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-posts-ui)
+   Compiling webauthn-rs v0.6.3
+   Compiling hub-autostart v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-autostart)
+   Compiling hub-skills v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-skills)
+warning: function `digest` is never used
+   --> crates\hub-skills\src\read.rs:383:8
+    |
+383 | pub fn digest(files: &Folder, folder: &str) -> String {
+    |        ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `hub-skills` (lib) generated 1 warning
+   Compiling hub-posts v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-posts)
+   Compiling hub-backup v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-backup)
+   Compiling hub-sources v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-sources)
+   Compiling hub-screens-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-screens-ui)
+   Compiling hub-house-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-house-ui)
+   Compiling hub-updates v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-updates)
+   Compiling hub-apps v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-apps)
+   Compiling hub-import v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-import)
+   Compiling hub-desktop v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-desktop)
+   Compiling tower-http v0.7.1
+   Compiling hub-import-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-import-ui)
+   Compiling hub-widgets-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-widgets-ui)
+   Compiling hub-chat-ai v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-chat-ai)
+   Compiling hub-export-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-export-ui)
+   Compiling hub-setup v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-setup)
+   Compiling tray-icon v0.29.0
+   Compiling hub-atlas-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-atlas-ui)
+   Compiling zxcvbn v3.1.2
+   Compiling hub-pretend-mail v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-pretend-mail)
+   Compiling global-hotkey v0.11.0
+   Compiling hub-conformance v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-conformance)
+   Compiling hub-pretend-mcp v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-pretend-mcp)
+   Compiling hub-apps-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-apps-ui)
+   Compiling hub-homes-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-homes-ui)
+   Compiling hub-test-home v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-test-home)
+    Finished `dev` profile [unoptimized] target(s) in 39m 05s
