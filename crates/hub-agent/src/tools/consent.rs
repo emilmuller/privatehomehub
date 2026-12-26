@@ -161,7 +161,7 @@ fn seen_by(account: &Account, spot: &Spot) -> Option<Vec<Uuid>> {
         Spot::There(Audience::Home) => None,
         Spot::There(Audience::Private) => Some(Vec::new()),
         Spot::There(Audience::Circle(id)) => account.groups.get(*id).map(|group| group.people),
-        Spot::New(others) => Some(others.clone()),
+        Spot::New(chosen) => Some(account.groups.people(chosen)),
     }
 }
 

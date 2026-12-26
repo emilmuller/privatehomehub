@@ -17,7 +17,6 @@ mod leaves;
 mod lock;
 mod menus;
 mod pages;
-mod passkeys;
 mod pill;
 mod remember;
 mod screenshots;

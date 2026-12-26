@@ -2354,8 +2354,20 @@ fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> 
                 "You sign in yourself. Your hub remembers the steps for next time, but not your password or codes.";
             (Icon::Lock, words.into())
         }
-        TheirPart::Secrets => (Icon::Lock, "Your hub fills in the rest, and you enter your password yourself.".into()),
-        TheirPart::Approval => (Icon::Phone, "Your hub fills in everything, and you approve it on your phone.".into()),
+        TheirPart::Secrets => {
+            let words =
+                "Your hub repeats the steps from last time. You do the rest, such as entering a password or code.";
+            (Icon::Lock, words.into())
+        }
+        TheirPart::Passkey => {
+            let words = "Your hub repeats the steps from last time. You confirm with your passkey.";
+            (Icon::Key, words.into())
+        }
+        TheirPart::Approval => {
+            let words = "Your hub repeats the steps from last time. You may have to approve it, such as in an app on \
+                         your phone.";
+            (Icon::Repeat, words.into())
+        }
     });
     if !sign_in.through.is_empty() {
         let words = format!("The website uses {} to check who you are.", sign_in.through.join(" and "));

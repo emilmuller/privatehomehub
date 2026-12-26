@@ -142,7 +142,7 @@ pub use effects::{
 };
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, emoji_row, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
-pub use faces::{Face, Faces};
+pub use faces::{Face, Faces, Wanted};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use flyout::{Flyout, flyout};
@@ -207,7 +207,7 @@ pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use settle::{Settles, Settling, settling};
 pub use shelf::{Shelf, Wide, shelf, stand};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
-pub use sign::Sign;
+pub use sign::{OneOfTwo, Sign};
 pub use slider::Slider;
 pub use smooth::{JustClosed, Smooth, smooth};
 pub use spring::{Spring, Springs};

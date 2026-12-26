@@ -30,8 +30,8 @@ use crate::{
     printed::{Copy, Printed},
 };
 
-const USUAL: u64 = 120;
-const LONGEST: u64 = 1800;
+pub const USUAL: u64 = 120;
+pub const LONGEST: u64 = 1800;
 /// How long to look at something that begins in the background, and how long it has to be quiet to be done with that.
 const BEGINNING: Duration = Duration::from_secs(6);
 const QUIET: Duration = Duration::from_millis(1500);

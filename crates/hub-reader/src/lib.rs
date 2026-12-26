@@ -82,8 +82,8 @@ impl Kind {
         Some(match ending.as_str() {
             "pdf" => Self::Pdf,
             "eml" => Self::Mail,
-            "docx" | "docm" | "dotx" => Self::Word,
-            "pptx" | "pptm" | "ppsx" => Self::Slides,
+            "docx" | "docm" | "dotx" | "doc" | "dot" | "rtf" => Self::Word,
+            "pptx" | "pptm" | "ppsx" | "ppt" | "pps" | "pot" => Self::Slides,
             "odt" | "odp" => Self::OpenDocument,
             "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => Self::Sheets,
             "epub" => Self::Book,
@@ -95,6 +95,8 @@ impl Kind {
             _ if mime == "message/rfc822" => Self::Mail,
             _ if mime == "application/epub+zip" => Self::Book,
             _ if mime == "text/html" => Self::Web,
+            _ if ["application/msword", "application/rtf", "text/rtf"].contains(&mime) => Self::Word,
+            _ if mime == "application/vnd.ms-powerpoint" => Self::Slides,
             // Drawings are text only to a computer.
             _ if mime.starts_with("image/svg") => return None,
             _ if mime.starts_with("image/") => Self::Picture,
@@ -265,6 +267,20 @@ mod tests {
         assert!(pages[0].text.contains("Skolen post@skolen.example") && pages[0].text.ends_with("Vi drar på tur."));
         assert_eq!(pages.len(), 1);
         assert_eq!(inside("Tur.eml", mail.as_bytes()), [("liste.txt".into(), vec![1], String::new())]);
+    }
+
+    #[test]
+    fn rich_text_and_old_endings() {
+        let rich = b"{\\rtf1\\ansi\\ansicpg1252 {\\b Leiekontrakt}\\par Husleien er 9\\~000 kr p\\'e5 forskudd.\\par}";
+        assert_eq!(text("Kontrakt.rtf", rich)[0].text, "Leiekontrakt\nHusleien er 9\u{a0}000 kr på forskudd.");
+        // Programs give old endings to newer things.
+        assert_eq!(text("Kontrakt.doc", rich), text("Kontrakt.rtf", rich));
+        let document = b"<w:d xmlns:w='w'><w:p><w:t>Hei</w:t></w:p></w:d>";
+        let document = office::tests::archive(&[("word/document.xml", document)]);
+        assert_eq!(text("Hei.doc", &document)[0].text, "Hei");
+        let broken = [&[0xd0, 0xcf, 0x11, 0xe0][..], b"nothing"].concat();
+        assert!(matches!(read("Hei.doc", "", &broken, None), Err(ReadError::Damaged)));
+        assert!(matches!(read("Hei.ppt", "", &broken, None), Err(ReadError::Damaged)));
     }
 
     #[test]

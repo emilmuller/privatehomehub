@@ -1,4 +1,4 @@
-//! A clinic that only pretends, where people sign in by approving it in an app on their phone. So everything that the
+//! A clinic that only pretends, where people sign in by approving it in an app on their phone, or with a passkey. So everything that the
 //! assistant does behind such a sign-in can be looked at without anybody's real account.
 //!
 //! It is two websites, as in real life: the clinic, and the service where people prove who they are.
@@ -110,20 +110,27 @@ fn identity() -> String {
     format!(
         r#"<!doctype html><title>Pretend ID</title>{STYLE}<style>
             body {{ background: #ece9f6 }} header, button {{ --c: #4b3aa8 }} header {{ color: var(--c) }}
-            button {{ background: var(--c) }} .box {{ max-width: 420px; margin: 0 auto; gap: 14px; padding: 32px }}
+            button {{ background: var(--c) }} .other {{ margin: 0; color: var(--c); background: none }} .box {{ max-width: 420px; margin: 0 auto; gap: 14px; padding: 32px }}
             input {{ width: 100%; margin-top: 6px; padding: 12px 16px; font: inherit; border: 1px solid #bbb; border-radius: 12px }}
             .ring {{ width: 56px; height: 56px; margin: 8px auto; border: 5px solid #4b3aa830; border-top-color: #4b3aa8;
                 border-radius: 50%; animation: turn 1s linear infinite }} @keyframes turn {{ to {{ rotate: 1turn }} }}
             </style><header>Pretend ID</header><main><div class=box id=box>
             <h1>Who are you?</h1><label>National identity number<input id=who inputmode=numeric autofocus></label>
-            <button id=next>Next</button></div></main><script>
+            <button id=next>Next</button><button id=key class=other>Use a passkey</button></div></main><script>
+            const there = '{there}in';
             next.onclick = () => {{
                 if (!who.value) return;
                 box.innerHTML = '<h1>Approve in your app</h1><p>Open Pretend ID on your phone and approve.</p><div class=ring></div>';
-                setTimeout(() => location.href = '{}in', {PHONE});
+                setTimeout(() => location.href = there, {PHONE});
+            }};
+            key.onclick = async () => {{
+                try {{
+                    await navigator.credentials.get({{ publicKey: {{ challenge: crypto.getRandomValues(new Uint8Array(32)) }} }});
+                    location.href = there;
+                }} catch {{ key.textContent = 'There is no passkey here'; }}
             }};
             who.onkeydown = event => {{ if (event.key === 'Enter') next.click(); }};</script>"#,
-        at("clinic")
+        there = at("clinic")
     )
 }
 

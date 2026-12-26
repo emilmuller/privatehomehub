@@ -1344,6 +1344,8 @@ impl HubWindow {
                 set_window_face(name, *person, window, cx);
             }
             Sign::Emoji { emoji, .. } => set_window_emoji(emoji, window, cx),
+            // The system shows it too small for two faces.
+            Sign::Two(_) => set_window_icon(Icon::Named("group"), window, cx),
         }
         taskbar::follow_style(cx);
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {

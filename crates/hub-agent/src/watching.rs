@@ -103,6 +103,7 @@ fn pack(sight: Sight) -> Vec<u8> {
                 Progress::Done => SignInState::Done,
             },
         },
+        Sight::Passkey(ask) => BrowserNews::Passkey { ask },
         Sight::Gone => BrowserNews::Gone,
     };
     pack_news(&news)

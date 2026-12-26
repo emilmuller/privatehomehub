@@ -10,7 +10,7 @@ use gpui_kit::{
     Task, Window, canvas, div, img, px,
 };
 use hub_app::{Account, online};
-use hub_client::protocol::ai::browser::{BrowserNews, Glimpse, SignInState};
+use hub_client::protocol::ai::browser::{BrowserNews, Glimpse, PasskeyAsk, SignInState};
 use hub_ui::{
     ActiveStyle, AssistantIcon, Icon, StyledText, dialog_content, high,
     motion::{MOVES, Moves as _},
@@ -32,6 +32,11 @@ const LARGE: f32 = 1080.;
 pub struct Gone;
 
 impl EventEmitter<Gone> for Watch {}
+
+/// The website asks for a passkey of whoever uses the page.
+pub struct AsksPasskey(pub PasskeyAsk);
+
+impl EventEmitter<AsksPasskey> for Watch {}
 
 /// The page itself. It fills the room that it gets.
 pub struct Watch {
@@ -154,6 +159,7 @@ impl Watch {
             }
             // The last picture stays until another one comes.
             BrowserNews::Gone => cx.emit(Gone),
+            BrowserNews::Passkey { ask } => cx.emit(AsksPasskey(ask)),
             BrowserNews::Unknown => {}
         }
         cx.notify();

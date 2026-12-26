@@ -5,15 +5,16 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    TestHub, database, family_with_leo,
+    TestHub, connect, database, family_with_leo, form,
     friends::{until, upload},
-    refusal,
+    refusal, role,
 };
 use futures::{Stream, StreamExt};
 use hub_client::{
-    Session,
+    Hub as FoundHub, Session,
     protocol::{
-        Audience, ChangeFile, Changed, Circle, Destination, NewAlbum, NewFolder, NewPlace, ProblemCode, SavePlace,
+        Audience, ChangeFile, Changed, Chosen, Circle, Destination, HubLink, NewAlbum, NewFolder, NewPlace,
+        ProblemCode, SavePlace,
         calendar::*,
         changes::Change,
         contacts::Contact,
@@ -326,6 +327,92 @@ async fn a_deleted_group_can_be_restored() {
     assert!(sees_calendar(&anna, trips.id).await);
     assert_eq!(anna.file(map.id).await.unwrap().name, "map.txt");
     drop(hub);
+}
+
+fn chosen(groups: &[Uuid], people: &[Uuid]) -> Chosen {
+    Chosen { groups: groups.iter().copied().collect(), people: people.iter().copied().collect() }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn groups_and_people_share_something_together() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let ida = emil.add_person("Ida").await.unwrap();
+    let link: HubLink = emil.invite(ida.id, false).await.unwrap().link.parse().unwrap();
+    let ida = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("ida", "Ida", "red kites")).await.unwrap();
+    let [emil_id, anna_id, leo_id, ida_id] =
+        [person(&emil).await, person(&anna).await, person(&leo).await, person(&ida).await];
+    let football = emil.choose_people(Some("Football".into()), vec![leo_id]).await.unwrap().id;
+    let parents = emil.choose_people(Some("Parents".into()), vec![anna_id]).await.unwrap().id;
+
+    // Emil is in the group already, and so is Leo.
+    let together = emil.choose(chosen(&[football], &[emil_id, leo_id, anna_id])).await.unwrap();
+    let everyone = |mut people: Vec<Uuid>| {
+        people.sort();
+        people
+    };
+    assert_eq!((together.name.as_ref(), &together.groups, &together.besides), (None, &vec![football], &vec![anna_id]));
+    assert_eq!(together.people, everyone(vec![emil_id, leo_id, anna_id]));
+    assert_eq!(leo.choose(chosen(&[football], &[anna_id])).await.unwrap().id, together.id, "there is only one of it");
+    assert_eq!(emil.choose(chosen(&[football], &[leo_id])).await.unwrap().id, football, "this is only the group");
+    let people = emil.choose_people(None, vec![anna_id, leo_id]).await.unwrap();
+    assert_ne!(people.id, together.id, "these stay the same whoever joins the group");
+
+    // Anna sees who is in it, and does not learn that they are a group.
+    let of_anna = anna.circles().await.unwrap();
+    let as_anna = of_anna.iter().find(|circle| circle.id == together.id).unwrap();
+    assert_eq!((&as_anna.people, as_anna.groups.len(), as_anna.besides.len()), (&together.people, 0, 0));
+    assert!(as_anna.can_grow && !together.can_grow, "somebody can come in whom Anna has no say about");
+    assert!(!serde_json::to_string(&of_anna).unwrap().contains(&football.to_string()));
+    assert_eq!(refusal(anna.choose(chosen(&[football], &[])).await.unwrap_err()), ProblemCode::NotFound);
+
+    let of = Audience::Circle(together.id);
+    let songs = upload(&emil, of, "songs.txt", "Olé olé olé".as_bytes()).await;
+    assert_eq!(anna.file(songs.id).await.unwrap().space, of);
+    assert_eq!(leo.file(songs.id).await.unwrap().space, of);
+    assert_eq!(refusal(ida.file(songs.id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // Whoever comes into the group sees it from then on, and hears of it.
+    let mut to_ida = Box::pin(ida.changes());
+    quiet(&mut to_ida).await;
+    leo.change_circle(football, "Football".into(), vec![emil_id, leo_id, ida_id]).await.unwrap();
+    assert_eq!(hears_something(&mut to_ida, Duration::from_secs(5)).await, Some(Changed::EVERYTHING));
+    assert_eq!(ida.file(songs.id).await.unwrap().space, of);
+    assert_eq!(now_of(&anna, together.id).await.people.len(), 4);
+    // Whoever leaves does not, unless they are in it in another way.
+    leo.change_circle(football, "Football".into(), vec![leo_id, anna_id]).await.unwrap();
+    assert_eq!(refusal(ida.file(songs.id).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(emil.file(songs.id).await.unwrap_err()), ProblemCode::NotFound);
+    let as_leo = now_of(&leo, together.id).await;
+    assert_eq!((as_leo.groups, as_leo.besides), (vec![football], vec![anna_id]), "Anna was chosen herself, too");
+    leo.change_circle(football, "Football".into(), vec![leo_id, emil_id]).await.unwrap();
+    assert_eq!(anna.file(songs.id).await.unwrap().space, of);
+
+    // Two groups at once.
+    let both = emil.choose(chosen(&[football, parents], &[])).await.unwrap();
+    assert_eq!((both.groups.len(), both.besides.len()), (2, 0));
+    let as_anna = now_of(&anna, both.id).await;
+    assert_eq!((as_anna.groups, as_anna.besides), (vec![parents], everyone(vec![emil_id, leo_id])));
+
+    // Nobody loses what was shared with others when somebody deletes the group, also after it is gone for good.
+    leo.delete_circle(football).await.unwrap();
+    assert!(now_of(&emil, together.id).await.groups.is_empty());
+    assert!(!now_of(&anna, together.id).await.can_grow);
+    assert_eq!(leo.file(songs.id).await.unwrap().space, of);
+    let hub = hub.restart().await;
+    assert_eq!(leo.file(songs.id).await.unwrap().space, of);
+    let mut circles = connect(&role(hub.folder.path(), "circles", "hub_circles")).await;
+    let long_ago = sqlx::query("update circles set deleted_at = now() - interval '31 days' where id = $1");
+    long_ago.bind(football).execute(&mut circles).await.unwrap();
+    let _hub = hub.restart().await;
+    let is_gone = || async { leo.deleted_circles().await.unwrap().is_empty().then_some(()) };
+    until("the group to be gone", is_gone).await;
+    assert_eq!(now_of(&leo, together.id).await.people, everyone(vec![emil_id, leo_id, anna_id]));
+    assert_eq!(leo.file(songs.id).await.unwrap().space, of);
+}
+
+async fn now_of(session: &Session, id: Uuid) -> Circle {
+    session.circles().await.unwrap().into_iter().find(|circle| circle.id == id).unwrap()
 }
 
 fn picture(color: [u8; 3]) -> Vec<u8> {

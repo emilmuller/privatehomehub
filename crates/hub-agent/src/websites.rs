@@ -7,22 +7,25 @@
 //! own. That key is sealed with a secret from the hub's safe, so the database alone opens nothing.
 //!
 //! Many websites sign people out after a while. The hub remembers how they signed in, except for what only they know, and
-//! does those steps for them the next time, see [`WayIn`]. It begins when they say so and never by itself.
+//! does those steps for them the next time, see [`WayIn`]. It begins when they say so. Only where the website has asked
+//! nothing of them the last time, the hub signs in by itself, see [`Account::sign_in_alone`].
 
-use std::{io, sync::Arc};
+use std::{io, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use data_encoding::BASE64;
 use futures::future::BoxFuture;
-use hub_browser::{BrowserError, Keep, Profile, Progress, WayIn};
+use hub_browser::{BrowserError, Helps, Keep, Profile, Progress, WayIn};
 use hub_crypto::{locker::Locker, secret::random_bytes};
 use hub_protocol::ai::{
-    AiEvent, Answer, ChangeWebsite, Conversation, ConversationKind, SignIn, TheirPart, WaitsFor, Website, WebsiteRight,
+    AiEvent, Answer, BeginSignIn, ChangeWebsite, Conversation, ConversationKind, SignIn, TheirPart, WaitsFor, Website,
+    WebsiteRight,
 };
 use hub_safe::Safe;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use parking_lot::Mutex;
 use sqlx::PgPool;
+use tokio::sync::watch;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -34,6 +37,8 @@ const SECRET: &str = "browser";
 const WAY_IN: &[u8] = b"way in";
 /// Somebody who says that they are done right after the hub has seen it is right.
 const JUST_NOW: i64 = 60;
+/// So long the hub tries to sign in without them.
+const LONGEST_ALONE: Duration = Duration::from_secs(45);
 const ALL_RIGHTS: [WebsiteRight; 3] = [WebsiteRight::Visit, WebsiteRight::Book, WebsiteRight::Send];
 
 #[derive(Debug, thiserror::Error)]
@@ -173,10 +178,16 @@ impl Known {
         self.profile.sites.first().map(String::as_str).unwrap_or_default()
     }
 
+    /// Whether the hub can sign in without them, as far as anybody knows.
+    pub fn goes_alone(&self) -> bool {
+        self.way.as_ref().is_some_and(WayIn::goes_without_them)
+    }
+
     /// What there is to say when they have to sign in again.
     pub fn sign_in(&self, why: String) -> SignIn {
         let their_part = match &self.way {
             None => TheirPart::All,
+            Some(way) if way.asks_only_for_passkey() => TheirPart::Passkey,
             Some(way) if way.asks() => TheirPart::Secrets,
             Some(_) => TheirPart::Approval,
         };
@@ -365,9 +376,28 @@ impl Account {
     }
 
     /// Opens a page on which the person signs in. It belongs to a conversation with the id of the website, and only they see
-    /// it. The hub does the steps that it knows and notices when they are in, unless they want to do it all `by_hand`.
-    pub async fn begin_sign_in(self: &Arc<Self>, address: &str, call: Option<Uuid>, by_hand: bool) -> Result<Website> {
-        let address = complete(address).ok_or(WebsiteError::NoAddress)?;
+    /// it. The hub does the steps that it knows and notices when they are in, unless they want to do it all by hand.
+    pub async fn begin_sign_in(self: &Arc<Self>, begin: BeginSignIn) -> Result<Website> {
+        let helps = if begin.by_hand { Helps::Not } else { Helps::Along };
+        let (website, mut progress) = self.lead_in(begin, helps).await?;
+        let (account, id) = (self.clone(), website.id);
+        tokio::spawn(async move {
+            while progress.changed().await.is_ok() {
+                if *progress.borrow_and_update() != Progress::Done {
+                    continue;
+                }
+                if let Err(error) = account.end_sign_in(id).await {
+                    tracing::info!("They have to say themselves that they are signed in: {error}");
+                }
+                return;
+            }
+        });
+        Ok(website)
+    }
+
+    async fn lead_in(&self, begin: BeginSignIn, helps: Helps) -> Result<(Website, watch::Receiver<Progress>)> {
+        let BeginSignIn { address, call, has_passkeys, .. } = begin;
+        let address = complete(&address).ok_or(WebsiteError::NoAddress)?;
         let site = hub_sites::site(&address).ok_or(WebsiteError::NoAddress)?;
         let row = self.website_at(&site).await?;
         let (old, shown) = (row.as_ref().map(|row| row.id), row.as_ref().map(Row::shown));
@@ -394,28 +424,58 @@ impl Account {
             None => drop(self.signing_in.lock().remove(&known.id)),
         }
         let browsers = &self.hub.browsers;
-        let mut progress = {
+        let progress = {
             let tab = browsers.kept(known.id, &known.profile).await?;
             let mut tab = tab.lock().await;
             tab.set_private(false);
+            tab.let_passkeys(has_passkeys).await?;
             tab.go_to(&address).await?;
             tab.set_private(true);
             tab.view().sign_in()
         };
-        browsers.lead_in(known.id, known.way, !by_hand).await?;
-        let (account, id) = (self.clone(), known.id);
-        tokio::spawn(async move {
+        browsers.lead_in(known.id, known.way, helps).await?;
+        Ok((Website { address, ..website }, progress))
+    }
+
+    /// Signs in without them, if nothing was left for them to do the last time, such as where Google still knows them. As
+    /// soon as the website wants something from them, the hub stops, and they are asked from then on.
+    pub async fn sign_in_alone(self: &Arc<Self>, known: &Known) -> anyhow::Result<bool> {
+        if !known.goes_alone() || self.hub.browsers.current(known.id).await.is_some() {
+            return Ok(false);
+        }
+        let begin = BeginSignIn { address: known.address.clone(), ..BeginSignIn::default() };
+        let (_, mut progress) = self.lead_in(begin, Helps::Alone).await?;
+        let is_in = tokio::time::timeout(LONGEST_ALONE, async {
             while progress.changed().await.is_ok() {
-                if *progress.borrow_and_update() != Progress::Done {
-                    continue;
+                match *progress.borrow_and_update() {
+                    Progress::Done => return true,
+                    Progress::Theirs | Progress::Waits => return false,
+                    Progress::ByHand | Progress::Goes => {}
                 }
-                if let Err(error) = account.end_sign_in(id).await {
-                    tracing::info!("They have to say themselves that they are signed in: {error}");
-                }
-                return;
             }
+            false
         });
-        Ok(Website { address, ..website })
+        if is_in.await.unwrap_or_default() {
+            self.end_sign_in(known.id).await?;
+            return Ok(true);
+        }
+        let has_waited = *progress.borrow() == Progress::Waits;
+        let waits = match self.hub.browsers.current(known.id).await.filter(|_| has_waited) {
+            Some(tab) => tab.lock().await.address().await.ok(),
+            None => None,
+        };
+        self.hub.browsers.close(known.id).await;
+        if let Some(way) = known.way.clone() {
+            let way = self.sealed_way(&way.needs_them(waits.as_ref().map(|url| url.as_str())), &known.profile.key)?;
+            let asks = sqlx::query("update websites set way_in = $2 where id = $1").bind(known.id).bind(way);
+            asks.execute(&self.books.pool).await?;
+        }
+        Ok(false)
+    }
+
+    fn sealed_way(&self, way: &WayIn, key: &[u8; 32]) -> anyhow::Result<Vec<u8>> {
+        let way = Zeroizing::new(serde_json::to_vec(way).context("the way in can't be written")?);
+        Ok(Locker::new(key).seal(WAY_IN, &way))
     }
 
     /// They are signed in, so the AI can use the website as them from now on. The hub notices that by itself where it knows
@@ -440,8 +500,7 @@ impl Account {
             sites.extend(other.ok().flatten().filter(|other| !sites.contains(other)));
             way
         };
-        let way = way.as_ref().map(serde_json::to_vec).transpose().context("the way in can't be written")?;
-        let way = way.map(|way| Locker::new(&key).seal(WAY_IN, &Zeroizing::new(way)));
+        let way = way.map(|way| self.sealed_way(&way, &key)).transpose()?;
         browsers.close(id).await;
         browsers.note(id).await;
         let done = "update websites set sites = $2, signed_in_at = now(), way_in = coalesce($3, way_in) where id = $1

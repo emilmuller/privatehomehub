@@ -2,18 +2,20 @@
 //! shared with it, wherever in the app that is.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ClickEvent, Context, Entity, SharedString, Subscription, Window, div, px};
+use gpui_kit::{
+    Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, SharedString, Subscription, Window, div, px,
+};
 use hub_app::{
-    Account, Circles, GroupPicture, GroupPictures, HomePeople, InTab, Loaded, Sign, Thing, edit_group, group_deeds,
-    group_face, group_sign, seen_by, show, who_can_see,
+    Account, Circles, GroupPicture, GroupPictures, HomePeople, InTab, Loaded, Sign, Thing, edit_group, faces,
+    group_deeds, group_face, group_sign, seen_by, seen_by_members, show, who_can_see,
 };
 use hub_calendar_ui::{With, new_event_for, next_in};
 use hub_client::protocol::{Audience, Circle, wiki::WikiCard};
 use hub_files_ui::{Shown, ask_and_upload_for, drop_for, files_in, photos_in, show_files};
 use hub_messages_ui::{GroupTalk, message_group};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Changeable, FormGroup, GROUP, Icon, Link, Notice, PAGE_EDGE, Scrolls,
-    StyledText, Tone, Toolbar, form_block, high, menu, screen_about, smooth,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Changeable, FormGroup, FormOption, GROUP, Icon, Link, Notice,
+    PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, form_block, high, menu, screen_about, smooth,
 };
 use uuid::Uuid;
 
@@ -33,7 +35,7 @@ pub fn from_key(key: &str) -> Option<Uuid> {
 
 fn known(id: Uuid, cx: &App) -> (String, SharedString, Sign) {
     let name = if Circles::get(id, cx).is_some() { seen_by(Audience::Circle(id), cx) } else { "Group".into() };
-    let sign = group_sign(id, cx).unwrap_or(Icon::Named("group").into());
+    let sign = group_sign(id, cx);
     (format!("{}:{KEY}{id}", PEOPLE.id), name, sign)
 }
 
@@ -163,6 +165,21 @@ impl Group {
     }
 }
 
+/// What is shared with this group and with others at the same time. It is not among what the group has.
+fn with_others(id: Uuid, cx: &App) -> Option<impl IntoElement + use<>> {
+    let all: Vec<&Circle> = Circles::all(cx).iter().filter(|circle| circle.groups.contains(&id)).collect();
+    let rows = all.iter().map(|circle| {
+        let of = Audience::Circle(circle.id);
+        FormOption::new(ElementId::Uuid(circle.id), seen_by(of, cx))
+            .icon(Icon::Named("folder"), cx)
+            .text(seen_by_members(of, cx).unwrap_or_default())
+            .children(faces(of, 22., cx.style().colors.card, cx))
+            .on_click(move |_, _, cx| show_files(of, cx))
+    });
+    let rows: Vec<_> = rows.collect();
+    (!rows.is_empty()).then(|| FormGroup::new().title("Shared with this group and others").children(rows))
+}
+
 /// Explains how something gets here, for a group that has none of it yet.
 fn how_to(words: &'static str, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
@@ -209,6 +226,7 @@ impl Render for Group {
                     .child(part("Chat", None, smooth("talk").child(self.talk.clone()).into_any_element()))
                     .child(part("Files", Some(all), smooth("files").child(files).into_any_element()))
                     .child(part("Photos", None, smooth("photos").child(photos).into_any_element()))
+                    .child(smooth("others").in_gap(px(28.)).children(with_others(self.id, cx)))
                     .child(smooth("next").child(self.next.clone()))
                     .child(smooth("wiki").in_gap(px(28.)).children(pages))
                     .into_any_element()
