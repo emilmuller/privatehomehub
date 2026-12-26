@@ -387,6 +387,9 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You sort the new mail of one person") {
         return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };
     }
+    if is_told("You look at emails that one person has sent") {
+        return Say { calls: vec![("check_sent", mail::checked(&question))], ..Say::default() };
+    }
     if is_told("You read one conversation from a person's mail") {
         return Say { calls: vec![("note_down", mail::noted(&question))], ..Say::default() };
     }

@@ -290,6 +290,7 @@ impl MailPage {
             };
             let open = this.open.as_ref().filter(|_| this.writing.is_none()).map(|open| open.read(cx).id);
             let says_to_answer = this.here != Here::In(Place::ToAnswer);
+            let is_awaiting = this.here == Here::In(Place::Awaiting);
             let known = this.list.ready().map_or(0, Vec::len);
             if range.end + 12 > known {
                 this.load_more(cx);
@@ -303,7 +304,7 @@ impl MailPage {
                 let is_open = this.chosen.is_empty() && open == Some(line.id);
                 let labels = labels.iter().filter(|label| line.labels.contains(&label.id) && Some(label.id) != here);
                 let labels: Vec<&Label> = labels.collect();
-                let look = lines::Look { mine: &mine, labels: &labels, is_chosen, says_to_answer };
+                let look = lines::Look { mine: &mine, labels: &labels, is_chosen, says_to_answer, is_awaiting };
                 let is_here = is_open || is_chosen;
                 let row = main_row(is_here, cx, |cx| this.row(line, &look, is_here, &now, cx));
                 this.placed(line.id, row)

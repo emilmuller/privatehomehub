@@ -7,7 +7,7 @@ use hub_protocol::{
     mail::{
         AboutAddress, Author, Away, Change, Counts, Did, Doubt, Draft, DraftContent, DraftState, Erase, FindNews,
         FindThreads, Folder, FolderRole, Kind, Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Original,
-        Party, Place, Tells, Thread, ThreadLine, Threads, ToDo,
+        Party, Place, Reminder, Tells, Thread, ThreadLine, Threads, ToDo,
     },
 };
 use hub_search::Folded;
@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::{
     MailError, Reader, Result,
     asked::{Asked, Wanted},
+    awaiting,
     care::{labels_of_service, put_label},
     codes::code_in,
     content::{Content, READING, Stop, bare_subject},
@@ -106,9 +107,10 @@ pub struct MailboxRow {
     pub away: Option<Json<Away>>,
     pub loads_pictures: bool,
     pub syncs_drafts: bool,
+    pub follows_up: bool,
 }
 
-const MAILBOX: &str = "id, address, name, signature, access, away, loads_pictures, syncs_drafts";
+const MAILBOX: &str = "id, address, name, signature, access, away, loads_pictures, syncs_drafts, follows_up";
 
 impl MailboxRow {
     pub fn access(&self) -> MailAccess {
@@ -198,6 +200,9 @@ struct ThreadRow {
     to_do: Option<String>,
     due: Option<SqlDate>,
     is_done: bool,
+    remind_at: Option<SqlTimestamp>,
+    is_overdue: bool,
+    awaits: Option<String>,
 }
 
 /// Whether somebody waits to hear whether the person comes to something.
@@ -215,6 +220,7 @@ const THREAD: &str = concat!(
     "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gist, t.to_remember, t.mails, t.unread, t.flagged,
      t.has_files, t.folders, t.labels, t.snoozed_until, t.back_at is not null as is_back, t.muted, t.is_doubtful,
      (select id from rules where id = t.rule) as rule, t.to_do, t.due, t.done_at is not null as is_done,
+     t.remind_at, t.is_overdue, t.awaits,
      (t.to_answer or ",
     is_invited!(),
     ") as to_answer"
@@ -222,11 +228,14 @@ const THREAD: &str = concat!(
 
 /// Those that somebody has to answer.
 const WAITS: &str = concat!("(t.to_answer or ", is_invited!(), ")");
-/// Those that somebody still has to do something about.
+/// Those that somebody still has to do something about, which can be to ask again.
 const HAS_TO_DO: &str =
-    concat!("(t.to_do is not null and t.done_at is null or ", is_invited!(), ") and not t.is_doubtful");
+    concat!("(t.to_do is not null and t.done_at is null or t.is_overdue or ", is_invited!(), ") and not t.is_doubtful");
 /// What is in the inbox: what the service has there, and what came back, without what somebody has put off.
 const IN_INBOX: &str = "((t.roles @> '{inbox}' or t.back_at is not null) and t.snoozed_until is null)";
+/// Those that somebody wants an answer to. Whoever puts one away after the reminder has dealt with it.
+const AWAITING: &str = "t.remind_at is not null and not t.muted and not t.is_gone and (not t.is_overdue
+    or (t.roles @> '{inbox}' or t.back_at is not null) and t.snoozed_until is null)";
 
 #[derive(Clone, FromRow)]
 pub struct MailRow {
@@ -533,7 +542,8 @@ impl Store {
 
     pub async fn change_mailbox(&self, id: Uuid, details: &MailboxDetails) -> Result<()> {
         sqlx::query(
-            "update mailboxes set name = $2, signature = $3, access = $4, loads_pictures = $5, syncs_drafts = $6
+            "update mailboxes set name = $2, signature = $3, access = $4, loads_pictures = $5, syncs_drafts = $6,
+                 follows_up = $7
              where id = $1",
         )
         .bind(id)
@@ -542,6 +552,7 @@ impl Store {
         .bind(word(details.access))
         .bind(details.loads_pictures)
         .bind(details.syncs_drafts)
+        .bind(details.follows_up)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -981,13 +992,15 @@ impl Store {
         let query = format!(
             "select count(*) filter (where unread and kind = 'for_you'),
                  count(*) filter (where unread and kind = 'updates'), count(*) filter (where unread and kind = 'news'),
-                 count(*) filter (where {WAITS})
+                 count(*) filter (where {WAITS}),
+                 (select count(*) from threads t where {AWAITING} and ($1::uuid[] is null or mailbox = any($1)))
              from threads t where {IN_INBOX} and ($1::uuid[] is null or mailbox = any($1))"
         );
-        let rows: (i64, i64, i64, i64) =
+        let rows: (i64, i64, i64, i64, i64) =
             sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(&self.only).fetch_one(&self.pool).await?;
-        let [for_you, updates, news, to_answer] = [rows.0, rows.1, rows.2, rows.3].map(|count| count as u32);
-        Ok(Counts { for_you, updates, news, to_answer })
+        let all = [rows.0, rows.1, rows.2, rows.3, rows.4].map(|count| count as u32);
+        let [for_you, updates, news, to_answer, awaiting] = all;
+        Ok(Counts { for_you, updates, news, to_answer, awaiting })
     }
 
     pub async fn find(&self, find: &FindThreads, asked: &Asked) -> Result<Threads> {
@@ -1001,6 +1014,7 @@ impl Store {
             Place::ToAnswer => (is, to_answer) = (IN_INBOX, true),
             Place::ToDo => is = &in_inbox_to_do,
             Place::Snoozed => is = "t.snoozed_until is not null",
+            Place::Awaiting => is = AWAITING,
             Place::Label(label) => {
                 labels.push(label);
                 is_gone = Some(false);
@@ -1067,6 +1081,9 @@ impl Store {
             // What comes back first.
             rows.sort_by_key(|row| row.snoozed_until.map(|until| until.to_jiff()));
         }
+        if place == Place::Awaiting && !has_more {
+            rows.sort_by_key(|row| row.remind_at.map(|at| at.to_jiff()));
+        }
         Ok(Threads { threads: self.lines(rows).await?, has_more })
     }
 
@@ -1130,11 +1147,12 @@ impl Store {
             sender: Json<Party>,
             receivers: Json<Vec<Party>>,
             is_mine: bool,
+            at: SqlTimestamp,
             beginning: String,
         }
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
         let who: Vec<Who> = sqlx::query_as(
-            "select thread, sender, receivers, is_mine, left(body, 300) as beginning from mails
+            "select thread, sender, receivers, is_mine, at, left(body, 300) as beginning from mails
              where thread = any($1) order by at",
         )
         .bind(&ids)
@@ -1148,6 +1166,7 @@ impl Store {
             let mails = by_thread.remove(&row.id).unwrap_or_default();
             let beginning = mails.last().map(|mail| crate::text::beginning(&mail.beginning, 200)).unwrap_or_default();
             let is_answered = mails.last().is_some_and(|mail| mail.is_mine);
+            let sent_at = mails.iter().rfind(|mail| mail.is_mine).map(|mail| mail.at.to_jiff());
             let mut people: Vec<Party> = vec![];
             for mail in mails.iter().filter(|mail| !mail.is_mine) {
                 people.retain(|party| party.address != mail.sender.address);
@@ -1178,6 +1197,12 @@ impl Store {
                 muted: row.muted,
                 is_doubtful: row.is_doubtful,
                 to_do: row.to_do.map(|text| ToDo { text, due: row.due.map(|due| due.to_jiff()), is_done: row.is_done }),
+                reminder: row.remind_at.zip(sent_at).map(|(at, sent_at)| Reminder {
+                    at: at.to_jiff(),
+                    is_due: row.is_overdue,
+                    sent_at,
+                    why: row.awaits,
+                }),
             }
         });
         Ok(lines.collect())
@@ -1854,8 +1879,8 @@ impl Store {
         }
         sqlx::query(
             "with gone as (delete from drafts where id = $1 returning remind_at)
-             update threads set snoozed_until = remind_at, back_at = null from gone
-             where threads.id = $2 and remind_at > now()",
+             update threads set remind_at = gone.remind_at, awaited_at = now(), awaits = null from gone
+             where threads.id = $2 and gone.remind_at is not null",
         )
         .bind(draft)
         .bind(thread)
@@ -1941,6 +1966,7 @@ async fn change_one(tx: &mut PgConnection, threads: &[Uuid], change: Change, by:
             .execute(&mut *tx)
             .await?;
         }
+        Change::Remind(at) => awaiting::remind(tx, threads, at).await?,
         Change::Label { label, on } => put_label(tx, threads, label, on).await?,
         Change::Mute(on) => {
             sqlx::query("update threads set muted = $2, to_answer = to_answer and not $2 where id = any($1)")
@@ -2293,6 +2319,9 @@ async fn add_mail(
     let by_person: Option<Kind> = rule.as_deref().and_then(from_word);
     let kind = by_person.unwrap_or(content.kind);
     let thread = thread_for(tx, mailbox.id, &content, kind, at).await?;
+    if is_mine || !content.is_automatic {
+        awaiting::goes_on(tx, thread, is_mine, at).await?;
+    }
     if is_mine {
         // Whoever has answered need not be reminded.
         sqlx::query(
