@@ -814,7 +814,7 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::TakeOver { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         // It is one question for everything that needs the same sign-in, so one answer is enough.
         (Some(WaitsFor::SignIn(sign_in)), Answer::Deny { .. }) if !sign_in.site.is_empty() => {
-            mine.account.answer_sign_ins(std::slice::from_ref(&sign_in.site), &answer).await?;
+            mine.account.stay_out(&sign_in.site, &answer).await?;
             return Ok(Json(()));
         }
         (Some(WaitsFor::SignIn(_)), Answer::Text { .. } | Answer::Deny { .. }) => {}
@@ -844,11 +844,7 @@ async fn websites(mine: Mine) -> Reply<Vec<Website>> {
 
 async fn begin_sign_in(mine: Mine, new: Sent<BeginSignIn>) -> Reply<Website> {
     let BeginSignIn { address, call, by_hand } = new?.0;
-    let website = mine.account.begin_sign_in(&address, by_hand).await?;
-    if let Some(call) = call {
-        mine.account.sign_in_for(call, &website).await?;
-    }
-    Ok(Json(website))
+    Ok(Json(mine.account.begin_sign_in(&address, call, by_hand).await?))
 }
 
 async fn change_website(mine: Mine, Path(id): Path<Uuid>, change: Sent<ChangeWebsite>) -> Reply<Website> {
