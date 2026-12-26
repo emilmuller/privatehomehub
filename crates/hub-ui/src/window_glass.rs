@@ -13,10 +13,7 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, BorderStyle, Bounds, Corners, Global, Hsla, Pixels, RenderImage, Window, WindowId, black, canvas, fill, px,
-    quad, white,
-};
+use gpui_kit::{App, Bounds, Corners, Global, Hsla, Pixels, RenderImage, Window, WindowId, canvas, fill};
 use hub_glass::{Behind, Edge, Light, Range, Shadow, Through};
 use serde::{Deserialize, Serialize};
 
@@ -66,8 +63,9 @@ impl Transparency {
     }
 }
 
-/// How round the corners of a window are, as in macOS 27.
-pub(crate) const RADIUS: f32 = 17.;
+/// How round the system makes the corners of a window. Nothing of ours cuts them, because the shadow of the system goes
+/// along the corners of the system, and a rounder one would leave a gap between the two.
+pub(crate) const RADIUS: f32 = if cfg!(target_os = "macos") { 17. } else { 8. };
 
 /// How much may come through windows, or `None` if somebody wants nothing to. Colors have to go with that.
 pub(crate) fn wants_through(cx: &App) -> Option<Transparency> {
@@ -154,29 +152,6 @@ fn style_of(by_night: bool, cx: &App) -> Arc<Style> {
     if by_night && !own.dark { Arc::new(own.by_night(cx)) } else { own }
 }
 
-/// The thin line around a window, which sets it off from one behind it. Every window has it once, as the last thing in it.
-/// The system draws one only around corners that are less round than ours.
-pub fn window_line() -> impl IntoElement {
-    let paint = |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
-        if !has_glass(window, cx) || !is_round(window) {
-            return;
-        }
-        let thin = px(1. / window.scale_factor());
-        let mut line = |inset: Pixels, color: Hsla| {
-            let corners = Corners::all(px(RADIUS) - inset);
-            let nothing = gpui_kit::transparent_black();
-            window.paint_quad(quad(bounds.inset(inset), corners, nothing, thin, color, BorderStyle::Solid));
-        };
-        if cx.style().dark {
-            line(px(0.), black().opacity(0.55));
-            line(thin, white().opacity(0.12));
-        } else {
-            line(px(0.), black().opacity(0.23));
-        }
-    };
-    canvas(|_, _, _| {}, paint).absolute().inset_0()
-}
-
 /// Where people read and work: a calmer place on the glass of the window, up to its edges. Put it in like
 /// [`ground`](crate::ground).
 pub fn page_fill() -> impl IntoElement {
@@ -184,40 +159,6 @@ pub fn page_fill() -> impl IntoElement {
         window.paint_quad(fill(bounds, cx.style().colors.page));
     };
     canvas(|_, _, _| {}, paint).absolute().inset_0()
-}
-
-/// Whether a window has glass of ours behind it, and not what the system has for everybody.
-fn has_glass(window: &Window, cx: &App) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        let panes = cx.try_global::<Panes>();
-        panes.and_then(|all| all.0.get(&window.window_handle().window_id())).is_some_and(|pane| pane.glass.is_some())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        behind_windows().is_some() && crate::glass::is_glass(window, cx)
-    }
-}
-
-/// Whether a window has round corners. One that fills the screen has none.
-fn is_round(window: &Window) -> bool {
-    !window.is_maximized() && !window.is_fullscreen() && !is_snapped(window)
-}
-
-/// Whether a window fills a half or a quarter of the screen because somebody has put it there.
-fn is_snapped(window: &Window) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::IsWindowArranged;
-        // SAFETY: only asks.
-        #[allow(unsafe_code)]
-        crate::window::native(window).is_some_and(|handle| unsafe { IsWindowArranged(handle) }.as_bool())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = window;
-        false
-    }
 }
 
 /// Where the app notes that it is about to use the glass of the system for the first time, see [`remember_glass_in`].
@@ -252,9 +193,11 @@ pub(crate) fn forget(window: WindowId, cx: &mut App) {
     cx.default_global::<Panes>().0.remove(&window);
 }
 
-/// Gives a window its glass, or takes it away. Has to happen again when its size or its screen changes.
+/// Gives a window its glass, or takes it away, and tells the system whether it is dark. Has to happen again when it comes
+/// to another screen.
 pub(crate) fn fit(window: &mut Window, cx: &mut App) {
-    if !cfg!(any(target_os = "windows", target_os = "macos")) {
+    // Something that floats on the screen without a frame stays as it is.
+    if !cfg!(any(target_os = "windows", target_os = "macos")) || crate::window::floats(window, cx) {
         return;
     }
     let much = seen_through(window, cx);
@@ -265,6 +208,7 @@ pub(crate) fn fit(window: &mut Window, cx: &mut App) {
     #[cfg(target_os = "windows")]
     {
         let style = style_of(pane.by_night, cx);
+        crate::system::darken(style.dark, window);
         windows_11::fit(&mut pane, is_new, &style, window);
     }
     #[cfg(target_os = "macos")]
@@ -293,11 +237,8 @@ mod windows_11 {
         WindowBackgroundAppearance::{Blurred, Opaque, Transparent},
     };
     use hub_glass::screen::{Look, ScreenGlass};
-    use windows::Win32::Graphics::Dwm::{
-        DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
-    };
 
-    use super::{NOTE, Pane, RADIUS, is_round};
+    use super::{NOTE, Pane};
     use crate::{Style, colors::clear_tone};
 
     pub fn fit(pane: &mut Pane, is_new: bool, style: &Style, window: &mut Window) {
@@ -305,18 +246,11 @@ mod windows_11 {
             if is_new {
                 pane.glass = None;
                 window.set_background_appearance(Opaque);
-                line_around(true, window);
             }
             return;
         };
         let unit = window.scale_factor();
-        let look = Look {
-            radius: if is_round(window) { (RADIUS * unit).round() } else { 0. },
-            blur: much.blur() * unit,
-            through: clear_tone(style.colors.window, style.dark, much).1,
-            is_dark: style.dark,
-            shadow: if window.is_window_active() { 1. } else { 0.77 },
-        };
+        let look = Look { blur: much.blur() * unit, through: clear_tone(style.colors.window, style.dark, much).1 };
         if let Some(glass) = &pane.glass {
             if let Err(error) = glass.change(look) {
                 tracing::warn!(%error, "the glass of a window doesn't change");
@@ -327,27 +261,12 @@ mod windows_11 {
             return;
         }
         window.set_background_appearance(Transparent);
-        line_around(false, window);
         pane.glass = crate::window::native(window).filter(|_| works()).and_then(|handle| {
             let made = ScreenGlass::new(handle, look);
             made.inspect_err(|error| tracing::warn!(%error, "windows are only blurred here")).ok()
         });
         if pane.glass.is_none() {
             window.set_background_appearance(Blurred);
-        }
-    }
-
-    /// Windows draws a line around each window, which would be next to the light on the edge of the glass.
-    fn line_around(is_there: bool, window: &Window) {
-        let Some(handle) = crate::window::native(window) else { return };
-        let color = if is_there { DWMWA_COLOR_DEFAULT } else { DWMWA_COLOR_NONE };
-        // SAFETY: the window is open for as long as it is borrowed, and Windows only reads the number during the call.
-        #[allow(unsafe_code)]
-        let done = unsafe {
-            DwmSetWindowAttribute(handle, DWMWA_BORDER_COLOR, (&raw const color).cast(), size_of_val(&color) as u32)
-        };
-        if let Err(error) = done {
-            tracing::warn!(%error, "a window keeps the line around it");
         }
     }
 

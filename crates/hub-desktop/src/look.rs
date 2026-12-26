@@ -156,8 +156,7 @@ pub fn save(cx: &App) {
     let (appearance, text) = (*cx.global::<Appearance>(), *cx.global::<TextSize>());
     let (font, transparency) = (cx.global::<ReadingFont>().clone(), *cx.global::<Transparency>());
     let effects = effects_choice(cx);
-    let look =
-        Look { appearance, transparency, effects, text, font, sky, is_on_wall, said_it_stays, no_earth_on_home };
+    let look = Look { appearance, transparency, effects, text, font, sky, is_on_wall, said_it_stays, no_earth_on_home };
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
         fs::create_dir_all(file.parent().unwrap_or(&file))?;

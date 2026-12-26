@@ -22,7 +22,7 @@ use crate::{
     outside::{Place, Sky, Weather},
     scroll::bars,
     system::{self, Accent, System},
-    window_glass::{Transparency, wants_through},
+    window_glass::{self, Transparency, wants_through},
 };
 
 /// The system the app is at home on. Decides about greys, fonts, sizes, corners and window buttons.
@@ -421,18 +421,16 @@ impl Style {
     pub fn follow_system<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Follows {
         let again = |_: &mut V, window: &mut Window, cx: &mut Context<V>| {
             apply(window.appearance(), cx);
-            system::dress(cx.style().dark, window, cx);
+            window_glass::fit(window, cx);
         };
         apply(window.appearance(), cx);
-        system::dress(cx.style().dark, window, cx);
+        window_glass::fit(window, cx);
         [
             cx.observe_window_appearance(window, again),
             // Some settings change without any signal, but nobody can change them without leaving the window.
             cx.observe_window_activation(window, move |this, window, cx| {
-                match window.is_window_active() {
-                    true => again(this, window, cx),
-                    // It steps back a little.
-                    false => system::dress(cx.style().dark, window, cx),
+                if window.is_window_active() {
+                    again(this, window, cx);
                 }
             }),
             cx.observe_global_in::<Appearance>(window, again),
@@ -441,8 +439,8 @@ impl Style {
             cx.observe_global_in::<Outside>(window, again),
             cx.observe_global_in::<System>(window, again),
             cx.observe_global_in::<Transparency>(window, again),
-            // Its corners and its glass depend on where it is and how large.
-            cx.observe_window_bounds(window, |_, window, cx| system::dress(cx.style().dark, window, cx)),
+            // Its glass depends on the screen that it is on.
+            cx.observe_window_bounds(window, |_, window, cx| window_glass::fit(window, cx)),
         ]
     }
 
