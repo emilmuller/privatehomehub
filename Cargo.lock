@@ -7664,6 +7664,7 @@ dependencies = [
  "hub-house-ui",
  "hub-import-ui",
  "hub-keeper",
+ "hub-licenses",
  "hub-mail-ui",
  "hub-map-ui",
  "hub-messages-ui",
@@ -8039,6 +8040,7 @@ dependencies = [
  "futures",
  "hub-autostart",
  "hub-client",
+ "hub-licenses",
  "hub-local",
  "hub-postgres",
  "hub-release",
@@ -8237,6 +8239,16 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "hub-licenses"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "spdx",
+ "zstd",
 ]
 
 [[package]]
@@ -9154,6 +9166,7 @@ dependencies = [
  "hub-index",
  "hub-internet",
  "hub-keeper",
+ "hub-licenses",
  "hub-line",
  "hub-live",
  "hub-local",
@@ -17462,6 +17475,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f939d8e63a2a0baa7555294d7b09c5e3d382f28358755b920e13ad527658c8fa"
 dependencies = [
  "cpufeatures 0.3.2",
+]
+
+[[package]]
+name = "spdx"
+version = "0.13.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25ee68a0bcb4ca2153e4ddaafe134777134e46913edbb2707e139ab5225959f6"
+dependencies = [
+ "smallvec",
 ]
 
 [[package]]

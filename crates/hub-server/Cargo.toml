@@ -41,6 +41,7 @@ hub-facts.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-keeper.workspace = true
+hub-licenses.workspace = true
 hub-release.workspace = true
 hub-updates.workspace = true
 hub-index.workspace = true

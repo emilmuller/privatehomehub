@@ -9,7 +9,7 @@ use gpui_kit::{
 use hub_app::words::length;
 use hub_calls_ui::voice::{self, Recorder, Recording, VoiceMessage, system_settings, trouble_in_words};
 use hub_client::Source;
-use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high};
+use hub_ui::{ActiveStyle, Link, StyledText, writing_height};
 
 use super::Composer;
 
@@ -113,22 +113,20 @@ impl Composer {
         cx.notify();
     }
 
-    fn discard_speaking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn discard_speaking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.speaking = None;
         self.focus(window, cx);
         cx.notify();
     }
 
     /// Instead of the field.
-    pub(super) fn speaking(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn speaking(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let speaking = self.speaking.as_mut()?;
         speaking.drawn = Instant::now();
         let (now, seconds, is_on) = (speaking.now, speaking.seconds, speaking.can_send());
         let levels = speaking.levels[speaking.levels.len().saturating_sub(BARS)..].to_vec();
         let style = cx.style();
         let c = &style.colors;
-        let discard = Button::icon_only("discard-voice", Icon::Delete, "Discard")
-            .on_click(cx.listener(|this, _, window, cx| this.discard_speaking(window, cx)));
         let line = div()
             .id("speaking")
             .track_focus(&self.speaks)
@@ -142,9 +140,8 @@ impl Composer {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(high(40.))
-            .pl(px(2.))
-            .child(div().text_color(c.text_secondary).child(discard));
+            .h(writing_height(&style))
+            .px(px(14.));
         if let Recording::Failed(trouble) = now {
             let settings = system_settings(trouble).map(|url| {
                 Link::new("allow-voice", "Open Windows settings", move |_, _, cx: &mut App| cx.open_url(url))
@@ -180,8 +177,7 @@ impl Composer {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(if seconds < 1. { "0:00".to_owned() } else { length(seconds.floor()) }),
             )
-            .child(div().flex_1().min_w_0().h(px(26.)).child(bars.size_full()))
-            .child(self.send_button(window, cx));
+            .child(div().flex_1().min_w_0().h(px(26.)).child(bars.size_full()));
         Some(line.into_any_element())
     }
 }

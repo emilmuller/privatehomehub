@@ -5,10 +5,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, ElementId, FontWeight, Role, SharedString, Window, div, px, transparent_black};
 
 use crate::{
-    ActiveStyle, Colors, Icon, StyledText, Tools,
+    ActiveStyle, Colors, Icon, StyledText,
     cancel::hears_escape,
     focus::KeyboardFocus,
-    frame::page_width,
+    frame::{page_width, tool_in_another},
     motion::{Late, Lights, Surface},
     parts::{fold_arrow, progress_ring_on},
     style::wide,
@@ -52,6 +52,7 @@ pub struct Button {
     is_open: Option<bool>,
     cancels: bool,
     hint: Option<SharedString>,
+    count: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
@@ -95,6 +96,7 @@ impl Button {
             is_open: None,
             cancels: false,
             hint: None,
+            count: None,
             on_click: None,
         }
     }
@@ -179,6 +181,12 @@ impl Button {
         self
     }
 
+    /// How much there is, next to an icon, such as how many people like something. Nothing if there is none.
+    pub fn count(mut self, count: usize) -> Self {
+        self.count = (count > 0).then(|| count.to_string().into());
+        self
+    }
+
     /// With a small arrow, so that a word does not look like a label when a menu opens from it.
     pub fn opens_menu(mut self) -> Self {
         self.leads_to_menu = true;
@@ -212,7 +220,7 @@ impl Selectable for Button {
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if take(&mut self.is_tool) {
-            return Tools::new().tool(self).into_any_element();
+            return tool_in_another(self, cx).into_any_element();
         }
         if self.folds && self.icon.is_some() && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
             (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
@@ -229,6 +237,7 @@ impl RenderOnce for Button {
         // Round at both ends, and an icon alone is in a circle.
         let radius = height / 2.;
         let only_icon = self.label.is_none();
+        let is_round = only_icon && self.count.is_none();
         let quiet = self.disabled || self.busy;
         if self.cancels {
             hears_escape(&self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
@@ -242,11 +251,13 @@ impl RenderOnce for Button {
         };
 
         let front = self.icon.map(|icon| {
-            icon.size(px(match () {
+            let sized = icon.size(px(match () {
                 () if self.small => 14.,
                 () if self.in_toolbar => 18.,
                 () => 16.,
-            }))
+            }));
+            // A heart that somebody gave is red everywhere.
+            if icon == Icon::Loved { sized.painted() } else { sized }
         });
         let hint_color =
             if self.kind == Kind::Primary && !self.disabled { c.on_accent.opacity(0.75) } else { c.text_tertiary };
@@ -256,7 +267,13 @@ impl RenderOnce for Button {
         let arrow = self.leads_to_menu.then(|| Icon::ChevronDown.size(px(12.)).plain().text_color(c.text_tertiary));
         let folds = self.is_open.map(|is_open| fold_arrow(is_open, px(if only_icon { 16. } else { 12. }), cx));
         let words = div().flex().items_center().gap(px(7.));
-        let words = words.children(front).children(self.label).children(hint).children(arrow).children(folds);
+        let words = words
+            .children(front)
+            .children(self.label)
+            .children(self.count)
+            .children(hint)
+            .children(arrow)
+            .children(folds);
         // The ring takes the place of the words, so that the button keeps its size.
         let words = match self.busy {
             true => words.late("makes-room", |this, t| this.opacity(1. - t)).into_any_element(),
@@ -287,8 +304,8 @@ impl RenderOnce for Button {
             .items_center()
             .justify_center()
             .h(height)
-            .when(only_icon, |this| this.w(height))
-            .when(!only_icon, |this| {
+            .when(is_round, |this| this.w(height))
+            .when(!is_round, |this| {
                 this.px(px(if self.large {
                     22.
                 } else if self.small {
