@@ -10,14 +10,14 @@
 use std::{io, path::PathBuf, process::Command, sync::OnceLock, time::Duration};
 
 use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task};
-use hub_app::{Account, HubIs, online};
+use hub_app::{Account, HubIs, QUIET, online};
 use hub_client::{Hub, NewApp};
 use hub_keeper::{Step, Update, file_name};
 use hub_release::{VERSION, Version, version};
 use hub_ui::{on_desktop::other_windows, unused_for};
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::{desk, start_by_itself::QUIET};
+use crate::desk;
 
 /// Said to a new version that has not shown yet that it works.
 pub const ON_TRIAL: &str = "--on-trial";

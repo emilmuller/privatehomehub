@@ -25,7 +25,10 @@ use crate::{
     smooth::take_to_come,
     style::Follows,
     style::wide,
+    taskbar::share_taskbar_group,
     window::close_button,
+    window::number_of,
+    window_icon::share_icon,
     window_options,
 };
 
@@ -233,6 +236,7 @@ fn open<A: Into<Asked>>(
         origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
     }
     let behind = (kind == WindowKind::Dialog).then(|| window.window_handle());
+    let (from, number) = (window.window_handle().window_id(), number_of(window));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
         titlebar: Some(TitlebarOptions {
@@ -251,6 +255,11 @@ fn open<A: Into<Asked>>(
         ..window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        // The system lists it with the others of the same app, unless it holds one of them up.
+        if behind.is_none() {
+            share_taskbar_group(number, window);
+            share_icon(from, window, cx);
+        }
         let Asked { view, focus } = make(window, cx).into();
         cx.new(|cx| {
             if let Some(behind) = behind {

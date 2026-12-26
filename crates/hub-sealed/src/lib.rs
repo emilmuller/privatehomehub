@@ -312,9 +312,12 @@ pub fn addresses<T: std::fmt::Display>(files: &[T]) -> Vec<String> {
 pub fn document(begin: &Begin) -> String {
     let imports: BTreeMap<_, _> =
         begin.libraries.iter().map(|(name, place)| (name, format!("{LIBRARIES}{place}"))).collect();
+    let (style, theme, bridge) = (include_str!("page.css"), begin.theme.css(), include_str!("bridge.js").trim());
+    // How many lines there are above the program.
+    let above: usize = [style, &theme, bridge].iter().map(|text| text.matches('\n').count()).sum();
     let begins = json!({
         "data": begin.data, "files": addresses(&begin.files), "kept": begin.kept, "acts": begin.acts,
-        "theme": begin.theme,
+        "theme": begin.theme, "above": above,
     });
     let faces: String = FONTS
         .iter()
@@ -326,14 +329,11 @@ pub fn document(begin: &Begin) -> String {
     format!(
         "<!doctype html><html{}><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,user-scalable=no\">\
-         <style>{faces}{}</style><style id=\"__theme\">{}</style>\
+         <style>{faces}{style}</style><style id=\"__theme\">{theme}</style>\
          <script type=\"importmap\">{}</script>\
-         <script>({})({})</script></head><body>{}</body></html>",
+         <script>({bridge})({})</script></head><body>{}</body></html>",
         if begin.is_tall { " class=\"as-tall-as-needed\"" } else { "" },
-        include_str!("page.css"),
-        begin.theme.css(),
         written(&json!({ "imports": imports })),
-        include_str!("bridge.js").trim(),
         written(&begins),
         begin.page,
     )

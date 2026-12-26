@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use hub_index::{Audience as Shelf, Touch, gone};
 use hub_protocol::{
-    ChangeNote, DAYS_NOTES_ARE_KEPT, LONGEST_NOTE, MOST_NOTES, NewNote, NoteEnd, NoteStays, POSTS, Post, Wall,
-    free_paper,
+    Audience, ChangeNote, DAYS_NOTES_ARE_KEPT, LONGEST_NOTE, MOST_NOTES, NewNote, NoteEnd, NoteStays, POSTS, Post,
+    Wall, free_paper,
 };
 use hub_talk::Me;
 use jiff::Timestamp;
@@ -24,6 +24,9 @@ use crate::{News, Posts, PostsError, Result, Row, checked, posts, title, touched
 /// How often the hub looks at the wall if nothing on it ends sooner. The clock of a computer can be set, or it slept.
 const ROUND: Duration = Duration::from_secs(15 * 60);
 
+/// Everybody at home sees the wall, so nothing on it is for a group.
+const NO_GROUPS: &[Uuid] = &[];
+
 /// How long a note stays, as the database has it: until when, and who said so.
 type End = (Option<SqlTimestamp>, &'static str);
 
@@ -34,6 +37,7 @@ impl Posts {
             "where is_note and removed_at is null and (until is null or until > now())
              order by hung_at desc, id desc"
         ))
+        .bind(NO_GROUPS)
         .fetch_all(&self.0.pool)
         .await?;
         Ok(Wall { notes: self.show(me, rows, looked).await?, has_assistant: (self.0.has_ai)() })
@@ -43,8 +47,9 @@ impl Posts {
     pub async fn removed_notes(&self, me: &Me) -> Result<Vec<Post>> {
         const MOST: i64 = 200;
         let rows: Vec<Row> = sqlx::query_as(posts!(
-            "where is_note and removed_at is not null order by removed_at desc, id desc limit $1"
+            "where is_note and removed_at is not null order by removed_at desc, id desc limit $2"
         ))
+        .bind(NO_GROUPS)
         .bind(MOST)
         .fetch_all(&self.0.pool)
         .await?;
@@ -105,7 +110,7 @@ impl Posts {
         let person = self.0.home.person(me.person).await?.ok_or(PostsError::NotFound)?;
         if !new.photos.is_empty() {
             let viewer = self.0.files.viewer(me.user, me.person, me.is_owner).await?;
-            self.0.files.put_together(&viewer, POSTS, id, &new.photos).await?;
+            self.0.files.put_together(&viewer, POSTS, id, Audience::Home, &new.photos).await?;
         }
         sqlx::query(
             "insert into posts (id, author, name, text, is_note, color, until, chosen_by, at)
@@ -121,7 +126,7 @@ impl Posts {
         .bind(new.at.map(|at| at.to_sqlx()))
         .execute(&self.0.pool)
         .await?;
-        touched(id, Touch::Added);
+        touched(id, None, Touch::Added);
         self.wall_is_different();
         let note = self.post(me, id).await?;
         self.tell_of(&note);
@@ -152,7 +157,7 @@ impl Posts {
         };
         if photos != had {
             let viewer = self.0.files.viewer(me.user, me.person, me.is_owner).await?;
-            self.0.files.put_together(&viewer, POSTS, id, &photos).await?;
+            self.0.files.put_together(&viewer, POSTS, id, Audience::Home, &photos).await?;
         }
         let is_edited = text != before.text || photos != had;
         sqlx::query(
@@ -173,7 +178,7 @@ impl Posts {
                 .execute(&self.0.pool)
                 .await?;
         }
-        touched(id, Touch::Changed);
+        touched(id, None, Touch::Changed);
         self.wall_is_different();
         let note = self.post(me, id).await?;
         if note.text != before.text {
@@ -227,6 +232,11 @@ impl Posts {
             None if !post.is_mine => {
                 return Err(PostsError::NotAllowed("Only the author of a post can add it to the wall"));
             }
+            None if post.audience != Audience::Home => {
+                return Err(PostsError::NotAllowed(
+                    "Everyone at home can see the wall. Change who can see this post first",
+                ));
+            }
             None => {
                 checked_note(&post.text)?;
                 self.has_room().await?;
@@ -242,7 +252,7 @@ impl Posts {
                     .await?;
             }
         }
-        touched(id, Touch::Changed);
+        touched(id, None, Touch::Changed);
         self.wall_is_different();
         self.post(me, id).await
     }

@@ -44,7 +44,7 @@ use crate::{
     spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
-    tools::{self, AnswerFor, AskWhoSees, BrowserTakeOver, Failure, Work, consent::SAID_NO},
+    tools::{self, AnswerFor, AskWhoSees, BrowserTakeOver, Failure, VisitSite, Work, consent::SAID_NO},
 };
 
 /// Longer than any sensible task. A person can let it go on.
@@ -340,9 +340,14 @@ impl Thread {
         let (hub, books, id) = (&account.hub, &account.books, talk.shown.id);
         let line = account.line(&talk.shown).await?;
         let Some(chosen) = line.first() else {
-            return self
-                .fail(talk, run, "No AI model is set up yet. An administrator can add one in the AI settings")
-                .await;
+            let problem = match account.chosen_for_websites(id).await? {
+                Some(name) => format!(
+                    "{name}, the AI that you chose for a website, isn't available any more. Choose another one in Settings \
+                     > Assistant > Websites"
+                ),
+                None => "No AI model is set up yet. An administrator can add one in the AI settings".into(),
+            };
+            return self.fail(talk, run, &problem).await;
         };
         if run.steps >= MOST_STEPS {
             return self.fail(talk, run, "This took too many steps, so I stopped").await;
@@ -835,7 +840,7 @@ impl Thread {
     }
 
     fn cancel(&self, call: &StoredCall) {
-        if let Some(WaitsFor::Computer { device_id }) = call.waits_for {
+        if let Some(WaitsFor::Computer { device_id, .. }) = call.waits_for {
             self.account.tell_computer(device_id, &ComputerEvent::Cancel { id: call.id });
         }
     }
@@ -1004,12 +1009,18 @@ impl Thread {
         let waiting = calls.iter().filter_map(|call| call.waits_for.as_ref());
         let mut problem = None;
         let mut question = None;
+        let mut sign_in = None;
         for waits_for in waiting {
             match waits_for {
-                WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
+                WaitsFor::Computer { device_id, .. } if !account.is_connected(*device_id) => {
                     problem = Some(account.why_away(*device_id).await?);
                 }
-                waits_for => question = question.or(waits_for.asks()),
+                waits_for => {
+                    question = question.or(waits_for.asks());
+                    if let WaitsFor::SignIn(asked) = waits_for {
+                        sign_in.get_or_insert(asked);
+                    }
+                }
             }
         }
         // As long as the computer is busy, nobody has to do anything.
@@ -1040,10 +1051,19 @@ impl Thread {
         }
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_in_view(talk.shown.id) && !for_another;
-        if let Some(question) = question.filter(|_| !is_seen) {
+        // One sign-in is enough for everything that waits for it, so they hear of it once.
+        let is_asked = match sign_in {
+            Some(sign_in) => books.waiting_sign_ins(std::slice::from_ref(&sign_in.site)).await?.len() > 1,
+            None => false,
+        };
+        if let Some(question) = question.filter(|_| !is_seen && !is_asked) {
             let has_a_name = for_another || talk.shown.task.is_some();
-            let title = if has_a_name { talk.shown.title.as_str() } else { "I need an answer from you" };
-            account.point_to(talk.shown.id, title, question, true).await?;
+            let title = match sign_in {
+                Some(sign_in) => sign_in.question(),
+                None if has_a_name => talk.shown.title.clone(),
+                None => "I need an answer from you".into(),
+            };
+            account.point_to(talk.shown.id, &title, question, true).await?;
         }
         Ok(())
     }
@@ -1117,10 +1137,14 @@ impl Thread {
                         // They may talk about what they have seen there.
                         said.map(|said| format!("{said}\n{}", consequences(preview, true)).trim_end().to_owned())
                     }
-                    (WaitsFor::TakeOver { sign_in, .. }, answer) => {
-                        self.account.emit(AiEvent::Call { call: show::call(call, None, Record::default()) });
-                        let recorder = Recorder::new(self.account.clone(), show::call(call, None, Record::default()));
-                        let result = recorder.during(BrowserTakeOver::end(work, sign_in.as_deref(), answer)).await;
+                    (WaitsFor::TakeOver { .. } | WaitsFor::SignIn(_), answer) => {
+                        let shown = show::call(call, None, Record::default());
+                        self.account.emit(AiEvent::Call { call: shown.clone() });
+                        let recorder = Recorder::new(self.account.clone(), shown);
+                        let result = match waits_for {
+                            WaitsFor::SignIn(sign_in) => recorder.during(VisitSite::end(work, sign_in, answer)).await,
+                            _ => recorder.during(BrowserTakeOver::end(work, answer)).await,
+                        };
                         record = recorder.finish();
                         result
                     }
@@ -1182,7 +1206,7 @@ impl Thread {
     }
 
     fn computer_is_busy(&self, call: &StoredCall) -> bool {
-        matches!(call.waits_for, Some(WaitsFor::Computer { device_id }) if self.account.is_connected(device_id))
+        matches!(call.waits_for, Some(WaitsFor::Computer { device_id, .. }) if self.account.is_connected(device_id))
     }
 
     fn makes_sense(&self, work: &Work, call: &StoredCall) -> bool {
@@ -1361,8 +1385,8 @@ impl Thread {
     async fn wait_for(&self, work: &Work, call: &StoredCall, waits_for: WaitsFor) -> Result<()> {
         self.account.books.call_waits(call.id, &waits_for).await?;
         self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone()), Record::default()) });
-        if let (WaitsFor::Computer { device_id }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
-            let call = computer_call(call, work.talk.head, &computer.folder);
+        if let (WaitsFor::Computer { device_id, in_sandbox }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
+            let call = computer_call(call, work.talk.head, &computer.folder, in_sandbox);
             self.account.tell_computer(device_id, &ComputerEvent::Call { call });
         }
         Ok(())
@@ -1381,7 +1405,7 @@ impl Thread {
             _ => return Ok(()),
         };
         for key in &request.keys {
-            self.account.books.allow(key, counts_for).await?;
+            self.account.allow(key, counts_for).await?;
         }
         Ok(())
     }
@@ -1469,13 +1493,14 @@ fn held(calls: &[StoredCall]) -> Vec<bool> {
 }
 
 /// `head` is the end of the conversation, which is the answer with the calls until all of them are done.
-pub fn computer_call(call: &StoredCall, head: Option<Uuid>, folder: &str) -> ComputerCall {
+pub fn computer_call(call: &StoredCall, head: Option<Uuid>, folder: &str, in_sandbox: bool) -> ComputerCall {
     ComputerCall {
         id: call.id,
         conversation: call.conversation,
         call: call.call.id.clone(),
         answer: head.unwrap_or_default(),
         folder: folder.into(),
+        in_sandbox,
         name: call.call.name.clone(),
         input: call.call.input.clone(),
     }

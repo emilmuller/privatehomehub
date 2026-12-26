@@ -71,14 +71,8 @@ fn on_accent(cx: &App) -> Arc<Style> {
     Arc::new(style)
 }
 
-/// Draws something that opens over a photo and has a ground of its own, such as a menu. It gets the colours of the app
-/// back.
-pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
-    let content = lend(&own(cx), cx, |cx| draw(cx).into_any_element());
-    OnPhoto(content, As::Now(own))
-}
-
-/// The same for what opens on glass. A field there has a ground of its own instead of glass on glass.
+/// Draws something that opens on glass, such as a popover. It gets the colors of the app back, also if what opened it lies
+/// on a photo, and a field there has a ground of its own instead of glass on glass.
 pub(crate) fn on_glass<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
     let content = lend(&glassy(cx), cx, |cx| draw(cx).into_any_element());
     OnPhoto(content, As::Now(glassy))

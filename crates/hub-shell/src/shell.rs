@@ -1,10 +1,15 @@
 //! What commands run in.
 
-use std::path::{Path, PathBuf};
-#[cfg(unix)]
-use std::{collections::HashMap, ffi::OsString, process::Stdio, sync::LazyLock, time::Duration};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use tokio::process::Command;
+
+#[cfg(unix)]
+use crate::person::OF_THE_PERSON;
+use crate::runner::has_sandbox;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(unix, allow(dead_code))]
@@ -15,6 +20,13 @@ pub enum Shell {
     PowerShell(PathBuf),
     /// The old one, which every Windows has.
     WindowsPowerShell,
+}
+
+/// What to start so that a shell runs a command.
+pub struct Line {
+    pub file: PathBuf,
+    pub args: Vec<OsString>,
+    pub variables: Vec<(OsString, OsString)>,
 }
 
 /// What programs should know: nobody is there to answer a question or to look at a page, and nobody needs colors.
@@ -77,8 +89,7 @@ impl Shell {
         }
     }
 
-    /// For the AI, which has to write for it.
-    pub fn name(&self) -> &'static str {
+    fn name(&self) -> &'static str {
         match self {
             Self::Bash(_) if cfg!(windows) => "Git Bash",
             Self::Bash(place) if place.ends_with("sh") => "sh",
@@ -88,30 +99,36 @@ impl Shell {
         }
     }
 
-    pub fn command(&self, text: &str) -> Command {
+    pub fn line(&self, text: &str) -> Line {
         let names = self.other_names(text, is_installed);
-        let mut command = match self {
+        #[cfg_attr(unix, allow(unused_mut))]
+        let mut variables: Vec<(OsString, OsString)> =
+            NOBODY_IS_THERE.iter().map(|(name, value)| (name.into(), value.into())).collect();
+        let (file, args) = match self {
             #[cfg(unix)]
-            Self::Bash(place) => {
-                let mut command = Command::new(place);
-                command.args(["-c", &format!("{names}{text}")]);
-                command
-            }
+            Self::Bash(place) => (place.clone(), vec!["-c".into(), format!("{names}{text}").into()]),
             // It cuts what is longer than about 8 KB when it reads its own command line, so the text comes another way.
             // The coding agent pi has found that out.
             #[cfg(windows)]
             Self::Bash(place) => {
-                let mut command = Command::new(place);
+                variables.push((COMMAND.into(), text.into()));
                 let script = format!("{IN_UTF_8}; {names}eval -- \"unset {COMMAND}; ${COMMAND}\"");
-                command.args(["-c", &script]).env(COMMAND, text);
-                command
+                (place.clone(), vec!["-c".into(), script.into()])
             }
-            Self::PowerShell(place) => power_shell(place.clone(), &names, text),
-            Self::WindowsPowerShell => power_shell("powershell.exe".into(), &names, text),
+            Self::PowerShell(place) => (place.clone(), power_shell(&names, text)),
+            Self::WindowsPowerShell => ("powershell.exe".into(), power_shell(&names, text)),
         };
+        Line { file, args, variables }
+    }
+
+    /// The same for a program that runs like in a terminal of the person.
+    pub fn command(&self, text: &str) -> Command {
+        let Line { file, args, variables } = self.line(text);
+        let mut command = Command::new(file);
+        command.args(args);
         #[cfg(unix)]
         command.envs(&*OF_THE_PERSON);
-        command.envs(NOBODY_IS_THERE);
+        command.envs(variables);
         command
     }
 
@@ -127,31 +144,11 @@ impl Shell {
     }
 }
 
-/// What the person has set up for their own commands, such as where Homebrew, Node.js or Rust are. A program that was not
-/// started in a terminal does not know any of it.
-#[cfg(unix)]
-static OF_THE_PERSON: LazyLock<HashMap<OsString, OsString>> = LazyLock::new(|| {
-    use std::os::unix::ffi::OsStringExt;
-    /// What the files of the person print by themselves comes before this.
-    const BEGIN: &str = "--- hub ---";
-    /// Only true for the shell that was asked.
-    const NOT_THEIRS: [&str; 5] = ["PWD", "OLDPWD", "SHLVL", "_", "TERM"];
-    let usual = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" };
-    let shell = std::env::var_os("SHELL").filter(|shell| !shell.is_empty()).unwrap_or_else(|| usual.into());
-    let mut asked = std::process::Command::new(shell);
-    asked.args(["-ilc", &format!("echo '{BEGIN}'; env -0")]);
-    asked.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    // It must not take over the terminal that this was started in.
-    std::os::unix::process::CommandExt::process_group(&mut asked, 0);
-    let said = crate::about::output_within(&mut asked, Duration::from_secs(10)).unwrap_or_default();
-    let begin = [BEGIN.as_bytes(), b"\n"].concat();
-    let Some(at) = said.windows(begin.len()).position(|part| part == begin) else { return HashMap::new() };
-    let all = said[at + begin.len()..].split(|byte| *byte == 0).filter_map(|one| {
-        let (name, value) = one.split_at(one.iter().position(|byte| *byte == b'=')?);
-        Some((OsString::from_vec(name.to_vec()), OsString::from_vec(value[1..].to_vec())))
-    });
-    all.filter(|(name, _)| NOT_THEIRS.iter().all(|not| name != not)).collect()
-});
+/// What commands run in on this computer, for the AI, which has to write for it.
+pub fn shell_name() -> &'static str {
+    // Whoever has no Git Bash gets one for the sandbox, and then everything runs in it.
+    if cfg!(windows) && has_sandbox() { Shell::Bash(PathBuf::new()).name() } else { Shell::here().name() }
+}
 
 /// Where a program is that commands can use.
 pub fn find(program: &str) -> Option<PathBuf> {
@@ -173,22 +170,20 @@ fn only_opens_the_store(python: &Path) -> bool {
         && !["pip.exe", "py.exe", "pymanager.exe"].into_iter().any(is_there)
 }
 
-fn power_shell(place: PathBuf, names: &str, text: &str) -> Command {
+fn power_shell(names: &str, text: &str) -> Vec<OsString> {
     // On lines of their own, so that messages about mistakes only show what the AI wrote. PowerShell would turn every
     // code of another program into 1.
     let script = format!(
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; {names}\n{text}\n\
          if (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}; exit 0"
     );
-    let mut command = Command::new(place);
     // Without the policy, not even npm would start.
-    command.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
-    command
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script].map(Into::into).into()
 }
 
 /// Only the one that comes with git. The `bash.exe` of Windows itself starts another system.
 #[cfg(windows)]
-fn git_bash() -> Option<PathBuf> {
+pub fn git_bash() -> Option<PathBuf> {
     let folders = [("ProgramFiles", "Git"), ("ProgramFiles(x86)", "Git"), ("LOCALAPPDATA", "Programs/Git")];
     let usual = folders.into_iter().filter_map(|(name, git)| Some(Path::new(&std::env::var_os(name)?).join(git)));
     let git = which::which("git").ok();

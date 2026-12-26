@@ -1,31 +1,29 @@
 //! A program that runs, however it was started: in the shell, or in a sandbox.
 
-use std::{io, process::Stdio};
+use std::{any::Any, io, process::Stdio};
 
 #[cfg(unix)]
 use process_wrap::tokio::ProcessGroup;
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 #[cfg(windows)]
 use process_wrap::tokio::{CreationFlags, JobObject};
-use tempfile::TempDir;
-use tokio::{
-    io::AsyncRead,
-    process::{ChildStdin, Command},
-};
+use tokio::process::Command;
+
+pub use hub_sandbox::{Input, Output};
 
 /// For Windows, so that no window flashes up.
 #[cfg(windows)]
 pub const NO_WINDOW: u32 = 0x0800_0000;
 
-pub type Output = Box<dyn AsyncRead + Send + Unpin>;
+/// Whatever has to be there until a program is over, such as its folder for temporary files.
+pub type Needed = Box<dyn Any + Send>;
 
 pub struct Process {
-    pub stdin: Option<ChildStdin>,
+    pub stdin: Option<Input>,
     pub stdout: Option<Output>,
     pub stderr: Option<Output>,
     running: Running,
-    /// Has to be there until it is over.
-    _home: Option<TempDir>,
+    _needed: Option<Needed>,
 }
 
 enum Running {
@@ -35,7 +33,7 @@ enum Running {
 
 impl Process {
     /// With `goes_with_app`, it ends together with this app, even when that ends without a goodbye.
-    pub fn start(mut command: Command, goes_with_app: bool, home: Option<TempDir>) -> io::Result<Self> {
+    pub fn start(mut command: Command, goes_with_app: bool, needed: Option<Needed>) -> io::Result<Self> {
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut command = CommandWrap::from(command);
         #[cfg(windows)]
@@ -49,20 +47,24 @@ impl Process {
         command.wrap(ProcessGroup::leader());
         let mut child = command.spawn()?;
         Ok(Self {
-            stdin: child.stdin().take(),
+            stdin: child.stdin().take().map(|stdin| Box::new(stdin) as _),
             stdout: child.stdout().take().map(|out| Box::new(out) as _),
             stderr: child.stderr().take().map(|out| Box::new(out) as _),
             running: Running::Free(child),
-            _home: home,
+            _needed: needed,
         })
     }
 
-    pub fn start_in_sandbox(program: &hub_sandbox::Program, home: TempDir) -> io::Result<Self> {
+    /// Always ends together with this app.
+    pub fn start_in_sandbox(program: &hub_sandbox::Program, needed: Option<Needed>) -> io::Result<Self> {
         let mut running = program.start()?;
-        let (stdout, stderr) = (running.stdout.take(), running.stderr.take());
-        #[cfg(windows)]
-        let stderr = stderr.map(without_warning);
-        Ok(Self { stdin: None, stdout, stderr, running: Running::InSandbox(running), _home: Some(home) })
+        Ok(Self {
+            stdin: running.stdin.take(),
+            stdout: running.stdout.take(),
+            stderr: running.stderr.take(),
+            running: Running::InSandbox(running),
+            _needed: needed,
+        })
     }
 
     /// Waits for the program itself, not for what it leaves running. Nothing when something has stopped it.
@@ -80,21 +82,4 @@ impl Process {
             Running::InSandbox(running) => running.stop(),
         }
     }
-}
-
-/// Python says on Windows that it cannot see where it really is. That is how it should be in a sandbox.
-#[cfg(windows)]
-fn without_warning(from: Output) -> Output {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    const WARNING: &[u8] = b"Failed to find real location of ";
-    let (mut to, rest) = tokio::io::duplex(16 * 1024);
-    tokio::spawn(async move {
-        let (mut from, mut line) = (BufReader::new(from), Vec::new());
-        from.read_until(b'\n', &mut line).await?;
-        if !line.starts_with(WARNING) {
-            to.write_all(&line).await?;
-        }
-        tokio::io::copy(&mut from, &mut to).await
-    });
-    Box::new(rest)
 }
