@@ -313,7 +313,8 @@ mod windows_11 {
             radius: if is_round(window) { (RADIUS * unit).round() } else { 0. },
             blur: much.blur() * unit,
             through: clear_tone(style.colors.window, style.dark, much).1,
-            shadow: if window.is_window_active() { 1. } else { 0.6 },
+            is_dark: style.dark,
+            shadow: if window.is_window_active() { 1. } else { 0.77 },
         };
         if let Some(glass) = &pane.glass {
             if let Err(error) = glass.change(look) {
