@@ -179,7 +179,7 @@ impl Render for QuickAdd {
             .focus_bordered(false)
             .aria_label("Add an event or a task")
             .px(px(0.))
-            .letters(style.metrics.reading);
+            .letters(style.metrics.subtitle);
         let card = floating::card(size(WIDTH, HEIGHT), cx)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Take, window, cx| this.take(window, cx)))

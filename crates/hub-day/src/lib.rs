@@ -64,7 +64,18 @@ type Result<T> = anyhow::Result<T>;
 
 /// Asks a small model for somebody: what this is for in words for people, what it is told, and the facts. None without an AI,
 /// or when it has no answer.
-pub type Ask = dyn Fn(Viewer, &'static str, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
+pub type Ask = dyn Fn(Viewer, Purpose, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
+
+/// What people read about it in Activity.
+#[derive(Debug, Clone, Copy)]
+pub struct Purpose {
+    pub title: &'static str,
+    pub reason: &'static str,
+}
+
+const NATURE: Purpose =
+    Purpose { title: "Read new events", reason: "To warn about rain, missing rides and nobody being home" };
+const BRIEF: Purpose = Purpose { title: "Summarized a day", reason: "Something on that day changed" };
 
 /// What this needs from the hub.
 pub struct Setup {
@@ -261,9 +272,7 @@ impl Days {
         let Some(turn) = self.turn(viewer.user, &question) else { return };
         let this = self.clone();
         tokio::spawn(async move {
-            let Some(answer) =
-                (this.0.setup.ask)(viewer, "Read what new plans are about", nature::QUESTION, question).await
-            else {
+            let Some(answer) = (this.0.setup.ask)(viewer, NATURE, nature::QUESTION, question).await else {
                 return;
             };
             let mut read = nature::answers(&words, &answer);
@@ -309,7 +318,7 @@ impl Days {
             return Ok(true);
         }
         let viewer = Viewer { user: asked.user, person: asked.person };
-        let answer = (self.0.setup.ask)(viewer, "Summarized a day", brief::QUESTION, facts.text()).await;
+        let answer = (self.0.setup.ask)(viewer, BRIEF, brief::QUESTION, facts.text()).await;
         let Some(answer) = answer else { return Ok(false) };
         let Some(brief) = facts.read(&answer) else {
             tracing::info!("The words for a day said something that is not in the facts, so they are not used");

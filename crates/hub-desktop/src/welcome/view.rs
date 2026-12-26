@@ -98,7 +98,8 @@ impl Welcome {
     }
 }
 
-const RADIUS: Pixels = px(12.);
+/// As round as a pane on Home, because it floats in front of a picture just the same.
+const RADIUS: Pixels = hub_ui::TILE_RADIUS;
 
 /// Only the house at first, because most of the time that is all it takes.
 fn looking(cx: &mut Context<Welcome>) -> impl IntoElement {

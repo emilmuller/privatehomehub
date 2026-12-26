@@ -176,11 +176,11 @@ impl ListKeys {
     ) -> E {
         let at = here.and_then(|here| rows.iter().position(|(row, _)| row == here));
         let list = match at {
-            Some(_) => list,
-            None => {
+            None if !rows.is_empty() => {
                 let rings = rings(&cx.style());
                 list.focus_visible(move |this| this.shadow(rings))
             }
+            _ => list,
         };
         let (count, rows): (_, Rc<[_]>) = (rows.len(), rows.into());
         let names = rows.clone();

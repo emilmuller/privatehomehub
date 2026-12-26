@@ -298,12 +298,12 @@ impl Activity {
                 .kind(Kind::Subtle)
                 .on_click(move |_, _, cx| hub_chat_ui::show(chat, cx))
         });
-        let input = (item.requests > 0).then(|| {
-            let (id, title) = (item.id, SharedString::from(item.title.clone()));
+        let input = model_input::is_there(item).then(|| {
+            let item = item.clone();
             Button::new("input", "Show model input")
                 .icon(Icon::Chip)
                 .kind(Kind::Subtle)
-                .on_click(move |_, window, cx| model_input::open_activity(id, title.clone(), window, cx))
+                .on_click(move |_, window, cx| model_input::open_activity(&item, window, cx))
         });
         let buttons: Vec<_> = chat.into_iter().chain(input).collect();
         let buttons = (!buttons.is_empty()).then(|| div().flex().gap(px(4.)).ml(px(-8.)).children(buttons));
