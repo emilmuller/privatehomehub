@@ -1,5 +1,5 @@
 use gpui_kit::{Hsla, SharedString};
-use hub_app::words::many;
+use hub_app::words::{listed, many};
 use hub_calendar_ui::day;
 use hub_client::protocol::mail::{
     Answer, Change, Doubt, Draft, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place, Reminder, ToDo,
@@ -57,7 +57,7 @@ pub fn people(people: &[Party], mine: &[String]) -> String {
             if !is_without_me {
                 names.push("you");
             }
-            list(&names)
+            listed(&names)
         }
     }
 }
@@ -72,7 +72,7 @@ pub fn guests(guests: &[Guest]) -> String {
         .map(|(count, answer)| format!("{count} {}", answer.name().to_lowercase()))
         .collect();
     let said: Vec<&str> = said.iter().map(String::as_str).collect();
-    if said.is_empty() { all } else { format!("{all}: {}", list(&said)) }
+    if said.is_empty() { all } else { format!("{all}: {}", listed(&said)) }
 }
 
 /// Who a mail went to, such as `to you, Mia and 2 others`.
@@ -90,7 +90,7 @@ pub fn receivers(to: &[Party], cc: &[Party], mine: &[String]) -> String {
         names.truncate(SHOWN);
         names.push(&others);
     }
-    format!("to {}", list(&names))
+    format!("to {}", listed(&names))
 }
 
 /// How much something that has a last day presses.
@@ -153,14 +153,6 @@ pub fn overview(to_do: usize, new: usize) -> (String, String) {
         (0, 0) => ("You're all caught up".into(), "No new mail, and nothing left to do.".into()),
         (0, _) => (new_mail, "Nothing left to do.".into()),
         _ => (many(to_do, "thing to do", "things to do"), format!("{new_mail}.")),
-    }
-}
-
-fn list(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
 }
 
@@ -249,11 +241,7 @@ pub fn stays<'a>(role: FolderRole, mailboxes: impl Iterator<Item = &'a Mailbox>)
 
 /// What it means to delete mail permanently. `what` begins the sentence, and `from` has the services.
 pub fn erases(what: &str, from: &[String]) -> String {
-    let from = match from {
-        [] => "your email provider".to_owned(),
-        [one] => one.clone(),
-        [most @ .., last] => format!("{} and {last}", most.join(", ")),
-    };
+    let from = if from.is_empty() { "your email provider".to_owned() } else { listed(from) };
     format!(
         "{what} deleted from the hub and from {from}. You can't undo this. Older backups of the hub can keep a copy for \
          up to a year."

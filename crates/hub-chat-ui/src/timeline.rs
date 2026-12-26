@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, Context, ElementId, Entity, EntityId, FontWeight, Pixels, StyleRefinement, Subscription, Window, div,
     px,
 };
-use hub_app::HomeAssistant;
+use hub_app::{HomeAssistant, words::day_name};
 use hub_client::protocol::ai::Notification;
 use hub_elements_ui::{ready, with_figures};
 use hub_ui::{
@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::{
     bubble::{self, Side},
     composer::WIDEST,
-    days::{between, day_name},
+    days::between,
     look,
     motion::Held,
     talk::{Row, listening},

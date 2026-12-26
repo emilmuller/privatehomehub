@@ -8,7 +8,7 @@ use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Task, WeakEntity, Window, div, px,
 };
-use hub_app::Account;
+use hub_app::{Account, words::short_time};
 use hub_client::protocol::{
     ai::{Computer, Conversation, ConversationKind, ConversationState},
     projects::{NewProject, Project, ProjectChange},
@@ -25,7 +25,6 @@ use crate::{
     access,
     assistant::{Assistant, Trouble},
     composer::WIDEST,
-    days::short_time,
     details::Details,
     hands::{self, Where, places_to_work},
     list::title,

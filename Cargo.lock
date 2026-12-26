@@ -6934,6 +6934,7 @@ dependencies = [
  "hub-design",
  "hub-emoji",
  "hub-facts",
+ "hub-features",
  "hub-files",
  "hub-home",
  "hub-homes",
@@ -6953,6 +6954,7 @@ dependencies = [
  "hub-snapshot",
  "hub-web",
  "hub-wiki",
+ "hub-words",
  "jiff 1.1.1",
  "jiff-sqlx",
  "regex-lite",
@@ -7001,6 +7003,7 @@ dependencies = [
  "hub-extras",
  "hub-release",
  "hub-ui",
+ "hub-words",
  "jiff 1.1.1",
  "keepawake",
  "rfd",
@@ -7054,6 +7057,7 @@ dependencies = [
  "astro-rust",
  "hub-dates",
  "hub-protocol",
+ "hub-words",
  "jiff 1.1.1",
 ]
 
@@ -7065,6 +7069,7 @@ dependencies = [
  "hub-astronomy",
  "hub-client",
  "hub-ui",
+ "hub-words",
  "jiff 1.1.1",
 ]
 
@@ -7501,6 +7506,7 @@ dependencies = [
  "hub-protocol",
  "hub-release",
  "hub-tls",
+ "hub-words",
  "image",
  "jiff 1.1.1",
  "mdns-sd",
@@ -7628,6 +7634,7 @@ dependencies = [
  "hub-calendar-ui",
  "hub-chat-ui",
  "hub-client",
+ "hub-features-ui",
  "hub-files-ui",
  "hub-mail-ui",
  "hub-messages-ui",
@@ -7673,6 +7680,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-export-ui",
  "hub-extras",
+ "hub-features-ui",
  "hub-files-ui",
  "hub-find-ui",
  "hub-homes-ui",
@@ -7861,6 +7869,43 @@ dependencies = [
  "serde",
  "sqlx",
  "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "hub-features"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures",
+ "hub-home",
+ "hub-internet",
+ "hub-live",
+ "hub-notice",
+ "hub-protocol",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "hub-features-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-ui",
  "uuid",
 ]
 
@@ -8113,6 +8158,7 @@ dependencies = [
  "hub-tls",
  "hub-vault",
  "hub-web",
+ "hub-words",
  "jiff 1.1.1",
  "jiff-sqlx",
  "serde",
@@ -8651,6 +8697,7 @@ dependencies = [
  "hub-live",
  "hub-protocol",
  "hub-web",
+ "hub-words",
  "jiff 1.1.1",
  "serde",
  "serde_json",
@@ -8920,6 +8967,7 @@ version = "0.1.0"
 dependencies = [
  "data-encoding",
  "hub-colors",
+ "hub-words",
  "jiff 1.1.1",
  "schemars 1.2.3",
  "serde",
@@ -9231,6 +9279,7 @@ dependencies = [
  "hub-emoji",
  "hub-export",
  "hub-facts",
+ "hub-features",
  "hub-files",
  "hub-front",
  "hub-home",
@@ -9564,6 +9613,7 @@ dependencies = [
  "hub-gpu",
  "hub-icons",
  "hub-sky",
+ "hub-words",
  "image",
  "jiff 1.1.1",
  "mime_guess",
@@ -9782,6 +9832,13 @@ name = "hub-wording"
 version = "0.1.0"
 dependencies = [
  "regex",
+]
+
+[[package]]
+name = "hub-words"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.1.1",
 ]
 
 [[package]]

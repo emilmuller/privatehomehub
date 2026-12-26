@@ -111,6 +111,10 @@ flowchart LR
     server --> calendar[hub-calendar]
     server --> weather[hub-weather]
     server --> plugins[hub-plugins]
+    server --> features[hub-features]
+    agent --> features
+    features --> internet
+    features --> notice
     agent --> plugins
     plugins --> internet
     plugins --> safe
@@ -182,11 +186,13 @@ flowchart LR
     home --> postgres[hub-postgres]
     crypto --> protocol[hub-protocol]
     tls --> protocol
+    protocol --> words[hub-words]
 ```
 
 | Crate | Job |
 |---|---|
 | `hub-protocol` | Messages between app and hub, invitation links, rules for names. No I/O. |
+| `hub-words` | How every part says lists, amounts, sizes, distances and times, on the clock and in the units of whoever reads it. No I/O. |
 | `hub-crypto` | Sign-in protocol, device keys, account key |
 | `hub-passkey` | Asks the system for passkeys: Windows Hello, a phone or a security key |
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
@@ -262,6 +268,7 @@ flowchart LR
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. It also keeps which contacts belong to something else, such as an event, for those who can see both. |
 | `hub-facts` | What is good to know about each person, such as a personal number or a shoe size, for those who should know it |
+| `hub-features` | What people want from the hub that it cannot do yet: the feature requests, their way to GitHub, and noticing that one was built |
 | `hub-changes` | The page Activity: puts together what people changed, what the assistant did and what the hub does automatically, makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
@@ -318,6 +325,7 @@ flowchart LR
 | `hub-diagrams` | Draws diagrams from Mermaid as SVG, in the app or as `homehub-diagrams`, a program of its own |
 | `hub-format` | Bold text, lists, quotes and links in what somebody writes: which parts look how, what a button does to the text, and the page and the plain text that go out. Knows nothing of the desktop either. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
+| `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, and the dialog that creates an issue on GitHub |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
 | `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
@@ -581,6 +589,7 @@ The hub's AI, and with it everyone at home, can add, change and remove features 
 | Something that always happens | `rules` in a program | the same, `rules.rs` |
 | Which pages there are, their names, icons and order | an `Arrangement` | `arrange.rs`, table `customizations` |
 | A device or a service | a plugin | `hub-plugins` |
+| Anything else | a feature request, for the next version | `hub-features` |
 
 There is one way to build something, and that is a program (`hub-screens`). Before we write a feature ourselves, the question is whether the AI could make it as a program, and what is missing for that. Then that is what we build.
 
@@ -592,6 +601,16 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 - **Undo.** Every version of a program and every change of the arrangement is a row, and nothing is ever written over. `/customizations` lists them together, with who did it and why, and one route undoes any of them. That is also what Settings > Customize shows, and what the AI uses. Going back to a version adds a row that names it (`copy_of`), which is no change of its own, so one undo after the other goes back step by step.
 - **In the app** nobody who writes a page has to think of any of this. `all_places` in `hub-desktop/src/sections.rs` is what there is to open, with the names and icons of this home, and the menu on Home, the search and Settings > Customize all start from it. `OurPage` in `hub-screens-ui` is around every page of ours: it shows the page that stands in for it, and says what is beside it and what it is called here (`Arranged` in `hub-ui`). `screen` and the toolbar ask their window for that.
 - **Rollback.** The hub tries a program before it saves it, and it refuses a change of the tables that would break one (`Watch`). What still goes wrong later is healed when it is shown (`heal.rs`): the last version that works takes its place, whoever looks sees no error, and whoever made the change gets a notice. If none works, a page of ours that was replaced is back. An error of the database, or a program that is only slow, is never a reason to go back.
+
+### Feature requests
+
+What neither the app nor the AI can do becomes a feature request (`hub-features`), so that the next thing we build is one that somebody missed. The AI has the tool `request_feature` for it, in conversations, in chats and when it works alone. It first tries to do or build the thing itself. Only if that is impossible, or if someone asks for a change of the app, it notes three things: what is missing, how it could work, and in the words of the person why it came up. If an answer says that something is impossible and nothing was noted, `claims.rs` reminds it.
+
+- **A request is a thing like any other**, a row in `entities` with details in `feature_requests`, in the database of those who may know it. So sharing, history, undo and search come with it. Each time it comes up is a row in `feature_request_reasons`.
+- **One wish is one request.** Before a new one is saved, a small model compares it with the open ones that the same people can see. The same wish again adds a reason. In a chat, the AI does not say that something was requested before, because that may be private.
+- **GitHub is a way out that only a person takes.** The project is public, so *Create GitHub issue* shows the exact text, marks what looks private (`private_in` in `hub-protocol`), and opens the filled-in page of GitHub. Nothing is public until the person presses the button there, and the hub needs no key for GitHub. The reasons are never part of the text. No tool of the AI and no other app can do this.
+- **The hub finds the issue again** by a short code in its text, and follows it with the public API. Which project that is comes from `--updates-from`, so a fork asks its own. Without a project on GitHub, everything else works the same.
+- **It says when something was built.** After an update, a small model compares the open requests with the release notes. A closed issue counts too. Whoever asked gets a notice with **Try it** and **Reopen**.
 
 ## The desktop app
 
