@@ -9,7 +9,7 @@ use hub_app::{ask_for_whom, faces, name_of_chosen, seen_by, seen_by_icon, seen_b
 use hub_client::protocol::{Audience, ai::Viewers};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText};
 
-use crate::transcript::choice_row;
+use crate::transcript::asks::choice_row;
 
 const SIGN: f32 = 40.;
 

@@ -152,6 +152,35 @@ async fn a_hub_that_was_off_is_found_again_from_elsewhere() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn nobody_chooses_a_relay_that_is_not_there() {
+    let hub = TestHub::start_with(|config| config.unlisted = true).await;
+    let (emil, anna) = family(&hub).await;
+    let now = async || emil.from_anywhere().await.unwrap().relay;
+    assert_eq!((now().await.address, now().await.is_fixed), (None, false), "a new hub uses the public ones");
+
+    let nowhere = || Some("http://127.0.0.1:9".to_owned());
+    assert_eq!(refusal(anna.choose_relay(nowhere()).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna.new_relay().await.unwrap_err()), ProblemCode::NotAllowed);
+    // The hub itself answers there, but not like a relay.
+    let page = format!("http://{}", hub.running.address);
+    for wrong in [nowhere(), Some(page), Some("ftp://relay.example.com".into()), Some(String::new())] {
+        assert_eq!(refusal(emil.choose_relay(wrong).await.unwrap_err()), ProblemCode::Refused);
+    }
+    assert_eq!(now().await.address, None);
+    let new = emil.new_relay().await.unwrap();
+    assert!(!new.downloads, "whoever builds the hub also builds the relay");
+    assert_eq!(new.command, emil.new_relay().await.unwrap().command, "the hub knows the address of its relay already");
+    hub.running.stop().await.unwrap();
+
+    let hub = TestHub::start_with(|config| config.relays = vec!["http://127.0.0.1:9/".into()]).await;
+    let emil = owner(&hub).await;
+    let relay = emil.from_anywhere().await.unwrap().relay;
+    assert_eq!((relay.address.as_deref(), relay.is_fixed), (Some("http://127.0.0.1:9/"), true));
+    assert_eq!(refusal(emil.choose_relay(None).await.unwrap_err()), ProblemCode::Refused, "an option decides");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_app_soon_knows_that_the_hub_is_gone() {
     let hub = TestHub::start_with(|config| config.unlisted = true).await;
     let emil = owner(&hub).await;

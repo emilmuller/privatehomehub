@@ -24,6 +24,7 @@ use hub_protocol::{
     Bytes,
     meet::{Decision, Guest},
 };
+use hub_reach::{Chosen, Relays};
 use hub_relay::{Calls, Going, JoiningGuest, RelayError};
 use iroh::SecretKey;
 use jiff::Timestamp;
@@ -54,8 +55,10 @@ const NEAR: Duration = Duration::from_secs(60 * 60);
 pub struct Setup {
     /// The key by which relays know this hub.
     pub secret: [u8; 32],
-    /// The relays to choose from for new links. Nobody can join from outside without any.
-    pub relays: Vec<String>,
+    /// The relays that the home uses.
+    pub chosen: Chosen,
+    /// The ones to choose from for new links while it uses the public ones. Nobody can join from outside without any.
+    pub public: Vec<String>,
     /// Servers that say how a device looks from outside, as `host:port`.
     pub servers: Vec<String>,
     pub calls: Calls,
@@ -119,9 +122,17 @@ impl Guests {
         *SecretKey::from_bytes(&self.0.setup.secret).public().as_bytes()
     }
 
+    /// The relays to choose from for new links. Older ones stay with theirs.
+    fn relays(&self) -> Vec<String> {
+        match self.0.setup.chosen.now() {
+            Relays::Own(relays) => relays,
+            Relays::Public => self.0.setup.public.clone(),
+        }
+    }
+
     /// Whether new links may use this relay.
     pub fn uses(&self, relay: &str) -> bool {
-        self.0.setup.relays.iter().any(|it| it == relay)
+        self.relays().iter().any(|it| it == relay)
     }
 
     /// The relay for a new link.
@@ -129,10 +140,11 @@ impl Guests {
         let mut nearest = self.0.nearest.lock().await;
         if let Some((since, relay)) = &*nearest
             && since.elapsed() < NEAR
+            && self.uses(relay)
         {
             return Some(relay.clone());
         }
-        let relay = door::nearest(&self.0.setup.relays).await?;
+        let relay = door::nearest(&self.relays()).await?;
         *nearest = Some((Instant::now(), relay.clone()));
         Some(relay)
     }

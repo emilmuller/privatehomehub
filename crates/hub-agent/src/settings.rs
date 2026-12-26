@@ -6,8 +6,8 @@ use std::{
 
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol, Usage};
 use hub_protocol::ai::{
-    AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, ChosenBy, HouseholdAutonomy, SearchEngine,
-    WebSearch,
+    AiChoice, AiEffort, AiInChat, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, AiUseNow, ChosenBy,
+    HouseholdAutonomy, SearchEngine, WebSearch,
 };
 use hub_safe::{Safe, write_file};
 use parking_lot::RwLock;
@@ -35,11 +35,16 @@ pub struct Wishes {
     pub uses: BTreeMap<AiUse, String>,
     /// How hard whoever it is thinks about what they say. What the owner has set for each model when empty.
     pub effort: Option<AiEffort>,
+    /// Nothing goes to a model outside of the home, whatever else is chosen.
+    pub stays: bool,
     /// Who they are, so that the home knows what it pays for them. Not for what is done for several people.
     pub person: Option<Uuid>,
     /// The models that they pay for themselves.
     pub own: Option<Arc<Own>>,
 }
+
+/// What the AI does in a chat between people: it answers, decides whether to, keeps what matters and reads what was sent.
+pub const IN_CHATS: [AiUse; 4] = [AiUse::Messages, AiUse::Small, AiUse::Wiki, AiUse::Reading];
 
 /// What may be spent in a month, in dollars.
 #[derive(Debug, Clone, Copy, Default)]
@@ -146,6 +151,16 @@ impl Settings {
         self.set(new)
     }
 
+    /// Which model does this kind of work unless somebody wants another one for themselves. None lets the hub decide.
+    pub fn choose(&self, what: AiUse, model: Option<String>) -> Result<(), String> {
+        let mut new = (*self.get()).clone();
+        match model {
+            Some(model) => new.uses.insert(what, model),
+            None => new.uses.remove(&what),
+        };
+        self.set(new)
+    }
+
     pub fn household(&self) -> HouseholdAutonomy {
         self.get().household.clone()
     }
@@ -214,7 +229,8 @@ impl Settings {
 
     pub fn line_and_why(&self, what: AiUse, wishes: &Wishes) -> (Vec<Candidate>, ChosenBy) {
         let settings = self.get();
-        let all = self.all_for(wishes);
+        let mut all = self.all_for(wishes);
+        all.retain(|one| one.choice.at_home || !wishes.stays);
         let find = |name: Option<&String>| named(&all, name.map(String::as_str));
         let usual = find(wishes.model.as_ref());
         let Some(chosen) = usual.or(all.first()) else { return (Vec::new(), ChosenBy::Hub) };
@@ -259,6 +275,44 @@ impl Settings {
             },
         };
         (line, by)
+    }
+
+    /// Who does this kind of work, and who chose that.
+    pub fn now(&self, what: AiUse, wishes: &Wishes) -> AiUseNow {
+        let (line, chosen_by) = self.line_and_why(what, wishes);
+        AiUseNow { what, model: line.into_iter().next().map(|one| one.choice), chosen_by }
+    }
+
+    /// Who runs the models outside of the home that do any of this, or step in for it. Each of them once.
+    pub fn sends_to(&self, work: &[AiUse], wishes: &Wishes) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        for one in work.iter().flat_map(|what| self.line(*what, wishes)) {
+            if !one.choice.at_home && !all.contains(&one.choice.provider) {
+                all.push(one.choice.provider);
+            }
+        }
+        all
+    }
+
+    /// Which models work in a chat between people who wish for this, and what else there is.
+    pub fn in_chat(&self, wishes: &Wishes) -> AiInChat {
+        let usual = Wishes { model: None, effort: None, stays: false, ..wishes.clone() };
+        let all = self.all_for(&usual);
+        let now = self.now(AiUse::Messages, wishes);
+        let effort = self.line(AiUse::Messages, wishes).first().map(|one| effort_of(&one.model));
+        AiInChat {
+            now: match now.chosen_by {
+                ChosenBy::Default => AiUseNow { chosen_by: ChosenBy::Person, ..now },
+                _ => now,
+            },
+            usual: self.now(AiUse::Messages, &usual),
+            listens: self.now(AiUse::Small, wishes).model,
+            effort: effort.unwrap_or_default(),
+            hundred: cost_of_a_hundred(&all),
+            sends_to: self.sends_to(&IN_CHATS, wishes),
+            gone: wishes.model.clone().filter(|name| named(&all, Some(name)).is_none()),
+            models: all.into_iter().map(|one| one.choice).collect(),
+        }
     }
 
     /// Who searches the web for this model: one of the same provider if any of those can, and then the others. Of each
@@ -574,6 +628,37 @@ mod lines {
         assert_eq!(line(AiUse::Assistant, None), ["Opus"]);
         assert_eq!(line(AiUse::Small, None), ["Haiku", "Opus"]);
         assert_eq!(line(AiUse::Assistant, Some("Little")), ["Little"]);
+    }
+
+    #[test]
+    fn a_chat_between_people_can_have_a_model_of_its_own() {
+        let settings = settings("Haiku", &["Little"]);
+        let name = |now: &AiUseNow| now.model.as_ref().map(|model| model.name.clone());
+        let usual = settings.in_chat(&Wishes::default());
+        assert_eq!((name(&usual.now).as_deref(), usual.now.chosen_by), (Some("Opus"), ChosenBy::Hub));
+        assert_eq!(usual.listens.unwrap().name, "Haiku");
+        assert_eq!((usual.sends_to, usual.models.len(), usual.gone), (vec!["Claude".to_owned()], 4, None));
+
+        let at_home = Wishes { model: Some("Big".into()), stays: true, ..Wishes::default() };
+        let chosen = settings.in_chat(&at_home);
+        assert_eq!((name(&chosen.now).as_deref(), chosen.now.chosen_by), (Some("Big"), ChosenBy::Person));
+        assert_eq!(name(&chosen.usual).as_deref(), Some("Opus"));
+        assert_eq!(chosen.listens.unwrap().name, "Little");
+        assert!(chosen.sends_to.is_empty());
+
+        // The home does not have it any more, and what is said there still goes nowhere else.
+        let mut home = (*settings.get()).clone();
+        home.models.retain(|model| model.name != "Big");
+        *settings.current.write() = Arc::new(home.clone());
+        let gone = settings.in_chat(&at_home);
+        assert_eq!((name(&gone.now).as_deref(), gone.gone.as_deref()), (Some("Little"), Some("Big")));
+        assert!(gone.sends_to.is_empty());
+        home.models.retain(|model| model.provider == "Claude");
+        home.standins.clear();
+        *settings.current.write() = Arc::new(home);
+        let gone = settings.in_chat(&at_home);
+        assert_eq!((gone.now.model, gone.listens), (None, None));
+        assert!(gone.sends_to.is_empty());
     }
 
     #[test]

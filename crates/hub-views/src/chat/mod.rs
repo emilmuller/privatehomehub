@@ -13,7 +13,7 @@ mod rows;
 
 pub use assistants::{
     Assistant, BETWEEN_HOMES, Request, Whose, about_assistant, all_called, asked, assistants, assistants_to_choose,
-    called, homes_of, is_there_from_the_start, label, other_homes, readers, requests,
+    called, homes_of, is_there_from_the_start, label, other_homes, readers, requests, who_reads,
 };
 pub use deeds::{Deed, LEAVE, MUTE, Quiet, deeds, has_own_title, muted_until};
 pub use found::{Friend, address_of, direct, find_words, friends, newest, title_of_news};
@@ -64,6 +64,7 @@ pub(crate) mod tests {
             link: None,
             messages: messages.into(),
             forgotten: vec![],
+            ai_models: Default::default(),
             growing: vec![],
             unread: 0,
             read: 0,

@@ -34,6 +34,7 @@ hub-design = { path = "crates/hub-design" }
 hub-day-ui = { path = "crates/hub-day-ui" }
 hub-dates = { path = "crates/hub-dates" }
 hub-dav = { path = "crates/hub-dav" }
+hub-disk = { path = "crates/hub-disk" }
 hub-earth = { path = "crates/hub-earth" }
 hub-gpu = { path = "crates/hub-gpu" }
 hub-crypto = { path = "crates/hub-crypto" }
@@ -158,6 +159,7 @@ hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-widgets-ui = { path = "crates/hub-widgets-ui" }
 hub-wiki-ui = { path = "crates/hub-wiki-ui" }
 hub-page = { path = "crates/hub-page" }
+hub-pages-ui = { path = "crates/hub-pages-ui" }
 hub-papers = { path = "crates/hub-papers" }
 hub-passkey = { path = "crates/hub-passkey" }
 hub-reader = { path = "crates/hub-reader" }
@@ -266,6 +268,7 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 # The shortcut that works in every program. By the makers of `tray-icon`.
 global-hotkey = "0.11.0"
 tray-icon = "0.29.0"
+instant-acme = "0.8.6"
 jiff = { version = "1.1.1", features = ["js", "serde"] }
 js-sys = "0.3.108"
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
@@ -408,6 +411,7 @@ zstd = { version = "0.14.5", features = ["zstdmt"] }
 [patch.crates-io]
 gpui-fast = { path = "vendor/gpui-fast" }
 gpui-fast-d3d11 = { path = "vendor/gpui-fast-d3d11" }
+gpui-fast-web = { path = "vendor/gpui-fast-web" }
 gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 
 [workspace.lints.rust]

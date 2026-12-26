@@ -24,6 +24,7 @@ use crate::{
     details::{Details, Which, ask_which},
     guests,
     inviting::{self, Inviting},
+    meetings,
     page::{Known, undoable},
     tint::Tint,
 };
@@ -347,10 +348,10 @@ impl Editor {
         let (before, people) = (self.details.title.clone(), self.who_meets(cx));
         match self.details.meeting {
             _ if !self.has_meeting => self.details.meeting = None,
-            Some(chat) => hub_calls_ui::change_meeting(chat, &before, title, people.as_deref(), cx),
+            Some(chat) => meetings::change_meeting(chat, &before, title, people.as_deref(), cx),
             None => {
                 let icon = self.icon.read(cx).icon().unwrap_or_else(|| "🎥".into());
-                self.details.meeting = hub_calls_ui::plan_meeting(title, &icon, people.as_deref(), cx);
+                self.details.meeting = meetings::plan_meeting(title, &icon, people.as_deref(), cx);
             }
         }
         self.details.meeting.is_some() == self.has_meeting
@@ -511,7 +512,13 @@ impl Editor {
         let choice = switch("meeting", "Video meeting", self.has_meeting, cx, move |on, window, cx| {
             change(&on, window, cx);
         });
-        div().w_full().child(choice).child(smooth("about-meeting").children(words)).into_any_element()
+        // One that is there can always be taken out.
+        let is_offered = self.has_meeting || meetings::can_plan();
+        div()
+            .w_full()
+            .children(is_offered.then_some(choice))
+            .child(smooth("about-meeting").children(words))
+            .into_any_element()
     }
 
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {

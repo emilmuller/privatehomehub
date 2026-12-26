@@ -13,10 +13,14 @@ hub-app.workspace = true
 hub-client.workspace = true
 hub-colors.workspace = true
 hub-dates.workspace = true
-hub-sky = { workspace = true, features = ["draw"] }
+hub-sky.workspace = true
+hub-tasks.workspace = true
 hub-ui.workspace = true
 hub-views.workspace = true
 jiff.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+hub-sky = { workspace = true, features = ["draw"] }
 
 [lints]
 workspace = true

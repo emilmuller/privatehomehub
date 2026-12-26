@@ -252,6 +252,8 @@ A new type has a `text`: `{ "type": "io.github.anna.dice", "text": "Rolled a 4",
 
 Devices keep what they can't read. After an update, they read it again.
 
+An AI in a chat says which models it uses there with `{ "type": "ai_models", "text": "…", "model": { … }, "sends_to": ["Claude"], "by": { … } }`. `sends_to` names everyone outside its home who gets to read the messages, and is empty if its models run at home. `by` is the person who chose the model, and is missing if the home has changed something. An AI sends this before somebody new gets to read what is said, and other members' apps believe it only from the AI itself. An AI that doesn't send it is shown as one that uses models chosen by its home.
+
 ## Versions
 
 There are three numbers, and only the first one can separate two homes.

@@ -17,7 +17,11 @@ web-time.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 iroh.workspace = true
 noq-proto.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+iroh-relay = { workspace = true, features = ["server"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 iroh = { version = "1.7.0", default-features = false, features = ["tls-ring"] }

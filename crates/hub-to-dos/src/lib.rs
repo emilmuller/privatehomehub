@@ -361,19 +361,21 @@ impl ToDos {
     /// What is on any list because of this, for whoever may see that list.
     pub async fn of(&self, asking: Asking, thing: &Thing) -> Result<Vec<Listed>> {
         let all = self.all(asking).await?;
-        let mut from = HashMap::new();
+        let mut from = vec![];
         for (_, store) in &all {
-            let known = store.from(thing).await?.into_iter();
-            from.extend(known.map(|(id, thing, is_found)| (id, (thing, is_found))));
+            from.extend(store.from(thing).await?);
         }
-        let ids: Vec<Uuid> = from.keys().copied().collect();
-        let mut listed = rows(&all, Some(&ids)).await?;
-        for one in &mut listed {
-            if let Some((thing, is_found)) = from.remove(&one.id) {
-                (one.about, one.is_found) = (Some(thing), is_found);
-            }
+        that_came(&all, from).await
+    }
+
+    /// What is on any list because of anything of this kind, for a page that shows many of them.
+    pub async fn of_any(&self, asking: Asking, kind: ThingKind) -> Result<Vec<Listed>> {
+        let all = self.all(asking).await?;
+        let mut from = vec![];
+        for (_, store) in &all {
+            from.extend(store.from_any(kind, None).await?);
         }
-        Ok(listed)
+        that_came(&all, from).await
     }
 
     /// How these are. Those that are gone are left out.
@@ -421,6 +423,19 @@ impl ToDos {
             None => known.values().filter_map(user).collect(),
         }
     }
+}
+
+/// These tasks, with what each came from and whether the hub found it by itself.
+async fn that_came(all: &[(Audience, Store)], from: Vec<(Uuid, Thing, bool)>) -> Result<Vec<Listed>> {
+    let mut from: HashMap<_, _> = from.into_iter().map(|(id, thing, is_found)| (id, (thing, is_found))).collect();
+    let ids: Vec<Uuid> = from.keys().copied().collect();
+    let mut listed = rows(all, Some(&ids)).await?;
+    for one in &mut listed {
+        if let Some((thing, is_found)) = from.remove(&one.id) {
+            (one.about, one.is_found) = (Some(thing), is_found);
+        }
+    }
+    Ok(listed)
 }
 
 async fn rows(all: &[(Audience, Store)], ids: Option<&[Uuid]>) -> Result<Vec<Listed>> {

@@ -1,6 +1,7 @@
 //! Files on their way to the hub. They keep going whatever page is open.
 
 use std::{
+    fs::FileType,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -91,7 +92,7 @@ impl Uploads {
                 let mut found = Vec::new();
                 for path in paths {
                     let result = if pictures {
-                        tokio::task::spawn_blocking(move || pictures_in(&path))
+                        hub_tasks::spawn_blocking(move || pictures_in(&path))
                             .await
                             .unwrap_or_else(|crashed| Err(crashed.into()))
                             .map(|paths| {
@@ -106,7 +107,7 @@ impl Uploads {
                 }
                 let mut sized = Vec::new();
                 for (path, target) in found {
-                    let size = tokio::fs::metadata(&path).await.map_or(0, |meta| meta.len());
+                    let size = hub_disk::size(&path).await.unwrap_or_default();
                     sized.push((path, target, size));
                 }
                 sized
@@ -300,6 +301,12 @@ pub(crate) fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+fn entries_of(folder: &Path) -> std::io::Result<Vec<(PathBuf, FileType)>> {
+    let entries =
+        std::fs::read_dir(folder)?.map(|entry| entry.and_then(|entry| Ok((entry.path(), entry.file_type()?))));
+    entries.collect()
+}
+
 /// Makes the same folders on the hub, and lists the files that go into them.
 pub(crate) async fn all_in(
     session: &Session,
@@ -317,16 +324,14 @@ pub(crate) async fn all_in(
         let folder = NewFolder { space: target.space, parent: target.parent, name, keep_out_of_photos: false };
         let folder = session.create_folder(&folder).await.map_err(std::io::Error::other)?;
         let target = Destination { parent: Some(folder.id), ..target };
-        let mut entries = tokio::fs::read_dir(&path).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            let kind = entry.file_type().await?;
-            if is_hidden(&entry.path()) {
+        for (path, kind) in hub_tasks::spawn_blocking(move || entries_of(&path)).await?? {
+            if is_hidden(&path) {
                 continue;
             }
             if kind.is_dir() {
-                folders.push((entry.path(), target));
+                folders.push((path, target));
             } else if kind.is_file() {
-                found.push((entry.path(), target));
+                found.push((path, target));
             }
         }
     }

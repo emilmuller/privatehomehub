@@ -799,6 +799,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/features/{id}/issue", &[], r#"{"title":"mine","body":"mine"}"#),
     // Chats between people. The hub cannot read what is said there, and keeps others out all the same.
     ("POST", "/chats/{id}/call", &[], r#"{"call":"$id","video":false,"part":"AAAAAAAAAAAAAAAAAAAAAA","terms":{}}"#),
+    ("PUT", "/chats/{id}/ai/model", &[], r#"{"model":null}"#),
+    ("PUT", "/chats/{id}/ai/effort", &[], r#"{"effort":"low"}"#),
     ("POST", "/chats/{id}/letters", &[], r#"{"id":"$id","epoch":0,"data":"AAAA"}"#),
     ("POST", "/chats/{id}/read", &[], r#"{"number":1}"#),
     ("POST", "/chats/{id}/signals", &[], r#"{"epoch":0,"about":null,"data":"AAAA"}"#),
@@ -1440,6 +1442,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/ai/sees",
     "/ai/settings",
     "/ai/uses",
+    "/ai/uses/home",
     "/ai/websites",
     "/assistant/name",
     "/customizations",

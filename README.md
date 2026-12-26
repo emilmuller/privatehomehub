@@ -63,6 +63,7 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
+- `--online` lets devices, browsers and other homes connect from the internet, to try remote access. Everyone knows the passwords of a test home, so only use it for a short time.
 - `--friends --fork` lets this second home run a changed version, with features that the first one doesn't have. Use it to see how the app shows them.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
 - `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
@@ -148,13 +149,21 @@ Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`
 
 To use the app away from home, open **Settings**, then **Your home**, and turn on **Remote access**. It works without changes to the router and without another account. Devices that are signed in can then connect from anywhere, and people in other places can join with an invitation. Remote access is off by default.
 
+### Browser access
+
+To use the hub on a phone or a computer without the app, turn on **Remote access** in **Settings**, then **Your home**, and **Browser access** below it. Open `https://emilmuller.github.io/privatehomehub/` in a browser and sign in with a passkey. Without a passkey, select **Approve on another device** and enter the code in the app under **Settings**, then **Sign-in and security**, then **Sign in on a browser**.
+
+The browser is signed out automatically after 15 minutes without activity, and nothing is stored on the device. Chats, calls and folders on the computer aren't available in a browser yet.
+
+`.github/workflows/pages.yml` publishes the page from `crates/hub-in-browser`. The page is the same for every home and contains no names.
+
 ### Connected homes
 
 Open **People**, then **Other homes**, and invite another home. You get an invitation to send to your friends, and they paste it in the same place in their app. Connected homes only see the people who chose to be found, and what someone shares with them. The owner can disconnect a home at any time.
 
 Connected homes can message and call each other, share albums, and see the posts you share with them.
 
-Hubs and remote devices connect through a relay, which only sees encrypted data. The default is the public relays of [iroh](https://www.iroh.computer), which are meant for testing. To use your own, run `iroh-relay` on a server and start the hub with `--relay https://relay.example.com`. If remote access is off and no home is connected, the hub only uses a relay for meeting links.
+Hubs and remote devices connect through a relay, which only sees encrypted data. The default is the public relays of [iroh](https://www.iroh.computer), which are free but meant for testing. To run your own, open **Settings**, then **Your home**, and choose **Change** next to **Relay**. The app shows a script that turns a small rented Linux server into your relay. The relay gets its certificate and its updates automatically, needs no domain name, and only works for people who know its address. If remote access is off and no home is connected, the hub only uses a relay for meeting links.
 
 ## Manage the hub
 

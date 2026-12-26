@@ -16,8 +16,8 @@ use gpui_kit::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, AskHub, Loaded, ToShare, did_not_work, every_minute, failure, on_any_change, on_change,
-    online, open, share,
+    AccessChip, Account, AskHub, Loaded, ToShare, ask_where_to, did_not_work, every_minute, failure, on_any_change,
+    on_change, online, open, share,
     words::{ago, size},
 };
 use hub_client::{
@@ -856,16 +856,14 @@ impl Reading {
         let name = path.rsplit('/').next().unwrap_or_default().to_owned();
         let (session, of, page) = (Account::session(cx), self.of, self.id);
         let bring =
-            move |to: PathBuf| async move { Ok(std::fs::write(to, session.wiki_file(of, page, &path).await?)?) };
+            move |to: PathBuf| async move { Ok(hub_disk::write(to, session.wiki_file(of, page, &path).await?).await?) };
         let opened = if open::can_open(&name) {
             open::open(id, &name, bring, cx)
         } else {
-            let home = std::env::home_dir().unwrap_or_default();
-            let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
-            let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&name)));
+            let asked = ask_where_to(&name, cx);
             cx.spawn(async move |_, cx| match asked.await {
-                Ok(Ok(Some(to))) => cx.update(|cx| online(cx, bring(to))).await,
-                _ => Ok(()),
+                Some(to) => cx.update(|cx| online(cx, bring(to))).await,
+                None => Ok(()),
             })
         };
         cx.spawn(async move |_, cx| {
