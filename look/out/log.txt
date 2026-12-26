@@ -21,3 +21,4 @@
 22:21:15 did 17-map.ps1: 0 after 36 s
 22:21:24 did 18-close.ps1: 0 after 5 s
 22:30:43 did 19-build.sh: 0 after 557 s
+22:34:11 did 20-start.ps1: 0 after 206 s
