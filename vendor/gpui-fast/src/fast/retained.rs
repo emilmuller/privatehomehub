@@ -1702,7 +1702,9 @@ pub(crate) fn finish_deferred(
 /// Ends the retained bookkeeping of the frame being drawn, before it
 /// becomes the rendered frame.
 #[inline]
-pub(crate) fn finish_retained_frame(window: &mut Window) {
+pub(crate) fn finish_retained_frame(window: &mut Window, cx: &App) {
+    let now = cx.background_executor().now();
+    window.retained_state.glide_clock.drawn(now);
     // The sprite atlas may be cleared when the frame is presented.
     window.fast_glyph_bounds.finish_frame();
     window.retained_state.prebuilt.clear();

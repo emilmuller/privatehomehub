@@ -7,7 +7,7 @@
 //! What moves, grows or fades as a whole is [`posed`], which the graphics card does without anything being built again. A
 //! [`Moving`] is for what a view has to work out itself.
 
-use std::time::Duration;
+use std::{cell::Cell, time::Duration};
 
 pub use gpui_kit::Glide;
 use gpui_kit::{
@@ -131,17 +131,19 @@ const fn still(position: f32) -> SpringState {
 }
 
 /// A value that goes wherever it is sent, from wherever it is. On a spring it keeps its speed.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Moving {
     from: SpringState,
     to: f32,
     glide: Glide,
     since: Instant,
+    /// The time that doesn't count, because its window was still drawing the first picture. See [`Window::glided`].
+    waited: Cell<Duration>,
 }
 
 impl Moving {
     pub fn at_rest(value: f32) -> Self {
-        Self { from: still(value), to: value, glide: Glide::AtOnce, since: Instant::now() }
+        Self { from: still(value), to: value, glide: Glide::AtOnce, since: Instant::now(), waited: Cell::default() }
     }
 
     /// Goes from 0 to 1, and begins now.
@@ -156,13 +158,20 @@ impl Moving {
     pub fn send(&mut self, to: f32, glide: Glide, cx: &App) {
         if self.to != to {
             let from = if cx.reduce_motion() { still(self.to) } else { self.state() };
-            *self = Self { from, to, glide, since: Instant::now() };
+            *self = Self { from, to, glide, since: Instant::now(), waited: Cell::default() };
         }
     }
 
     fn state(&self) -> SpringState {
         let near = ((self.to - self.from.position).abs() * NEAR).max(f32::EPSILON);
-        self.glide.at(self.from, self.to, self.since.elapsed(), near)
+        let gone = self.since.elapsed().saturating_sub(self.waited.get());
+        self.glide.at(self.from, self.to, gone, near)
+    }
+
+    /// Goes by the clock of this window from here on. [`Self::at`] does that by itself.
+    pub(crate) fn keeps_time_with(&self, window: &Window, cx: &App) {
+        let gone = self.since.elapsed();
+        self.waited.set(gone.saturating_sub(window.glided(gone, cx)));
     }
 
     /// Whether it's still on its way, for people who want to see that.
@@ -180,6 +189,7 @@ impl Moving {
 
     /// Where it is. Has the view drawn again as long as it moves, so this is only for drawing.
     pub fn at(&self, window: &Window, cx: &App) -> f32 {
+        self.keeps_time_with(window, cx);
         if self.is_there(cx) {
             return self.to;
         }
@@ -191,11 +201,12 @@ impl Moving {
 /// Follows a target and gives its current value. For what is worked out before anything is drawn.
 pub fn follow(id: impl Into<ElementId>, target: f32, glide: Glide, window: &mut Window, cx: &mut App) -> f32 {
     let moving = window.use_keyed_state((id.into(), "follows"), cx, |_, _| Moving::at_rest(target));
-    let mut now = *moving.read(cx);
+    let mut now = moving.read(cx).clone();
     if now.target() != target {
+        now.keeps_time_with(window, cx);
         now.send(target, glide, cx);
         // Changing it with `update` would draw the view once more for nothing.
-        moving.update(cx, |moving, _| *moving = now);
+        moving.update(cx, |moving, _| *moving = now.clone());
     }
     now.at(window, cx)
 }

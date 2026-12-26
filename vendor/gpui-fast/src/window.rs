@@ -4451,7 +4451,7 @@ impl Window {
         crate::fast::layout_key::WindowLayout::end_frame(&mut self.fast_layout);
         self.text_system().finish_frame();
         crate::fast::global_id::GlobalIdCache::finish_frame(&mut self.global_ids);
-        crate::fast::retained::finish_retained_frame(self);
+        crate::fast::retained::finish_retained_frame(self, cx);
         crate::fast::hover_look::present(self);
         self.next_frame.finish(&mut self.rendered_frame);
 

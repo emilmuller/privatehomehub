@@ -352,16 +352,17 @@ fn front_of(front: &Front, width: f32, cx: &App) -> AnyElement {
 
 impl Render for Pill {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let left = match self.leaving {
+        let left = match &self.leaving {
             None => 1.,
             Some(leaving) => {
+                let gone = leaving.at(window, cx);
                 if leaving.is_there(cx) {
                     window.defer(cx, |window, cx| {
                         window.remove_window();
                         cx.global_mut::<There>().pill = None;
                     });
                 }
-                1. - leaving.at(window, cx)
+                1. - gone
             }
         };
         if self.leaving.is_none() {
