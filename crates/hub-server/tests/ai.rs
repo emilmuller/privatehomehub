@@ -39,7 +39,7 @@ use hub_client::{
             Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
             browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
-            computers::{Ask, FoldersThere, Step, StepsThere, Undone},
+            computers::{Ask, FoldersThere, KeepFile, Step, StepsThere, Undone},
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
@@ -3923,6 +3923,81 @@ async fn it_makes_things_in_any_conversation() {
     let details = until_idle(&phone, id).await;
     let (output, failed) = results(&details).pop().unwrap();
     assert!(!failed && output.contains("red.png is new"), "{output}");
+    app.abort();
+}
+
+#[tokio::test]
+async fn it_carries_files_between_the_hub_and_a_computer() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let place = tempfile::tempdir().unwrap();
+    // Larger than what fits into a message for the AI.
+    let content: Vec<u8> = (0..3_000_000_u32).flat_map(u32::to_le_bytes).collect();
+    let song = place.path().join("song.bin");
+    std::fs::write(&song, &content).unwrap();
+    let mine = emil.upload(&song, Audience::Private, None, |_| {}).await.unwrap().id;
+    std::fs::write(&song, "of Anna").unwrap();
+    let hers = anna.upload(&song, Audience::Private, None, |_| {}).await.unwrap().id;
+
+    model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Fetch hers") => call("bring_files", json!({ "ids": [hers] })),
+        last if last.contains("Fetch it") => call("bring_files", json!({ "ids": [mine], "pictures": true })),
+        last if last.contains("Save it") => call("save_to_hub", json!({ "paths": ["song.bin"] })),
+        last if last.contains("Save more") => call("save_to_hub", json!({ "paths": ["../secret.txt"] })),
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let me = emil.me().await.unwrap();
+    let folders = hub_local::Folders::open(place.path().join("folders.json"), me.user_id);
+    let folders = Arc::new(folders.with_documents(place.path().join("Documents")));
+    let app = tokio::spawn(hands_in(place.path(), emil.worker(), folders, None).work());
+    while !ai.computers().await.unwrap().iter().any(|computer| computer.is_on) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let id = new_chat(&ai).await;
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let picture = Content::Image { media_type: "image/png".into(), data: dot.into() };
+    let words = Content::Text { text: "Fetch it".into() };
+    ai.send(id, &NewMessage { content: vec![picture, words], ..NewMessage::default() }).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(!failed && output.contains("- song.bin (id ") && output.contains("- picture 1.png"), "{output}");
+    let computer = details.conversation.computer.unwrap();
+    let folder = std::path::Path::new(&computer.folder);
+    assert!(std::fs::read(folder.join("song.bin")).unwrap() == content);
+    let dot = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, dot).unwrap();
+    assert_eq!(std::fs::read(folder.join("picture 1.png")).unwrap(), dot);
+
+    // What belongs to others stays with them.
+    ai.say(id, "Fetch hers").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(failed && output.contains("not found"), "{output}");
+
+    // The other way, for the AI and for the person themselves.
+    let changed = [&content[..], b"more"].concat();
+    std::fs::write(folder.join("song.bin"), &changed).unwrap();
+    ai.say(id, "Save it").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(!failed && output.contains("“song.bin”, id "), "{output}");
+    let private = emil.files(Audience::Private, None, 0).await.unwrap();
+    let saved = private.iter().find(|file| file.id != mine).unwrap();
+    assert_eq!((private.len(), saved.size), (2, changed.len() as u64));
+    assert!(emil.content(saved.id, 0..saved.size).await.unwrap()[..] == changed[..]);
+    std::fs::write(folder.join("poem.txt"), "Roses").unwrap();
+    let keep = |path: &str| KeepFile { folder: computer.folder.clone(), path: path.into() };
+    let poem = ai.keep_file(computer.device_id, &keep("poem.txt")).await.unwrap();
+    assert_eq!((poem.name.as_str(), poem.space, poem.size), ("poem.txt", Audience::Private, 5));
+
+    // Nothing outside of the folder, and nothing on a computer of somebody else.
+    std::fs::write(folder.join("../secret.txt"), "x").unwrap();
+    ai.say(id, "Save more").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert!(results(&details).pop().unwrap().1, "{details:?}");
+    assert!(anna.ai().keep_file(computer.device_id, &keep("poem.txt")).await.is_err());
     app.abort();
 }
 

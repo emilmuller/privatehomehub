@@ -724,7 +724,7 @@ impl Letter {
         let mailboxes: Vec<Mailbox> = get(work, "/mail/mailboxes").await?;
         let mailbox = mailboxes.into_iter().find(|one| one.id == draft.content.mailbox);
         let mailbox = mailbox.ok_or_else(|| Failure("The mailbox is not there any more".into()))?;
-        let quoted = match draft.quotes {
+        let quoted = match draft.original.as_ref().filter(|_| draft.content.quotes).and_then(|one| one.mail) {
             Some(id) => {
                 let thread: Thread = get(work, format!("/mail/threads/{id}")).await?;
                 thread.mails.into_iter().find(|mail| mail.id == id)
@@ -752,7 +752,7 @@ impl Letter {
         };
         let receivers = self.receivers();
         let has_news = self.quoted.as_ref().is_some_and(|mail| !receivers.iter().all(|party| had_it(party, mail)));
-        let is_missing = self.draft.quotes.is_some() && self.quoted.is_none();
+        let is_missing = self.draft.original.is_some() && self.draft.content.quotes && self.quoted.is_none();
         if has_news || is_missing || !self.draft.files.is_empty() {
             return vec![];
         }
@@ -818,8 +818,7 @@ impl Job for WriteMail {
             bcc: known.bcc,
             subject: input.subject.unwrap_or(known.subject),
             text: input.text,
-            event: known.event,
-            answer: known.answer,
+            ..known
         };
         let path = format!("/mail/drafts/{}", draft.id);
         let mut draft: Draft = ask(&work.account, "PUT", path.clone(), Some(&content)).await?;

@@ -445,7 +445,12 @@ impl Within {
 impl WallPhoto {
     /// `None` for what is neither a photo nor a video.
     pub fn of(file: &File) -> Option<Self> {
-        (file.is_picture() || file.is_video()).then(|| Self {
+        (file.is_picture() || file.is_video()).then(|| Self::first_page(file))
+    }
+
+    /// The same for a document, of which the first page can be seen.
+    pub fn first_page(file: &File) -> Self {
+        Self {
             id: file.id,
             space: file.space,
             video: file.is_video(),
@@ -459,7 +464,7 @@ impl WallPhoto {
             away: file.home.is_some(),
             within: file.within.clone().map(Box::new),
             focus: None,
-        })
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{mem::take, rc::Rc};
 
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Colors, Icon, StyledText,
+    ActiveStyle, Colors, Icon, StyledText, Tools,
     cancel::hears_escape,
     focus::KeyboardFocus,
     frame::page_width,
@@ -43,6 +43,9 @@ pub struct Button {
     large: bool,
     small: bool,
     wide: bool,
+    in_toolbar: bool,
+    /// See [`Button::in_toolbar`].
+    is_tool: bool,
     folds: bool,
     busy: bool,
     disabled: bool,
@@ -84,6 +87,8 @@ impl Button {
             large: false,
             small: false,
             wide: false,
+            in_toolbar: false,
+            is_tool: false,
             folds: false,
             busy: false,
             disabled: false,
@@ -125,6 +130,31 @@ impl Button {
     /// As wide as whatever it is in.
     pub fn wide(mut self) -> Self {
         self.wide = true;
+        self
+    }
+
+    /// Whether it has no words, so that it can share its ground with others.
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.label.is_none() && self.kind == Kind::Subtle
+    }
+
+    /// With a color of its own, so that it stands on nothing else.
+    pub(crate) fn is_colored(&self) -> bool {
+        self.kind == Kind::Primary
+    }
+
+    /// A little larger, as everything on a [`Toolbar`](crate::Toolbar) is. An icon keeps its size, because it has the
+    /// ground of its group around it, and so do words in a group.
+    pub(crate) fn put_in_toolbar(&mut self, in_group: bool) {
+        self.in_toolbar = !in_group || self.label.is_none();
+        if in_group && self.kind == Kind::Standard {
+            self.kind = Kind::Subtle;
+        }
+    }
+
+    /// For one that a [`Toolbar`](crate::Toolbar) can't see, because it opens a flyout or a view draws it.
+    pub fn in_toolbar(mut self) -> Self {
+        self.is_tool = true;
         self
     }
 
@@ -183,20 +213,23 @@ impl Selectable for Button {
 
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if take(&mut self.is_tool) {
+            return Tools::new().tool(self).into_any_element();
+        }
         if self.folds && self.icon.is_some() && page_width(window, cx) < wide(ROOM_FOR_WORDS) {
             (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
         }
         let style = cx.style();
         let c = &style.colors;
-        let height = style.metrics.control_height
-            + px(if self.large {
-                4.
-            } else if self.small {
-                -6.
-            } else {
-                0.
-            });
-        let radius = style.metrics.button_radius;
+        let is_on_bar = self.in_toolbar && !self.is_quiet();
+        let height = match () {
+            () if self.in_toolbar => style.metrics.tool_height,
+            () if self.large => style.metrics.control_height + px(4.),
+            () if self.small => style.metrics.control_height - px(6.),
+            () => style.metrics.control_height,
+        };
+        // Round at both ends, and an icon alone is in a circle.
+        let radius = height / 2.;
         let only_icon = self.label.is_none();
         let quiet = self.disabled || self.busy;
         if self.cancels {
@@ -210,7 +243,13 @@ impl RenderOnce for Button {
             Kind::Standard | Kind::Subtle => c.text,
         };
 
-        let front = self.icon.map(|icon| icon.size(px(if self.small { 14. } else { 16. })));
+        let front = self.icon.map(|icon| {
+            icon.size(px(match () {
+                () if self.small => 14.,
+                () if self.in_toolbar => 18.,
+                () => 16.,
+            }))
+        });
         let hint_color =
             if self.kind == Kind::Primary && !self.disabled { c.on_accent.opacity(0.75) } else { c.text_tertiary };
         let hint = self
@@ -255,20 +294,21 @@ impl RenderOnce for Button {
             .when(only_icon, |this| this.w(height))
             .when(!only_icon, |this| {
                 this.px(px(if self.large {
-                    20.
+                    22.
                 } else if self.small {
-                    10.
+                    11.
+                } else if is_on_bar {
+                    16.
                 } else {
-                    12.
+                    14.
                 }))
             })
             .when(self.wide, |this| this.w_full())
             .rounded(radius)
-            .border_1()
             .text_body(&style)
             .when(self.small, |this| this.letters(style.metrics.caption))
             .text_color(text)
-            .font_weight(FontWeight::NORMAL)
+            .font_weight(FontWeight::MEDIUM)
             .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
@@ -289,26 +329,21 @@ impl RenderOnce for Button {
                 this.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             })
             .warm(&id, lit, move |this, light| surface(this, kind, disabled, light, &style.colors))
+            .into_any_element()
     }
 }
 
 /// What a button is made of, from untouched (0) to under the pointer (1).
 fn surface(button: Stateful<Div>, kind: Kind, disabled: bool, light: f32, c: &Colors) -> Stateful<Div> {
     let none = transparent_black();
-    if disabled {
-        let rest = if kind == Kind::Subtle { none } else { c.control_disabled };
-        return button.bg(rest).border_color(none);
-    }
-    match kind {
-        Kind::Primary => button.bg(blend(c.accent, c.accent_hover, light)).border_color(none),
-        Kind::Standard => button.bg(blend(c.control, c.control_hover, light)).border_color(c.control_border),
-        Kind::Subtle => button.bg(blend(none, c.subtle_hover, light)).border_color(none),
-        Kind::Danger => button.bg(blend(c.control, c.critical_background, light)).border_color(blend(
-            c.control_border,
-            c.critical.opacity(0.35),
-            light,
-        )),
-    }
+    button.bg(match kind {
+        Kind::Subtle if disabled => none,
+        _ if disabled => c.control_disabled,
+        Kind::Primary => blend(c.accent, c.accent_hover, light),
+        Kind::Standard => blend(c.control, c.control_hover, light),
+        Kind::Subtle => blend(none, c.subtle_hover, light),
+        Kind::Danger => blend(c.control, c.critical_background, light),
+    })
 }
 
 /// Text that does something when clicked.

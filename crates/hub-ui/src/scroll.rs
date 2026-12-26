@@ -15,7 +15,11 @@ use gpui_kit::{
     div, fill, point, px, size,
 };
 
-use crate::{ActiveStyle, Colors, motion::OPEN};
+use crate::{
+    ActiveStyle, Colors,
+    frame::{goes_behind, scroll_edge, went_behind},
+    motion::OPEN,
+};
 
 /// The strip at the edge that the bar has for itself.
 const STRIP: Pixels = px(12.);
@@ -63,7 +67,10 @@ impl<E: StatefulInteractiveElement + Element> Scrolls for E {}
 pub fn with_bar(list: impl IntoElement, handle: &(impl ScrollbarHandle + Clone)) -> Div {
     // Without a place of its own it would come after the list, where nobody sees it.
     let bar = div().absolute().inset_0().child(Scrollbar::vertical(handle).viewport_from_layout());
-    div().relative().size_full().child(list).child(bar)
+    let handle = handle.clone();
+    let edge = move |at, (), window: &mut Window, cx: &mut App| scroll_edge(at, -handle.offset().y, window, cx);
+    let edge = canvas(|_, _, _| {}, edge).absolute().inset_0();
+    div().relative().size_full().child(list).child(edge).child(bar)
 }
 
 /// The part of a page that somebody looks for by its name.
@@ -128,6 +135,10 @@ pub fn place(name: SharedString) -> impl IntoElement {
     canvas(look, light).absolute().inset_0()
 }
 
+fn with_more_above(bounds: Bounds<Pixels>, more: Pixels) -> Bounds<Pixels> {
+    Bounds::from_corners(point(bounds.left(), bounds.top() - more), bounds.bottom_right())
+}
+
 /// Moves a box to what is wanted, if that is in it.
 fn follow(handle: &ScrollHandle, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     if cx.try_global::<Wanted>().is_none_or(|wanted| wanted.top.is_none()) {
@@ -171,6 +182,12 @@ impl<E: StatefulInteractiveElement + Element> Scrolling<E> {
     pub fn track_scroll(mut self, handle: &ScrollHandle) -> Self {
         self.handle = Some(handle.clone());
         self
+    }
+
+    /// How far it goes on behind the tools of its page.
+    fn behind(&self, bounds: Bounds<Pixels>, window: &Window, cx: &App) -> Pixels {
+        let goes = self.axis != ScrollbarAxis::Horizontal;
+        goes.then(|| goes_behind(bounds, window, cx)).flatten().unwrap_or_default()
     }
 
     fn inside(&self) -> &E {
@@ -244,7 +261,15 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let inside = self.inside_mut().prepaint(id, inspector, bounds, state, window, cx);
+        let behind = self.behind(bounds, window, cx);
+        let whole = with_more_above(bounds, behind);
+        if behind > px(0.) {
+            // It is that much higher for what is in it, which nobody has to scroll further for.
+            let padding = &mut self.interactivity().base_style.padding.top;
+            let own = padding.map_or(px(0.), |own| own.to_pixels(bounds.size.width.into(), window.rem_size()));
+            *padding = Some((own + behind).into());
+        }
+        let inside = self.inside_mut().prepaint(id, inspector, whole, state, window, cx);
         if self.axis != ScrollbarAxis::Horizontal {
             follow(handle, bounds, window, cx);
         }
@@ -266,12 +291,18 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         id: Option<&GlobalElementId>,
         inspector: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        (state, _): &mut Self::RequestLayoutState,
+        (state, handle): &mut Self::RequestLayoutState,
         (inside, bar): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.inside_mut().paint(id, inspector, bounds, state, inside, window, cx);
+        let behind = self.behind(bounds, window, cx);
+        self.inside_mut().paint(id, inspector, with_more_above(bounds, behind), state, inside, window, cx);
+        if behind > px(0.) {
+            went_behind(-handle.offset().y, window, cx);
+        } else if self.axis != ScrollbarAxis::Horizontal {
+            scroll_edge(bounds, -handle.offset().y, window, cx);
+        }
         if let Some(bar) = bar {
             bar.paint(window, cx);
         }

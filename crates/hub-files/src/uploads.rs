@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::{
     Files, FilesError, Result, Viewer,
     items::{add_blob, blob_id, clean_file_name, kind_name},
+    previews::PDF,
 };
 
 /// Marks an upload as in use until dropped.
@@ -144,10 +145,12 @@ impl Files {
         if !is_part {
             // Parts have no previews.
             sqlx::query(
-                "insert into preview_jobs (blob) select blob from items where id = $1 and kind in ('photo', 'video')
+                "insert into preview_jobs (blob) select blob from items
+                 where id = $1 and (kind in ('photo', 'video') or mime = $2)
                      and not exists (select from previews where source = blob) on conflict do nothing",
             )
             .bind(id)
+            .bind(PDF)
             .execute(&mut *tx)
             .await?;
         }
@@ -343,7 +346,7 @@ impl Files {
             .bind(parent)
             .bind(kind_name(kind))
             .bind(&request.name)
-            .bind(mime)
+            .bind(&mime)
             .bind(blob.as_bytes())
             .bind(facts.width.map(|n| n as i32))
             .bind(facts.height.map(|n| n as i32))
@@ -361,7 +364,7 @@ impl Files {
             None => sent,
         };
         let item: Uuid = sent.fetch_one(&mut *tx).await?;
-        if matches!(kind, FileKind::Photo | FileKind::Video) {
+        if matches!(kind, FileKind::Photo | FileKind::Video) || mime == PDF {
             sqlx::query("insert into preview_jobs (blob) values ($1) on conflict do nothing")
                 .bind(blob.as_bytes())
                 .execute(&mut *tx)

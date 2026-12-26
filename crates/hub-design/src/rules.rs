@@ -128,6 +128,20 @@ pub fn number(value: f64, unit: Option<&str>) -> String {
     format!("{sign}{grouped}{rest}{unit}")
 }
 
+/// The numbers beside a chart: round ones from below the smallest value to above the largest one. Zero is always in it, because bars and areas
+/// lie about sizes otherwise.
+pub fn steps(lowest: f64, highest: f64) -> Vec<f64> {
+    let (lowest, highest) = (lowest.min(0.), highest.max(0.));
+    let span = if highest > lowest { highest - lowest } else { 1. };
+    let raw = span / 4.;
+    let power = 10_f64.powf(raw.log10().floor());
+    let step = [1., 2., 2.5, 5., 10.].into_iter().map(|times| times * power).find(|step| *step >= raw * 0.999);
+    let step = step.unwrap_or(10. * power);
+    let first = (lowest / step).floor() as i64;
+    let last = ((if highest > lowest { highest } else { 1. }) / step).ceil() as i64;
+    (first..=last).map(|times| times as f64 * step).collect()
+}
+
 impl Scheme {
     /// The colors of a fill, as they look on what is behind it.
     pub fn stops(&self, fill: &Fill, behind: &Surface) -> Vec<(Rgba, f32)> {
@@ -210,6 +224,17 @@ mod tests {
         let mut badge = words("2 min late");
         badge.paint.back = Some(Fill::Plain(Ink::role(Role::Accent)));
         assert_eq!(least(&badge), 100.);
+    }
+
+    #[test]
+    fn the_numbers_beside_a_chart_are_round_and_hold_everything() {
+        assert_eq!(steps(0., 87.), [0., 25., 50., 75., 100.]);
+        assert_eq!(steps(-3., 9.), [-5., 0., 5., 10.]);
+        assert_eq!(steps(0., 0.).last(), Some(&1.));
+        for (low, high) in [(0., 0.03), (-120., 5.), (5., 12_345.)] {
+            let steps = steps(low, high);
+            assert!(steps[0] <= low && steps[steps.len() - 1] >= high && steps.len() < 9, "{steps:?}");
+        }
     }
 
     #[test]

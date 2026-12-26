@@ -20,8 +20,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
-    StyledText, Tone, Toolbar, Turn, badge, fold_arrow, high, in_order, menu, motion::Rise, name_and_time, page_width,
-    progress_ring, quiet_badge, screen, side, side_title, side_width, smooth, wide,
+    StyledText, Tone, Toolbar, Tools, Turn, badge, fold_arrow, high, in_order, main_row, menu, motion::Rise,
+    name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, side_width, smooth, wide,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -330,10 +330,11 @@ impl Messages {
             .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
         let new_meeting = Button::icon_only("new-meeting", Icon::Named("video-call"), "New meeting")
             .on_click(|_, window, cx| NewMeeting::ask(window, cx));
-        let new = div().flex().when(*cx.global::<HubIs>() == HubIs::There, |this| this.child(new_meeting)).child(new);
+        let new_meeting = (*cx.global::<HubIs>() == HubIs::There).then_some(new_meeting);
+        let tools = new_meeting.into_iter().chain([new]).fold(Tools::new(), Tools::tool);
         let title = match self.is_narrow {
-            true => Toolbar::new(MESSAGES.name).bare().right(new).into_any_element(),
-            false => side_title(MESSAGES.name, new, window, cx).into_any_element(),
+            true => Toolbar::new(MESSAGES.name).right(tools).into_any_element(),
+            false => side_title(MESSAGES.name, tools, window, cx).into_any_element(),
         };
         let on_key = || {
             let on_key = cx.listener(Self::on_key);
@@ -425,36 +426,47 @@ impl Messages {
             if is_open {
                 rows.push((Spot::Old(id), chat.title.clone().into()));
             }
-            let time = chat
-                .last()
-                .map(|last| div().text_caption(&style).text_color(c.text_tertiary).child(short_time(last, now)));
-            let line = div()
-                .id(ElementId::Uuid(id))
-                .aria_label(chat.title.clone())
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(10.))
-                .h(high(46.))
-                .px(px(9.))
-                .map(|this| self.keys.row(this, is_selected, cx))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.keys.focus(window, cx);
-                    this.show_old(id, cx);
-                }))
-                .child(old_face(chat, px(30.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time, &style))
-                        .child(div().truncate().text_caption(&style).child(chat.service.clone())),
-                );
-            line.into_any_element()
+            main_row(is_selected, cx, |cx| self.old_line(chat, is_selected, now, cx))
         });
         let lines = div().flex().flex_col().gap(px(1.)).children(lines);
         let lines = smooth("chats-from-before").in_gap(px(1.)).folded(!is_open).child(lines);
         vec![head.into_any_element(), lines.into_any_element()]
+    }
+
+    fn old_line(
+        &self,
+        chat: &hub_client::OldChat,
+        is_selected: bool,
+        now: &ZonedDateTime,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let id = chat.id;
+        let time = chat
+            .last()
+            .map(|last| div().text_caption(&style).text_color(style.colors.text_tertiary).child(short_time(last, now)));
+        div()
+            .id(ElementId::Uuid(id))
+            .aria_label(chat.title.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.))
+            .h(high(46.))
+            .px(px(9.))
+            .map(|this| self.keys.row(this, is_selected, cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.keys.focus(window, cx);
+                this.show_old(id, cx);
+            }))
+            .child(old_face(chat, px(30.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time, &style))
+                    .child(div().truncate().text_caption(&style).child(chat.service.clone())),
+            )
     }
 
     fn line(
@@ -484,19 +496,20 @@ impl Messages {
             is_muted: chat.options.is_muted(Timestamp::now()),
             is_lively,
         };
-        entry
-            .draw(ElementId::Uuid(id), face(chat, px(36.), cx), now, cx)
-            .map(|this| self.keys.row(this, is_selected, cx))
-            .when(chat.gone, |this| this.opacity(0.55))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
-                2 => open_apart(id, cx),
-                _ => this.show(id, window, cx),
-            }))
-            .right_click_menu({
-                let chat = chat.clone();
-                move |_, cx| deeds(&chat, false, cx)
-            })
-            .into_any_element()
+        main_row(is_selected, cx, |cx| {
+            let row = entry.draw(ElementId::Uuid(id), face(chat, px(36.), cx), now, cx);
+            self.keys
+                .row(row, is_selected, cx)
+                .when(chat.gone, |this| this.opacity(0.55))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
+                    2 => open_apart(id, cx),
+                    _ => this.show(id, window, cx),
+                }))
+                .right_click_menu({
+                    let chat = chat.clone();
+                    move |_, cx| deeds(&chat, false, cx)
+                })
+        })
     }
 
     fn header(&self, chat: &ChatView, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
@@ -757,7 +770,7 @@ impl Entry {
         let time = self.at.map(|at| {
             div()
                 .letters(style.metrics.caption)
-                .text_color(if calls { c.waiting_text } else { c.text_tertiary })
+                .text_color(if calls { c.accent_text } else { c.text_tertiary })
                 .child(short_time(at, now))
         });
         let title = div()
@@ -1040,7 +1053,7 @@ impl Render for Messages {
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
         if self.is_narrow && shows_list {
-            return div().size_full().child(self.list(window, cx).0.bg(cx.style().colors.side));
+            return div().size_full().child(self.list(window, cx).0);
         }
         // It was deleted, or somebody else signed in.
         let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));
@@ -1063,7 +1076,7 @@ impl Render for Messages {
                 screen(header, open.clone(), cx).into_any_element()
             }
             Beside::Nothing => {
-                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
+                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name });
                 let toolbar = if shows_list { toolbar.inner() } else { toolbar };
                 screen(toolbar, self.welcome(cx), cx).into_any_element()
             }

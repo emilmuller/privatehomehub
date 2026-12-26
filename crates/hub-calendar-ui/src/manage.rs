@@ -697,7 +697,6 @@ impl CalendarEditor {
         }
         let delete = self.existing.is_some().then(|| {
             Button::new("delete", if is_theirs { "Hide" } else { "Delete" })
-                .icon(if is_theirs { Icon::Named("eye-off") } else { Icon::Delete })
                 .kind(Kind::Danger)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.deleting = true;

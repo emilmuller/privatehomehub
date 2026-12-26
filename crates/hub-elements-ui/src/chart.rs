@@ -9,7 +9,7 @@ use gpui_kit::{
     Window, canvas, div, fill, linear_color_stop, linear_gradient, point, px, relative, size,
 };
 use hub_client::protocol::screens::{ChartKind, Label, Series};
-use hub_design::number;
+use hub_design::{number, steps};
 use hub_ui::{Style, StyledText, motion::settle};
 
 use crate::paint;
@@ -49,20 +49,6 @@ pub fn draw(
     }
 }
 
-/// Round numbers from below the smallest value to above the largest one. Zero is always in it, because bars and areas
-/// lie about sizes otherwise.
-fn scale(lowest: f64, highest: f64) -> Vec<f64> {
-    let (lowest, highest) = (lowest.min(0.), highest.max(0.));
-    let span = if highest > lowest { highest - lowest } else { 1. };
-    let raw = span / 4.;
-    let power = 10_f64.powf(raw.log10().floor());
-    let step = [1., 2., 2.5, 5., 10.].into_iter().map(|times| times * power).find(|step| *step >= raw * 0.999);
-    let step = step.unwrap_or(10. * power);
-    let first = (lowest / step).floor() as i64;
-    let last = ((if highest > lowest { highest } else { 1. }) / step).ceil() as i64;
-    (first..=last).map(|times| times as f64 * step).collect()
-}
-
 fn plot(
     path: &str,
     kind: ChartKind,
@@ -73,7 +59,7 @@ fn plot(
 ) -> AnyElement {
     let c = &style.colors;
     let values = || lines.iter().flat_map(|line| line.values.iter().flatten().copied());
-    let ticks = scale(values().fold(0., f64::min), values().fold(0., f64::max));
+    let ticks = steps(values().fold(0., f64::min), values().fold(0., f64::max));
     let (bottom, top) = (ticks[0], ticks[ticks.len() - 1]);
     let height_of = move |value: f64| ((value - bottom) / (top - bottom)) as f32;
 
@@ -406,21 +392,5 @@ fn slice(bounds: Bounds<Pixels>, slices: &[(f32, Hsla)], grown: f32, window: &mu
             window.paint_path(path, *color);
         }
         from = to;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scales_are_round_and_hold_everything() {
-        assert_eq!(scale(0., 87.), [0., 25., 50., 75., 100.]);
-        assert_eq!(scale(-3., 9.), [-5., 0., 5., 10.]);
-        assert_eq!(scale(0., 0.).last(), Some(&1.));
-        for (low, high) in [(0., 0.03), (-120., 5.), (5., 12_345.)] {
-            let ticks = scale(low, high);
-            assert!(ticks[0] <= low && ticks[ticks.len() - 1] >= high && ticks.len() < 9, "{ticks:?}");
-        }
     }
 }

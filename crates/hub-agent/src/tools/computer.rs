@@ -50,7 +50,7 @@ fn place(work: &Work) -> &str {
 type Asked = Result<Option<Request>, Failure>;
 
 /// Every change can be undone, except for what the change sets off.
-fn to_change(work: &Work, path: &str, question: String, details: String) -> Asked {
+pub(super) fn to_change(work: &Work, path: &str, question: String, details: String) -> Asked {
     let sets_off = runs_by_itself(path);
     match freedom(work) {
         Freedom::Look => Err(Failure(ONLY_LOOKING.into())),
@@ -101,6 +101,24 @@ fn runs_by_itself(path: &str) -> bool {
         || path.contains(".github/workflows/")
 }
 
+/// For a button, so there is not much room.
+fn named_kinds(kinds: &[String]) -> String {
+    const ROOM: usize = 48;
+    let mut room = ROOM;
+    let fits = |kind: &&String| {
+        let length = kind.chars().count();
+        let fits = length <= room;
+        room = room.saturating_sub(length);
+        fits
+    };
+    let named: Vec<_> = kinds.iter().take_while(fits).map(|kind| format!("“{kind}”")).collect();
+    match kinds.len() - named.len() {
+        0 => named.join(", "),
+        _ if named.is_empty() => "this command".into(),
+        more => format!("{} and {more} more", named.join(", ")),
+    }
+}
+
 fn to_run(work: &Work, input: &Program) -> Asked {
     may_run(work, judge(&input.command), &input.purpose, &input.command)
 }
@@ -124,15 +142,15 @@ fn may_run(work: &Work, judged: Judged, purpose: &str, details: &str) -> Asked {
     let more = if judged.reach == Reach::Far { " It affects more than this folder." } else { "" };
     let question = format!("{purpose}Allow this command on {}?{more}", place(work));
     let can_always = judged.reach != Reach::Far;
+    let always = can_always.then(|| judged.kinds.as_deref().map_or("this command".into(), named_kinds));
     let kinds = judged.kinds.unwrap_or_else(|| vec![details.to_owned()]);
-    let always = can_always.then(|| kinds.iter().map(|kind| format!("“{kind}”")).collect::<Vec<_>>().join(", "));
     let what: Vec<_> = kinds.iter().map(|kind| format!("run:{kind}")).collect();
     Ok(Some(Request { keys: keys(work, &what), question, details: details.into(), can_always, always }))
 }
 
 /// One without a folder gets one when it calls the first of these tools. Ideas only look, and whoever looks after the wiki
 /// has other work.
-fn works_with_files(talk: &Talk) -> bool {
+pub(super) fn works_with_files(talk: &Talk) -> bool {
     talk.shown.computer.is_some()
         || matches!(talk.shown.kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Helper)
 }
@@ -414,7 +432,16 @@ on_the_computer!(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_this_computer, runs_by_itself};
+    use super::{is_this_computer, named_kinds, runs_by_itself};
+
+    #[test]
+    fn a_button_names_only_what_fits() {
+        let named = |kinds: &[&str]| named_kinds(&kinds.iter().map(|kind| kind.to_string()).collect::<Vec<_>>());
+        assert_eq!(named(&["cargo build", "npm test"]), "“cargo build”, “npm test”");
+        let long = "x".repeat(40);
+        assert_eq!(named(&["cargo build", &long, "npm test"]), "“cargo build” and 2 more");
+        assert_eq!(named(&[&long.repeat(2)]), "this command");
+    }
 
     #[test]
     fn pages_on_this_computer_are_known() {

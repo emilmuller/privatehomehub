@@ -788,9 +788,9 @@ pub struct Draft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<Uuid>,
     pub state: DraftState,
-    /// The mail that goes out below the text, because this answers it or passes it on.
+    /// The mail that this answers or passes on. It goes out below the text, unless [`DraftContent::quotes`] says no.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quotes: Option<Uuid>,
+    pub original: Option<Original>,
     /// Whether the AI wrote it and nobody changed it since.
     pub by_ai: bool,
     /// Another program gave it colours, pictures between the words or something else that is lost once somebody changes the
@@ -804,6 +804,22 @@ pub struct Draft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remind_at: Option<Timestamp>,
     pub changed_at: Timestamp,
+}
+
+/// What a draft answers or passes on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Original {
+    pub is_passed_on: bool,
+    /// As in [`Mail::is_designed`].
+    #[serde(default)]
+    pub is_designed: bool,
+    /// The rest is only known as long as the mailbox still has it. What somebody passes on goes out in any case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Party>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
 }
 
 /// Lets a draft go out.
@@ -830,12 +846,36 @@ pub struct DraftContent {
     pub bcc: Vec<Party>,
     pub subject: String,
     pub text: String,
+    /// Whether the signature of the mailbox goes out below the text.
+    #[serde(default = "yes")]
+    pub signs: bool,
+    /// Whether the mail that this answers or passes on goes out below that.
+    #[serde(default = "yes")]
+    pub quotes: bool,
     /// What they agree to with it. The hub adds it to their calendar once the mail is out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<EventDetails>,
     /// What they say to the invitation in the mail that this answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Answer>,
+}
+
+impl DraftContent {
+    /// Nothing yet.
+    pub fn new(mailbox: Uuid) -> Self {
+        Self {
+            mailbox,
+            to: vec![],
+            cc: vec![],
+            bcc: vec![],
+            subject: String::new(),
+            text: String::new(),
+            signs: true,
+            quotes: true,
+            event: None,
+            answer: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

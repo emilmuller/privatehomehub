@@ -54,7 +54,7 @@ impl Home {
             .child(self.sharing.clone())
             .children(self.bell(cx))
             .child(self.profile(cx));
-        let bar = Toolbar::new("").bare();
+        let bar = Toolbar::new("");
         let bar = caption.into_iter().fold(bar, Toolbar::left);
         let bar = field.into_iter().fold(bar, Toolbar::middle);
         bar.right(tools)

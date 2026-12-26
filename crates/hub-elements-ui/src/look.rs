@@ -74,7 +74,7 @@ pub fn markdown(style: &Style, _: &App) -> TextViewStyle {
                 .text_color(c.text_secondary),
         )
         .table_cell(StyleRefinement::default().px(px(14.)).py(px(9.)))
-        .inline_code(HighlightStyle { background_color: Some(c.subtle_pressed), ..Default::default() })
+        .inline_code(HighlightStyle { background_color: Some(c.subtle_hover), ..Default::default() })
 }
 
 /// The button that leads to the newest message. It lies over words, so it needs a surface of its own.

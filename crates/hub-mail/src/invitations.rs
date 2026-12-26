@@ -620,14 +620,11 @@ impl Mail {
                 self.stop_answer(reader, &store, mail).await?;
                 let Some(to) = shown.from else { return Err(MailError::NotFound) };
                 let content = DraftContent {
-                    mailbox: row.mailbox,
                     to: vec![to],
-                    cc: vec![],
-                    bcc: vec![],
                     subject: subject(said.answer, &shown.details.title),
                     text: said.words.trim().to_owned(),
-                    event: None,
                     answer: Some(said.answer),
+                    ..DraftContent::new(row.mailbox)
                 };
                 let draft = store.add_draft(&content, Some(mail), None).await?;
                 if let Err(error) = self.send(reader, draft, SendDraft::default()).await {

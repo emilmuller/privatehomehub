@@ -33,8 +33,8 @@ use hub_day_ui::{Today, noticed_by};
 use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Order, Picked, Scrolls,
-    StyledText, Tone, Toolbar, chosen_bar, high, list_room, list_title, menu, motion::Rise, open_menu, page_width,
-    screen, screen_about, shortcut, side, smooth, with_bar,
+    StyledText, Tone, Toolbar, Tools, chosen_bar, high, list_room, list_title, main_row, menu, motion::Rise, on_page,
+    open_menu, page_width, screen, screen_about, shortcut, side, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -387,7 +387,7 @@ impl ContactsPage {
             let here = this.selected(&shown).filter(|_| this.chosen.is_empty()).map(|contact| contact.id);
             let rows = shown.get(range).into_iter().flatten().map(|contact| {
                 let is_selected = here == Some(contact.id) || this.chosen.contains(&contact.id);
-                this.row(contact, is_selected, cx)
+                main_row(is_selected, cx, |cx| this.row(contact, is_selected, cx))
             });
             rows.collect::<Vec<_>>()
         });
@@ -410,11 +410,11 @@ impl ContactsPage {
             });
         });
         let head = match is_alone {
-            true => Toolbar::new("Contacts").inner().bare().right(more).right(add_button().folds()).into_any_element(),
+            true => Toolbar::new("Contacts").inner().right(more).right(add_button().folds()).into_any_element(),
             false => {
                 let add = Button::icon_only("add-contact", Icon::PersonAdd, "Add contact")
                     .on_click(|_, window, cx| add(window, cx));
-                list_title("Contacts", div().flex().gap(px(4.)).child(more).child(add), cx).into_any_element()
+                list_title("Contacts", Tools::new().tool(more).tool(add), cx).into_any_element()
             }
         };
         let rows: Vec<(Uuid, SharedString)> =
@@ -441,7 +441,11 @@ impl ContactsPage {
             .child(smooth("noticed").in_gap(px(10.)).children(noticed))
             .child(smooth("said").in_gap(px(10.)).children(trouble.or(imported)));
         let here = self.selected(shown).map(|contact| contact.id);
-        let list = div().size_full().flex().flex_col().child(head).child(above);
+        let whole = div().size_full().flex().flex_col();
+        let rest = whole.child(above.pt(px(12.))).child(div().flex_1().min_h_0().child(self.rows(shown, cx)));
+        let list = div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().child(rest));
+        // Beside another page, the list lies on one of its own already.
+        let list = if is_alone { on_page(list) } else { list };
         self.keys
             .over(list, rows, here.as_ref(), Self::keys(cx), cx)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -451,14 +455,13 @@ impl ContactsPage {
                     this.choose_all(cx);
                 }
             }))
-            .child(div().flex_1().min_h_0().child(self.rows(shown, cx)))
             .into_any_element()
     }
 
     /// What is beside the list, or in its place.
     fn beside(&mut self, shown: &[Contact], cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let bare = || Toolbar::new("").inner().bare();
+        let bare = || Toolbar::new("").inner();
         if self.chosen.len() > 1 {
             let chosen = shown.iter().filter(|contact| self.chosen.contains(&contact.id));
             let faces = chosen.take(FACES).enumerate().map(|(index, contact)| {
@@ -500,7 +503,7 @@ impl ContactsPage {
                     this.keys.focus(window, cx);
                     cx.notify();
                 });
-                Toolbar::new(contact.name.clone()).inside("Contacts", back).inner().bare()
+                Toolbar::new(contact.name.clone()).inside("Contacts", back).inner()
             }
         };
         let (shared, changed, left) = (contact.clone(), contact.clone(), contact.clone());
@@ -748,7 +751,6 @@ impl Render for ContactsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let people = list_room(super::LIST, super::LIST_WIDTH, window, cx);
         self.has_both = people > 0. && f32::from(page_width(window, cx)) - people >= BOTH;
-        let pane = cx.style().colors.pane;
         // It says what can be done with those that somebody has chosen, beside the list or on it.
         let mut choices = self.choices(window, cx);
         let page = match self.all.ready() {
@@ -759,7 +761,7 @@ impl Render for ContactsPage {
             Some(all) if all.contacts.is_empty() => {
                 let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
                 let page = div().max_w(px(620.)).mx_auto().p(px(24.)).children(trouble).child(self.none_yet(cx));
-                screen(Toolbar::new("Contacts").inner().bare(), page, cx).into_any_element()
+                screen(Toolbar::new("Contacts").inner(), page, cx).into_any_element()
             }
             Some(_) => {
                 let shown = self.shown(cx);
@@ -773,13 +775,13 @@ impl Render for ContactsPage {
                         let list = self.list(&shown, false, cx);
                         let beside = self.beside(&shown, cx);
                         let beside = div().relative().size_full().child(beside).children(choices.take());
-                        side("contacts", Edge::Left, LIST, list, cx).lay(beside, cx).into_any_element()
+                        side("contacts", Edge::Left, LIST, list, cx).is_page().lay(beside, cx).into_any_element()
                     }
                     false if is_open => self.beside(&shown, cx),
                     false => self.list(&shown, true, cx),
                 }
             }
         };
-        div().relative().size_full().bg(pane).child(page).children(choices)
+        div().relative().size_full().child(page).children(choices)
     }
 }

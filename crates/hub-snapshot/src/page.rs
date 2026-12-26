@@ -29,6 +29,8 @@ struct Around {
     ink: Ink,
     words: Words,
     in_row: bool,
+    /// Whether there is something behind it already, so that a ready-made part needs no card of its own.
+    on_card: bool,
 }
 
 /// How words look that say nothing about it themselves.
@@ -98,7 +100,7 @@ pub fn write(
     let _ = write!(
         writer.html,
         "<!doctype html><html><head><style>* {{ box-sizing: border-box; }} html, body {{ margin: 0; }}
-         body {{ background: {}; color: {}; font: 400 {BODY}px/1.5 Onest; padding: {edge}px; }}
+         body {{ background: {}; color: {}; font: 400 {BODY}px/1.5 Inter; padding: {edge}px; }}
          div {{ position: relative; }}</style></head><body>
          <div style=\"display:flex;flex-direction:column;gap:12px;overflow:hidden\">",
         scheme.page,
@@ -109,6 +111,7 @@ pub fn write(
         ink: Ink::role(Role::Text),
         words: Words { size: BODY, weight: 400, even: false },
         in_row: false,
+        on_card: false,
     };
     parts.iter().for_each(|part| writer.part(part, &around));
     writer.html.push_str("</div></body></html>");
@@ -136,7 +139,7 @@ impl Writer<'_> {
                 self.html.push_str("</div>");
             }
             // The app decides how those look, and what they do when there is little room.
-            _ if let Some(node) = ready_made::drawn(part, self.scheme.dark) => {
+            _ if let Some(node) = ready_made::drawn(part, self.scheme.dark, around.on_card) => {
                 self.html.push_str("<div data-apart style=\"display:flex;flex-direction:column;width:100%\">");
                 self.node(&node, &Around { in_row: false, ..*around });
                 self.html.push_str("</div>");
@@ -163,6 +166,7 @@ impl Writer<'_> {
             ink: inked(around.ink, paint.color),
             words: around.words.inside(node),
             in_row: matches!(node.place.order, Order::Right | Order::Left),
+            on_card: true,
         };
         let mut look = String::new();
         self.placed(&mut look, node, around);
@@ -437,7 +441,7 @@ impl Writer<'_> {
             return;
         }
         let same = self.scheme.paint(around.ink, Use::Shape, &around.on);
-        let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Onest", pointed: None };
+        let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Inter", pointed: None };
         let [_, _, width, height] = drawing.view;
         let svg = hub_design::svg(drawing, Some([width, height]), self.now, node.turned, &place).svg;
         let fit = if drawing.stretch { "fill" } else { "contain" };

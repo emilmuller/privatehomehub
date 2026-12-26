@@ -96,6 +96,6 @@ impl Render for Assistant {
             .child(div().child(part).rise(("assistant-part", here), 0))
             .rise("mail-assistant", 0);
         let page = div().id("mail-assistant").size_full().scrolls().px(px(28.)).pt(px(6.)).pb(px(36.));
-        screen(Toolbar::new(HomeAssistant::name(cx)).inner().bare(), page.child(content), cx)
+        screen(Toolbar::new(HomeAssistant::name(cx)).inner(), page.child(content), cx)
     }
 }

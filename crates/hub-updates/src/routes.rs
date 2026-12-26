@@ -12,7 +12,7 @@ use hub_protocol::{
     ProblemCode,
     updates::{AutomaticUpdates, Updates as Overview},
 };
-use hub_release::{Error, Sealed};
+use hub_release::{Error, Part, Sealed};
 use hub_web::{Administrator, ApiError, Gate};
 
 use crate::{Updates, apps::File};
@@ -35,12 +35,13 @@ pub fn router(gate: Gate, updates: Updates) -> Router {
 }
 
 /// For every app, also before anybody has signed in: an app that is too old to sign in has to be able to get its new
-/// version. Everything here is public anyway. **The first two never change**, because old apps know no others.
+/// version. Everything here is public anyway. **These never change**, because old apps know no others.
 pub fn open_router(updates: Updates) -> Router {
     Router::new()
         .route("/app/release", get(release))
-        .route("/app/package/{target}", get(package))
+        .route("/app/package/{target}", get(app))
         .route("/app/extra/{fingerprint}", get(extra))
+        .route("/helper/package/{target}", get(helper))
         .with_state(updates)
 }
 
@@ -76,8 +77,12 @@ async fn release(State(updates): State<Updates>) -> Result<Json<Sealed>, ApiErro
     updates.for_apps().await.map(Json).map_err(|error| problem(error.into()))
 }
 
-async fn package(State(updates): State<Updates>, Path(target): Path<String>) -> Result<impl IntoResponse, ApiError> {
-    updates.app_for(&target).await.map(sent).map_err(problem)
+async fn app(State(updates): State<Updates>, Path(target): Path<String>) -> Result<impl IntoResponse, ApiError> {
+    updates.package_for(Part::App, &target).await.map(sent).map_err(problem)
+}
+
+async fn helper(State(updates): State<Updates>, Path(target): Path<String>) -> Result<impl IntoResponse, ApiError> {
+    updates.package_for(Part::Helper, &target).await.map(sent).map_err(problem)
 }
 
 async fn extra(State(updates): State<Updates>, Path(fingerprint): Path<String>) -> Result<impl IntoResponse, ApiError> {

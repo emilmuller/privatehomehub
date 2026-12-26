@@ -158,7 +158,7 @@ fn small_window(style: &Style, is_alone: bool) -> impl IntoElement + use<> {
         .flex()
         .overflow_hidden()
         .rounded_t(radius)
-        .bg(style.ground())
+        .bg(style.colors.window)
         .border_1()
         .border_b_0()
         .border_color(c.flyout_border)

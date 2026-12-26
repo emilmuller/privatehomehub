@@ -125,15 +125,14 @@ impl Page {
         if !beside.is_there() && shown.is_none() {
             self.preview = None;
         }
-        beside.lay(talk, self.preview.clone(), cx)
+        beside.lay(talk, self.preview.clone())
     }
 
     /// Shows the folder itself.
     pub(crate) fn folder_button(&self, cx: &Context<Self>) -> Option<Button> {
         let computer = self.computer(cx).filter(|computer| hands::is_here(computer, cx))?;
-        let folder = PathBuf::from(&computer.folder);
         let button = Button::icon_only("show-folder", Icon::Folder, "Show in folder");
-        Some(button.on_click(move |_, _, cx| cx.open_with_system(&folder)))
+        Some(button.on_click(move |_, _, cx| hands::show_folder(&computer, cx)))
     }
 
     /// Something to begin with, which can be said with a click.

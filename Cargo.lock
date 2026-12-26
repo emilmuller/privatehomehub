@@ -2816,6 +2816,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "css-inline"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c81740e0338b4fec000f729756a200e910c2970ae5dd369c9ef511d95294b5a"
+dependencies = [
+ "cssparser",
+ "hashbrown 0.17.2",
+ "html5ever 0.40.1",
+ "memchr",
+ "percent-encoding",
+ "precomputed-hash",
+ "rustc-hash 2.1.5",
+ "selectors",
+ "smallvec",
+ "url",
+]
+
+[[package]]
 name = "cssparser"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5387,6 +5405,7 @@ dependencies = [
  "find-msvc-tools",
  "gpui-fast",
  "gpui_util",
+ "hub-glass",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -5576,8 +5595,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-wgpu"
 version = "0.1.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7df1e27a9689cb0d26b5107473baacd1210dae6ef12913b98f5f253a683731e9"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -5585,6 +5602,7 @@ dependencies = [
  "etagere 0.3.1",
  "gpui-fast",
  "gpui_util",
+ "hub-glass",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -7106,6 +7124,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-autostart"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "auto-launch",
+ "dirs 7.0.0",
+ "rustix",
+ "tracing",
+]
+
+[[package]]
 name = "hub-away"
 version = "0.1.0"
 dependencies = [
@@ -7429,6 +7458,7 @@ dependencies = [
  "hub-files-ui",
  "hub-local",
  "hub-papers-ui",
+ "hub-release",
  "hub-sites",
  "hub-ui",
  "image",
@@ -7944,6 +7974,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-glass"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "find-msvc-tools",
+ "image",
+ "naga",
+ "pollster 1.0.3",
+ "wgpu",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-numerics 0.3.1",
+]
+
+[[package]]
 name = "hub-gpu"
 version = "0.1.0"
 dependencies = [
@@ -7976,6 +8022,33 @@ dependencies = [
  "serde_json",
  "tokio",
  "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "hub-helper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "dirs 7.0.0",
+ "futures",
+ "hub-autostart",
+ "hub-client",
+ "hub-local",
+ "hub-postgres",
+ "hub-release",
+ "hub-server",
+ "image",
+ "keepawake",
+ "self-replace",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -8275,6 +8348,7 @@ dependencies = [
  "axum",
  "blake3",
  "bytes",
+ "css-inline",
  "data-encoding",
  "futures",
  "htmd",
@@ -8297,6 +8371,7 @@ dependencies = [
  "hub-search",
  "hub-sites",
  "hub-web",
+ "image",
  "jiff 1.1.1",
  "jiff-sqlx",
  "mail-builder 2.0.2",
@@ -9070,7 +9145,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-stream",
- "auto-launch",
  "aws-lc-rs",
  "axum",
  "axum-server",
@@ -9086,6 +9160,7 @@ dependencies = [
  "hub-ai",
  "hub-apps",
  "hub-atlas",
+ "hub-autostart",
  "hub-away",
  "hub-backup",
  "hub-blobs",
@@ -9419,6 +9494,7 @@ dependencies = [
  "hub-earth",
  "hub-emoji",
  "hub-extras",
+ "hub-glass",
  "hub-gpu",
  "hub-icons",
  "hub-scenes",

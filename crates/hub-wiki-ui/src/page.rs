@@ -19,9 +19,9 @@ use hub_client::protocol::{
     wiki::{SaveWikiPage, WikiCard, WikiPage},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Branch, Button, Edge, Field, Icon, JustClosed, ListKey, ListKeys, Notice, RightClickMenu,
-    Scrolls, Side, StyledText, Sure, Tone, badge, branches, fold_arrow, high, search_key, side, side_heading,
-    side_title, smooth, turns, wide, with_list,
+    ActiveStyle, AfterClick, Branch, Button, Edge, Field, Icon, JustClosed, ListKey, ListKeys, Notice, OnGlass,
+    RightClickMenu, Scrolls, Side, StyledText, Sure, Tone, Tools, badge, branches, fold_arrow, glass, high, search_key,
+    side, side_heading, side_title, smooth, turns, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -136,10 +136,7 @@ impl Render for Held {
                 .h(high(32.))
                 .px(px(12.))
                 .rounded(px(9.))
-                .bg(c.flyout)
-                .border_1()
-                .border_color(c.flyout_border)
-                .shadow_lg()
+                .on_glass(glass(px(9.)).high(1.6))
                 .font_family(style.text_font.clone())
                 .text_body(&style)
                 .child(Icon::Book.size(px(15.)).text_color(c.accent_text))
@@ -394,8 +391,13 @@ impl WikiPages {
             .px(px(8.))
             .pb(px(8.))
             .child(self.keys.field_over(div(), lines.clone(), on_key(), clear).child(search));
-        let content =
-            div().size_full().flex().flex_col().child(side_title(WIKI.name, new, window, cx)).child(search).child(
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(side_title(WIKI.name, Tools::new().tool(new), window, cx))
+            .child(search)
+            .child(
                 self.keys
                     .over(div(), lines, at.as_ref(), on_key(), cx)
                     .id("wiki-pages")
@@ -563,7 +565,7 @@ impl WikiPages {
                     .items_end()
                     .pr(px(8.))
                     .child(side_heading(seen_by(of, cx), cx).flex_1().min_w_0().truncate())
-                    .children(faces(of, 14., c.side, cx)),
+                    .children(faces(of, 14., c.window, cx)),
             )
             .into_any_element()
     }

@@ -905,14 +905,10 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
     let added = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let draft = emil.begin_mail(&NewDraft::default()).await.unwrap();
     let content = DraftContent {
-        mailbox: added.id,
         to: vec![Party::new("Kari", "kari@friends.example")],
-        cc: vec![],
-        bcc: vec![],
         subject: "Boat".into(),
         text: "Is it for sale?".into(),
-        event: None,
-        answer: None,
+        ..DraftContent::new(added.id)
     };
     emil.change_mail_draft(draft.id, &content).await.unwrap();
     let tomorrow = Timestamp::from_second(Timestamp::now().as_second()).unwrap() + 24.hours();

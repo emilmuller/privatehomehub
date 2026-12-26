@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, SharedString, Window, div, px};
 use hub_import::Guide;
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, close_dialog, dialog_buttons, dialog_content, open_dialog};
+use hub_ui::{ActiveStyle, Button, StyledText, close_dialog, dialog_buttons, dialog_content, open_dialog};
 
 use crate::importer::ask;
 
@@ -18,10 +18,7 @@ impl Render for Steps {
         let guide = self.0;
         let style = cx.style();
         let site = guide.link.map(|link| {
-            Button::new("site", "Open website")
-                .icon(Icon::Globe)
-                .on_click(move |_, _, cx| cx.open_url(link))
-                .into_any_element()
+            Button::new("site", "Open website").on_click(move |_, _, cx| cx.open_url(link)).into_any_element()
         });
         let words = div()
             .flex()

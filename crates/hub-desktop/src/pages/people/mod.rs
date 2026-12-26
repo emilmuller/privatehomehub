@@ -34,8 +34,8 @@ use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, Picked, Scrolls,
-    Side, StyledText, Tile, Tone, Toolbar, Turn, flyout, high, home_sign, list_room, motion::Rise, open_menu, options,
-    page_width, screen, side, side_heading, side_icon, side_title, smooth, switch, with_list,
+    Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign, list_room, motion::Rise, open_menu,
+    options, page_width, screen, side, side_heading, side_icon, side_title, smooth, switch, with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -257,9 +257,9 @@ impl People {
                     _ => this.go_to(&row, cx),
                 }))
             };
-        let icon = |icon, row: &Row, cx: &App| side_icon(icon, *row == here, cx).into_any_element();
+        let icon = |icon, cx: &App| side_icon(icon, cx).into_any_element();
         let row = Row::To(Here::Everybody);
-        let front = icon(Icon::People, &row, cx);
+        let front = icon(Icon::People, cx);
         let everybody = item(row, "everybody".into(), front, "Everyone".into(), None, cx);
         let people: Vec<_> = self.people.ready().into_iter().flatten().map(|person| person.person.clone()).collect();
         let people = people.into_iter().map(|Person { id, name, .. }| {
@@ -272,7 +272,7 @@ impl People {
         let how_many = Some(self.contacts.read(cx).how_many()).filter(|number| *number > 0);
         let how_many = how_many.map(|number| SharedString::from(number.to_string()));
         let row = Row::To(Here::Contacts);
-        let front = icon(Icon::Phone, &row, cx);
+        let front = icon(Icon::Phone, cx);
         let contacts = item(row, "contacts".into(), front, "Contacts".into(), how_many, cx);
         let named: Vec<_> =
             self.homes.read(cx).all().iter().map(|home| (home.id, SharedString::from(home.name.clone()))).collect();
@@ -281,7 +281,7 @@ impl People {
             true => (Icon::Add, "Connect a home"),
             false => (Icon::Named("homes"), "All homes"),
         };
-        let front = icon(sign, &Row::Home(None), cx);
+        let front = icon(sign, cx);
         let all_homes = item(Row::Home(None), "homes".into(), front, words.into(), None, cx);
         let named = named.into_iter().map(|(id, name)| {
             let front = home_sign(&name, px(18.)).into_any_element();
@@ -290,26 +290,27 @@ impl People {
         let named: Vec<_> = named.collect();
         let on_key = cx.listener(Self::on_key);
         let on_key = move |key, window: &mut Window, cx: &mut App| on_key(&key, window, cx);
-        let content = div().size_full().flex().flex_col().child(side_title(PEOPLE.name, div(), window, cx)).child(
-            self.keys
-                .over(div(), rows, Some(&here), on_key, cx)
-                .id("people-places")
-                .track_scroll(self.keys.scroll())
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .scrolls()
-                .gap(px(1.))
-                .px(px(8.))
-                .pb(px(12.))
-                .child(everybody)
-                .children(people)
-                .child(contacts)
-                .child(side_heading(OTHER_HOMES.name, cx))
-                .child(all_homes)
-                .children(named),
-        );
+        let content =
+            div().size_full().flex().flex_col().child(side_title(PEOPLE.name, Tools::new(), window, cx)).child(
+                self.keys
+                    .over(div(), rows, Some(&here), on_key, cx)
+                    .id("people-places")
+                    .track_scroll(self.keys.scroll())
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .scrolls()
+                    .gap(px(1.))
+                    .px(px(8.))
+                    .pb(px(12.))
+                    .child(everybody)
+                    .children(people)
+                    .child(contacts)
+                    .child(side_heading(OTHER_HOMES.name, cx))
+                    .child(all_homes)
+                    .children(named),
+            );
         side(LIST, Edge::Left, LIST_WIDTH, content, cx)
     }
 
@@ -570,7 +571,7 @@ impl People {
                     .into_any_element()
             }
         };
-        let trigger = Button::new("new", "Add").primary().icon(Icon::PersonAdd).folds();
+        let trigger = Button::new("new", "Add").primary().icon(Icon::PersonAdd).folds().in_toolbar();
         flyout("somebody-else", trigger, Anchor::TopRight, content, cx).open(self.asks).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {
@@ -634,7 +635,6 @@ impl People {
     fn everybody(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         /// Narrower than this, a card has no room for what is on.
         const CARD: f32 = 330.;
-        let style = cx.style();
         let room = f32::from(page_width(window, cx)) - list_room(LIST, LIST_WIDTH, window, cx);
         let columns = ((room - 48.) / CARD).floor().clamp(1., 4.) as u16;
         let body = match &self.people {
@@ -678,7 +678,6 @@ impl People {
             div().id("people").size_full().scrolls().px(px(24.)).pt(px(20.)).pb(px(28.)).child(body),
             cx,
         )
-        .bg(style.colors.pane)
         .into_any_element()
     }
 }

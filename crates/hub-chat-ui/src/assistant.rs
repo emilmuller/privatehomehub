@@ -10,7 +10,7 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task, WindowId};
-use hub_app::{Account, Loaded, failure, follow, keep, online, run_with, set_badge};
+use hub_app::{Account, Loaded, failure, follow, keep, online, run_with, set_badges};
 use hub_client::{
     Error,
     protocol::{
@@ -23,7 +23,7 @@ use hub_client::{
 };
 use uuid::Uuid;
 
-use crate::{ASSISTANT, transcript::Transcript};
+use crate::{ASSISTANT, page::window_of, transcript::Transcript};
 
 pub struct Assistant {
     status: Loaded<AiStatus>,
@@ -317,7 +317,8 @@ impl Assistant {
     }
 
     pub(crate) fn count(&self, cx: &mut Context<Self>) {
-        set_badge(ASSISTANT.id, self.unread(), cx);
+        let new = self.news.iter().filter(|news| !news.read);
+        set_badges(ASSISTANT.id, new.map(|news| (news.conversation.map(window_of), 1)), cx);
     }
 
     // What people do with it

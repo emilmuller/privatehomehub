@@ -121,11 +121,6 @@ impl Assistant {
         self.read(about.map(|news| news.id).collect(), cx);
     }
 
-    /// How much somebody has not seen yet.
-    pub fn unread(&self) -> usize {
-        self.news.iter().filter(|news| !news.read).count()
-    }
-
     /// Whoever sees these cards has read what is on them. What is about no chat stands nowhere else, so it goes with them.
     pub(crate) fn read_these(&mut self, ids: &[Uuid], cx: &mut Context<Self>) {
         let is_seen = |news: &&Notification| ids.contains(&news.id) || news.conversation.is_none();

@@ -53,6 +53,7 @@ hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
+hub-autostart = { path = "crates/hub-autostart" }
 hub-away = { path = "crates/hub-away" }
 hub-bridge = { path = "crates/hub-bridge" }
 hub-python = { path = "crates/hub-python" }
@@ -77,6 +78,7 @@ hub-export = { path = "crates/hub-export" }
 hub-export-ui = { path = "crates/hub-export-ui" }
 hub-format = { path = "crates/hub-format" }
 hub-files = { path = "crates/hub-files" }
+hub-glass = { path = "crates/hub-glass" }
 hub-front = { path = "crates/hub-front" }
 hub-meet = { path = "crates/hub-meet" }
 hub-guests = { path = "crates/hub-guests" }
@@ -174,6 +176,7 @@ calcard = { version = "0.3.14", default-features = false }
 # The files of the hub in Windows Explorer.
 cloud-filter = "0.1.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
+css-inline = { version = "1.0.2", default-features = false }
 croner = { version = "5.1.1", default-features = false, features = ["std", "jiff"] }
 data-encoding = "2.11.1"
 dirs = "7.0.0"
@@ -234,6 +237,7 @@ merman = { version = "0.13.1", features = ["parity-svg"] }
 mail-builder = "2.0.2"
 mail-parser = "1.0.6"
 mail-send = { version = "0.7.0", default-features = false, features = ["aws_lc_rs", "tls12"] }
+keepawake = "0.6.1"
 mdns-sd = "0.23.1"
 landlock = "0.4.8"
 libc = "0.2.192"
@@ -326,6 +330,8 @@ windows = { version = "0.62.2", features = [
 windows-collections = "0.3.2"
 # What `windows` needs to let us be asked by it.
 windows-core = "0.62.2"
+# Points and sizes, as `windows` has them.
+windows-numerics = "0.3.1"
 windows-registry = "0.101.0"
 # The version that gpui brings along.
 x11rb = { version = "0.13.2", default-features = false, features = ["shape"] }
@@ -338,6 +344,7 @@ zstd = { version = "0.14.5", features = ["zstdmt"] }
 [patch.crates-io]
 gpui-fast = { path = "vendor/gpui-fast" }
 gpui-fast-d3d11 = { path = "vendor/gpui-fast-d3d11" }
+gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

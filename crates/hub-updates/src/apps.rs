@@ -33,10 +33,10 @@ impl Updates {
         Ok(sealed)
     }
 
-    /// The app for a system.
-    pub async fn app_for(&self, target: &str) -> Result<File, Arc<Error>> {
+    /// The app or the helper for a system.
+    pub async fn package_for(&self, part: Part, target: &str) -> Result<File, Arc<Error>> {
         let release = self.for_apps().await?.open()?;
-        self.file(&release, &release.package_for(Part::App, target)?.download).await
+        self.file(&release, &release.package_for(part, target)?.download).await
     }
 
     /// Something that apps left out until somebody needs it, by the fingerprint that the app knows. An app of another

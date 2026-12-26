@@ -20,7 +20,7 @@ pub use film::{Decoder, Film, Kind, Part, Sample, Shot, sounds};
 pub use frame::{video_previews, video_still};
 pub use looks::{Looks, is_copy, looks, traits};
 pub use named::taken_at;
-pub use picture::{LARGE, MAX_PICTURE, Previews, face, jpeg, measure, on_white, open, previews, sharp};
+pub use picture::{LARGE, MAX_PICTURE, Previews, face, jpeg, measure, on_white, open, previews, previews_of, sharp};
 pub use unplaced::{Blot, Ink, blot, blots};
 
 pub type Result<T, E = MediaError> = std::result::Result<T, E>;
@@ -33,6 +33,8 @@ pub enum MediaError {
     Heif(#[from] heifer::Error),
     #[error("not a video this can read: {0}")]
     Video(String),
+    #[error("nothing in it can be seen")]
+    Damaged,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

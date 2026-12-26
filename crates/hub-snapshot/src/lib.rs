@@ -7,6 +7,7 @@
 //!
 //! One picture shows both ends of what a design has to stand: on a computer by day, and next to it on a phone by night.
 
+mod chart;
 mod page;
 mod ready_made;
 
@@ -34,9 +35,9 @@ const HIGHEST: f32 = 1400.;
 const SCALE: f32 = 1.4;
 
 const LETTERS: [&[u8]; 3] = [
-    include_bytes!("../../hub-ui/fonts/Onest-Regular.ttf"),
-    include_bytes!("../../hub-ui/fonts/Onest-Medium.ttf"),
-    include_bytes!("../../hub-ui/fonts/Onest-SemiBold.ttf"),
+    include_bytes!("../../hub-ui/fonts/Inter-Regular.ttf"),
+    include_bytes!("../../hub-ui/fonts/Inter-Medium.ttf"),
+    include_bytes!("../../hub-ui/fonts/Inter-SemiBold.ttf"),
 ];
 
 /// Draws what somebody would see now, as a PNG. `outline` says in words what a ready-made part shows, because only the apps
@@ -134,15 +135,15 @@ static FACES: LazyLock<[Face<'static>; 3]> =
 static FONTS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
     let mut fonts = fontdb::Database::new();
     LETTERS.iter().for_each(|font| fonts.load_font_data(font.to_vec()));
-    fonts.set_sans_serif_family("Onest");
-    fonts.set_serif_family("Onest");
-    fonts.set_monospace_family("Onest");
+    fonts.set_sans_serif_family("Inter");
+    fonts.set_serif_family("Inter");
+    fonts.set_monospace_family("Inter");
     Arc::new(fonts)
 });
 
 /// Draws an SVG that is this many pixels along its longer side, as a PNG.
 fn drawn(svg: &str, longest: f32) -> Option<Vec<u8>> {
-    let options = Options { fontdb: FONTS.clone(), font_family: "Onest".into(), ..Options::default() };
+    let options = Options { fontdb: FONTS.clone(), font_family: "Inter".into(), ..Options::default() };
     let tree = Tree::from_str(svg, &options).ok()?;
     let size = tree.size();
     let scale = longest / size.width().max(size.height()).max(0.01);

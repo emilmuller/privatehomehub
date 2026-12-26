@@ -8,7 +8,7 @@ use crate::{Air, Color, Holiday, Moves, Photo, Scene, Season, Theme, Tones, When
 pub fn themes() -> &'static [Theme] {
     static THEMES: LazyLock<Vec<Theme>> = LazyLock::new(|| {
         vec![
-            theme("earth", "Earth", "The planet as it looks right now", [0x0c1422, 0xe6edf6, 0x2b7cd3], Scene::Earth),
+            theme("earth", "Earth", "The planet as it looks right now", [0x0c1422, 0xe6edf6, 0x0070f5], Scene::Earth),
             theme("moon", "Moon", "Craters in low sunlight", [0x141517, 0xebecee, 0x868c97], Scene::Moon),
             theme("mars", "Mars", "Red dust and old volcanoes", [0x1b1210, 0xf5ebe5, 0xc0603c], Scene::Mars),
             theme(

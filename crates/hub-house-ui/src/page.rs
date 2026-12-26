@@ -11,8 +11,8 @@ use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, Picture, Reachable, Scrolls, Side,
-    StyledText, Toolbar, Turn, cheer, fitting_icon, high, list_room, motion::Rise, page_width, paper, progress_ring,
-    screen, side, side_heading, side_icon, side_item, side_title, smooth, wide, with_list,
+    StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Rise, page_width, paper,
+    progress_ring, screen, side, side_heading, side_icon, side_item, side_title, smooth, wide, with_list,
 };
 
 use crate::{
@@ -128,7 +128,7 @@ impl HousePage {
                 let count = room.warmth.as_ref().map(|(value, unit)| words::measure(*value, Some(unit)).into());
                 let to = name.to_owned();
                 let is_here = self.room.as_deref() == Some(name);
-                let front = side_icon(sign_of(name), is_here, cx);
+                let front = side_icon(sign_of(name), cx);
                 self.keys
                     .item_with(("room", index), front, name.to_owned(), count, is_here, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.go(Some(to.clone()), cx)))
@@ -145,25 +145,26 @@ impl HousePage {
                 cx.notify();
             }))
         });
-        let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, div(), window, cx)).child(
-            self.keys
-                .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
-                .id("house-rooms")
-                .track_scroll(self.keys.scroll())
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .scrolls()
-                .gap(px(1.))
-                .px(px(8.))
-                .pb(px(12.))
-                .child(all)
-                .when(has_rooms, |this| this.child(side_heading("Rooms", cx)))
-                .children(items)
-                .child(div().flex_1())
-                .children(show),
-        );
+        let content =
+            div().size_full().flex().flex_col().child(side_title(HOUSE.name, Tools::new(), window, cx)).child(
+                self.keys
+                    .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
+                    .id("house-rooms")
+                    .track_scroll(self.keys.scroll())
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .scrolls()
+                    .gap(px(1.))
+                    .px(px(8.))
+                    .pb(px(12.))
+                    .child(all)
+                    .when(has_rooms, |this| this.child(side_heading("Rooms", cx)))
+                    .children(items)
+                    .child(div().flex_1())
+                    .children(show),
+            );
         side(LIST, Edge::Left, WIDE, content, cx)
     }
 

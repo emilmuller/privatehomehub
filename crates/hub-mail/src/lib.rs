@@ -30,6 +30,7 @@ mod invitations;
 mod journal;
 mod looks;
 mod noticing;
+mod original;
 mod page;
 mod pictures;
 mod routes;
@@ -566,11 +567,11 @@ impl Mail {
         // The database of the reader is asked first, so nobody gets something that others looked at before.
         let store = self.open(reader).await?;
         let mail = store.mail(id).await?;
-        self.whole(reader.user, &store, &mail).await
+        Ok(self.whole(reader.user, &store, &mail).await?)
     }
 
     /// The same for a mail that somebody may see. Whoever asks for it while it is on its way waits for the same one.
-    async fn whole(&self, user: Uuid, store: &Store, mail: &MailRow) -> Result<Arc<Vec<u8>>> {
+    pub(crate) async fn whole(&self, user: Uuid, store: &Store, mail: &MailRow) -> Result<Arc<Vec<u8>>, Stopped> {
         let place = {
             let mut raws = lock(&self.0.raws);
             match raws.iter().find(|(known, _)| *known == mail.id) {
@@ -590,7 +591,7 @@ impl Mail {
             let raw = visit.raw(&places, &mail.message_id).await?;
             let _ = tokio::time::timeout(Duration::from_secs(2), visit.room.logout()).await;
             let raw = raw.ok_or_else(|| MailError::Service("This message is no longer on the server".into()))?;
-            Ok::<_, MailError>(Arc::new(raw))
+            Ok::<_, Stopped>(Arc::new(raw))
         };
         place.get_or_try_init(get).await.cloned()
     }

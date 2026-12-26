@@ -281,7 +281,6 @@ impl Render for Form {
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let delete = self.before.is_some().then(|| {
             Button::new("delete", "Delete")
-                .icon(Icon::Delete)
                 .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx)))
                 .into_any_element()
         });

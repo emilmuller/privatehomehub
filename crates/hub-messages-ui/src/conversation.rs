@@ -32,7 +32,7 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, PickedEmoji, StyledText, cheer, glass, high,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, OnGlass, PickedEmoji, StyledText, cheer, glass, high,
     motion::{Rise, pop},
     pt, smooth as smooth_room,
 };
@@ -1023,8 +1023,7 @@ impl Conversation {
         let style = cx.style();
         let c = &style.colors;
         let radius = px(20.);
-        let surface =
-            || div().rounded(radius).bg(c.flyout).border_1().border_color(c.flyout_border).shadow_lg().occlude();
+        let surface = || div().rounded(radius).on_glass(glass(radius).thick(0.6)).occlude();
         let quick = QUICK.iter().enumerate().map(|(index, emoji)| {
             let message = message.clone();
             div()
@@ -1162,14 +1161,14 @@ pub fn aside(words: SharedString, cx: &App) -> AnyElement {
 fn new_line(cx: &App) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
-    let line = || div().flex_1().h(px(1.)).bg(c.waiting.opacity(0.5));
+    let line = || div().flex_1().h(px(1.)).bg(c.accent.opacity(0.35));
     div()
         .w_full()
         .flex()
         .items_center()
         .gap(px(12.))
         .child(line())
-        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(c.waiting_text).child("New"))
+        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).text_color(c.accent_text).child("New"))
         .child(line())
         .into_any_element()
 }

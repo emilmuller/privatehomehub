@@ -495,7 +495,7 @@ async fn it_sees_what_it_makes() {
 async fn it_draws_in_the_folder_of_a_conversation() {
     let mut here = computer();
     here.folder = here.place.path().join("own");
-    let make = || std::fs::create_dir(&here.folder).map(|()| here.folder.clone());
+    let make = |_: &_| std::fs::create_dir(&here.folder).map(|()| here.folder.clone());
     here.tools.folders.own(Uuid::nil(), make).unwrap();
     here.tools.history.as_ref().unwrap().look(&here.folder);
     let run = |code: &str| json!({ "purpose": "Drawing", "code": code, "packages": ["pillow"] });

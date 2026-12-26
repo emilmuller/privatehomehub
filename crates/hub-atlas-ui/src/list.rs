@@ -6,7 +6,7 @@ use gpui_kit::{AnyElement, App, Context, Hsla, MouseButton, MouseDownEvent, Wind
 use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Choice, DetailRows, Details, Edge, Field, Icon, Notice, Rows, Scrolls, Side, StyledText, Tone,
+    ActiveStyle, Choice, DetailRows, Details, Edge, Field, Icon, Notice, Rows, Scrolls, Side, StyledText, Tone, Tools,
     in_order, progress_ring, region, side, side_heading, side_title, switch,
 };
 
@@ -32,7 +32,7 @@ impl MapPage {
         let field = Field::new(&self.words, "Search the map").icon(Icon::Search).bare();
         let field = self.keys.field(div(), Rows::new(self.rows(cx).len(), None), on_key, clear).child(field);
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, words));
-        let content = div().size_full().flex().flex_col().child(side_title("Map", div(), window, cx)).child(
+        let content = div().size_full().flex().flex_col().child(side_title("Map", Tools::new(), window, cx)).child(
             div()
                 .id("map-list")
                 .flex()
