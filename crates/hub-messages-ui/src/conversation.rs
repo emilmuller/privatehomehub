@@ -45,6 +45,7 @@ use crate::{
     chats::Chats,
     composer::{About, Composer, Sent},
     faces::{cut_off, face, others, silence},
+    group::not_there,
     how_long::HowLong,
     places::Places,
     rows::{
@@ -1227,6 +1228,8 @@ impl Render for Conversation {
         };
         let requests =
             self.chat.as_deref().filter(|_| ended.is_none()).map_or_else(Vec::new, |chat| requests(chat, cx));
+        let not_there = self.chat.as_deref().filter(|_| ended.is_none()).and_then(|chat| not_there(chat, cx));
+        let not_there = not_there.map(|words| div().pb(px(10.)).child(words));
         let silence = self.chat.as_deref().filter(|_| ended.is_none()).and_then(silence);
         if let Some(words) = &silence {
             self.silence = words.clone().into();
@@ -1279,7 +1282,7 @@ impl Render for Conversation {
             .pb(px(16.))
             .children(trouble.map(|trouble| inside().occlude().child(trouble)))
             .children(photo_trouble.map(|trouble| inside().occlude().child(trouble)))
-            .child(inside().children(requests).children(silence).child(bottom));
+            .child(inside().children(requests).children(not_there).children(silence).child(bottom));
         let (glow, line) = (c.selected, c.selected_border);
         div()
             .id("conversation")

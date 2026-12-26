@@ -177,9 +177,9 @@ async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<
         app.private_homes.open(owner).await?.home.remove_person(person).await?;
     }
     // Nobody could ever get to what is in these again.
-    for circle in circles.forget(person).await? {
-        circles.remove(circle).await?;
-        erase::belongings(&app, circle).await?;
+    circles.forget(person).await?;
+    for circle in circles.expired(Timestamp::now()) {
+        erase::group(&app, circle).await?;
     }
     app.home.remove_person(person).await?;
     app.vault.forget_person(person).await?;

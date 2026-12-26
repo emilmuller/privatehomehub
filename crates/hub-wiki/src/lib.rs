@@ -26,6 +26,7 @@ mod care;
 mod check;
 mod edit;
 mod finds;
+mod history;
 mod instructions;
 mod keeper;
 mod mentions;

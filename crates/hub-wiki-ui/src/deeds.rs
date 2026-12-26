@@ -5,41 +5,75 @@ use hub_app::{Account, ToShare, can_undo, did_not_work, gone, online, open_tab, 
 use hub_client::{
     Error, Session,
     protocol::{
-        homes,
+        Audience, homes,
         wiki::{SaveWikiPage, WikiCard},
     },
 };
 use hub_ui::{AskName, Icon, Picked, shortcut};
+use uuid::Uuid;
 
 use crate::{
     change::{unchanged, undo},
     page::Here,
+    subject::Subject,
     thing_at,
 };
 
-/// For the three dots over a page, and for a right click on it in the list.
-pub fn deeds(card: &WikiCard) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + use<>) {
+/// For the three dots over a page, and for a right click on it in the list. What it is called and whether it is there is
+/// about all of its parts, and the rest about the first one.
+pub fn deeds(subject: &Subject) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + use<>) {
     let options = vec![
         Picked::from("Open in new tab").icon(Icon::Named("tab-add")),
         Picked::from("Open in new window").icon(Icon::Apart),
         Picked::from("Share").icon(Icon::Named("share")).divided(),
         Picked::from("Rename").icon(Icon::Named("rename")).keys(shortcut("F2")),
-        Picked::from("Use in every conversation").icon(Icon::Named("pin")).chosen(card.always),
+        always_option(subject.main()),
         Picked::from("Delete").icon(Icon::Delete).keys(shortcut("Delete")).divided(),
+    ];
+    let subject = subject.clone();
+    let run = move |index: usize, window: &mut Window, cx: &mut App| match index {
+        0 => open_tab(thing(subject.main()), window, cx),
+        1 => open_window(thing(subject.main()), cx),
+        2 => share_page(subject.main(), window, cx),
+        3 => rename(&subject, window, cx),
+        4 => toggle_always(subject.main(), cx),
+        _ => remove(&subject, cx),
+    };
+    (options, run)
+}
+
+/// For the three dots over a part of a page that is not the first.
+pub fn part_deeds<ShowHistory: Fn(&mut Window, &mut App) + Clone>(
+    card: &WikiCard,
+    show_history: ShowHistory,
+) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + use<ShowHistory>) {
+    let options = vec![
+        Picked::from("Share").icon(Icon::Named("share")),
+        Picked::from("Version history").icon(Icon::History),
+        always_option(card),
+        Picked::from("Delete this part").icon(Icon::Delete).divided(),
     ];
     let card = card.clone();
     let run = move |index: usize, window: &mut Window, cx: &mut App| match index {
-        0 => open_tab(thing(&card), window, cx),
-        1 => open_window(thing(&card), cx),
-        2 => share(ToShare::new(homes::WIKI, card.id, card.name.clone()), window, cx),
-        3 => rename(&card, window, cx),
-        4 => {
-            let always = !card.always;
-            change(&card, move |page| page.always = always, cx);
-        }
-        _ => remove(&card, cx),
+        0 => share_page(&card, window, cx),
+        1 => show_history(window, cx),
+        2 => toggle_always(&card, cx),
+        _ => remove(&Subject::alone(card.clone()), cx),
     };
     (options, run)
+}
+
+fn always_option(card: &WikiCard) -> Picked {
+    Picked::from("Use in every conversation").icon(Icon::Named("pin")).chosen(card.always)
+}
+
+fn toggle_always(card: &WikiCard, cx: &mut App) {
+    let always = !card.always;
+    change(card, move |page| page.always = always, cx);
+}
+
+fn share_page(card: &WikiCard, window: &mut Window, cx: &mut App) {
+    share(ToShare::new(homes::WIKI, card.id, card.name.clone()), window, cx);
 }
 
 /// For a right click on a folder. A folder is where its pages are and nothing by itself, so all of it is about them.
@@ -87,7 +121,7 @@ async fn save(
     Ok((before, unchanged(&after.page)))
 }
 
-pub fn change(card: &WikiCard, change: impl FnOnce(&mut SaveWikiPage) + Send + 'static, cx: &mut App) {
+fn change(card: &WikiCard, change: impl FnOnce(&mut SaveWikiPage) + Send + 'static, cx: &mut App) {
     let answer = online(cx, save(Account::session(cx), card.clone(), change));
     cx.spawn(async move |cx| {
         let answer = answer.await;
@@ -99,16 +133,13 @@ pub fn change(card: &WikiCard, change: impl FnOnce(&mut SaveWikiPage) + Send + '
     .detach();
 }
 
-pub fn rename(card: &WikiCard, window: &mut Window, cx: &mut App) {
-    let known = card.clone();
+pub fn rename(subject: &Subject, window: &mut Window, cx: &mut App) {
+    let parts: Vec<WikiCard> = subject.parts().cloned().collect();
     let save = move |name: String, cx: &mut App| {
-        let known = known.clone();
-        hub_app::ask_hub(move |session| save(session, known, move |page| page.name = name), cx)
+        let parts = parts.clone();
+        hub_app::ask_hub(move |session| save_all(session, parts, move |page| page.name.clone_from(&name)), cx)
     };
-    let then = |(before, after): (SaveWikiPage, SaveWikiPage), _: &mut Window, cx: &mut App| {
-        can_undo(move |session| undo(session, before, after), cx);
-    };
-    AskName::new("Rename page", "Name", "Rename").now(card.name.clone()).ask(save, then, window, cx);
+    AskName::new("Rename page", "Name", "Rename").now(subject.main().name.clone()).ask(save, can_undo_all, window, cx);
 }
 
 /// Moves all pages that are `inside` to where the folder is with its new name.
@@ -116,37 +147,45 @@ pub fn rename_folder(path: &str, inside: Vec<WikiCard>, window: &mut Window, cx:
     let known = path.to_owned();
     let save = move |name: String, cx: &mut App| {
         let (known, inside) = (known.clone(), inside.clone());
-        hub_app::ask_hub(move |session| move_all(session, inside, known, name), cx)
+        let change = move |page: &mut SaveWikiPage| page.folder = with_name(&page.folder, &known, &name);
+        hub_app::ask_hub(move |session| save_all(session, inside, change), cx)
     };
-    let then = |moved: Vec<(SaveWikiPage, SaveWikiPage)>, _: &mut Window, cx: &mut App| {
-        can_undo(move |session| undo_all(session, moved), cx);
-    };
-    AskName::new("Rename folder", "Name", "Rename").now(last(path).to_owned()).ask(save, then, window, cx);
+    AskName::new("Rename folder", "Name", "Rename").now(last(path).to_owned()).ask(save, can_undo_all, window, cx);
 }
 
-/// All of them are moved, or none.
-async fn move_all(
+/// Puts all parts of a page into another folder.
+pub async fn move_to(subject: Subject, folder: String, session: Session) -> Result<Changed, Error> {
+    save_all(session, subject.parts().cloned().collect(), |page| page.folder.clone_from(&folder)).await
+}
+
+/// Pages before and after a change.
+pub type Changed = Vec<(SaveWikiPage, SaveWikiPage)>;
+
+fn can_undo_all(changed: Changed, _: &mut Window, cx: &mut App) {
+    can_undo(move |session| undo_all(session, changed), cx);
+}
+
+/// All of them are changed, or none.
+async fn save_all(
     session: Session,
-    inside: Vec<WikiCard>,
-    folder: String,
-    name: String,
-) -> Result<Vec<(SaveWikiPage, SaveWikiPage)>, Error> {
-    let mut moved = Vec::with_capacity(inside.len());
-    for card in inside {
-        let there = with_name(&card.folder, &folder, &name);
-        match save(session.clone(), card, move |page| page.folder = there).await {
-            Ok(change) => moved.push(change),
+    cards: Vec<WikiCard>,
+    change: impl Fn(&mut SaveWikiPage),
+) -> Result<Changed, Error> {
+    let mut changed = Vec::with_capacity(cards.len());
+    for card in cards {
+        match save(session.clone(), card, &change).await {
+            Ok(both) => changed.push(both),
             Err(error) => {
-                undo_all(session, moved).await?;
+                undo_all(session, changed).await?;
                 return Err(error);
             }
         }
     }
-    Ok(moved)
+    Ok(changed)
 }
 
-async fn undo_all(session: Session, moved: Vec<(SaveWikiPage, SaveWikiPage)>) -> Result<(), Error> {
-    for (before, after) in moved {
+pub async fn undo_all(session: Session, changed: Changed) -> Result<(), Error> {
+    for (before, after) in changed {
         undo(session.clone(), before, after).await?;
     }
     Ok(())
@@ -159,18 +198,28 @@ fn with_name(path: &str, folder: &str, name: &str) -> String {
     parts.collect::<Vec<_>>().join("/")
 }
 
-pub fn remove(card: &WikiCard, cx: &mut App) {
-    let (session, of, id) = (Account::session(cx), card.of, card.id);
+pub fn remove(subject: &Subject, cx: &mut App) {
+    let session = Account::session(cx);
+    let parts: Vec<(Audience, Uuid)> = subject.parts().map(|card| (card.of, card.id)).collect();
     let answer = online(cx, async move {
-        let version = session.wiki_page(of, id).await?.version;
-        session.remove_wiki_page(of, id).await?;
-        Ok(version)
+        let mut gone = Vec::with_capacity(parts.len());
+        for (of, id) in parts {
+            let version = session.wiki_page(of, id).await?.version;
+            session.remove_wiki_page(of, id).await?;
+            gone.push((of, id, version));
+        }
+        Ok(gone)
     });
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok(version) => {
-                let back = async move |session: Session| session.go_back_in_wiki(of, id, version).await.map(drop);
+            Ok(all) => {
+                let back = async move |session: Session| {
+                    for (of, id, version) in all {
+                        session.go_back_in_wiki(of, id, version).await?;
+                    }
+                    Ok(())
+                };
                 gone("Page deleted", back, cx);
             }
             Err(error) => did_not_work("The page wasn't deleted.", &error, cx),
