@@ -388,8 +388,6 @@ fn chip(
         .when(!bar.continues_after, |this| this.rounded_r(radius));
     if let Some(done) = done(occurrence) {
         let c = &style.colors;
-        // Late is not over.
-        let tint = if done { tints.of(occurrence, cx).faded(&style) } else { tints.of(occurrence, cx) };
         return element
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(if done { c.text_tertiary } else { c.text })

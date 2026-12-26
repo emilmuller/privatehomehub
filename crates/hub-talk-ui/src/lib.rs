@@ -25,7 +25,7 @@ use hub_client::{
 use hub_elements_ui::written::Writings;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, Sure,
-    cheer, flyout, go_on_with, in_order, smooth, well,
+    cheer, flyout, go_on_with, in_order, motion::pop, smooth, well,
 };
 use jiff::Timestamp;
 use std::{
@@ -307,9 +307,7 @@ impl Conversation {
             _ if !is_loved => icon.child(loved(px(16.))).into_any_element(),
             beats => icon
                 .with_animation(("beat", beats), Animation::new(BEAT), move |this, t| {
-                    // From nearly nothing to larger than it is, and back.
-                    let size = 1. - (-5. * t).exp() * (7. * t).cos() * 0.8 * (1. - t);
-                    this.child(loved(px(16. * size)))
+                    this.child(loved(px(16. * pop(t))))
                 })
                 .into_any_element(),
         };

@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::{
     Explorer, as_photo, date_of,
-    deeds::is_cut,
+    deeds::{Deed, is_cut},
     grid::Grid,
     habits::{Look, View},
     icon_of,
@@ -654,7 +654,13 @@ impl Explorer {
             self.look_aside(cx);
         }
         let files = self.all_chosen();
-        let deeds = self.deeds(&files, cx);
+        let mut deeds = self.deeds(&files, cx);
+        if files.len() == 1 {
+            // With the other ways to see what is in it.
+            let opens = [Deed::Open, Deed::Tab, Deed::Apart, Deed::Elsewhere, Deed::Document];
+            let after = deeds.iter().take_while(|deed| opens.contains(deed)).count();
+            deeds.insert(after, Deed::Preview);
+        }
         let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked()).collect();
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {

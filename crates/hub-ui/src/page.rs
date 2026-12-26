@@ -12,19 +12,18 @@ use crate::{
 pub fn page(id: &'static str, title: &'static str, text: &'static str, body: impl IntoElement, cx: &App) -> Div {
     let style = cx.style();
     let content = div().id(id).size_full().scrolls().px(px(28.)).pt(px(18.)).pb(px(36.)).child(
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .max_w(PAGE_WIDTH)
-            .child(div().text_note(&style).max_w(note_width(&style)).child(text))
-            .child(body),
+        page_column().gap(px(16.)).child(div().text_note(&style).max_w(note_width(&style)).child(text)).child(body),
     );
     screen(Toolbar::new(title), content, cx)
 }
 
 /// Lines longer than this are hard to read, however wide the window is.
 pub const PAGE_WIDTH: Pixels = px(860.);
+
+/// What a page has below each other, no wider than is good to read and in the middle of a window with more room.
+pub fn page_column() -> Div {
+    div().flex().flex_col().w_full().max_w(PAGE_WIDTH).mx_auto()
+}
 
 /// How wide a sentence gets that explains something. A little wider than text for reading, because it is short.
 pub fn note_width(style: &Style) -> Pixels {

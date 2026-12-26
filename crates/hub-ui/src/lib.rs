@@ -37,6 +37,7 @@ mod dialog;
 mod drag_picture;
 mod drawer;
 mod emoji;
+mod face_tabs;
 mod faces;
 mod field;
 mod file_icon;
@@ -45,6 +46,7 @@ mod focus;
 mod frame;
 mod glass;
 mod glide;
+mod halo;
 mod home_tile;
 mod icon;
 mod icon_choice;
@@ -115,6 +117,7 @@ pub use dialog::{
 pub use drag_picture::drag_picture;
 pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
+pub use face_tabs::{FaceTab, FaceTabs};
 pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
@@ -128,6 +131,7 @@ pub use frame::{
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
 pub use glide::{glides, takes_steps};
+pub use halo::halo;
 pub use home_tile::{HomeTile, TILE_NAME, TILE_RADIUS, large_number, tile_figure, tile_message, tile_name};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
@@ -143,7 +147,7 @@ pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
-pub use page::{PAGE_WIDTH, heading, note_width, page, row};
+pub use page::{PAGE_WIDTH, heading, note_width, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
     Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, details_row, fold_arrow, front, head, name_and_time,

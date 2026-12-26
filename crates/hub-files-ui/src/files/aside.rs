@@ -95,7 +95,7 @@ impl Explorer {
             let Some(it) = as_photo(file) else { continue };
             let picture = match file.mime.as_str() {
                 "image/jpeg" | "image/heic" | "image/avif" => photo(&it, false, px(5.), 1., &self.pictures, window, cx),
-                _ => whole(&it, px(3.), &self.pictures, window, cx),
+                _ => whole(&it, false, px(3.), &self.pictures, window, cx),
             };
             let place = file.within.as_ref().map(|within| within.place.clone()).unwrap_or_default();
             let (id, all) = (file.id, files.clone());

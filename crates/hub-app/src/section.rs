@@ -42,6 +42,8 @@ pub struct Hit {
     pub marks: Vec<Range<usize>>,
     /// The photo to show in place of the icon.
     pub picture: Option<Uuid>,
+    /// Whether it leads to a page or an app, whose icon has its own colors.
+    pub is_place: bool,
     /// Shows it, from the window that is in front.
     pub open: Go,
 }
@@ -61,8 +63,14 @@ impl Hit {
             text: "".into(),
             marks: Vec::new(),
             picture: None,
+            is_place: false,
             open: Rc::new(open),
         }
+    }
+
+    pub fn place(mut self) -> Self {
+        self.is_place = true;
+        self
     }
 }
 
