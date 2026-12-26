@@ -457,17 +457,28 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/ai/autonomy",
         Final,
-        "{ level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\", asks?: (\"plans\" | \"files\" | \"mail\")[] }",
-        "How much the assistant does without being asked, and where it asks first whatever the level is.",
+        "{ level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\", areas?: { [area]: level } }",
+        "How much the assistant does without being asked: in everything, and in the areas that have a level of their own, \
+         which are plans, files and mail/{id of a mailbox}. Give all of them, as assistant.suggestions shows them.",
+    ),
+    deed(
+        "assistant.area_autonomy",
+        "PUT",
+        "/ai/autonomy/area",
+        Final,
+        "{ topic: \"plans\" | \"files\" | \"mail/{id of a mailbox}\", level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\" | null }",
+        "The same for one area only. null is as in everything else. In a mailbox, suggests means that the assistant reads \
+         and summarizes new email, and works_freely that it handles each new email by itself and only notifies the person \
+         when it matters. How they want that goes into their wiki, as instructions for this topic.",
     ),
     deed(
         "assistant.household_autonomy",
         "PUT",
         "/ai/autonomy/household",
         Final,
-        "{ shared: { level, asks }, most: level }",
-        "The same as assistant.autonomy for what everyone shares, and the most that anyone can choose. Only for \
-         administrators.",
+        "{ shared: { level, areas }, most: level }",
+        "The same as assistant.autonomy for what everyone shares, with the areas plans, files, messages and devices, and \
+         the most that anyone can choose. Only for administrators.",
     ),
     deed(
         "assistant.handling",
@@ -476,15 +487,6 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "{ topic: \"mail/{id of a mailbox}\" }",
         "Whether the assistant handles what comes in there by itself, such as new email, what became of each, and why.",
-    ),
-    deed(
-        "assistant.handle",
-        "PUT",
-        "/ai/handling",
-        Final,
-        "{ topic: \"mail/{id of a mailbox}\", is_on: boolean }",
-        "Turns on or off that the assistant handles everything that comes in there by itself. How the person wants it \
-         goes into their wiki, as instructions for this topic. A mailbox has to let the assistant organize its mail.",
     ),
     deed(
         "assistant.suggestions",
@@ -991,8 +993,8 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/mail/mailboxes/{id}",
         Final,
-        "{ id, name: string, signature: string, access: \"off\" | \"read\" | \"organize\" | \"send\", loads_pictures: boolean, syncs_drafts: boolean, follows_up: boolean }",
-        "Changes the settings of a mailbox, such as the signature or what the assistant can do in it. Give all of them, \
+        "{ id, name: string, signature: string, assistant: boolean /* whether you get to see its mail */, loads_pictures: boolean, syncs_drafts: boolean, follows_up: boolean }",
+        "Changes the settings of a mailbox, such as the signature or whether the assistant can see it. Give all of them, \
          as mail.mailboxes shows them.",
     ),
     deed("mail.labels", "GET", "/mail/labels", Looks, "", "The labels with their ids."),

@@ -30,9 +30,9 @@ tasks! {
 /// How much it may do in what the household shares, and in what belongs to Emil.
 async fn may(world: &World, household: Autonomy, own: Autonomy) -> anyhow::Result<()> {
     let ai = world.emil.ai();
-    let shared = AutonomySettings { level: household, asks: Vec::new() };
+    let shared = AutonomySettings { level: household, ..Default::default() };
     ai.choose_household_autonomy(&HouseholdAutonomy { shared, most: Autonomy::WorksFreely }).await?;
-    ai.choose_autonomy(&AutonomySettings { level: own, asks: Vec::new() }).await?;
+    ai.choose_autonomy(&AutonomySettings { level: own, ..Default::default() }).await?;
     Ok(())
 }
 
