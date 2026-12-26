@@ -39,6 +39,7 @@ mod mcp;
 mod minutes;
 mod moving;
 mod notes;
+mod on_the_hub;
 mod own;
 mod parcels;
 mod people;
@@ -79,6 +80,7 @@ pub use initiative::Heard;
 pub use journal::Occasion;
 pub use mcp::AREA;
 pub use minutes::{Amends, Minute, Shown};
+pub use on_the_hub::{HubLine, Workroom};
 pub use post::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
 pub use routes::{outside_router, router};
 pub use whereabouts::Located;
@@ -180,6 +182,8 @@ pub struct Setup {
     pub screens: Screens,
     /// The libraries that programs on devices import.
     pub libraries: Libraries,
+    /// Lets the AI work on the hub itself. None if a script can't be shut in here.
+    pub workroom: Option<Arc<dyn Workroom>>,
     /// Everything that can be found.
     pub index: Index,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
@@ -241,6 +245,7 @@ pub struct Shared {
     connectors: Connectors,
     homes: Homes,
     screens: Screens,
+    workroom: Option<Arc<dyn Workroom>>,
     index: Index,
     wikis: Wikis,
     notices: Notices,
@@ -472,6 +477,7 @@ impl Agents {
             connectors: setup.connectors,
             homes: setup.homes,
             screens: setup.screens,
+            workroom: setup.workroom,
             index: setup.index,
             wikis: setup.wikis,
             to_dos: setup.to_dos,
@@ -812,6 +818,7 @@ impl Agents {
         let account =
             Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news, news_of_connectors);
         account.load_autonomy().await?;
+        account.note_the_hub().await?;
         account.resume().await?;
         Ok(account)
     }

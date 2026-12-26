@@ -77,7 +77,14 @@ pub fn is_possible_for_commands() -> bool {
 
 pub fn start(program: &Program) -> io::Result<Running> {
     let mut rules = OF_THE_SYSTEM.to_owned();
-    let mut command = Command::new(SANDBOX_EXEC);
+    let mut command = match program.most_memory {
+        Some(_) => {
+            let mut command = Command::new("/usr/bin/nice");
+            command.args(["-n", "10", SANDBOX_EXEC]);
+            command
+        }
+        None => Command::new(SANDBOX_EXEC),
+    };
     if program.has_localhost {
         rules.push_str(FOR_COMMANDS);
     }

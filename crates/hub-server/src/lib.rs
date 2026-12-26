@@ -35,6 +35,7 @@ mod start_by_itself;
 mod throttle;
 mod trial;
 mod wiki_data;
+mod workroom;
 
 use std::{
     io,
@@ -370,6 +371,7 @@ impl Hub {
             homes: homes.clone(),
             screens: screens.clone(),
             libraries: libraries.clone(),
+            workroom: workroom::OnTheHub::open(data.join("workroom")),
             index: index.clone(),
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),

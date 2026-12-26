@@ -8,7 +8,7 @@ use std::{
 
 use futures::{StreamExt, future::Either, poll};
 use hub_client::{
-    Error, Worker,
+    Error,
     protocol::{
         ProblemCode,
         ai::computers::{AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, Step, Told},
@@ -31,6 +31,7 @@ use crate::{
     commands::{Commands, Happened},
     folders::Folders,
     history::{History, Trouble},
+    line::Line,
     lock,
     pages::Pages,
     parcels,
@@ -60,7 +61,7 @@ struct Taken {
 
 /// Does what the AI asks this computer for.
 pub struct Hands {
-    worker: Worker,
+    worker: Box<dyn Line>,
     tools: Tools,
     happened: Mutex<Option<mpsc::UnboundedReceiver<Happened>>>,
     /// None if nothing can be written down here. Then a call can begin a second time after a restart.
@@ -80,21 +81,21 @@ pub struct Hands {
 impl Hands {
     /// Without a history nothing can be undone, but everything else works.
     pub fn new(
-        worker: Worker,
+        worker: impl Line,
         folders: Arc<Folders>,
         history: Option<Arc<History>>,
         book: Option<Calls>,
         pages: Pages,
-        python: Python,
+        python: impl Into<Arc<Python>>,
         runner: Runner,
     ) -> Arc<Self> {
         let (tell, happened) = mpsc::unbounded_channel();
         let book = book.map(Arc::new);
         let commands = Commands::new(tell, book.clone());
-        let (python, runner) = (Arc::new(python), Arc::new(runner));
+        let (python, runner) = (python.into(), Arc::new(runner));
         let tools = Tools { folders, history, commands, pages, python, runner, desks: Mutex::default() };
         Arc::new(Self {
-            worker,
+            worker: Box::new(worker),
             tools,
             happened: Mutex::new(Some(happened)),
             book,
@@ -167,7 +168,7 @@ impl Hands {
     }
 
     async fn listen(self: &Arc<Self>) {
-        let mut events = std::pin::pin!(self.worker.events());
+        let mut events = self.worker.events();
         loop {
             let event = tokio::select! {
                 event = events.next() => event,
@@ -213,7 +214,7 @@ impl Hands {
 
     /// What somebody asks for from another device, and what the hub needs for the AI.
     async fn answer_from_afar(&self, ask: Ask) -> Result<Value, String> {
-        let (worker, folders) = (&self.worker, &self.tools.folders);
+        let (worker, folders) = (&*self.worker, &self.tools.folders);
         match ask {
             Ask::Fetch { folder, within, name, parcel } => {
                 parcels::fetch(worker, folders, &folder, &within, &name, parcel).await.map(Value::String)

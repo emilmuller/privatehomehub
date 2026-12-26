@@ -39,22 +39,21 @@ pub enum Way {
 /// `use_page`
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PageUse {
-    /// What to open first: a file in the folder of this conversation, such as `index.html`, or the address of a program
-    /// that runs on this computer, such as `http://localhost:5173`. Leave it out to stay on the page that is open.
+    /// A file in the folder, such as `index.html`, or the address of a program on this computer, such as
+    /// `http://localhost:5173`. The page that is open when left out.
     #[serde(default)]
     pub open: Option<String>,
-    /// Then done one after another, without a look in between.
+    /// One after another, without a look in between.
     #[serde(default)]
     pub steps: Vec<Step>,
-    /// Shows the page as on this kind of device from now on.
+    /// How it is shown from now on.
     #[serde(default)]
     pub device: Option<Device>,
-    /// Hosts on the internet that the page gets something from, such as `api.open-meteo.com`. The person is asked
-    /// first. Well-known places for fonts and libraries, such as cdn.jsdelivr.net, always work.
+    /// Internet hosts that the page gets something from, such as `api.open-meteo.com`. The person is asked. Places for
+    /// fonts and libraries, such as cdn.jsdelivr.net, always work.
     #[serde(default)]
     pub hosts: Vec<String>,
-    /// Long pages come in parts. 1 when left out. Once you have the text, you only get what is different in it, or all
-    /// of it with this.
+    /// Long pages come in parts. 1 when left out. Later you only get what is different, or everything with this.
     #[serde(default)]
     pub part: Option<usize>,
     /// What this is for, in a few words for the person, such as “Trying out the button”.

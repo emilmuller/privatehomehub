@@ -15,7 +15,7 @@ use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
     Absence, AiEvent, AiUse, Answer, Computer, Conversation, ConversationKind, ConversationState, Effects, Instead,
     LIMIT_REACHED, Made, STOPPED, WaitsFor,
-    computers::{ComputerCall, ComputerEvent, ComputerResult},
+    computers::{ComputerCall, ComputerEvent, ComputerResult, THE_HUB},
     record::Record,
     signed_out_of,
 };
@@ -1052,8 +1052,9 @@ impl Thread {
         {
             return Ok(false);
         }
+        let works_on_the_hub = tools::ON_THE_HUB.contains(&&*call.call.name);
         let why = match tools::wanted_computer(work, &call.call.input).await {
-            Ok(on) => match self.account.give_folder(&work.talk, on).await {
+            Ok(on) => match self.account.give_folder_for(&work.talk, on, works_on_the_hub).await {
                 Ok(_) => return Ok(true),
                 Err(why) => why.to_string(),
             },
@@ -1161,7 +1162,7 @@ impl Thread {
             (CallState::Waiting, Some(waits_for), answer) => {
                 let answer = answer.clone().and_then(|answer| serde_json::from_value::<Answer>(answer).ok());
                 match (waits_for, answer) {
-                    (WaitsFor::Computer { .. }, _) => {
+                    (WaitsFor::Computer { device_id, .. }, _) => {
                         if speaks_up && call.answer.is_none() {
                             self.cancel(call);
                             Err(Failure("The person wrote something before their computer did this.".into()))
@@ -1169,7 +1170,8 @@ impl Thread {
                             let result = call.answer.clone().unwrap_or_default();
                             let result: ComputerResult = serde_json::from_value(result)?;
                             // Files on somebody's own computer are as private as it gets, unless the AI has made them here.
-                            if !result.is_all_own {
+                            // On the hub, only the AI puts anything there, and what that is was marked then.
+                            if !result.is_all_own && *device_id != THE_HUB {
                                 work.mark(Secrecy::Own).await?;
                             }
                             (pictures, changes, rules) = (result.pictures, result.changes, result.rules);

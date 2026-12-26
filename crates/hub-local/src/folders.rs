@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::lock;
+use crate::{lock, place::is_in_a_hub};
 
 /// What one account has chosen. Several people may use this computer.
 pub struct Folders {
@@ -29,6 +29,7 @@ pub struct Folders {
     inside: Mutex<HashMap<PathBuf, usize>>,
     /// Where new folders go when nobody says anything else.
     documents: PathBuf,
+    is_the_hub: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -114,7 +115,18 @@ impl Folders {
     pub fn open(file: PathBuf, account: Uuid) -> Self {
         let text = fs::read_to_string(&file).unwrap_or_default();
         let kept = Mutex::new(serde_json::from_str(&text).unwrap_or_default());
-        Self { file, account, kept, changed: Notify::new(), inside: Mutex::default(), documents: documents() }
+        let (changed, inside) = (Notify::new(), Mutex::default());
+        Self { file, account, kept, changed, inside, documents: documents(), is_the_hub: false }
+    }
+
+    /// The folders of an account on the hub itself. Nobody sits there, and everything else on it belongs to the hub or to
+    /// others. So there are only the folders of conversations, and each one is gone together with its conversation.
+    pub fn on_the_hub(place: &Path, account: Uuid) -> Self {
+        Self { is_the_hub: true, ..Self::open(place.join("folders.json"), account).with_documents(place.to_owned()) }
+    }
+
+    pub(crate) fn is_the_hub(&self) -> bool {
+        self.is_the_hub
     }
 
     /// Makes new folders in another place than where people keep their documents.
@@ -177,6 +189,10 @@ impl Folders {
     /// Goes into a folder for as long as something happens there. The one of a conversation is made for that if it is not
     /// there.
     pub(crate) fn enter(&self, folder: PathBuf) -> io::Result<Inside<'_>> {
+        // On the hub itself there are only folders that it has made for conversations.
+        if !self.is_the_hub && is_in_a_hub(&folder) {
+            return Err(io::Error::other("This folder belongs to the hub itself"));
+        }
         let is_own = self.is_own(&folder);
         if is_own {
             let mut inside = lock(&self.inside);
@@ -232,11 +248,17 @@ impl Folders {
         kept.own.get_mut(&self.account)?.values_mut().find(|own| own.place.folder == folder).map(act)
     }
 
-    /// The conversation is gone. What it has made stays, but nobody needs an empty folder.
+    /// The conversation is gone. What it has made stays where people can find it, but nobody needs an empty folder.
     pub(crate) fn forget_own(&self, conversation: Uuid) {
         let mut kept = lock(&self.kept);
         let Some(own) = kept.own.get_mut(&self.account).and_then(|own| own.remove(&conversation)) else { return };
-        let _ = fs::remove_dir(own.place.folder);
+        let folder = own.place.folder;
+        let removed = if self.is_the_hub { fs::remove_dir_all(&folder) } else { fs::remove_dir(&folder) };
+        if let Err(error) = removed.or_else(|error| if folder.exists() { Err(error) } else { Ok(()) })
+            && self.is_the_hub
+        {
+            tracing::error!("What a deleted conversation has made cannot be deleted: {error}");
+        }
         if let Err(error) = self.write(&kept) {
             tracing::warn!("A folder of a conversation cannot be forgotten: {error}");
         }
@@ -347,5 +369,33 @@ mod tests {
         assert!(folder.exists() && !of(bob).is_own(&folder));
         of(bob).let_every_chat(false).unwrap();
         assert!(!of(bob).is_for_every_chat() && of(Uuid::now_v7()).is_for_every_chat());
+    }
+
+    #[test]
+    fn on_the_hub_everything_goes_with_the_conversation() {
+        let place = tempfile::tempdir().unwrap();
+        let (chat, folder) = (Uuid::now_v7(), place.path().join("Drawing"));
+        let folders = Folders::on_the_hub(place.path(), Uuid::now_v7());
+        folders.own(chat, |_| fs::create_dir(&folder).map(|()| folder.clone())).unwrap();
+        fs::write(folder.join("a.txt"), "a").unwrap();
+        folders.forget_own(Uuid::now_v7());
+        assert!(folder.join("a.txt").exists());
+        folders.forget_own(chat);
+        assert!(!folder.exists() && !folders.is_own(&folder));
+    }
+
+    #[test]
+    fn nobody_gets_into_what_belongs_to_a_hub() {
+        let place = tempfile::tempdir().unwrap();
+        let files = place.path().join("hub/files");
+        fs::create_dir_all(&files).unwrap();
+        let folders = Folders::open(place.path().join("folders.json"), Uuid::now_v7());
+        folders.choose(&files).unwrap();
+        assert!(folders.enter(files.clone()).is_ok());
+        fs::create_dir(place.path().join("hub/secrets")).unwrap();
+        fs::write(place.path().join("hub/secrets/identity"), "secret").unwrap();
+        assert!(folders.enter(files).is_err());
+        assert!(folders.enter(place.path().join("hub")).is_err());
+        assert!(folders.enter(place.path().to_owned()).is_ok());
     }
 }

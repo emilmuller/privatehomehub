@@ -78,7 +78,7 @@ impl Account {
     /// Puts a file into a folder on a computer, or into one below that, such as `Weekly menu/scripts`. Returns the way to it
     /// from there.
     pub async fn bring(
-        &self,
+        self: &Arc<Self>,
         computer: &Computer,
         within: &str,
         name: &str,
@@ -93,7 +93,7 @@ impl Account {
 
     /// Takes a file from a folder on a computer and puts it among the files of the hub.
     pub async fn keep_from(
-        &self,
+        self: &Arc<Self>,
         device: Uuid,
         folder: &str,
         path: &str,
