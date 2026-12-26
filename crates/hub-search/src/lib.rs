@@ -1,19 +1,19 @@
 //! Finds things by their words and by what they mean.
 //!
-//! What the same people may see stands on one [`Shelf`]: a folder of its own, with words, meanings and numbers about how
-//! rare a word is that come from nothing else. So whoever searches can only open the shelves they may see, and there is
-//! nothing to filter afterwards, which is where other searches give away what they hide: even how a hit is ranked would
-//! tell which words are in somebody else's letters.
+//! What the same people may see stands on one [`Shelf`]: tables in a PostgreSQL database of their own, with words, meanings
+//! and numbers about how rare a word is that come from nothing else. So whoever searches can only open the shelves they may
+//! see, and there is nothing to filter afterwards, which is where other searches give away what they hide: even how a hit
+//! is ranked would tell which words are in somebody else's letters.
 //!
-//! - **Words** are found with BM25, whole and in groups of four letters. The groups find a word inside of a longer one,
-//!   other forms of it and small mistakes, in every language that is written with letters.
+//! - **Words** are found as they are, inside of longer ones, in other forms and with small mistakes, in every language that
+//!   is written with letters. A shelf knows every word that is on it, so a word of the question is compared with those and
+//!   not with the texts. That needs nothing but what comes with PostgreSQL.
 //! - **Meanings** come from a [`Model`], which the caller brings along. New things are found by their words at once, and
 //!   by their meaning as soon as the model has read them.
 //! - [`search`] puts both together, on a scale that is the same for every shelf and every question, so that weak hits can
 //!   be left out instead of filling the list.
 //!
-//! It knows nothing about people, the hub or where things come from, so an app can use it for what only its device can
-//! read.
+//! It knows nothing about people, the hub or where things come from.
 
 mod center;
 mod common;
@@ -23,6 +23,7 @@ mod pieces;
 mod rank;
 mod shelf;
 mod shown;
+mod suggest;
 mod words;
 
 use std::{borrow::Cow, ops::Range};
@@ -40,12 +41,8 @@ pub use shelf::{Name, Shelf};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SearchError {
-    #[error("the index cannot be used: {0}")]
-    Words(#[from] tantivy::TantivyError),
     #[error("the index cannot be read or written: {0}")]
-    Book(#[from] redb::Error),
-    #[error("a file of the index cannot be used: {0}")]
-    File(#[from] std::io::Error),
+    Database(#[from] sqlx::Error),
     #[error("the model for meanings does not work: {0}")]
     Model(String),
 }
@@ -63,16 +60,6 @@ pub struct Key {
 impl Key {
     pub fn new(source: impl Into<Cow<'static, str>>, id: Uuid) -> Self {
         Self { source: source.into(), id }
-    }
-
-    /// The source cannot have a slash in its name.
-    fn to_text(&self) -> String {
-        format!("{}/{}", self.source, self.id)
-    }
-
-    fn from_text(text: &str) -> Option<Self> {
-        let (source, id) = text.split_once('/')?;
-        Some(Self::new(source.to_owned(), id.parse().ok()?))
     }
 }
 

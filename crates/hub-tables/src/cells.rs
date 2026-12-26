@@ -34,6 +34,18 @@ pub fn shown(table: &Table) -> Vec<Shown<'_>> {
     columns.filter(|column| column.kind != "UUID" && column.kind != "UUID[]").collect()
 }
 
+/// What people read instead of the name of a table or a column: `next_service` is “Next service”.
+pub fn title(name: &str) -> String {
+    let words = name.replace('_', " ");
+    let mut letters = words.trim().chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
+/// A value of this type beside others in a table.
+pub fn in_a_cell(kind: &str, text: &str) -> String {
+    written(kind, text, Room::Small)
+}
+
 /// How long dates are.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Room {
@@ -44,11 +56,9 @@ enum Room {
 }
 
 impl Shown<'_> {
-    /// `next_service` is “Next service”. Whoever wants something else writes it that way behind `as`.
+    /// See [`title`]. Whoever wants something else writes it that way behind `as`.
     pub fn title(&self) -> String {
-        let words = self.name.replace('_', " ");
-        let mut letters = words.trim().chars();
-        letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+        title(self.name)
     }
 
     pub fn is_number(&self) -> bool {
@@ -113,7 +123,7 @@ fn written(kind: &str, text: &str, room: Room) -> String {
         Room::Enough => date.strftime("%-d %B %Y").to_string(),
     };
     match kind {
-        "BOOL" => if text == "t" { "Yes" } else { "No" }.into(),
+        "BOOL" => if matches!(text, "t" | "true") { "Yes" } else { "No" }.into(),
         "INT2" | "INT4" | "INT8" | "NUMERIC" => grouped(text),
         "FLOAT4" | "FLOAT8" => text.parse::<f64>().map_or_else(|_| text.into(), |number| grouped(&short(number))),
         "DATE" => text.parse().map_or_else(|_| text.into(), as_date),

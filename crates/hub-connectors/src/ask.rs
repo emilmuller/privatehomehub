@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use hub_protocol::connectors::{Field, FieldChoice, FieldKind, FormAnswers, Page, Question};
+use hub_words::cut;
 use rmcp::model::{ElicitRequestParams, ElicitResult, ElicitationAction, InputRequest, InputResponses};
 use serde_json::{Map, Value};
 use url::Url;
@@ -17,13 +18,6 @@ pub enum Said {
 
 const LONGEST: usize = 2_000;
 
-fn short(text: &str) -> String {
-    match text.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_owned(),
-    }
-}
-
 /// The question of a server for people, or why nobody should answer it.
 pub fn question(key: &str, asked: &ElicitRequestParams) -> Result<Question, String> {
     let key = key.to_owned();
@@ -31,7 +25,7 @@ pub fn question(key: &str, asked: &ElicitRequestParams) -> Result<Question, Stri
         ElicitRequestParams::FormElicitationParams { message, requested_schema, .. } => {
             let schema = serde_json::to_value(requested_schema).unwrap_or_default();
             let order = requested_schema.property_order.clone();
-            Ok(Question { key, message: short(message), page: None, fields: fields(&schema, order) })
+            Ok(Question { key, message: cut(message, LONGEST), page: None, fields: fields(&schema, order) })
         }
         ElicitRequestParams::UrlElicitationParams { message, url, .. } => {
             let address = Url::parse(url).ok().filter(|url| {
@@ -41,7 +35,7 @@ pub fn question(key: &str, asked: &ElicitRequestParams) -> Result<Question, Stri
             let address = address.ok_or("The server wants to open a page without a safe address")?;
             let site = hub_internet::owner_of(address.as_str()).unwrap_or_default();
             let page = Some(Page { address: address.into(), site });
-            Ok(Question { key, message: short(message), page, fields: Vec::new() })
+            Ok(Question { key, message: cut(message, LONGEST), page, fields: Vec::new() })
         }
         _ => Err("The server asks for something that the hub doesn't know".into()),
     }
@@ -63,7 +57,7 @@ fn fields(schema: &Value, order: Option<Vec<String>>) -> Vec<Field> {
     let names = order.unwrap_or_else(|| properties.keys().cloned().collect());
     let field = |name: String| {
         let about = properties.get(&name)?;
-        let text = |key: &str| about[key].as_str().filter(|text| !text.is_empty()).map(short);
+        let text = |key: &str| about[key].as_str().filter(|text| !text.is_empty()).map(|text| cut(text, LONGEST));
         Some(Field {
             label: text("title").unwrap_or_else(|| name.clone()),
             about: text("description"),

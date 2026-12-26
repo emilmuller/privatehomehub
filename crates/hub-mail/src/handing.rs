@@ -38,6 +38,9 @@ pub trait Handler: Send + Sync {
     /// The assistant has marked these mails as read, or somebody wants to have them unread after all.
     fn marked(&self, user: Uuid, mails: Vec<Uuid>, is_read: bool) -> BoxFuture<'_, anyhow::Result<()>>;
 
+    /// They have marked mail from this address as unread again and again.
+    fn wants_unread(&self, user: Uuid, mailbox: Uuid, address: String) -> BoxFuture<'_, anyhow::Result<()>>;
+
     /// The mailbox is gone.
     fn forget(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<()>>;
 }
@@ -228,7 +231,9 @@ impl Mail {
             let mails = store.unread_again().await?;
             if !mails.is_empty() {
                 self.0.setup.handler.marked(user, mails.clone(), false).await?;
-                store.is_unread_again(&mails).await?;
+                for (mailbox, address) in store.is_unread_again(&mails).await? {
+                    self.0.setup.handler.wants_unread(user, mailbox, address).await?;
+                }
             }
             anyhow::Ok(())
         };

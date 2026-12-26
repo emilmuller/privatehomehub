@@ -6,14 +6,15 @@ use hub_plugins::{Ability, GUIDE};
 use hub_protocol::plugins::{
     About, BuildPlugin, ChangePlugin, Given, PluginProgram, PluginState, Plugins, SettingKind, Step,
 };
+use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
 use super::{
     Failure, Job, Output, Request, Sent, Work, cut,
+    edits::{Edit, edited},
     given::in_words,
-    skill::{Edit, edited},
 };
 use crate::{
     account::{Account, WorksFor},
@@ -307,7 +308,7 @@ impl Job for UsePlugin {
             return Ok(vec![]);
         }
         let what = format!("{}: {}", ability.name, serde_json::Value::from(input.input.clone()));
-        Ok(vec![Sent { to: ability.reaches.join(", "), what: super::first_words(&what, 500) }])
+        Ok(vec![Sent { to: ability.reaches.join(", "), what: shortened(&what, 500) }])
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

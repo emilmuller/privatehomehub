@@ -4,24 +4,24 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, px};
 use hub_app::{
-    ASSISTANT_MAY, Account, Loaded, Part, Section, failure, go_to, keep_in, on_change, online,
+    ASSISTANT_MAY, Account, Loaded, Part, Section, failure, go_to, go_to_part, keep_in, on_change, online,
     words::{ago, capital},
 };
 use hub_client::{
     Error,
     protocol::{
         Audience,
-        ai::{AiEvent, Permission, Skill},
+        ai::{AiEvent, Permission},
         wiki::{NewWikiMemo, WikiMemo},
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, LineAbove, Notice, Picked, Reachable, RightClickMenu, Segmented,
-    StyledText, Tone, edges, heading, page, row, section,
+    ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, LineAbove, Notice, Segmented, StyledText, Tone, heading, page,
+    row, section,
 };
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, autonomy::HowMuch, jobs::nothing, naming::Naming, skill};
+use crate::{assistant::Assistant, autonomy::HowMuch, naming::Naming};
 
 pub const MIND: Section =
     Section::new(ASSISTANT_MAY, "Assistant", Icon::Assistant, |window, cx| Mind::of(window, cx).into())
@@ -30,12 +30,10 @@ pub const MIND: Section =
             Part::of("Autonomy", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
             Part::of("Permissions", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
             Part::of("Memories", Icon::Notes).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
-            Part::of("Skills", Icon::Idea).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
         ]);
 
 pub struct Mind {
     part: usize,
-    skills: Loaded<Vec<Skill>>,
     memos: Loaded<Vec<WikiMemo>>,
     how_much: Entity<HowMuch>,
     permissions: Loaded<Vec<Permission>>,
@@ -72,9 +70,8 @@ impl Mind {
         });
         let mut this = Self {
             part: PERMISSIONS,
-            skills: Loaded::Loading,
             memos: Loaded::Loading,
-            how_much: cx.new(|cx| HowMuch::new(true, cx)),
+            how_much: cx.new(|cx| HowMuch::new(cx)),
             permissions: Loaded::Loading,
             new_memo,
             trouble: None,
@@ -85,7 +82,6 @@ impl Mind {
         let listening = Assistant::listening(cx);
         cx.subscribe(&listening, |this, _, event, cx| match event {
             AiEvent::Reload => this.load(cx),
-            AiEvent::SkillsChanged => this.load_skills(cx),
             AiEvent::PermissionsChanged => this.load_permissions(cx),
             _ => {}
         })
@@ -95,7 +91,6 @@ impl Mind {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        self.load_skills(cx);
         self.load_memos(cx);
         self.load_permissions(cx);
     }
@@ -109,27 +104,6 @@ impl Mind {
         let session = Account::session(cx);
         let memos = async move { session.wiki_memos(Audience::Private, None).await };
         Loaded::fetch(cx, |this: &mut Self| &mut this.memos, memos);
-    }
-
-    fn load_skills(&mut self, cx: &mut Context<Self>) {
-        let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.skills().await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(skills) => this.skills = Loaded::Ready(skills),
-                    Err(error) => {
-                        let words = failure(&error, cx);
-                        if this.skills.ready().is_none() {
-                            this.skills = Loaded::Failed(words);
-                        }
-                    }
-                }
-                cx.notify();
-            })
-        })
-        .detach();
     }
 
     /// Does something on the hub. What changes comes back as news from there.
@@ -185,51 +159,6 @@ impl Mind {
 
     fn knowledge(&self, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
-        let c = &style.colors;
-        let skills = self.skills.show(cx, |all| {
-            if all.is_empty() {
-                return nothing(
-                    Icon::Idea,
-                    "No skills yet",
-                    "Your assistant saves a skill when it learns how to do something for you.",
-                    cx,
-                );
-            }
-            let rows = all.iter().enumerate().map(|(index, skill)| {
-                let whose = if skill.name.shared { Icon::People } else { Icon::Lock };
-                let (to_open, for_menu) = (skill.clone(), skill.clone());
-                div()
-                    .id(("skill", index))
-                    .map(|this| edges(this, index == 0, index + 1 == all.len(), &style))
-                    .hover(|this| this.bg(c.subtle_hover))
-                    .reachable(cx)
-                    .on_click(move |_, window, cx| skill::open(&to_open, window, cx))
-                    .right_click_menu(move |_, _| {
-                        let options = vec![
-                            Picked::from("Open").icon(Icon::Apart),
-                            Picked::from("Remove").icon(Icon::Delete).divided(),
-                        ];
-                        let known = for_menu.clone();
-                        let run = move |index: usize, window: &mut Window, cx: &mut App| match index {
-                            0 => skill::open(&known, window, cx),
-                            _ => skill::remove(known.name.clone(), cx),
-                        };
-                        (options, run)
-                    })
-                    .child(row(
-                        Icon::Idea.size(px(20.)).text_color(c.accent_text),
-                        capital(&skill.name.name),
-                        skill.about.clone(),
-                        vec![
-                            whose.size(px(14.)).text_color(c.text_tertiary).into_any_element(),
-                            Icon::Apart.size(px(14.)).text_color(c.text_tertiary).into_any_element(),
-                        ],
-                        index == 0,
-                        cx,
-                    ))
-            });
-            Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
-        });
         let memos = self.memos.show(cx, |all| {
             let rows = all.iter().enumerate().map(|(index, memo)| {
                 let id = memo.id;
@@ -285,7 +214,17 @@ impl Mind {
             )
             .child(memos)
             .child(
-                section("Skills", "Instructions your assistant writes for itself and keeps improving.", cx).child(skills),
+                section(
+                    "Instructions and skills",
+                    "What you want your assistant to do, and how it does things. They are pages in the wiki.",
+                    cx,
+                )
+                .child(
+                    div().child(
+                        Button::new("open-instructions", "Open instructions")
+                            .on_click(|_, _, cx| go_to_part("wiki", "Instructions", cx)),
+                    ),
+                ),
             )
             .into_any_element()
     }

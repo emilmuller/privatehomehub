@@ -18,21 +18,19 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        access::{Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenElsewhere, SharedAs, Standing, Unasked},
+        access::{Access, KeptIn, SharedAs, Standing},
         homes,
-        mail::MAIL,
         search::Named,
     },
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Close, Icon, Kind, Peek, StyledText};
-use hub_views::ai_sees::with_provider;
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Close, Icon, Kind, Peek, StyledText, region};
+use hub_views::access::{self, kept_at};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    Account, HomePeople, Loaded, OtherHomes, ToShare, ask_for_whom, can_undo, did_not_work, faces, go_to, keep,
-    news::on_news,
-    online, online_aside, seen_by, seen_by_icon, seen_by_members, share,
-    words::{ago, and, capital, listed},
+    Account, Loaded, ToShare, ask_for_whom, audience::everyone, can_undo, did_not_work, faces, go_to, keep,
+    news::on_news, online, online_aside, seen_by, seen_by_icon, share,
 };
 
 /// How wide the card is.
@@ -119,7 +117,7 @@ impl AccessChip {
         facts: impl IntoIterator<Item = Fact>,
         cx: &App,
     ) -> Self {
-        Self::of(id, audience, people(audience, cx), facts)
+        Self::of(id, audience, everyone(cx).one_by_one(audience), facts)
     }
 
     /// Offers to let other people at home see it, for what the hub doesn't keep as a thing.
@@ -157,7 +155,7 @@ impl RenderOnce for AccessChip {
             About::Facts { .. } => None,
         };
         let audience = now.as_ref().map_or(audience, |now| now.audience);
-        let homes = now.and_then(|now| homes_in_short(&now.homes, cx));
+        let homes = now.and_then(|now| everyone(cx).homes_in_short(&now.homes));
         let words = words.unwrap_or_else(|| seen_by(audience, cx));
         let style = cx.style();
         let c = &style.colors;
@@ -238,15 +236,16 @@ fn thing_card(which: &Named, audience: Audience, close: &Close, window: &mut Win
     };
     let audience = access.as_ref().map_or(audience, |access| access.audience);
     let change = access.as_ref().and_then(|access| change_button(access, close));
-    let head = head(audience, seen_by(audience, cx), people(audience, cx), change, cx);
+    let head = head(audience, seen_by(audience, cx), everyone(cx).one_by_one(audience).into(), change, cx);
     let Some(access) = access else {
         let words = trouble.unwrap_or_else(|| "Loading…".into());
         // As much room as it needs in a moment, so that nothing jumps.
         return card(head, vec![line(Icon::Info, words, cx)], None, close).min_h(px(220.)).into_any_element();
     };
-    let lines = facts_of(&access, cx).into_iter().map(|(icon, words)| match icon {
-        Some(icon) => line(icon, words, cx),
-        None => line_with(AssistantIcon::new("access-assistant", px(15.)).into_any_element(), words, cx),
+    let lines = access::lines(&access, &everyone(cx), &ZonedDateTime::now(), region());
+    let lines = lines.into_iter().map(|(icon, words)| match icon {
+        "assistant" => line_with(AssistantIcon::new("access-assistant", px(15.)).into_any_element(), words, cx),
+        icon => line(Icon::Named(icon), words, cx),
     });
     let lines = lines.collect();
     let share = access.shared_as.as_ref().filter(|shared| shared.can_move || shared.why_not.is_none()).map(|shared| {
@@ -371,134 +370,9 @@ fn line_with(sign: AnyElement, words: impl Into<SharedString>, cx: &App) -> Div 
         .child(div().flex_1().min_w_0().child(words.into()))
 }
 
-/// Which other homes, in as little room as there is for it.
-fn homes_in_short(homes: &[Uuid], cx: &App) -> Option<SharedString> {
-    match homes {
-        [] => None,
-        [home] => Some(OtherHomes::name(*home, cx)),
-        many => Some(format!("{} homes", many.len()).into()),
-    }
-}
-
-/// Who that is by name.
-fn people(audience: Audience, cx: &App) -> SharedString {
-    match audience {
-        Audience::Home => listed(HomePeople::with_account(cx).iter().map(|(_, name)| name)).into(),
-        Audience::Private => "Only you. Administrators can't see it either.".into(),
-        Audience::Circle(_) => seen_by_members(audience, cx).unwrap_or_default(),
-    }
-}
-
 /// This person and `others`, who share nothing yet that only they can see.
 pub fn you_and(others: &[Uuid], cx: &App) -> SharedString {
-    let names = others.iter().filter_map(|id| HomePeople::name(*id, cx));
-    listed(std::iter::once("You").chain(names)).into()
-}
-
-/// All the rest, each in one sentence. Without an icon it is about the assistant.
-fn facts_of(access: &Access, cx: &App) -> Vec<(Option<Icon>, SharedString)> {
-    let mut facts = vec![(Some(Icon::Named("homes")), other_homes(access, cx))];
-    if let Some(may) = &access.assistant {
-        facts.push((None, assistant(may)));
-        facts.extend(may.unasked.as_ref().map(|looks| (Some(Icon::Photos), unasked(looks))));
-    }
-    facts.extend(apps(&access.apps).map(|words| (Some(Icon::Named("puzzle")), words)));
-    facts.push((Some(Icon::Server), kept_at(&access.kept.place)));
-    if access.which.source == MAIL {
-        facts.push((Some(Icon::Named("mail")), "Also stored by your email provider.".into()));
-    }
-    facts.push((Some(Icon::Archive), backups(&access.kept)));
-    facts.extend(access.added.as_ref().map(|added| (Some(Icon::Clock), added_by(added, cx))));
-    facts
-}
-
-fn other_homes(access: &Access, cx: &App) -> SharedString {
-    if access.homes.is_empty() {
-        return match access.shared_as.as_ref().and_then(|shared| shared.why_not.as_deref()) {
-            Some(_) if access.audience != Audience::Home => "Not visible to other homes.".into(),
-            Some(why_not) => format!("Not visible to other homes. {why_not}.").into(),
-            None => "Not visible to other homes.".into(),
-        };
-    }
-    // One line for each way they get to it, because each ends somewhere else.
-    let mut ways: Vec<(String, Vec<String>)> = Vec::new();
-    for SeenElsewhere { with, through } in &access.homes {
-        let may = match with.access {
-            homes::Access::Busy => "can only see that you're busy",
-            homes::Access::Read => "can view it",
-            homes::Access::Edit => "can edit it",
-        };
-        let way = match through.as_ref().map(|through| through.name.as_str()) {
-            Some("") => format!("{may} as part of a post"),
-            Some(name) => format!("{may}, because “{name}” is shared with them"),
-            None => may.to_owned(),
-        };
-        let name = OtherHomes::name(with.home, cx).to_string();
-        match ways.iter_mut().find(|(known, _)| *known == way) {
-            Some((_, homes)) if homes.contains(&name) => {}
-            Some((_, homes)) => homes.push(name),
-            None => ways.push((way, vec![name])),
-        }
-    }
-    let ways = ways.into_iter().filter_map(|(way, homes)| Some(format!("{} {way}.", and(&homes)?)));
-    ways.collect::<Vec<_>>().join(" ").into()
-}
-
-fn assistant(may: &AssistantMay) -> SharedString {
-    match (may.can_read, and(&may.sent_to)) {
-        (false, _) => "Hidden from the assistant.".into(),
-        (true, None) => "The assistant can read it. Its model runs at home, so nothing is sent anywhere.".into(),
-        (true, Some(providers)) => format!("The assistant can read it. What it reads is sent to {providers}.").into(),
-    }
-}
-
-/// Whether anything of it is read although nobody asks for that.
-fn unasked(looks: &Unasked) -> SharedString {
-    match looks {
-        Unasked::Off => "Automatic analysis of photos is off.".into(),
-        Unasked::On(model) if model.at_home => format!("Analyzed automatically by {} at home.", model.name).into(),
-        Unasked::On(model) => {
-            format!("Analyzed automatically. A small copy can be sent to {}.", with_provider(model)).into()
-        }
-    }
-}
-
-fn apps(all: &[AppMay]) -> Option<SharedString> {
-    let names = |can_write: bool| and(all.iter().filter(|app| app.can_write == can_write).map(|app| &app.name));
-    let write = names(true).map(|names| format!("{names} can edit it."));
-    let read = names(false).map(|names| format!("{names} can view it."));
-    let words: Vec<_> = write.into_iter().chain(read).collect();
-    (!words.is_empty()).then(|| words.join(" ").into())
-}
-
-fn kept_at(place: &KeptIn) -> SharedString {
-    match place {
-        KeptIn::Database => {
-            "Stored in the database on your hub. Someone with full access to that computer could read it.".into()
-        }
-        KeptIn::Files { place: None } => "Stored on your hub as an encrypted file.".into(),
-        KeptIn::Files { place: Some(place) } => format!("Stored in {place} as an encrypted file.").into(),
-        KeptIn::Devices => "End-to-end encrypted. Your hub can't read it.".into(),
-    }
-}
-
-fn backups(kept: &Kept) -> SharedString {
-    match and(&kept.backups) {
-        Some(places) => format!("Backed up to {places}, encrypted.").into(),
-        None => "Not backed up. No backup is set up.".into(),
-    }
-}
-
-fn added_by(added: &Added, cx: &App) -> SharedString {
-    let me = cx.global::<Account>().me.person.id;
-    let by = added.by.as_ref().map(|by| if by.id == me { "you".to_owned() } else { by.name.clone() });
-    let words = match (by, added.by_assistant) {
-        (Some(by), true) => format!("added by the assistant for {by}"),
-        (Some(by), false) => format!("added by {by}"),
-        (None, true) => "added by the assistant".into(),
-        (None, false) => "added".into(),
-    };
-    format!("{} {}.", capital(&words), ago(added.at)).into()
+    everyone(cx).you_and(others).into()
 }
 
 /// What is known about things that are in view somewhere, so that each is only asked for once.
@@ -584,29 +458,4 @@ pub fn stands(which: &Named, cx: &mut App) -> Option<Option<Standing>> {
         });
     }
     now
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_says_where_what_the_assistant_reads_goes() {
-        let may = |can_read, sent_to: &[&str]| AssistantMay {
-            can_read,
-            sent_to: sent_to.iter().map(|one| (*one).to_owned()).collect(),
-            unasked: None,
-        };
-        assert_eq!(assistant(&may(false, &["Anthropic"])), "Hidden from the assistant.");
-        assert!(assistant(&may(true, &["Anthropic", "OpenAI"])).ends_with("sent to Anthropic and OpenAI."));
-        assert!(assistant(&may(true, &[])).ends_with("nothing is sent anywhere."));
-    }
-
-    #[test]
-    fn apps_that_can_do_more_come_first() {
-        let app = |name: &str, can_write| AppMay { id: Uuid::nil(), name: name.into(), can_write };
-        assert_eq!(apps(&[]), None);
-        let words = apps(&[app("Thunderbird", false), app("Claude", true), app("Obsidian", false)]).unwrap();
-        assert_eq!(words, "Claude can edit it. Thunderbird and Obsidian can view it.");
-    }
 }

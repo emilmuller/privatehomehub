@@ -28,6 +28,7 @@ use hub_protocol::{
     notices::{Thing, ThingKind},
     wiki::Topic,
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::Deserialize;
@@ -540,10 +541,10 @@ fn decision(row: &Row, entry: Option<Entry>) -> Decision {
     let Some(entry) = entry else {
         return Decision { outcome: Outcome::Work, why: String::new(), told: None, urgent: false, mark_read: false };
     };
-    let title = tools::first_words(&entry.title, 100);
+    let title = shortened(&entry.title, 100);
     let told = (entry.what == What::Tell).then(|| Told {
-        title: if title.is_empty() { tools::first_words(&row.title, 100) } else { title },
-        text: tools::first_words(&entry.text, 500),
+        title: if title.is_empty() { shortened(&row.title, 100) } else { title },
+        text: shortened(&entry.text, 500),
     });
     let outcome = match entry.what {
         What::Nothing => Outcome::Nothing,
@@ -552,7 +553,7 @@ fn decision(row: &Row, entry: Option<Entry>) -> Decision {
     };
     // Whatever else it says, what matters to them stays unread.
     let mark_read = entry.mark_read && outcome == Outcome::Nothing;
-    Decision { outcome, why: tools::first_words(&entry.why, 160), told, urgent: entry.urgent, mark_read }
+    Decision { outcome, why: shortened(&entry.why, 160), told, urgent: entry.urgent, mark_read }
 }
 
 /// The hub's own words, because everything else in it could be a part of the trick.
@@ -717,7 +718,7 @@ async fn unread_again(account: &Account, topic: &Topic) -> sqlx::Result<Vec<Stri
     .fetch_all(&account.books.pool)
     .await?;
     let line = |(from, title): (String, String)| {
-        format!("- From {}: {}", plain(&tools::first_words(&from, 80)), plain(&tools::first_words(&title, 120)))
+        format!("- From {}: {}", plain(&shortened(&from, 80)), plain(&shortened(&title, 120)))
     };
     Ok(kept.into_iter().map(line).collect())
 }
@@ -777,11 +778,11 @@ async fn begin_one(account: &Account, row: &Row) -> anyhow::Result<Uuid> {
     if row.is_seen || row.is_announced {
         news += "\nThey know that it is there, so only notify them of what you have done.";
     }
-    let title = tools::first_words(&row.title, 100);
+    let title = shortened(&row.title, 100);
     let brief = Brief {
         task: row.schedule_id,
         talk: row.place,
-        title: &format!("New {noun} from {}", tools::first_words(&row.sender, 80)),
+        title: &format!("New {noun} from {}", shortened(&row.sender, 80)),
         words: instructions.trim(),
         instructions: "",
         model: None,

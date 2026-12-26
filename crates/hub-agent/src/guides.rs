@@ -125,5 +125,6 @@ you work for. Its lines rest on sources, and you can look at each of them.
 What you keep with remember goes onto the pages later automatically. Write on a page yourself with write_page when someone \
 asks for it, or when you found out something that will be needed again, with where you found it as the source. If a page is \
 wrong, correct it.
-How you do something is a skill. When you worked out how to do something that will come up again, save it, and correct \
-skills that turn out to be wrong. The skill “character” replaces what you were told about how you are.";
+How you do something is a skill, and those are pages of the wiki, too. When you worked out how to do something that will \
+come up again, or someone corrects how you work, write it down with how_to of write_page. Correct skills that turn out to \
+be wrong. People can read and change all of them.";

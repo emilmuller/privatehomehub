@@ -23,8 +23,7 @@ const AGAIN: Duration = Duration::from_secs(5);
 /// Everything is compared this often even if nobody said that anything has changed.
 const NIGHT: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// What is gone cannot be found any more at once. Its words leave the disk with the next tidying, which writes a large
-/// part of the index again.
+/// What is gone cannot be found any more at once. The next tidying makes room of it.
 const BETWEEN_TIDYING: Duration = Duration::from_secs(60 * 60);
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -84,28 +83,6 @@ impl Index {
         for source in self.sources() {
             self.look_again(source.name(), audience);
         }
-    }
-
-    /// Takes the shelves away that belong to nobody in `audiences`, because their accounts are gone. Only before anybody can
-    /// get an account.
-    pub async fn take_away_others(&self, audiences: &[Audience]) {
-        if let Err(error) = self.try_to_take_away_others(audiences).await {
-            tracing::error!("Shelves that nobody needs any more could not be taken away: {error:#}");
-        }
-    }
-
-    async fn try_to_take_away_others(&self, audiences: &[Audience]) -> std::io::Result<()> {
-        let known: HashSet<_> = audiences.iter().map(|audience| self.folder_of(*audience)).collect();
-        let mut folders = match tokio::fs::read_dir(&self.0.folder).await {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            folders => folders?,
-        };
-        while let Some(folder) = folders.next_entry().await? {
-            if !known.contains(&folder.path()) {
-                tokio::fs::remove_dir_all(folder.path()).await?;
-            }
-        }
-        Ok(())
     }
 
     async fn hear_of_rows(&self, mut rows: hub_live::RowNews) {
@@ -254,7 +231,7 @@ impl Index {
 
     async fn read(
         &self,
-        place: &Arc<Place>,
+        place: &Place,
         audience: Audience,
         things: &[(&'static str, Uuid)],
         is_news: bool,
@@ -269,39 +246,28 @@ impl Index {
             let Some(source) = self.source(name) else { continue };
             let mut things = source.read(audience, &ids).await?;
             things.iter_mut().for_each(|thing| self.label(audience, thing));
-            let place = place.clone();
-            let (known, changes) = tokio::task::spawn_blocking(move || {
-                let there: HashSet<Uuid> = things.iter().map(|thing| thing.key.id).collect();
-                let mut known = Vec::new();
-                let mut different = Vec::new();
-                let mut changes = Vec::new();
-                for thing in things {
-                    let version = place.shelf.version(&thing.key)?;
-                    if version != Some(thing.version) {
-                        if is_news {
-                            changes.push(Change::of(&thing, &place.shelf, version.is_some())?);
-                        }
-                        known.extend(version.map(|_| thing.key.id));
-                        different.push(thing);
+            let versions = place.shelf.versions(name, &ids).await?;
+            let there: HashSet<Uuid> = things.iter().map(|thing| thing.key.id).collect();
+            let (mut changes, mut different, mut gone) = (Vec::new(), Vec::new(), Vec::new());
+            for thing in things {
+                let version = versions.get(&thing.key.id);
+                if version != Some(&thing.version) {
+                    if is_news {
+                        changes.push(Change::of(&thing, &place.shelf, version.is_some()).await?);
                     }
+                    different.push(thing);
                 }
-                let mut gone = Vec::new();
-                for id in ids.into_iter().filter(|id| !there.contains(id)) {
-                    let key = Key::new(name, id);
-                    if place.shelf.version(&key)?.is_some() {
-                        if is_news {
-                            changes.extend(Change::end_of(&key, &place.shelf)?);
-                        }
-                        known.push(id);
-                        gone.push(key);
-                    }
+            }
+            for id in ids.into_iter().filter(|id| !there.contains(id) && versions.contains_key(id)) {
+                let key = Key::new(name, id);
+                if is_news {
+                    changes.extend(Change::end_of(&key, &place.shelf).await?);
                 }
-                if !different.is_empty() || !gone.is_empty() {
-                    place.shelf.change(&different, &gone)?;
-                }
-                anyhow::Ok((known, changes))
-            })
-            .await??;
+                gone.push(key);
+            }
+            place.shelf.change(&different, &gone).await?;
+            let touched = different.iter().map(|thing| &thing.key).chain(&gone).map(|key| key.id);
+            let known: Vec<Uuid> = touched.filter(|id| versions.contains_key(id)).collect();
             let changes: Vec<Change> = changes.into_iter().filter_map(Change::for_all_ears).collect();
             if !changes.is_empty() {
                 let _ = self.0.heard.send(News { audience, changes: changes.into() });
@@ -316,22 +282,17 @@ impl Index {
         Ok(())
     }
 
-    async fn compare(&self, place: &Arc<Place>, audience: Audience, name: &'static str) -> anyhow::Result<()> {
+    async fn compare(&self, place: &Place, audience: Audience, name: &'static str) -> anyhow::Result<()> {
         let Some(source) = self.source(name) else { return Ok(()) };
         let there = source.list(audience).await?;
-        let place = place.clone();
-        let different = tokio::task::spawn_blocking(move || {
-            let mut known = place.shelf.known(name)?;
-            let is_different = |(id, version): &(Uuid, u64)| known.remove(id) != Some(*version);
-            let different: Vec<_> = there.into_iter().filter(is_different).map(|(id, _)| (name, id)).collect();
-            // Those that nobody told about are gone.
-            let gone: Vec<Key> = known.into_keys().map(|id| Key::new(name, id)).collect();
-            for gone in gone.chunks(1000) {
-                place.shelf.change(&[], gone)?;
-            }
-            anyhow::Ok(different)
-        })
-        .await??;
+        let mut known = place.shelf.known(name).await?;
+        let is_different = |(id, version): &(Uuid, u64)| known.remove(id) != Some(*version);
+        let different: Vec<_> = there.into_iter().filter(is_different).map(|(id, _)| (name, id)).collect();
+        // Those that nobody told about are gone.
+        let gone: Vec<Key> = known.into_keys().map(|id| Key::new(name, id)).collect();
+        for gone in gone.chunks(1000) {
+            place.shelf.change(&[], gone).await?;
+        }
         if let Some(pending) = lock(&self.0.pending).get_mut(&audience) {
             pending.later.extend(different);
         }
@@ -347,12 +308,9 @@ impl Index {
             let mut error = None;
             if let Some(model) = self.reading() {
                 for place in places {
-                    let model = model.clone();
                     let began = Instant::now();
-                    let read = tokio::task::spawn_blocking(move || place.shelf.read_some(&*model)).await;
-                    match read {
-                        Ok(Ok(waiting)) => left |= waiting > 0,
-                        Ok(Err(wrong)) => error = Some(wrong.to_string()),
+                    match place.shelf.read_some(model.clone()).await {
+                        Ok(is_more) => left |= is_more,
                         Err(wrong) => error = Some(wrong.to_string()),
                     }
                     tokio::time::sleep(began.elapsed()).await;
@@ -383,13 +341,7 @@ impl Index {
                     tidied.insert(audience, Instant::now());
                     async move {
                         let _turn = place.turn.lock().await;
-                        let shelf = place.clone();
-                        let done = tokio::task::spawn_blocking(move || {
-                            let tidied = shelf.shelf.tidy();
-                            shelf.shelf.rest();
-                            tidied
-                        });
-                        if let Ok(Err(error)) = done.await {
+                        if let Err(error) = place.shelf.tidy().await {
                             tracing::error!("An index could not be tidied: {error}");
                         }
                     }

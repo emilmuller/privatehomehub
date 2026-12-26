@@ -69,7 +69,7 @@ pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
         _ if change.by_assistant => assistant,
         (Some(by), _) => name_of(Some(by), me),
         (None, Some(home)) => home,
-        (None, None) => "Someone in another home",
+        (None, None) => name_of(None, me),
     };
     let things = &change.things;
     let all = things.len() + change.more;
@@ -158,6 +158,8 @@ mod tests {
         let theirs =
             Change { by: None, home: Some("The Hansens".into()), ..change(vec![thing("event", "Hike", How::Added)]) };
         assert_eq!(said(&theirs), "The Hansens added the event Hike");
+        let cabin = Change { by: None, ..change(vec![thing("wiki", "Cabin", How::Changed)]) };
+        assert_eq!(said(&cabin), "Someone changed the wiki page Cabin");
         assert_eq!(
             did("You", "Shared the album Summer with The Hansens"),
             "You shared the album Summer with The Hansens"

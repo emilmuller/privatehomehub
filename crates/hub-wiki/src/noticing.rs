@@ -96,7 +96,14 @@ mod tests {
 
     fn question(number: u128, of: Audience) -> WikiQuestion {
         let at = Timestamp::UNIX_EPOCH;
-        WikiQuestion { of, id: Uuid::from_u128(number), question: format!("What is {number}?"), page: None, at }
+        WikiQuestion {
+            of,
+            id: Uuid::from_u128(number),
+            question: format!("What is {number}?"),
+            page: None,
+            at,
+            instruction: None,
+        }
     }
 
     #[test]

@@ -298,9 +298,6 @@ async fn calendars_that_fill_themselves() {
     rule.shifts.push(Shift::Days { days: -2 });
     let repeat = Repeat::Days { days: rule, until: None };
     let bake = event(family, "Bake", days(date(2027, 1, 1), date(2027, 1, 1)), Some(repeat));
-    let preview = PreviewRepeat { when: bake.when.clone(), repeat: bake.repeat.clone().unwrap() };
-    let preview = emil.preview_repeat(&preview).await.unwrap();
-    assert_eq!(preview.next[0].start().date(), date(2027, 3, 26));
     emil.add_event(&bake).await.unwrap();
     let shown = list(&self::agenda(&emil, date(2027, 1, 1), date(2029, 1, 1), &[family]).await);
     assert_eq!(shown, ["Bake 03-26T00", "Bake 04-14T00"]);

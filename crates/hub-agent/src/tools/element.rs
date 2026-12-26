@@ -13,10 +13,11 @@ use serde_json::Map;
 use uuid::Uuid;
 
 use super::{
-    Exactly, Failure, Job, Output, Place, Request, Work, reading, screen,
+    Exactly, Failure, Job, Output, Place, Request, Work,
+    edits::{Edit, new_parts},
+    reading, screen,
     screen::Trial,
     sharing,
-    skill::{Edit, new_parts},
 };
 use crate::{
     backs::Back,

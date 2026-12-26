@@ -70,7 +70,8 @@ pub(crate) async fn named_in(connection: &mut PgConnection, code: &str) -> Resul
     Ok(named)
 }
 
-fn names_in<'a>(text: &str, names: impl Iterator<Item = &'a String>) -> Vec<String> {
+/// Those of these names that are somewhere in a program.
+pub fn names_in<'a>(text: &str, names: impl Iterator<Item = &'a String>) -> Vec<String> {
     let is_plain = |c: char| c.is_alphanumeric() || c == '_';
     // PostgreSQL does not care how a plain name is written.
     let lower = text.to_lowercase();

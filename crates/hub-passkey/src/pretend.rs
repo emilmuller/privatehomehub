@@ -23,9 +23,9 @@ use passkey_types::{
 };
 use zeroize::Zeroizing;
 
-use crate::{Answer, Ask, Authenticator, Created, Error, KeptBy, New, Secret};
+use crate::{Answer, Ask, Authenticator, Created, Error, Kept, KeptBy, New, Secret};
 
-/// Something that keeps passkeys. Clones keep the same ones.
+/// Something that keeps passkeys on this computer. Clones keep the same ones.
 #[derive(Clone, Default)]
 pub struct Pretend {
     pub passkeys: Arc<Mutex<Vec<Passkey>>>,
@@ -92,11 +92,24 @@ impl Authenticator for Pretend {
         })
     }
 
+    fn kept(&self, rp_id: &str) -> Option<Vec<Kept>> {
+        let all = self.passkeys();
+        let of_app = all.iter().filter(|one| one.rp_id == rp_id);
+        let kept = of_app.map(|one| Kept {
+            credential_id: one.credential_id.to_vec(),
+            user: one.user_handle.as_ref().map_or_else(Vec::new, |user| user.to_vec()),
+        });
+        Some(kept.collect())
+    }
+
     fn forget(&self, credential_id: &[u8]) {
         self.passkeys().retain(|one| one.credential_id[..] != *credential_id);
     }
 
     fn ask(&self, ask: &Ask<'_>) -> Result<Answer, Error> {
+        if ask.is_elsewhere {
+            return Err(Error::Cancelled);
+        }
         let secret_for = AuthenticatorPrfInputs { eval: Some(salt(ask.secret_for)), eval_by_credential: None };
         let request = get_assertion::Request {
             rp_id: ask.rp_id.into(),

@@ -16,6 +16,7 @@ hub-connectors.workspace = true
 hub-internet.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
+hub-words.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 serde.workspace = true
