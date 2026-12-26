@@ -41,7 +41,7 @@ use hub_client::{
             browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
             computers::{Ask, ComputerResult, FoldersThere, KeepFile, Step, StepsThere, Undone},
-            handling::{CameFrom, Handled, Handling, Outcome},
+            handling::{CameFrom, Handled, Handling, Outcome, Reading},
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
@@ -64,7 +64,7 @@ use hub_client::{
         wiki::{AppliesTo, NewInstruction, NewWikiMemo, Topic},
     },
 };
-use hub_pretend_mail::{PretendMail, Skills};
+use hub_pretend_mail::{Letter, PretendMail, Skills};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -8473,6 +8473,132 @@ async fn new_mail_is_handled_and_only_what_matters_is_told() {
     let news = emil.mail_news(&FindNews { after: Some(newest) }).await.unwrap().mails;
     assert!(news.iter().all(|mail| !mail.is_handled));
     assert_eq!(ai.handling(&topic).await.unwrap().handled.len(), 4);
+    hub.running.stop().await.unwrap();
+}
+
+/// What nobody has to read does not look new any more. Whoever wants to read such an email after all marks it as unread, and
+/// the assistant learns from that.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_marks_emails_as_read_and_learns_what_to_leave_unread() {
+    const EMAIL: &str = "emil@post.example";
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        if let Some(sorted) = sorts(&last) {
+            return sorted;
+        }
+        let decided = decides(&last, |one| match () {
+            () if one.contains("Offer") => json!({ "what": "nothing", "why": "Only an offer", "mark_read": true }),
+            // Whatever it says about that, he should see this.
+            () if one.contains("School") => json!({
+                "what": "tell", "why": "Changes your day", "title": "School is closed", "text": "Tomorrow.", "mark_read": true
+            }),
+            () => json!({ "what": "work", "why": "Has a date for your calendar" }),
+        });
+        match last.split_once("its own is ") {
+            _ if decided.is_some() => decided.unwrap(),
+            Some((_, rest)) if last.contains("This has arrived") => {
+                call("change_mail", json!({ "ids": [rest.split_once('.').unwrap().0], "what": "mark_read" }))
+            }
+            _ => say("It is in your calendar already."),
+        }
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, EMAIL).await;
+    allow(&emil, &own, MailAccess::Organize).await;
+    let (ai, topic) = (emil.ai(), Topic::mail_account(own.id));
+    ai.turn_handling(&topic, true).await.unwrap();
+
+    let line = async |subject: &str| {
+        let find = FindThreads { place: Place::Inbox(None), ..FindThreads::default() };
+        let all = emil.mail_threads(&find).await.unwrap().threads;
+        all.into_iter().find(|line| line.subject == subject).unwrap()
+    };
+    let looks = async |subject: &str| {
+        let line = line(subject).await;
+        (line.unread, line.read_by_assistant)
+    };
+    let is_seen_there = async |subject: &str, is_seen: bool| {
+        let is_so = || {
+            let letters = service.letters(EMAIL, "INBOX");
+            let is_it = |letter: &&Letter| letter.text().lines().any(|line| line == format!("Subject: {subject}"));
+            let letter = letters.iter().find(is_it);
+            letter.unwrap().is("\\Seen") == is_seen
+        };
+        for _ in 0..200 {
+            if is_so() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the mail service should know whether “{subject}” is read");
+    };
+    let reads = |handling: &Handling, title: &str| handled(handling, title).reading;
+
+    let school = letter("School <office@school.example>", "School", "Closed tomorrow.");
+    service.deliver(EMAIL, &letter("Shop <hi@shop.example>", "Offer", "Everything must go."));
+    service.deliver(EMAIL, &school);
+    service.deliver(EMAIL, &letter(KARI, "Dinner", "On Friday at 18:00, as we said."));
+    let handling = until_handled(&ai, &topic, "that all three are handled", is_through(3)).await;
+    assert_eq!(
+        [reads(&handling, "Offer"), reads(&handling, "School"), reads(&handling, "Dinner")],
+        [Reading::Marked, Reading::Untouched, Reading::Marked]
+    );
+    // He sees that the assistant has read them, and what matters to him still looks new.
+    assert_eq!((looks("Offer").await, looks("School").await), ((false, true), (true, false)));
+    assert_eq!(looks("Dinner").await, (false, true));
+    is_seen_there("Offer", true).await;
+    is_seen_there("Dinner", true).await;
+    is_seen_there("School", false).await;
+    let offer = line("Offer").await.id;
+    let history = emil.mail_history(offer).await.unwrap();
+    let marked = MailDid::MarkedRead(true);
+    assert!(history.iter().any(|deed| deed.by == Author::Assistant && deed.did.contains(&marked)), "{history:?}");
+
+    // One in a conversation says nothing about another one there.
+    let id = school.split_once("Message-ID: ").unwrap().1.lines().next().unwrap();
+    let answer = letter("School <office@school.example>", "Re: School", "Offer: buy a school shirt.");
+    let answer = answer.replace("\nMessage-ID", &format!("\nIn-Reply-To: {id}\nReferences: {id}\nMessage-ID"));
+    service.deliver(EMAIL, &answer);
+    until_handled(&ai, &topic, "that the answer is handled", is_through(4)).await;
+    let thread = emil.mail_thread(line("School").await.id).await.unwrap();
+    assert_eq!(thread.mails.iter().map(|mail| mail.unread).collect::<Vec<_>>(), [true, false]);
+    assert_eq!(looks("School").await, (true, false));
+
+    // Once he has opened one, it is like any other that he has read. He can still want to read it later.
+    emil.change_mail(vec![offer], Change::Read(true)).await.unwrap();
+    assert_eq!(looks("Offer").await, (false, false));
+    assert_eq!(reads(&ai.handling(&topic).await.unwrap(), "Offer"), Reading::Marked);
+    emil.change_mail(vec![offer], Change::Read(false)).await.unwrap();
+    assert_eq!(looks("Offer").await, (true, false));
+    assert_eq!(reads(&ai.handling(&topic).await.unwrap(), "Offer"), Reading::UnreadAgain);
+    is_seen_there("Offer", false).await;
+
+    // Undoing what the assistant did makes it unread as well.
+    let dinner = handled(&handling, "Dinner").run.clone().unwrap();
+    assert!(dinner.can_undo, "{dinner:?}");
+    ai.undo_run(dinner.conversation).await.unwrap();
+    assert_eq!(looks("Dinner").await, (true, false));
+    assert_eq!(reads(&ai.handling(&topic).await.unwrap(), "Dinner"), Reading::UnreadAgain);
+
+    // The next time the assistant knows which ones he wanted to read, also if he said so in another app.
+    service.deliver(EMAIL, &letter("Shop <hi@shop.example>", "Offer of the week", "Even more must go."));
+    until_handled(&ai, &topic, "that the next offer is handled", is_through(5)).await;
+    is_seen_there("Offer of the week", true).await;
+    let letters = service.letters(EMAIL, "INBOX");
+    let uid = letters.iter().find(|letter| letter.text().contains("Offer of the week")).unwrap().uid;
+    service.flag(EMAIL, "INBOX", uid, "\\Seen", false);
+    let is_unread = |handling: &Handling| reads(handling, "Offer of the week") == Reading::UnreadAgain;
+    until_handled(&ai, &topic, "that it is unread in the other app", is_unread).await;
+    let seen: Vec<_> = model.seen.lock().unwrap().iter().map(|seen| Seen(seen.clone()).all()).collect();
+    let decides =
+        seen.iter().rfind(|seen| seen.contains("Even more must go.") && seen.contains("<arrived number=")).unwrap();
+    let kept = decides.split_once("<unread_again>\n").unwrap().1.split_once("</unread_again>").unwrap().0;
+    assert!(kept.contains("From Shop: Offer") && kept.contains("Dinner"), "{kept}");
+    let first =
+        seen.iter().find(|seen| seen.contains("Everything must go.") && seen.contains("<arrived number=")).unwrap();
+    assert!(!first.contains("\n<unread_again>\n"), "there was nothing to learn from yet");
     hub.running.stop().await.unwrap();
 }
 
