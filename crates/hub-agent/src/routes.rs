@@ -786,7 +786,7 @@ async fn save_answer(mine: &Mine, call: Uuid, answer: &serde_json::Value) -> Rep
 }
 
 fn is_for(call: &StoredCall, device: Uuid) -> bool {
-    matches!(call.waits_for, Some(WaitsFor::Computer { device_id }) if device_id == device)
+    matches!(call.waits_for, Some(WaitsFor::Computer { device_id, .. }) if device_id == device)
 }
 
 async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {

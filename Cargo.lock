@@ -4203,6 +4203,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
 
 [[package]]
+name = "flatbuffers"
+version = "26.12.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b0b29c95a6f9bbe80ede8bc6954f7d58185a9efa2b6de5d37f5fc4234c52a60"
+dependencies = [
+ "bitflags 2.13.2",
+ "rustc_version",
+]
+
+[[package]]
 name = "flate2"
 version = "1.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8374,6 +8384,7 @@ dependencies = [
  "hub-client",
  "hub-python",
  "hub-sandbox",
+ "hub-shell",
  "hyper",
  "hyper-util",
  "ignore",
@@ -8382,7 +8393,6 @@ dependencies = [
  "jiff 1.1.1",
  "mime_guess",
  "percent-encoding",
- "process-wrap",
  "redb",
  "regex",
  "serde",
@@ -8394,7 +8404,6 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "which",
  "zstd",
 ]
 
@@ -9126,6 +9135,7 @@ dependencies = [
 name = "hub-sandbox"
 version = "0.1.0"
 dependencies = [
+ "flatbuffers",
  "landlock",
  "libc",
  "seccompiler",
@@ -9358,6 +9368,27 @@ dependencies = [
  "tracing",
  "windows 0.62.2",
  "windows-registry 0.101.0",
+]
+
+[[package]]
+name = "hub-shell"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "blake3",
+ "data-encoding",
+ "http-body-util",
+ "hub-internet",
+ "hub-sandbox",
+ "hyper",
+ "hyper-util",
+ "process-wrap",
+ "reqwest",
+ "sevenz-rust2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "which",
 ]
 
 [[package]]
@@ -11570,6 +11601,12 @@ name = "lz4_flex"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
+
+[[package]]
+name = "lzma-rust2"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20067898f0c218545f6e00c366a15d9e266ef4214de13dd68923f4d57a62ce9f"
 
 [[package]]
 name = "mac"
@@ -17192,6 +17229,18 @@ checksum = "826e62d583cf9fb7bdd724d1ec07db694839b807a20cf343fe3a7fb9b1fdfe82"
 dependencies = [
  "serde",
  "stable_deref_trait",
+]
+
+[[package]]
+name = "sevenz-rust2"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "efc3f083f72b3e6eb599b32659a3fad0297d5b0eb36ba219c56c7143c3fc768d"
+dependencies = [
+ "crc32fast",
+ "js-sys",
+ "lzma-rust2",
+ "wasm-bindgen",
 ]
 
 [[package]]

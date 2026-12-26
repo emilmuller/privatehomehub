@@ -688,20 +688,21 @@ impl Composer {
     /// How much the AI may do without a question. That computer decides, so it has to be on.
     fn freedom(&self, computer: &Computer, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
-        let now = LEVELS.iter().position(|(level, ..)| *level == computer.freedom).unwrap_or(1);
-        let (_, icon, words, _) = LEVELS[now];
+        let has_sandbox = hands::has_sandbox(computer.device_id, cx);
+        let (icon, words, _) = level(computer.freedom, has_sandbox);
         if !hands::is_on(computer.device_id, cx) {
             let words = div().pl(px(6.)).text_caption(&style).text_color(style.colors.text_secondary).child(words);
             return words.into_any_element();
         }
-        let options = LEVELS.iter().enumerate().map(|(at, (_, icon, name, note))| {
-            let one = Picked::from(*name).icon(*icon).note(*note).chosen(at == now);
+        let options = LEVELS.into_iter().enumerate().map(|(at, freedom)| {
+            let (icon, name, note) = level(freedom, has_sandbox);
+            let one = Picked::from(name).icon(icon).note(note).chosen(freedom == computer.freedom);
             if at == 0 { one.heading("What the assistant can do without asking") } else { one }
         });
         let this = cx.weak_entity();
         let trigger = Button::new("freedom", words).icon(icon).kind(Kind::Subtle).small().opens_menu();
         menu("freedom-menu", trigger, Anchor::BottomLeft, options.collect(), move |index, _, cx| {
-            let _ = this.update(cx, |_, cx| cx.emit(Said::Freely(LEVELS[index].0)));
+            let _ = this.update(cx, |_, cx| cx.emit(Said::Freely(LEVELS[index])));
         })
         .into_any_element()
     }
@@ -733,17 +734,25 @@ fn throw_away(file: Uuid, cx: &mut gpui_kit::App) {
 }
 
 /// How freely the AI may work in a folder.
-const LEVELS: [(Freedom, Icon, &str, &str); 4] = [
-    (Freedom::Look, Icon::Eye, "Read only", "Reads files and makes a plan, but changes nothing"),
-    (Freedom::Ask, Icon::Shield, "Ask before changes", "Asks before each change and each command"),
-    (Freedom::Files, Icon::Edit, "Edit files", "Edits files without asking, asks before running commands"),
-    (
-        Freedom::Everything,
-        Icon::Laptop,
-        "Full access",
-        "Edits files and runs commands, asks before leaving this folder",
-    ),
-];
+const LEVELS: [Freedom; 4] = [Freedom::Look, Freedom::Ask, Freedom::Files, Freedom::Everything];
+
+/// In a sandbox, a command can do no more than change files, so it needs no question of its own there.
+fn level(freedom: Freedom, has_sandbox: bool) -> (Icon, &'static str, &'static str) {
+    match freedom {
+        Freedom::Look => (Icon::Eye, "Read only", "Reads files and makes a plan, but changes nothing"),
+        Freedom::Ask => (Icon::Shield, "Ask before changes", "Asks before each change and each command"),
+        Freedom::Files if has_sandbox => {
+            (Icon::Edit, "Edit and run", "Edits files and runs commands in a sandbox, asks if it needs more access")
+        }
+        Freedom::Files => (Icon::Edit, "Edit files", "Edits files without asking, asks before running commands"),
+        Freedom::Everything if has_sandbox => {
+            (Icon::Laptop, "Full access", "Runs commands without a sandbox, asks before leaving this folder")
+        }
+        Freedom::Everything => {
+            (Icon::Laptop, "Full access", "Edits files and runs commands, asks before leaving this folder")
+        }
+    }
+}
 
 impl Composer {
     /// Where a new chat begins, a light goes around the field once and stays there faintly.

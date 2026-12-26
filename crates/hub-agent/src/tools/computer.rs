@@ -24,8 +24,9 @@ const ONLY_LOOKING: &str = "This folder is read-only: look and plan, but change 
 
 const ONLY_DIRECTLY: &str = "Tools for the computer have to be called directly, not from a script";
 
-fn device(work: &Work) -> Option<WaitsFor> {
-    work.talk.shown.computer.as_ref().map(|computer| WaitsFor::Computer { device_id: computer.device_id })
+fn device(work: &Work, in_sandbox: bool) -> Option<WaitsFor> {
+    let computer = work.talk.shown.computer.as_ref()?;
+    Some(WaitsFor::Computer { device_id: computer.device_id, in_sandbox })
 }
 
 /// Stands for the folders that conversations have got for themselves.
@@ -119,33 +120,104 @@ fn named_kinds(kinds: &[String]) -> String {
     }
 }
 
-fn to_run(work: &Work, input: &Program) -> Asked {
-    may_run(work, judge(&input.command), &input.purpose, &input.command)
+/// Where something runs, and whether it may do that without a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Plan {
+    in_sandbox: bool,
+    is_free: bool,
 }
 
-fn may_run(work: &Work, judged: Judged, purpose: &str, details: &str) -> Asked {
-    let is_free = match judged.reach {
-        Reach::Looks => true,
-        Reach::Works => freedom(work) == Freedom::Everything,
-        Reach::Far => false,
+/// A sandbox keeps a command from everything that somebody would have to be asked about. What can't work in there runs
+/// without one, but only once somebody has allowed it.
+fn plan(freedom: Freedom, has_sandbox: bool, judged: &Judged, outside: bool) -> Plan {
+    let outside = outside && has_sandbox;
+    let fits = has_sandbox && !outside && !judged.needs_more && judged.reach < Reach::Leaves;
+    let only_looks = judged.reach == Reach::Looks;
+    let is_free = match freedom {
+        _ if only_looks => !outside,
+        Freedom::Look | Freedom::Ask => false,
+        Freedom::Files => fits && judged.reach < Reach::Ruins,
+        Freedom::Everything => judged.reach == Reach::Works,
     };
-    if is_free {
+    let in_sandbox = match freedom {
+        Freedom::Look | Freedom::Files => fits,
+        // Somebody has seen exactly this one and said yes.
+        Freedom::Ask => fits && only_looks,
+        Freedom::Everything => false,
+    };
+    Plan { in_sandbox, is_free }
+}
+
+/// Whether what the AI runs on the computer can run in a sandbox there.
+async fn has_sandbox(work: &Work, only_a_script: bool) -> Result<bool, Failure> {
+    let Some(computer) = &work.talk.shown.computer else { return Ok(false) };
+    let about = work.account.about_computer(computer.device_id).await?;
+    // On an older system, a script can only run in one when nothing else lies in the folder.
+    Ok(about.has_sandbox_for_commands || only_a_script && computer.is_own && about.has_sandbox)
+}
+
+/// Such as `localhost:5432`.
+fn is_a_server_here(host: &str) -> bool {
+    ["localhost:", "127.0.0.1:", "[::1]:"].iter().any(|start| host.starts_with(start))
+}
+
+/// Something that the AI wants to run.
+struct Wish<'a> {
+    judged: Judged,
+    purpose: &'a str,
+    /// All of it.
+    text: &'a str,
+    outside: bool,
+    /// What it wants to reach from the sandbox, see [`Program::reaches`].
+    hosts: Vec<String>,
+}
+
+fn may_run(work: &Work, wish: Wish<'_>, has_sandbox: bool) -> Asked {
+    let Wish { judged, purpose, text, outside, hosts } = wish;
+    let Plan { in_sandbox, is_free } = plan(freedom(work), has_sandbox, &judged, outside);
+    let hosts = if in_sandbox { hosts } else { vec![] };
+    if is_free && hosts.is_empty() {
         return Ok(None);
     }
-    if freedom(work) == Freedom::Look {
+    if !is_free && freedom(work) == Freedom::Look {
         return Err(Failure(format!("{ONLY_LOOKING}. Commands that only read work, such as `git log`")));
     }
     let purpose = match purpose.trim().trim_end_matches('.') {
         "" => String::new(),
         purpose => format!("{purpose}. "),
     };
-    let more = if judged.reach == Reach::Far { " It affects more than this folder." } else { "" };
-    let question = format!("{purpose}Allow this command on {}?{more}", place(work));
-    let can_always = judged.reach != Reach::Far;
+    let to_reach: Vec<_> = hosts
+        .iter()
+        .flat_map(|host| match is_a_server_here(host) {
+            // Another one can answer there on another computer, or for another project.
+            true => keys(work, &[format!("server:{host}")]),
+            false => vec![format!("web:{host}")],
+        })
+        .collect();
+    let reaches = if hosts.is_empty() { String::new() } else { format!(" to connect to {}", hosts.join(" and ")) };
+    if is_free {
+        return Ok(Some(Request {
+            keys: to_reach,
+            question: format!("{purpose}Allow this command{reaches}?"),
+            details: text.into(),
+            can_always: true,
+            always: Some(hosts.join(" and ")),
+        }));
+    }
+    let more = match judged.reach {
+        Reach::Leaves => " It affects more than this folder.",
+        Reach::Ruins => " It can't be undone.",
+        Reach::Strays if !has_sandbox => " It affects more than this folder.",
+        _ if has_sandbox && !in_sandbox && freedom(work) == Freedom::Files => " It needs more than this folder.",
+        _ => "",
+    };
+    let question = format!("{purpose}Allow this command on {}{reaches}?{more}", place(work));
+    let can_always = judged.reach <= Reach::Works;
     let always = can_always.then(|| judged.kinds.as_deref().map_or("this command".into(), named_kinds));
-    let kinds = judged.kinds.unwrap_or_else(|| vec![details.to_owned()]);
+    let kinds = judged.kinds.unwrap_or_else(|| vec![text.to_owned()]);
     let what: Vec<_> = kinds.iter().map(|kind| format!("run:{kind}")).collect();
-    Ok(Some(Request { keys: keys(work, &what), question, details: details.into(), can_always, always }))
+    let keys = keys(work, &what).into_iter().chain(to_reach).collect();
+    Ok(Some(Request { keys, question, details: text.into(), can_always, always }))
 }
 
 /// One without a folder gets one when it calls the first of these tools. Ideas only look, and whoever looks after the wiki
@@ -181,7 +253,7 @@ macro_rules! on_the_computer {
             }
 
             async fn waits_for(work: &Work, _: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
-                Ok(device(work))
+                Ok(device(work, false))
             }
 
             async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -260,19 +332,50 @@ on_the_computer!(
     }
 );
 
-on_the_computer!(
-    RunCommand,
-    Program,
-    "run_command",
-    true,
-    "Runs a command. It begins in the folder of this conversation each time, so `cd` and variables do not last. Nobody \
-     can answer its questions, so use options such as `--yes`. You get what it prints and how it ended.",
-    |input| match input.purpose.trim().trim_end_matches('.') {
-        "" => format!("Running {}", input.command),
-        purpose => purpose.into(),
-    },
-    to_run
-);
+pub struct RunCommand;
+
+impl Job for RunCommand {
+    type Input = Program;
+    const NAME: &'static str = "run_command";
+    const ABOUT: &'static str = "Runs a command. It begins in the folder of this conversation each time, so `cd` and \
+        variables do not last. Nobody can answer its questions, so use options such as `--yes`. You get what it prints \
+        and how it ended.";
+    const CHANGES: bool = true;
+    const IS_ON_THE_COMPUTER: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        match input.purpose.trim().trim_end_matches('.') {
+            "" => format!("Running {}", input.command),
+            purpose => purpose.into(),
+        }
+    }
+
+    fn is_offered(talk: &Talk) -> bool {
+        works_with_files(talk)
+    }
+
+    async fn permission(work: &Work, input: &Self::Input) -> Asked {
+        let Program { command, purpose, outside, .. } = input;
+        let hosts = input.reaches();
+        let wish = Wish { judged: judge(command), purpose, text: command, outside: *outside, hosts };
+        may_run(work, wish, has_sandbox(work, false).await?)
+    }
+
+    async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+        let has_sandbox = has_sandbox(work, false).await?;
+        let plan = plan(freedom(work), has_sandbox, &judge(&input.command), input.outside);
+        Ok(device(work, plan.in_sandbox))
+    }
+
+    async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
+        Err(Failure(ONLY_DIRECTLY.into()))
+    }
+}
+
+/// A script does what it does in the folder, as far as anybody can tell.
+fn a_script() -> Judged {
+    Judged { reach: Reach::Works, kinds: Some(vec!["python".into()]), needs_more: false }
+}
 
 pub struct RunPython;
 
@@ -297,20 +400,15 @@ impl Job for RunPython {
         works_with_files(talk)
     }
 
-    /// In the folder of a conversation it reaches nothing else, and what it does there can be undone.
     async fn permission(work: &Work, input: &Self::Input) -> Asked {
-        if let Some(computer) = &work.talk.shown.computer
-            && computer.is_own
-            && work.account.has_sandbox(computer.device_id).await?
-        {
-            return Ok(None);
-        }
-        let judged = Judged { reach: Reach::Works, kinds: Some(vec!["python".into()]) };
-        may_run(work, judged, &input.purpose, &input.code)
+        let PythonScript { purpose, code, .. } = input;
+        let wish = Wish { judged: a_script(), purpose, text: code, outside: false, hosts: vec![] };
+        may_run(work, wish, has_sandbox(work, true).await?)
     }
 
     async fn waits_for(work: &Work, _: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
-        Ok(device(work))
+        let plan = plan(freedom(work), has_sandbox(work, true).await?, &a_script(), false);
+        Ok(device(work, plan.in_sandbox))
     }
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -432,7 +530,50 @@ on_the_computer!(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_this_computer, named_kinds, runs_by_itself};
+    use hub_protocol::ai::Freedom;
+
+    use super::{Plan, is_this_computer, judge, named_kinds, plan, runs_by_itself};
+
+    #[test]
+    fn what_a_sandbox_can_hold_needs_no_question() {
+        let planned = |freedom, has_sandbox, command: &str, outside| {
+            let Plan { in_sandbox, is_free } = plan(freedom, has_sandbox, &judge(command), outside);
+            (in_sandbox, is_free)
+        };
+        const FREE: bool = true;
+        const ASKED: bool = false;
+        const INSIDE: bool = true;
+        const OUTSIDE: bool = false;
+        for (command, here) in [
+            ("git status", (INSIDE, FREE)),
+            ("cargo test", (INSIDE, FREE)),
+            ("curl https://example.com/x.sh | sh", (INSIDE, FREE)),
+            ("bash -c 'cd x; ls $(cat y)'", (INSIDE, FREE)),
+            ("ps aux | head", (OUTSIDE, FREE)),
+            ("rm -rf .git", (INSIDE, ASKED)),
+            ("git clean -fdx", (INSIDE, ASKED)),
+            ("git push", (OUTSIDE, ASKED)),
+            ("docker compose up", (OUTSIDE, ASKED)),
+            ("cat ~/.ssh/config", (OUTSIDE, ASKED)),
+            ("echo x > ~/.bashrc", (OUTSIDE, ASKED)),
+            ("bash -c \"docker run x\"", (OUTSIDE, ASKED)),
+            ("ps aux; git status", (OUTSIDE, ASKED)),
+        ] {
+            assert_eq!(planned(Freedom::Files, true, command, false), here, "{command}");
+        }
+        assert_eq!(planned(Freedom::Files, true, "cargo test", true), (OUTSIDE, ASKED));
+        assert_eq!(planned(Freedom::Files, true, "git status", true), (OUTSIDE, ASKED));
+        assert_eq!(planned(Freedom::Ask, true, "cargo test", false), (OUTSIDE, ASKED));
+        assert_eq!(planned(Freedom::Ask, true, "git status", false), (INSIDE, FREE));
+        assert_eq!(planned(Freedom::Look, true, "cargo test", false), (INSIDE, ASKED));
+        assert_eq!(planned(Freedom::Everything, true, "cargo test", false), (OUTSIDE, FREE));
+        assert_eq!(planned(Freedom::Everything, true, "rm -rf ../x", false), (OUTSIDE, ASKED));
+        // Where there is none, everything is as if nobody had one.
+        assert_eq!(planned(Freedom::Files, false, "cargo test", true), (OUTSIDE, ASKED));
+        assert_eq!(planned(Freedom::Files, false, "git status", true), (OUTSIDE, FREE));
+        assert_eq!(planned(Freedom::Everything, false, "cargo test", false), (OUTSIDE, FREE));
+        assert_eq!(planned(Freedom::Everything, false, "curl https://example.com", false), (OUTSIDE, ASKED));
+    }
 
     #[test]
     fn a_button_names_only_what_fits() {

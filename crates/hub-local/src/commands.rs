@@ -3,7 +3,6 @@
 use std::{
     fmt::Write,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -15,11 +14,11 @@ use hub_client::protocol::ai::{
     computer::{CommandState, ComputerNews, LookAtCommand, Program, RunningCommand},
     computers::Step,
 };
+use hub_shell::{Input, Order, Process, Runner};
 use jiff::Timestamp;
 use regex::Regex;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    process::ChildStdin,
     sync::{Notify, mpsc::UnboundedSender, watch},
     time::{sleep, timeout},
 };
@@ -29,8 +28,6 @@ use crate::{
     calls::{Going, printed_by},
     lock,
     printed::{Copy, Printed},
-    process::Process,
-    shell::Shell,
 };
 
 const USUAL: u64 = 120;
@@ -47,6 +44,17 @@ const KEPT: usize = 20;
 const PATIENCE: Duration = Duration::from_secs(60);
 /// What people see of a running command, in characters.
 const SHOWN: usize = 4000;
+
+/// What programs say when a sandbox keeps something from them.
+const DENIED: [&str; 7] = [
+    "access is denied",
+    "permission denied",
+    "operation not permitted",
+    "0xc0000022",
+    "eacces",
+    "eperm",
+    "unauthorizedaccessexception",
+];
 
 /// What happens by itself, for the hub.
 pub enum Happened {
@@ -89,7 +97,7 @@ struct Job {
     seen: AtomicUsize,
     /// Whether the AI knows that it is over.
     end_is_known: AtomicBool,
-    stdin: tokio::sync::Mutex<Option<ChildStdin>>,
+    stdin: tokio::sync::Mutex<Option<Input>>,
     stop: Notify,
     /// Wakes whoever tells the hub how it is getting on, because the hub doesn't know that.
     again: Arc<Notify>,
@@ -101,13 +109,32 @@ impl Commands {
     }
 
     /// Runs a command in the shell, see [`run`](Self::run).
-    pub async fn run_in_shell(&self, folder: &Path, step: &Step, input: &Program) -> Result<String, String> {
-        let mut command = Shell::here().command(&input.command);
-        // What waits for an answer that never comes would wait forever, so only what runs in the background gets one.
-        command.current_dir(folder).stdin(if input.background { Stdio::piped() } else { Stdio::null() });
-        let is_in_background = input.background;
-        self.run(step, input, async move |_| Process::start(command, is_in_background, None).map_err(cannot_start))
-            .await
+    pub async fn run_in_shell(
+        &self,
+        runner: Arc<Runner>,
+        folder: &Path,
+        step: &Step,
+        input: &Program,
+        in_sandbox: bool,
+    ) -> Result<String, String> {
+        let order = Order {
+            folder: folder.to_owned(),
+            text: input.command.clone(),
+            in_sandbox,
+            hosts: input.reaches(),
+            // What waits for an answer that never comes would wait forever, so only what runs in the background gets one.
+            has_stdin: input.background,
+            goes_with_app: input.background,
+        };
+        let begin = async move |tell: Tell| runner.start(order, Arc::new(move |line: &str| tell.tell(line))).await;
+        self.run(step, input, begin).await.map_err(|printed| {
+            let lower = printed.to_lowercase();
+            let is_denied = in_sandbox && DENIED.iter().any(|words| lower.contains(words));
+            if !is_denied {
+                return printed;
+            }
+            printed + "\n[It ran in the sandbox. If it needs more than this folder, run it again with `outside`]"
+        })
     }
 
     /// Runs what `begin` starts, and waits for it as long as the AI wants. Whoever stops waiting for this stops the

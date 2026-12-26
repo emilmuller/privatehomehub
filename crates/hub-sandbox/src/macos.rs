@@ -1,6 +1,10 @@
 //! Seatbelt, which macOS uses for its own programs and for apps from the App Store.
 
-use std::{ffi::OsString, io, path::Path};
+use std::{
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+};
 
 use tokio::process::Command;
 
@@ -31,17 +35,62 @@ const OF_THE_SYSTEM: &str = r#"(version 1)
 (allow file-read* file-write-data file-ioctl (literal "/dev/null"))
 "#;
 
+/// All servers on this computer, in both directions. Seatbelt cannot tell those outside of a sandbox from those that the
+/// program has started itself. Besides, what tools for developers need: terminals, and to know whom to trust on the
+/// internet.
+const FOR_COMMANDS: &str = r#"(allow network-bind network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
+(allow system-socket)
+(allow pseudo-tty)
+(allow file-read* file-write* file-ioctl (literal "/dev/ptmx") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+"))
+(allow file-read* file-write* (subpath "/dev/fd") (literal "/dev/stdin") (literal "/dev/stdout") (literal "/dev/stderr"))
+(allow file-read* file-write-data file-ioctl (literal "/dev/dtracehelper") (literal "/dev/zero"))
+(allow file-read* (subpath "/Library/Preferences") (subpath "/private/var/db") (literal "/dev/autofs_nowait"))
+(allow file-map-executable)
+(allow sysctl-write (sysctl-name "kern.grade_cputype"))
+(allow iokit-open (iokit-registry-entry-class "RootDomainUserClient"))
+(allow system-fsctl)
+(allow mach-lookup
+    (global-name "com.apple.PowerManagement.control")
+    (global-name "com.apple.SecurityServer")
+    (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+    (global-name "com.apple.SystemConfiguration.configd")
+    (global-name "com.apple.bsd.dirhelper")
+    (global-name "com.apple.diagnosticd")
+    (global-name "com.apple.logd")
+    (global-name "com.apple.networkd")
+    (global-name "com.apple.ocspd")
+    (global-name "com.apple.secinitd")
+    (global-name "com.apple.system.DirectoryService.libinfo_v1")
+    (global-name "com.apple.system.notification_center")
+    (global-name "com.apple.system.opendirectoryd.membership")
+    (global-name "com.apple.trustd")
+    (global-name "com.apple.trustd.agent"))
+"#;
+
 pub fn is_possible() -> bool {
     Path::new(SANDBOX_EXEC).exists()
+}
+
+pub fn is_possible_for_commands() -> bool {
+    is_possible()
 }
 
 pub fn start(program: &Program) -> io::Result<Running> {
     let mut rules = OF_THE_SYSTEM.to_owned();
     let mut command = Command::new(SANDBOX_EXEC);
-    let places = program.reads.iter().map(|place| (place, "file-read*"));
-    let places = places.chain(program.writes.iter().map(|place| (place, "file-read* file-write*")));
-    for (number, (place, what)) in places.enumerate() {
-        rules.push_str(&format!("(allow {what} (subpath (param \"PLACE{number}\")))\n"));
+    if program.network.is_some() {
+        rules.push_str(FOR_COMMANDS);
+    }
+    let everything = |places: &[PathBuf], what| places.iter().map(|place| (place.clone(), what, "subpath")).collect();
+    let mut places: Vec<_> = everything(&program.reads, "allow file-read*");
+    places.extend(everything(&program.writes, "allow file-read* file-write*"));
+    // The last rule about something counts. Nobody can take away the folder around it either, and put another one there.
+    places.extend(everything(&program.keeps, "deny file-write*"));
+    let around = program.keeps.iter().filter_map(|place| place.parent());
+    places.extend(around.map(|folder| (folder.to_owned(), "deny file-write-unlink", "literal")));
+    for (number, (place, what, how)) in places.into_iter().enumerate() {
+        rules.push_str(&format!("({what} ({how} (param \"PLACE{number}\")))\n"));
         // Seatbelt only knows where things really are, and much of macOS is behind links.
         let mut named = OsString::from(format!("PLACE{number}="));
         named.push(place.canonicalize()?);

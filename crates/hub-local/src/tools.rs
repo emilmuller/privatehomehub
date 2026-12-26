@@ -11,6 +11,7 @@ use hub_client::protocol::ai::{
     computers::{ComputerCall, ComputerResult, Step},
 };
 use hub_python::{Python, Script};
+use hub_shell::{Process, Runner};
 use uuid::Uuid;
 
 use crate::{
@@ -23,9 +24,7 @@ use crate::{
     history::{self, History},
     lock,
     pages::Pages,
-    pictures,
-    process::Process,
-    read, said,
+    pictures, read, said,
 };
 
 pub struct Tools {
@@ -34,6 +33,7 @@ pub struct Tools {
     pub commands: Commands,
     pub pages: Pages,
     pub python: Arc<Python>,
+    pub runner: Arc<Runner>,
     pub desks: Mutex<HashMap<Uuid, Arc<Desk>>>,
 }
 
@@ -76,7 +76,7 @@ impl Tools {
         };
         let desk = self.desk(call.conversation);
         let (step, answer) = (Step { conversation: call.conversation, call: call.call }, call.answer);
-        let input = call.input;
+        let (input, in_sandbox) = (call.input, call.in_sandbox);
         let work: fn(&Place, serde_json::Value) -> Outcome = match call.name.as_str() {
             "list_files" => |here, input| files::list(here, &read(input)?),
             "read_file" => |here, input| files::read(here, &read(input)?),
@@ -84,10 +84,14 @@ impl Tools {
             "write_file" => |here, input| files::write(here, &read(input)?),
             "edit_file" => |here, input| files::edit(here, &read(input)?),
             "run_command" => {
-                let input = read(input)?;
-                return self.watch(folder, &step, self.commands.run_in_shell(folder, &step, &input)).await;
+                let (input, runner) = (read(input)?, self.runner.clone());
+                let run = self.commands.run_in_shell(runner, folder, &step, &input, in_sandbox);
+                return self.watch(folder, &step, run).await;
             }
-            "run_python" => return self.watch(folder, &step, self.run_python(folder, &step, read(input)?)).await,
+            "run_python" => {
+                let run = self.run_python(folder, &step, read(input)?, in_sandbox);
+                return self.watch(folder, &step, run).await;
+            }
             "use_page" => {
                 return self.pages.use_page(step.conversation, folder, freedom, &read(input)?).await;
             }
@@ -144,25 +148,53 @@ impl Tools {
         Ok(ComputerResult { output, failed, changes, pictures, is_all_own: false })
     }
 
-    /// In the folder of a conversation it only reaches that, so nobody had to allow it. Everywhere else somebody has.
-    async fn run_python(&self, folder: &Path, step: &Step, input: PythonScript) -> Result<String, String> {
+    /// In a sandbox it only reaches the folder, so nobody had to allow it.
+    async fn run_python(
+        &self,
+        folder: &Path,
+        step: &Step,
+        input: PythonScript,
+        in_sandbox: bool,
+    ) -> Result<String, String> {
         let PythonScript { purpose, code, packages, seconds } = input;
-        let in_sandbox = self.folders.is_own(folder) && hub_sandbox::is_possible();
-        let shown = computer::Program { command: "python script.py".into(), purpose, seconds, background: false };
+        let command = "python script.py".into();
+        let shown = computer::Program { command, purpose, seconds, ..computer::Program::default() };
         let (python, folder) = (self.python.clone(), folder.to_owned());
         let begin = async move |tell: Tell| {
             let ready = python.prepare(&packages, |text| tell.tell(text)).await.map_err(|error| error.to_string())?;
             let name = blake3::hash(folder.as_os_str().as_encoded_bytes()).to_hex();
             let script = Script { name: &format!("PrivateHomeHub.{}", &name[..16]), code: &code, folder: &folder };
-            let (program, home) = ready.script(&script).map_err(cannot_start)?;
-            let begun = match in_sandbox {
-                true => Process::start_in_sandbox(&program, home),
-                false => Process::start(without_sandbox(&program), false, Some(home)),
-            };
-            begun.map_err(cannot_start)
+            let (mut program, home) = ready.script(&script).map_err(cannot_start)?;
+            if !in_sandbox {
+                return Process::start(without_sandbox(&program), false, Some(Box::new(home))).map_err(cannot_start);
+            }
+            if hub_shell::has_sandbox() {
+                program.keeps = hub_shell::kept_in(&folder);
+            }
+            let mut process = Process::start_in_sandbox(&program, Some(Box::new(home))).map_err(cannot_start)?;
+            if cfg!(windows) {
+                process.stderr = process.stderr.map(without_warning);
+            }
+            Ok(process)
         };
         self.commands.run(step, &shown, begin).await
     }
+}
+
+/// Python says on Windows that it cannot see where it really is. That is how it should be in a sandbox.
+fn without_warning(from: hub_shell::Output) -> hub_shell::Output {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    const WARNING: &[u8] = b"Failed to find real location of ";
+    let (mut to, rest) = tokio::io::duplex(16 * 1024);
+    tokio::spawn(async move {
+        let (mut from, mut line) = (BufReader::new(from), Vec::new());
+        from.read_until(b'\n', &mut line).await?;
+        if !line.starts_with(WARNING) {
+            to.write_all(&line).await?;
+        }
+        tokio::io::copy(&mut from, &mut to).await
+    });
+    Box::new(rest)
 }
 
 fn without_sandbox(program: &hub_sandbox::Program) -> tokio::process::Command {

@@ -792,7 +792,7 @@ impl Thread {
     }
 
     fn cancel(&self, call: &StoredCall) {
-        if let Some(WaitsFor::Computer { device_id }) = call.waits_for {
+        if let Some(WaitsFor::Computer { device_id, .. }) = call.waits_for {
             self.account.tell_computer(device_id, &ComputerEvent::Cancel { id: call.id });
         }
     }
@@ -963,7 +963,7 @@ impl Thread {
         let mut question = None;
         for waits_for in waiting {
             match waits_for {
-                WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
+                WaitsFor::Computer { device_id, .. } if !account.is_connected(*device_id) => {
                     problem = Some(account.why_away(*device_id).await?);
                 }
                 WaitsFor::Computer { .. } => {}
@@ -1150,7 +1150,7 @@ impl Thread {
     }
 
     fn computer_is_busy(&self, call: &StoredCall) -> bool {
-        matches!(call.waits_for, Some(WaitsFor::Computer { device_id }) if self.account.is_connected(device_id))
+        matches!(call.waits_for, Some(WaitsFor::Computer { device_id, .. }) if self.account.is_connected(device_id))
     }
 
     fn makes_sense(&self, work: &Work, call: &StoredCall) -> bool {
@@ -1327,8 +1327,8 @@ impl Thread {
     async fn wait_for(&self, work: &Work, call: &StoredCall, waits_for: WaitsFor) -> Result<()> {
         self.account.books.call_waits(call.id, &waits_for).await?;
         self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone()), Record::default()) });
-        if let (WaitsFor::Computer { device_id }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
-            let call = computer_call(call, work.talk.head, &computer.folder);
+        if let (WaitsFor::Computer { device_id, in_sandbox }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
+            let call = computer_call(call, work.talk.head, &computer.folder, in_sandbox);
             self.account.tell_computer(device_id, &ComputerEvent::Call { call });
         }
         Ok(())
@@ -1440,13 +1440,14 @@ fn held(calls: &[StoredCall]) -> Vec<bool> {
 }
 
 /// `head` is the end of the conversation, which is the answer with the calls until all of them are done.
-pub fn computer_call(call: &StoredCall, head: Option<Uuid>, folder: &str) -> ComputerCall {
+pub fn computer_call(call: &StoredCall, head: Option<Uuid>, folder: &str, in_sandbox: bool) -> ComputerCall {
     ComputerCall {
         id: call.id,
         conversation: call.conversation,
         call: call.call.id.clone(),
         answer: head.unwrap_or_default(),
         folder: folder.into(),
+        in_sandbox,
         name: call.call.name.clone(),
         input: call.call.input.clone(),
     }

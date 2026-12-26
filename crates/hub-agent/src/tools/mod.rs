@@ -822,6 +822,9 @@ pub fn about_permission(key: &str) -> String {
         computer::OWN_FOLDERS => "chats without a folder".to_owned(),
         folder => folder.to_owned(),
     };
+    if let Some((folder, server)) = rest.split_once(":server:") {
+        return format!("Connect to {server} in {}", place(folder));
+    }
     match rest.split_once(":run:") {
         Some((folder, command)) => format!("Run `{}` in {}", first_words(command, 80), place(folder)),
         None => format!("Edit files in {}", place(rest.trim_end_matches(":write"))),

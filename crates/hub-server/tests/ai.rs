@@ -3527,7 +3527,8 @@ fn hands_in(
 ) -> Arc<hub_local::Hands> {
     let (pages, python) = (hub_local::Pages::new(place.join("browser")), hub_local::Python::new(place.join("python")));
     let calls = hub_local::Calls::open(&place.join("calls.redb")).ok();
-    hub_local::Hands::new(worker, folders, history, calls, pages, python)
+    let runner = hub_local::Runner::new(place.join("tools"), place.join("commands"));
+    hub_local::Hands::new(worker, folders, history, calls, pages, python, runner)
 }
 
 /// A shop where Kari has an account. Returns its address and how often somebody has ordered or deleted something there.

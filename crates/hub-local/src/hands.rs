@@ -15,6 +15,7 @@ use hub_client::{
     },
 };
 use hub_python::Python;
+use hub_shell::Runner;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::{
@@ -33,7 +34,6 @@ use crate::{
     lock,
     pages::Pages,
     parcels,
-    shell::Shell,
     tools::Tools,
 };
 
@@ -84,11 +84,12 @@ impl Hands {
         book: Option<Calls>,
         pages: Pages,
         python: Python,
+        runner: Runner,
     ) -> Arc<Self> {
         let (tell, happened) = mpsc::unbounded_channel();
         let commands = Commands::new(tell, book.as_ref().map(|book| book.printed().to_owned()));
-        let python = Arc::new(python);
-        let tools = Tools { folders, history, commands, pages, python, desks: Mutex::default() };
+        let (python, runner) = (Arc::new(python), Arc::new(runner));
+        let tools = Tools { folders, history, commands, pages, python, runner, desks: Mutex::default() };
         Arc::new(Self {
             worker,
             tools,
@@ -231,9 +232,10 @@ impl Hands {
             commands: self.tools.commands.running(),
             about: AboutComputer {
                 system: system().into(),
-                shell: Shell::here().name().into(),
+                shell: hub_shell::shell_name().into(),
                 programs,
                 has_sandbox: hub_sandbox::is_possible(),
+                has_sandbox_for_commands: hub_shell::has_sandbox(),
                 is_for_every_chat: folders.is_for_every_chat(),
                 is_shared: folders.is_shared(),
             },
