@@ -106,16 +106,6 @@ impl Stage {
         stage.gpu().finish()?;
         Ok(stage)
     }
-
-    /// What is behind everything that falls through the scene, for glass that lies in front of it.
-    pub fn behind(&mut self, shot: &Shot) -> Result<Picture> {
-        let paper = self.gpu().paper(shot.size);
-        match &self.0 {
-            On::Photo(gpu, hung) => hung.draw(gpu, &paper, shot, false),
-            _ => self.draw(shot, &paper),
-        }
-        self.gpu().read(&paper)
-    }
 }
 
 impl hub_gpu::Scene for Stage {
@@ -136,7 +126,7 @@ impl hub_gpu::Scene for Stage {
         match &mut self.0 {
             On::Earth(earth) => earth.draw(&earth::seen(shot), onto),
             On::Ball(gpu, ball) => ball.draw(gpu, onto, shot),
-            On::Photo(gpu, hung) => hung.draw(gpu, onto, shot, true),
+            On::Photo(gpu, hung) => hung.draw(gpu, onto, shot),
         }
     }
 }

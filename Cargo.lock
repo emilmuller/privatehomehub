@@ -7784,7 +7784,6 @@ dependencies = [
 name = "hub-desktop"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "auto-launch",
  "dirs 7.0.0",
  "futures",
@@ -7818,14 +7817,12 @@ dependencies = [
  "hub-messages-ui",
  "hub-posts-ui",
  "hub-release",
- "hub-scenes",
  "hub-screens-ui",
  "hub-setup",
  "hub-stamp",
  "hub-sync",
  "hub-ui",
  "hub-views",
- "hub-wallpaper",
  "hub-weather-ui",
  "hub-widgets-ui",
  "hub-wiki-ui",
@@ -9905,7 +9902,6 @@ dependencies = [
  "hub-protocol",
  "hub-scenes",
  "hub-sky",
- "hub-wallpaper",
  "hub-words",
  "image",
  "jiff 1.1.1",
@@ -10012,21 +10008,6 @@ dependencies = [
  "tokio",
  "tracing",
  "zip",
-]
-
-[[package]]
-name = "hub-wallpaper"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "hub-gpu",
- "hub-protocol",
- "hub-scenes",
- "image",
- "jiff 1.1.1",
- "tracing",
- "tracing-subscriber",
- "windows 0.62.2",
 ]
 
 [[package]]

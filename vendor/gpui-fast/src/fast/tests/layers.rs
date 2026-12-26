@@ -4514,6 +4514,40 @@ mod integration {
         assert!(composited >= 6, "composited {composited} frames");
     }
 
+    /// What is shown larger, elsewhere or less clearly than it was laid out
+    /// ([`crate::posed`]) is painted into a layer the way it is shown.
+    #[crate::test]
+    fn posed_elements_in_a_layer_match_drawing_without_layers(cx: &mut TestAppContext) {
+        use super::decisions::{LayerPage, new_page};
+        use crate::{Glide, Pose, point, posed};
+        for scale_factor in [1., 1.6] {
+            let composited = matches_drawing_without_layers(cx, scale_factor, |cx| LayerPage {
+                extra: Some(std::rc::Rc::new(|| {
+                    let poses = [
+                        Pose::REST,
+                        Pose::AWAY,
+                        Pose::REST.scaled(0.5),
+                        Pose {
+                            moved: point(px(8.), px(0.)),
+                            opacity: 0.4,
+                            ..Pose::REST
+                        },
+                    ];
+                    let marks = poses.into_iter().enumerate().map(|(index, pose)| {
+                        let round = div().size(px(6.)).rounded(px(3.)).overflow_hidden();
+                        let round = round.child(div().size_full().bg(crate::green()));
+                        let inside = posed("inside", round).at(Pose::REST.scaled(0.8), Glide::AtOnce);
+                        let mark = div().size(px(12.)).bg(crate::red()).child(inside);
+                        posed(index, mark).at(pose, Glide::AtOnce)
+                    });
+                    div().flex().children(marks).into_any_element()
+                })),
+                ..new_page(false, cx)
+            });
+            assert!(composited >= 6, "composited {composited} frames");
+        }
+    }
+
     /// A scrollbar beside the container, which reads the offset where it is
     /// prepainted and painted, moves with the offset while the content is
     /// composited, as it does without layers.
