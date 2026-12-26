@@ -193,7 +193,10 @@ impl RenderOnce for Inside {
                             None => badge(Icon::Play),
                         })
                     })
-                    .when(self.photo.space != Audience::Home, |this| this.child(badge(seen_by_icon(self.photo.space)))),
+                    // Most are for everyone at home. Those say so under the pointer, and all others all the time.
+                    .when(self.is_hovered || self.photo.space != Audience::Home, |this| {
+                        this.child(badge(seen_by_icon(self.photo.space)))
+                    }),
             )
     }
 }

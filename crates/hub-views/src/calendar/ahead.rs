@@ -77,14 +77,13 @@ pub struct Found {
     pub color: String,
     pub icon: Option<String>,
     pub people: Vec<Person>,
-    /// Whether only the one who is signed in can see it.
-    pub is_private: bool,
+    pub audience: Audience,
 }
 
 impl Found {
     /// The same where anybody in the room can read along: when a private one is, but not what.
     pub fn covered(self) -> Self {
-        if !self.is_private {
+        if self.audience == Audience::Home {
             return self;
         }
         Self { title: covered_title(&self.occurrence).into(), icon: None, people: vec![], ..self }
@@ -102,8 +101,8 @@ pub fn details(known: &Known, occurrence: Occurrence) -> Found {
     let icon = occurrence.icon.clone().or_else(|| calendar?.details.icon.clone());
     let person = |who: &Participant| known.people.iter().find(|person| person.id == who.person).cloned();
     let people = occurrence.people.iter().filter_map(person).collect();
-    let is_private = calendar.is_some_and(|calendar| calendar.audience != Audience::Home);
-    Found { title: occurrence.title.clone(), color: color.unwrap_or_default(), icon, people, is_private, occurrence }
+    let audience = occurrence.seen_by(calendar);
+    Found { title: occurrence.title.clone(), color: color.unwrap_or_default(), icon, people, audience, occurrence }
 }
 
 /// The name of a day. In the next week that is the one of the weekday alone.

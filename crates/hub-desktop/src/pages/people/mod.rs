@@ -23,7 +23,7 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, add_group, did_not_work, failure,
+    Account, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, Seen, add_group, did_not_work, failure,
     go_to_and, group_deeds, group_face, keep_in, online, show, words::capital,
 };
 use hub_calendar_ui::{Everybody, next_for_everybody};
@@ -51,6 +51,7 @@ use contacts::{ContactsPage, ToPeople};
 
 pub const PEOPLE: Section =
     Section::new(hub_app::PEOPLE, "People", Icon::People, |window, cx| People::of(window, cx).into())
+        .seen(Seen::Each)
         .about("Your family, contacts and other homes")
         .parts(&[
             Part::of(INVITE, Icon::PersonAdd).entered(|window, cx| {

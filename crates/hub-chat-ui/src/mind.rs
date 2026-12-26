@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, px};
 use hub_app::{
-    ASSISTANT_MAY, Account, Loaded, Part, Section, failure, go_to, go_to_part, keep_in, on_change, online,
+    ASSISTANT_MAY, Account, Loaded, Part, Section, Seen, failure, go_to, go_to_part, keep_in, on_change, online,
     words::{ago, capital},
 };
 use hub_client::{
@@ -25,6 +25,7 @@ use crate::{assistant::Assistant, autonomy::HowMuch, naming::Naming};
 
 pub const MIND: Section =
     Section::new(ASSISTANT_MAY, "Assistant", Icon::Assistant, |window, cx| Mind::of(window, cx).into())
+        .seen(Seen::Each)
         .setting()
         .parts(&[
             Part::of("Autonomy", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),

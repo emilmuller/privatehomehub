@@ -81,7 +81,7 @@ mod workplace;
 use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::App;
-use hub_app::{Create, Section, Taker, kept};
+use hub_app::{Create, Section, Seen, Taker, kept};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
@@ -100,6 +100,7 @@ pub use websites::Websites;
 /// Chats with the assistant, and the projects they belong to.
 pub const ASSISTANT: Section =
     Section::new("assistant", "Assistant", Icon::Assistant, |window, cx| Page::of(window, cx).into())
+        .seen(Seen::Each)
         .about("Ask questions and get things done")
         .size(1240., 820.)
         .comes_back()

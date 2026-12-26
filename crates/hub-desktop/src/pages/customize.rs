@@ -5,7 +5,7 @@ use gpui_kit::{
 };
 use hub_activity_ui::Activity;
 use hub_add_ons_ui::AddOnsList;
-use hub_app::{Account, Loaded, Part, Section, arrange, arrangement, can_undo, failure, on_arrangement, online};
+use hub_app::{Account, Loaded, Part, Section, Seen, arrange, arrangement, can_undo, failure, on_arrangement, online};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -29,6 +29,7 @@ use crate::{
 pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Named("adjust"), |window, cx| {
     cx.new(|cx| Customizing::new(window, cx)).into()
 })
+.seen(Seen::Each)
 .setting()
 .parts(&[
     Part::of("Feature requests", Icon::Idea),

@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone,
-    keep_in, online, seen_by_icon, share,
+    keep_in, online, seen_sign, share,
 };
 use hub_calendar_ui::{With, next_with};
 use hub_client::{
@@ -347,7 +347,7 @@ impl ContactsPage {
         let words = contact.about.lines().next().filter(|line| !line.is_empty()).map(str::to_owned);
         let words = words.or_else(|| ways::all(&contact.ways).next().map(|way| way.value.clone()));
         let words = [self.relation(id), words].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        let shared = (contact.audience != Audience::Private).then(|| seen_by_icon(contact.audience));
+        let sign = seen_sign(("contact-seen", id.as_u64_pair().1), contact.audience, cx);
         let row = div()
             .id(ElementId::Uuid(id))
             .aria_label(contact.name.clone())
@@ -367,7 +367,7 @@ impl ContactsPage {
                     .child(div().text_strong(&style).truncate().child(contact.name.clone()))
                     .when(!words.is_empty(), |this| this.child(div().text_caption(&style).truncate().child(words))),
             )
-            .children(shared.map(|icon| icon.size(px(14.)).text_color(c.text_tertiary)));
+            .child(sign);
         let row = div().w_full().child(self.keys.row(row, is_selected, cx));
         self.order.cell(&id, size(px(0.), high(ROW)), row).into_any_element()
     }

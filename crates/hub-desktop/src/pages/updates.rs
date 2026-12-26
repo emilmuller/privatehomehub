@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Part, Section, failure, online};
+use hub_app::{Account, Loaded, Part, Section, Seen, failure, online};
 use hub_client::{
     Error, Session,
     protocol::updates::{Doing, UPDATES as TOPIC, Updates as Hub},
@@ -16,6 +16,7 @@ use super::licenses::show_licenses;
 use crate::updates::{self, NewVersion};
 
 pub const UPDATES: Section = Section::new("updates", "Updates", Icon::Refresh, |_, cx| cx.new(Updates::new).into())
+    .seen(Seen::App)
     .setting()
     .parts(&[Part::of("Install automatically", Icon::Refresh), Part::of(LICENSES, Icon::Book)]);
 

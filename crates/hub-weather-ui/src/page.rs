@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, could_not_load, failure, for_whom,
-    go_to, gone, keep_in, on_change, online,
+    go_to, gone, keep_in, on_change, online, seen_sign,
 };
 use hub_client::{
     Session, WeatherPlace, is_same_place,
@@ -335,7 +335,11 @@ impl WeatherPage {
             .map(|warning| Icon::Warning.size(px(16.)).flex_none().text_color(notes::colour(warning.level, &style)));
         let degrees = weather.map(|hour| region().temperature(hour.temperature));
         let degrees = degrees.map(|degrees| div().flex_none().text_subtitle(&style).child(degrees));
-        let name = div().truncate().text_body(&style).font_weight(FontWeight::MEDIUM).child(spot.name.clone());
+        let name =
+            div().min_w_0().truncate().text_body(&style).font_weight(FontWeight::MEDIUM).child(spot.name.clone());
+        // Somewhere they only have a look at isn't kept for anybody.
+        let sign = spot.seen_by().map(|audience| seen_sign(("spot-seen", at), audience, cx));
+        let name = div().flex().items_center().gap(px(6.)).child(name).children(sign);
         let row = div().id(("spot", at)).role(Role::Tab).aria_label(spot.name.clone()).aria_selected(is_here);
         let row = row.flex().flex_none().items_center().gap(px(12.)).h(high(48.)).px(px(12.));
         let place = spot.place.clone();

@@ -154,7 +154,7 @@ pub use frame::{
     Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
     page_width, screen, screen_behind, set_corner, set_rail, set_tabs, show_window_menu, side, side_heading, side_icon,
     side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, tools_height, up_and_down,
-    window_menu_button,
+    window_menu_button, with_title_sign,
 };
 pub use glass::{
     FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, floating_sheet, glass, is_glass, pane, paper, raised,

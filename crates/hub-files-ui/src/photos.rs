@@ -17,9 +17,9 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    ToShare, Turns, Whose, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to,
-    go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show,
-    show_on_desktop_words, soon, who_can_see, words,
+    Seen, ToShare, Turns, Whose, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure,
+    go_to, go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_sign, share,
+    show, show_on_desktop_words, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -68,6 +68,7 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
+.seen(Seen::Each)
 .about("Photos, videos and albums")
 .size(1180., 780.)
 .starts(|cx| {
@@ -994,13 +995,13 @@ impl Photos {
             if listed > LISTED && self.showing != Showing::Album(album.id) {
                 continue;
             }
-            let icon = match (&album.home, album.space) {
-                (Some(_), _) => Icon::Named("homes"),
-                (None, Audience::Home) => Icon::Named("image"),
-                (None, space) => seen_by_icon(space),
-            };
+            let icon = if album.home.is_some() { Icon::Named("homes") } else { Icon::Named("image") };
             let (id, name) = (album.id, SharedString::from(album.name.clone()));
-            let line = item(Showing::Album(id), id.into(), icon, name.clone(), Some(album.count), cx).pl(px(24.));
+            // How many photos are in it stands on the album. Here the name needs the room.
+            let line = item(Showing::Album(id), id.into(), icon, name.clone(), None, cx).pl(px(24.));
+            // Those of another home are under its name.
+            let sign = album.home.is_none().then(|| seen_sign(("album-seen", listed), album.space, cx));
+            let line = line.children(sign);
             items.push(match album.home {
                 Some(_) => line.on_mouse_down(MouseButton::Right, menu_of_theirs(id, album.name.clone())),
                 None => line.on_mouse_down(MouseButton::Right, album_menu(id, name)),
@@ -1872,7 +1873,6 @@ fn put<T>(place: &mut Loaded<T>, answer: Result<T, Error>, trouble: &mut Option<
 fn album_card(album: &Album, cx: &App) -> Card {
     let text = match (&album.home, album.space) {
         (Some(home), _) => format!("From {}, {}", home.name, photos::count(album.count)),
-        (None, Audience::Home) => photos::count(album.count),
         (None, space) => format!("{}, {}", seen_by(space, cx), photos::count(album.count)),
     };
     Card {

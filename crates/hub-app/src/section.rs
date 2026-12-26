@@ -5,12 +5,14 @@ use std::{
     rc::Rc,
 };
 
-use gpui_kit::{AnyView, App, BorrowAppContext, Context, Global, Hsla, SharedString, Task, Window};
+use gpui_kit::{
+    AnyElement, AnyView, App, BorrowAppContext, Context, Global, Hsla, IntoElement, SharedString, Task, Window,
+};
 use hub_client::protocol::Audience;
-use hub_ui::{Button, Icon};
+use hub_ui::{Button, Icon, with_title_sign};
 use uuid::Uuid;
 
-use crate::{Account, Go, Handles, Reference, Taker, Thing};
+use crate::{AccessChip, Account, Fact, Go, Handles, Reference, Taker, Thing};
 
 /// Makes something to look at. It is made anew at every visit. [`Account::session`] gives it the session.
 type Open = fn(&mut Window, &mut App) -> AnyView;
@@ -127,6 +129,22 @@ pub struct Section {
     pub more: &'static [Create],
     pub within: Option<Within>,
     pub parts: &'static [Part],
+    /// See [`Self::seen`].
+    pub seen: Option<Seen>,
+}
+
+/// Who can see what is on a page. Every section says so, and nobody should have to guess.
+#[derive(Clone, Copy)]
+pub enum Seen {
+    /// Everything there is for the same people, such as somebody's mail. A sign beside the title says who that is, and the
+    /// card behind it has these facts as well, such as who can change something.
+    By(Audience, &'static [(Icon, &'static str)]),
+    /// The same where it depends on who looks, such as on a page that others can see for a child.
+    Sign(fn(&App) -> AccessChip),
+    /// It differs from one thing there to the next, so each of them says it itself, or the heading above them.
+    Each,
+    /// Nobody keeps anything there that others could see. It is about the app or this computer, and the page says so.
+    App,
 }
 
 /// What people look for by its own name although it is a part of a page, such as a view of the calendar or a setting. The
@@ -199,7 +217,29 @@ impl Section {
             more: &[],
             within: None,
             parts: &[],
+            seen: None,
         }
+    }
+
+    /// Who can see what is on it. See [`Self::signed`].
+    pub const fn seen(mut self, seen: Seen) -> Self {
+        self.seen = Some(seen);
+        self
+    }
+
+    /// Its page, with a sign beside each of its titles that says who can see what is there, if that is the same people for
+    /// all of it.
+    pub fn signed(&self, page: impl IntoElement) -> AnyElement {
+        let id = self.id;
+        let draw: Rc<dyn Fn(&App) -> AccessChip> = match self.seen {
+            Some(Seen::By(audience, facts)) => Rc::new(move |cx| {
+                let facts = facts.iter().map(|(icon, words)| Fact::new(*icon, *words));
+                AccessChip::for_all_of(id, audience, facts.chain([Fact::in_the_database()]), cx)
+            }),
+            Some(Seen::Sign(sign)) => Rc::new(sign),
+            _ => return page.into_any_element(),
+        };
+        with_title_sign(id, move |_, cx| draw(cx).into_any_element(), page).into_any_element()
     }
 
     /// Says what it is for in a few words, for whoever sees it for the first time. It stands under the name in the list of

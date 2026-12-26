@@ -12,8 +12,9 @@ use std::{
     time::Duration,
 };
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, SharedString, Stateful, Window, div, px};
 use hub_client::{
     Session,
     protocol::{
@@ -202,6 +203,19 @@ impl RenderOnce for AccessChip {
             }
         })
     }
+}
+
+/// Who can see one of many things in a list, as small as it gets. When it differs from one to the next, every line has it,
+/// also those that everyone at home can see: nobody should have to guess what a line without it means.
+pub fn seen_sign(id: impl Into<ElementId>, audience: Audience, cx: &App) -> Stateful<Div> {
+    let words: SharedString = format!("Visible to: {}", seen_by(audience, cx)).into();
+    let sign = seen_by_icon(audience).size(px(13.)).text_color(cx.style().colors.text_tertiary);
+    div()
+        .id(id)
+        .flex_none()
+        .aria_label(words.clone())
+        .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+        .child(sign)
 }
 
 /// What the hub says about one thing while its card is there.

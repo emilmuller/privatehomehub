@@ -41,9 +41,10 @@ use std::rc::Rc;
 use gpui_kit::{App, prelude::*};
 use hub_accounts_ui::offer_part;
 use hub_app::{
-    Account, Handed, HandedKind, Handles, Section, Taker, Whose, did_not_work, go_to_and, offer_access, online,
+    Account, Handed, HandedKind, Handles, Section, Seen, Taker, Whose, did_not_work, go_to_and, offer_access, online,
 };
 use hub_client::protocol::{
+    Audience,
     accounts::Part,
     mail::{Party, Place},
 };
@@ -57,6 +58,13 @@ const INBOX: Icon = Icon::Named("inbox");
 const ENVELOPE_OPEN: Icon = Icon::Named("mail-open");
 
 pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| page::MailPage::of(window, cx).into())
+    .seen(Seen::By(
+        Audience::Private,
+        &[
+            (Icon::Assistant, "Only your assistant can read it, and only you can give it instructions for it."),
+            (Icon::Edit, "Only you can send email from your address."),
+        ],
+    ))
     .about("All your email in one place")
     .size(1320., 840.)
     .starts(|cx| {
