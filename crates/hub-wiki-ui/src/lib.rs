@@ -25,7 +25,7 @@ mod whole;
 use std::rc::Rc;
 
 use gpui_kit::{App, SharedString, Window};
-use hub_app::{Go, Part, Reference, Section, Thing, show};
+use hub_app::{Go, Part, Reference, Section, Seen, Thing, show};
 use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
@@ -34,6 +34,7 @@ use page::{Here, WikiPages};
 use uuid::Uuid;
 
 pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| WikiPages::of(window, cx).into())
+    .seen(Seen::Each)
     .about("Facts about your family and home")
     .size(SIZE.0, SIZE.1)
     .parts(&[

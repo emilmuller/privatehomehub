@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_index::Audience;
-use hub_protocol::wiki::WikiMemo;
+use hub_protocol::wiki::{SaidIn, WikiMemo};
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::ToSqlx;
 use sqlx::PgConnection;
@@ -25,13 +25,14 @@ const LONGEST_MEMO: usize = 2000;
 /// Longer texts are not said, they are pasted.
 const LONGEST: usize = 20_000;
 
-/// The place in a chat, or in a conversation with the AI, where something was said.
+/// The place where something was said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Origin {
-    /// The chat between people, or the conversation.
+    /// The chat between people, the conversation with the AI, or the post.
     pub talk: Uuid,
+    /// The message or the comment, or the post again.
     pub message: Uuid,
-    pub is_chat: bool,
+    pub said_in: SaidIn,
 }
 
 /// A wiki that gets a memo.
@@ -122,8 +123,10 @@ impl Wikis {
     }
 
     /// The memo that says the same, if all of them have one, because people repeat themselves. When somebody else says so, or
-    /// the same person at another time, that is worth more than the one there is.
+    /// the same person at another time, that is worth more than the one there is. What a post says goes away with it, so
+    /// another post or a chat that says the same has a memo of its own.
     async fn known(&self, memo: &NewMemo, whose: &[For]) -> Result<Option<Uuid>> {
+        let post = memo.origin.filter(|origin| origin.said_in == SaidIn::Post).map(|origin| origin.talk);
         let mut known = None;
         for For { whose, private } in whose {
             let Some(wiki) = self.if_there(*whose).await? else { return Ok(None) };
@@ -131,6 +134,7 @@ impl Wikis {
                          where kind = 'memo' and lower(text) = lower($1) and (not private or $2)
                              and said_by is not distinct from $3 and said_by_name = $4
                              and said_at between $5 - interval '1 day' and $5 + interval '1 day'
+                             and case said_in when 'post' then talk end is not distinct from $6
                          limit 1";
             let there: Option<Uuid> = sqlx::query_scalar(query)
                 .bind(&memo.text)
@@ -138,6 +142,7 @@ impl Wikis {
                 .bind(memo.by)
                 .bind(&memo.by_name)
                 .bind(memo.at.to_sqlx())
+                .bind(post)
                 .fetch_optional(&wiki.pool)
                 .await?;
             if there.is_none() {
@@ -294,7 +299,7 @@ async fn tidy_page(tx: &mut PgConnection, page: Uuid) -> Result<()> {
 impl Wiki {
     async fn keep(&self, Kept { id, memo }: &Kept, private: bool) -> Result<()> {
         sqlx::query(
-            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, is_chat, private,
+            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, said_in, private,
                                   outside)
              values ($1, 'memo', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
@@ -306,7 +311,7 @@ impl Wiki {
         .bind(memo.at.to_sqlx())
         .bind(memo.origin.map(|origin| origin.talk))
         .bind(memo.origin.map(|origin| origin.message))
-        .bind(memo.origin.is_some_and(|origin| origin.is_chat))
+        .bind(memo.origin.map(|origin| origin.said_in).unwrap_or_default().as_str())
         .bind(private)
         .bind(memo.outside)
         .execute(&self.pool)
@@ -341,6 +346,14 @@ impl Wiki {
              order by id desc limit $3"
         );
         let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(who).bind(before).bind(i64::from(most));
+        self.with_pages(memos.fetch_all(&self.pool).await?).await
+    }
+
+    /// The last ones that come from there, such as from posts, the last first.
+    pub async fn memos_from(&self, place: SaidIn, most: u32) -> Result<Vec<WikiMemo>> {
+        let query =
+            format!("select {SOURCE} from sources where kind = 'memo' and said_in = $1 order by id desc limit $2");
+        let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(place.as_str()).bind(i64::from(most));
         self.with_pages(memos.fetch_all(&self.pool).await?).await
     }
 
@@ -380,7 +393,7 @@ impl Wiki {
                 at: memo.said_at.unwrap_or(memo.added_at).to_jiff(),
                 talk: memo.talk,
                 message: memo.message,
-                is_chat: memo.is_chat,
+                said_in: memo.said_in,
                 private: memo.private,
                 outside: memo.outside,
             })
@@ -523,7 +536,7 @@ impl Source {
             said_at: None,
             talk: None,
             message: None,
-            is_chat: false,
+            said_in: SaidIn::default(),
             private: false,
             outside: false,
             added_at: Timestamp::now().to_sqlx(),

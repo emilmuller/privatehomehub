@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, SharedString, Window, div, px};
-use hub_app::{Account, AiSeesRows, Loaded, Part, Section, audiences, seen_by, seen_by_means, seen_by_picture};
+use hub_app::{Account, AiSeesRows, Loaded, Part, Section, Seen, audiences, seen_by, seen_by_means, seen_by_picture};
 use hub_client::protocol::{Audience, PersonSummary, Role, ai::AiSees};
 use hub_ui::{ActiveStyle, Card, Icon, StyledText, page, row, section};
 
@@ -15,6 +15,7 @@ const UPLOADS: &str = "Let AI organize uploads";
 const STOPS: &str = "When you stop sharing";
 
 pub const PRIVACY: Section = Section::new("privacy", "Privacy", Icon::Lock, |_, cx| cx.new(Privacy::new).into())
+    .seen(Seen::Each)
     .setting()
     .about("Who can see what you save, what the owner of the hub can see, and what happens when you stop sharing")
     .parts(&[

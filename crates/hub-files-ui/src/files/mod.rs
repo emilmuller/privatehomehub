@@ -28,8 +28,8 @@ use gpui_kit::{
     NavigationDirection, Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, Create, DraggedFiles, InTab, Loaded, Section, Taker, TasksOf, Thing, Turns, failure, keep_in, on_change,
-    online, open, open_tab, open_window, show, show_and, soon,
+    Account, Create, DraggedFiles, InTab, Loaded, Section, Seen, Taker, TasksOf, Thing, Turns, failure, keep_in,
+    on_change, online, open, open_tab, open_window, show, show_and, soon,
 };
 use hub_client::{
     Error, Session,
@@ -72,6 +72,7 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
     window.focus(&page.read(cx).focus.clone(), cx);
     page.into()
 })
+.seen(Seen::Each)
 .about("Documents and folders on your hub")
 .size(SIZE.0, SIZE.1)
 .things(thing)
