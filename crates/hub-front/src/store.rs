@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 
-use hub_home::{Home, HomeConnection, Part as Column};
+use hub_home::{Home, HomeConnection, Tables};
 use hub_notice::Asked;
 use hub_protocol::front::{HomeThing, HomeWish, Wish};
 use jiff::{Timestamp, ToSpan, civil::Date};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::{AssertSqlSafe, migrate::Migrator, types::Json};
+use sqlx::types::Json;
 
 use crate::{
     Result,
@@ -16,31 +16,31 @@ use crate::{
     part::Part,
 };
 
-const NEEDED: &[Column] = &[
-    ("home_pages", "situation", "text"),
-    ("home_pages", "things", "jsonb"),
-    ("home_pages", "worth", "jsonb"),
-    ("home_pages", "day", "date"),
-    ("home_pages", "shown_at", "timestamp with time zone"),
-    ("home_wishes", "kind", "text"),
-    ("home_wishes", "id", "text"),
-    ("home_wishes", "show", "boolean"),
-    ("home_wishes", "at", "timestamp with time zone"),
-    ("home_looks", "only_one", "boolean"),
-    ("home_looks", "looked_at", "timestamp with time zone"),
-    ("home_looks", "time_zone", "text"),
-    ("home_looks", "clock_24", "boolean"),
-    ("home_looks", "kept", "jsonb"),
-    ("home_opened", "kind", "text"),
-    ("home_opened", "id", "text"),
-    ("home_opened", "part", "text"),
-    ("home_opened", "day", "date"),
-    ("home_opened", "times", "integer"),
-];
-
-static MIGRATIONS: Migrator = sqlx::migrate!();
-/// Which of them this database has had.
-const DONE: &str = "_home_page_migrations";
+static TABLES: Tables = Tables::new(
+    || sqlx::migrate!(),
+    "_home_page_migrations",
+    &[
+        ("home_pages", "situation", "text"),
+        ("home_pages", "things", "jsonb"),
+        ("home_pages", "worth", "jsonb"),
+        ("home_pages", "day", "date"),
+        ("home_pages", "shown_at", "timestamp with time zone"),
+        ("home_wishes", "kind", "text"),
+        ("home_wishes", "id", "text"),
+        ("home_wishes", "show", "boolean"),
+        ("home_wishes", "at", "timestamp with time zone"),
+        ("home_looks", "only_one", "boolean"),
+        ("home_looks", "looked_at", "timestamp with time zone"),
+        ("home_looks", "time_zone", "text"),
+        ("home_looks", "clock_24", "boolean"),
+        ("home_looks", "kept", "jsonb"),
+        ("home_opened", "kind", "text"),
+        ("home_opened", "id", "text"),
+        ("home_opened", "part", "text"),
+        ("home_opened", "day", "date"),
+        ("home_opened", "times", "integer"),
+    ],
+);
 
 /// A choice is made again after this, because people change.
 const OLD: i64 = 21;
@@ -72,33 +72,12 @@ impl Store {
     /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
     /// restore point can take the tables away while the hub runs.
     pub async fn open(home: Home) -> Result<Self> {
-        /// Only one at a time, so that nobody sees half of it.
-        static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        home.needs(NEEDED);
-        let store = Self(home);
-        if !store.is_ready().await? {
-            let _one = PREPARING.lock().await;
-            if !store.is_ready().await? {
-                store.0.update(sqlx::migrate!(), DONE).await?;
-                let tables =
-                    [("home_pages", ["*"]), ("home_wishes", ["*"]), ("home_looks", ["*"]), ("home_opened", ["*"])];
-                let tables: Vec<(&str, &[&str])> = tables.iter().map(|(table, all)| (*table, all.as_slice())).collect();
-                store.0.leave_out_of_search(&tables).await?;
-            }
+        if let Some(missing) = TABLES.missing(&home).await? {
+            missing.bring().await?;
+            let tables = ["home_pages", "home_wishes", "home_looks", "home_opened"];
+            home.leave_out_of_search(&tables.map(|table| (table, ["*"].as_slice()))).await?;
         }
-        Ok(store)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        let mut connection = self.connection().await?;
-        let there: bool =
-            sqlx::query_scalar("select to_regclass($1) is not null").bind(DONE).fetch_one(&mut *connection).await?;
-        if !there {
-            return Ok(false);
-        }
-        let newest = format!("select max(version) from {DONE} where success");
-        let done: Option<i64> = sqlx::query_scalar(AssertSqlSafe(newest)).fetch_one(&mut *connection).await?;
-        Ok(done >= MIGRATIONS.iter().map(|migration| migration.version).max())
+        Ok(Self(home))
     }
 
     async fn connection(&self) -> Result<HomeConnection> {
