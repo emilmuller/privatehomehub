@@ -89,6 +89,10 @@ struct Arguments {
     /// The second half: restore the home from such a folder on this computer.
     #[arg(long, value_name = "FOLDER", conflicts_with = "practice_backup")]
     practice_restore_from: Option<PathBuf>,
+    /// Let browsers and other homes in from the internet, through the relays that every home uses. Everybody knows the
+    /// passwords here, so this is only for a moment.
+    #[arg(long)]
+    online: bool,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -135,7 +139,7 @@ async fn start() -> anyhow::Result<()> {
     }
     // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
     // starts a relay for this home wants to be somewhere else with it, such as in a browser.
-    config.homes_only_here = config.relays.is_empty();
+    config.homes_only_here = config.relays.is_empty() && !arguments.online;
     let data = config.data()?;
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;
