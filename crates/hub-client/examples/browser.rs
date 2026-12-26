@@ -68,7 +68,7 @@ impl Authenticator for Steered {
 
     fn ask(&self, ask: &Ask<'_>) -> Result<Answer, Error> {
         let only: Vec<String> = ask.only.iter().map(|id| text(id)).collect();
-        let asked = json!({ "ask": { "rpId": ask.rp_id, "only": only, "secretFor": text(ask.secret_for) } });
+        let asked = json!({ "ask": { "rpId": ask.rp_id, "only": only, "secretFor": ask.secret_for.map(text) } });
         let answer = Self::answer(&asked)?;
         // Nobody checks the signature when a passkey is new.
         Ok(Answer {

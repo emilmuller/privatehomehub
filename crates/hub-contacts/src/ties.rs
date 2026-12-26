@@ -16,7 +16,7 @@ use crate::{Contacts, Result, store::Store};
 
 /// Cheap to clone.
 #[derive(Clone)]
-pub struct Ties(PgPool);
+pub struct Ties(pub(crate) PgPool);
 
 /// A contact, and what it belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +146,7 @@ impl Contacts {
     /// Forgets what the contacts belong to that only this account or circle could see. Their database goes after this.
     pub async fn forget_owner(&self, owner: Uuid) -> Result<()> {
         let contacts: Vec<Uuid> = self.names(Some(owner)).await?.into_iter().map(|(id, _)| id).collect();
+        self.ties.forget_pictures(&contacts).await?;
         self.ties.forget(&contacts).await
     }
 }

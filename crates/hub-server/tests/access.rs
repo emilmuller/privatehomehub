@@ -14,7 +14,7 @@ use common::{TestHub, family, family_with_leo, friends::upload, owner, people::p
 use hub_client::{
     Ai, Session,
     protocol::{
-        Audience, NewAlbum, NewFolder, NewPlace, NewPost, ProblemCode, SavePlace,
+        Audience, Chosen, NewAlbum, NewFolder, NewPlace, NewPost, ProblemCode, SavePlace,
         about::Fact,
         access::{AboutToShare, AfterDoubt, Better, KeptIn, Reach, Saved, Unasked},
         accounts::NewAccount,
@@ -381,8 +381,11 @@ async fn it_asks_who_can_see_something_when_it_cannot_tell() {
     assert_eq!(question, "Who can see Leo's personal number?");
     // Nobody shares anything with Emil alone yet, and nobody has to find out that somebody thought about it.
     let of_emil = emil.me().await.unwrap().person.id;
-    let expected =
-        [Viewers::People(vec![of_emil]), Viewers::Audience(Audience::Private), Viewers::Audience(Audience::Home)];
+    let expected = [
+        Viewers::Chosen(Chosen::people([of_emil])),
+        Viewers::Audience(Audience::Private),
+        Viewers::Audience(Audience::Home),
+    ];
     assert_eq!(choices, &expected);
     assert!(emil.circles().await.unwrap().is_empty());
 

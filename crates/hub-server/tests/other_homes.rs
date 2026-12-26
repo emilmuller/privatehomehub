@@ -13,7 +13,10 @@ use common::{
 use hub_client::{
     Hub as FoundHub, Prepared, SentFile, Session, Source,
     messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, HomeAi, Post, Reach, Text, Wish},
-    protocol::homes::{HomeState, Homes},
+    protocol::{
+        contacts::{Contact, PictureFrom},
+        homes::{HomeState, Homes},
+    },
 };
 use uuid::Uuid;
 
@@ -389,4 +392,39 @@ async fn the_ais_of_two_homes_take_turns() {
     drop((emil, kari));
     hub.running.stop().await.unwrap();
     other.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_looks_like_in_their_own_home() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let emil_person = emil.me().await.unwrap().person.id;
+    let (_other, kari, _) = neighbour("kari", "Kari Holm", &emil, vec![emil_person]).await;
+    let me = kari.me().await.unwrap().person.id;
+    kari.choose_picture(me, photo([200, 80, 40])).await.unwrap();
+    let there = sees(&emil, "the picture of Kari", |homes| {
+        homes.homes.iter().flat_map(|home| &home.people).find(|person| person.picture.is_some()).map(|person| person.id)
+    })
+    .await;
+    let from = async |contact: Uuid| {
+        let all = emil.contact_pictures().await.unwrap();
+        all.into_iter().find(|one| one.contact == contact).map(|one| one.from)
+    };
+    let elsewhere = Some(PictureFrom::Elsewhere { person: there });
+    // The whole name is enough. Whoever has another one here can be chosen.
+    let [holm, tennis] = ["Holm, Kari", "Tennis"].map(|name| Contact { name: name.into(), ..Contact::new() });
+    emil.save_contact(&holm).await.unwrap();
+    emil.save_contact(&tennis).await.unwrap();
+    assert_eq!((from(holm.id).await, from(tennis.id).await), (elsewhere.clone(), None));
+    emil.contact_is_person(tennis.id, there).await.unwrap();
+    assert_eq!(from(tennis.id).await, elsewhere);
+    assert_eq!(emil.contact_picture(holm.id).await.unwrap(), emil.contact_picture(tennis.id).await.unwrap());
+
+    // What Emil chooses counts more. And it can be another Kari Holm.
+    emil.choose_contact_picture(holm.id, common::people::photo([1, 80, 40])).await.unwrap();
+    assert_eq!(from(holm.id).await, Some(PictureFrom::Chosen));
+    emil.remove_contact_picture(holm.id).await.unwrap();
+    assert_eq!(from(holm.id).await, elsewhere);
+    emil.remove_contact_picture(holm.id).await.unwrap();
+    assert_eq!(from(holm.id).await, None);
 }

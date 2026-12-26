@@ -208,7 +208,7 @@ pub fn row(
     first: bool,
     cx: &App,
 ) -> Div {
-    row_of(front, title.into(), div().child(text.into()), actions, first, cx)
+    row_of(front, title.into(), text.into(), None, actions, first, cx)
 }
 
 /// The same for a text that others have written and that can be of any length. Two lines of it are enough to recognise it.
@@ -220,18 +220,24 @@ pub fn short_row(
     first: bool,
     cx: &App,
 ) -> Div {
-    row_of(front, title.into(), div().line_clamp(2).text_ellipsis().child(text.into()), actions, first, cx)
+    row_of(front, title.into(), text.into(), Some(2), actions, first, cx)
 }
 
 fn row_of(
     front: impl IntoElement,
     title: SharedString,
-    text: Div,
+    text: SharedString,
+    lines: Option<usize>,
     actions: Vec<AnyElement>,
     first: bool,
     cx: &App,
 ) -> Div {
     let style = cx.style();
+    // Without a text, the title stands in the middle.
+    let text = (!text.is_empty()).then(|| {
+        let text = div().text_note(&style).max_w(note_width(&style)).child(text);
+        text.when_some(lines, |this, lines| this.line_clamp(lines).text_ellipsis())
+    });
     let words = div()
         .relative()
         .flex_1()
@@ -240,7 +246,7 @@ fn row_of(
         .flex_col()
         .child(place(title.clone()))
         .child(div().text_body(&style).line_clamp(2).child(title))
-        .child(text.text_note(&style).max_w(note_width(&style)));
+        .children(text);
     div()
         .flex()
         .flex_wrap()

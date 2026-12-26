@@ -451,6 +451,34 @@ pub static DEEDS: &[Deed] = &[
     .so_far("/contacts/{id}"),
     deed("contacts.delete", "DELETE", "/contacts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
+        "contacts.pictures",
+        "GET",
+        "/contacts/pictures",
+        Looks,
+        "",
+        "Which contacts have a picture, and where it is from. All others are shown with their initials.",
+    ),
+    deed(
+        "contacts.picture",
+        "PUT",
+        "/contacts/{id}/picture/found",
+        Shared,
+        "{ id, page: address of a page about them, picture?: address of one of the pictures on it, called?: the name on the page if the contact has another one }",
+        "Gives a contact a picture that you found on the web, if someone asked for one. The page has to be about exactly \
+         this person, such as the team page of where they work or their own website. Many people have the same name: \
+         unless something else that you know about the contact is on the page too, such as where they work, link the page \
+         and ask if it's them first. It never replaces a picture that someone chose. For a business, add its website with \
+         contacts.change instead, and the hub gets the logo from there. Undo it with contacts.remove_picture.",
+    ),
+    deed(
+        "contacts.remove_picture",
+        "DELETE",
+        "/contacts/{id}/picture",
+        Final,
+        "{ id }",
+        "Takes away the picture that a contact has now. One that someone chose is gone for good.",
+    ),
+    deed(
         "contacts.known",
         "PUT",
         "/contacts/known",
@@ -481,10 +509,11 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/circles",
         Mine,
-        "{ name?: string, people: ids of the others, from people.list }",
+        "{ name?: string, people: ids of the others, from people.list, groups?: ids of groups, from groups.list, only without a name }",
         "With a name, a new group: it gets its own chat, files, photos, calendars and wiki, and everyone in it is told. \
-         Without a name, only the space for exactly these people, for sharing something with them once. Nobody sees \
-         anything because of that until something is put into it. Undo a new group with groups.delete.",
+         Without a name, only the space for exactly these people and groups, for sharing something with them once. \
+         Whoever joins one of these groups later sees it, too. Nobody sees anything because of that until something is \
+         put into it. Undo a new group with groups.delete.",
     ),
     deed(
         "groups.change",
@@ -493,7 +522,8 @@ pub static DEEDS: &[Deed] = &[
         Final,
         "{ id, name: string, people: ids of everyone in it from then on }",
         "Renames a group, or changes who is in it. Whoever comes in sees all files, photos, events and pages that are \
-         there already, and only new messages in its chat. Its chat follows automatically.",
+         there already, also what is shared with the group and others together, and only new messages in its chat. Its \
+         chat follows automatically.",
     ),
     deed(
         "groups.delete",
