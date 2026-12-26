@@ -85,13 +85,16 @@ pub fn is_company(called: &str, address: &str, is_automatic: bool) -> bool {
     let Some(site) = site.filter(|site| !is_for_everybody(site)) else { return false };
     let brand: String = words(name(&hub_sites::readable(&site))).concat();
     let called = words(called);
-    let is_brand = |word: &String| word.len() > 2 && (brand.contains(word.as_str()) || *word == brand);
-    if !called.first().is_some_and(is_brand) && is_named_after(local, &called) {
+    let begins_with_brand = called.first().is_some_and(|word| word.len() > 2 && brand.contains(word.as_str()));
+    if !begins_with_brand && is_named_after(local, &called) {
         return false;
     }
+    // Families have sites of their own, and many companies are called after the family of whoever began them.
+    let is_family = called.len() > 1 && called.last() == Some(&brand);
+    let has_brand = !brand.is_empty() && !is_family && called.concat().contains(&brand);
     let local = plain(local);
     let is_for_all = FOR_ALL.iter().any(|word| local.starts_with(word)) || local.contains("reply");
-    called.iter().any(is_brand) || (!brand.is_empty() && called.concat().contains(&brand)) || is_for_all || is_automatic
+    begins_with_brand || has_brand || is_for_all || is_automatic
 }
 
 #[cfg(test)]
@@ -109,6 +112,7 @@ mod tests {
             ("Posten", "posten@posten.no"),
             ("", "no-reply@shop.example"),
             ("Tannlege Berg", "https://www.tannlegeberg.no/time"),
+            ("The Slow Kitchen", "https://slowkitchen.example"),
             ("Blåkors", "leder@xn--blkors-jua.no"),
         ] {
             assert!(is_company(called, address, false), "{called} {address}");
@@ -122,6 +126,9 @@ mod tests {
             ("Info", "info@gmail.com"),
             ("Ola Nordmann", "x71@clinic.example"),
             ("Nora Berg", "https://clinic.example"),
+            ("Nora Vik", "https://vikdental.example"),
+            ("Nora Vik", "vik@vikdental.example"),
+            ("Kari Holm", "https://holm.no"),
             ("", "nora@clinic.example"),
         ] {
             assert!(!is_company(called, address, false), "{called} {address}");
