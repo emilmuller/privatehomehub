@@ -1,0 +1,51 @@
+scale: True
+--- 150%
+4712 1920x72 at 0,1008 [Shell_TrayWnd] 
+828 519x401 at 102,75 [#32770] Performance Options
+9932 943x399 at 546,81 [GpuiFast::PopupInput] 
+9932 943x399 at 546,81 [GpuiFast::Popup] 
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+9932 541x257 at 1363,27 [GpuiFast::Window] Upcoming events
+9932 541x257 at 817,27 [GpuiFast::Window] Weather
+9932 541x257 at 1363,573 [GpuiFast::Window] Needs attention
+4712 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+--- dropped
+4712 1920x72 at 0,1008 [Shell_TrayWnd] 
+828 519x401 at 102,75 [#32770] Performance Options
+9932 943x399 at 546,81 [GpuiFast::PopupInput] 
+9932 943x399 at 546,81 [GpuiFast::Popup] 
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+9932 541x257 at 1363,27 [GpuiFast::Window] Upcoming events
+9932 541x257 at 817,27 [GpuiFast::Window] Weather
+9932 541x257 at 1363,573 [GpuiFast::Window] Needs attention
+4712 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+--- start at 150%
+9932 1024x1019 at 448,0 [GpuiFast::Window]    <- in front
+4712 1920x72 at 0,1008 [Shell_TrayWnd] 
+828 519x401 at 102,75 [#32770] Performance Options
+9932 943x399 at 546,81 [GpuiFast::PopupInput] 
+9932 943x399 at 546,81 [GpuiFast::Popup] 
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+9932 541x257 at 1363,27 [GpuiFast::Window] Upcoming events
+9932 541x257 at 817,27 [GpuiFast::Window] Weather
+9932 541x257 at 1363,573 [GpuiFast::Window] Needs attention
+4712 1920x1080 at 0,0 [Progman] Program Manager
+scale: True
+--- 100%
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+828 346x267 at 104,73 [#32770] Performance Options   <- in front
+9932 326x267 at 1307,54 [GpuiFast::PopupInput] 
+9932 326x267 at 1307,54 [GpuiFast::Popup] 
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+9932 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9932 362x172 at 1184,18 [GpuiFast::Window] Weather
+9932 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+4712 1920x1080 at 0,0 [Progman] Program Manager
