@@ -108,7 +108,10 @@
     const record = tell => {
         let page = null;
         const fresh = () => { page = null; };
-        const say = (does, element, extra, is_unsure = false) => {
+        // Two pages can tell in another order than they were used, so each step says when it was, by the clock of the computer.
+        // Events have a time as well, but on a busy computer a press can have an earlier one than the letters before it.
+        const clock = () => performance.timeOrigin + performance.now();
+        const say = (does, element, at, extra, is_unsure = false) => {
             const it = { kind: what(element), name: name(element), mark: mark(element) };
             if (!it.kind) it.name = short(clean(element.innerText), 120);
             if (is_check) [does, element, it.kind, it.name, it.mark, extra] = ['theirs', document.body, 'check', '', '', {}];
@@ -119,15 +122,15 @@
             // Whoever is back on a page where they have been before begins there anew.
             const news = page === address ? null : things().slice(0, 300).map(element => [what(element), name(element)]);
             page = address;
-            tell(JSON.stringify({ step, address, things: news, is_unsure }));
+            tell(JSON.stringify({ step, address, at, things: news, is_unsure }));
         };
 
         const typed = new Map();
         const flush = () => {
-            for (const [element, before] of typed) {
+            for (const [element, { before, at }] of typed) {
                 const text = value(element), is = sort(element, text);
-                if (is === 'secret') say('theirs', element);
-                else if (text !== before) say('fill', element, { value: text }, is === 'unsure');
+                if (is === 'secret') say('theirs', element, at);
+                else if (text !== before) say('fill', element, at, { value: text }, is === 'unsure');
             }
             typed.clear();
         };
@@ -148,15 +151,17 @@
             const element = field(event);
             if (element && what(element) === 'field' && !typed.has(element) && event.isTrusted) {
                 is_secret_for_sure(element);
-                typed.set(element, before.get(element) ?? null);
+                typed.set(element, { before: before.get(element) ?? null, at: clock() });
             }
         }, true);
         addEventListener('change', event => {
             const element = field(event);
             if (!element) return;
-            if (element.tagName === 'SELECT') say('choose', element, { value: value(element) });
+            if (element.tagName === 'SELECT') say('choose', element, clock(), { value: value(element) });
             // These take a day or a time all at once.
-            else if (!event.isTrusted && /^(date|time|datetime-local|month|week|color|range)$/.test(element.type)) typed.set(element, null);
+            else if (!event.isTrusted && /^(date|time|datetime-local|month|week|color|range)$/.test(element.type)) {
+                typed.set(element, { before: null, at: clock() });
+            }
             flush();
         }, true);
 
@@ -166,7 +171,7 @@
             if (!event.isTrusted || event.key !== 'Enter' || !element || element.tagName === 'TEXTAREA') return;
             flush();
             entered = event.timeStamp;
-            say('enter', element);
+            say('enter', element, clock());
         }, true);
         addEventListener('click', event => {
             if (!event.isTrusted) return;
@@ -176,7 +181,7 @@
             const pad = path.slice(0, 4).map(pad_of).find(Boolean);
             if (pad) {
                 flush();
-                return say('theirs', pad);
+                return say('theirs', pad, clock());
             }
             // Whatever a label belongs to is pressed right after it.
             const target = path.find(e => kind(e)) ?? (path.some(e => e.tagName === 'LABEL' && e.control) ? null : first(event));
@@ -184,7 +189,7 @@
             const words = clean(target.innerText);
             if (!kind(target) && (!words || words.length > 80 || target.childElementCount)) return;
             flush();
-            say('press', target);
+            say('press', target, clock());
         }, true);
         addEventListener('pagehide', flush, true);
         addEventListener('pageshow', event => { if (event.persisted) fresh(); }, true);

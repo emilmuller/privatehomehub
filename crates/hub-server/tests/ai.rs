@@ -4718,7 +4718,8 @@ async fn nobody_is_asked_where_a_website_needs_nothing_from_them() {
         let chat = new_chat(&ai).await;
         ai.say(chat, "Say hello at the clinic").await.unwrap();
         let is_there = |details: &ConversationDetails| {
-            sign_in(details).is_some() || details.conversation.state == ConversationState::Idle
+            let is_done = details.conversation.state == ConversationState::Idle && details.queued.is_empty();
+            sign_in(details).is_some() || is_done && !answers(details).is_empty()
         };
         (chat, until(&ai, chat, "an answer or a sign-in", is_there).await)
     };

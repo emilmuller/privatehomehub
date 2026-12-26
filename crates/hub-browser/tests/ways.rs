@@ -47,6 +47,7 @@ fn page(asked: &Asked, world: &World) -> Html<String> {
             &[
                 "<label>Email <input name=who type=email></label>",
                 "<label>Password <input name=word type=password></label>",
+                "<label><input name=keep type=checkbox> Keep me signed in</label>",
                 "<button>Sign in</button>",
             ],
         ),
@@ -189,6 +190,20 @@ async fn a_name_and_a_password() {
     sign_in(&person).await;
     person.sees(Progress::Done).await;
     assert_eq!(all.done(person).await, way);
+}
+
+#[tokio::test]
+async fn something_to_tick_before_the_button() {
+    needs_a_browser!();
+    let all = sites("password", page).await;
+    let person = all.first().await;
+    person.write(0, "bob@home.example").await;
+    person.write(1, "tea").await;
+    person.press(2).await;
+    person.press(3).await;
+    let way = all.done(person).await;
+    let [email, password] = [("Email", &fill("bob@home.example")), ("Password", &Theirs)];
+    assert_eq!(steps(&way), [email, password, ("Keep me signed in", &Press), ("Sign in", &Press)]);
 }
 
 #[tokio::test]

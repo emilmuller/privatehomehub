@@ -10,7 +10,7 @@
 
 use std::{
     sync::{Arc, Weak, atomic::Ordering},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -48,11 +48,16 @@ const HANDS_OFF: Duration = Duration::from_secs(2);
 const MOST_STEPS: usize = 60;
 /// A page that goes on by itself, so long after anybody has done something there, has waited for something else.
 const WAITED: Duration = Duration::from_secs(4);
+/// Where somebody is still known, a page sends them on sooner than this. If it takes longer, they may have been quick to
+/// approve it.
+const AT_ONCE: Duration = Duration::from_secs(2);
 /// So many pages of a website are remembered.
 const MOST_PAGES: usize = 12;
 /// Something that keeps programs out.
 const CHECK: &str = "check";
 const PASSKEY: &str = "passkey";
+/// What sends nothing off when somebody presses it.
+const TICKS: [&str; 3] = ["checkbox", "radio", "switch"];
 
 /// How somebody signs in on a website.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -233,6 +238,10 @@ struct Told {
     step: Turn,
     /// Where it happened, without what comes after `?`.
     address: String,
+    /// When they began with it, in milliseconds. Of what they type, a page only tells once they go on, and a frame in it
+    /// may be faster.
+    #[serde(default)]
+    at: f64,
     /// What there is to use on the page, the first time that something is used there.
     things: Option<Vec<(String, String)>>,
     /// It says who they are, or it is a code. Nobody can tell from the page.
@@ -240,11 +249,23 @@ struct Told {
     is_unsure: bool,
 }
 
+/// By the same clock as the pages, in milliseconds.
+fn now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() * 1000.
+}
+
+/// A step that somebody has done.
+struct Done {
+    place: String,
+    at: f64,
+    turn: Turn,
+}
+
 /// What has happened so far.
 #[derive(Default)]
 struct Log {
-    /// With where each of them happened.
-    steps: Vec<(String, Turn)>,
+    /// In the order in which they were done.
+    steps: Vec<Done>,
     waits: Vec<String>,
     /// Where they are now.
     page: String,
@@ -254,36 +275,38 @@ struct Log {
 
 impl Log {
     fn add(&mut self, told: Told) {
-        let Told { mut step, address, things, is_unsure } = told;
+        let Told { mut step, address, at: when, things, is_unsure } = told;
         // People say who they are first, and prove it after that.
-        let says_something = |turn: &Turn| matches!(turn.does, Does::Fill(_) | Does::Theirs);
-        let is_first = !self.steps.iter().any(|(_, turn)| says_something(turn) && !turn.is_same(&step));
+        let says_something = |turn: &Turn| matches!(turn.does, Does::Fill(_) | Does::Theirs) && turn.kind != CHECK;
+        let mut before = self.steps.iter().filter(|done| done.at <= when);
+        let is_first = !before.any(|done| says_something(&done.turn) && !done.turn.is_same(&step));
         if is_unsure && !is_first {
             step.does = Does::Theirs;
         }
         if let Some(things) = things {
             // They are back where they were before, such as after a wrong password. What came of it doesn't matter.
-            let is_first = |(place, turn): &(String, Turn)| {
+            let is_first = |Done { place, turn, .. }: &Done| {
                 *place == address && things.iter().any(|(kind, name)| *kind == turn.kind && *name == turn.name)
             };
-            let first = self.steps.iter().position(|(place, _)| *place == address);
+            let first = self.steps.iter().position(|done| done.place == address);
             if let Some(at) = first.filter(|at| is_first(&self.steps[*at])) {
                 self.steps.truncate(at);
             }
         }
         // The same without another page.
         if !step.sends()
-            && let Some(at) = self.steps.iter().position(|(place, turn)| *place == address && turn.is_same(&step))
+            && let Some(at) = self.steps.iter().position(|done| done.place == address && done.turn.is_same(&step))
         {
             // They only correct it before they send it off. Otherwise they begin there anew.
-            if self.steps[at..].iter().all(|(place, turn)| *place == address && !turn.sends()) {
-                self.steps[at].1 = step;
+            if self.steps[at..].iter().all(|done| done.place == address && !done.turn.sends()) {
+                self.steps[at].turn = step;
                 return;
             }
             self.steps.truncate(at);
         }
         if self.steps.len() < MOST_STEPS {
-            self.steps.push((address, step));
+            let place = self.steps.iter().rposition(|done| done.at <= when).map_or(0, |last| last + 1);
+            self.steps.insert(place, Done { place: address, at: when, turn: step });
         }
     }
 
@@ -292,27 +315,29 @@ impl Log {
         let mut steps = self.steps;
         let is_elsewhere =
             |host: &str| hub_sites::site(&format!("https://{host}")).is_none_or(|site| !sites.contains(&site));
-        let is_out = |(_, turn): &(String, Turn)| turn.does == Does::Theirs || is_elsewhere(&turn.host);
+        let is_out = |done: &Done| done.turn.does == Does::Theirs || is_elsewhere(&done.turn.host);
         let mut end = self.page;
         if let Some(last) = steps.iter().rposition(is_out) {
-            // What sends off the last thing they have entered is on the same page, and a check is in a frame of its own.
-            let (place, turn) = &steps[last];
-            let sends = steps.get(last + 1).is_some_and(|(next_place, next)| {
-                next.sends()
-                    && turn.kind != PASSKEY
-                    && (turn.kind == CHECK || next_place == place && next.host == turn.host)
-            });
+            // What sends off the last thing they have entered is on the same page, and a check is in a frame of its own. There
+            // can be something in between, such as whether the website should remember them.
+            let Done { place, turn, .. } = &steps[last];
+            let belongs = |next: &&Done| turn.kind == CHECK || next.place == *place && next.turn.host == turn.host;
+            let mut after = steps[last + 1..].iter().take_while(belongs);
+            let sent = after.position(|next| next.turn.sends() && !TICKS.contains(&next.turn.kind.as_str()));
+            let sent = sent.filter(|_| turn.kind != PASSKEY).map_or(0, |at| at + 1);
             // Where they went on was the first page that they have seen.
-            if let Some((place, _)) = steps.split_off(last + 1 + usize::from(sends)).first() {
-                end = page_of(place);
+            if let Some(next) = steps.split_off(last + 1 + sent).first() {
+                end = page_of(&next.place);
             }
         }
-        let steps: Vec<_> = steps.into_iter().map(|(_, turn)| turn).collect();
+        let steps: Vec<_> = steps.into_iter().map(|done| done.turn).collect();
         let mut waits = self.waits;
         // The first page can be slow, and the same one as when they are in.
         waits.retain(|page| !is_same_page(page, &end));
         let ends = if is_elsewhere(&end) { vec![] } else { vec![end] };
-        let alone = if self.needs_them { vec![] } else { steps.clone() };
+        // Whoever has to say who they are is not known there, so something else has shown that it is them.
+        let is_known = steps.iter().all(Turn::sends);
+        let alone = if is_known && !self.needs_them { steps.clone() } else { vec![] };
         WayIn { steps, waits, ends, alone }
     }
 }
@@ -607,7 +632,7 @@ impl Walk {
         let mut log = self.log.lock().await;
         let address = log.page.clone();
         log.needs_them = true;
-        log.add(Told { step, address, things: None, is_unsure: false });
+        log.add(Told { step, address, at: now(), things: None, is_unsure: false });
         drop(log);
         let ask = waiting.ask.clone();
         *self.shown.waits_for_passkey() = Some(waiting);
@@ -698,7 +723,7 @@ impl Walk {
         if has_waited && !was.is_empty() && !log.waits.contains(&was) {
             log.waits.push(was);
         }
-        log.needs_them |= has_waited;
+        log.needs_them |= has_waited || since.elapsed() > AT_ONCE;
         (log.page, *since) = (now, Instant::now());
     }
 
@@ -795,7 +820,7 @@ mod tests {
     }
 
     fn way_with(steps: Vec<Turn>) -> WayIn {
-        let steps = steps.into_iter().map(|turn| (turn.host.clone(), turn)).collect();
+        let steps = steps.into_iter().map(|turn| Done { place: turn.host.clone(), at: 0., turn }).collect();
         Log { steps, needs_them: true, ..Log::default() }.way(&sites())
     }
 
@@ -827,6 +852,31 @@ mod tests {
     }
 
     #[test]
+    fn everything_up_to_the_button_belongs_to_it() {
+        let host = "www.health.example";
+        let all = [
+            turn(host, "field", "Email", Does::Fill("a@b.example".into())),
+            turn(host, "field", "Password", Does::Theirs),
+            turn(host, "checkbox", "Remember me", Does::Press),
+            turn(host, "button", "Sign in", Does::Press),
+            turn(host, "link", "Letters", Does::Press),
+        ];
+        assert_eq!(way_with(all.to_vec()).steps, all[..4]);
+
+        // A page only tells what was typed when they go on, and the frame with the check may be faster.
+        let check = turn("captcha.example", CHECK, "", Does::Theirs);
+        let mut log = Log::default();
+        for (step, at) in [(&check, 2.), (&all[0], 1.), (&all[3], 3.)] {
+            let (step, address) = (step.clone(), step.host.clone());
+            log.add(Told { step, address, at, things: None, is_unsure: false });
+        }
+        assert_eq!(log.way(&sites()).steps, [all[0].clone(), check.clone(), all[3].clone()]);
+        // They can also do the check first.
+        let steps = vec![check, all[0].clone(), all[3].clone()];
+        assert_eq!(way_with(steps.clone()).steps, steps);
+    }
+
+    #[test]
     fn a_detour_is_forgotten() {
         let mut log = Log::default();
         let things = || Some(vec![("button".to_owned(), "By letter".to_owned()), ("button".into(), "By phone".into())]);
@@ -834,26 +884,35 @@ mod tests {
         log.add(Told {
             step: press("By letter"),
             address: "id.example/ways".into(),
+            at: 0.,
             things: things(),
             is_unsure: false,
         });
         log.add(Told {
             step: press("Order"),
             address: "id.example/letter".into(),
+            at: 0.,
             things: Some(vec![]),
             is_unsure: false,
         });
         log.add(Told {
             step: press("By phone"),
             address: "id.example/ways".into(),
+            at: 0.,
             things: things(),
             is_unsure: false,
         });
         let number = |text: &str| turn("id.example", "field", "Number", Does::Fill(text.into()));
         for text in ["12", "123"] {
-            log.add(Told { step: number(text), address: "id.example/phone".into(), things: None, is_unsure: false });
+            log.add(Told {
+                step: number(text),
+                address: "id.example/phone".into(),
+                at: 0.,
+                things: None,
+                is_unsure: false,
+            });
         }
-        let steps: Vec<Turn> = log.steps.into_iter().map(|(_, turn)| turn).collect();
+        let steps: Vec<Turn> = log.steps.into_iter().map(|done| done.turn).collect();
         assert_eq!(steps, [press("By phone"), number("123")]);
     }
 

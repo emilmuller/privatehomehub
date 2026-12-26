@@ -207,8 +207,8 @@ pub async fn may_note(work: &Work, topic: &Topic, words: &[&str], size: usize) -
     match impersonal::in_the_way(&work.account, &work.talk.shown, &note).await? {
         None => Ok(()),
         Some(why) => Err(Failure(format!(
-            "This wasn't noted, because {why}. A page about a website only says how the site works, for everybody who \
-             uses it. Leave that out. What is about somebody belongs on a page about them"
+            "This wasn't noted, because {why}. A page about a website only says how the site works, for everyone who \
+             uses it. Leave that out. What is about someone belongs on a page about them"
         ))),
     }
 }

@@ -464,9 +464,10 @@ impl Account {
             self.end_sign_in(known.id).await?;
             return Ok(true);
         }
-        let waits = match (*progress.borrow(), self.hub.browsers.current(known.id).await) {
-            (Progress::Waits, Some(tab)) => tab.lock().await.address().await.ok(),
-            _ => None,
+        let has_waited = *progress.borrow() == Progress::Waits;
+        let waits = match self.hub.browsers.current(known.id).await.filter(|_| has_waited) {
+            Some(tab) => tab.lock().await.address().await.ok(),
+            None => None,
         };
         self.hub.browsers.close(known.id).await;
         if let Some(way) = known.way.clone() {

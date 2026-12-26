@@ -41,6 +41,8 @@ struct TakeOver {
     page: Option<Entity<OwnHands>>,
     is_busy: bool,
     trouble: Option<SharedString>,
+    /// The page that it is about.
+    trouble_at: SharedString,
     /// They want to know what to do when a website doesn't let them in.
     wants_help: bool,
 }
@@ -151,7 +153,16 @@ pub fn take_over(conversation: Uuid, call: Uuid, window: &mut Window, cx: &mut A
 
 impl TakeOver {
     fn new(whose: Whose, call: Option<Uuid>) -> Self {
-        Self { whose, call, looks: false, page: None, is_busy: false, trouble: None, wants_help: false }
+        Self {
+            whose,
+            call,
+            looks: false,
+            page: None,
+            is_busy: false,
+            trouble: None,
+            trouble_at: "".into(),
+            wants_help: false,
+        }
     }
 
     fn begin(address: String, why: Why, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -190,7 +201,15 @@ impl TakeOver {
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let page = cx.new(|cx| OwnHands::new(id, window, cx));
-        cx.observe(&page, |_, _, cx| cx.notify()).detach();
+        cx.observe(&page, |this, page, cx| {
+            // What went wrong on one page doesn't matter on the next.
+            let address = page.read(cx).page(cx).address();
+            if this.trouble_at != address {
+                (this.trouble, this.trouble_at) = (None, address);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(&page, window, |this, page, trouble: &Trouble, window, cx| {
             if this.is_busy {
                 return;
@@ -374,6 +393,38 @@ impl Render for TakeOver {
             let light = AssistantIcon::new("opens", px(22.)).working(self.trouble.is_none());
             div().absolute().inset_0().flex().items_center().justify_center().child(light)
         };
+        // On the page, so that the buttons stay where they are.
+        let on_page = |id: &'static str, notice: Notice, shuts: fn(&mut Self), cx: &Context<Self>| {
+            let shut =
+                Button::icon_only(id, Icon::Close, "Close").small().on_click(cx.listener(move |this, _, _, cx| {
+                    shuts(this);
+                    cx.notify();
+                }));
+            div()
+                .relative()
+                .occlude()
+                .rounded(style.metrics.card_radius)
+                .bg(c.flyout)
+                .border_1()
+                .border_color(c.flyout_border)
+                .shadow_lg()
+                .child(notice)
+                .child(div().absolute().top(px(6.)).right(px(6.)).child(shut))
+        };
+        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, title).text(words));
+        let trouble = trouble.map(|notice| on_page("shut-trouble", notice, |this| this.trouble = None, cx));
+        let help = self.wants_help.then(|| Notice::new(Tone::Info, "If you can't sign in").text(HELP));
+        let help = help.map(|notice| on_page("shut-help", notice, |this| this.wants_help = false, cx));
+        let notices = div()
+            .absolute()
+            .bottom(px(12.))
+            .left(px(12.))
+            .right(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(trouble)
+            .children(help);
         let signs_in = matches!(self.whose, Whose::Website(_)) && !self.looks;
         let link = Button::icon_only("copied-link", Icon::Link, "Open copied link").small();
         let link = signs_in.then(|| link.on_click(cx.listener(|this, _, window, cx| this.open_copied(window, cx))));
@@ -393,7 +444,8 @@ impl Render for TakeOver {
                     .w_full()
                     .bg(c.subtle_hover)
                     .children(self.page.clone())
-                    .when(!is_there, |this| this.child(waits())),
+                    .when(!is_there, |this| this.child(waits()))
+                    .child(notices),
             );
         let done = Button::new("done", "Done")
             .kind(Kind::Primary)
@@ -417,8 +469,6 @@ impl Render for TakeOver {
                     .child(div().flex_1().min_w_0().text_note(&style).text_color(c.text_secondary).child(about)),
             )
             .child(page)
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, title).text(words)))
-            .when(self.wants_help, |this| this.child(Notice::new(Tone::Info, "If you can't sign in").text(HELP)))
             .child(dialog_buttons(done, cancel, help, cx))
     }
 }
