@@ -685,6 +685,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
     ("POST", "/connectors/{id}/begin", &[], r#"{"port":47653}"#),
+    ("POST", "/packages/{id}/add", &[], r#"{"paths":["SKILL.md"],"audience":"private"}"#),
     ("PUT", "/places/{id}", &[], r#"{"audience":"home","name":"mine","address":"","latitude":1.0,"longitude":2.0}"#),
     (
         "POST",
@@ -1397,6 +1398,13 @@ impl Lived {
                 let (path, both) = (format!("/chats/{chat}/files/{}", file.id), format!("{chat} {}", file.id));
                 seen.add(path, "chats".into(), both.into());
             }
+        }
+        // The hub lists nowhere which skills somebody is looking at.
+        for (who, seen) in people.iter().zip(&mut seen) {
+            let skill = format!("---\nname: letters\ndescription: Writes letters\n---\nBegin with {}.", who.words[0]);
+            let package = who.session.open_package("SKILL.md", skill.into()).await.unwrap();
+            assert_eq!(package.skills[0].path, "SKILL.md");
+            seen.add(format!("/packages/{}", package.id), "packages".into(), serde_json::to_vec(&package).unwrap());
         }
         Self { hub, people, seen, talks, child, ways, asked, devices, _mail: mail }
     }

@@ -2,7 +2,10 @@
 
 use std::collections::HashSet;
 
-use hub_protocol::wiki::{SaveWikiPage, SavedWikiPage, WikiPage};
+use hub_protocol::{
+    wiki::{SaveWikiPage, SavedWikiPage, WikiPage},
+    wiki_data::only_code,
+};
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -66,11 +69,15 @@ impl Wiki {
         if change.text.len() > LONGEST {
             return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
-        let after = text::read(&change.text);
+        let mut after = text::read(&change.text);
+        if besides.is_some() {
+            after.iter_mut().for_each(|line| line.text = only_code(&line.text));
+        }
         if after.len() > MOST_LINES {
             return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
         let about = change.about.split_whitespace().collect::<Vec<_>>().join(" ");
+        let about = if besides.is_some() { only_code(&about) } else { about };
         let shown: HashSet<String> = match change.id {
             Some(page) => self.lines_of(page, Some(change.version as i32)).await?,
             None => Vec::new(),
@@ -340,8 +347,9 @@ impl Work<'_> {
             .collect();
         let rests_on_private = cites.iter().any(|cite| self.private_sources.contains(&cite.source));
         let still_says_it = before.is_some_and(|line| line.text == new.text) && cites.iter().any(is_theirs);
-        // A heading says nothing that somebody would have to know from somewhere.
-        if !still_says_it && heading(&new.text).is_none() {
+        // A heading says nothing that somebody would have to know from somewhere, and neither does the rule of a table.
+        let says_something = heading(&new.text).is_none() && new.text.contains(char::is_alphanumeric);
+        if !still_says_it && says_something {
             cites.retain(|cite| !is_theirs(cite));
             cites.push(Cited { source: self.hand, quote: String::new(), version: None });
             self.needs_hand = true;

@@ -134,4 +134,19 @@ fn private() -> Audience {
 pub struct AddedSkill {
     pub page: Uuid,
     pub name: String,
+    /// What this has changed.
+    #[serde(default)]
+    pub how: Adding,
+}
+
+/// Whoever adds something again from the same place gets the newer one, and no second page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Adding {
+    #[default]
+    New,
+    /// There was an older one. What people and the assistant have changed on its page stays.
+    Updated,
+    /// Nothing is different.
+    Same,
 }

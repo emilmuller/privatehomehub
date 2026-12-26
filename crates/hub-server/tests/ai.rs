@@ -5182,6 +5182,66 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
 }
 
 #[tokio::test]
+async fn the_person_allows_other_folders_when_it_needs_them() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    let there = TheirComputer::new(&owner).await;
+    // Each file in a folder that begins with a dot has to be allowed on its own.
+    let home = tempfile::Builder::new().prefix("home").tempdir().unwrap();
+    let other = home.path().canonicalize().unwrap().join("bills");
+    std::fs::create_dir_all(other.join("2026")).unwrap();
+    std::fs::write(other.join("may.csv"), "may,12").unwrap();
+    let path = other.to_string_lossy().into_owned();
+    let calls = path.clone();
+    model(&owner, 100_000, move |seen| {
+        let calls = &calls;
+        let write = |name: &str| call("write_file", json!({ "path": format!("{calls}/{name}"), "text": "june,3" }));
+        match seen.last().as_str() {
+            last if last.contains("Read") => call("read_file", json!({ "path": format!("{calls}/may.csv") })),
+            last if last.contains("List") => call("list_files", json!({ "path": format!("{calls}/2026") })),
+            last if last.contains("Write") => write("2026/june.csv"),
+            _ => say("Done."),
+        }
+    })
+    .await;
+    let ai = owner.ai();
+    let app = tokio::spawn(there.hands.clone().work());
+    let (_, id) = there.start(&ai, Freedom::Files).await;
+    let answered = async |says: &str, answer: Answer| {
+        ai.say(id, says).await.unwrap();
+        let details = until(&ai, id, "a question", asks).await;
+        let Some(WaitsFor::Approval { question, details: about, .. }) = &details.calls[0].waits_for else {
+            unreachable!()
+        };
+        ai.answer(details.calls[0].id, &answer).await.unwrap();
+        (question.clone(), about.clone(), until_idle(&ai, id).await)
+    };
+
+    let (question, about, details) = answered("Read", Answer::Deny { text: String::new() }).await;
+    assert!(question.starts_with("Read may.csv in “bills” on"), "{question}");
+    assert_eq!(about, format!("{path}/may.csv"));
+    assert!(!results(&details).last().unwrap().0.contains("may,12"));
+    let (.., details) = answered("Read", Answer::AllowInConversation).await;
+    assert!(results(&details).last().unwrap().0.contains("may,12"));
+    // What is in it is allowed as well, but only to look.
+    ai.say(id, "List").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert!(results(&details).last().unwrap().0.starts_with(&format!("[In {path}/2026]")));
+    let (question, about, details) = answered("Write", Answer::AllowOnce).await;
+    assert!(question.starts_with("Write june.csv in “2026” on") && about.ends_with("june,3"), "{question} {about}");
+    let file = other.join("2026/june.csv");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "june,3");
+
+    // The app knows where to undo it.
+    let changed = details.entries.iter().rev().find_map(|entry| match &entry.body {
+        EntryBody::Result { changed_on, .. } => Some(changed_on.clone()),
+        _ => None,
+    });
+    assert_eq!(changed.flatten().expect("where it was").folder, format!("{path}/2026"));
+    app.abort();
+}
+
+#[tokio::test]
 async fn nothing_on_a_computer_runs_twice_or_gets_lost() {
     let hub = TestHub::start().await;
     let owner = owner(&hub).await;
@@ -6833,7 +6893,17 @@ async fn it_finds_what_is_written_in_files() {
     assert!(one_too_many.contains(&format!("so open them next: {boiler}]")), "{one_too_many}");
     let refused = ask(&emil, "open", json!({ "what": [ids[2]], "find": "garanti" })).await;
     assert!(!refused.contains("hemmelighet"), "{refused}");
-    // And so does everything else that has an id, for whoever may see it.
+    // The name of a file is enough, but not of somebody else's private one.
+    assert_eq!(ask(&emil, "open", json!({ "what": ["scan-0917.pdf"] })).await, short);
+    let refused = ask(&emil, "open", json!({ "what": ["dagbok.txt"] })).await;
+    assert!(refused.contains("There is no page called “dagbok.txt”, and no file either"), "{refused}");
+    let own = emil.upload(&write("dagbok.txt", b"Emils egen"), Audience::Private, None, |_| {}).await.unwrap().id;
+    assert!(ask(&emil, "open", json!({ "what": ["dagbok.txt"] })).await.contains("Emils egen"));
+    let again = emil.upload(&write("dagbok.txt", b"Uke to"), Audience::Home, None, |_| {}).await.unwrap().id;
+    let both = ask(&emil, "open", json!({ "what": ["dagbok.txt"] })).await;
+    assert!(both.contains("There are 2 with this name"), "{both}");
+    assert!([own, again].iter().all(|id| both.contains(&id.to_string())) && !both.contains(&ids[2].to_string()));
+    // Everything else that has an id opens too, for whoever may see it.
     let memo = |of, text: &str| NewWikiMemo { of, text: text.into() };
     let paint = emil.add_wiki_memo(&memo(Audience::Home, "The hall is painted in Egg white")).await.unwrap().id;
     let gift = anna.add_wiki_memo(&memo(Audience::Private, "Emil gets a drill for his birthday")).await.unwrap().id;
