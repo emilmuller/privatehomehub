@@ -16,7 +16,6 @@ use hub_protocol::{
     },
 };
 use jiff::{SignedDuration, Timestamp};
-use jiff_sqlx::ToSqlx;
 use serde::Deserialize;
 use url::Url;
 use uuid::Uuid;
@@ -128,12 +127,12 @@ pub(crate) fn code(id: Uuid) -> String {
 fn body(request: &FeatureRequest, version: &str) -> String {
     let mut parts = Vec::new();
     if !request.missing.is_empty() {
-        parts.push(format!("**What's missing**\n\n{}", request.missing));
+        parts.push(format!("What's missing:\n{}", request.missing));
     }
     if !request.idea.is_empty() {
-        parts.push(format!("**How it could work**\n\n{}", request.idea));
+        parts.push(format!("How it could work:\n{}", request.idea));
     }
-    parts.push(format!("---\nPrivate Home Hub {version}, reference {}", code(request.id)));
+    parts.push(format!("Private Home Hub {version}, reference {}", code(request.id)));
     parts.join("\n\n")
 }
 
@@ -211,11 +210,9 @@ impl Features {
             Some(answer) => {
                 answer.split(|c: char| !c.is_ascii_digit()).filter_map(|number| number.parse().ok()).collect()
             }
-            None => issues
-                .iter()
-                .filter(|issue| is_alike(&issue.title, &request.title))
-                .map(|issue| issue.number)
-                .collect(),
+            None => {
+                issues.iter().filter(|issue| is_alike(&issue.title, &request.title)).map(|issue| issue.number).collect()
+            }
         };
         issues.retain(|issue| same.contains(&issue.number));
         issues.truncate(5);
@@ -244,8 +241,9 @@ impl Features {
             .bind(id)
             .execute(&mut *home.connection().await?)
             .await?;
-        let entry = Entry::hub(format!("feature:{id}"), format!("Opened GitHub with a feature request: {}", issue.title))
-            .sent("GitHub", format!("{}\n\n{}", issue.title, issue.body));
+        let entry =
+            Entry::hub(format!("feature:{id}"), format!("Opened GitHub with a feature request: {}", issue.title))
+                .sent("GitHub", format!("{}\n\n{}", issue.title, issue.body));
         self.0.setup.journal.write(owner(&kept.request, me), entry).await;
         self.0.look.notify_one();
         Ok(IssuePage { url })
@@ -287,9 +285,7 @@ impl Features {
                     }
                     Some(OnGitHub::Expected { since }) => expected.push((since, home.clone(), kept)),
                     // Whatever a person has decided stays.
-                    Some(OnGitHub::Issue { number, .. })
-                        if kept.found_by_hub || !kept.request.state.is_settled() =>
-                    {
+                    Some(OnGitHub::Issue { number, .. }) if kept.found_by_hub || !kept.request.state.is_settled() => {
                         followed.push((number, home.clone(), kept));
                     }
                     _ => {}
@@ -305,7 +301,8 @@ impl Features {
         let mut issues = self.issues(Some(since)).await?;
         let mut latest = None;
         for (since, home, kept) in expected {
-            match issues.extract_if(.., |issue| issue.is_about(&kept.request)).next() {
+            let issue = issues.extract_if(.., |issue| issue.is_about(&kept.request)).next();
+            match issue {
                 Some(issue) => {
                     follow(&home, kept.request.id, Some(issue.number)).await?;
                     followed.push((issue.number, home, kept));
@@ -442,7 +439,8 @@ mod tests {
         let request = request();
         let body = body(&request, "0.4.0");
         assert!(!body.contains("secret"), "{body}");
-        let page: Url = repository.new_issue(&NewIssue { title: request.title.clone(), body: body.clone() }).parse().unwrap();
+        let page: Url =
+            repository.new_issue(&NewIssue { title: request.title.clone(), body: body.clone() }).parse().unwrap();
         assert_eq!(page.path(), "/anna/homehub/issues/new");
         let filled: Vec<(String, String)> = page.query_pairs().into_owned().collect();
         assert_eq!(filled, [("title".into(), request.title.clone()), ("body".into(), body.clone())]);

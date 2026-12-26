@@ -132,5 +132,9 @@ fn open_chat(conversation: Uuid, cx: &mut App) {
 
 /// Shares it the way everything is shared.
 fn share(request: &FeatureRequest, window: &mut Window, cx: &mut App) {
-    hub_app::share(hub_app::ToShare::new(hub_client::protocol::homes::THINGS, request.id, request.title.clone()), window, cx);
+    hub_app::share(
+        hub_app::ToShare::new(hub_client::protocol::homes::THINGS, request.id, request.title.clone()),
+        window,
+        cx,
+    );
 }

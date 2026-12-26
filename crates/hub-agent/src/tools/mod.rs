@@ -635,13 +635,8 @@ const IN_A_FOLDER: &[&str] = &[
 
 /// What the AI may always do for an idea of its own besides reading. Nobody has asked for it, so everything else is up to
 /// [`Job::UNASKED`], and to how much of that people want.
-const FOR_IDEAS: &[&str] = &[
-    SUGGEST,
-    REPORT,
-    REQUEST_FEATURE,
-    <memory::Remember as Job>::NAME,
-    <script::RunScript as Job>::NAME,
-];
+const FOR_IDEAS: &[&str] =
+    &[SUGGEST, REPORT, REQUEST_FEATURE, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
 
 /// What is no change that people want to read about afterwards.
 const NO_DEEDS: &[&str] = &[

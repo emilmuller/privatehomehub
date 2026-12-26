@@ -49,7 +49,8 @@ impl Features {
                     format!("{}: {}. {}", char::from(letter), kept.request.title, kept.request.missing)
                 })
                 .collect();
-            let news: Vec<String> = (1..).zip(&version.news).map(|(number, line)| format!("{number}: {line}")).collect();
+            let news: Vec<String> =
+                (1..).zip(&version.news).map(|(number, line)| format!("{number}: {line}")).collect();
             let question = format!(
                 "<features>\n{}\n</features>\n\n<release_notes>\n{}\n</release_notes>\n\nWhich features are in it?",
                 requests.join("\n"),

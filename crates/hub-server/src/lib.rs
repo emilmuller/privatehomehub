@@ -519,7 +519,9 @@ impl Hub {
                 move |who, system, question| {
                     let agents = agents.clone();
                     let occasion = Occasion::new(Some(who.user), "feature requests", "Compared feature requests");
-                    Box::pin(async move { agents.ask_briefly_for((who.user, who.person), &occasion, system, question).await })
+                    Box::pin(async move {
+                        agents.ask_briefly_for((who.user, who.person), &occasion, system, question).await
+                    })
                 }
             }),
         });

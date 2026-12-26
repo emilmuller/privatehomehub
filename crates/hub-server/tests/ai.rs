@@ -4353,7 +4353,8 @@ async fn it_notes_what_is_missing() {
     let short: Vec<_> = requests.iter().map(|request| (request.title.as_str(), request.audience)).collect();
     assert_eq!(short, [("Water the plants", Audience::Private), ("Start the robot vacuum", Audience::Private)]);
     let me = Some(emil.me().await.unwrap().person.id);
-    let reasons: Vec<_> = requests[1].reasons.iter().map(|one| (one.words.as_str(), one.person, one.conversation)).collect();
+    let reasons: Vec<_> =
+        requests[1].reasons.iter().map(|one| (one.words.as_str(), one.person, one.conversation)).collect();
     assert_eq!(reasons, [("Clean the floor", me, Some(chats[1])), ("Start the vacuum", me, Some(chats[0]))]);
     // Nobody has said this one.
     assert_eq!((requests[0].reasons[0].person, requests[0].reasons[0].conversation), (None, Some(chats[2])));

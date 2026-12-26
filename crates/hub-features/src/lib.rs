@@ -205,15 +205,13 @@ pub async fn note(home: &Home, wish: Wish, same: Option<Uuid>) -> Result<Noted> 
     if there.is_none() {
         write(&mut tx, id, &edit).await?;
     }
-    sqlx::query(
-        "insert into feature_request_reasons (request, words, person, conversation) values ($1, $2, $3, $4)",
-    )
-    .bind(id)
-    .bind(short(&wish.words, EditFeature::LONGEST_TEXT))
-    .bind(wish.person.map(|(id, _)| id))
-    .bind(wish.conversation)
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("insert into feature_request_reasons (request, words, person, conversation) values ($1, $2, $3, $4)")
+        .bind(id)
+        .bind(short(&wish.words, EditFeature::LONGEST_TEXT))
+        .bind(wish.person.map(|(id, _)| id))
+        .bind(wish.conversation)
+        .execute(&mut *tx)
+        .await?;
     if there.is_some() {
         // So that the latest is on top.
         sqlx::query("update entities set updated_at = now() where id = $1").bind(id).execute(&mut *tx).await?;

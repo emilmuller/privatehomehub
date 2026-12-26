@@ -2,11 +2,9 @@
 //! there is up to people.
 
 use hub_features::{Known, Noted, Wish};
-use hub_home::Home;
 use hub_protocol::{Audience, features::FeatureState};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use uuid::Uuid;
 
 use super::{Failure, Job, Output, Place, Request, Work, sharing};
 use crate::{
@@ -87,7 +85,8 @@ impl Job for RequestFeature {
             _ if account.is_the_whole_home() => (Audience::Home, account.home.home.clone()),
             // The others in the chat may not live here, or never look at it. So it is for whoever said it.
             WorksFor::Chat(_) => {
-                let by = by.ok_or("Only someone who lives here can request a feature. Copy their words into because")?;
+                let by =
+                    by.ok_or("Only someone who lives here can request a feature. Copy their words into because")?;
                 (Audience::Private, account.groups.of_member(by).await?)
             }
             _ => {
@@ -141,7 +140,9 @@ fn is_built(known: &Known) -> String {
         answer => format!(": {answer}"),
     };
     match known.state.0 {
-        FeatureState::Coming => format!("Nothing to note: “{}” is built, and comes with the next update{answer}", known.title),
+        FeatureState::Coming => {
+            format!("Nothing to note: “{}” is built, and comes with the next update{answer}", known.title)
+        }
         _ => format!(
             "Nothing to note: “{}” is done{answer}. Look for it again. If it does not do what they want, note what is \
              still missing under another title",

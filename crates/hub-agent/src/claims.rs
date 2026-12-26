@@ -75,7 +75,9 @@ fn question(path: &[Entry]) -> Option<String> {
     let last = path.iter().rposition(|entry| matches!(entry.body, Body::Person { .. } | Body::Notice { .. }))?;
     let asked = match &path[last].body {
         Body::Person { content, .. } => text_of(content),
-        Body::Notice { text, .. } if [show::NOTHING_CHANGED, show::NOT_NOTED].iter().any(|told| text.starts_with(told)) => {
+        Body::Notice { text, .. }
+            if [show::NOTHING_CHANGED, show::NOT_NOTED].iter().any(|told| text.starts_with(told)) =>
+        {
             return None;
         }
         Body::Notice { text, .. } => text.clone(),

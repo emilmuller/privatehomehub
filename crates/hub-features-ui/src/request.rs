@@ -40,12 +40,7 @@ struct View {
 impl View {
     fn new(request: FeatureRequest, repository: Option<String>, cx: &mut Context<Self>) -> Self {
         let topics = &["entities", FEATURES, "feature_request_reasons"];
-        Loaded::follow(
-            cx,
-            topics,
-            |this: &mut Self| &mut this.all,
-            |session| async move { session.features().await },
-        );
+        Loaded::follow(cx, topics, |this: &mut Self| &mut this.all, |session| async move { session.features().await });
         Self { request, all: Loaded::Loading, repository }
     }
 
@@ -64,7 +59,8 @@ impl View {
             (_, None) => Some(reason.words.clone()),
         };
         // Nobody else can open the conversation.
-        let chat = reason.conversation.filter(|_| is_mine || self.request.audience == hub_client::protocol::Audience::Private);
+        let chat =
+            reason.conversation.filter(|_| is_mine || self.request.audience == hub_client::protocol::Audience::Private);
         let chat = chat.map(|chat| {
             Link::new(SharedString::from(format!("reason-{at}")), "Open chat", move |_, _, cx| open_chat(chat, cx))
         });
@@ -96,7 +92,10 @@ impl View {
                 let open = Button::new("open-issue", "Open").small().on_click(move |_, _, cx| open_address(&url, cx));
                 let unlink =
                     Button::new("unlink-issue", "Unlink").small().on_click(move |_, _, cx| unfollow(&unlinked, cx));
-                (format!("Issue #{number} in {repository}").into(), vec![unlink.into_any_element(), open.into_any_element()])
+                (
+                    format!("Issue #{number} in {repository}").into(),
+                    vec![unlink.into_any_element(), open.into_any_element()],
+                )
             }
             Some(OnGitHub::Expected { .. }) => {
                 let words = "Looking for the issue. This takes up to a minute after you create it on GitHub.";
@@ -111,7 +110,7 @@ impl View {
                 let create = Button::new("create-issue", "Create GitHub issue")
                     .small()
                     .on_click(move |_, window, cx| crate::issue::create(&request, home.clone(), window, cx));
-                (format!("Only in your home, not in {repository}").into(), vec![create.into_any_element()])
+                ("Not on GitHub".into(), vec![create.into_any_element()])
             }
         };
         part("GitHub", with_actions(words, actions, Icon::Globe, style, cx), style)
@@ -174,25 +173,26 @@ impl Render for View {
         // An issue that is there already can be opened also when this home has no project any more.
         let github = self.repository.as_deref().filter(|_| !is_settled || issue(&request).is_some());
         let github = github.map(|repository| self.github(repository, &style, cx));
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(div().text_subtitle(&style).child(request.title.clone()))
-                    .child(state),
-            )
-            .children(text("What's missing", &request.missing))
-            .children(text("How it could work", &request.idea))
-            .children((!reasons.is_empty()).then(|| {
-                part("Requested", div().flex().flex_col().gap(px(12.)).pt(px(4.)).children(reasons), &style)
-            }))
-            .child(part("Visible to", seen, &style))
-            .children(github);
+        let content =
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(18.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(div().text_subtitle(&style).child(request.title.clone()))
+                        .child(state),
+                )
+                .children(text("What's missing", &request.missing))
+                .children(text("How it could work", &request.idea))
+                .children((!reasons.is_empty()).then(|| {
+                    part("Requested", div().flex().flex_col().gap(px(12.)).pt(px(4.)).children(reasons), &style)
+                }))
+                .child(part("Visible to", seen, &style))
+                .children(github);
 
         let (deleted, edited, settled, asked) = (request.clone(), request.clone(), request.clone(), request.clone());
         let delete = Button::new("delete", "Delete").on_click(move |_, window, cx| {
@@ -210,16 +210,11 @@ impl Render for View {
             close_dialog(window, cx);
         });
         let main = if is_settled { None } else { Some(ask) };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(dialog_content(content, window, cx))
-            .child(dialog_buttons(
-                div().flex().gap(px(8.)).child(mark).children(main),
-                edit,
-                Some(delete.into_any_element()),
-                cx,
-            ))
+        div().flex().flex_col().gap(px(12.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
+            div().flex().gap(px(8.)).child(mark).children(main),
+            edit,
+            Some(delete.into_any_element()),
+            cx,
+        ))
     }
 }

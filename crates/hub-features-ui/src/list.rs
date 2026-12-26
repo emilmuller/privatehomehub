@@ -33,12 +33,7 @@ enum Does {
 impl Requests {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let topics = &["entities", FEATURES, "feature_request_reasons"];
-        Loaded::follow(
-            cx,
-            topics,
-            |this: &mut Self| &mut this.all,
-            |session| async move { session.features().await },
-        );
+        Loaded::follow(cx, topics, |this: &mut Self| &mut this.all, |session| async move { session.features().await });
         Self { all: Loaded::Loading, shows_all: false, shows_settled: false }
     }
 
@@ -68,6 +63,7 @@ impl Requests {
         all.push((Does::Delete, Picked::from("Delete").icon(Icon::Delete)));
         let (does, options): (Vec<_>, Vec<_>) = all.into_iter().unzip();
         let button = Button::icon_only(name("more", request.id), Icon::More, format!("Options for {}", request.title));
+        let id = name("more-menu", request.id);
         let (request, repository) = (request.clone(), repository.map(str::to_owned));
         let pick = move |index: usize, window: &mut Window, cx: &mut App| match does[index] {
             Does::Open => open(&request, repository.clone(), window, cx),
@@ -83,7 +79,7 @@ impl Requests {
             Does::Settle(state) => settle(&request, state, cx),
             Does::Delete => delete(&request, cx),
         };
-        menu(name("more-menu", request.id), button, Anchor::TopRight, options, pick).into_any_element()
+        menu(id, button, Anchor::TopRight, options, pick).into_any_element()
     }
 
     fn line(at: usize, request: &FeatureRequest, repository: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
@@ -152,8 +148,7 @@ impl Requests {
         let repository = features.repository.as_deref();
         let few = if self.shows_all { open.len() } else { FEW };
         let shown = open.iter().take(few).chain(settled.iter().filter(|_| self.shows_settled));
-        let lines: Vec<_> =
-            shown.enumerate().map(|(at, request)| Self::line(at, request, repository, cx)).collect();
+        let lines: Vec<_> = shown.enumerate().map(|(at, request)| Self::line(at, request, repository, cx)).collect();
         let none = lines.is_empty().then(|| {
             let words = "When your assistant can't do something yet, it adds it here so that it can be built. You can add \
                          requests, too.";
@@ -196,7 +191,8 @@ impl Render for Requests {
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let add = Button::new("add-feature", "New request").icon(Icon::Add).on_click(|_, window, cx| form::add(window, cx));
+        let add =
+            Button::new("add-feature", "New request").icon(Icon::Add).on_click(|_, window, cx| form::add(window, cx));
         let head = div()
             .relative()
             .flex()

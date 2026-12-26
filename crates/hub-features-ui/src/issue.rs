@@ -65,7 +65,17 @@ impl Issue {
             });
         })
         .detach();
-        Self { id, repository, title, body, private: vec![], similar: None, is_there: false, busy: false, trouble: None }
+        Self {
+            id,
+            repository,
+            title,
+            body,
+            private: vec![],
+            similar: None,
+            is_there: false,
+            busy: false,
+            trouble: None,
+        }
     }
 
     fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {

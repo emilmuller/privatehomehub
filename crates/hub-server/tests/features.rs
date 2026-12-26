@@ -110,7 +110,8 @@ async fn a_person_takes_it_to_github_and_hears_when_it_is_built() {
     })
     .await;
     let emil = owner(&hub).await;
-    let home = Location { address: "Storgata 12, 0155 Oslo, Norway".into(), latitude: 59.9, longitude: 10.7, country: None };
+    let home =
+        Location { address: "Storgata 12, 0155 Oslo, Norway".into(), latitude: 59.9, longitude: 10.7, country: None };
     emil.set_location(&home).await.unwrap();
     assert_eq!(emil.features().await.unwrap().repository.as_deref(), Some("anna/homehub"));
     let request = emil.add_feature(&vacuum(Audience::Private)).await.unwrap();

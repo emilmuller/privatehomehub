@@ -40,7 +40,8 @@ pub fn nothing_changed() -> String {
 }
 
 /// Goes before what the AI should do about it.
-pub const NOT_NOTED: &str = "This answer says that something can't be done here, but no feature request was added for it.";
+pub const NOT_NOTED: &str =
+    "This answer says that something can't be done here, but no feature request was added for it.";
 
 /// How the AI hears that it left out to write down what is missing.
 pub fn not_noted() -> String {

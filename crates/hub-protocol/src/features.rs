@@ -64,8 +64,13 @@ pub struct Reason {
 #[serde(rename_all = "snake_case", tag = "is")]
 pub enum OnGitHub {
     /// Somebody went to GitHub with it. Only they know whether they created the issue there, and the hub is looking for it.
-    Expected { since: Timestamp },
-    Issue { number: u64, url: String },
+    Expected {
+        since: Timestamp,
+    },
+    Issue {
+        number: u64,
+        url: String,
+    },
 }
 
 /// Everything that whoever is signed in may see, and where it can go.
@@ -238,15 +243,14 @@ mod tests {
     fn private_details_are_found() {
         let known = [("Leo", PrivateKind::Name), ("Storgata", PrivateKind::Address)]
             .map(|(word, is)| PrivateWord { word: word.into(), is });
-        let found = |text: &str| -> Vec<String> {
-            private_in(text, &known).into_iter().map(|private| private.word).collect()
-        };
+        let found =
+            |text: &str| -> Vec<String> { private_in(text, &known).into_iter().map(|private| private.word).collect() };
         assert_eq!(found("Let leo's alarm ring in Storgata 12"), ["Leo", "Storgata"]);
         assert!(found("Leopards and galileo").is_empty());
-        assert_eq!(found("Write to (anna.b@post.example). Or call +45 20 12 34 56!"), [
-            "anna.b@post.example",
-            "+45 20 12 34 56"
-        ]);
+        assert_eq!(
+            found("Write to (anna.b@post.example). Or call +45 20 12 34 56!"),
+            ["anna.b@post.example", "+45 20 12 34 56"]
+        );
         assert!(found("Since 2026-12-26, in version 0.4.0, 1000 photos at @home").is_empty());
         assert_eq!(found("Æøå 20123456, Leo"), ["20123456", "Leo"]);
     }

@@ -44,7 +44,7 @@ impl Lookout for Features {
 
     fn press<'a>(&'a self, asked: &'a Asked, _: &'a Notice, with: &'a Value) -> Answer<'a, Pressed> {
         Box::pin(async {
-            let NotYet { still_open, .. } = NotYet::deserialize(with).map_err(|error| error.to_string())?;
+            let NotYet { still_open, .. } = serde_json::from_value(with.clone()).map_err(|error| error.to_string())?;
             let opened = self.settle(asking(asked), still_open, FeatureState::Open).await;
             let request = opened.map_err(|error| error.to_string())?;
             Ok(Pressed { said: Some(format!("“{}” is open again", request.title)), back: Some(with.clone()) })
@@ -53,7 +53,8 @@ impl Lookout for Features {
 
     fn take_back<'a>(&'a self, asked: &'a Asked, with: &'a Value) -> Answer<'a, ()> {
         Box::pin(async {
-            let NotYet { still_open, answer } = NotYet::deserialize(with).map_err(|error| error.to_string())?;
+            let NotYet { still_open, answer } =
+                serde_json::from_value(with.clone()).map_err(|error| error.to_string())?;
             let (home, _) = self.find(asking(asked), still_open).await.map_err(|error| error.to_string())?;
             settle(&home, still_open, FeatureState::Done, Some(&answer)).await.map_err(|error| error.to_string())
         })

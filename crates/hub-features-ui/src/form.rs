@@ -12,8 +12,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Kind, LongField, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_one_beside,
-    smooth,
+    ActiveStyle, Button, Field, Kind, LongField, Notice, StyledText, Tone, close_dialog, dialog_buttons,
+    open_one_beside, smooth,
 };
 
 /// Asks for a new one.
