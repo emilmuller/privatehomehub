@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, passkey::export_key};
-use hub_passkey::{Ask, Authenticator, Error as Trouble, KeptBy, New};
+use hub_passkey::{Ask, Authenticator, Error as Trouble, KeptBy, New, Verifies};
 use hub_protocol::{
     Bytes, HubKey, SignedIn,
     passkeys::{
@@ -47,7 +47,7 @@ impl Session {
                 // The hub is not asked here, so it does not matter what gets signed.
                 None => {
                     let only = [created.credential_id.clone()];
-                    let ask = Ask { rp_id: RP_ID, client_data: &signed, only: &only, secret_for: SECRET_FOR };
+                    let ask = Ask { rp_id: RP_ID, client_data: &signed, only: &only, secret_for: Some(SECRET_FOR), verifies: Verifies::Required };
                     keeper.ask(&ask)?.secret.ok_or(Trouble::NoSecret)?
                 }
             };
@@ -106,7 +106,7 @@ impl Hub {
         let client_data = client_data("webauthn.get", &started.challenge, &self.key());
         let signed = client_data.clone();
         let answer = with_person(move || {
-            keeper.ask(&Ask { rp_id: RP_ID, client_data: &signed, only: &only, secret_for: SECRET_FOR })
+            keeper.ask(&Ask { rp_id: RP_ID, client_data: &signed, only: &only, secret_for: Some(SECRET_FOR), verifies: Verifies::Required })
         })
         .await?;
         let person = answer.user.and_then(|user| Uuid::from_slice(&user).ok()).or(who).ok_or(Error::NoPasskey)?;

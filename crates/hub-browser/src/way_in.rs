@@ -9,7 +9,7 @@
 //! so whoever keeps them encrypts them.
 
 use std::{
-    sync::{Arc, Weak},
+    sync::{Arc, Weak, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -24,6 +24,7 @@ use crate::{
     BrowserError, Result,
     cdp::Connection,
     keys::Key,
+    passkeys,
     tab::{SCRIPT, Tab},
     view::{Press, Shown, Sight},
 };
@@ -45,11 +46,28 @@ const PATIENCE: Duration = Duration::from_millis(2500);
 const HANDS_OFF: Duration = Duration::from_secs(2);
 /// Nobody needs more to sign in.
 const MOST_STEPS: usize = 60;
+/// A page that goes on by itself, so long after anybody has done something there, has waited for something else.
+const WAITED: Duration = Duration::from_secs(4);
+/// So many pages of a website are remembered.
+const MOST_PAGES: usize = 12;
+/// Something that keeps programs out.
+const CHECK: &str = "check";
+const PASSKEY: &str = "passkey";
 
 /// How somebody signs in on a website.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct WayIn {
     pub steps: Vec<Turn>,
+    /// The pages that wait until they have done something elsewhere, such as in an app or with a link from an email.
+    /// Without what comes after `?`.
+    #[serde(default)]
+    pub waits: Vec<String>,
+    /// The pages on which they have been as soon as they were in.
+    #[serde(default)]
+    pub ends: Vec<String>,
+    /// The last time, the hub got in without them.
+    #[serde(default)]
+    pub goes_alone: bool,
 }
 
 /// One step of it.
@@ -57,7 +75,8 @@ pub struct WayIn {
 pub struct Turn {
     /// The website that the page or the frame is from, such as `login.example.com`. It is only done there.
     pub host: String,
-    /// What it is used on, such as `button`, and what stands on that.
+    /// What it is used on, such as `button`, and what stands on that. A `pad` has keys for a password, and a `check` is
+    /// there to keep programs out.
     pub kind: String,
     pub name: String,
     /// What the page itself calls it. Can be empty.
@@ -90,13 +109,20 @@ impl Turn {
     fn sends(&self) -> bool {
         matches!(self.does, Does::Press | Does::Enter)
     }
+
+    /// Whether it is the same step, although they may enter something else. Who writes in a field and presses Enter there
+    /// does two.
+    fn is_same(&self, other: &Self) -> bool {
+        self.is_same_place(other) && self.sends() == other.sends()
+    }
 }
 
 impl WayIn {
     /// Where somebody proves who they are, such as `bankid.no`, if that is not on one of these websites themselves.
     pub fn through(&self, sites: &[String]) -> Vec<String> {
         let mut through = Vec::new();
-        for site in self.steps.iter().filter_map(|turn| hub_sites::site(&format!("https://{}", turn.host))) {
+        let turns = self.steps.iter().filter(|turn| turn.kind != CHECK);
+        for site in turns.filter_map(|turn| hub_sites::site(&format!("https://{}", turn.host))) {
             if !sites.contains(&site) && !through.contains(&site) {
                 through.push(site);
             }
@@ -109,29 +135,27 @@ impl WayIn {
         self.steps.iter().any(|turn| turn.does == Does::Theirs)
     }
 
-    /// Without what somebody did after they were in.
-    fn only_in(mut self, sites: &[String]) -> Self {
-        let is_out = |turn: &Turn| {
-            turn.does == Does::Theirs
-                || hub_sites::site(&format!("https://{}", turn.host)).is_none_or(|site| !sites.contains(&site))
-        };
-        if let Some(last) = self.steps.iter().rposition(is_out) {
-            let sends = self.steps.get(last + 1).is_some_and(|next| next.sends() && next.host == self.steps[last].host);
-            self.steps.truncate(last + 1 + usize::from(sends));
-        }
-        self
-    }
-
     /// What to know from now on, after somebody has signed in this way. `before` is what was known until now.
     fn learned(self, before: Option<&Self>, sites: &[String]) -> Self {
         let Some(before) = before else { return self };
+        // The newest ones first. An address that is another one each time doesn't push the others out for long.
+        let both = |new: &[String], old: &[String]| {
+            let old = old.iter().filter(|page| !new.iter().any(|new| is_same_page(new, page)));
+            new.iter().chain(old).take(MOST_PAGES).cloned().collect()
+        };
+        let (waits, ends) = (both(&self.waits, &before.waits), both(&self.ends, &before.ends));
+        let goes_alone = self.goes_alone;
+        Self { waits, ends, goes_alone, ..self.learned_steps(before, sites) }
+    }
+
+    fn learned_steps(self, before: &Self, sites: &[String]) -> Self {
         // They have only looked around, and were signed in already.
-        if self.asks() < before.asks() && self.through(sites).is_empty() {
+        if self.steps.is_empty() || self.asks() < before.asks() && self.through(sites).is_empty() {
             return before.clone();
         }
         // Where they are still known, a website asks for less than it will the next time.
         let mut all = before.steps.iter();
-        if self.steps.iter().all(|turn| all.any(|old| old.is_same_place(turn))) {
+        if self.steps.iter().all(|turn| all.any(|old| old.is_same(turn))) {
             return self.steps.iter().fold(before.clone(), |mut way, turn| {
                 way.update(turn);
                 way
@@ -145,7 +169,7 @@ impl WayIn {
     }
 
     fn update(&mut self, turn: &Turn) {
-        let Some(old) = self.steps.iter_mut().find(|old| old.is_same_place(turn)) else { return };
+        let Some(old) = self.steps.iter_mut().find(|old| old.is_same(turn)) else { return };
         old.does = if is_never_the_same(old, turn) { Does::Theirs } else { turn.does.clone() };
     }
 }
@@ -184,45 +208,96 @@ struct Told {
     address: String,
     /// What there is to use on the page, the first time that something is used there.
     things: Option<Vec<(String, String)>>,
+    /// It says who they are, or it is a code. Nobody can tell from the page.
+    #[serde(default)]
+    is_unsure: bool,
 }
 
-/// The steps so far, and where each of them happened.
+/// What has happened so far.
 #[derive(Default)]
-struct Log(Vec<(String, Turn)>);
+struct Log {
+    /// With where each of them happened.
+    steps: Vec<(String, Turn)>,
+    waits: Vec<String>,
+    /// Where they are now.
+    page: String,
+    /// They had to do something, on the page or elsewhere.
+    needs_them: bool,
+}
 
 impl Log {
     fn add(&mut self, told: Told) {
-        let Told { step, address, things } = told;
+        let Told { mut step, address, things, is_unsure } = told;
+        // People say who they are first, and prove it after that.
+        let says_something = |turn: &Turn| matches!(turn.does, Does::Fill(_) | Does::Theirs);
+        let is_first = !self.steps.iter().any(|(_, turn)| says_something(turn) && !turn.is_same(&step));
+        if is_unsure && !is_first {
+            step.does = Does::Theirs;
+        }
         if let Some(things) = things {
             // They are back where they were before, such as after a wrong password. What came of it doesn't matter.
             let is_first = |(place, turn): &(String, Turn)| {
                 *place == address && things.iter().any(|(kind, name)| *kind == turn.kind && *name == turn.name)
             };
-            let first = self.0.iter().position(|(place, _)| *place == address);
-            if let Some(at) = first.filter(|at| is_first(&self.0[*at])) {
-                self.0.truncate(at);
+            let first = self.steps.iter().position(|(place, _)| *place == address);
+            if let Some(at) = first.filter(|at| is_first(&self.steps[*at])) {
+                self.steps.truncate(at);
             }
         }
-        // The same without another page. Who enters something once more begins there anew.
+        // The same without another page.
         if !step.sends()
-            && let Some(at) =
-                self.0.iter().position(|(place, turn)| *place == address && turn.is_same_place(&step) && !turn.sends())
+            && let Some(at) = self.steps.iter().position(|(place, turn)| *place == address && turn.is_same(&step))
         {
-            self.0.truncate(at);
+            // They only correct it before they send it off. Otherwise they begin there anew.
+            if self.steps[at..].iter().all(|(place, turn)| *place == address && !turn.sends()) {
+                self.steps[at].1 = step;
+                return;
+            }
+            self.steps.truncate(at);
         }
-        if self.0.len() < MOST_STEPS {
-            self.0.push((address, step));
+        if self.steps.len() < MOST_STEPS {
+            self.steps.push((address, step));
         }
+    }
+
+    /// Without what somebody did after they were in.
+    fn way(self, sites: &[String]) -> WayIn {
+        let mut steps = self.steps;
+        let is_elsewhere =
+            |host: &str| hub_sites::site(&format!("https://{host}")).is_none_or(|site| !sites.contains(&site));
+        let is_out = |(_, turn): &(String, Turn)| turn.does == Does::Theirs || is_elsewhere(&turn.host);
+        let mut end = self.page;
+        if let Some(last) = steps.iter().rposition(is_out) {
+            // What sends off the last thing they have entered is on the same page, and a check is in a frame of its own.
+            let (place, turn) = &steps[last];
+            let sends = steps.get(last + 1).is_some_and(|(next_place, next)| {
+                next.sends()
+                    && turn.kind != PASSKEY
+                    && (turn.kind == CHECK || next_place == place && next.host == turn.host)
+            });
+            // Where they went on was the first page that they have seen.
+            if let Some((place, _)) = steps.split_off(last + 1 + usize::from(sends)).first() {
+                end = page_of(place);
+            }
+        }
+        let steps = steps.into_iter().map(|(_, turn)| turn).collect();
+        let mut waits = self.waits;
+        // The first page can be slow, and the same one as when they are in.
+        waits.retain(|page| !is_same_page(page, &end));
+        let ends = if is_elsewhere(&end) { vec![] } else { vec![end] };
+        WayIn { steps, waits, ends, goes_alone: !self.needs_them }
     }
 }
 
 /// What a page or a frame has for the steps that are left.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 struct Look {
     address: String,
     found: Vec<Option<Found>>,
-    /// Whether there is a field for a password or a code, or for a password for sure.
+    /// Whether there is a field for a password or a code, one in which nothing is entered, or one for a password for sure.
     asks: bool,
+    #[serde(default)]
+    is_open: bool,
     wants_password: bool,
     /// For how long nothing has moved, in milliseconds.
     rests: f64,
@@ -239,6 +314,8 @@ struct Found {
 /// Where somebody is on the way that is known, and what comes next.
 struct Course {
     way: Vec<Turn>,
+    waits: Vec<String>,
+    ends: Vec<String>,
     sites: Vec<String>,
     /// The first step that is not done.
     at: usize,
@@ -262,7 +339,7 @@ enum Next {
 
 impl Course {
     fn new(way: WayIn, sites: Vec<String>) -> Self {
-        Self { way: way.steps, sites, at: 0, left: None, lost: None }
+        Self { way: way.steps, waits: way.waits, ends: way.ends, sites, at: 0, left: None, lost: None }
     }
 
     fn is_home(&self, address: &str) -> bool {
@@ -300,19 +377,29 @@ impl Course {
             }
             return if is_off { Next::Unclear } else { Next::Do { step, on } };
         }
+        let lost = self.lost.get_or_insert_with(Instant::now).elapsed();
+        // Some pages count the seconds and never rest.
+        let is_calm = rests || lost > 2 * PATIENCE;
         let asks = looks.iter().any(|look| look.asks);
+        if asks {
+            return if is_calm { Next::Nothing(Progress::Theirs) } else { Next::Unclear };
+        }
+        if self.waits.iter().any(|waits| is_same_page(waits, &page.address)) {
+            return if is_calm { Next::Nothing(Progress::Waits) } else { Next::Unclear };
+        }
         // Nothing that belongs to signing in is there any more.
-        if page.rests >= ARRIVED && self.is_home(&page.address) && !asks && !self.is_known(looks) {
-            return Next::Nothing(Progress::Done);
+        if self.is_home(&page.address) && !self.is_known(looks) {
+            // Websites can also wait for something on a page of their own.
+            let is_end = self.ends.is_empty() || self.ends.iter().any(|end| is_same_page(end, &page.address));
+            if is_end || page.rests < ARRIVED {
+                return if page.rests >= ARRIVED { Next::Nothing(Progress::Done) } else { Next::Unclear };
+            }
         }
-        let lost = *self.lost.get_or_insert_with(Instant::now);
-        if asks && rests {
-            return Next::Nothing(Progress::Theirs);
+        if !is_calm || self.at < self.way.len() && lost < PATIENCE {
+            return Next::Unclear;
         }
-        if self.at >= self.way.len() || lost.elapsed() > PATIENCE {
-            return Next::Nothing(Progress::Waits);
-        }
-        Next::Unclear
+        let is_open = looks.iter().any(|look| look.is_open);
+        Next::Nothing(if is_open { Progress::Theirs } else { Progress::Waits })
     }
 
     /// Whether any step of the way in is there, also an earlier one.
@@ -323,6 +410,22 @@ impl Course {
     fn did(&mut self, step: usize) {
         (self.at, self.lost) = (step + 1, None);
     }
+}
+
+/// Where a page is, without what comes after `?`.
+fn page_of(address: &str) -> String {
+    let address = address.split_once("://").map_or(address, |(_, rest)| rest);
+    address.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').to_owned()
+}
+
+/// Whether an address is the one of this page. Many have a number in them that is another each time.
+fn is_same_page(page: &str, address: &str) -> bool {
+    let address = page_of(address);
+    let has_number = |part: &str| part.contains(|sign: char| sign.is_ascii_digit());
+    let is_same = |(one, other): (&str, &str)| one == other || has_number(one) && has_number(other);
+    page.split('/').count() == address.split('/').count()
+        && page.split('/').next() == address.split('/').next()
+        && page.split('/').zip(address.split('/')).all(is_same)
 }
 
 /// A page or a frame that is listened to.
@@ -358,7 +461,8 @@ impl Usher {
         let known = known.filter(|way| !way.steps.is_empty());
         let (its, way) = (log.clone(), known.clone().filter(|_| goes));
         let task = tokio::spawn(async move {
-            let mut walk = Walk { events: connection.events(), connection, shown, tab, log: its, places: vec![] };
+            let mut walk =
+                Walk { events: connection.events(), connection, shown, tab, log: its, places: vec![], page: None };
             if let Err(error) = walk.all(way).await {
                 tracing::info!("Nobody helps with this sign-in any more: {error}");
                 walk.say(Progress::ByHand);
@@ -371,9 +475,9 @@ impl Usher {
     pub async fn end(self, sites: &[String]) -> Option<WayIn> {
         // What was done last may still be on its way.
         tokio::time::sleep(Duration::from_millis(50)).await;
-        let steps = std::mem::take(&mut *self.log.lock().await).0;
-        let way = WayIn { steps: steps.into_iter().map(|(_, turn)| turn).collect() }.only_in(sites);
-        if way.steps.is_empty() { self.known.clone() } else { Some(way.learned(self.known.as_ref(), sites)) }
+        let way = std::mem::take(&mut *self.log.lock().await).way(sites);
+        let is_empty = way.steps.is_empty() && self.known.is_none();
+        (!is_empty).then(|| way.learned(self.known.as_ref(), sites))
     }
 }
 
@@ -392,6 +496,8 @@ struct Walk {
     tab: Weak<Mutex<Tab>>,
     log: Arc<Mutex<Log>>,
     places: Vec<Place>,
+    /// The page in front, and since when nobody has done anything there.
+    page: Option<(String, Instant)>,
 }
 
 impl Walk {
@@ -399,12 +505,17 @@ impl Walk {
         let sites = self.tab()?.lock().await.sites().to_vec();
         let mut course = way.map(|way| Course::new(way, sites));
         self.say(if course.is_some() { Progress::Goes } else { Progress::ByHand });
+        self.log.lock().await.needs_them = course.is_none();
         let mut ticks = tokio::time::interval(LOOK);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 event = self.events.recv() => match event {
                     Ok(event) if event.method == crate::cdp::GONE => return Err(BrowserError::Gone),
+                    Ok(event) if event.method == "Runtime.bindingCalled" && event.params["name"] == passkeys::ASKS => {
+                        // It may be gone already.
+                        let _ = self.ask_for_passkey(&event).await;
+                    }
                     Ok(event) if event.method == "Runtime.bindingCalled" => self.hear(&event).await,
                     Err(broadcast::error::RecvError::Closed) => return Err(BrowserError::Gone),
                     _ => {}
@@ -428,9 +539,49 @@ impl Walk {
             return;
         }
         match serde_json::from_str(event.params["payload"].as_str().unwrap_or_default()) {
-            Ok(told) => self.log.lock().await.add(told),
+            Ok(told) => {
+                let mut log = self.log.lock().await;
+                log.needs_them |= self.shown.is_used(HANDS_OFF);
+                log.add(told);
+            }
             Err(error) => tracing::warn!("A step of a sign-in can't be read: {error}"),
         }
+    }
+
+    /// The page wants a passkey, which somebody has to ask the person for.
+    async fn ask_for_passkey(&self, event: &crate::cdp::Event) -> Result<()> {
+        let page = self.places.first().ok_or(BrowserError::Gone)?;
+        if event.session.as_ref() != Some(&page.session) || !self.shown.has_passkeys.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let context = &event.params["executionContextId"];
+        // No page can change what this says.
+        let origin = json!({ "expression": "location.origin", "contextId": context, "returnByValue": true });
+        let origin = self.connection.call(Some(&page.session), "Runtime.evaluate", origin).await?;
+        let origin = origin["result"]["value"].as_str().unwrap_or_default();
+        let payload = event.params["payload"].as_str().unwrap_or_default();
+        let Some(waiting) = passkeys::read(payload, origin, &page.session, context) else {
+            tracing::info!("A page has asked for a passkey of another website");
+            return Ok(());
+        };
+        let host = origin.split_once("://").map_or(origin, |(_, host)| host).to_owned();
+        let step = Turn {
+            host: host.split(':').next().unwrap_or_default().into(),
+            kind: PASSKEY.into(),
+            name: String::new(),
+            mark: String::new(),
+            nth: 0,
+            does: Does::Theirs,
+        };
+        let mut log = self.log.lock().await;
+        let address = log.page.clone();
+        log.needs_them = true;
+        log.add(Told { step, address, things: None, is_unsure: false });
+        drop(log);
+        let ask = waiting.ask.clone();
+        *self.shown.waits_for_passkey() = Some(waiting);
+        let _ = self.shown.sights.send(Sight::Passkey(ask));
+        Ok(())
     }
 
     fn say(&self, progress: Progress) {
@@ -445,10 +596,15 @@ impl Walk {
     }
 
     async fn look(&mut self, course: Option<&mut Course>) -> Result<()> {
-        let targets = self.tab()?.lock().await.in_front().await?;
+        let targets = {
+            let tab = self.tab()?;
+            let mut tab = tab.lock().await;
+            // Websites open windows to sign in, and close them again.
+            tab.follow().await?;
+            tab.in_front().await?
+        };
         self.listen_to(targets).await;
-        let Some(course) = course else { return Ok(()) };
-        let steps = serde_json::to_string(&course.way).unwrap_or_default();
+        let steps = serde_json::to_string(course.as_ref().map_or(&[][..], |course| &course.way)).unwrap_or_default();
         let mut looks = Vec::new();
         for place in &self.places {
             let look = self.ask(place, &format!("__hub.way.look({steps})")).await;
@@ -458,17 +614,21 @@ impl Walk {
                 Ok(look) => looks.push(look),
                 // Without the page itself there is nothing to go by.
                 Err(error) if looks.is_empty() => return Err(error),
-                Err(_) => looks.push(Look {
-                    address: String::new(),
-                    found: vec![],
-                    asks: false,
-                    wants_password: false,
-                    rests: 0.,
-                }),
+                Err(_) => looks.push(Look::default()),
             }
         }
+        let Some(page) = looks.first() else { return Ok(()) };
+        self.arrives(page_of(&page.address)).await;
+        let Some(course) = course else { return Ok(()) };
+        if self.shown.waits_for_passkey().is_some() {
+            self.say(Progress::Theirs);
+            return Ok(());
+        }
         match course.next(&looks, self.shown.is_used(HANDS_OFF)) {
-            Next::Nothing(progress) => self.say(progress),
+            Next::Nothing(progress) => {
+                self.log.lock().await.needs_them |= matches!(progress, Progress::Theirs | Progress::Waits);
+                self.say(progress);
+            }
             Next::Unclear => {}
             Next::Do { step, on } => {
                 self.say(Progress::Goes);
@@ -478,11 +638,37 @@ impl Walk {
                     && !found.is_done
                 {
                     self.act(&course.way[step], &place, found.number).await?;
+                    self.page.iter_mut().for_each(|(_, since)| *since = Instant::now());
                 }
                 course.did(step);
             }
         }
         Ok(())
+    }
+
+    /// Notes which pages wait for something that they do elsewhere.
+    async fn arrives(&mut self, now: String) {
+        let Some((page, since)) = &mut self.page else {
+            self.page = Some((now, Instant::now()));
+            return;
+        };
+        if self.shown.is_used(since.elapsed()) {
+            *since = Instant::now();
+        }
+        if *page == now {
+            return;
+        }
+        // Nobody waits there any more.
+        self.shown.waits_for_passkey().take();
+        let mut log = self.log.lock().await;
+        let was = std::mem::replace(page, now.clone());
+        // With a link from an email, they go on where the page could not.
+        let has_waited = self.shown.takes_link() || since.elapsed() > WAITED;
+        if has_waited && !was.is_empty() && !log.waits.contains(&was) {
+            log.waits.push(was);
+        }
+        log.needs_them |= has_waited;
+        (log.page, *since) = (now, Instant::now());
     }
 
     /// Hears what is done on the page in front and in its frames from now on.
@@ -509,6 +695,7 @@ impl Walk {
         self.connection.call(on, "Runtime.enable", json!({})).await?;
         let tell = json!({ "name": TELL, "executionContextName": "hub" });
         self.connection.call(on, "Runtime.addBinding", tell).await?;
+        self.connection.call(on, "Runtime.addBinding", json!({ "name": passkeys::ASKS })).await?;
         let notes = json!({
             "source": format!("{SCRIPT}\n{NOTES}\n__hub.way.record({TELL});"), "worldName": "hub", "runImmediately": true,
         });
@@ -564,16 +751,21 @@ mod tests {
         Turn { host: host.into(), kind: kind.into(), name: name.into(), mark: String::new(), nth: 0, does }
     }
 
+    /// All that they have done, each host with one page.
     fn way() -> WayIn {
-        let steps = vec![
+        way_with(vec![
             turn("www.health.example", "button", "Log in", Does::Press),
             turn("id.example", "field", "Number", Does::Fill("123".into())),
             turn("id.example", "button", "Next", Does::Press),
             turn("id.example", "field", "Password", Does::Theirs),
             turn("id.example", "button", "Next", Does::Press),
             turn("www.health.example", "link", "Letters", Does::Press),
-        ];
-        WayIn { steps }
+        ])
+    }
+
+    fn way_with(steps: Vec<Turn>) -> WayIn {
+        let steps = steps.into_iter().map(|turn| (turn.host.clone(), turn)).collect();
+        Log { steps, needs_them: true, ..Log::default() }.way(&sites())
     }
 
     fn sites() -> Vec<String> {
@@ -582,17 +774,16 @@ mod tests {
 
     #[test]
     fn the_way_ends_where_they_are_in() {
-        let way = way().only_in(&sites());
+        let way = way();
         assert_eq!(way.steps.len(), 5);
         assert_eq!((way.through(&sites()), way.asks()), (vec!["id.example".to_owned()], true));
         // Somebody who stays on one website, and has nothing to enter.
-        let short = WayIn { steps: vec![turn("www.health.example", "button", "Log in", Does::Press)] };
-        assert_eq!(short.clone().only_in(&sites()), short);
+        assert_eq!(way_with(vec![turn("www.health.example", "button", "Log in", Does::Press)]).steps.len(), 1);
     }
 
     #[test]
     fn what_is_new_each_time_is_a_code() {
-        let before = way().only_in(&sites());
+        let before = way();
         let mut now = before.clone();
         now.steps[1].does = Does::Fill("456".into());
         assert_eq!(now.clone().learned(Some(&before), &sites()).steps[1].does, Does::Theirs);
@@ -600,7 +791,7 @@ mod tests {
         let theirs = now.clone().learned(Some(&before), &sites());
         assert_eq!(now.learned(Some(&theirs), &sites()).steps[1].does, Does::Theirs);
         // A shorter way does not make a longer one forgotten.
-        let short = WayIn { steps: vec![before.steps[0].clone()] };
+        let short = WayIn { steps: vec![before.steps[0].clone()], ..WayIn::default() };
         assert_eq!(short.learned(Some(&before), &sites()), before);
     }
 
@@ -609,26 +800,42 @@ mod tests {
         let mut log = Log::default();
         let things = || Some(vec![("button".to_owned(), "By letter".to_owned()), ("button".into(), "By phone".into())]);
         let press = |name: &str| turn("id.example", "button", name, Does::Press);
-        log.add(Told { step: press("By letter"), address: "id.example/ways".into(), things: things() });
-        log.add(Told { step: press("Order"), address: "id.example/letter".into(), things: Some(vec![]) });
-        log.add(Told { step: press("By phone"), address: "id.example/ways".into(), things: things() });
+        log.add(Told {
+            step: press("By letter"),
+            address: "id.example/ways".into(),
+            things: things(),
+            is_unsure: false,
+        });
+        log.add(Told {
+            step: press("Order"),
+            address: "id.example/letter".into(),
+            things: Some(vec![]),
+            is_unsure: false,
+        });
+        log.add(Told {
+            step: press("By phone"),
+            address: "id.example/ways".into(),
+            things: things(),
+            is_unsure: false,
+        });
         let number = |text: &str| turn("id.example", "field", "Number", Does::Fill(text.into()));
         for text in ["12", "123"] {
-            log.add(Told { step: number(text), address: "id.example/phone".into(), things: None });
+            log.add(Told { step: number(text), address: "id.example/phone".into(), things: None, is_unsure: false });
         }
-        let steps: Vec<Turn> = log.0.into_iter().map(|(_, turn)| turn).collect();
+        let steps: Vec<Turn> = log.steps.into_iter().map(|(_, turn)| turn).collect();
         assert_eq!(steps, [press("By phone"), number("123")]);
     }
 
     /// A page that has been at rest for long, with these steps on it.
     fn look(address: &str, there: &[usize], asks: bool) -> Look {
         let found = |step| there.contains(&step).then_some(Found { number: 1, is_off: false, is_done: false });
-        Look { address: address.into(), found: (0..5).map(found).collect(), asks, wants_password: asks, rests: 5000. }
+        let found = (0..5).map(found).collect();
+        Look { address: address.into(), found, asks, is_open: asks, wants_password: asks, rests: 5000. }
     }
 
     #[test]
     fn it_stops_where_only_they_can_go_on() {
-        let mut course = Course::new(way().only_in(&sites()), sites());
+        let mut course = Course::new(way(), sites());
         let home = "https://www.health.example/";
         assert_eq!(course.next(&[look(home, &[0], false)], false), Next::Do { step: 0, on: 0 });
         course.did(0);
@@ -651,7 +858,7 @@ mod tests {
 
     #[test]
     fn whoever_is_still_known_is_done_at_once() {
-        let mut course = Course::new(way().only_in(&sites()), sites());
+        let mut course = Course::new(way(), sites());
         assert_eq!(
             course.next(&[look("https://www.health.example/", &[], false)], false),
             Next::Nothing(Progress::Done)

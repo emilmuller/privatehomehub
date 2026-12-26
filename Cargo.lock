@@ -7348,6 +7348,7 @@ dependencies = [
  "futures",
  "hub-crypto",
  "hub-internet",
+ "hub-passkey",
  "hub-protocol",
  "hub-sealed",
  "hub-sites",

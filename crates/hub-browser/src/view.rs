@@ -13,10 +13,13 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast, watch};
 use url::Url;
 
+use hub_protocol::ai::browser::{PasskeyAnswer, PasskeyAsk};
+
 use crate::{
     BrowserError, Result,
     cdp::{Connection, GONE},
     keys::{Held, Key},
+    passkeys::Waiting,
     way_in::Progress,
 };
 
@@ -48,6 +51,8 @@ pub enum Sight {
     Size(Size),
     /// How far they are with signing in here.
     SignIn(Progress),
+    /// The website asks for one of their passkeys, see [`View::give_passkey`].
+    Passkey(PasskeyAsk),
     /// Nothing comes any more.
     Gone,
 }
@@ -71,6 +76,11 @@ pub(crate) struct Shown {
     pub says_yes: AtomicBool,
     /// How far somebody is with signing in here.
     pub sign_in: watch::Sender<Progress>,
+    /// The page that waits for a passkey, and whether anybody can be asked for one.
+    pub passkey: std::sync::Mutex<Option<Waiting>>,
+    pub has_passkeys: AtomicBool,
+    /// They have just opened a link themselves, such as one from an email.
+    pub has_link: AtomicBool,
     /// When somebody has pressed or written something with their own hands.
     pub used: std::sync::Mutex<Option<Instant>>,
 }
@@ -87,12 +97,24 @@ impl Shown {
             filming: Mutex::default(),
             looks: watch::Sender::default(),
             sign_in: watch::Sender::default(),
+            passkey: std::sync::Mutex::default(),
+            has_passkeys: AtomicBool::new(false),
+            has_link: AtomicBool::new(false),
             used: std::sync::Mutex::default(),
         }
     }
 
     fn is_used_now(&self) {
         *self.used.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
+    pub fn waits_for_passkey(&self) -> std::sync::MutexGuard<'_, Option<Waiting>> {
+        self.passkey.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether they have opened a link since the last time that somebody has asked.
+    pub fn takes_link(&self) -> bool {
+        self.has_link.swap(false, Ordering::Relaxed)
     }
 
     /// Whether somebody has used the page themselves not longer ago than this.
@@ -213,6 +235,9 @@ impl View {
         let now = self.shown.fit(&self.connection, session).await?;
         let _ = self.shown.sights.send(Sight::Size(now));
         let _ = self.shown.sights.send(Sight::SignIn(*self.shown.sign_in.borrow()));
+        if let Some(waiting) = &*self.shown.waits_for_passkey() {
+            let _ = self.shown.sights.send(Sight::Passkey(waiting.ask.clone()));
+        }
         self.tell_page(session).await?;
         let film = Film { connection: &self.connection, session };
         film.start(false).await?;
@@ -269,6 +294,15 @@ impl View {
         self.shown.sign_in.subscribe()
     }
 
+    /// Answers [`Sight::Passkey`]. Without an answer, the page hears that they don't want to.
+    pub fn give_passkey(&self, id: u64, answer: Option<&PasskeyAnswer>) {
+        let waiting = self.shown.waits_for_passkey().take_if(|waiting| waiting.ask.id == id);
+        if let Some(waiting) = waiting {
+            self.shown.is_used_now();
+            waiting.answer(&self.connection, answer);
+        }
+    }
+
     /// The AI sees the page in this size too.
     pub fn set_size(&self, size: Size) {
         self.shown.size.send_if_modified(|now| {
@@ -291,6 +325,8 @@ impl View {
     /// Opens an address for the person, wherever it is.
     pub fn open(&self, address: &str) {
         if matches!(Url::parse(address).map(|url| url.scheme().to_owned()).as_deref(), Ok("http" | "https")) {
+            self.shown.has_link.store(true, Ordering::Relaxed);
+            self.shown.is_used_now();
             self.tell("Page.navigate", json!({ "url": address }));
         }
     }

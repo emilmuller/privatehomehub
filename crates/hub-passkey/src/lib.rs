@@ -46,7 +46,18 @@ pub struct Ask<'a> {
     pub client_data: &'a [u8],
     /// Only these. If there are none, the person picks from all they have for this app.
     pub only: &'a [Vec<u8>],
-    pub secret_for: &'a [u8],
+    /// Websites only want to know who it is.
+    pub secret_for: Option<&'a [u8]>,
+    pub verifies: Verifies,
+}
+
+/// Whether they have to show that it is them, such as with their finger or a PIN.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Verifies {
+    #[default]
+    Required,
+    Preferred,
+    Discouraged,
 }
 
 pub struct Answer {

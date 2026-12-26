@@ -97,12 +97,14 @@ impl Authenticator for Pretend {
     }
 
     fn ask(&self, ask: &Ask<'_>) -> Result<Answer, Error> {
-        let secret_for = AuthenticatorPrfInputs { eval: Some(salt(ask.secret_for)), eval_by_credential: None };
+        let secret_for = ask
+            .secret_for
+            .map(|secret_for| AuthenticatorPrfInputs { eval: Some(salt(secret_for)), eval_by_credential: None });
         let request = get_assertion::Request {
             rp_id: ask.rp_id.into(),
             client_data_hash: hash(ask.client_data),
             allow_list: named(ask.only),
-            extensions: Some(get_assertion::ExtensionInputs { hmac_secret: None, prf: Some(secret_for) }),
+            extensions: Some(get_assertion::ExtensionInputs { hmac_secret: None, prf: secret_for }),
             options: get_assertion::Options { up: true, uv: true },
             pin_auth: None,
             pin_protocol: None,

@@ -12,7 +12,7 @@ use windows::{
     core::{BOOL, HSTRING, PCWSTR, w},
 };
 
-use crate::{Answer, Ask, Authenticator, Created, Error, KeptBy, New, Secret};
+use crate::{Answer, Ask, Authenticator, Created, Error, KeptBy, New, Secret, Verifies};
 
 const PUBLIC_KEY: PCWSTR = w!("public-key");
 /// How long somebody may look for their phone.
@@ -176,7 +176,7 @@ impl Authenticator for WindowsPasskeys {
         let client_data = client_data(ask.client_data);
         let mut only = Credentials::new(ask.only);
         let mut only = only.list();
-        let mut secret_for = question(ask.secret_for);
+        let mut secret_for = question(ask.secret_for.unwrap_or_default());
         let mut secrets = WEBAUTHN_HMAC_SECRET_SALT_VALUES {
             pGlobalHmacSalt: &raw mut secret_for,
             cCredWithHmacSecretSaltList: 0,
@@ -185,9 +185,13 @@ impl Authenticator for WindowsPasskeys {
         let options = WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS {
             dwVersion: if self.version >= 7 { 7 } else { 6 },
             dwTimeoutMilliseconds: PATIENCE,
-            dwUserVerificationRequirement: WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED,
+            dwUserVerificationRequirement: match ask.verifies {
+                Verifies::Required => WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED,
+                Verifies::Preferred => WEBAUTHN_USER_VERIFICATION_REQUIREMENT_PREFERRED,
+                Verifies::Discouraged => WEBAUTHN_USER_VERIFICATION_REQUIREMENT_DISCOURAGED,
+            },
             pAllowCredentialList: if ask.only.is_empty() { null_mut() } else { &raw mut only },
-            pHmacSecretSaltValues: &raw mut secrets,
+            pHmacSecretSaltValues: if ask.secret_for.is_some() { &raw mut secrets } else { null_mut() },
             ..Default::default()
         };
         let assertion = unsafe {

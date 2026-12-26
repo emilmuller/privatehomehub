@@ -1501,6 +1501,9 @@ pub struct BeginSignIn {
     /// They want to look at the website or do it all themselves, so the hub does no steps for them.
     #[serde(default)]
     pub by_hand: bool,
+    /// The device in front of them can ask for their passkeys, see [`browser::BrowserNews::Passkey`].
+    #[serde(default)]
+    pub has_passkeys: bool,
 }
 
 /// What a change would do that nobody has made yet.
