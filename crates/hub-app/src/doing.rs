@@ -82,7 +82,7 @@ pub fn done_doing(id: &'static str, result: Option<(SharedString, SharedString)>
         && cx.active_window().is_none()
     {
         let says = Says::openly(title, words);
-        nudge(Nudge { id: id.into(), about: About::App, says, open: doing.open, or: None }, cx);
+        nudge(Nudge { id: id.into(), about: About::App, says, open: doing.open, or: None, thing: None }, cx);
     }
 }
 

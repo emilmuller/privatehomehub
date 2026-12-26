@@ -16,6 +16,7 @@
 //! themselves can do nothing but fill in a form.
 
 mod account;
+mod activity;
 mod asked;
 mod awaiting;
 mod care;
@@ -114,9 +115,23 @@ pub struct Purpose {
     pub reason: Option<&'static str>,
 }
 
+impl Purpose {
+    /// The key of its line in Activity.
+    pub fn key(&self) -> String {
+        line_of(self.title)
+    }
+}
+
+/// The key of the line in Activity for what a model is asked for.
+fn line_of(title: &str) -> String {
+    format!("mail: {title}")
+}
+
 /// What a model said.
 pub struct Answered {
     pub reply: Reply,
+    /// What it was asked for, as [`Purpose::title`] says.
+    pub purpose: &'static str,
     /// The one that answered.
     pub by: AiChoice,
     /// Where people can read what exactly it was asked.

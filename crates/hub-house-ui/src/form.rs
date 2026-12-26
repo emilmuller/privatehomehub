@@ -9,8 +9,8 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, failure, online};
 use hub_client::protocol::plugins::{About, ChangePlugin, Given, NewPlugin, Offer, Plugin, Setting, SettingKind, Step};
 use hub_ui::{
-    ActiveStyle, Button, Choice, Field, Icon, Link, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, open_dialog, smooth,
+    ActiveStyle, Button, Choice, Field, FormGroup, Icon, Link, Notice, Picked, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, open_dialog, smooth,
 };
 use uuid::Uuid;
 
@@ -219,7 +219,7 @@ impl Render for Form {
             .flex_col()
             .gap(px(16.))
             .child(div().text_body(&style).text_color(c.text_secondary).child(self.about.about.clone()))
-            .children(fields)
+            .when(!fields.is_empty(), |this| this.child(FormGroup::new().children(fields)))
             .children(more)
             .children(reaches);
         div()

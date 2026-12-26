@@ -1,11 +1,9 @@
-//! What happened to a conversation or to all mail lately.
+//! What happened to a conversation.
 
-use hub_protocol::mail::{Deed, Did, MailDeed, Party, Thread};
+use hub_protocol::mail::{Deed, Did, Party, Thread};
 use hub_words::Region;
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
-
-use super::subject;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum What {
@@ -22,8 +20,6 @@ pub struct Entry {
     pub at: Timestamp,
     pub what: What,
     pub mailbox: Uuid,
-    /// The conversation it happened to, where that is not plain.
-    pub about: Option<(Uuid, String)>,
 }
 
 /// The mails and all that happened to them, the newest first.
@@ -39,24 +35,11 @@ pub fn history(thread: &Thread, deeds: Vec<Deed>) -> Vec<Entry> {
         at: mail.at,
         what: What::Mail { from: mail.from.clone(), is_mine: mail.is_mine },
         mailbox,
-        about: None,
     });
-    let deeds = deeds.into_iter().map(|deed| Entry { at: deed.at, what: What::Did(deed), mailbox, about: None });
+    let deeds = deeds.into_iter().map(|deed| Entry { at: deed.at, what: What::Did(deed), mailbox });
     let mut all: Vec<Entry> = deeds.chain(mails).collect();
     all.sort_by_key(|entry| std::cmp::Reverse(entry.at));
     all
-}
-
-/// One of all mail, which says which conversation it is about.
-impl From<MailDeed> for Entry {
-    fn from(one: MailDeed) -> Self {
-        Self {
-            at: one.deed.at,
-            what: What::Did(one.deed),
-            mailbox: one.mailbox,
-            about: Some((one.thread, subject(&one.subject))),
-        }
-    }
 }
 
 /// Everything that was done at once, as one sentence.

@@ -32,6 +32,7 @@ pub async fn go_on(app: App) {
 /// Deletes a group with everything in it, also its chat. It can be called again if it did not get through.
 pub async fn group(app: &App, id: Uuid) -> anyhow::Result<()> {
     app.messages.forget_group(id).await?;
+    app.posts.forget_group(id).await?;
     belongings(app, id).await?;
     Ok(app.private_homes.circles().remove(id).await?)
 }

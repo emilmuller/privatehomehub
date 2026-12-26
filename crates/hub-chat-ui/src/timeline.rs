@@ -337,7 +337,7 @@ impl Render for Timeline {
             self.measure_rows(row..row + 1, cx);
             window.request_animation_frame();
         }
-        self.held.keep(&self.scroller, cx);
+        self.held.keep(&self.scroller, window, cx);
         let trouble = self.transcript.read(cx).trouble();
         let this = cx.entity();
         let shown = MessageScroller::new("talk", self.scroller.clone(), move |place, window, cx| {

@@ -55,7 +55,7 @@ impl Files {
         }
         let (session, chat, id, sent) = (Account::session(cx), self.chat, file.id, file.into());
         let folder = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir);
-        let path = free_path(&folder, &file.name);
+        let path = open::free_path(&folder, &file.name);
         let answer = online(cx, async move {
             session.save_chat_file(chat, &sent, &path).await?;
             Ok::<_, hub_client::Error>(path)
@@ -538,16 +538,4 @@ pub fn bars(waves: &[u8], share: f32, room: Bounds<Pixels>, ink: Hsla) -> impl I
         let heard = (share * count - index as f32).clamp(0., 1.);
         (Bounds::new(corner, size(width, height)), ink.opacity(0.32 + 0.63 * heard))
     })
-}
-
-/// A name that is not taken yet in this folder.
-fn free_path(folder: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let name = &open::safe_name(name);
-    let (stem, ending) = match name.rsplit_once('.') {
-        Some((stem, ending)) => (stem, format!(".{ending}")),
-        None => (name.as_str(), String::new()),
-    };
-    let names = (1..).map(|count| if count == 1 { name.clone() } else { format!("{stem} ({count}){ending}") });
-    let mut paths = names.map(|name| folder.join(name));
-    paths.find(|path| !path.exists()).unwrap_or_else(|| folder.join(name))
 }

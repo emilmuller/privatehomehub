@@ -6,7 +6,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use hub_pretend_mail::PretendMail;
 
 use crate::{
-    contacts, facts,
+    add_ons, contacts, facts,
     family::{Family, sign_in},
     files, groups, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
 };
@@ -26,12 +26,29 @@ const FACTS: &str = "has-facts";
 const GROUP: &str = "has-a-group";
 /// Only the friends lack one. The family gets it before everything else.
 const ASSISTANT: &str = "has-an-assistant";
+/// The same for the page that they send.
+const ADD_ON: &str = "has-an-add-on";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
-    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST, CONTACTS, FACTS, GROUP, ASSISTANT]
-        .into_iter()
-        .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
+    [
+        HOUSE,
+        POSTS,
+        STORY,
+        MAIL,
+        PLACES,
+        KEEPSAKES,
+        WIKI,
+        CHANGES,
+        ONE_SHOPPING_LIST,
+        CONTACTS,
+        FACTS,
+        GROUP,
+        ASSISTANT,
+        ADD_ON,
+    ]
+    .into_iter()
+    .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
 }
 
 /// Whether a home lacks it. From now on it counts as there, because half of it twice would be worse than half of it.
@@ -114,6 +131,13 @@ pub async fn bring_friends(friends: SocketAddr, family: SocketAddr, data: &Path)
     if lacks(data, ASSISTANT)? {
         let kari = sign_in(friends, "kari").await?;
         pretend_ai::connect(&kari, family).await?;
+        kari.sign_out().await?;
+    }
+    if lacks(data, ADD_ON)? {
+        let kari = sign_in(friends, "kari").await?;
+        if let Some(home) = kari.homes().await?.homes.first() {
+            add_ons::send_plants(&kari, home.id).await?;
+        }
         kari.sign_out().await?;
     }
     Ok(())

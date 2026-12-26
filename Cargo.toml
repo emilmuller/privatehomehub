@@ -13,7 +13,10 @@ publish = false
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
+hub-add-ons = { path = "crates/hub-add-ons" }
+hub-add-ons-ui = { path = "crates/hub-add-ons-ui" }
 hub-accounts-ui = { path = "crates/hub-accounts-ui" }
+hub-activity-ui = { path = "crates/hub-activity-ui" }
 hub-calls-ui = { path = "crates/hub-calls-ui" }
 hub-calls = { path = "crates/hub-calls" }
 hub-sockets = { path = "crates/hub-sockets" }
@@ -123,7 +126,6 @@ hub-hearing = { path = "crates/hub-hearing" }
 hub-meaning = { path = "crates/hub-meaning" }
 hub-sky = { path = "crates/hub-sky" }
 hub-scenes = { path = "crates/hub-scenes" }
-hub-wallpaper = { path = "crates/hub-wallpaper" }
 hub-search = { path = "crates/hub-search" }
 hub-search-models = { path = "crates/hub-search-models" }
 hub-sealed = { path = "crates/hub-sealed" }
@@ -131,6 +133,7 @@ hub-runner-ui = { path = "crates/hub-runner-ui" }
 hub-astronomy = { path = "crates/hub-astronomy" }
 hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
+hub-shell = { path = "crates/hub-shell" }
 hub-sites = { path = "crates/hub-sites" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }
@@ -193,6 +196,7 @@ css-inline = { version = "1.0.2", default-features = false }
 croner = { version = "5.1.1", default-features = false, features = ["std", "jiff"] }
 data-encoding = "2.11.1"
 dirs = "7.0.0"
+flatbuffers = "26.12.11"
 flate2 = "1.1.11"
 embed-resource = "3"
 emojis = "0.9.1"

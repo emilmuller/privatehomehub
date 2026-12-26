@@ -46,7 +46,6 @@ const KEPT: &[(&str, Holds)] = &[
     ("/calendar/agenda", Holds::Always),
     ("/calendar/countries", Holds::Always),
     ("/calendar/events", Holds::Always),
-    ("/calendar/places", Holds::Always),
     ("/calendar/providers", Holds::Always),
     ("/calendars", Holds::Always),
     ("/circles", Holds::Always),

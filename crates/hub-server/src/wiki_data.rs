@@ -1,13 +1,14 @@
 //! Lets the pages of the wiki show what is in the databases.
 
 use futures::future::BoxFuture;
+use hub_home::Asking;
 use hub_protocol::{
     screens::{Look, Touch},
     wiki_data::LiveBlock,
 };
 use hub_screens::{PageFor, ScreenError, Screens};
 use hub_web::ApiError;
-use hub_wiki::{Data, Viewing, Wrong};
+use hub_wiki::{Data, Viewing, Visit, Wrong};
 
 pub struct OnPages(pub Screens);
 
@@ -27,10 +28,12 @@ impl Data for OnPages {
     fn look<'a>(
         &'a self,
         viewing: &'a Viewing,
+        Visit { page, user, person }: Visit,
         block: LiveBlock<'a>,
         touch: Touch,
     ) -> BoxFuture<'a, Result<Look, ApiError>> {
-        Box::pin(async move { Ok(self.0.look_on_page(&page_for(viewing), block, touch).await?) })
+        let by = (Asking { user, person }, page);
+        Box::pin(async move { Ok(self.0.look_on_page(&page_for(viewing), by, block, touch).await?) })
     }
 
     fn tell<'a>(

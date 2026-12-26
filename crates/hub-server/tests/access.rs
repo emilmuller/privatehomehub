@@ -239,7 +239,14 @@ async fn everything_says_who_can_see_it() {
         category: String::new(),
     };
     let fact = emil.save_fact(&fact).await.unwrap().id;
-    let place = NewPlace { name: "School".into(), address: String::new(), latitude: 59.9, longitude: 10.7, icon: None };
+    let place = NewPlace {
+        name: "School".into(),
+        address: String::new(),
+        latitude: 59.9,
+        longitude: 10.7,
+        icon: None,
+        country: None,
+    };
     let place = emil.save_place(&SavePlace { audience: home, place }).await.unwrap().id;
     all.extend([
         ("person", Named::thing(leo), home),
@@ -258,7 +265,7 @@ async fn everything_says_who_can_see_it() {
         ("album", Named::file(album), home),
     ]);
 
-    let post = NewPost { id: None, text: "Hello".into(), photos: vec![], homes: vec![], at: None };
+    let post = NewPost { text: "Hello".into(), ..NewPost::default() };
     let post = emil.write_post(&post).await.unwrap().id;
     let memo = emil.add_wiki_memo(&NewWikiMemo { of: private, text: "Tea, never coffee".into() }).await.unwrap().id;
     let page = SaveWikiPage {
@@ -306,6 +313,10 @@ async fn everything_says_who_can_see_it() {
     let task = NewTask { words: "Water the plants".into(), about: vec![], time_zone: None };
     let task = Named { source: "tasks".into(), id: ai.add_task(&task).await.unwrap().id };
     all.extend([("chat", Named::conversation(chat), private), ("scheduled task", task, private)]);
+
+    let mut screens = emil.screens().await.unwrap().into_iter();
+    let screen = screens.find(|screen| screen.audience == home).unwrap();
+    all.push(("page of the app", Named::thing(screen.id), home));
 
     // What the search knows comes a moment later.
     for (what, which, audience) in &all {
@@ -389,6 +400,7 @@ async fn it_has_a_second_look_before_something_is_shared() {
         files: vec![],
         reach: Reach { audience, homes: vec![] },
         for_some: true,
+        for_nobody: true,
         instead: vec![],
     };
     // Without an AI, everything goes on.

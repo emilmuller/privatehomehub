@@ -2,7 +2,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Pixels, Window, div, px, relative};
 use hub_app::keep;
 use hub_export::{Outcome, Progress};
-use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, smooth};
+use hub_ui::{
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, smooth,
+};
 use std::path::Path;
 
 use crate::{
@@ -67,7 +69,7 @@ impl Page {
             .gap(GAP)
             .child(Card::new().flush().children(rows))
             .child(Card::new().flush().child(everyone))
-            .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(
+            .child(div().px(CARD_EDGE).text_caption(&style).text_color(style.colors.text_secondary).child(
                 "You can import the export into another hub. Not included yet: scheduled tasks, skills, connected \
                  accounts and settings. Email stays with your email provider. The files aren't encrypted, so save \
                  them somewhere safe.",

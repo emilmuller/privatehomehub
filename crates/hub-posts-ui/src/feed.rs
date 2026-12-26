@@ -16,7 +16,7 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
-    ActiveStyle, AppIcon, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, high, motion::Appears, progress_ring,
+    ActiveStyle, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, empty_page, high, motion::Appears, progress_ring,
     screen, smooth, with_bar,
 };
 use uuid::Uuid;
@@ -348,27 +348,8 @@ impl Feed {
         if self.rows.len() > 3 {
             return div().h(high(48.)).into_any_element();
         }
-        let style = cx.style();
         let words = "Everyone at home can see your posts. You can also share a post with connected homes.";
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(6.))
-            .pt(px(64.))
-            .pb(px(48.))
-            .child(div().mb(px(10.)).child(AppIcon::new(SIGN, px(64.))))
-            .child(div().text_subtitle(&style).child("No posts yet"))
-            .child(
-                div()
-                    .max_w(px(380.))
-                    .text_center()
-                    .text_body(&style)
-                    .text_color(style.colors.text_secondary)
-                    .child(words),
-            )
-            .appears("nothing")
-            .into_any_element()
+        empty_page(SIGN, "No posts yet", words, cx).appears("nothing").into_any_element()
     }
 
     /// Says that there is something new above.

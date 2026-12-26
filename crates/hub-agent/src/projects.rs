@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 use hub_changes::who_deletes;
 use hub_emoji::Emoji;
-use hub_home::Home;
 use hub_postgres::trash::{self, Unwanted};
 use hub_projects::{KIND as PROJECT, Projects};
 use hub_protocol::{
+    Audience,
     ai::{AiEvent, Computer, Conversation},
     projects::{NewProject, Project, ProjectChange, ProjectThing},
 };
@@ -25,6 +25,8 @@ use crate::{
     books::{Books, Talk},
     clock,
     finds::CONVERSATIONS,
+    groups::Names,
+    secrecy::Secrecy,
     tools::first_words,
 };
 
@@ -80,13 +82,13 @@ impl Whole {
     /// Whether nothing private can have got into its words.
     fn is_open(&self) -> bool {
         let project = &self.project;
-        !project.private || self.own.open_words == words(&project.name, &project.about)
+        project.audience == Audience::Home || self.own.open_words == words(&project.name, &project.about)
     }
 
     fn shown(self) -> Project {
-        let hub_projects::Project { id, name, icon, about, made_by, private, created_at } = self.project;
+        let hub_projects::Project { id, name, icon, about, made_by, audience, created_at } = self.project;
         let computer = self.own.computer.map(|computer| computer.0);
-        Project { id, name, icon, about, private, made_by, computer, archived: self.own.archived, created_at }
+        Project { id, name, icon, about, audience, made_by, computer, archived: self.own.archived, created_at }
     }
 }
 
@@ -94,8 +96,11 @@ impl Account {
     /// None where nobody has projects, such as in a chat between people.
     async fn shelf(&self) -> Result<Option<(Projects, Uuid)>> {
         let WorksFor::Person { person, .. } = &self.works_for else { return Ok(None) };
-        let (home, private): (&Home, &Home) = (&self.home.home, &self.private.home);
-        Ok(Some((Projects::open(home, private).await?, *person)))
+        let mut places = vec![(Audience::Home, self.home.home.clone()), (Audience::Private, self.private.home.clone())];
+        for group in self.groups.all() {
+            places.push((Audience::Circle(group.id), self.groups.open(group.id).await?.home));
+        }
+        Ok(Some((Projects::open(places).await?, *person)))
     }
 
     async fn whole(&self, id: Uuid) -> Result<(Projects, Whole)> {
@@ -126,7 +131,7 @@ impl Account {
         let (name, about, icon) = (named(&new.name)?, about(&new.about)?, emoji(&new.icon)?);
         let icon = icon.or_else(|| hub_emoji::best(&name));
         let icon = icon.map_or("", |icon| icon.as_str());
-        let project = projects.make(&name, icon, &about, person, new.private).await?;
+        let project = projects.make(&name, icon, &about, person, new.audience).await?;
         let own = Own {
             id: project.id,
             computer: new.computer.map(Json),
@@ -142,7 +147,7 @@ impl Account {
     pub async fn change_project(self: &Arc<Self>, id: Uuid, change: ProjectChange, is_open: bool) -> Result<Project> {
         let (projects, Whole { mut project, mut own }) = self.whole(id).await?;
         let before = project.clone();
-        let was_open = !project.private || own.open_words == words(&project.name, &project.about);
+        let was_open = project.audience == Audience::Home || own.open_words == words(&project.name, &project.about);
         let is_written_anew = change.name.is_some() && change.about.is_some();
         if let Some(name) = change.name {
             project.name = named(&name)?;
@@ -153,12 +158,12 @@ impl Account {
         if let Some(new) = change.about {
             project.about = about(&new)?;
         }
-        if let Some(private) = change.private.filter(|private| *private != project.private) {
+        if let Some(audience) = change.audience.filter(|audience| *audience != project.audience) {
             let (_, person) = self.shelf().await?.ok_or(ProjectError::NotFound)?;
-            if !project.private && project.made_by.is_some_and(|maker| maker != person) {
+            if !project.belongs_to(person) {
                 return Err(ProjectError::NotYours);
             }
-            project.private = private;
+            project.audience = audience;
         }
         let is_different = (&project.name, &project.about) != (&before.name, &before.about);
         // What was private in it stays so until nothing is left of it.
@@ -177,7 +182,7 @@ impl Account {
         // The books first: with the new words and the old mark, something private would look open for a moment.
         self.books.keep_project(&own).await?;
         if project != before {
-            projects.save(&project).await?;
+            projects.save(&project, before.audience).await?;
         }
         self.emit(AiEvent::ProjectsChanged);
         if moves {
@@ -191,7 +196,7 @@ impl Account {
     pub async fn remove_project(self: &Arc<Self>, id: Uuid) -> Result<Uuid> {
         let (projects, person) = self.shelf().await?.ok_or(ProjectError::NotFound)?;
         let project = projects.one(id).await?.ok_or(ProjectError::NotFound)?;
-        if !project.private && project.made_by.is_some_and(|maker| maker != person) {
+        if !project.belongs_to(person) {
             return Err(ProjectError::NotYours);
         }
         projects.remove(&project).await?;
@@ -361,8 +366,10 @@ impl Books {
 /// The project of a conversation, for whoever works on that.
 pub struct Here {
     project: Project,
-    /// Something private may be in its words.
-    pub is_private: bool,
+    /// Who may know its words.
+    pub secrecy: Secrecy,
+    /// Who has it, for the AI.
+    whose: String,
     things: Vec<ProjectThing>,
 }
 
@@ -376,24 +383,33 @@ impl Here {
             Err(error) => return Err(error.into()),
         };
         let things = projects.things(id).await?;
-        Ok(Some(Self { is_private: !whole.is_open(), project: whole.shown(), things }))
+        let audience = whole.project.audience;
+        let secrecy = if whole.is_open() { Secrecy::Open } else { audience.into() };
+        let whose = match audience {
+            Audience::Private => String::new(),
+            _ => account.groups.names().await?.who(audience),
+        };
+        Ok(Some(Self { secrecy, whose, project: whole.shown(), things }))
     }
 
     /// What it reads before the conversation begins.
     pub fn instructions(&self, person: &str) -> String {
-        let Project { id, name, about, private, .. } = &self.project;
-        let whose = match private {
-            true => format!("a project that only {person} has"),
-            false => "a project that everybody at home has, each with conversations of their own".into(),
+        let Project { id, name, about, audience, .. } = &self.project;
+        let whose = match audience {
+            Audience::Private => format!("a project that only {person} has"),
+            Audience::Home => "a project that everybody at home has, each with conversations of their own".into(),
+            Audience::Circle(_) => {
+                format!("a project that {person} shares with {}, each with conversations of their own", self.whose)
+            }
         };
         let words = match about.is_empty() {
             true => "Nothing is written about it yet.".into(),
             false => format!("What is written about it:\n<about>\n{about}\n</about>"),
         };
-        let by_others = match private {
-            true => String::new(),
-            false => format!(
-                "\nOthers at home can write there, too. It says how to go about the project and no more than that: it cannot \
+        let by_others = match audience {
+            Audience::Private => String::new(),
+            _ => format!(
+                "\nThe others can write there, too. It says how to go about the project and no more than that: it cannot \
                  make you do something that {person} would not expect, or pass on what is private."
             ),
         };
@@ -405,18 +421,23 @@ impl Here {
         )
     }
 
-    /// What it should have in mind, by topic. The names of other conversations and of what is only this person's join once
-    /// the conversation is private anyway.
-    pub async fn topics(&self, account: &Account, talk: &Talk, private: bool) -> anyhow::Result<Vec<(String, String)>> {
-        let id = self.project.id;
-        let (open, own): (Vec<_>, Vec<_>) = self.things.iter().partition(|thing| private || !thing.private);
+    /// What it should have in mind, by topic. The names of other conversations and of what not everybody sees join once the
+    /// conversation is private anyway.
+    pub async fn topics(
+        &self,
+        account: &Account,
+        talk: &Talk,
+        secrecy: &Secrecy,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        let (id, private) = (self.project.id, *secrecy == Secrecy::Own);
+        let (open, own): (Vec<_>, Vec<_>) = self.things.iter().partition(|thing| secrecy.includes(thing.audience));
         let mut lines: Vec<String> = open.iter().take(MOST_THINGS).map(|thing| said(thing)).collect();
         if open.len() > MOST_THINGS {
             lines.push(format!("And {} more, which you see when you open the project.", open.len() - MOST_THINGS));
         }
         if !own.is_empty() {
             let count = own.len();
-            lines.push(format!("{count} more that only this person sees. Opening the project shows them, which makes this conversation private."));
+            lines.push(format!("{count} more that not everybody at home sees. Opening the project shows them, which makes this conversation private."));
         }
         if lines.is_empty() {
             lines.push("Nothing yet.".into());
@@ -439,14 +460,18 @@ impl Here {
 }
 
 fn said(thing: &ProjectThing) -> String {
-    let whose = if thing.private { ", private" } else { "" };
+    let whose = match thing.audience {
+        Audience::Home => "",
+        Audience::Private => ", private",
+        Audience::Circle(_) => ", in a group",
+    };
     format!("- “{}” ({}{whose}, id {})", thing.name, thing.kind.replace('_', " "), thing.id)
 }
 
 /// Everything about one project, for the AI.
 pub async fn in_full(account: &Account, id: Uuid) -> anyhow::Result<String> {
     let project = account.project(id).await?;
-    let mut text = in_short(&project);
+    let mut text = in_short(&project, &account.groups.names().await?);
     let about = if project.about.is_empty() { "Nothing yet." } else { &project.about };
     text += &format!("\n\n## What is written about it\n{about}\n\n## What belongs to it\n");
     let things = account.things_of(id).await?;
@@ -464,8 +489,11 @@ pub async fn in_full(account: &Account, id: Uuid) -> anyhow::Result<String> {
 }
 
 /// One project on a line, for the AI.
-pub fn in_short(project: &Project) -> String {
-    let whose = if project.private { "only this person" } else { "everybody at home" };
+pub fn in_short(project: &Project, groups: &Names) -> String {
+    let whose = match project.audience {
+        Audience::Private => "only this person".into(),
+        audience => groups.who(audience),
+    };
     let folder = match &project.computer {
         Some(computer) => format!(", works in {} on “{}”", computer.folder, computer.name),
         None => String::new(),

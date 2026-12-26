@@ -43,6 +43,9 @@ impl Screens {
             return Ok(());
         }
         let Kept { home, row, .. } = &kept;
+        if row.add_on().is_some() {
+            return refuse("This page is from another home. To change who sees it, remove it and add it again");
+        }
         let databases = self.databases(asking).await?;
         let (_, to) = databases.iter().find(|(of, _)| *of == audience).ok_or(ScreenError::NotFound)?;
         let origin = origin(&kept).await?;

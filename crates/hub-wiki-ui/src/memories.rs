@@ -10,8 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
     AccessChip, Account, Loaded, ToShare, audiences, every_minute, failure, on_change, online, seen_by_means,
-    seen_by_option, share, visible_to,
-    words::{ago, capital},
+    seen_by_option, share, visible_to, words::shortened,
 };
 use hub_client::protocol::{
     Audience,
@@ -20,10 +19,11 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
-    Toolbar, in_order, page_column, screen, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Picked, Scrolls,
+    StyledText, Sure, Tone, Toolbar, in_order, intro, page_column, region, screen, smooth,
 };
-use hub_views::wiki_sources::{short, shortened};
+use hub_views::wiki::{memory, quote};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::source::said;
@@ -78,7 +78,7 @@ impl Memories {
             has_more: false,
             is_loading: false,
             new,
-            new_of: Audience::Private,
+            new_of: Audience::OF_NEW,
             gone: HashSet::new(),
             chosen: one.map(|(_, id)| id),
             is_sought: one.is_some(),
@@ -191,18 +191,7 @@ impl Memories {
         let style = cx.style();
         let c = &style.colors;
         let (id, of) = (memo.id, memo.of);
-        let mut about: Vec<String> = memo.by.iter().cloned().collect();
-        about.push(ago(memo.at));
-        if memo.outside {
-            about.push("From outside your home".into());
-        }
-        if memo.private {
-            about.push("Not used in shared chats".into());
-        }
-        if !memo.pages.is_empty() {
-            about.push(format!("Used in {}", memo.pages.join(", ")));
-        }
-        let has_quote = !memo.quote.is_empty() && memo.quote != memo.text;
+        let about = memory(memo, &ZonedDateTime::now(), region());
         let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.is_chat, cx)).map(|go| {
             Button::icon_only(("origin", id.as_u64_pair().1), Icon::Comment, "Open chat")
                 .on_click(move |_, window, cx| go(window, cx))
@@ -219,10 +208,10 @@ impl Memories {
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(20.))
-            .pr(px(10.))
+            .pl(CARD_EDGE)
+            .pr(px(6.))
             .py(px(10.))
-            .when(!is_first, |this| this.border_t_1().border_color(c.divider))
+            .when(!is_first, |this| this.line_above(&style))
             .child(
                 div()
                     .flex_1()
@@ -231,11 +220,7 @@ impl Memories {
                     .flex_col()
                     .gap(px(2.))
                     .child(div().text_body(&style).child(memo.text.clone()))
-                    .when(has_quote, |this| {
-                        this.child(
-                            div().text_caption(&style).child(SharedString::from(format!("“{}”", short(&memo.quote)))),
-                        )
-                    })
+                    .children(quote(memo).map(|quote| div().text_caption(&style).child(quote)))
                     .child(
                         div()
                             .flex()
@@ -244,15 +229,18 @@ impl Memories {
                             .text_caption(&style)
                             .text_color(c.text_tertiary)
                             .child(AccessChip::new(("access", id.as_u64_pair().1), Named::memory(id), of).plain())
-                            .child(format!("· {}", capital(&about.join(" · ")))),
+                            .child(format!("· {about}")),
                     ),
             )
             .children(origin)
             .children(share)
-            .child(
-                Button::icon_only(("remove", id.as_u64_pair().1), Icon::Delete, "Delete memory")
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove(of, id, cx))),
-            )
+            .child(Button::icon_only(("remove", id.as_u64_pair().1), Icon::Delete, "Delete memory").on_click(
+                cx.listener(move |_, _, window, cx| {
+                    let words = "The assistant won't know this any more. You can't undo this.";
+                    let then = Sure::then(move |this: &mut Self, _, cx| this.remove(of, id, cx), window, cx);
+                    Sure::lose("Delete this memory?", words, "Delete", then, window, cx);
+                }),
+            ))
             .into_any_element()
     }
 
@@ -358,9 +346,9 @@ impl Render for Memories {
             .child(
                 page_column()
                     .gap(px(16.))
-                    .child(div().text_body(&style).text_color(style.colors.text_secondary).child(about))
+                    .child(intro(about, cx))
                     .child(new)
-                    .child(smooth("trouble").children(trouble))
+                    .child(smooth("trouble").in_gap(px(16.)).children(trouble))
                     .child(div().flex().child(parts))
                     .child(list),
             );

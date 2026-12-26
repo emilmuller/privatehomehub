@@ -1,0 +1,279 @@
+//! What the hub has found, and what somebody can look for alone.
+
+use std::ops::Range;
+
+use hub_protocol::search::Found;
+use hub_words::Region;
+use jiff::{Timestamp, ZonedDateTime, civil::Time};
+use uuid::Uuid;
+
+use crate::kinds::{kind_in_words, places_in_words};
+
+/// Something to look for alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Filter {
+    pub name: &'static str,
+    /// What the hub calls it. Nothing for everything.
+    pub kinds: &'static [&'static str],
+}
+
+impl Filter {
+    /// For a question to the hub.
+    pub fn kinds(&self) -> Vec<String> {
+        self.kinds.iter().map(|kind| kind.to_string()).collect()
+    }
+}
+
+const ALL: Filter = Filter { name: "All", kinds: &[] };
+const FILES: Filter = Filter { name: "Files", kinds: &["file", "folder", "paper"] };
+const PHOTOS: Filter = Filter { name: "Photos", kinds: &["photo", "video", "picture", "album"] };
+const EMAIL: Filter = Filter { name: "Email", kinds: &["mail"] };
+const EVENTS: Filter = Filter { name: "Events", kinds: &["event"] };
+const PEOPLE: Filter = Filter { name: "People", kinds: &["person"] };
+
+/// For a search of everything.
+pub const FILTERS: [Filter; 9] = [
+    ALL,
+    FILES,
+    PHOTOS,
+    EMAIL,
+    EVENTS,
+    PEOPLE,
+    Filter { name: "Wiki", kinds: &["wiki", "memo"] },
+    Filter { name: "Posts", kinds: &["post", "note"] },
+    Filter { name: "Assistant", kinds: &["conversation", "scheduled_task", "skill"] },
+];
+
+/// What a page of the wiki can be based on.
+pub const SOURCES: [Filter; 7] =
+    [ALL, FILES, PHOTOS, EMAIL, EVENTS, PEOPLE, Filter { name: "Memories", kinds: &["memo"] }];
+
+/// Something that the hub found, as one line of a list.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Line {
+    pub title: String,
+    /// Where it is and when it was.
+    pub note: String,
+    /// The words around what was found, if they say more than the title.
+    pub text: String,
+    /// Where the words that somebody typed are in the text.
+    pub marks: Vec<Range<usize>>,
+    /// The photo to show for it.
+    pub picture: Option<Uuid>,
+}
+
+impl Line {
+    pub fn of(found: &Found, now: &ZonedDateTime, region: &Region) -> Self {
+        let title = if found.title.is_empty() { &found.text } else { &found.title };
+        let mut note: Vec<String> = found.page.map(|page| format!("Page {page}")).into_iter().collect();
+        // Where it is tells what it is. Without that, an album could pass for the event with the same name.
+        let places: Vec<_> = places_in_words(&found.kind, &found.within).collect();
+        note.push(match found.kind.as_str() {
+            "mail" if !found.within.is_empty() => sender(&found.within).to_owned(),
+            kind if places.is_empty() => kind_in_words(kind),
+            _ => places.join(", "),
+        });
+        note.extend(found.at.map(|at| match found.kind.as_str() {
+            "event" => on(at, now, region),
+            _ => region.ago(at, now),
+        }));
+        let picture = matches!(found.kind.as_str(), "photo" | "video" | "picture").then_some(found.id);
+        let mut line = Self { title: title.clone(), note: note.join(" · "), picture, ..Self::default() };
+        // The words are often only the title once more.
+        let is_worth_it = !found.text.is_empty() && (found.source != "home" || says_more(found));
+        if *title != found.text && is_worth_it {
+            (line.text, line.marks) = plain(&found.text, &found.marks);
+        }
+        line
+    }
+}
+
+/// Who wrote a mail, without their address if there is a name too. That one stands in the mail.
+fn sender(within: &str) -> &str {
+    within.split_once(" <").map_or(within, |(name, _)| name)
+}
+
+/// Whether somebody looks for a word that stands neither in the title nor in the place. Nobody reads what a database says
+/// about something for any other reason.
+fn says_more(found: &Found) -> bool {
+    let shown = format!("{} {}", found.title, found.within).to_lowercase();
+    let word = |(from, to): &(u32, u32)| found.text.get(*from as usize..*to as usize);
+    found.marks.iter().filter_map(word).any(|word| !shown.contains(&word.to_lowercase()))
+}
+
+/// The text without the signs of Markdown, and where the marks are in it then.
+pub fn plain(text: &str, marks: &[(u32, u32)]) -> (String, Vec<Range<usize>>) {
+    let mut plain = String::with_capacity(text.len());
+    // Where each byte of the text has gone.
+    let mut places = Vec::with_capacity(text.len() + 1);
+    let mut rest = text.chars().peekable();
+    while let Some(letter) = rest.next() {
+        places.extend(std::iter::repeat_n(plain.len(), letter.len_utf8()));
+        let is_after_space = plain.is_empty() || plain.ends_with(' ');
+        // A dash between two spaces is one of a list, because the text is on one line.
+        let is_sign = matches!(letter, '*' | '#' | '`' | '|')
+            || is_after_space && (letter == ' ' || letter == '-' && rest.peek() == Some(&' '));
+        if !is_sign {
+            plain.push(letter);
+        }
+    }
+    places.push(plain.len());
+    let moved = |(from, to): &(u32, u32)| {
+        let range = *places.get(*from as usize)?..*places.get(*to as usize)?;
+        (!range.is_empty()).then_some(range)
+    };
+    let marks = marks.iter().filter_map(moved).collect();
+    (plain, marks)
+}
+
+/// Such as `Fri 14 Feb 2027, 18:00`. The year is only there if it is another one, and the time if there is one.
+fn on(at: Timestamp, now: &ZonedDateTime, region: &Region) -> String {
+    let at = at.to_zoned_datetime(now.time_zone().clone());
+    let day = at.strftime(if at.year() == now.year() { "%a %-d %b" } else { "%a %-d %b %Y" });
+    if at.time() == Time::midnight() { day.to_string() } else { format!("{day}, {}", region.time(at.time())) }
+}
+
+/// Whether somebody typed the address of a page on the web, and whether it cannot be anything else.
+pub fn is_address(typed: &str) -> Option<bool> {
+    if typed.contains(char::is_whitespace) || typed.contains('@') {
+        return None;
+    }
+    if let Some((scheme, rest)) = typed.split_once("://") {
+        return (matches!(scheme.to_lowercase().as_str(), "http" | "https") && !rest.is_empty()).then_some(true);
+    }
+    let (host, path) = typed.split_once('/').map_or((typed, None), |(host, path)| (host, Some(path)));
+    let (name, end) = host.rsplit_once('.')?;
+    let is_host = !name.is_empty() && end.chars().count() >= 2 && end.chars().all(char::is_alphabetic);
+    is_host.then_some(path.is_some() || host.starts_with("www."))
+}
+
+/// Whether somebody says that they look for a photo: "photos of leo", "video from the cabin".
+pub fn names_photos(words: &str) -> bool {
+    const PHOTOS: [&str; 7] = ["photo", "foto", "picture", "image", "bild", "video", "selfie"];
+    let words = words.to_lowercase();
+    words.split_whitespace().any(|word| PHOTOS.iter().any(|photo| word.starts_with(photo)))
+}
+
+/// How well a name fits what somebody typed, in small letters. The best is the least: it begins with that, has it
+/// somewhere, or has all of the words in another order.
+pub fn fits(name: &str, typed: &str) -> Option<u8> {
+    let name = name.to_lowercase();
+    let begins = |word: &str| name.split(|c: char| !c.is_alphanumeric()).any(|known| known.starts_with(word));
+    match name.find(typed) {
+        Some(0) => Some(0),
+        Some(_) => Some(1),
+        None => typed.split_whitespace().all(begins).then_some(2),
+    }
+}
+
+/// Whether this is a question or something to do, and not a few words to look for. It goes by the form alone, so that it
+/// works in every language.
+pub fn is_said_to_somebody(words: &str) -> bool {
+    const SENTENCE: usize = 4;
+    words.ends_with(['?', '？', '؟']) || words.split_whitespace().count() >= SENTENCE
+}
+
+/// The words around the first mark, for where there is no room for all of the text.
+pub fn around(text: &str, marks: &[Range<usize>], most: usize) -> (String, Vec<Range<usize>>) {
+    /// So many letters stand before the mark.
+    const BEFORE: usize = 14;
+    let first = marks.first().map_or(0, |mark| mark.start);
+    let mut start = text[..first].char_indices().rev().nth(BEFORE).map_or(0, |(at, _)| at);
+    if start > 0 {
+        // Begins with a whole word.
+        start = text[start..first].find(' ').map_or(first, |space| start + space + 1);
+    }
+    let end = text[start..].char_indices().nth(most).map_or(text.len(), |(at, _)| start + at);
+    let front = if start > 0 { "…" } else { "" };
+    let shown = text[start..end].trim_end();
+    let back = if end < text.len() { "…" } else { "" };
+    let inside = marks.iter().filter(|mark| mark.start >= start && mark.end <= start + shown.len());
+    let moved = inside.map(|mark| mark.start - start + front.len()..mark.end - start + front.len());
+    (format!("{front}{shown}{back}"), moved.collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn what_the_database_says_is_shown_for_words_that_are_nowhere_else() {
+        let text = "calendar: Kids location: the Sports Hall attends Leo Berg";
+        let says_more = |word: &str| {
+            let from = text.find(word).unwrap() as u32;
+            let found = json!({
+                "source": "home", "id": Uuid::nil(), "kind": "event", "title": "Judo with leo", "within": "Kids",
+                "text": text, "marks": [[from, from + word.len() as u32]], "score": 1.0,
+            });
+            super::says_more(&serde_json::from_value(found).unwrap())
+        };
+        assert!(says_more("Sports"));
+        assert!(!says_more("Leo") && !says_more("Kids"));
+    }
+
+    #[test]
+    fn the_signs_of_markdown_are_left_out() {
+        let text = "… - To fill up the **boiler**, open the tap - *Blåser* # Ås";
+        let at = |word: &str| text.find(word).map(|from| (from as u32, (from + word.len()) as u32)).unwrap();
+        let (plain, marks) = plain(text, &[at("boiler"), at("Blåser"), at("Ås")]);
+        assert_eq!(plain, "… To fill up the boiler, open the tap Blåser Ås");
+        assert_eq!(marks.into_iter().map(|mark| &plain[mark]).collect::<Vec<_>>(), ["boiler", "Blåser", "Ås"]);
+        assert_eq!(super::plain("well-known 5 - 3", &[]).0, "well-known 5 3");
+    }
+
+    #[test]
+    fn an_address_is_known_by_its_form() {
+        for typed in ["https://vg.no", "www.vg.no", "vg.no/sport", "http://192.168.1.4:8080/"] {
+            assert_eq!(is_address(typed), Some(true), "{typed}");
+        }
+        for typed in ["vg.no", "manual.pdf"] {
+            assert_eq!(is_address(typed), Some(false), "{typed}");
+        }
+        for typed in ["oven", "the oven manual.pdf", "anna@vg.no", "3.5", "file:///etc", "", "."] {
+            assert_eq!(is_address(typed), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn photos_come_first_for_who_asks_for_them() {
+        for words in ["photos of leo", "leo Photo", "bilder fra hytta", "the video from the cabin"] {
+            assert!(names_photos(words), "{words}");
+        }
+        for words in ["leo", "phone", "imagine"] {
+            assert!(!names_photos(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn what_begins_with_the_words_comes_first() {
+        let fits = |typed| ["New meeting", "Merge all windows", "Start a new meeting"].map(|name| fits(name, typed));
+        assert_eq!(fits("new meeting"), [Some(0), None, Some(1)]);
+        assert_eq!(fits("meeting new"), [Some(2), None, Some(2)]);
+        assert_eq!(fits("me"), [Some(1), Some(0), Some(1)]);
+        assert_eq!(fits("new meetings of today"), [None; 3]);
+    }
+
+    #[test]
+    fn a_sentence_is_for_the_ai_and_a_few_words_are_looked_for() {
+        for words in ["What should we do this weekend?", "sunset?", "remind me to water the plants", "Når er det jul?"]
+        {
+            assert!(is_said_to_somebody(words), "{words}");
+        }
+        for words in ["dentist", "dentist with leo", "New event"] {
+            assert!(!is_said_to_somebody(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn long_texts_begin_near_the_word() {
+        let long = format!("{}æøå the blåbær are ripe {}", "one two three ".repeat(30), "and more ".repeat(40));
+        let at = long.find("blåbær").unwrap();
+        let (text, marks) = around(&long, &[at..at + "blåbær".len(), long.len() - 5..long.len() - 1], 62);
+        assert!(text.starts_with('…') && text.ends_with('…') && text.chars().count() < 65, "{text}");
+        assert_eq!(marks.iter().map(|mark| &text[mark.clone()]).collect::<Vec<_>>(), ["blåbær"]);
+        assert_eq!(around("", &[], 9), (String::new(), vec![]));
+        assert_eq!(around("Leo's dentist", &[0..3], 62), ("Leo's dentist".into(), vec![0..3]));
+    }
+}

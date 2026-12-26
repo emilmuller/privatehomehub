@@ -47,7 +47,6 @@ mod ideas;
 mod jobs;
 mod json;
 mod list;
-pub mod made;
 mod mention;
 mod mind;
 mod model;

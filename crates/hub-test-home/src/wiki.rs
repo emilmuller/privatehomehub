@@ -30,7 +30,10 @@ const CABIN: &str = "The cabin in Geilo has eight beds and no dishwasher, and Ka
 const STRAWBERRIES: &str = "Mia cannot have strawberries, she gets a rash";
 const COURSE: &str = "Alice has wished for a ceramics course since the summer";
 
-/// What Bob adds to the page about the boiler. The assistant has made the tables before.
+/// A program on the page about the boiler, which shows the newest reading.
+const GAUGE: &str = include_str!("programs/gauge.js");
+
+/// What Bob adds to the same page. The assistant has made the tables before.
 const BOILER_DATA: &str = "\
 The valve behind the white panel squeaks when it is cold. That is harmless.
 
@@ -248,7 +251,7 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
 
     pretend_ai::ask(&family.bob, "Please keep track of the boiler: every service, and the pressure each week").await?;
     let boiler = page(&family.bob, "Boiler").await?;
-    let text = format!("{}\n\n{BOILER_DATA}", boiler.text);
+    let text = format!("{}\n\n{BOILER_DATA}\n\n```live\n{GAUGE}```", boiler.text);
     save(&family.bob, &boiler, text).await?;
     let cabin = page(&family.alice, "Cabin in Geilo").await?;
     let text = format!("{}\n- Bring slippers, the floor in the bathroom is cold.", cabin.text);

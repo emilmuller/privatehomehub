@@ -1,9 +1,14 @@
-use hub_protocol::ai::{
-    AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
-    Entry, EntryBody, Preview, Queued, WaitsFor,
-    record::{Act, Did, Record, WebPage},
+use hub_protocol::{
+    Audience,
+    access::Saved,
+    ai::{
+        AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
+        Effects, Entry, EntryBody, Preview, Queued, WaitsFor,
+        record::{Act, Did, Record, WebPage},
+    },
+    changes::How,
 };
-use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, listening};
+use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, is_result, listening};
 use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
@@ -110,6 +115,27 @@ fn its_icon_thinks_speaks_and_rests_without_changing_its_mind_in_between() {
 
     assert_eq!(listening(talk.doing(), 4), (Doing::Listening, 4));
     assert_eq!(listening((Doing::Speaking, 9), 4), (Doing::Speaking, 9));
+}
+
+#[test]
+fn it_works_from_the_moment_somebody_sends_something() {
+    let mut talk = talk(None);
+    let done = AiPart::Text { text: "There is.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert!(!talk.is_working());
+    let question = words("Is there milk?");
+    talk.sending(&question);
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    // The hub has it, and says a moment later that it is at work.
+    talk.sent(Some(Queued { id: Uuid::now_v7(), content: question.clone() }));
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Working) });
+    talk.apply(entry(EntryBody::Person { content: question }));
+    talk.apply(AiEvent::Queued { conversation: ID, queued: vec![] });
+    assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert!(!talk.is_working());
 }
 
 #[test]
@@ -457,4 +483,36 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
     let Some(Row::Foot { turn, .. }) = rows.last() else { panic!("{rows:?}") };
     let sources: Vec<_> = turn.sources.iter().map(|page| &*page.address).collect();
     assert_eq!(sources, ["https://b.example", "https://c.example"], "quoted or linked, and not only found");
+}
+
+#[test]
+fn what_a_helper_saved_is_shown_below_the_answer_to_its_report() {
+    let mut talk = talk(None);
+    let saved = Saved {
+        source: "home".into(),
+        kind: "event".into(),
+        id: Uuid::now_v7(),
+        name: "Dentist".into(),
+        within: String::new(),
+        how: How::Added,
+        audience: Audience::Home,
+        before: None,
+    };
+    let deed = Uuid::now_v7();
+    let effects = Effects { sent: vec![], deed: Some(deed), saved: vec![saved.clone()] };
+    let text = "Helper “Dentist” finished".into();
+    talk.apply(entry(EntryBody::Notice { text, report: Some("It is on Friday.".into()), effects }));
+    let parts = vec![AiPart::Text { text: "The dentist is on Friday.".into() }];
+    talk.apply(entry(EntryBody::Ai { parts, interrupted: false, made: None }));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    let rows = talk.rows();
+    let mut below = rows.iter().skip_while(|row| !matches!(row, Row::Answer { .. })).skip(1);
+    assert!(matches!(below.next(), Some(Row::Saved { saved: shown, .. }) if **shown == [saved]), "{rows:?}");
+    assert!(matches!(below.next(), Some(Row::Foot { turn, .. }) if turn.deeds == [deed]), "{rows:?}");
+}
+
+#[test]
+fn code_is_not_a_result() {
+    assert!(is_result("site/Index.HTML") && is_result("invite.pdf"));
+    assert!(!is_result("src/main.rs") && !is_result("html"));
 }
