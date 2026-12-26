@@ -1,0 +1,8 @@
+warning: unused workspace dependency `hub-libraries`
+warning: workspace (manifest) generated 1 warning
+   Compiling zxcvbn v3.1.2
+   Compiling hub-pretend-mail v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-pretend-mail)
+   Compiling global-hotkey v0.11.0
+   Compiling hub-test-home v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-test-home)
+    Finished `dev` profile [unoptimized] target(s) in 7m 21s
+result 0
