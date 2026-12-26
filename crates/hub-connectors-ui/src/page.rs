@@ -8,8 +8,8 @@ use hub_client::protocol::{
     connectors::{CONNECTORS, ChangeConnector, Connector, ConnectorState},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Notice, Reachable, Tone, edges, heading, in_order, letter_tile, menu, on_off,
-    page, row, smooth,
+    ActiveStyle, Button, Card, Icon, Notice, Reachable, Tone, edges, in_order, letter_tile, menu, on_off, page, row,
+    section, smooth,
 };
 use uuid::Uuid;
 
@@ -132,12 +132,8 @@ impl Page {
             .map(|(index, one)| (one.id, self.row(one, index == 0, index + 1 == connectors.len(), cx)));
         let rows: Vec<_> = rows.collect();
         let words = "Turn a connector off to keep it without your assistant using it.";
-        let list = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(heading("Your connectors", words, cx))
-            .child(Card::new().flush().child(in_order("connectors", px(0.), rows)));
+        let rows = Card::new().flush().child(in_order("connectors", px(0.), rows));
+        let list = section("Your connectors", words, cx).child(rows);
         Some(list.into_any_element())
     }
 }
@@ -152,9 +148,9 @@ impl Render for Page {
         let body = div()
             .flex()
             .flex_col()
-            .gap(px(26.))
-            .child(smooth("trouble").in_gap(px(26.)).children(trouble))
-            .child(smooth("list").in_gap(px(26.)).children(list))
+            .gap(px(16.))
+            .child(smooth("trouble").in_gap(px(16.)).children(trouble))
+            .child(smooth("list").in_gap(px(16.)).children(list))
             .child(self.finder.clone());
         let words = "Connectors let your assistant use other services, such as Notion or Todoist. Any service with an MCP \
                      server works.";

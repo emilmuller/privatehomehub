@@ -12,25 +12,20 @@ use hub_client::{
     protocol::{RestorePoint, RestorePointReason},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, DetailRows, Details, Field, Icon, Kind, Notice, StyledText, Tone, in_order, row, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Field, Icon, Kind, LineAbove, Notice, StyledText, Sure,
+    Tone, heading, in_order, row, smooth, wide,
 };
 use uuid::Uuid;
 
 /// So many are listed before somebody asks for the rest.
 const LATEST: usize = 4;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Asking {
-    Restore,
-    Delete,
-}
-
 /// What the hub is doing.
 #[derive(Clone, Copy, PartialEq)]
 enum Doing {
     Create,
-    /// What somebody was asked about. The question stays until it's done.
-    Asked,
+    /// Goes back to this one, or deletes it.
+    With(Uuid),
 }
 
 /// Copies of everything the AI may change, to go back to when it made a mistake.
@@ -38,8 +33,6 @@ pub struct RestorePoints {
     points: Loaded<Vec<RestorePoint>>,
     label: Entity<InputState>,
     doing: Option<Doing>,
-    /// What somebody wants to do with one of them, until they are sure.
-    asking: Option<(Uuid, Asking)>,
     shows_all: bool,
     outcome: Option<(Tone, SharedString)>,
 }
@@ -59,7 +52,7 @@ impl RestorePoints {
             }
         })
         .detach();
-        Self { points: Loaded::Loading, label, doing: None, asking: None, shows_all: false, outcome: None }
+        Self { points: Loaded::Loading, label, doing: None, shows_all: false, outcome: None }
     }
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -71,11 +64,11 @@ impl RestorePoints {
 
     fn go_back(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let done = "Restored. The previous state was saved as a restore point.";
-        self.run(cx, Doing::Asked, Some(done), async move |session| session.go_back_to(id).await);
+        self.run(cx, Doing::With(id), Some(done), async move |session| session.go_back_to(id).await);
     }
 
     fn delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        self.run(cx, Doing::Asked, None, async move |session| session.delete_restore_point(id).await);
+        self.run(cx, Doing::With(id), None, async move |session| session.delete_restore_point(id).await);
     }
 
     fn run<F, T: Send + 'static>(
@@ -103,7 +96,6 @@ impl RestorePoints {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 this.doing = None;
-                this.asking = None;
                 this.outcome = match answer {
                     Ok(points) => {
                         if let Some(points) = points {
@@ -129,58 +121,31 @@ impl RestorePoints {
         };
         let text = format!("{}, {}", capital(&ago(point.created_at)), size(point.size_bytes));
         let front = icon.size(px(20.)).text_color(style.colors.text_secondary);
-        let Some(asking) = self.asking.filter(|(asked, _)| *asked == id).map(|(_, asking)| asking) else {
-            let ask = |asking| {
-                cx.listener(move |this, _, _, cx| {
-                    this.asking = Some((id, asking));
-                    cx.notify();
-                })
-            };
-            // The hub deletes its own ones when they are old.
-            let delete =
-                matches!(point.reason, RestorePointReason::Manual | RestorePointReason::BeforeRestore).then(|| {
-                    Button::icon_only(SharedString::from(format!("delete-{id}")), Icon::Delete, "Delete")
-                        .disabled(self.doing.is_some())
-                        .on_click(ask(Asking::Delete))
-                        .into_any_element()
-                });
-            let restore = Button::new(SharedString::from(id.to_string()), "Restore")
-                .icon(Icon::Undo)
+        // The hub deletes its own ones when they are old.
+        let is_mine = matches!(point.reason, RestorePointReason::Manual | RestorePointReason::BeforeRestore);
+        let delete = is_mine.then(|| {
+            let title = format!("Delete “{}”?", point.label);
+            Button::icon_only(SharedString::from(format!("delete-{id}")), Icon::Delete, "Delete")
                 .disabled(self.doing.is_some())
-                .on_click(ask(Asking::Restore));
-            return row(
-                front,
-                title,
-                text,
-                delete.into_iter().chain([restore.into_any_element()]).collect(),
-                first,
-                cx,
-            );
-        };
-        let cancel = Button::cancel("cancel").disabled(self.doing.is_some()).on_click(cx.listener(|this, _, _, cx| {
-            this.asking = None;
-            cx.notify();
-        }));
-        let (title, question, sure) = match asking {
-            Asking::Restore => (
-                format!("Restore the version from {}?", ago(point.created_at)),
-                "Changes made since then will be lost. You can undo this.",
-                Button::new("sure", "Restore")
-                    .primary()
-                    .busy(self.doing == Some(Doing::Asked))
-                    .on_click(cx.listener(move |this, _, _, cx| this.go_back(id, cx))),
-            ),
-            Asking::Delete => (
-                format!("Delete “{}”?", point.label),
-                "You can't go back to this version anymore.",
-                Button::new("sure", "Delete")
-                    .kind(Kind::Danger)
-                    .busy(self.doing == Some(Doing::Asked))
-                    .on_click(cx.listener(move |this, _, _, cx| this.delete(id, cx))),
-            ),
-        };
-        row(front, title, question, vec![cancel.into_any_element(), sure.into_any_element()], first, cx)
-            .bg(style.colors.subtle_hover)
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    let then = Sure::then(move |this: &mut Self, _, cx| this.delete(id, cx), window, cx);
+                    let words = "You can't go back to this version anymore.";
+                    Sure::lose(title.clone(), words, "Delete", then, window, cx);
+                }))
+                .into_any_element()
+        });
+        let when = ago(point.created_at);
+        let restore = Button::new(SharedString::from(id.to_string()), "Restore")
+            .icon(Icon::Undo)
+            .busy(self.doing == Some(Doing::With(id)))
+            .disabled(self.doing.is_some())
+            .on_click(cx.listener(move |_, _, window, cx| {
+                let then = Sure::then(move |this: &mut Self, _, cx| this.go_back(id, cx), window, cx);
+                let title = format!("Restore the version from {when}?");
+                let words = "Changes made since then will be lost. You can undo this.";
+                Sure::ask(title, words, "Restore", "Cancel", then, window, cx);
+            }));
+        row(front, title, text, delete.into_iter().chain([restore.into_any_element()]).collect(), first, cx)
     }
 }
 
@@ -189,10 +154,10 @@ impl Render for RestorePoints {
         let style = cx.style();
         let list = match &self.points {
             Loaded::Ready(points) if points.is_empty() => div()
-                .px(px(20.))
-                .pb(px(18.))
-                .text_body(&style)
-                .text_color(style.colors.text_secondary)
+                .px(CARD_EDGE)
+                .py(px(12.))
+                .line_above(&style)
+                .text_note(&style)
                 .child("No restore points yet. One is created automatically every day.")
                 .into_any_element(),
             Loaded::Ready(points) => {
@@ -206,7 +171,7 @@ impl Render for RestorePoints {
                         this.shows_all = true;
                         cx.notify();
                     }));
-                    div().flex().px(px(10.)).py(px(6.)).child(more)
+                    div().flex().px(px(4.)).py(px(6.)).line_above(&style).child(more)
                 });
                 div().flex().flex_col().child(rows).children(more).into_any_element()
             }
@@ -214,34 +179,14 @@ impl Render for RestorePoints {
         };
         let text = "Take calendars, lists and people back to an earlier version. Messages, photos, files and mail \
                     aren't affected.";
-        let new = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .child(div().w(px(190.)).child(Field::new(&self.label, "Name").bare().disabled(self.doing.is_some())))
-            .child(
-                Button::new("create", "Create")
-                    .icon(Icon::Add)
-                    .busy(self.doing == Some(Doing::Create))
-                    .disabled(self.doing == Some(Doing::Asked))
-                    .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),
-            );
-        let head = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(16.))
-            .px(px(20.))
-            .py(px(16.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(260.))
-                    .child(div().text_subtitle(&style).child("Restore points"))
-                    .child(div().pt(px(4.)).text_body(&style).text_color(style.colors.text_secondary).child(text)),
-            )
-            .child(new);
+        let icon = Icon::Add.size(px(20.)).text_color(style.colors.text_secondary);
+        let name = Field::new(&self.label, "Name").bare().disabled(self.doing.is_some());
+        let create = Button::new("create", "Create")
+            .busy(self.doing == Some(Doing::Create))
+            .disabled(matches!(self.doing, Some(Doing::With(_))))
+            .on_click(cx.listener(|this, _, window, cx| this.create(window, cx)));
+        let actions = vec![div().w(wide(190.)).child(name).into_any_element(), create.into_any_element()];
+        let new = row(icon, "New restore point", "To go back to how it is now.", actions, true, cx);
         let details = DetailRows::new()
             .lines("Schedule", ["Every day, and before the assistant makes a change that's hard to undo"])
             .lines(
@@ -257,7 +202,10 @@ impl Render for RestorePoints {
         div()
             .flex()
             .flex_col()
-            .child(smooth("outcome").in_gap(px(0.)).children(outcome.map(|outcome| div().pb(px(12.)).child(outcome))))
-            .child(Card::new().flush().child(head).child(list).child(Details::new("details", details)))
+            .gap(px(10.))
+            .pt(px(12.))
+            .child(smooth("outcome").in_gap(px(10.)).children(outcome))
+            .child(heading("Restore points", text, cx))
+            .child(Card::new().flush().child(new).child(list).child(Details::new("details", details)))
     }
 }

@@ -35,6 +35,7 @@ use uuid::Uuid;
 
 use crate::{
     card::{About, Card},
+    options,
     settings::Settings,
 };
 
@@ -231,8 +232,13 @@ impl MapPage {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let keys = ListKeys::new(cx);
         keys.focus(window, cx);
-        let (map, sharers) = (cx.new(|cx| MapView::new(cx).whole_page()), cx.new(|cx| Sharers::new(keys.clone(), cx)));
         let page = cx.entity().downgrade();
+        let options = {
+            let page = page.clone();
+            move |_: &mut Window, _: &mut App| options::button(page.clone())
+        };
+        let map = cx.new(|cx| MapView::new(cx).whole_page().with_options(options));
+        let sharers = cx.new(|cx| Sharers::new(keys.clone(), cx));
         let card = cx.new(|cx| Card::new(page, cx));
         let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search for a place or address"));
         let pictures = Pictures::of(cx);
@@ -498,6 +504,10 @@ impl MapPage {
 
     fn color(&self, event: &Occurrence, cx: &App) -> Hsla {
         Tint::of(event.color.as_deref().unwrap_or(BLUE), &cx.style()).plain
+    }
+
+    pub(crate) fn settings(&self) -> Settings {
+        self.settings
     }
 
     pub(crate) fn set_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {

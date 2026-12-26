@@ -4,7 +4,7 @@ use hub_app::{Part, Section, go_to};
 use hub_client::protocol::front::{ChosenBy, HomeKind, HomeThing, Wish};
 use hub_day_ui::Front;
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Segmented, StyledText, heading, on_desktop, on_off, page, row, switch};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Picked, StyledText, on_desktop, on_off, page, row, section};
 use hub_views::home::why;
 use hub_widgets_ui::{SHOW_WIDGETS, WIDGETS, Widgets, for_you};
 
@@ -94,12 +94,12 @@ impl HomeScreenPage {
             ),
             false => "Home stays the same. Urgent items still show up.".to_owned(),
         };
+        let title = "Update automatically";
         let front = self.front.clone();
-        let turn = switch("automatic", if is_on { "On" } else { "Off" }, is_on, cx, move |is_on, _, cx| {
+        let turn = on_off("automatic", title, is_on, cx, move |is_on, _, cx| {
             front.update(cx, |front, cx| front.set_automatic(is_on, cx));
         });
         let icon = Icon::Assistant.size(px(24.)).text_color(cx.style().colors.text_secondary);
-        let title = "Update automatically";
         Card::new().flush().child(row(icon, title, words, vec![turn.into_any_element()], true, cx))
     }
 
@@ -140,8 +140,8 @@ impl HomeScreenPage {
             let (icon, words) = looks(thing.kind);
             let icon = self.icon_of_screen(&thing, cx).unwrap_or(icon);
             let front = self.front.clone();
-            let names = ["Automatic", "Always", "Never"].map(SharedString::from).to_vec();
-            let pick = Segmented::of(id, names, selected, move |index, _, cx| {
+            let names = ["Automatic", "Always", "Never"].map(Picked::from).to_vec();
+            let pick = Choice::new(id, names, Some(selected)).width(px(130.)).on_pick(move |index, _, cx| {
                 front.update(cx, |front, cx| front.want(thing.clone(), CHOICES[index], cx));
             });
             let icon = icon.size(px(24.)).text_color(color);
@@ -183,7 +183,7 @@ impl Render for HomeScreenPage {
         let things = has_things.then(|| {
             let shares = "To choose, your assistant gets a short summary of each item, and nothing private.";
             let title = if has_home { ON_HOME } else { IN_WIDGET };
-            div().child(heading(title, shares, cx).pb(px(8.))).child(self.things(cx))
+            section(title, shares, cx).child(self.things(cx))
         });
         let full_screen = on_desktop::is_possible().then(|| Self::full_screen(has_home, cx));
         let content = div().flex().flex_col().gap(px(22.)).text_body(&style);

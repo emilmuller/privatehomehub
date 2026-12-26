@@ -16,8 +16,9 @@ use hub_client::protocol::{
 };
 use hub_elements_ui::{links::safe_links, look::markdown};
 use hub_ui::{
-    ActiveStyle, Button, Card, DetailRows, Details, Icon, Kind, Notice, Reachable, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, edges, heading, letter_tile, motion::Appears, on_off, open_dialog, row, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, FormGroup, Icon, Kind, Notice, Reachable, StyledText,
+    Tone, close_dialog, dialog_buttons, dialog_content, edges, form_words, letter_tile, motion::Appears, on_off,
+    open_dialog, row, section, smooth,
 };
 
 use crate::{add::add, look::where_it_goes, sign_in::head};
@@ -254,14 +255,14 @@ impl Review {
         let servers: Vec<_> = servers.collect();
         let part = |title: &str, words: &str, rows: Vec<AnyElement>, cx: &App| {
             (!rows.is_empty()).then(|| {
-                let title = heading(title.to_owned(), words.to_owned(), cx);
-                div().flex().flex_col().gap(px(10.)).child(title).child(Card::new().flush().children(rows))
+                let rows = Card::new().flush().children(rows);
+                section(title.to_owned(), words.to_owned(), cx).pt_0().child(rows)
             })
         };
         let left_out = (!package.left_out.is_empty()).then(|| {
             let all = package.left_out.iter().map(|one| div().text_note(&style).child(format!("• {one}")));
             let title = div().text_strong(&style).child("Your hub can't use everything in here");
-            div().flex().flex_col().gap(px(4.)).child(title).children(all)
+            div().flex().flex_col().gap(px(4.)).px(CARD_EDGE).child(title).children(all)
         });
         div()
             .flex()
@@ -311,8 +312,7 @@ impl Review {
                 true => "Your assistant can read these files and run the programs, closed off from everything else.",
                 false => "Your assistant can read these files when it needs them.",
             };
-            let title = heading("Files", words, cx);
-            div().flex().flex_col().gap(px(10.)).child(title).child(Card::new().flush().children(rows))
+            section("Files", words, cx).pt_0().child(Card::new().flush().children(rows))
         });
         let has_details =
             |skill: &&SkillOffer| skill.license.is_some() || skill.needs.is_some() || skill.version.is_some();
@@ -367,7 +367,6 @@ impl Review {
 
     /// Who else uses it, and what that means.
     fn audience(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let this = cx.weak_entity();
         let audience = visible_to("audience", self.audience, cx, move |audience, _, cx| {
             let _ = this.update(cx, |this, cx| {
@@ -379,8 +378,8 @@ impl Review {
             Audience::Private => seen_by_means(self.audience, cx),
             _ => format!("{} Their assistants use it too.", seen_by_means(self.audience, cx)).into(),
         };
-        let means = div().text_caption(&style).child(means);
-        div().flex().flex_col().gap(px(5.)).child(audience).child(means).into_any_element()
+        let audience = div().w_full().child(audience).child(form_words(means, cx));
+        FormGroup::new().child(audience).into_any_element()
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {

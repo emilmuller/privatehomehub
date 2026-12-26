@@ -1,15 +1,14 @@
 //! Which holidays a calendar shows: of what country and region, and whether it is the public ones or something else there,
 //! such as flag days.
 
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, EventEmitter, SharedString, Window, div, px};
+use gpui_kit::{Context, EventEmitter, Window, div};
 use hub_app::{HomeLocation, Loaded};
 use hub_client::{
     Session,
     protocol::calendar::{Country, ReadyMade, WorldPlace},
 };
-use hub_ui::{ActiveStyle, Choice, Field, Icon, Picture, Scrolls, StyledText, high, search_key};
+use hub_ui::{Choice, FormGroup};
 use hub_views::calendar::around::{around, flag, offered};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -25,7 +24,6 @@ pub struct HolidayPicker {
     countries: Loaded<Vec<Country>>,
     /// Where this person has something to do with, so those are offered first.
     places: Loaded<Vec<WorldPlace>>,
-    search: Entity<InputState>,
     pub picked: Picked,
 }
 
@@ -39,14 +37,12 @@ pub struct HolidaysPicked {
 impl EventEmitter<HolidaysPicked> for HolidayPicker {}
 
 impl HolidayPicker {
-    pub fn new(picked: Picked, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search for a country or region"));
-        cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+    pub fn new(picked: Picked, cx: &mut Context<Self>) -> Self {
         let countries = |session: Session| async move { session.holiday_countries().await };
         Loaded::follow(cx, &[], |this: &mut Self| &mut this.countries, countries);
         let places = |session: Session| async move { session.world_places().await };
         Loaded::follow(cx, &[], |this: &mut Self| &mut this.places, places);
-        Self { countries: Loaded::Loading, places: Loaded::Loading, search, picked }
+        Self { countries: Loaded::Loading, places: Loaded::Loading, picked }
     }
 
     fn country<'a>(&self, countries: &'a [Country], cx: &gpui_kit::App) -> Option<&'a Country> {
@@ -79,130 +75,86 @@ impl HolidayPicker {
         cx.notify();
     }
 
-    fn places(&self, countries: &[Country], cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = style.colors.clone();
-        let wanted = self.search.read(cx).value().trim().to_owned();
-        let wanted = search_key(&wanted);
-        let lives_in = home_country(cx).and_then(|code| countries.iter().find(|known| known.code == code));
-        let home = match lives_in {
-            Some(country) => format!("Your home's country ({})", country.name),
-            None => "Your home's country".into(),
-        };
-        let pick = |country: Option<&Country>, region: Option<&str>| Picked {
-            country: country.map(|country| country.code.clone()),
+    /// The countries, first the ones that somebody here has something to do with. People search for the state they are from,
+    /// and not always for its country, so the regions are found as well.
+    fn places(&self, countries: &[Country], cx: &mut Context<Self>) -> Choice {
+        let pick = |country: &Country, region: Option<&str>| Picked {
+            country: Some(country.code.clone()),
             region: region.map(Into::into),
             kind: None,
         };
-        let mut rows = vec![(pick(None, None), home, String::new())];
+        let lives_in = home_country(cx).and_then(|code| countries.iter().find(|known| known.code == code));
+        let home = match lives_in {
+            Some(country) => hub_ui::Picked::from(country.name.clone()).emoji(flag(&country.code)).note(HOME),
+            None => HOME.into(),
+        };
+        let mut options = vec![(Picked::default(), home)];
         for place in self.places.ready().into_iter().flatten() {
             if let Some((country, region)) = around(countries, &place.location) {
                 let name = region.map_or(country.name.clone(), |region| format!("{}, {}", region.1, country.name));
-                rows.push((pick(Some(country), region.map(|region| region.0)), name, format!("Near {}", place.name)));
+                let option = hub_ui::Picked::from(name).emoji(flag(&country.code)).note(format!("Near {}", place.name));
+                options.push((pick(country, region.map(|region| region.0)), option));
             }
         }
-        let near = rows.len();
-        rows.extend(countries.iter().map(|country| (pick(Some(country), None), country.name.clone(), String::new())));
-        if !wanted.is_empty() {
-            // People search for the state they are from, and not always for its country.
-            for country in countries {
-                rows.extend(country.regions.iter().map(|region| {
-                    let name = format!("{}, {}", region.name, country.name);
-                    (pick(Some(country), Some(&region.code)), name, String::new())
-                }));
-            }
-        }
+        let near = options.len();
         // A place that is offered first is not listed once more below.
-        let offered_first: Vec<_> = rows[..near].iter().map(|(picked, ..)| picked.clone()).collect();
-        let mut index = 0;
-        rows.retain(|(picked, ..)| {
-            index += 1;
-            index <= near || !offered_first.contains(picked)
-        });
-        let place = |picked: &Picked| (picked.country.clone(), picked.region.clone());
-        let mut shown_as_picked = false;
-        let rows = rows.into_iter().enumerate().filter(|(_, (_, name, _))| search_key(name).contains(&wanted)).map(
-            |(index, (picked, name, about))| {
-                let is_picked = !shown_as_picked && place(&picked) == place(&self.picked);
-                shown_as_picked |= is_picked;
-                let sign = picked.country.as_deref().map_or("🏡".into(), flag);
-                div()
-                    .id(("place", index))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(high(34.))
-                    .px(px(10.))
-                    .rounded(style.metrics.control_radius)
-                    .when(is_picked, |this| this.bg(c.selected))
-                    .hover(|this| this.bg(c.subtle_hover))
-                    .text_body(&style)
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick(picked.clone(), cx)))
-                    .child(Picture::new(&sign).size(px(16.)))
-                    .child(div().min_w_0().truncate().child(name))
-                    .child(div().flex_1().text_caption(&style).child(about))
-                    .when(is_picked, |this| this.child(Icon::Check.size(px(14.)).text_color(c.accent_text)))
-                    .when(index + 1 == near && wanted.is_empty(), |this| this.mb(px(6.)))
-                    .into_any_element()
-            },
-        );
-        let rows: Vec<_> = rows.take(300).collect();
-        div()
-            .id("countries")
-            .flex()
-            .flex_col()
-            .h(px(146.))
-            .scrolls()
-            .p(px(4.))
-            .rounded(style.metrics.control_radius)
-            .border_1()
-            .border_color(c.control_border)
-            .children(rows)
-            .into_any_element()
+        let is_new = |picked: &Picked, options: &[(Picked, hub_ui::Picked)]| {
+            options[..near].iter().all(|(offered, _)| offered != picked)
+        };
+        for country in countries {
+            let picked = pick(country, None);
+            if is_new(&picked, &options) {
+                let option = hub_ui::Picked::from(country.name.clone()).emoji(flag(&country.code));
+                options.push((picked, if options.len() == near { option.divided() } else { option }));
+            }
+            for region in &country.regions {
+                let picked = pick(country, Some(&region.code));
+                if is_new(&picked, &options) {
+                    let name = format!("{}, {}", region.name, country.name);
+                    options.push((picked, hub_ui::Picked::from(name).emoji(flag(&country.code)).deep()));
+                }
+            }
+        }
+        // The region stands in a row of its own.
+        let is_now = |(picked, _): &(Picked, _)| picked.country == self.picked.country && picked.region.is_none();
+        let selected = options.iter().position(is_now);
+        let (places, options): (Vec<_>, Vec<_>) = options.into_iter().unzip();
+        let this = cx.weak_entity();
+        Choice::new("country", options, selected).label("Country").on_pick(move |index, _, cx| {
+            let _ = this.update(cx, |this, cx| this.pick(places[index].clone(), cx));
+        })
+    }
+
+    fn regions(&self, country: &Country, cx: &mut Context<Self>) -> Choice {
+        let codes: Vec<_> = country.regions.iter().map(|region| region.code.clone()).collect();
+        let mut names: Vec<hub_ui::Picked> = vec!["All regions".into()];
+        names.extend(country.regions.iter().map(|region| region.name.clone().into()));
+        let now = self.picked.region.as_ref();
+        let selected = now.map_or(Some(0), |now| codes.iter().position(|code| code == now).map(|index| index + 1));
+        let this = cx.weak_entity();
+        Choice::new("region", names, selected).label("Region").on_pick(move |index, _, cx| {
+            let region = index.checked_sub(1).map(|index| codes[index].clone());
+            let _ = this.update(cx, |this, cx| this.pick(Picked { region, ..this.picked.clone() }, cx));
+        })
     }
 
     /// The public holidays, and what else there is in this country.
-    fn kinds(&self, more: Vec<ReadyMade>, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = style.colors.clone();
-        let public = ReadyMade {
-            id: String::new(),
-            name: "Public holidays".into(),
-            about: "Days off for most people".into(),
-            icon: "🎉".into(),
-        };
-        let cards = std::iter::once(public).chain(more).map(|kind| {
-            let id = Some(kind.id.clone()).filter(|id| !id.is_empty());
-            let is_picked = id == self.picked.kind;
-            div()
-                .id(SharedString::from(format!("kind-{}", kind.id)))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .min_w_0()
-                .p(px(9.))
-                .rounded(style.metrics.card_radius)
-                .border_1()
-                .border_color(if is_picked { c.accent } else { c.control_border })
-                .bg(if is_picked { c.selected } else { c.control })
-                .hover(|this| this.bg(if is_picked { c.selected } else { c.control_hover }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.pick(Picked { kind: id.clone(), ..this.picked.clone() }, cx);
-                }))
-                .child(Picture::new(&kind.icon).size(px(20.)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .child(div().text_strong(&style).child(kind.name))
-                        .child(div().text_caption(&style).child(kind.about)),
-                )
-        });
-        div().grid().grid_cols(2).gap(px(8.)).children(cards.collect::<Vec<_>>()).into_any_element()
+    fn kinds(&self, more: Vec<ReadyMade>, cx: &mut Context<Self>) -> Choice {
+        let public = hub_ui::Picked::from("Public holidays").emoji("🎉").note("Days off for most people");
+        let ids: Vec<_> = more.iter().map(|kind| kind.id.clone()).collect();
+        let others = more.into_iter().map(|kind| hub_ui::Picked::from(kind.name).emoji(kind.icon).note(kind.about));
+        let now = self.picked.kind.as_ref();
+        let selected = now.map_or(Some(0), |now| ids.iter().position(|id| id == now).map(|index| index + 1));
+        let this = cx.weak_entity();
+        let options = std::iter::once(public).chain(others).collect();
+        Choice::new("kind", options, selected).label("Show").on_pick(move |index, _, cx| {
+            let kind = index.checked_sub(1).map(|index| ids[index].clone());
+            let _ = this.update(cx, |this, cx| this.pick(Picked { kind, ..this.picked.clone() }, cx));
+        })
     }
 }
+
+const HOME: &str = "Your home's country";
 
 impl Render for HolidayPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -211,30 +163,11 @@ impl Render for HolidayPicker {
             None => return self.countries.show(cx, |_| div().into_any_element()),
         };
         let country = self.country(&countries, cx);
-        let regions = country.filter(|_| self.picked.country.is_some()).map(|country| country.regions.clone());
-        let regions = regions.filter(|regions| !regions.is_empty()).map(|regions| {
-            let mut names: Vec<hub_ui::Picked> = vec!["All regions".into()];
-            names.extend(regions.iter().map(|region| region.name.clone().into()));
-            let now = self.picked.region.as_ref();
-            let selected =
-                now.map_or(Some(0), |code| regions.iter().position(|region| region.code == *code).map(|i| i + 1));
-            let this = cx.weak_entity();
-            Choice::new("region", names, selected).label("Region").on_pick(move |index, _, cx| {
-                let region = index.checked_sub(1).map(|index| regions[index].code.clone());
-                let _ = this.update(cx, |this, cx| this.pick(Picked { region, ..this.picked.clone() }, cx));
-            })
-        });
+        let has_regions = |country: &&Country| self.picked.country.is_some() && !country.regions.is_empty();
+        let regions = country.filter(has_regions).map(|country| self.regions(country, cx));
         let more = country.map(|country| offered(country, self.picked.region.as_deref())).unwrap_or_default();
         let kinds = (!more.is_empty()).then(|| self.kinds(more, cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(Field::new(&self.search, "Country").icon(Icon::Search))
-            .child(self.places(&countries, cx))
-            .children(regions)
-            .children(kinds)
-            .into_any_element()
+        FormGroup::new().child(self.places(&countries, cx)).children(regions).children(kinds).into_any_element()
     }
 }
 

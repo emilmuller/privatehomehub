@@ -2,9 +2,9 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Subscription, Window};
 use hub_client::protocol::connectors::{Answers, Blank};
-use hub_ui::{Choice, Field, Icon};
+use hub_ui::{Choice, Field, FormGroup, Icon};
 
 pub struct Blanks {
     all: Vec<(Blank, Filled)>,
@@ -114,6 +114,6 @@ impl Render for Blanks {
                 }
             }
         });
-        div().flex().flex_col().gap(px(14.)).children(fields.collect::<Vec<_>>())
+        FormGroup::new().children(fields.collect::<Vec<_>>())
     }
 }

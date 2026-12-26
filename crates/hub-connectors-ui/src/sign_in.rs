@@ -14,8 +14,8 @@ use hub_client::{
     protocol::connectors::{Connector, HubThere},
 };
 use hub_ui::{
-    ActiveStyle, Button, Copyable, Field, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
-    letter_tile, motion::Appears, open_dialog, progress_ring, pt,
+    ActiveStyle, Button, CARD_EDGE, Copyable, Field, FormGroup, Icon, Notice, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, letter_tile, motion::Appears, open_dialog, progress_ring, pt,
 };
 use uuid::Uuid;
 
@@ -235,14 +235,18 @@ impl SignIn {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .p(px(14.))
+                    .px(CARD_EDGE)
+                    .py(px(12.))
                     .rounded(style.metrics.card_radius)
                     .bg(style.colors.subtle_hover)
                     .children(steps),
             )
-            .child(Copyable::new("redirect", "Redirect URL", go_back_to.to_owned()))
-            .child(Field::new(&self.client, "Client ID").icon(Icon::Person))
-            .child(Field::new(&self.secret, "Client secret").icon(Icon::Key).password())
+            .child(
+                FormGroup::new()
+                    .child(Copyable::new("redirect", "Redirect URL", go_back_to.to_owned()))
+                    .child(Field::new(&self.client, "Client ID"))
+                    .child(Field::new(&self.secret, "Client secret").password()),
+            )
             .into_any_element()
     }
 

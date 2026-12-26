@@ -37,10 +37,10 @@ use hub_messages_ui::{
     Friend, InShort, NewMeeting, Steady, can_write_to, friends, message_group, where_people_are, write_to,
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, PAGE_EDGE,
-    Picked, RightClickMenu, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign,
-    list_room, motion::Appears, open_menu, options, page_width, screen, side, side_heading, side_icon, side_title,
-    smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, FormGroup, Icon, Link, ListKey, ListKeys, Notice,
+    PAGE_EDGE, Picked, RightClickMenu, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, heading,
+    high, home_sign, list_room, motion::Appears, open_menu, options, page_width, screen, side, side_heading, side_icon,
+    side_title, smooth, switch, with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -207,7 +207,7 @@ impl People {
         );
         let deleted = |session: Session| async move { session.deleted_circles().await };
         Loaded::follow(cx, &[], |this: &mut Self| &mut this.deleted_groups, deleted);
-        let [name, born] = ["Nora Hill", care::A_DAY].map(|example| {
+        let [name, born] = ["Add name", care::A_DAY].map(|example| {
             let field = cx.new(|cx| InputState::new(window, cx).placeholder(example));
             cx.subscribe_in(&field, window, |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::PressEnter { .. } => this.add(cx),
@@ -479,7 +479,8 @@ impl People {
             div()
                 .id("card")
                 .on_mouse_down(MouseButton::Right, menu)
-                .p(px(6.))
+                .px(px(2.))
+                .py(px(6.))
                 .flex()
                 .flex_col()
                 .gap(px(2.))
@@ -519,7 +520,7 @@ impl People {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(div().text_strong(&style).child(home.to_owned()))
+            .child(heading(home.to_owned(), "", cx))
             .child(div().grid().grid_cols(columns).gap(px(12.)).children(people))
     }
 
@@ -636,10 +637,13 @@ impl People {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(Field::new(name, "Name").icon(Icon::Person).disabled(*adding))
+                    .child(
+                        FormGroup::new()
+                            .child(Field::new(name, "Name").disabled(*adding))
+                            .child(born)
+                            .children(account),
+                    )
                     .child(smooth("known").in_gap(px(10.)).children(known))
-                    .child(born)
-                    .children(account)
                     .child(
                         div()
                             .flex()

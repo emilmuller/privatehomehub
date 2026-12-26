@@ -65,6 +65,8 @@ pub struct World {
     /// What the AI asked permission for, which it always gets, and the ones it asked because it did not know something.
     pub asked: Vec<String>,
     pub questions: Vec<String>,
+    /// How many of all questions somebody at home would want to be asked. Every other one is only a nuisance.
+    pub wanted: usize,
     /// How long people waited for the AI.
     pub waited: Duration,
     /// The changes that it showed first, which people always apply.
@@ -162,6 +164,7 @@ impl World {
             anna,
             checks: Vec::new(),
             asked: Vec::new(),
+            wanted: 0,
             questions: Vec::new(),
             waited: Duration::ZERO,
             previews: Vec::new(),
@@ -446,6 +449,11 @@ impl World {
             .collect();
         names.sort();
         Ok(names)
+    }
+
+    /// What was asked in all, in every way there is.
+    pub fn all_asked(&self) -> usize {
+        self.asked.len() + self.questions.len() + self.previews.len()
     }
 
     // Looking

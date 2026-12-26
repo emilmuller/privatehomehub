@@ -20,8 +20,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Card, Icon, LongField, Reachable, StyledText, Tile, edges, heading, letter_tile, plate, progress_ring,
-    smooth,
+    ActiveStyle, CARD_EDGE, Card, Icon, LineAbove, LongField, Reachable, StyledText, Tile, edges, letter_tile, plate,
+    progress_ring, section, smooth,
 };
 
 use crate::{
@@ -214,9 +214,9 @@ impl Finder {
             .items_center()
             .gap(px(14.))
             .min_h(px(56.))
-            .px(px(16.))
+            .px(CARD_EDGE)
             .py(px(10.))
-            .when(index > 0, |this| this.border_t_1().border_color(c.divider))
+            .when(index > 0, |this| this.line_above(&style))
             .child(front)
             .child(words);
         if refused.is_some() {
@@ -233,7 +233,7 @@ impl Finder {
     fn results(&self, cx: &mut Context<Self>) -> AnyElement {
         let quiet = |words: SharedString, cx: &Context<Self>| {
             let style = cx.style();
-            div().px(px(2.)).text_note(&style).child(words).into_any_element()
+            div().px(CARD_EDGE).text_note(&style).child(words).into_any_element()
         };
         let Some(found) = &self.found else {
             if self.looking.is_some() {
@@ -382,11 +382,7 @@ impl Render for Finder {
             ),
         };
         let results = self.results(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(heading(title, words, cx))
+        section(title, words, cx)
             .child(LongField::new(&self.text, "").grows())
             .child(smooth("results").children(Some(results)))
     }

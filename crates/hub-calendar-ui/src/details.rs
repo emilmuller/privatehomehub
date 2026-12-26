@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, Window, div, px};
 use hub_app::{
     AccessChip, Account, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change, online, show,
     thing, words::listed,
@@ -18,8 +18,8 @@ use hub_client::{
 };
 use hub_elements_ui::{Additions, additions};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
-    open_beside, open_dialog, region, smooth,
+    ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Sure, Tone, close_dialog, dialog_buttons,
+    open_beside, region, smooth,
 };
 use hub_views::calendar::{
     ahead::{done, screen_of},
@@ -31,7 +31,7 @@ use crate::{
     editor::Editor,
     guests,
     inviting::{self, Inviting},
-    page::{self, CalendarPage, Known, show_day},
+    page::{self, Known, show_day},
     tasks,
     tint::Tint,
     words,
@@ -57,37 +57,22 @@ pub struct Details {
     editable: bool,
     /// The calendar is not what it was opened from.
     elsewhere: bool,
-    /// Asks which ones to delete.
-    deleting: bool,
     busy: bool,
     trouble: Option<SharedString>,
 }
 
 impl Details {
     pub fn open(occurrence: Occurrence, editable: bool, known: Known, window: &mut Window, cx: &mut App) {
-        Self::show(occurrence, editable, false, false, known, window, cx);
+        Self::show(occurrence, editable, false, known, window, cx);
     }
 
     /// The same outside of the calendar, with the way there.
     pub fn open_from_elsewhere(occurrence: Occurrence, known: Known, window: &mut Window, cx: &mut App) {
         let editable = known.is_editable(&occurrence);
-        Self::show(occurrence, editable, false, true, known, window, cx);
+        Self::show(occurrence, editable, true, known, window, cx);
     }
 
-    /// Asks which ones of a repeating event should go.
-    pub fn open_to_delete(occurrence: Occurrence, known: Known, window: &mut Window, cx: &mut App) {
-        Self::show(occurrence, true, true, false, known, window, cx);
-    }
-
-    fn show(
-        occurrence: Occurrence,
-        editable: bool,
-        deleting: bool,
-        elsewhere: bool,
-        known: Known,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    fn show(occurrence: Occurrence, editable: bool, elsewhere: bool, known: Known, window: &mut Window, cx: &mut App) {
         let title = occurrence.title.clone();
         let make = move |window: &mut Window, cx: &mut Context<Self>| {
             let own = occurrence.event.filter(|_| editable);
@@ -128,7 +113,6 @@ impl Details {
                 invites: false,
                 known,
                 editable,
-                deleting,
                 elsewhere,
                 busy: false,
                 trouble: None,
@@ -382,21 +366,18 @@ impl Render for Details {
         let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.shown().calendar);
         let icon = self.shown().icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
         let icon = icon.map(|icon| Picture::new(icon).size(px(52.)));
-        let buttons = if self.deleting {
-            let labels = ["This event", "This and following events", "All events"];
-            which("Delete repeating event", labels, Kind::Danger, self.busy, cx, |this, scope, window, cx| {
-                this.delete(scope, window, cx);
-            })
-        } else if self.editable {
+        let buttons = if self.editable {
             let ready = self.event.ready().is_some();
             let delete = Button::new("delete", "Delete").kind(Kind::Danger).busy(self.busy).on_click(cx.listener(
                 |this, _, window, cx| {
-                    if this.repeats() {
-                        this.deleting = true;
-                        cx.notify();
-                    } else {
-                        this.delete(Scope::All, window, cx);
+                    if !this.repeats() {
+                        return this.delete(Scope::All, window, cx);
                     }
+                    let title = this.shown().title.clone();
+                    let then = |this: &mut Self, scope, window: &mut Window, cx: &mut Context<Self>| {
+                        this.delete(scope, window, cx);
+                    };
+                    ask_which(&title, Which::Delete, then, window, cx);
                 },
             ));
             // Only one button is the main one, and while somebody writes an invitation that's the one which sends it.
@@ -440,7 +421,7 @@ impl Render for Details {
                 // Under the words of the facts, which have an icon before them.
                 div().pl(px(30.)).child(additions)
             }))
-            .when(self.elsewhere && !self.deleting, |this| {
+            .when(self.elsewhere, |this| {
                 let day = self.shown().when.start().date();
                 this.child(div().flex().child(
                     Button::new("in-calendar", "Show in calendar").icon(Icon::Calendar).on_click(
@@ -476,67 +457,40 @@ pub fn source_of(occurrence: &Occurrence, known: &Known) -> Option<Source> {
     })
 }
 
-/// Asks which occurrences of a repeating event a change is for.
-pub fn which<V: 'static>(
-    question: &'static str,
-    labels: [&'static str; 3],
-    kind: Kind,
-    busy: bool,
-    cx: &mut Context<V>,
-    on_pick: impl Fn(&mut V, Scope, &mut Window, &mut Context<V>) + Copy + 'static,
-) -> AnyElement {
-    let style = cx.style();
-    let scopes = [Scope::This, Scope::ThisAndLater, Scope::All];
-    let buttons = labels.into_iter().zip(scopes).map(|(label, scope)| {
-        Button::new(label, label)
-            .kind(kind)
-            .disabled(busy)
-            .on_click(cx.listener(move |this, _, window, cx| on_pick(this, scope, window, cx)))
-            .into_any_element()
-    });
-    let buttons: Vec<_> = buttons.collect();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .pt(px(6.))
-        .child(div().text_strong(&style).child(question))
-        .child(div().flex().flex_wrap().gap(px(8.)).children(buttons))
-        .into_any_element()
+/// What is about to happen to an event that repeats.
+pub enum Which {
+    Delete,
+    Edit,
+    /// It is at this time from now on.
+    Move(When),
 }
 
-/// Asked after a repeating event was dragged somewhere else.
-struct Move {
-    moved: Occurrence,
-    when: When,
-    page: WeakEntity<CalendarPage>,
-}
-
-pub fn ask_which_to_move(
-    moved: Occurrence,
-    when: When,
-    page: WeakEntity<CalendarPage>,
+/// Asks which occurrences of it that is for.
+pub fn ask_which<V: 'static>(
+    title: &str,
+    to: Which,
+    then: impl Fn(&mut V, Scope, &mut Window, &mut Context<V>) + 'static,
     window: &mut Window,
-    cx: &mut App,
+    cx: &mut Context<V>,
 ) {
-    let longer_or_shorter = moved.when.start() == when.start();
-    let title = format!("{} {}", if longer_or_shorter { "Edit" } else { "Move" }, moved.title);
-    open_dialog(title, px(440.), |_, cx| cx.new(|_| Move { moved, when, page }), window, cx);
-}
-
-impl Render for Move {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let labels = ["This event", "This and following events", "All events"];
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(div().text_body(&style).child(format!("New time: {}", words::when(&self.when))))
-            .child(which("Edit repeating event", labels, Kind::Standard, false, cx, |this, scope, window, cx| {
-                let (moved, when) = (this.moved.clone(), this.when.clone());
-                let _ = this.page.update(cx, |page, cx| page.save_move(moved, when, scope, cx));
-                close_dialog(window, cx);
-            }))
-    }
+    const SCOPES: [Scope; 3] = [Scope::This, Scope::ThisAndLater, Scope::All];
+    const WAYS: [&str; 3] = ["This event", "This and following events", "All events"];
+    let (title, words) = match &to {
+        Which::Delete => {
+            (format!("Delete “{title}”?"), "This event repeats. Which events do you want to delete?".into())
+        }
+        Which::Edit => (format!("Edit “{title}”?"), "This event repeats. Which events do you want to edit?".into()),
+        Which::Move(when) => {
+            let when = words::when(when);
+            (
+                format!("Move “{title}”?"),
+                format!("New time: {when}. This event repeats. Which events do you want to move?"),
+            )
+        }
+    };
+    let (this, place) = (cx.weak_entity(), window.window_handle());
+    let then = move |index: usize, cx: &mut App| {
+        let _ = place.update(cx, |_, window, cx| this.update(cx, |this, cx| then(this, SCOPES[index], window, cx)));
+    };
+    Sure::which(title, words, (&WAYS, matches!(to, Which::Delete)), then, window, cx);
 }

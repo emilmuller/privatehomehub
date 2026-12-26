@@ -21,6 +21,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, Kind, Notice, Scrolls, Segmented, StyledText, Tone, close_dialog, high,
     open_dialog, progress_ring, smooth,
 };
+use hub_views::search::{SOURCES, is_address};
 use jiff::Timestamp;
 
 use crate::line;
@@ -36,22 +37,6 @@ const HEIGHT: f32 = 340.;
 const PAUSES: [(Duration, bool); 2] = [(Duration::from_millis(120), true), (Duration::from_millis(250), false)];
 const AT_FIRST: u32 = 20;
 const MORE: u32 = 30;
-
-/// Kinds of things to look for alone. Nothing for everything.
-const FILTERS: &[&str] = &["All", "Files", "Photos", "Email", "Events", "People", "Memories"];
-
-/// What the hub calls what is behind one of the [`FILTERS`].
-fn kinds(filter: usize) -> &'static [&'static str] {
-    match FILTERS[filter] {
-        "Files" => &["file", "folder", "paper"],
-        "Photos" => &["photo", "video", "picture", "album"],
-        "Email" => &["mail"],
-        "Events" => &["event"],
-        "People" => &["person"],
-        "Memories" => &["memo"],
-        _ => &[],
-    }
-}
 
 pub fn init(cx: &mut App) {
     let keys = format!("{CONTEXT} > Input");
@@ -89,7 +74,7 @@ struct Choosing {
     page: Audience,
     take: Take,
     words: Entity<InputState>,
-    /// Which of the [`FILTERS`].
+    /// Which of the [`SOURCES`].
     filter: usize,
     found: Finds,
     is_loading: bool,
@@ -140,7 +125,7 @@ impl Choosing {
         let is_empty = text.is_empty();
         Find {
             text,
-            kinds: kinds(self.filter).iter().map(|kind| kind.to_string()).collect(),
+            kinds: SOURCES[self.filter].kinds(),
             until: is_empty.then(Timestamp::now),
             is_newest_first: is_empty,
             most: AT_FIRST,
@@ -300,7 +285,8 @@ impl Choosing {
 impl Render for Choosing {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
-        let filters = Segmented::new("source-kinds", FILTERS, self.filter, move |filter, _, cx| {
+        let names = SOURCES.iter().map(|filter| filter.name.into()).collect();
+        let filters = Segmented::of("source-kinds", names, self.filter, move |filter, _, cx| {
             let _ = this.update(cx, |this, cx| {
                 (this.filter, this.found) = (filter, Finds::default());
                 this.look(cx);
@@ -318,37 +304,5 @@ impl Render for Choosing {
             .child(div().flex().child(filters))
             .child(smooth("source-trouble").in_gap(px(12.)).children(trouble))
             .child(self.list(cx))
-    }
-}
-
-/// Whether somebody typed the address of a page on the web, and whether it cannot be anything else.
-fn is_address(typed: &str) -> Option<bool> {
-    if typed.contains(char::is_whitespace) || typed.contains('@') {
-        return None;
-    }
-    if let Some((scheme, rest)) = typed.split_once("://") {
-        return (matches!(scheme.to_lowercase().as_str(), "http" | "https") && !rest.is_empty()).then_some(true);
-    }
-    let (host, path) = typed.split_once('/').map_or((typed, None), |(host, path)| (host, Some(path)));
-    let (name, end) = host.rsplit_once('.')?;
-    let is_host = !name.is_empty() && end.chars().count() >= 2 && end.chars().all(char::is_alphabetic);
-    is_host.then_some(path.is_some() || host.starts_with("www."))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_address_is_known_by_its_form() {
-        for typed in ["https://vg.no", "www.vg.no", "vg.no/sport", "http://192.168.1.4:8080/"] {
-            assert_eq!(is_address(typed), Some(true), "{typed}");
-        }
-        for typed in ["vg.no", "manual.pdf"] {
-            assert_eq!(is_address(typed), Some(false), "{typed}");
-        }
-        for typed in ["oven", "the oven manual.pdf", "anna@vg.no", "3.5", "file:///etc", "", "."] {
-            assert_eq!(is_address(typed), None, "{typed}");
-        }
     }
 }

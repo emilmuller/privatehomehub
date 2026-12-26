@@ -17,9 +17,17 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Scrolls, Style, StyledText, Tick, cancel, choose::menu_layer, frame::drag_area,
-    glide::glides, ground::ground, motion::DIMS, smooth::take_to_come, style::Follows, style::wide,
-    window::close_button, window_options,
+    ActiveStyle, Button, Kind, Scrolls, Style, StyledText, Tick, cancel,
+    choose::menu_layer,
+    frame::{Says, drag_area},
+    glide::glides,
+    ground::ground,
+    motion::DIMS,
+    smooth::take_to_come,
+    style::Follows,
+    style::wide,
+    window::close_button,
+    window_options,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -29,7 +37,7 @@ const TITLE: Pixels = px(42.);
 /// Left and right of what it asks.
 const SIDE: Pixels = px(22.);
 /// How wide a question is.
-const QUESTION: Pixels = px(340.);
+const QUESTION: Pixels = px(280.);
 /// How much more something can need that people look at for a while.
 const ROOM_TO_GROW: Pixels = px(96.);
 
@@ -66,6 +74,14 @@ impl Global for Heights {}
 struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
 
 impl Global for Open {}
+
+#[derive(Clone, PartialEq)]
+struct InDialog;
+
+/// Whether this is drawn in a dialog or an alert, for something that looks different there.
+pub(crate) fn is_in_dialog(window: &Window) -> bool {
+    window.surroundings::<InDialog>().is_some()
+}
 
 /// The windows that close as soon as somebody goes to another one.
 #[derive(Default)]
@@ -375,9 +391,9 @@ impl Render for DialogWindow {
                     close_button(window, cx).map(|button| div().absolute().top_0().right_0().h_full().child(button)),
                 )
         });
-        let content = div().relative().child(self.view.clone());
+        let content = div().relative().child(Says(InDialog, self.view.clone().into_any_element()));
         let content = match self.look {
-            Look::Question => content.p(px(18.)),
+            Look::Question => content.p(px(17.)),
             Look::Dialog | Look::Beside => content.px(SIDE).pt(px(8.)).pb(px(20.)),
         };
         let whole = div()
@@ -447,6 +463,8 @@ pub struct Sure {
     no: SharedString,
     stress: Stress,
     act: Rc<dyn Fn(bool, &mut App)>,
+    /// Further ways to say yes, below the first one.
+    more: Vec<(SharedString, Rc<dyn Fn(&mut App)>)>,
     /// What the other button does, if it does not only close the question.
     instead: Option<Rc<dyn Fn(&mut App)>>,
     /// Whether they do not want to be asked again, which `act` hears. None where they always are.
@@ -479,6 +497,7 @@ impl Sure {
             no: no.into(),
             stress,
             act: Rc::new(move |_, cx| act(cx)),
+            more: Vec::new(),
             instead: None,
             never_again: None,
         }
@@ -528,16 +547,51 @@ impl Sure {
         Self { instead: Some(Rc::new(instead)), ..asked }.open(window, cx);
     }
 
+    /// The same where there are several ways to do it, such as for one event or for all that repeat. `act` hears which of
+    /// the `ways` it is. They are red when something is lost with each of them.
+    pub fn which(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        (ways, is_loss): (&[&'static str], bool),
+        act: impl Fn(usize, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let act = Rc::new(act);
+        let way = |(index, way): (usize, &&'static str)| -> (SharedString, Rc<dyn Fn(&mut App)>) {
+            let act = act.clone();
+            ((*way).into(), Rc::new(move |cx| act(index, cx)))
+        };
+        let mut ways = ways.iter().enumerate().map(way);
+        let Some((yes, first)) = ways.next() else { return };
+        let stress = if is_loss { Stress::Loss } else { Stress::Yes };
+        let asked = Self::new(title, words, yes, "Cancel", stress, move |cx| first(cx));
+        Self { more: ways.collect(), ..asked }.open(window, cx);
+    }
+
     /// The same for something that nobody can bring back. `yes` is red, and the other button cancels.
     pub fn lose(
         title: impl Into<SharedString>,
         words: impl Into<SharedString>,
-        yes: &'static str,
+        yes: impl Into<SharedString>,
         act: impl Fn(&mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) {
         Self::new(title, words, yes, "Cancel", Stress::Loss, act).open(window, cx);
+    }
+
+    /// What happens after the answer in the view that asks, for all of these questions. It goes on in its own window, such
+    /// as a dialog that closes together with what it was about.
+    pub fn then<V: 'static, F: Fn(&mut V, &mut Window, &mut Context<V>) + 'static>(
+        act: F,
+        window: &Window,
+        cx: &Context<V>,
+    ) -> impl Fn(&mut App) + use<V, F> {
+        let (this, place) = (cx.weak_entity(), window.window_handle());
+        move |cx| {
+            let _ = place.update(cx, |_, window, cx| this.update(cx, |this, cx| act(this, window, cx)));
+        }
     }
 
     /// The same for something that is most likely a mistake, so that `no` is what stands out.
@@ -574,25 +628,43 @@ impl Render for Sure {
             // What stands out is always the last one.
             Stress::No => (no.kind(Kind::Primary), yes),
         };
+        let more = self.more.iter().enumerate().map(|(index, (words, act))| {
+            let act = act.clone();
+            let button = Button::new(("way", index), words.clone()).on_click(move |_, window, cx| {
+                close_dialog(window, cx);
+                act(cx);
+            });
+            if self.stress == Stress::Loss { button.kind(Kind::Danger) } else { button }
+        });
+        let more: Vec<_> = more.collect();
         let style = cx.style();
-        let button = |button: Button| div().flex_1().min_w_0().child(button.large().wide());
+        let button = |button: Button| div().flex_1().min_w_0().child(button.wide());
+        // More than two stand below each other, and the one that cancels is the last.
+        let buttons = match more.is_empty() {
+            true => div().flex().gap(px(8.)).child(button(no)).child(button(yes)),
+            false => {
+                let all = [yes].into_iter().chain(more).chain([no]);
+                div().flex().flex_col().gap(px(6.)).children(all.map(Button::wide))
+            }
+        };
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(div().text_strong(&style).child(self.title.clone()))
-            .child(div().text_note(&style).child(self.words.clone()))
+            .gap(px(8.))
+            // The words begin where the round ends of the buttons are full.
+            .child(div().px(px(7.)).text_strong(&style).child(self.title.clone()))
+            .child(div().px(px(7.)).text_body(&style).child(self.words.clone()))
             .children(never_again.map(|is_on| {
                 let turn = Rc::new(cx.listener(|this, is_on: &bool, _, cx| {
                     this.never_again = Some(*is_on);
                     cx.notify();
                 }));
-                let tick = Tick::new("never-again", "Don't ask again", is_on).size(px(18.)).on_change({
+                let tick = Tick::new("never-again", "Don't ask again", is_on).square().on_change({
                     let turn = turn.clone();
                     move |is_on, window, cx| turn(&is_on, window, cx)
                 });
                 // The words count as well. Without `occlude`, a press on them would move the window.
-                div().flex().pt(px(8.)).child(
+                div().flex().px(px(7.)).pt(px(6.)).child(
                     div()
                         .id("never-again-words")
                         .occlude()
@@ -601,9 +673,9 @@ impl Render for Sure {
                         .gap(px(8.))
                         .on_click(move |_, window, cx| turn(&!is_on, window, cx))
                         .child(tick)
-                        .child(div().text_note(&style).child("Don't ask again")),
+                        .child(div().text_body(&style).child("Don't ask again")),
                 )
             }))
-            .child(div().flex().gap(px(8.)).pt(px(12.)).child(button(no)).child(button(yes)))
+            .child(buttons.pt(px(10.)))
     }
 }

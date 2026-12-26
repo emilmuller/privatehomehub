@@ -13,6 +13,7 @@ use crate::{
     focus::KeyboardFocus,
     glass::paper,
     motion::{Late, Lights, USUAL_SPRING, moves_in_lists},
+    page::CARD_EDGE,
     people::colors_of,
     pt,
 };
@@ -52,7 +53,7 @@ impl RenderOnce for Card {
             .w_full()
             .rounded(radius)
             .child(paper(radius))
-            .when(!self.flush, |this| this.p(px(18.)).gap(px(12.)))
+            .when(!self.flush, |this| this.px(CARD_EDGE).py(px(14.)).gap(px(12.)))
             .children(self.children)
     }
 }
@@ -63,6 +64,7 @@ pub struct Tile {
     id: ElementId,
     name: SharedString,
     children: Vec<AnyElement>,
+    is_whole: bool,
     on_click: OnClick,
 }
 
@@ -73,7 +75,13 @@ impl Tile {
         name: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click) }
+        Self { id: id.into(), name: name.into(), children: Vec::new(), is_whole: false, on_click: Rc::new(on_click) }
+    }
+
+    /// For one that is all there is in a [`Card`] that is `flush`, so that all of the card lights up.
+    pub fn whole(mut self) -> Self {
+        self.is_whole = true;
+        self
     }
 }
 
@@ -87,7 +95,10 @@ impl RenderOnce for Tile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let radius = style.metrics.control_radius;
+        let (radius, [side, above]) = match self.is_whole {
+            true => (style.metrics.card_radius, [CARD_EDGE, px(14.)]),
+            false => (style.metrics.control_radius, [px(12.), px(8.)]),
+        };
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let on_click = self.on_click;
         div()
@@ -98,8 +109,8 @@ impl RenderOnce for Tile {
             .flex()
             .flex_col()
             .w_full()
-            .px(px(12.))
-            .py(px(8.))
+            .px(side)
+            .py(above)
             .rounded(radius)
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))

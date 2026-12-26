@@ -15,8 +15,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Kind, Notice, Picked, StyledText, Sure, Tone, close_dialog, details_row,
-    dialog_buttons, dialog_content, fold_arrow, menu, on_off, open_one_beside, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Kind, LineAbove, Notice, Picked, StyledText, Sure,
+    Tone, close_dialog, dialog_buttons, dialog_content, fold_arrow, form_row, form_words, menu, open_one_beside,
+    section, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -178,7 +179,6 @@ impl Details {
             return None;
         }
         let style = cx.style();
-        let c = &style.colors;
         let (title, about) = match at {
             0 => ("Look things up", format!("Tools that only read, according to {}", site(&connector.place))),
             _ => ("Make changes", "Tools that can add, change or delete something".to_owned()),
@@ -201,8 +201,7 @@ impl Details {
             .items_center()
             .gap(px(12.))
             .min_h(px(56.))
-            .pl(px(12.))
-            .pr(px(14.))
+            .px(CARD_EDGE)
             .child(
                 div()
                     .id(("group", at))
@@ -229,7 +228,7 @@ impl Details {
         });
         Some(
             div()
-                .when(at > 0, |this| this.border_t_1().border_color(c.divider))
+                .when(at > 0, |this| this.line_above(&style))
                 .child(head)
                 .child(smooth(("tools", at)).children(rows))
                 .into_any_element(),
@@ -253,11 +252,10 @@ impl Details {
             .flex()
             .items_start()
             .gap(px(12.))
-            .pl(px(36.))
-            .pr(px(14.))
+            .pl(CARD_EDGE + px(24.))
+            .pr(CARD_EDGE)
             .py(px(8.))
-            .border_t_1()
-            .border_color(c.divider)
+            .line_above(&style)
             .child(
                 div()
                     .flex_1()
@@ -279,7 +277,8 @@ impl Details {
             "Your assistant also asks before it sends something private to {}, unless you asked it to.",
             site(&connector.place)
         );
-        Some(part("What your assistant can do", Card::new().flush().children(groups), Some(words), cx))
+        let tools = Card::new().flush().children(groups);
+        Some(section("What your assistant can do", words, cx).pt_0().child(tools).into_any_element())
     }
 
     fn sharing(&self, connector: &Connector, cx: &mut Context<Self>) -> AnyElement {
@@ -307,29 +306,13 @@ impl Details {
                 true => "They can see and do everything there that you can.",
                 false => "Everyone signs in with their own account.",
             };
-            let shared = "Let them use my account";
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .pt(px(10.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_body(&style).child(shared))
-                        .child(div().text_caption(&style).child(words)),
-                )
-                .child(on_off("access", shared, connector.is_access_shared, cx, move |on, window, cx| {
-                    turn(&on, window, cx);
-                }))
+            let turn = move |on: bool, window: &mut Window, cx: &mut App| turn(&on, window, cx);
+            let shared = switch("access", "Let them use my account", connector.is_access_shared, cx, turn);
+            div().w_full().child(shared).child(form_words(words, cx))
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(choice)
-            .child(div().text_caption(&style).child(seen_by_means(connector.audience, cx)))
+        let means = form_words(seen_by_means(connector.audience, cx), cx);
+        FormGroup::new()
+            .child(div().w_full().child(choice).child(means))
             .child(smooth("access").children(access))
             .into_any_element()
     }
@@ -342,24 +325,16 @@ impl Details {
             div().flex().pt(px(14.)).child(save.on_click(cx.listener(|this, _, _, cx| this.save(cx))))
         });
         let has_blanks = !settings.blanks.read(cx).is_empty();
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
+        let form = FormGroup::new()
             .child(Field::new(&settings.name, "Name"))
             .when(has_blanks, |this| this.child(settings.blanks.clone()));
         Some(div().child(form).child(smooth("save").children(save)).into_any_element())
     }
 
     fn about(&self, connector: &Connector, cx: &App) -> AnyElement {
-        let style = cx.style();
-        let row = |label: &'static str, value: String| {
-            details_row(label, div().min_w_0().child(value), &style).into_any_element()
-        };
-        let protocol = connector.protocol.clone().map(|version| row("MCP version", version));
-        let rows = [Some(row("Address", address(&connector.place).to_owned())), protocol].into_iter().flatten();
-        let rows = div().flex().flex_col().gap(px(6.)).children(rows);
-        part("Details", rows, None, cx)
+        let place = div().truncate().child(address(&connector.place).to_owned());
+        let version = connector.protocol.clone().map(|version| form_row("MCP version", version, cx));
+        FormGroup::new().title("Details").child(form_row("Address", place, cx)).children(version).into_any_element()
     }
 
     fn buttons(&self, connector: &Connector, cx: &mut Context<Self>) -> AnyElement {
@@ -371,19 +346,6 @@ impl Details {
         let done = Button::new("done", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
         dialog_buttons(done, div(), Some(menu.into_any_element()), cx).into_any_element()
     }
-}
-
-/// A part of the window with its title.
-fn part(title: &'static str, inside: impl IntoElement, words: Option<String>, cx: &App) -> AnyElement {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(div().text_strong(&style).child(title))
-        .child(inside)
-        .children(words.map(|words| div().text_caption(&style).child(words)))
-        .into_any_element()
 }
 
 fn place_of(right: Right) -> Option<usize> {
@@ -524,9 +486,9 @@ impl Render for Details {
         let content = div()
             .flex()
             .flex_col()
-            .gap(px(20.))
+            .gap(px(16.))
             .child(head(&connector.name, connector.name.clone(), state(&connector), cx))
-            .child(smooth("trouble").in_gap(px(20.)).children(trouble(&connector)))
+            .child(smooth("trouble").in_gap(px(16.)).children(trouble(&connector)))
             .children(connector.about.clone().map(|about| div().text_body(&cx.style()).child(about)))
             .children(self.tools(&connector, cx))
             .child(self.sharing(&connector, cx))
