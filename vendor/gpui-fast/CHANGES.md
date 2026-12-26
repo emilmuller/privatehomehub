@@ -1,6 +1,6 @@
 # What is different here
 
-This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with eight changes. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
+This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with ten changes. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
 
 ## While something is dragged, only what changed is drawn again
 
@@ -12,15 +12,21 @@ gpui builds every view of a window again on each move of the pointer during a dr
 
 For views this means the same as always: whoever changes something while the pointer moves calls `cx.notify()`.
 
-## Hover styles that only change colors don't build anything
+## Nothing is built for another look, and looks change softly
 
-gpui builds a view again when the pointer gets to an element with a hover style, or leaves it. With this change, an element whose hover style only changes its background and the color of its border has both looks in the frame, and the pointer only decides which of them is painted. `hover_glides(spring)` goes softly from one to the other, and this doesn't build anything either.
+gpui builds a view again when the pointer gets to an element with a hover style, leaves it, presses it or lets go. With this change, an element whose `hover`, `group_hover`, `active` and `group_active` styles only change its background, the color of its border and its text, its opacity or its shadow is painted as if nobody pointed at it, and the frame keeps what is different in its other looks. When the pointer does something, what was painted is changed on its way to the screen, and no view is built.
+
+It goes softly from one look to the next. `App::set_look_glides` says how for the whole app, and `look_glides` for one element: at once, along a curve, or on a spring, each for when the pointer comes and leaves, and for when it presses and lets go. An element looks pressed only while the pointer is on it. Any other style works as before.
 
 - `src/fast/hover_look.rs` explains and does it.
-- `src/elements/div.rs` decides which way is taken, in `paint_hover_group_handler` and next to it, and has `hover_glides`. `.on_hover` and `.active` are as before.
-- `src/style.rs` paints the background and the border through it.
-- `src/window.rs` keeps the looks of a frame in `Frame::hover_looks`, and takes them along when a view is painted again from the last one.
-- `src/scene.rs` keeps quads that nobody can see in the list of what was painted, so that they can get a color later, and doesn't give them to the renderer.
+- `src/elements/div.rs` decides which way is taken, in `request_layout` and `paint`, and has `look_glides`.
+- `src/style.rs` notes the background, the border and the shadow of an element while it paints them.
+- `src/window.rs` keeps the looks of a frame in `Frame::looks`, and changes what was painted in `present`.
+- `src/fast/retained.rs` takes the looks along when a view is painted again from the last frame.
+
+## What was clicked last
+
+`Window::last_clicked` says where the element was that was clicked last, and when. The app uses it to let a cover grow out of the card that somebody clicked, and not out of one that only happened to be in view. It is in `src/fast/press.rs`, and `src/elements/div.rs` notes each click.
 
 ## A view can draw something of another entity
 
@@ -48,9 +54,24 @@ Shapes in the designs of the assistant can be pressed. `ParsedSvg::bounds_of` in
 
 With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, or what they read that changed. It is in `src/fast/why.rs`. `notify` and `request_animation_frame` are `#[track_caller]` for this.
 
+## A press belongs to what is in front
+
+This is for a window that can be dragged by its background, as a dialog, and for everything else that begins on empty ground. gpui hands Windows every place on a drag area as a place to drag, also where a control lies on it, and then the control never gets its click.
+
+- `src/elements/div.rs` notes in `Interactivity::takes_press` whether an element listens for presses of the main button, and hands that on to its `Hitbox`. It has `on_background_mouse_down`, for what begins on empty ground: it isn't called where something in front takes the press.
+- `src/window.rs` has `window_control_at_pointer` for the platform and `takes_press_at_pointer`. What has a cursor of its own takes presses too, such as a scrollbar or text that can be selected, and so does everything with the role of a control, also while it is disabled.
+- `src/fast/misc/reentrant_window.rs` asks `window_control_at_pointer`, and `src/fast/layers/input.rs` keeps the note.
+- `src/fast/tests/front_press.rs` has the tests.
+
+## What can be clicked shows that it is pressed
+
+gpui only shows a press on an element with an `active` style. With this change, one that has a hover style or the role of a button goes one step further than its hover style. An `active` style takes its place, and an empty one says that a press doesn't show. Of several things at the pointer, only the front one is pressed.
+
+- `src/fast/press_look.rs` explains and does it. `src/elements/div.rs` calls it in `request_layout`, and where a press begins.
+
 ## Tests, and a new version
 
-`src/fast/tests/` has `drag.rs`, `hover_look.rs` and `page_parts.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
+`src/fast/tests/` has `drag.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs` and `press_look.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
 
 The published crate lacks some files that its tests need: `examples/image/exif-orientation-rotate-180.jpg`, `test_fonts` and `assets/fonts`. To run the tests, copy the folder, put empty files there, add `static_assertions = "1"` to the dev-dependencies and `#![feature(drop_guard)]` to `src/gpui.rs`, and run `RUSTC_BOOTSTRAP=1 cargo test --lib --features test-support fast::` there.
 

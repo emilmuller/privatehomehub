@@ -54,6 +54,7 @@ pub fn draw<Open: Fn(Uuid, &mut App) + Clone + 'static>(
                     .flex_col()
                     .items_center()
                     .gap(px(3.))
+                    .hover(|this| this.opacity(0.85))
                     .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
                     .on_click(open)
                     .child(
@@ -62,7 +63,7 @@ pub fn draw<Open: Fn(Uuid, &mut App) + Clone + 'static>(
                             .rounded_full()
                             .border_2()
                             .border_color(if is_next { c.accent } else { gpui_kit::transparent_black() })
-                            .child(Avatar::new(name).of(id).size(px(34.)).travels()),
+                            .child(Avatar::new(name).of(id).size(px(34.))),
                     )
                     .child(
                         div()

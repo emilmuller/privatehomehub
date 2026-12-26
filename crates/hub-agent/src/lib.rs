@@ -25,6 +25,7 @@ mod happenings;
 mod hidden;
 mod ideas;
 mod initiative;
+mod instructions;
 mod journal;
 mod knowledge;
 mod mcp;
@@ -62,7 +63,7 @@ pub use happenings::Happening;
 pub use journal::Occasion;
 pub use mcp::AREA;
 pub use minutes::{Amends, Minute, Shown};
-pub use post::{Chats, Line, Neighbour, SharedChat};
+pub use post::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
 pub use routes::{outside_router, router};
 pub use whereabouts::Located;
 
@@ -78,7 +79,7 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_accounts::Accounts;
-use hub_ai::{Effort, Message, Model, Piece, Reply, Request, Stop, ToolDefinition};
+use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
 use hub_files::Files;
@@ -175,6 +176,8 @@ pub struct Answered {
     pub by: AiChoice,
     /// Under this id people can read what exactly it was asked, see [`Shared::note_request`].
     pub request: Uuid,
+    /// What it cost.
+    pub dollars: f64,
 }
 
 pub struct Shared {
@@ -527,38 +530,66 @@ impl Agents {
     /// of the owner. When they have chosen a model at home, it stays there. What is easy and comes up often is a small job.
     pub async fn ask_for(
         &self,
-        (user, person): (Uuid, Uuid),
+        who: (Uuid, Uuid),
         is_small: bool,
         occasion: &Occasion,
         system: &str,
         tools: &[ToolDefinition],
         messages: &[Message],
     ) -> Result<Answered, AskError> {
-        // Without knowing what they have chosen, nobody else may see it.
         let what = if is_small { AiUse::Reading } else { AiUse::Assistant };
+        let line = self.line_for(Some(who), what).await?;
+        self.ask_once(line, occasion, Request { system, tools, messages, job: "part of the hub", ..Request::default() })
+            .await
+    }
+
+    /// The same about photos. They are those of one person, or without one of everybody at home or a group.
+    pub async fn ask_about_photos(
+        &self,
+        who: Option<(Uuid, Uuid)>,
+        occasion: &Occasion,
+        system: &str,
+        tools: &[ToolDefinition],
+        messages: &[Message],
+    ) -> Result<Answered, AskError> {
+        let line = self.line_for(who, AiUse::Photos).await?;
+        self.ask_once(line, occasion, Request { system, tools, messages, job: "photos", ..Request::default() }).await
+    }
+
+    /// Who looks at the photos of this person, or of everybody, and what that costs. Nothing if there is no price.
+    pub async fn looks_at_photos(&self, who: Option<(Uuid, Uuid)>) -> Option<(AiChoice, Option<Price>)> {
+        let first = self.line_for(who, AiUse::Photos).await.ok()?.into_iter().next()?;
+        Some((first.choice, Price::of(&first.model)))
+    }
+
+    async fn line_for(&self, who: Option<(Uuid, Uuid)>, what: AiUse) -> Result<Vec<Candidate>, AskError> {
+        let Some((user, person)) = who else { return Ok(self.0.shared.settings.line(what, &Wishes::default())) };
         let line = async { anyhow::Ok(self.account(user, person).await?.line_for(what).await?) };
-        let line = line.await.map_err(|error| {
+        // Without knowing what they have chosen, nobody else may see it.
+        line.await.map_err(|error| {
             tracing::error!("Cannot say which model somebody has chosen: {error:#}");
             AskError::NoModel
-        })?;
+        })
+    }
+
+    async fn ask_once(
+        &self,
+        line: Vec<Candidate>,
+        occasion: &Occasion,
+        request: Request<'_>,
+    ) -> Result<Answered, AskError> {
         // None of this takes much thought. Searching the web would tell others what is in the request.
         let at_ease =
             |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(at_ease).collect();
-        let request = Request { system, tools, messages, job: "part of the hub", ..Request::default() };
         let (who, reply, request) = self.0.shared.reply_in_turn(&line, occasion, &request).await?;
-        Ok(Answered { reply, by: who.choice, request })
+        let dollars = hub_ai::cost(&who.model, reply.usage);
+        Ok(Answered { reply, by: who.choice, request, dollars })
     }
 
-    /// One short answer from the model for small jobs, such as a better name for something. None without an AI, or
-    /// when the limit of the owner is reached, so whoever asks needs a way to do without.
-    pub async fn ask_briefly(&self, occasion: &Occasion, system: &str, facts: String) -> Option<String> {
-        self.answer_briefly(self.0.shared.settings.line(AiUse::Small, &Wishes::default()), occasion, system, facts)
-            .await
-    }
-
-    /// Like [`Agents::ask_briefly`], about something that is only for this person. When they have chosen a model at home,
-    /// it stays there.
+    /// One short answer from the model for small jobs, such as a better name for something that is only for this person. None
+    /// without an AI, or when the limit of the owner is reached, so whoever asks needs a way to do without. When they have
+    /// chosen a model at home, it stays there.
     pub async fn ask_briefly_for(
         &self,
         (user, person): (Uuid, Uuid),
@@ -567,16 +598,6 @@ impl Agents {
         facts: String,
     ) -> Option<String> {
         let line = self.account(user, person).await.ok()?.line_for(AiUse::Small).await.ok()?;
-        self.answer_briefly(line, occasion, system, facts).await
-    }
-
-    async fn answer_briefly(
-        &self,
-        line: Vec<Candidate>,
-        occasion: &Occasion,
-        system: &str,
-        facts: String,
-    ) -> Option<String> {
         // Searching the web would tell others what is in the request.
         let alone = |one: Candidate| Candidate { model: Model { web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(alone).collect();

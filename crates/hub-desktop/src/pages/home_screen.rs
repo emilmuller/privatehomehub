@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{desk, look};
 
-pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon::Home, |window, cx| {
+pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon::Named("screen"), |window, cx| {
     cx.new(|cx| HomeScreenPage::new(window, cx)).into()
 })
 .setting()

@@ -33,9 +33,10 @@ use hub_client::{
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, Picked, Scrolls,
-    Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign, list_room, motion::Rise, open_menu,
-    options, page_width, screen, side, side_heading, side_icon, side_title, smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, PAGE_EDGE,
+    Picked, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign, list_room,
+    motion::Rise, open_menu, options, page_width, screen, side, side_heading, side_icon, side_title, smooth, switch,
+    with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -380,29 +381,24 @@ impl People {
         let menu = person_menu(id, name.clone().into());
         let write = can_write_to(id, cx).then(|| write_button(id, &name));
         let top = Tile::new("open", name.clone(), open).child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .child(Avatar::new(name.clone()).of(id).size(px(48.)).travels())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_subtitle(&style).truncate().child(name))
-                        // As high without a word, because the words may come later.
-                        .child(
-                            div()
-                                .h(high(18.))
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .text_caption(&style)
-                                .text_color(style.colors.text_secondary)
-                                .when(is_there, |this| this.child(Icon::Place.size(px(12.))))
-                                .child(div().min_w_0().truncate().child(note)),
-                        ),
-                ),
+            div().flex().items_center().gap(px(14.)).child(Avatar::new(name.clone()).of(id).size(px(48.))).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_subtitle(&style).truncate().child(name))
+                    // As high without a word, because the words may come later.
+                    .child(
+                        div()
+                            .h(high(18.))
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .text_caption(&style)
+                            .text_color(style.colors.text_secondary)
+                            .when(is_there, |this| this.child(Icon::Place.size(px(12.))))
+                            .child(div().min_w_0().truncate().child(note)),
+                    ),
+            ),
         );
         Card::new().flush().child(
             div()
@@ -675,7 +671,7 @@ impl People {
         let add = self.somebody_else(cx).into_any_element();
         screen(
             Toolbar::new("Everyone").inner().right(add),
-            div().id("people").size_full().scrolls().px(px(24.)).pt(px(20.)).pb(px(28.)).child(body),
+            div().id("people").size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(28.)).child(body),
             cx,
         )
         .into_any_element()

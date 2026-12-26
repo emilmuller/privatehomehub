@@ -20,8 +20,8 @@ use hub_client::{
 };
 use hub_files_ui::{choose_photos, open_by_id, upload_into};
 use hub_ui::{
-    ActiveStyle, Asked, Button, FileIcon, Icon, IconChoice, IconChosen, LongField, Picked, StyledText, close_dialog,
-    dialog_buttons, high, in_order, open_dialog, open_menu, progress_ring, smooth,
+    ActiveStyle, Asked, Button, FileIcon, Icon, IconChoice, IconChosen, LongField, Nearby, Picked, StyledText,
+    close_dialog, dialog_buttons, high, in_order, open_dialog, open_menu, progress_ring, smooth,
 };
 use uuid::Uuid;
 
@@ -249,8 +249,13 @@ impl Details {
         part.child(
             div()
                 .id("instructions")
-                .px(px(14.))
-                .pb(px(12.))
+                .mx(px(6.))
+                .mb(px(6.))
+                .px(px(8.))
+                .py(px(6.))
+                .mt(px(-6.))
+                .rounded(style.metrics.control_radius)
+                .hover(|this| this.bg(style.colors.subtle_hover))
                 .text_note(&style)
                 .line_clamp(7)
                 .on_click(open)
@@ -362,7 +367,6 @@ impl Details {
         div()
             .id(("thing", number))
             .group(group.clone())
-            .relative()
             .flex()
             .items_center()
             .gap(px(10.))
@@ -380,14 +384,7 @@ impl Details {
             )
             .child(div().flex_none().child(front))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(about.name.clone()))
-            .child(
-                div()
-                    .absolute()
-                    .right(px(2.))
-                    .opacity(0.)
-                    .group_hover(group, |this| this.opacity(1.))
-                    .child(div().rounded(px(6.)).bg(c.flyout).child(away)),
-            )
+            .child(div().mr(px(-5.)).child(Nearby::new(("tools", number), group).child(away)))
             .into_any_element()
     }
 

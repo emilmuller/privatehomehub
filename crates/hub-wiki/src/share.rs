@@ -51,7 +51,7 @@ impl Shareable for SharedPages {
             let Ok(id) = item.parse() else { return Ok(None) };
             let pages = self.wikis.with_page(id, sharer.account, sharer.person).await?;
             let (name, audience, can_move) = match pages.first() {
-                Some(wiki) => (wiki.page_row(id).await?.name, wiki.of(), true),
+                Some(wiki) => (wiki.page_row(id).await?.cover.name, wiki.of(), true),
                 None => match self.wikis.seen_memo(id, sharer.account, sharer.person).await? {
                     Some((memo, audience)) => (memo.text, audience, memo.said_by == Some(sharer.account)),
                     None => return Ok(None),
@@ -285,13 +285,13 @@ impl Wiki {
             if here.page.added_by != Some(who.id) {
                 return Err(refused(format!(
                     "Only the person who added or shared “{}” can hide it from others",
-                    here.page.name
+                    here.page.cover.name
                 )));
             }
             if seen.lines.iter().any(|line| line.by_person.is_some_and(|by| by != who.id)) {
                 return Err(refused(format!(
                     "Someone else added lines to “{}”. Remove them before you hide the page from others",
-                    here.page.name
+                    here.page.cover.name
                 )));
             }
         }
@@ -300,7 +300,7 @@ impl Wiki {
         let mut there = Draft::arriving(&to.pool, &arrives).await?;
         let mut moving = Moving::new(self, to, who, &seen, &mut there).await?;
         let memos = moving.all(&seen, &mut there).await?;
-        there.move_to(Some(&here.page.folder), Some(&here.page.name), Some(here.page.always)).await?;
+        there.cover_with(here.page.cover.clone()).await?;
         // First there and then gone here, so that an interruption can only leave it twice.
         let says = if hides { "Hidden from others" } else { "Shared" };
         there.finish(to, Some(who), Why { says, private: !to.is_shared, sources: &[] }).await?;

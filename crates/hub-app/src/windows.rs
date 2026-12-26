@@ -5,7 +5,7 @@
 //! opened twice, and all of them can be remembered.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::PathBuf,
     rc::Rc,
@@ -21,7 +21,7 @@ use gpui_kit::{
     size,
 };
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, OnGlass, Picked, Sign, Style, StyledText,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Sign, Style, StyledText,
     app_window_options, forget_window, glass, glides, ground, high, keep_on_top, mark_windows, menu_layer, open_menu,
     progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_face, set_window_icon,
     show_window_menu, smooth, turns,
@@ -235,6 +235,8 @@ pub struct Places {
     left: HashMap<Uuid, BTreeMap<String, String>>,
     sets: HashMap<Uuid, Vec<Set>>,
     sides: HashMap<String, f32>,
+    /// The kinds of windows whose list somebody has hidden, for the next one of them.
+    without_list: BTreeSet<String>,
     #[serde(skip)]
     saving: Option<Task<()>>,
     /// What somebody had open, if that is still to come back.
@@ -707,6 +709,7 @@ pub fn is_on_top(window: WindowId, cx: &App) -> bool {
 /// Opens a window. `at` is where it goes.
 fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) {
     let Some(first) = things.get(active).or(things.first()).cloned() else { return };
+    let hides_list = cx.global::<Places>().without_list.contains(&first.place_name(&first.key));
     let options = app_window_options(first.title.clone(), app_id(), at, first.least);
     // It shows itself once it has everything, so nobody sees it empty.
     let (options, arrival) = (WindowOptions { show: false, ..options }, Arrival::new(cx));
@@ -717,6 +720,9 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
         let handle = window.window_handle();
         // Pages ask for it while they are made.
         cx.global_mut::<Open>().windows.push((handle, view.clone()));
+        if hides_list {
+            hub_ui::start_without_list(window, cx);
+        }
         view.update(cx, |view, cx| {
             for thing in things {
                 view.add(thing, None, window, cx);
@@ -1065,9 +1071,9 @@ struct HubWindow {
     scroll: ScrollHandle,
     place: Option<Place>,
     /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
-    signed: Option<(Sign, SharedString, f32)>,
+    signed: Option<(Sign, SharedString, f32, IconLook)>,
     _follows: Follows,
-    _others: [Subscription; 4],
+    _others: [Subscription; 5],
 }
 
 /// How wide a tab is if there is no room for more.
@@ -1124,6 +1130,20 @@ impl HubWindow {
             // Another screen may want it in another size.
             this.show_sign(window, cx);
         });
+        let lists = hub_ui::observe_lists(window, cx, |this, window, cx| {
+            let Some(shown) = this.tabs.get(this.active) else { return };
+            let name = shown.made.place_name(&shown.key);
+            let hides = hub_ui::hides_list(window, cx);
+            let known = &mut cx.global_mut::<Places>().without_list;
+            if hides != known.contains(&name) && window.is_window_active() {
+                if hides {
+                    known.insert(name)
+                } else {
+                    known.remove(&name)
+                };
+                save_soon(cx);
+            }
+        });
         let faces = cx.observe_global_in::<Faces>(window, |this, window, cx| {
             this.signed = None;
             this.show_sign(window, cx);
@@ -1137,7 +1157,7 @@ impl HubWindow {
             place: Some(Place::of(window)),
             signed: None,
             _follows: Style::follow_system(window, cx),
-            _others: [faces, moved, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
+            _others: [faces, lists, moved, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
         }
     }
 
@@ -1189,7 +1209,7 @@ impl HubWindow {
             Some(whole) => (whole.key, Some(whole.sign)),
             None => (key.clone(), None),
         };
-        let now = (sign.clone(), whole, window.scale_factor());
+        let now = (sign.clone(), whole, window.scale_factor(), cx.style().app_icons);
         set_corner(now.0.clone(), window, cx);
         if self.signed.as_ref() == Some(&now) {
             return;
@@ -1203,6 +1223,7 @@ impl HubWindow {
                 set_window_face(name, *person, window, cx);
             }
         }
+        taskbar::follow_style(cx);
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {
             taskbar::join(&now.1, window, cx);
         }
@@ -1467,7 +1488,7 @@ impl HubWindow {
                     .bottom_0()
                     .flex()
                     .items_center()
-                    .when(has_name, |this| this.invisible().group_hover(group, |this| this.visible()))
+                    .when(has_name, |this| this.opacity(0.).group_hover(group, |this| this.opacity(1.)))
                     .child(
                         div()
                             .id(("close-tab", id))

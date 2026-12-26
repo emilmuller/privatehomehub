@@ -9,10 +9,10 @@ use crate::{
 };
 use std::{cell::Cell, rc::Rc};
 
-/// What an element looks like with the pointer over it. If only its colors changed, nothing would be built: see
+/// What an element looks like with the pointer over it. If its corners didn't change, nothing would be built: see
 /// [`crate::fast::hover_look`].
 fn hovered(style: StyleRefinement) -> StyleRefinement {
-    style.bg(crate::white()).opacity(0.5)
+    style.bg(crate::white()).rounded(px(1.))
 }
 
 struct Row {

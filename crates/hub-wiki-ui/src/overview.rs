@@ -12,15 +12,12 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiCard, WikiEdit, WikiQuestion},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Scrolls, StyledText, Tone, Toolbar, badge, high, in_order,
-    motion::Rise, page_column, row, screen, smooth, wide,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, badge, high,
+    in_order, motion::Rise, page_column, row, screen, smooth, wide,
 };
 use uuid::Uuid;
 
-use crate::{
-    reading::Leads,
-    sign::{sign, sign_that_travels},
-};
+use crate::{reading::Leads, sign::sign};
 
 /// As many as somebody can take in at a glance.
 const PAGES: usize = 6;
@@ -264,7 +261,7 @@ impl Overview {
                             .flex()
                             .items_start()
                             .pb(px(5.))
-                            .child(sign_that_travels(card, px(36.), cx))
+                            .child(sign(card, px(36.), cx))
                             .child(div().flex_1())
                             .child(match card.open {
                                 0 => seen_by_icon(of).size(px(14.)).text_color(c.text_tertiary).into_any_element(),
@@ -408,7 +405,7 @@ impl Render for Overview {
             )))
         });
         let content =
-            div().id("wiki-overview").size_full().scrolls().px(px(28.)).pt(px(18.)).pb(px(48.)).child(
+            div().id("wiki-overview").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
                 page_column().gap(px(20.)).children(about).child(smooth("trouble").children(trouble)).child(body),
             );
         screen(Toolbar::new("Overview").inner(), content, cx)

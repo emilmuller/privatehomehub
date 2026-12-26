@@ -14,7 +14,9 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Place, Request, Spot, Work, first_words, reaching_homes,
+    Failure, Job, Output, Place, Request, Spot, Work, first_words,
+    open::{Asked, Opened},
+    reaching_homes,
     reading::{about, viewer},
     sharing,
 };
@@ -49,149 +51,161 @@ fn many(count: usize, one: &str) -> String {
     format!("{count} {one}{}", if count == 1 { "" } else { "s" })
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum Part {
-    /// All albums.
-    Albums,
+/// How the files are arranged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// What is in no folder.
+    Top,
     /// All folders.
     Folders,
-    /// What is in one folder, or at the top without a folder.
-    Folder,
+    /// All albums.
+    Albums,
     Trash,
     /// What the hub did by itself to keep photos in order: albums it made, screenshots, papers and nearly equal photos
     /// it put aside. Each can be undone.
     Order,
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub struct BrowseFilesInput {
-    show: Part,
-    /// The id of the folder to look into.
-    #[serde(default)]
-    folder: Option<Uuid>,
-    /// Whose files to look at if no folder is given. All that the person sees if it is left out.
-    #[serde(default)]
-    place: Option<Place>,
-    /// Leave out so many, to see what comes after them.
-    #[serde(default)]
-    skip: u32,
+/// How many of a list the AI has seen.
+fn seen_before(asked: &Asked<'_>) -> Result<usize, Failure> {
+    let after = asked.after.map_or(Ok(0), |after| after.trim().parse());
+    after.map_err(|_| Failure("after is not what an earlier answer said".into()))
 }
 
-pub struct BrowseFiles;
-
-impl Job for BrowseFiles {
-    type Input = BrowseFilesInput;
-    const NAME: &'static str = "browse_files";
-    const ABOUT: &'static str = "Shows how photos and files are arranged in the home hub, with the ids to change them: \
-        albums, folders, what is in a folder, the trash, and how the hub organized photos automatically. \
-        search finds single ones.";
-
-    fn title(input: &Self::Input) -> String {
-        match input.show {
-            Part::Albums => "Checking the albums",
-            Part::Folders | Part::Folder => "Checking the files",
-            Part::Trash => "Checking the trash",
-            Part::Order => "Checking what was organized",
-        }
-        .into()
+/// Up to so many of these lines with one of the words, each with who may know it, and where the rest begins. `before` are
+/// left out already.
+fn rows(rows: Vec<(Audience, String)>, asked: &Asked<'_>, before: usize) -> Opened {
+    let words: Vec<String> = asked.find.unwrap_or_default().split_whitespace().map(str::to_lowercase).collect();
+    let is_meant = |line: &str| {
+        let line = line.to_lowercase();
+        words.is_empty() || words.iter().any(|word| line.contains(word))
+    };
+    let all = rows.len();
+    let shown: Vec<_> = rows.into_iter().take(MOST).filter(|(_, line)| is_meant(line)).collect();
+    let mut text: String = shown.iter().map(|(_, line)| format!("- {line}\n")).collect();
+    if shown.is_empty() {
+        text += if all == 0 && before == 0 { "It's empty.\n" } else { "Nothing there.\n" };
     }
+    if all > MOST {
+        text += &format!("[There are more. To go on, use after: \"{}\"]\n", before + MOST);
+    }
+    Opened::new(text, shown.iter().map(|(space, _)| *space).collect::<Secrecy>())
+}
 
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let viewer = viewer(work).await?;
-        let zone = zone(work).await?;
-        let files = &work.account.hub.files;
-        let place = match &input.place {
-            Some(Place::Private) if !matches!(work.account.works_for, WorksFor::Person { .. }) => {
-                return Err(Failure("A chat has no private files. Use home.".into()));
-            }
-            Some(place) => Some(place.there(&work.account).await?),
-            None => None,
-        };
-        let fits = |space: Audience| place.is_none_or(|place| place == space);
-        let names = &work.account.groups.names().await?;
-        let whose = |space: Audience| names.of(space);
-        let mut rows: Vec<(Audience, String)> = Vec::new();
-        match input.show {
-            Part::Albums => {
-                let albums = files.albums(&viewer).await?.into_iter().map(|album| {
-                    let count = many(album.count as usize, "photo");
-                    (album.space, format!("“{}” ({count}, {}, id {})", album.name, whose(album.space), album.id))
+/// What is in a folder.
+pub(super) async fn folder(
+    work: &Work,
+    viewer: &Viewer,
+    folder: &File,
+    asked: &Asked<'_>,
+    zone: &TimeZone,
+) -> Result<Opened, Failure> {
+    let before = seen_before(asked)?;
+    let names = &work.account.groups.names().await?;
+    let inside = work.account.hub.files.list(viewer, folder.space, Some(folder.id), before as i64).await?;
+    let inside = inside.iter().map(|file| (folder.space, about(file, names, zone))).collect();
+    let mut opened = rows(inside, asked, before);
+    opened.text.insert_str(0, &format!("# {}\n", about(folder, names, zone)));
+    opened.secrecy = opened.secrecy.and(folder.space.into());
+    Ok(opened.titled("Opening a folder", &*folder.name))
+}
+
+/// What is in an album.
+pub(super) async fn album(
+    work: &Work,
+    id: Uuid,
+    asked: &Asked<'_>,
+    zone: &TimeZone,
+) -> Result<Option<Opened>, Failure> {
+    let viewer = viewer(work).await?;
+    let files = &work.account.hub.files;
+    let (ours, theirs) = (files.albums(&viewer).await?, files.albums_elsewhere().await?);
+    let Some(album) = ours.into_iter().chain(theirs).find(|album| album.id == id) else { return Ok(None) };
+    let before = seen_before(asked)?;
+    let names = &work.account.groups.names().await?;
+    let inside = files.album(&viewer, id, before as i64).await?;
+    let inside = inside.iter().map(|file| (file.space, about(file, names, zone))).collect();
+    let mut opened = rows(inside, asked, before);
+    let count = many(album.count as usize, "photo");
+    opened.text.insert_str(0, &format!("# “{}” (album, {count}, id {id})\n", album.name));
+    opened.secrecy = opened.secrecy.and(album.space.into());
+    Ok(Some(opened.titled("Viewing an album", album.name)))
+}
+
+pub(super) async fn list(work: &Work, part: Part, asked: &Asked<'_>) -> Result<Opened, Failure> {
+    let viewer = viewer(work).await?;
+    let zone = zone(work).await?;
+    let files = &work.account.hub.files;
+    let names = &work.account.groups.names().await?;
+    let whose = |space: Audience| names.of(space);
+    let before = seen_before(asked)?;
+    let mut lines: Vec<(Audience, String)> = Vec::new();
+    match part {
+        Part::Albums => {
+            let albums = files.albums(&viewer).await?.into_iter().map(|album| {
+                let count = many(album.count as usize, "photo");
+                (album.space, format!("“{}” ({count}, {}, id {})", album.name, whose(album.space), album.id))
+            });
+            lines.extend(albums);
+            lines.extend(files.albums_elsewhere().await?.into_iter().map(|album| {
+                let count = many(album.count as usize, "photo");
+                let whose = album.home.map_or_else(String::new, |home| {
+                    let can = if home.can_edit { "can be changed" } else { "can't be changed" };
+                    format!("belongs to the home “{}”, {can}", home.name)
                 });
-                rows.extend(albums);
-                rows.extend(files.albums_elsewhere().await?.into_iter().map(|album| {
-                    let count = many(album.count as usize, "photo");
-                    let whose = album.home.map_or_else(String::new, |home| {
-                        let can = if home.can_edit { "can be changed" } else { "can't be changed" };
-                        format!("belongs to the home “{}”, {can}", home.name)
-                    });
-                    (Audience::Home, format!("“{}” ({count}, {whose}, id {})", album.name, album.id))
-                }));
-            }
-            Part::Folders => {
-                let folders = files.folders(&viewer).await?;
-                let mut paths: Vec<_> = folders.iter().map(|folder| (path(&folders, folder), folder)).collect();
-                paths.sort_by(|a, b| a.0.cmp(&b.0));
-                let line = |(path, folder): (String, &FolderPlace)| {
-                    let whose = match &folder.home {
-                        Some(home) => format!("shared by the home “{}”", home.name),
-                        None => whose(folder.space),
-                    };
-                    (folder.space, format!("{path} ({whose}, id {})", folder.id))
+                (Audience::Home, format!("“{}” ({count}, {whose}, id {})", album.name, album.id))
+            }));
+        }
+        Part::Folders => {
+            let folders = files.folders(&viewer).await?;
+            let mut paths: Vec<_> = folders.iter().map(|folder| (path(&folders, folder), folder)).collect();
+            paths.sort_by(|a, b| a.0.cmp(&b.0));
+            let line = |(path, folder): (String, &FolderPlace)| {
+                let whose = match &folder.home {
+                    Some(home) => format!("shared by the home “{}”", home.name),
+                    None => whose(folder.space),
                 };
-                rows.extend(paths.into_iter().map(line));
-            }
-            Part::Folder => {
-                let spaces = match input.folder {
-                    Some(folder) => {
-                        let folder = files.file(&viewer, folder).await?;
-                        recorder::about([&*folder.name]);
-                        vec![folder.space]
+                (folder.space, format!("{path} ({whose}, id {})", folder.id))
+            };
+            lines.extend(paths.into_iter().map(line));
+        }
+        Part::Top => {
+            for (space, _) in viewer.spaces() {
+                let mut seen = 0;
+                loop {
+                    let inside = files.list(&viewer, space, None, seen).await?;
+                    seen += inside.len() as i64;
+                    lines.extend(inside.iter().map(|file| (space, about(file, names, &zone))));
+                    if inside.is_empty() || lines.len() > before + MOST {
+                        break;
                     }
-                    None => viewer.spaces().map(|(space, _)| space).filter(|space| fits(*space)).collect(),
+                }
+            }
+        }
+        Part::Trash => {
+            lines.extend(files.trash(&viewer).await?.iter().map(|file| (file.space, about(file, names, &zone))));
+        }
+        Part::Order => {
+            for deed in files.deeds(&viewer).await? {
+                let photos = many(deed.count as usize, "photo");
+                let what = match (deed.what, &deed.name) {
+                    (DeedKind::Album, Some(name)) => format!("created the album “{name}” with {photos}"),
+                    (DeedKind::Album, None) => format!("created an album with {photos}"),
+                    (DeedKind::Screenshots, _) => format!("moved {photos} to Screenshots"),
+                    (DeedKind::Papers, _) => format!("moved {photos} to Documents"),
+                    (DeedKind::Copies, _) => format!("stacked {photos} under the original, as copies"),
+                    (DeedKind::Alike, _) => format!("stacked {photos} under similar, better ones"),
                 };
-                for space in spaces {
-                    let inside = files.list(&viewer, space, input.folder, input.skip.into()).await?;
-                    rows.extend(inside.iter().map(|file| (space, about(file, names, &zone))));
-                }
-            }
-            Part::Trash => {
-                rows.extend(files.trash(&viewer).await?.iter().map(|file| (file.space, about(file, names, &zone))));
-            }
-            Part::Order => {
-                for deed in files.deeds(&viewer).await? {
-                    let photos = many(deed.count as usize, "photo");
-                    let what = match (deed.what, &deed.name) {
-                        (DeedKind::Album, Some(name)) => format!("created the album “{name}” with {photos}"),
-                        (DeedKind::Album, None) => format!("created an album with {photos}"),
-                        (DeedKind::Screenshots, _) => format!("moved {photos} to Screenshots"),
-                        (DeedKind::Papers, _) => format!("moved {photos} to Documents"),
-                        (DeedKind::Copies, _) => format!("stacked {photos} under the original, as copies"),
-                        (DeedKind::Alike, _) => format!("stacked {photos} under similar, better ones"),
-                    };
-                    let day = zone.to_datetime(deed.at).date();
-                    let undone = if deed.undone { ", undone" } else { "" };
-                    let album = deed.album.map(|album| format!(", album {album}")).unwrap_or_default();
-                    let line = format!("{day}: {what} ({}{undone}{album}, id {})", whose(deed.space), deed.id);
-                    rows.push((deed.space, line));
-                }
+                let day = zone.to_datetime(deed.at).date();
+                let undone = if deed.undone { ", undone" } else { "" };
+                let album = deed.album.map(|album| format!(", album {album}")).unwrap_or_default();
+                let line = format!("{day}: {what} ({}{undone}{album}, id {})", whose(deed.space), deed.id);
+                lines.push((deed.space, line));
             }
         }
-        rows.retain(|(space, _)| fits(*space) || input.folder.is_some());
-        if !matches!(input.show, Part::Folder) {
-            rows.drain(..rows.len().min(input.skip as usize));
-        }
-        if rows.is_empty() {
-            return Ok("It's empty.".into());
-        }
-        let all = rows.len();
-        rows.truncate(MOST);
-        let mut text: String = rows.iter().map(|(_, line)| format!("- {line}\n")).collect();
-        if all > MOST {
-            text += &format!("[There are more. Go on with skip {}.]\n", input.skip as usize + MOST);
-        }
-        Ok(Output::new(text, rows.iter().map(|(space, _)| *space).collect::<Secrecy>()))
     }
+    lines.drain(..lines.len().min(before));
+    Ok(rows(lines, asked, before))
 }
 
 /// Their names, one per line, for whoever has to say yes.
@@ -466,6 +480,8 @@ enum Arrangement {
     /// The photos themselves stay.
     RemoveFromAlbum,
     RenameAlbum,
+    /// Has one photo of the album stand for it.
+    SetCover,
     /// The photos themselves stay.
     DeleteAlbum,
     /// Says that a person or a contact is in the photos. Only those who can see the contact see that.
@@ -487,7 +503,7 @@ enum Arrangement {
     IsBest,
     /// Shows it on its own again, apart from nearly equal ones.
     ShowAlone,
-    /// Takes back something the hub did by itself, see browse_files.
+    /// Takes back something the hub did by itself, see the place photos/organized.
     Undo,
     /// Does it again after it was taken back.
     Redo,
@@ -532,7 +548,7 @@ impl Job for ArrangePhotos {
     const CHANGES: bool = true;
     const ABOUT: &'static str = "Organizes photos: makes and changes albums, says who is in photos and when and where they were taken, sorts \
         screenshots and pictures of papers out, chooses the best of nearly equal photos, and undoes what the hub did \
-        automatically. The hub learns from it. Look at the photos you found with search before you put \
+        automatically. The hub learns from it. Look at the photos you found with open before you put \
         them into an album, and leave out what does not belong there. Nothing is deleted, so do it and say \
         what you did instead of asking first. Only tag people if someone told you who it is.";
     const UNASKED: Option<Area> = Some(Area::Files);
@@ -555,6 +571,7 @@ impl Job for ArrangePhotos {
             Arrangement::AddToAlbum => format!("Adding {photos} to an album"),
             Arrangement::RemoveFromAlbum => format!("Removing {photos} from an album"),
             Arrangement::RenameAlbum => format!("Renaming an album to {name}"),
+            Arrangement::SetCover => "Setting the cover of an album".into(),
             Arrangement::DeleteAlbum => "Deleting an album, but not its photos".into(),
             Arrangement::TagPerson | Arrangement::UntagPerson => format!("Tagging people in {photos}"),
             Arrangement::TakenAt => format!("Setting the date of {photos}"),
@@ -645,6 +662,14 @@ impl Job for ArrangePhotos {
                 }
                 files.rename_album(viewer, album, &needed(input.name, "a name")?).await?;
                 format!("Done. It was called “{}”.", before.map(|album| album.name).unwrap_or_default())
+            }
+            Arrangement::SetCover => {
+                let album = needed(input.album, "an album")?;
+                let cover = needed(photos.first().copied(), "a photo of the album")?;
+                let before = files.albums(viewer).await?.into_iter().find(|other| other.id == album);
+                files.choose_cover(viewer, album, cover).await?;
+                let before = before.and_then(|album| album.cover).map(|cover| format!(" Before, it was {cover}."));
+                format!("The album has a new cover.{}", before.unwrap_or_default())
             }
             Arrangement::DeleteAlbum => {
                 let album = needed(input.album, "an album")?;

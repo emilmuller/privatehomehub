@@ -2,21 +2,23 @@
 //! with them, and so that what the AI made there can be kept and shared.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use hub_files::FilesError;
 use hub_protocol::{
     Audience, Destination, File, FileKind,
     ai::{Computer, Content},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
-use uuid::Uuid;
 
 use super::{
     Failure, Job, Output, Request, Work,
     computer::{to_change, works_with_files},
+    loose::{self, FileId, Found},
     reading::viewer,
 };
 use crate::{
     books::{Body, Entry, Talk},
+    clock,
     parcels::Load,
     recorder,
     secrecy::Secrecy,
@@ -36,9 +38,9 @@ fn how_many(count: usize) -> String {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct BringFilesInput {
-    /// Photos, videos and files of the hub, by their ids.
+    /// Photos, videos and files of the hub, or from a chat or an email, by their ids.
     #[serde(default)]
-    ids: Vec<Uuid>,
+    ids: Vec<FileId>,
     /// Also the pictures that the person added to the conversation last. They have no ids.
     #[serde(default)]
     pictures: bool,
@@ -49,7 +51,7 @@ pub struct BringFiles;
 impl Job for BringFiles {
     type Input = BringFilesInput;
     const NAME: &'static str = "bring_files";
-    const ABOUT: &'static str = "Copies photos, videos and files from the hub into the folder where you work, so that \
+    const ABOUT: &'static str = "Copies photos, videos and files from the hub, a chat or an email into the folder where you work, so that \
         Python and commands can use them. The originals stay as they are. search finds their ids.";
     const CHANGES: bool = true;
     const IS_ON_THE_COMPUTER: bool = true;
@@ -68,7 +70,7 @@ impl Job for BringFiles {
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let mut names = vec![];
         for file in files(work, &input.ids).await? {
-            names.push(file.name);
+            names.push(file.name().to_owned());
         }
         let name = &place(work)?.name;
         to_change(
@@ -83,14 +85,20 @@ impl Job for BringFiles {
         let (computer, viewer) = (place(work)?, viewer(work).await?);
         let files = files(work, &input.ids).await?;
         // Whoever may not know about the file may not see either what becomes of it.
-        let secrecy: Secrecy = files.iter().map(|file| file.space).collect();
+        let secrecy = files.iter().map(Carried::secrecy).fold(Secrecy::Open, Secrecy::and);
         work.mark(secrecy.clone()).await?;
         let mut there = vec![];
-        for file in files {
-            recorder::about([&*file.name]);
-            let load = Load::File(viewer.clone(), file.id);
-            let called = work.account.bring(computer, &file.name, file.size, load).await?;
-            there.push(format!("- {called} (id {})", file.id));
+        for (file, id) in files.into_iter().zip(&input.ids) {
+            recorder::about([file.name()]);
+            let (name, size, load) = match file {
+                Carried::Kept(file) => (file.name, file.size, Load::File(viewer.clone(), file.id)),
+                Carried::Loose(found) => {
+                    let file = found.open(work).await?;
+                    (file.name, file.content.len() as u64, Load::Loose(file.content))
+                }
+            };
+            let called = work.account.bring(computer, &name, size, load).await?;
+            there.push(format!("- {called} (id {id})"));
         }
         if input.pictures {
             let path = work.account.books.path(work.talk.head).await?;
@@ -110,22 +118,56 @@ impl Job for BringFiles {
     }
 }
 
+/// Something to carry to a folder.
+enum Carried {
+    Kept(Box<File>),
+    /// From a chat or an email.
+    Loose(Found),
+}
+
+impl Carried {
+    fn name(&self) -> &str {
+        match self {
+            Self::Kept(file) => &file.name,
+            Self::Loose(found) => &found.name,
+        }
+    }
+
+    fn secrecy(&self) -> Secrecy {
+        match self {
+            Self::Kept(file) => file.space.into(),
+            Self::Loose(found) => found.secrecy.clone(),
+        }
+    }
+}
+
 /// The files with these ids. Only what is stored on this hub can be copied from here.
-async fn files(work: &Work, ids: &[Uuid]) -> Result<Vec<File>, Failure> {
+async fn files(work: &Work, ids: &[FileId]) -> Result<Vec<Carried>, Failure> {
     let viewer = viewer(work).await?;
+    let zone = clock::zone(&work.account.time_zone().await?);
     let mut files = vec![];
     for id in ids {
-        let file = work.account.hub.files.file(&viewer, *id).await;
-        let file =
-            file.map_err(|error| Failure(format!("{id}: {error}. Take ids that search or browse_files show")))?;
+        let file = match id {
+            FileId::Id(id) => match work.account.hub.files.file(&viewer, *id).await {
+                Err(FilesError::NotFound) => None,
+                file => Some(file?),
+            },
+            FileId::Mail { .. } => None,
+        };
+        let Some(file) = file else {
+            let found = loose::find(work, *id, &zone).await?;
+            let nothing = || Failure(format!("There is no file with the id {id}. Take one that another tool gave you"));
+            files.push(Carried::Loose(found.ok_or_else(nothing)?));
+            continue;
+        };
         if file.kind == FileKind::Folder {
-            return Err(Failure(format!("“{}” is a folder. browse_files shows what is in it", file.name)));
+            return Err(Failure(format!("“{}” is a folder. open shows what is in it", file.name)));
         }
         if let Some(home) = &file.home {
             let (file, home) = (&file.name, &home.name);
             return Err(Failure(format!("“{file}” is in the home “{home}”. Copy it to this one first: change_files")));
         }
-        files.push(file);
+        files.push(Carried::Kept(Box::new(file)));
     }
     Ok(files)
 }

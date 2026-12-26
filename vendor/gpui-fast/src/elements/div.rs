@@ -128,11 +128,30 @@ impl Interactivity {
         button: MouseButton,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) {
+        self.takes_press |= button == MouseButton::Left;
         self.mouse_down_listeners
             .push(Box::new(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble
                     && event.button == button
                     && hitbox.is_hovered(window)
+                {
+                    (listener)(event, window, cx)
+                }
+            }));
+    }
+
+    /// Bind the given callback to a press of the main button on what is empty of this element.
+    /// The imperative API equivalent of [`InteractiveElement::on_background_mouse_down`].
+    pub fn on_background_mouse_down(
+        &mut self,
+        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) {
+        self.takes_press = true;
+        self.mouse_down_listeners
+            .push(Box::new(move |event, phase, hitbox, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.button == MouseButton::Left
+                    && window.takes_press_at_pointer() == Some(hitbox.id)
                 {
                     (listener)(event, window, cx)
                 }
@@ -163,6 +182,7 @@ impl Interactivity {
         &mut self,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) {
+        self.takes_press = true;
         self.mouse_down_listeners
             .push(Box::new(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
@@ -616,6 +636,7 @@ impl Interactivity {
     where
         Self: Sized,
     {
+        self.takes_press = true;
         self.click_listeners.push(Rc::new(listener));
     }
 
@@ -649,6 +670,7 @@ impl Interactivity {
             self.drag_listener.is_none(),
             "calling on_drag more than once on the same element is not supported"
         );
+        self.takes_press = true;
         self.drag_listener = crate::fast::interactivity::rare(DragListener {
             value: Arc::new(value),
             render: Box::new(move |value, offset, window, cx| {
@@ -876,10 +898,10 @@ pub trait InteractiveElement: Sized {
         self
     }
 
-    /// Lets the background and the border of this element go softly to those of its [`Self::hover`] style and back. Needs an
-    /// id, and nothing but these colors may be different in that style. Its view isn't built again for this.
-    fn hover_glides(mut self, spring: crate::SpringConfig) -> Self {
-        self.interactivity().hover_glide = Some(spring);
+    /// Says how this element gets to its styles for hover and active and back, if it isn't as [`App::set_look_glides`] says
+    /// for all of them. Needs an id. Only elements whose styles change nothing but colors, opacity and shadow can do so.
+    fn look_glides(mut self, glides: crate::LookGlides) -> Self {
+        self.interactivity().look_glides = Some(glides);
         self
     }
 
@@ -1017,6 +1039,20 @@ pub trait InteractiveElement: Sized {
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.interactivity().on_mouse_down_out(listener);
+        self
+    }
+
+    /// Bind the given callback to a press of the main button on what is empty of this element. It
+    /// is not called where something in front of it does something with a press itself, whether
+    /// that lies in this element or on top of it: a button, a scrollbar, a file or text that can
+    /// be selected. For what begins on empty ground, such as moving the window, or drawing a
+    /// frame around many things to select them.
+    /// The fluent API equivalent to [`Interactivity::on_background_mouse_down`].
+    fn on_background_mouse_down(
+        mut self,
+        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity().on_background_mouse_down(listener);
         self
     }
 
@@ -2292,10 +2328,12 @@ pub struct Interactivity {
     pub(crate) in_focus_style: Option<Box<StyleRefinement>>,
     pub(crate) focus_visible_style: Option<Box<StyleRefinement>>,
     pub(crate) hover_style: Option<Box<StyleRefinement>>,
-    /// Whether it only gets other colors, without its view being built again. See
-    /// [`crate::fast::hover_look`].
-    pub(crate) hover_is_look: bool,
-    pub(crate) hover_glide: Option<crate::SpringConfig>,
+    /// Whether its styles for hover and active only change what can be changed after it was painted, so that its view isn't
+    /// built again for them. See [`crate::fast::hover_look`].
+    pub(crate) has_looks: bool,
+    /// Whether it is painted that way in this frame.
+    pub(crate) is_look: bool,
+    pub(crate) look_glides: Option<crate::LookGlides>,
     pub(crate) group_hover_style: crate::fast::interactivity::Rare<GroupStyle>,
     pub(crate) active_style: Option<Box<StyleRefinement>>,
     pub(crate) group_active_style: crate::fast::interactivity::Rare<GroupStyle>,
@@ -2329,6 +2367,9 @@ pub struct Interactivity {
     pub(crate) tooltip_builder: crate::fast::interactivity::Rare<TooltipBuilder>,
     pub(crate) tooltip_show_delay: Option<Duration>,
     pub(crate) window_control: Option<WindowControlArea>,
+    /// Whether something listens to presses of the main button here, see [`Hitbox::takes_press`]
+    /// and [`Interactivity::is_control`].
+    pub(crate) takes_press: bool,
     pub(crate) hitbox_behavior: HitboxBehavior,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
@@ -2377,6 +2418,8 @@ impl Interactivity {
                 }
             },
         );
+
+        crate::fast::press_look::fill_in(self);
 
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,
@@ -2439,7 +2482,14 @@ impl Interactivity {
                     );
                 }
 
-                let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
+                crate::fast::hover_look::note_styles(self, window);
+                let style = crate::fast::hover_look::style_at_rest(
+                    self,
+                    None,
+                    element_state.as_mut(),
+                    window,
+                    cx,
+                );
                 let layout_id = f(style, window, cx);
                 (layout_id, element_state)
             },
@@ -2504,7 +2554,13 @@ impl Interactivity {
             |element_state, window| {
                 let mut element_state =
                     element_state.map(|element_state| element_state.unwrap_or_default());
-                let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
+                let style = crate::fast::hover_look::style_at_rest(
+                    self,
+                    None,
+                    element_state.as_mut(),
+                    window,
+                    cx,
+                );
 
                 if let Some(element_state) = element_state.as_mut() {
                     if let Some(clicked_state) = element_state.clicked_state.as_ref() {
@@ -2536,7 +2592,14 @@ impl Interactivity {
                         style.overflow_mask(bounds, window.rem_size()),
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+                                let mut hitbox = window.insert_hitbox(bounds, self.hitbox_behavior);
+                                if (self.takes_press || self.is_control())
+                                    && let Some(inserted) = window.next_frame.hitboxes.last_mut()
+                                {
+                                    inserted.takes_press = true;
+                                    hitbox.takes_press = true;
+                                }
+                                Some(hitbox)
                             } else {
                                 None
                             };
@@ -2567,15 +2630,47 @@ impl Interactivity {
         )
     }
 
+    /// Whether this is something to use, going by its role. It keeps presses to itself also while
+    /// it can't be used and listens to nothing, as a button that is disabled.
+    pub(crate) fn is_control(&self) -> bool {
+        use accesskit::Role;
+        matches!(
+            self.override_role,
+            Some(
+                Role::Button
+                    | Role::Link
+                    | Role::CheckBox
+                    | Role::Switch
+                    | Role::RadioButton
+                    | Role::Tab
+                    | Role::Slider
+                    | Role::SpinButton
+                    | Role::ComboBox
+                    | Role::TextInput
+                    | Role::MultilineTextInput
+                    | Role::SearchInput
+                    | Role::PasswordInput
+                    | Role::MenuItem
+                    | Role::MenuItemCheckBox
+                    | Role::MenuItemRadio
+                    | Role::ListBoxOption
+                    | Role::ScrollBar
+            )
+        )
+    }
+
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
         self.hitbox_behavior != HitboxBehavior::Normal
             || self.window_control.is_some()
+            || self.is_control()
             || style.mouse_cursor.is_some()
             || self.group.is_some()
             || self.scroll_offset.is_some()
             || self.tracked_focus_handle.is_some()
             || self.hover_style.is_some()
             || self.group_hover_style.is_some()
+            || self.active_style.is_some() // fast: these go by it as well
+            || self.group_active_style.is_some()
             || self.hover_listener.is_some()
             || !self.mouse_up_listeners.is_empty()
             || !self.mouse_pressure_listeners.is_empty()
@@ -2714,7 +2809,7 @@ impl Interactivity {
                 self.paint_hover_group_handler(window, cx);
 
                 if style.visibility == Visibility::Hidden {
-                    crate::fast::hover_look::take_next(window);
+                    crate::fast::hover_look::forget_next(window);
                     return ((), element_state);
                 }
 
@@ -2723,94 +2818,103 @@ impl Interactivity {
                     tab_group = self.tab_index;
                 }
 
-                window.with_element_opacity(style.opacity, |window| {
-                    style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
-                        window.with_text_style(style.text_style().cloned(), |window| {
-                            window.with_content_mask(
-                                style.overflow_mask(bounds, window.rem_size()),
-                                |window| {
-                                    window.with_tab_group(tab_group, |window| {
-                                        // Register the container's own focus handle *inside* its
-                                        // tab group, so that focusing the container and then
-                                        // calling `focus_next` descends into this group's first
-                                        // item. Inserting it before `with_tab_group` would give the
-                                        // container a shallower tab path than its children; with
-                                        // sibling groups every container would then sort ahead of
-                                        // every item, and `focus_next` from a container would jump
-                                        // to the first item in the whole window instead of its own.
-                                        if let Some(focus_handle) = &self.tracked_focus_handle {
-                                            window.next_frame.tab_stops.insert(focus_handle);
-                                        }
-                                        if let Some(hitbox) = hitbox {
-                                            #[cfg(debug_assertions)]
-                                            self.paint_debug_info(
-                                                global_id, hitbox, &style, window, cx,
-                                            );
-
-                                            if let Some(drag) = cx.active_drag.as_ref() {
-                                                if let Some(mouse_cursor) = drag.cursor_style {
-                                                    window.set_window_cursor_style(mouse_cursor);
-                                                }
-                                            } else {
-                                                if let Some(mouse_cursor) = style.mouse_cursor {
-                                                    window.set_cursor_style(mouse_cursor, hitbox);
-                                                }
+                crate::fast::hover_look::paint_all(window, |window| {
+                    window.with_element_opacity(style.opacity, |window| {
+                        style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
+                            window.with_text_style(style.text_style().cloned(), |window| {
+                                window.with_content_mask(
+                                    style.overflow_mask(bounds, window.rem_size()),
+                                    |window| {
+                                        window.with_tab_group(tab_group, |window| {
+                                            // Register the container's own focus handle *inside* its
+                                            // tab group, so that focusing the container and then
+                                            // calling `focus_next` descends into this group's first
+                                            // item. Inserting it before `with_tab_group` would give the
+                                            // container a shallower tab path than its children; with
+                                            // sibling groups every container would then sort ahead of
+                                            // every item, and `focus_next` from a container would jump
+                                            // to the first item in the whole window instead of its own.
+                                            if let Some(focus_handle) = &self.tracked_focus_handle {
+                                                window.next_frame.tab_stops.insert(focus_handle);
                                             }
+                                            if let Some(hitbox) = hitbox {
+                                                #[cfg(debug_assertions)]
+                                                self.paint_debug_info(
+                                                    global_id, hitbox, &style, window, cx,
+                                                );
 
-                                            if let Some(group) = self.group.clone() {
-                                                GroupHitboxes::push(group, hitbox.id, cx);
-                                            }
+                                                if let Some(drag) = cx.active_drag.as_ref() {
+                                                    if let Some(mouse_cursor) = drag.cursor_style {
+                                                        window
+                                                            .set_window_cursor_style(mouse_cursor);
+                                                    }
+                                                } else {
+                                                    if let Some(mouse_cursor) = style.mouse_cursor {
+                                                        window
+                                                            .set_cursor_style(mouse_cursor, hitbox);
+                                                    }
+                                                }
 
-                                            if let Some(area) = self.window_control {
-                                                window.insert_window_control_hitbox(
-                                                    area,
-                                                    hitbox.clone(),
+                                                if let Some(group) = self.group.clone() {
+                                                    GroupHitboxes::push(group, hitbox.id, cx);
+                                                }
+
+                                                if let Some(area) = self.window_control {
+                                                    window.insert_window_control_hitbox(
+                                                        area,
+                                                        hitbox.clone(),
+                                                    );
+                                                }
+
+                                                self.paint_mouse_listeners(
+                                                    hitbox,
+                                                    element_state.as_mut(),
+                                                    window,
+                                                    cx,
+                                                );
+                                                self.paint_scroll_listener(
+                                                    hitbox, &style, window, cx,
                                                 );
                                             }
 
-                                            self.paint_mouse_listeners(
-                                                hitbox,
-                                                element_state.as_mut(),
-                                                window,
-                                                cx,
-                                            );
-                                            self.paint_scroll_listener(hitbox, &style, window, cx);
-                                        }
+                                            self.paint_keyboard_listeners(window, cx);
 
-                                        self.paint_keyboard_listeners(window, cx);
-
-                                        if window.a11y.is_active() {
-                                            if let Some(global_id) = global_id {
-                                                if !self.a11y_action_listeners.is_empty() {
-                                                    let node_id = global_id.accesskit_node_id();
-                                                    for (action, listener) in
-                                                        self.a11y_action_listeners.drain(..)
-                                                    {
-                                                        window.on_a11y_action(
-                                                            node_id, action, listener,
-                                                        );
+                                            if window.a11y.is_active() {
+                                                if let Some(global_id) = global_id {
+                                                    if !self.a11y_action_listeners.is_empty() {
+                                                        let node_id = global_id.accesskit_node_id();
+                                                        for (action, listener) in
+                                                            self.a11y_action_listeners.drain(..)
+                                                        {
+                                                            window.on_a11y_action(
+                                                                node_id, action, listener,
+                                                            );
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
 
-                                        f(&style, window, cx);
+                                            f(&style, window, cx);
 
-                                        if let Some(_hitbox) = hitbox {
-                                            #[cfg(any(feature = "inspector", debug_assertions))]
-                                            window.insert_inspector_hitbox(
-                                                _hitbox.id,
-                                                _inspector_id,
-                                                cx,
-                                            );
+                                            if let Some(_hitbox) = hitbox {
+                                                #[cfg(any(
+                                                    feature = "inspector",
+                                                    debug_assertions
+                                                ))]
+                                                window.insert_inspector_hitbox(
+                                                    _hitbox.id,
+                                                    _inspector_id,
+                                                    cx,
+                                                );
 
-                                            if let Some(group) = self.group.as_ref() {
-                                                GroupHitboxes::pop(group, cx);
+                                                if let Some(group) = self.group.as_ref() {
+                                                    GroupHitboxes::pop(group, cx);
+                                                }
                                             }
-                                        }
-                                    })
-                                },
-                            );
+                                        })
+                                    },
+                                );
+                            });
                         });
                     });
                 });
@@ -3035,12 +3139,12 @@ impl Interactivity {
             })
         }
 
-        if self.hover_style.is_some() && !self.hover_is_look
+        if self.hover_style.is_some() && !self.is_look
             || self.base_style.mouse_cursor.is_some()
             || cx.active_drag.is_some() && !self.drag_over_styles.is_empty()
         {
             let hitbox = hitbox.clone();
-            let hover_style = self.hover_style.as_ref().filter(|_| !self.hover_is_look);
+            let hover_style = self.hover_style.as_ref().filter(|_| !self.is_look);
             let hover_state = hover_style.and_then(|_| {
                 element_state
                     .as_ref()
@@ -3066,7 +3170,7 @@ impl Interactivity {
             });
         }
 
-        if let Some(group_hover) = self.group_hover_style.as_ref() {
+        if let Some(group_hover) = self.group_hover_style.as_ref().filter(|_| !self.is_look) {
             if let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx) {
                 let hover_state = element_state
                     .as_ref()
@@ -3270,6 +3374,7 @@ impl Interactivity {
                                         bounds: hitbox.bounds,
                                     });
 
+                                    window.note_click(hitbox.bounds);
                                     for listener in &click_listeners {
                                         listener(&click_event, window, cx);
                                     }
@@ -3316,6 +3421,7 @@ impl Interactivity {
 
                                 match btn {
                                     MouseButton::Left => {
+                                        window.note_click(hitbox.bounds);
                                         for listener in &click_listeners {
                                             listener(&mouse_click, window, cx);
                                         }
@@ -3485,7 +3591,7 @@ impl Interactivity {
                     if phase == DispatchPhase::Bubble && !window.default_prevented() {
                         let group_hovered = active_group_hitbox
                             .is_some_and(|group_hitbox_id| group_hitbox_id.is_hovered(window));
-                        let element_hovered = hitbox.is_hovered(window);
+                        let element_hovered = crate::fast::press_look::is_pressed(&hitbox, window);
                         if group_hovered || element_hovered {
                             *active_state.borrow_mut() = ElementClickedState {
                                 group: group_hovered,
@@ -3539,6 +3645,7 @@ impl Interactivity {
         let group_hitbox = self
             .group_hover_style
             .as_ref()
+            .filter(|_| !self.is_look)
             .and_then(|group_hover| GroupHitboxes::get(&group_hover.group, cx));
 
         if let Some(group_hitbox) = group_hitbox {
@@ -3710,7 +3817,8 @@ impl Interactivity {
             }
         }
 
-        if !cx.has_active_drag() {
+        let at_rest = window.retained_state.at_rest; // fast
+        if !cx.has_active_drag() && !at_rest {
             if let Some(group_hover) = self.group_hover_style.as_ref() {
                 let is_group_hovered =
                     if let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx) {
@@ -3732,9 +3840,7 @@ impl Interactivity {
             }
 
             if let Some(hover_style) = self.hover_style.as_ref() {
-                let is_hovered = if let Some(is_hovered) = window.retained_state.assumed_hover {
-                    is_hovered
-                } else if let Some(hitbox) = hitbox {
+                let is_hovered = if let Some(hitbox) = hitbox {
                     !window.last_input_was_touch() && hitbox.is_hovered(window)
                 } else if let Some(element_state) = element_state.as_ref() {
                     !window.last_input_was_touch()
@@ -3784,7 +3890,7 @@ impl Interactivity {
             }
         }
 
-        if let Some(element_state) = element_state {
+        if let Some(element_state) = element_state.filter(|_| !at_rest) {
             let clicked_state = element_state
                 .clicked_state
                 .get_or_insert_with(Default::default)
@@ -3890,7 +3996,7 @@ impl Interactivity {
 pub struct InteractiveElementState {
     pub(crate) focus_handle: Option<FocusHandle>,
     pub(crate) clicked_state: Option<Rc<RefCell<ElementClickedState>>>,
-    pub(crate) hover_light: Option<Rc<RefCell<crate::fast::hover_look::Light>>>,
+    pub(crate) lit_by: Option<Rc<crate::fast::hover_look::LitBy>>,
     pub(crate) hover_state: Option<Rc<RefCell<ElementHoverState>>>,
     pub(crate) hover_listener_state: Option<Rc<RefCell<bool>>>,
     pub(crate) pending_mouse_down: Option<Rc<RefCell<Option<MouseDownEvent>>>>,
@@ -4335,12 +4441,12 @@ fn handle_tooltip_check_visible_and_update(
 }
 
 #[derive(Default)]
-struct GroupHitboxes(FxHashMap<SharedString, SmallVec<[HitboxId; 1]>>);
+pub(crate) struct GroupHitboxes(FxHashMap<SharedString, SmallVec<[HitboxId; 1]>>);
 
 impl Global for GroupHitboxes {}
 
 impl GroupHitboxes {
-    fn get(name: &SharedString, cx: &mut App) -> Option<HitboxId> {
+    pub(crate) fn get(name: &SharedString, cx: &mut App) -> Option<HitboxId> {
         cx.default_global::<Self>()
             .0
             .get(name)

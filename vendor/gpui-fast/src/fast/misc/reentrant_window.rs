@@ -205,12 +205,7 @@ impl ReentrantWindowCallbacks {
             return None;
         }
         this.update_window("hit-testing window controls", |window, _| {
-            window
-                .rendered_frame
-                .window_control_hitboxes
-                .iter()
-                .find(|(_, hitbox)| window.mouse_hit_test.ids.contains(&hitbox.id))
-                .map(|(area, _)| *area)
+            window.window_control_at_pointer()
         })
         .flatten()
     }

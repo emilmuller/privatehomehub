@@ -55,7 +55,7 @@ impl Shows {
 }
 
 /// What somebody waits for takes a moment and some memory, and a small computer has little of both.
-static DRAWING: Semaphore = Semaphore::const_new(2);
+pub(crate) static DRAWING: Semaphore = Semaphore::const_new(2);
 
 impl Files {
     /// Makes all previews that are missing, one picture at a time to leave the computer usable.
@@ -131,10 +131,9 @@ impl Files {
         self.look_into(viewer, id, |look| Some(look.pages())).await
     }
 
-    /// One of them as a JPEG, sharp enough for a whole window. It's made when an app asks for it, and not kept.
-    pub(crate) async fn page(&self, viewer: &Viewer, id: Uuid, page: u32) -> Result<Vec<u8>> {
-        const SIDE: u32 = 2000;
-        self.look_into(viewer, id, move |look| look.draw(page as usize, SIDE)).await
+    /// One of them as a JPEG with so many pixels along its longer side. It's made when somebody asks for it, and not kept.
+    pub(crate) async fn page(&self, viewer: &Viewer, id: Uuid, page: u32, side: u32) -> Result<Vec<u8>> {
+        self.look_into(viewer, id, move |look| look.draw(page as usize, side)).await
     }
 
     async fn look_into<T: Send + 'static>(

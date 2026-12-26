@@ -22,6 +22,7 @@ pub fn name(what: AiUse) -> &'static str {
         AiUse::Tasks => "Scheduled tasks",
         AiUse::Suggestions => "Suggestions",
         AiUse::Reading => "Email and documents",
+        AiUse::Photos => "Photos",
         AiUse::Wiki => "Wiki",
         AiUse::Small => "Small tasks",
         AiUse::Other => "Other",
@@ -36,6 +37,7 @@ fn about(what: AiUse) -> &'static str {
         AiUse::Tasks => "Run on a schedule or when something happens",
         AiUse::Suggestions => "Looks for things to help with",
         AiUse::Reading => "Sorts and summarizes email, and reads documents",
+        AiUse::Photos => "Names albums and picks the best photos",
         AiUse::Wiki => "Keeps the pages up to date",
         AiUse::Small => "Titles and yes or no decisions",
         AiUse::Other => "",
@@ -50,6 +52,7 @@ fn icon(what: AiUse) -> Icon {
         AiUse::Tasks => Icon::Clock,
         AiUse::Suggestions => Icon::Idea,
         AiUse::Reading => Icon::Named("mail"),
+        AiUse::Photos => Icon::Photos,
         AiUse::Wiki => Icon::Notes,
         AiUse::Small | AiUse::Other => Icon::Chip,
     }

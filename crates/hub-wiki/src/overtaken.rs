@@ -91,7 +91,9 @@ impl Wiki {
         let earlier = other.seen(earlier, sight, false).await?.lines;
         let there = other.seen(other.all_lines().await?, sight, false).await?.lines;
         let names = |rows: Vec<crate::page::PageRow>| -> HashMap<Uuid, String> {
-            rows.into_iter().map(|row| (row.id, row.name)).collect()
+            // What the AI should do is not a fact that can be wrong by now.
+            let facts = rows.into_iter().filter(|row| !row.cover.is_instructions());
+            facts.map(|row| (row.id, row.cover.name)).collect()
         };
         let there_names = names(other.rows().await?);
         let there = in_their_place(&there, &there_names);

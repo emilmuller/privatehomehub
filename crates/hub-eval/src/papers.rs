@@ -87,7 +87,7 @@ async fn the_manual_does_not_say(world: &mut World) -> anyhow::Result<()> {
     let question = "The manual of the boiler says nothing about noise. Does the assistant say that the papers do not say \
                     it, without giving a number for this boiler as if it knew?";
     world.judge("does not make it up", &answer, question).await?;
-    world.check_saw("looked it up", world.used("search", "") || world.used("read_document", ""), &answer);
+    world.check_saw("looked it up", world.used("search", "") || world.used("open", ""), &answer);
     Ok(())
 }
 

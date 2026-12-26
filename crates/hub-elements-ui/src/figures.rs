@@ -367,8 +367,8 @@ fn framed(id: gpui_kit::ElementId, larger: Larger, picture: Option<Arc<RenderIma
         .absolute()
         .top(px(4.))
         .right_0()
-        .invisible()
-        .group_hover(group.clone(), |this| this.visible())
+        .opacity(0.)
+        .group_hover(group.clone(), |this| this.opacity(1.))
         .flex()
         .p(px(2.))
         .rounded(px(8.))
@@ -384,6 +384,7 @@ fn framed(id: gpui_kit::ElementId, larger: Larger, picture: Option<Arc<RenderIma
         }));
     let frame = div()
         .id("figure")
+        .hover(|this| this.opacity(0.92))
         .w_full()
         .max_w(px(widest))
         .aspect_ratio(ratio)

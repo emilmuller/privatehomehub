@@ -21,9 +21,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, ListKey, ListKeys, Notice, Picked, Rows, Scrolls, Segmented,
-    Side, StyledText, Tone, Toolbar, close_list, high, menu, open_menu, over_photo, progress_ring, region, screen,
-    side, side_heading, with_list,
+    ActiveStyle, AfterClick, AppIcon, Button, Edge, Icon, Kind, ListKey, ListKeys, Nearby, Notice, Picked, Rows,
+    Scrolls, Segmented, Side, StyledText, Tone, Toolbar, close_list, high, menu, open_menu, over_photo, progress_ring,
+    region, screen, side, side_heading, with_list,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
@@ -375,7 +375,6 @@ impl WeatherPage {
     /// A place in the list, with the weather there right now.
     fn item(&self, at: usize, spot: &Spot, cx: &mut Context<Self>) -> Stateful<Div> {
         let style = cx.style();
-        let c = &style.colors;
         let now = Timestamp::now();
         let is_here = is_same(self.showing.as_ref(), spot.place.as_ref());
         let forecast = spot.forecast.as_ref();
@@ -398,6 +397,7 @@ impl WeatherPage {
         let warning = warning
             .map(|warning| Icon::Warning.size(px(16.)).flex_none().text_color(notes::colour(warning.level, &style)));
         let degrees = weather.map(|hour| region().temperature(hour.temperature));
+        let degrees = degrees.map(|degrees| div().flex_none().text_subtitle(&style).child(degrees));
         let name = div().truncate().text_body(&style).font_weight(FontWeight::MEDIUM).child(spot.name.clone());
         let row = div().id(("spot", at)).role(Role::Tab).aria_label(spot.name.clone()).aria_selected(is_here);
         let row = row.flex().flex_none().items_center().gap(px(12.)).h(high(48.)).px(px(12.));
@@ -408,14 +408,13 @@ impl WeatherPage {
             .child(icon)
             .child(div().flex_1().min_w_0().child(name).children(about))
             .children(warning)
-            .children(degrees.map(|degrees| div().flex_none().text_subtitle(&style).child(degrees)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.take_keys(window, cx);
                 this.go(place.clone(), cx);
             }));
         let (options, on_pick) = Self::deeds(spot, cx);
         if options.is_empty() {
-            return item;
+            return item.children(degrees);
         }
         let open = Rc::new(move |at, window: &mut Window, cx: &mut App| {
             let on_pick = on_pick.clone();
@@ -431,15 +430,7 @@ impl WeatherPage {
                 cx.stop_propagation();
                 open(event.position, window, cx);
             })
-            .child(
-                div()
-                    .absolute()
-                    .right(px(8.))
-                    .opacity(0.)
-                    .group_hover(group, |this| this.opacity(1.))
-                    // It covers the degrees.
-                    .child(div().rounded(px(6.)).bg(c.flyout).child(more)),
-            )
+            .child(Nearby::new(("spot-tools", at), group).instead_of(degrees).child(more))
     }
 
     /// What can be done with a place in the list.
@@ -506,12 +497,13 @@ impl WeatherPage {
             const PAGES: [Page; 3] = [Page::Sky, Page::Table, Page::Weeks];
             let names: &[&str] = if shown.has_weeks() { &["Sky", "Table", "21 days"] } else { &["Sky", "Table"] };
             let at = PAGES.iter().position(|page| *page == shown.page()).unwrap_or(0);
-            bar = bar.right(Segmented::new("weather-view", names, at, move |at, window, cx| {
+            let views = Segmented::new("weather-view", names, at, move |at, window, cx| {
                 let _ = stage.update(cx, |stage, cx| {
                     stage.take_keys(window, cx);
                     stage.turn_to(PAGES[at], cx);
                 });
-            }));
+            });
+            bar = bar.right(views.folds_below(620.));
         }
         let is_narrow = self.stage.read(cx).width().is_some_and(|width| width < ROOM_FOR_WORDS);
         let button = |id: &'static str, name: &'static str| match is_narrow {
@@ -585,7 +577,7 @@ fn empty(title: &'static str, words: &'static str, button: Option<Button>, cx: &
         .items_center()
         .gap(px(10.))
         .py(px(48.))
-        .child(Icon::Named("weather").size(px(72.)))
+        .child(AppIcon::new(Icon::Named("weather"), px(72.)))
         .child(div().text_title(&style).text_center().child(title))
         .child(
             div().max_w(px(440.)).text_body(&style).text_color(style.colors.text_secondary).text_center().child(words),

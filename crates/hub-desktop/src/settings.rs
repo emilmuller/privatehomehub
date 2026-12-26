@@ -2,12 +2,10 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, Context, Entity, Hsla, KeyBinding, SharedString, Window, actions, div, px, rgb,
-};
-use hub_app::{ASSISTANT_MAY, Account, BRING, InTab, Part, Section, show};
+use gpui_kit::{Anchor, AnyElement, AnyView, App, Context, Entity, KeyBinding, SharedString, Window, actions, div, px};
+use hub_app::{Account, InTab, Part, Section, show};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Field, Icon, ListKey, ListKeys, Reachable, Scrolls, StyledText, icon_tile,
+    ActiveStyle, AppIcon, Avatar, Button, Field, Icon, ListKey, ListKeys, Reachable, Scrolls, StyledText,
     left_of_window, main_row, scroll_to_place, search_key, side_heading, turns, wide, window_menu_button,
 };
 
@@ -72,26 +70,6 @@ fn found(sections: &[&'static Section], words: &str) -> Vec<Line> {
     lines.collect()
 }
 
-/// The tile beside its name, so that people find a page again by its color.
-fn color_of(section: &str) -> Hsla {
-    let color = match section {
-        "appearance" | "quick-add" => 0x1c7ef0,
-        "home-screen" | "files-here" => 0x3f9cf5,
-        "customize" | "updates" | "default-apps" => 0x7d7d85,
-        "security" | "ai-computers" => 0x5257d8,
-        "accounts" | "apps" => 0x1f9fc4,
-        BRING | "export" | "backups" => 0x2ba84a,
-        "notifications" => 0xf03e35,
-        "calls" => 0x2fb350,
-        ASSISTANT_MAY | "ai-models" => 0xa04fd8,
-        "your-home" => 0xf08a12,
-        "activity" => 0xe8476f,
-        "plugins" => 0x14a08e,
-        _ => 0x7d7d85,
-    };
-    rgb(color).into()
-}
-
 impl Settings {
     pub fn new(section: Option<&'static Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let first = || SETTINGS_FOR.iter().flat_map(|(_, all)| *all).find(|section| section.is_for_me(cx));
@@ -144,7 +122,7 @@ impl Settings {
     fn draw_line(&self, line: Line, is_here: bool, cx: &mut Context<Self>) -> AnyElement {
         let go = cx.listener(move |this, _, window, cx| this.go(line, window, cx));
         let Some(part) = line.part else {
-            let icon = icon_tile(line.section.icon, color_of(line.section.id), wide(20.));
+            let icon = AppIcon::new(line.section.icon, wide(20.));
             let row = self.keys.item_with(line.section.id, icon, line.section.name, None, is_here, cx);
             return row.on_click(go).into_any_element();
         };
@@ -158,7 +136,7 @@ impl Settings {
             .gap(px(9.))
             .py(px(5.))
             .px(px(10.))
-            .child(icon_tile(part.icon, color_of(line.section.id), wide(20.)))
+            .child(AppIcon::new(part.icon, wide(20.)))
             .child(
                 div()
                     .flex_1()
@@ -267,6 +245,7 @@ impl Render for Settings {
                                 .flex()
                                 .flex_none()
                                 .items_center()
+                                .gap(px(6.))
                                 .h(style.metrics.title_bar_height)
                                 .pl(left_of_window(cx).max(px(17.)) - px(4.))
                                 .child(hub_ui::drag_area())

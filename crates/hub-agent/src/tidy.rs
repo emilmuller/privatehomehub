@@ -81,7 +81,7 @@ into questions instead of filling the gap.
 # How the pages are
 - One page for each thing, named like the thing itself, such as “Emma”, “The car” or “Summer 2027”, in one of a few \
 folders. Everything in the language of the memos and of the pages that are there, wherever the family lives.
-- Each fact has one place. Look with search and read_page before you make a page, and rather improve one that is there. \
+- Each fact has one place. Look with search and open before you make a page, and rather improve one that is there. \
 Other pages link to it with [[name]]. People and things in the home database are linked by their name, too.
 - One statement in each line. What belongs together stands under one heading. What the page is about names what someone \
 finds there, and the facts are in the lines.
@@ -581,7 +581,7 @@ fn out_of_date(line: &Overtaken) -> String {
 fn beginning(text: &str, longest: usize) -> String {
     let Some((end, _)) = text.char_indices().nth(longest) else { return text.into() };
     let end = text[..end].rfind(char::is_whitespace).unwrap_or(end);
-    format!("{}\n[There is more. {} shows all of it]", text[..end].trim_end(), tools::READ_DOCUMENT)
+    format!("{}\n[There is more. {} shows all of it]", text[..end].trim_end(), tools::OPEN)
 }
 
 /// The model at home that one of these people has chosen. What they share comes from all of them, so it stays at home as
