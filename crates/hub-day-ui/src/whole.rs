@@ -1,8 +1,11 @@
 //! Everything that needs somebody. Home shows it over the page, and it has a window of its own.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, Task, Window, div, px};
-use hub_app::{Account, Loaded, Section, can_undo, keep_in, online};
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, SharedString, Task, Window, div, px,
+};
+use hub_app::{Account, Loaded, Section, can_undo, failure, keep_in, online};
+use hub_chat_ui::levels::Levels;
 use hub_client::protocol::notices::{NOTICES, NoticeKind, WantNotices};
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Picked, Scrolls, StyledText, Toolbar, head, menu, page_width, screen, smooth,
@@ -30,6 +33,11 @@ pub struct Whole {
     is_open: bool,
     /// Whether something around it says what it is.
     is_inside: bool,
+    levels: Entity<Levels>,
+    /// While the assistant looks for something to suggest, because somebody has asked for that here.
+    is_checking: bool,
+    /// What came of it, when there is nothing new above.
+    checked: Option<SharedString>,
 }
 
 /// Somebody has seen enough.
@@ -43,6 +51,8 @@ impl Whole {
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
         const KINDS: &[&str] = &[NOTICES, "notice_kinds"];
         Loaded::follow(cx, KINDS, |this: &mut Self| &mut this.kinds, async |session| session.notice_kinds().await);
+        let levels = Levels::of(cx);
+        cx.observe(&levels, |_, _, cx| cx.notify()).detach();
         Self {
             today,
             kinds: Loaded::Loading,
@@ -51,6 +61,9 @@ impl Whole {
             width: px(0.),
             is_open: false,
             is_inside: false,
+            levels,
+            is_checking: false,
+            checked: None,
         }
     }
 
@@ -92,6 +105,38 @@ impl Whole {
         let show = cx.listener(|this, _, _, cx| this.show_private(true, cx));
         let button = Button::new("covered", words).kind(Kind::Subtle).small().icon(Icon::Named("eye")).on_click(show);
         Some(button.into_any_element())
+    }
+
+    /// Has the assistant look for something to suggest now, whatever it does by itself.
+    fn check(&mut self, cx: &mut Context<Self>) {
+        (self.is_checking, self.checked) = (true, None);
+        let ai = Account::session(cx).ai();
+        let answer = online(cx, async move { ai.look_around().await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.is_checking = false;
+                this.checked = match answer {
+                    // It is above as soon as the assistant knows more about it.
+                    Ok(looked) if looked.found => None,
+                    Ok(_) => Some("No new suggestions".into()),
+                    Err(error) => Some(failure(&error, cx)),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn check_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let is_checking = self.is_checking || self.levels.read(cx).ideas.ready().is_some_and(|ideas| ideas.is_looking);
+        let button = Button::new("check", "Check for suggestions").kind(Kind::Subtle).small().icon(Icon::Idea);
+        let button = button.busy(is_checking).disabled(is_checking);
+        let style = cx.style();
+        let said = self.checked.clone().map(|said| div().text_caption(&style).child(said));
+        let button = button.on_click(cx.listener(|this, _, _, cx| this.check(cx)));
+        div().flex().flex_wrap().items_center().gap(px(8.)).child(button).children(said).into_any_element()
     }
 
     /// Lets somebody hear again of what they once did not want to hear of.
@@ -139,6 +184,7 @@ impl Render for Whole {
         let nothing = is_empty.then(|| {
             div().px(px(2.)).text_body(&style).text_color(style.colors.text_secondary).child("Nothing needs attention")
         });
+        let check = self.check_button(cx);
         div()
             .flex()
             .flex_col()
@@ -154,7 +200,8 @@ impl Render for Whole {
                     .children(covered.map(|covered| div().flex().ml(px(-10.)).child(covered)))
                     .children(nothing),
             )
-            .child(smooth("quiet").children(self.quiet(cx).map(|quiet| div().pt(px(8.)).child(quiet))))
+            .child(div().flex().flex_col().pt(px(8.)).ml(px(-10.)).child(check))
+            .child(smooth("quiet").children(self.quiet(cx).map(|quiet| div().ml(px(-10.)).child(quiet))))
     }
 }
 

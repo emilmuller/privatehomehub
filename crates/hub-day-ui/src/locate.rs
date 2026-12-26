@@ -12,7 +12,7 @@ struct Locate {
     trouble: Option<SharedString>,
 }
 
-pub fn ask(window: &mut Window, cx: &mut App) {
+pub fn locate(window: &mut Window, cx: &mut App) {
     let make = |window: &mut Window, cx: &mut App| {
         let locate = cx.new(|cx| Locate::new(window, cx));
         let focus = locate.read(cx).place.focus_handle(cx);

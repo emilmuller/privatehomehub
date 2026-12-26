@@ -71,7 +71,7 @@ impl Mind {
         let mut this = Self {
             part: PERMISSIONS,
             memos: Loaded::Loading,
-            how_much: cx.new(|cx| HowMuch::new(true, cx)),
+            how_much: cx.new(|cx| HowMuch::new(cx)),
             permissions: Loaded::Loading,
             new_memo,
             trouble: None,
