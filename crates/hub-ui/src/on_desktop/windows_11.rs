@@ -517,7 +517,7 @@ fn is_wallpaper_live() -> bool {
             let _ = GetWindowRect(window, &mut place);
             let place = Place::from(place);
             let is_large = place.width > 600 && place.height > 400;
-            if whose != shell && whose != std::process::id() && is_large && IsWindowVisible(window).as_bool() {
+            if whose != shell && is_large && IsWindowVisible(window).as_bool() {
                 *(found.0 as *mut bool) = true;
                 return false.into();
             }

@@ -124,7 +124,6 @@ hub-hearing = { path = "crates/hub-hearing" }
 hub-meaning = { path = "crates/hub-meaning" }
 hub-sky = { path = "crates/hub-sky" }
 hub-scenes = { path = "crates/hub-scenes" }
-hub-wallpaper = { path = "crates/hub-wallpaper" }
 hub-search = { path = "crates/hub-search" }
 hub-search-models = { path = "crates/hub-search-models" }
 hub-sealed = { path = "crates/hub-sealed" }

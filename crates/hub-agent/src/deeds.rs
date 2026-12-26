@@ -1276,8 +1276,7 @@ pub static DEEDS: &[Deed] = &[
         "/background",
         Looks,
         "",
-        "The person's background: what is behind Home on a tablet on the wall, what they see when they sign in, and the \
-         wallpaper of their PC if they turned that on there.",
+        "The person's background: what is behind Home on a tablet on the wall, and what they see when they sign in.",
     ),
     deed(
         "background.choose",

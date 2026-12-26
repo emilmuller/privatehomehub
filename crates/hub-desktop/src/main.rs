@@ -37,7 +37,6 @@ mod single;
 mod start_by_itself;
 mod tray;
 mod updates;
-mod wallpaper;
 mod welcome;
 mod window_menu;
 
