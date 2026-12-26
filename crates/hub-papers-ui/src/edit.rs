@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use gpui_kit::component::{date_picker::DatePickerState, input::InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Window, div, px};
-use hub_app::seen_by;
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable, Window, div, px};
+use hub_app::{TaskEntered, TaskForm, seen_by};
 use hub_calendar_ui::Tint;
 use hub_client::protocol::{
     Audience,
-    calendar::{Calendar, CalendarContent, When},
+    calendar::{Calendar, CalendarContent, EventDetails, When},
     papers::{Proposal, Suggested},
 };
 use hub_ui::{ActiveStyle, Choice, DateField, Field, Picked, date_state};
@@ -20,117 +20,124 @@ use crate::suggestions::Suggestions;
 
 pub struct Edit {
     pub proposal: Uuid,
-    what: Suggested,
-    title: Entity<InputState>,
-    /// When it begins and when it ends. A chore only has a last day.
-    from: Option<Entity<DatePickerState>>,
-    to: Option<Entity<DatePickerState>>,
+    form: Form,
 }
 
-impl Edit {
-    pub fn new(proposal: &Proposal, window: &mut Window, cx: &mut Context<Suggestions>) -> Self {
-        let what = proposal.what.clone();
-        let title = cx.new(|cx| InputState::new(window, cx).default_value(what.title().to_owned()));
+enum Form {
+    Event(Box<EventForm>),
+    Task(Entity<TaskForm>),
+}
+
+struct EventForm {
+    details: EventDetails,
+    title: Entity<InputState>,
+    from: Entity<DatePickerState>,
+    to: Entity<DatePickerState>,
+}
+
+impl EventForm {
+    fn new(details: EventDetails, window: &mut Window, cx: &mut Context<Suggestions>) -> Self {
+        let title = cx.new(|cx| InputState::new(window, cx).default_value(details.title.clone()));
         title.update(cx, |title, cx| title.focus(window, cx));
         let mut state = |at: DateTime, with_time| {
             let state = date_state(with_time, window, cx);
             state.update(cx, |state, cx| state.set_date_time(at, window, cx));
             state
         };
-        let (from, to) = match &what {
-            Suggested::Event(details) | Suggested::Reminder(details) => {
-                let (from, to, with_time) = match &details.when {
-                    When::Days { first, last } => (first.at(0, 0, 0, 0), last.at(0, 0, 0, 0), false),
-                    When::Times { start, end, .. } => (*start, *end, true),
-                };
-                // One day is enough to say when something has to be done.
-                let to = matches!(what, Suggested::Event(_)).then(|| state(to, with_time));
-                (Some(state(from, with_time)), to)
-            }
-            Suggested::Chore(chore) => (chore.due.map(|due| state(due.at(0, 0, 0, 0), false)), None),
+        let (from, to, with_time) = match &details.when {
+            When::Days { first, last } => (first.at(0, 0, 0, 0), last.at(0, 0, 0, 0), false),
+            When::Times { start, end, .. } => (*start, *end, true),
         };
-        Self { proposal: proposal.id, what, title, from, to }
+        let (from, to) = (state(from, with_time), state(to, with_time));
+        Self { details, title, from, to }
     }
 
-    /// What it is now.
-    pub fn done(&self, cx: &App) -> Suggested {
-        let read = |state: &Option<Entity<DatePickerState>>| state.as_ref()?.read(cx).date_time().start();
+    fn done(&self, cx: &App) -> EventDetails {
+        let read = |state: &Entity<DatePickerState>| state.read(cx).date_time().start();
         let title = self.title.read(cx).value().trim().to_owned();
-        let mut what = self.what.clone();
-        match &mut what {
-            Suggested::Event(details) | Suggested::Reminder(details) => {
-                if !title.is_empty() {
-                    details.title = title;
-                }
-                let (from, to) = (read(&self.from), read(&self.to));
-                // Whoever only moves the beginning means all of it.
-                match &mut details.when {
-                    When::Days { first, last } => {
-                        let (old, length) = (*last, *last - *first);
-                        *first = from.map_or(*first, |from| from.date());
-                        let chosen = to.map(|to| to.date()).filter(|to| *to != old && *to >= *first);
-                        *last = chosen.unwrap_or(first.saturating_add(length));
-                    }
-                    When::Times { start, end, .. } => {
-                        let (old, length) = (*end, *end - *start);
-                        *start = from.unwrap_or(*start);
-                        let chosen = to.filter(|to| *to != old && *to > *start);
-                        *end = chosen.unwrap_or(start.saturating_add(length));
-                    }
-                }
+        let mut details = self.details.clone();
+        if !title.is_empty() {
+            details.title = title;
+        }
+        let (from, to) = (read(&self.from), read(&self.to));
+        // Whoever only moves the beginning means all of it.
+        match &mut details.when {
+            When::Days { first, last } => {
+                let (old, length) = (*last, *last - *first);
+                *first = from.map_or(*first, |from| from.date());
+                let chosen = to.map(|to| to.date()).filter(|to| *to != old && *to >= *first);
+                *last = chosen.unwrap_or(first.saturating_add(length));
             }
-            Suggested::Chore(chore) => {
-                if !title.is_empty() {
-                    chore.title = title;
-                }
-                chore.due = read(&self.from).map(|due| due.date());
+            When::Times { start, end, .. } => {
+                let (old, length) = (*end, *end - *start);
+                *start = from.unwrap_or(*start);
+                let chosen = to.filter(|to| *to != old && *to > *start);
+                *end = chosen.unwrap_or(start.saturating_add(length));
             }
         }
-        what
+        details
     }
 
-    pub fn draw(&self, calendars: &Arc<Vec<Calendar>>, cx: &mut Context<Suggestions>) -> impl IntoElement + use<> {
+    fn draw(&self, calendars: &Arc<Vec<Calendar>>, cx: &mut Context<Suggestions>) -> AnyElement {
         let style = cx.style();
-        let names = if self.to.is_some() { ["Starts", "Ends"] } else { ["Due", ""] };
-        let fields = [&self.from, &self.to].into_iter().zip(names);
-        let fields: Vec<_> = fields.filter_map(|(state, name)| Some(DateField::new(state.as_ref()?, name))).collect();
-        let choice = match &self.what {
-            Suggested::Event(details) | Suggested::Reminder(details) => {
-                let own = calendars.iter().filter(|calendar| calendar.details.content == CalendarContent::Events);
-                let own: Vec<_> = own.collect();
-                let options = own.iter().map(|calendar| {
-                    let name = match calendar.audience {
-                        Audience::Home => calendar.details.name.clone(),
-                        audience => format!("{} ({})", calendar.details.name, seen_by(audience, cx)),
-                    };
-                    Picked::from(name).color(Tint::of(&calendar.details.color, &style).plain)
-                });
-                let options: Vec<_> = options.collect();
-                let ids: Vec<_> = own.iter().map(|calendar| calendar.id).collect();
-                let selected = ids.iter().position(|id| *id == details.calendar);
-                let pick = cx.listener(move |this: &mut Suggestions, index: &usize, _, cx| {
-                    if let Some(edit) = &mut this.edit
-                        && let Suggested::Event(details) | Suggested::Reminder(details) = &mut edit.what
-                    {
-                        details.calendar = ids[*index];
-                    }
-                    cx.notify();
-                });
-                Some(
-                    Choice::new("edit-calendar", options, selected)
-                        .label("Calendar")
-                        .on_pick(move |index, window, cx| pick(&index, window, cx)),
-                )
+        let own = calendars.iter().filter(|calendar| calendar.details.content == CalendarContent::Events);
+        let own: Vec<_> = own.collect();
+        let options = own.iter().map(|calendar| {
+            let name = match calendar.audience {
+                Audience::Home => calendar.details.name.clone(),
+                audience => format!("{} ({})", calendar.details.name, seen_by(audience, cx)),
+            };
+            Picked::from(name).color(Tint::of(&calendar.details.color, &style).plain)
+        });
+        let options: Vec<_> = options.collect();
+        let ids: Vec<_> = own.iter().map(|calendar| calendar.id).collect();
+        let selected = ids.iter().position(|id| *id == self.details.calendar);
+        let pick = cx.listener(move |this: &mut Suggestions, index: &usize, _, cx| {
+            if let Some(Edit { form: Form::Event(form), .. }) = &mut this.edit {
+                form.details.calendar = ids[*index];
             }
-            Suggested::Chore(_) => None,
-        };
+            cx.notify();
+        });
+        let choice = Choice::new("edit-calendar", options, selected).label("Calendar");
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(Field::new(&self.title, "Title"))
             // Below each other, because a day with a time needs the room.
-            .children(fields)
-            .children(choice)
+            .child(DateField::new(&self.from, "Starts"))
+            .child(DateField::new(&self.to, "Ends"))
+            .child(choice.on_pick(move |index, window, cx| pick(&index, window, cx)))
+            .into_any_element()
+    }
+}
+
+impl Edit {
+    pub fn new(proposal: &Proposal, window: &mut Window, cx: &mut Context<Suggestions>) -> Self {
+        let form = match proposal.what.clone() {
+            Suggested::Event(details) => Form::Event(Box::new(EventForm::new(details, window, cx))),
+            Suggested::Task(task) => {
+                let (form, id) = (TaskForm::new(task, window, cx), proposal.id);
+                form.focus_handle(cx).focus(window, cx);
+                cx.subscribe(&form, move |this, _, _: &TaskEntered, cx| this.accept(&[id], cx)).detach();
+                Form::Task(form)
+            }
+        };
+        Self { proposal: proposal.id, form }
+    }
+
+    /// What it is now. `None` for a task without a name.
+    pub fn done(&self, cx: &App) -> Option<Suggested> {
+        match &self.form {
+            Form::Event(form) => Some(Suggested::Event(form.done(cx))),
+            Form::Task(form) => form.read(cx).value(cx).map(Suggested::Task),
+        }
+    }
+
+    pub fn draw(&self, calendars: &Arc<Vec<Calendar>>, cx: &mut Context<Suggestions>) -> AnyElement {
+        match &self.form {
+            Form::Event(form) => form.draw(calendars, cx),
+            Form::Task(form) => form.clone().into_any_element(),
+        }
     }
 }

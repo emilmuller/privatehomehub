@@ -119,13 +119,7 @@ impl Job for SaveProject {
             Some(id) => Some(work.account.project(id).await?),
             None => None,
         };
-        let request = |question: String, details: String| Request {
-            keys: vec![],
-            question,
-            details,
-            can_always: false,
-            always: None,
-        };
+        let request = |question: String, details: String| Request { question, details, ..Request::default() };
         if let Some(Project { name, computer: Some(computer), .. }) = &known
             && input.brings_conversations()
             && work.talk.shown.project != input.project

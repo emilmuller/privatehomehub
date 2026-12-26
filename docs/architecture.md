@@ -186,6 +186,9 @@ flowchart LR
     agent --> snapshot[hub-snapshot]
     agent --> browser[hub-browser]
     browser --> sealed[hub-sealed]
+    agent --> libraries[hub-libraries]
+    screens --> libraries
+    libraries --> sealed
     elements[hub-elements-ui] --> runner[hub-runner-ui]
     runner --> browser
     snapshot --> design[hub-design]
@@ -243,6 +246,7 @@ flowchart LR
 | `hub-snapshot` | Draws a design as a picture, so that the AI can look at its own work |
 | `hub-sealed` | Makes the page in which a program of the AI runs on a device, so that it reaches nothing else. No I/O. |
 | `hub-runner-ui` | Runs such a program in the app and shows it |
+| `hub-libraries` | The npm libraries that such programs import: gets them once and makes files for a browser out of them |
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
@@ -255,7 +259,7 @@ flowchart LR
 | `hub-written` | What people write: which signs mean what, such as stars around bold words, and the same in plain words for lists and notifications |
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
 | `hub-posts` | Posts of the family, and those that friends show them, and the wall with notes for everybody at home |
-| `hub-to-dos` | What the hub found for somebody to do, such as in an email: puts it on their list, remembers where it came from, and says when somebody has changed it |
+| `hub-to-dos` | What somebody has to do because of an email, a letter, a chat, a photo or anything else: puts it on a list of To-do, remembers where it came from, and says when somebody has changed it |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
 | `hub-front` | Chooses what is on each person's Home: asks all parts of the hub what they have for it, and the assistant what of it is worth a look now |
 | `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
@@ -512,6 +516,7 @@ Restore points are for emergencies: going back takes everything along. For every
 - **In words.** `hub-changes` makes "Anna changed the event Dentist, Start: 14:15 → 15:00" of the rows, for any table (`words.rs`). What everyone sees comes from `home`, and what is private or in a group only from the databases of whoever asks.
 - **Undo** puts back only what nobody has changed since, and says how many rows stayed. It is written down as well, so it can be redone. People undo what they or their assistant did, administrators also what others did where everyone sees it, and in a group all grown-ups who are in it.
 - **Elsewhere.** Files, albums, mail and devices are not in these databases. Whatever keeps the history of such things implements `hub_changes::Elsewhere`, and people see and undo both in the same place. The assistant does (`backs.rs` in `hub-agent`): before it changes one, it writes down the way back in `backs`, in its own books. So everything that it changed for one answer is a single change with a single Undo, also if it moved hundreds of files. A list names the first things of each change, and `/changes/{id}` all of them.
+- **Deleted things** can be restored for 30 days, whatever they are. In the databases of the home, the changes do that. A feature with a database of its own calls `hub_postgres::trash::throw_away` instead of `delete`. That takes the row out with all rows that PostgreSQL deletes with it, and keeps them as JSON in the table `trash_rows` of the same database. So a deleted thing is really gone from every list, the search and the assistant, and no feature has to remember to leave it out. The feature implements `hub_changes::Trash`, and `hub-server` puts it into the `History` as `Deleted { trash, family }`: then there is a line in Activity, with Undo and Redo, only for whoever deleted it. The app offers the same right after deleting (`can_restore` in `hub-app`, with the change that the hub answers), so it does not ask first.
 
 It keeps 30 days. A restore point brings back the list of its own time.
 
@@ -973,6 +978,14 @@ With **Settings**, then **File Explorer**, everything from Files is a folder in 
 - What belongs to a photo is a `part` below it: the original of an edited one, or the clip of a live photo. It moves, is copied and is deleted with the photo.
 - **Old chats** are not chats of ours, because nobody can prove who wrote what. They can be read and do not go on. The device seals them in pages with a key made from the account key, so only the person's own devices can open them, and neither the hub nor the AI can. Messages are recognised by their minute and text, so exports from different phones, with and without pictures, become one chat.
 
+**Taking everything along** (`hub-export`). An export has everything twice: as files that people and other programs open, and in the folder `For another hub` the way the hub knows it, because most formats leave something out. The `Hub` reader of `hub-import` only reads that folder and the files. The types for it are in `hub_protocol::data`.
+
+- **Tables** come along by themselves, also those that the assistant has made: a copy says how each table is made (`hub_home::take`), and the other hub makes what it does not have (`hub_home::bring`). Rows keep their ids, so doing it again adds nothing, and what is there stays as it is. It only runs statements that make tables, rules and views. `hub-server/src/data.rs` knows what stays behind and who is who: whoever brings a copy is whoever took it, people with the same name are the same, and the others become contacts.
+- **Files** get new ids, and the importer puts those into everything that refers to them. So files come first.
+- **Chats with the assistant** (`hub-agent/src/moving.rs`) go on in the other hub. Their instructions stay behind, and so do the thoughts that only the account of the provider can read. They count as private, because nobody there knows what was read in them.
+- **Wiki pages and posts** are written again. A post keeps its date, and posts only come along if somebody wants that, because everyone at home sees them. Notes that are on the wall come along with them.
+- **A new feature is only finished when its things are in the export.** What is in a table of `home` or of a private database is there by itself. Everything else needs a part in `hub-export` and in `hub-import`. The page in the app says what is still missing.
+
 The page for all of it is in Settings (`hub-import-ui`). What it does goes on whichever page people are on, and after the app was closed. Anything else that takes long can show itself in the same quiet way: `hub_app::now_doing` puts a small ring in the title bar of Home for as long as it goes on, and `done_doing` only tells people who have gone on to something else.
 
 **Staying connected** to another system, such as Immich, is the job of `hub-sources`. It runs on the hub, because that is always on. First it writes down everything the other system has, then it brings over two at a time, so an interruption costs little and one photo that does not work holds up no other. It asks for changes every five minutes, and looks at everything again once a week. It only reads there. A change there arrives here, unless somebody changed the same thing here, and what is deleted there stays here. Another system is another `Service`. Google Photos cannot be one: since 2025, apps may only read what they put there themselves.
@@ -1053,7 +1066,7 @@ A part of the hub can have trouble for a moment, or take too long, such as on a 
 
 ## What there is to do
 
-Whatever somebody has to do is a task in To-do, no matter who found it: they wrote it down themselves, or the hub read it in an email. A task is a row in `to_dos`, and every other place that shows it shows that row. So a tick counts everywhere at once.
+Whatever somebody has to do is a task in To-do, no matter who found it: they wrote it down themselves, added it to an event or a photo, or the hub read it in an email. A task is a row in `to_dos`, and every other place that shows it shows that row. So a tick counts everywhere at once.
 
 **`hub-to-dos`** is how a part of the hub gets something on a list. The part picks the id, calls `find` as often as it likes, and hears with `news` when somebody has changed something.
 
@@ -1063,24 +1076,37 @@ Whatever somebody has to do is a task in To-do, no matter who found it: they wro
 - Where a task came from is in a table of its own, `to_do_sources`, and To-do links back to it. Nothing refers from there to the task, so when somebody shows a list to others, the source stays behind in the private database, where nobody else can see that there was an email.
 - The lists belong to people and their AI, who can change or delete them. Then the part that found something shows it by itself.
 
+**Anything can lead to a task.** “Add to To-do” is in the menu of emails, messages, events, files and photos. It opens the same form everywhere (`add_to_do` in `hub-app/src/to_dos.rs`), which needs a `Source`: the `Thing`, what people call it and who can open it. The person picks the list, so the form always says who can see that one. Wherever the thing is shown, `TasksOf` shows its tasks with their boxes, as they are right now. For another kind of thing, those two are all it takes. A thing can have parts, such as one message in a chat (`…@…` in the id).
+
+- The source goes into the database of the list only if everyone who sees that list can open it. Otherwise it stays in the private one, and the others see a task without a source.
+- When a thing is gone for good, such as a letter that somebody has removed, `lose_source` keeps the tasks and forgets the way there.
+
 **Mail** has its own copy of each task (`hub-mail/src/to_dos.rs`), because it is in another database. `threads.told` is what both sides agreed on last, so whichever differs from it has something new to say. An archived email keeps its task. An email in the trash takes it away, and restoring the email brings it back. If a new email says that something is settled, the task is done, with a line in the history of the email.
+
+**Chats** are looked over once they have been quiet for a while (`to_dos.rs` in `hub-agent`, together with [what is worth keeping](#the-wiki)). When somebody says that they will do something, or agrees to do what they were asked, it goes on their own list and nobody else's.
+
+- Only the person who has to do it sees the task at the message. The others in the chat see nothing of it, not even that they could have.
+- A small model writes down the message, the name, the day and the task. A second question makes sure that it really is something to do. Days that nobody said don't count.
+- When somebody says in the chat that it's done, the task is checked off. When the message is changed, the hub looks again. When it is deleted, the task stays without the way there.
+- The chat remembers only what was said in it (`asked_in_chats`), never what the person has made of the task since, because everyone's messages come together there.
 
 **My tasks** is the first tab of To-do. It is the private program, which says `const everything = "My tasks"` and so gets the lists of the family and of every group the person is in (`Reach::elsewhere`), only to read. What somebody presses there runs in the program that the task belongs to (`Doing::at`), so the shared list is only ever changed by its own program. What a press hands over has to come from there as well. If a program puts anything else into it, people are asked first (`ask_before_telling`), because it could be private.
 
 ## Letters
 
-Somebody gives the assistant a letter: photos, a file, an email or pasted text. `hub-papers` reads it and proposes events, reminders and tasks. Nothing is added before that person says yes, and everything that was added can be taken back.
+Somebody gives the assistant a letter: photos, a file, an email or pasted text. `hub-papers` reads it and proposes events and tasks. Nothing is added before that person says yes, and everything that was added can be taken back.
 
 - `letter` makes pictures and text out of files, because not every model reads PDFs: photos, PDFs page by page, Word files, saved emails with what is attached to them.
 - `form` is the only tool the model gets. A letter comes from a stranger and may try to give orders, and a form with mistakes in it is the worst that can come of it.
 - `settle` works out which day is meant. The model copies "Thursday 14 January" or "week 8", and code finds the year and notices a weekday that does not fit. `pay` does the same for account numbers and KIDs, which have a check digit. What does not add up is shown as a doubt next to the proposal.
-- `understand` puts this together, and an invoice becomes a reminder with its amount. Nothing is paid.
+- `understand` puts this together, and an invoice becomes a task with its amount, its last day, and the account number and KID in its notes. Nothing is paid.
+- What came of a proposal is on a list of [To-do](#what-there-is-to-do), and the card shows it with its box. What only the reader has to do is proposed for their private list, and what the family does together for a shared one.
 
 **Where people see it.** There is no page for letters. The assistant has the tool `read_letter`, which hands the files over and hears what came out, and the result of that call names the paper. The app shows it in that place with `hub_papers_ui::Suggestions`: a card for each proposal, to add, change or dismiss. A press goes to the hub and never to the model, and the AI has no action to accept a proposal. Mail shows the same view above a conversation. `Paper::place` says where that is, so that a notice about a letter leads there.
 
 **Files in a message** are `Content::File`: the app uploads them to the private folder “Paperwork” first, and the message only names them. Pictures are in the message itself, and `read_letter` keeps them, and pasted text, in the same folder. So there is always an original to find in Files and through the search.
 
-The originals are ordinary files, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars somebody can see, because both parents get the same letter.
+The originals are ordinary files, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars and lists somebody can see, because both parents get the same letter.
 
 `crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
 
@@ -1222,7 +1248,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - In the list, drafts and what is scheduled behave like conversations, with the same keys. What a key does counts for what the list shows, and never for a conversation behind it.
 - The assistant has a tool of its own for this (`delete_mail_permanently`). It asks its person every time, whatever the mailbox allows, and shows what would go.
 
-**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
+**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and tasks. What it finds in a mail goes only into calendars and lists of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
 **Signing in** is the same for mail and calendars, see [accounts elsewhere](#accounts-elsewhere). At a service that nobody knows, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 
@@ -1374,8 +1400,11 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - The page gets `hub`: the data that the program on the hub hands over, live, the colors of the app, and `keep`, which stores something for this person and gives it back the next time, on any device (`programs_keep`). To change something at home, it names an act that it was handed. The app does it as if somebody had pressed a button, with the same questions. Nothing a page says counts as the word of a person: whatever asks, leads somewhere or speaks for them only happens right after a real press, and one that does too much is told to wait.
 - `hub-runner-ui` runs one in the app. It begins when somebody sees it, rests when nobody does, and at most five run at once. One that hangs can be restarted. Its large window shows the same one, not a second one. A program from another home waits for a press.
+- Libraries such as three.js come from npm (`hub-libraries`). The hub gets them while the AI writes the program, never while somebody looks at it: esbuild makes a few files out of them, and they stay in the database `libraries`. A bundle is called after the hash of what is in it. Apps keep the ones they have used, and a connected home gets them from the home that made the program.
+- A program can be given photos and files (`OnDevice::files`). They are loaded with the rights of whoever looks, so handing one over shows nothing to anybody who may not see it. A program from another home gets none.
+- Where no program can run, the app shows a picture of it and says so (`still.rs`). The hub takes it (`POST /ai/programs/picture`). `RUNS_ON_IPHONE` turns programs off for iPhone alone, in case Apple objects.
 - For now, the engine is the browser that is installed, without a window (`hub_browser::Sealed`). It sends pictures of the page, and the app sends it the pointer and the keys.
-- The hub runs each one itself before people see it (`hub-agent/src/programs.rs`). The AI hears about mistakes, about loops that never end and about what does not fit, gets pictures, and can click and press keys in it with the `steps` of `preview_design`.
+- The hub runs each one itself before people see it (`hub-agent/src/programs.rs`). The AI hears about mistakes, about loops that never end and about what does not fit, gets pictures, and can click and press keys in it with the `steps` of `preview_design`. To try out one from a file, see the test `a_program_from_a_file`.
 
 **In the app** (`hub-chat-ui`), `conversation` in `hub-views` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 

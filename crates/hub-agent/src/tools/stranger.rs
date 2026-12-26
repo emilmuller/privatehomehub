@@ -16,8 +16,8 @@
 use serde_json::Value;
 
 use super::{
-    Failure, Job, Request, Tool, Work, ask, browser, consent, data, delegate, event, house, library, loose, mail,
-    memory, message, page, schedule, script,
+    Failure, Job, Request, Tool, Work, ask, browser, consent, data, delegate, event, given::in_words, house, library,
+    loose, mail, memory, message, page, schedule, script,
 };
 use crate::{account::Account, chat, deeds, handling};
 
@@ -93,14 +93,12 @@ pub async fn permission(
         None if goes_on(tool, work, input).await? => return Ok(None),
         None if IF_THEY_WANT_IT.contains(&tool.name()) && do_they_want_it(tool, work, input).await? => return Ok(None),
         None => Request {
-            keys: vec![],
             question: format!("Allow this step? {}", tool.title(input)),
             details: match tool.name() {
                 <library::ChangeFiles as Job>::NAME => library::file_changes_in_words(work, input).await?,
-                _ => in_words(input),
+                _ => in_words(work, input).await?,
             },
-            can_always: false,
-            always: None,
+            ..Request::default()
         },
     };
     let why = match handling::of(&work.account, work.talk.shown.id).await? {
@@ -157,7 +155,7 @@ async fn do_they_want_it(tool: &dyn Tool, work: &Work, input: &Value) -> Result<
         consent::plain(&words),
         consent::plain(&about.came.from),
         consent::plain(&tool.title(input)),
-        consent::plain(&super::cut(&in_words(input), 2000)),
+        consent::plain(&super::cut(&in_words(work, input).await?, 2000)),
     );
     let occasion = account.part_of(&work.talk.shown, "Checked whether instructions ask for this");
     match chat::ask_small(account, "whether a step needs a yes", &occasion, DO_THEY_WANT_IT, question).await {
@@ -167,22 +165,6 @@ async fn do_they_want_it(tool: &dyn Tool, work: &Work, input: &Value) -> Result<
             Ok(false)
         }
     }
-}
-
-/// What the AI gives to a tool, for people. Ids tell them nothing.
-fn in_words(input: &Value) -> String {
-    let is_id = |text: &str| text.parse::<uuid::Uuid>().is_ok();
-    let lines = input.as_object().into_iter().flatten().filter_map(|(name, value)| {
-        let words = match value {
-            Value::Null | Value::Bool(false) => return None,
-            Value::String(text) if text.trim().is_empty() || is_id(text) => return None,
-            Value::String(text) => text.clone(),
-            Value::Array(all) if all.iter().all(|one| one.as_str().is_some_and(is_id)) => return None,
-            other => other.to_string(),
-        };
-        Some(format!("{}: {words}", name.replace('_', " ")))
-    });
-    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// So that a question of the AI says where it comes from. A stranger could want to know something as well.

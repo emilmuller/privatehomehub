@@ -1,11 +1,12 @@
 use hub_home::Entry;
+use hub_postgres::trash;
 use jiff_sqlx::ToSqlx;
 use uuid::Uuid;
 
 use crate::{Files, Result, items::blob_id};
 
 impl Files {
-    /// Empties what has been in the trash for 30 days, and uploads nobody continued for a week.
+    /// Empties what has been in the trash for 30 days, such as files and comments, and uploads nobody continued for a week.
     ///
     /// Household files stay longer while a restore point from before they were trashed exists. Bringing it back would
     /// otherwise show photos that are gone.
@@ -28,6 +29,8 @@ impl Files {
             self.say(audience, said).await?;
         }
         self.home_changed();
+        // Comments that somebody deleted.
+        trash::forget(&self.0.pool).await?;
 
         let stale: Vec<(Uuid, String)> =
             sqlx::query_as("select id, name_there from uploads where created_at < now() - interval '7 days'")

@@ -14,16 +14,16 @@ use gpui_kit::{
     SharedString, Subscription, Window, canvas, div, point, px,
 };
 use hub_app::{
-    Account, failure, half_written, keep_half_written, online,
+    Account, can_restore, failure, half_written, keep_half_written, online,
     words::{ago, capital},
 };
 use hub_client::{
     Topic,
-    protocol::{Comment, Talk, Who},
+    protocol::{Comment, Talk, Who, changes::DeletedBy},
 };
 use hub_elements_ui::written::Writings;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, Sure,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText,
     cheer, flyout, go_on_with, in_order, motion::pop, smooth, well,
 };
 use jiff::Timestamp;
@@ -227,19 +227,6 @@ impl Conversation {
         cx.notify();
     }
 
-    /// `author` is who wrote it, if that is somebody else.
-    fn ask_to_delete(comment: Uuid, author: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let title = match author {
-            Some(author) => format!("Delete {author}'s comment?"),
-            None => "Delete comment?".to_owned(),
-        };
-        let this = cx.weak_entity();
-        let delete = move |cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.take_back(comment, cx));
-        };
-        Sure::ask(title, "This can't be undone.", "Delete", "Cancel", delete, window, cx);
-    }
-
     fn take_back(&mut self, comment: Uuid, cx: &mut Context<Self>) {
         let Some(about) = self.about else { return };
         self.pending.take_back(comment);
@@ -248,6 +235,9 @@ impl Conversation {
         let answer = online(cx, async move { session.remove_comment(about, comment).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
+            if let Ok(DeletedBy { change }) = answer {
+                cx.update(|cx| can_restore("Comment deleted", change, cx));
+            }
             this.update(cx, |this, cx| {
                 this.pending.taken_back(comment, answer.is_ok());
                 this.trouble = answer.err().map(|error| failure(&error, cx));
@@ -349,7 +339,6 @@ impl Conversation {
             Some(home) => format!("{home} · {when}"),
             None => when,
         };
-        let is_mine = author.id == my_id(cx);
         let words = self.writings.draw(id.as_u64_pair().1, text, c.text, false, cx);
         div()
             .id(id)
@@ -374,10 +363,9 @@ impl Conversation {
                     .child(words),
             )
             .when(*removable, |this| {
-                let author = (!is_mine).then(|| author.name.clone());
-                let delete = Button::icon_only("delete", Icon::Delete, "Delete").small().on_click(
-                    cx.listener(move |_, _, window, cx| Self::ask_to_delete(id, author.as_deref(), window, cx)),
-                );
+                let delete = Button::icon_only("delete", Icon::Delete, "Delete")
+                    .small()
+                    .on_click(cx.listener(move |this, _, _, cx| this.take_back(id, cx)));
                 this.child(div().flex_none().self_start().child(Nearby::new("tools", "comment").child(delete)))
             })
             .into_any_element()
