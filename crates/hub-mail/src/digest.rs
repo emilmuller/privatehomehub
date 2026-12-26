@@ -336,12 +336,15 @@ impl Mail {
         let mut replies = self.ideas(reader, &store, &ids).await?;
         let mut invitations = self.waiting_invitations(reader, &store, &ids).await?;
         let mailboxes = store.mailboxes().await?;
+        let has_ai = (self.0.setup.has_ai)();
         let to_do = to_do.into_iter().map(|line| {
             let invitation = invitations.remove(&line.id).map(|(mail, invitation)| (mail, Box::new(invitation)));
             // One question at a time.
             let mut replies = replies.remove(&line.id).filter(|_| invitation.is_none()).unwrap_or_default();
             let is_open = mailboxes.iter().any(|mailbox| mailbox.id == line.mailbox && mailbox.assistant);
             replies.extend(follow_up(&line, is_open));
+            // Nothing is offered that no one could write.
+            replies.retain(|_| has_ai);
             OverviewLine { replies, invitation, line }
         });
         Ok(Overview { to_do: to_do.collect(), news, newsletters })

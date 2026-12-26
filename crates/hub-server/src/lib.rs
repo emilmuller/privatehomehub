@@ -435,6 +435,10 @@ impl Hub {
             journal: journal.clone(),
             contacts: contacts.clone(),
             to_dos: to_dos.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
             tasks: tasks(agents.clone(), databases.vault.clone()),

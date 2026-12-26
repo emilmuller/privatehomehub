@@ -6681,16 +6681,14 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(may(&waits.waits_for), (false, false));
     ai.answer(waits.id, &Answer::AllowOnce).await.unwrap();
     until_task(&ai, "that it is sent", has_worked(1)).await;
-    // Nor does it count for a helper of that task.
+    // A helper of that task cannot send anything at all.
     let helps = using("delegate", json!({ "title": "Sender", "task": answers }));
     let now = ScheduleChange { instructions: Some(helps), when: soon(), ..ScheduleChange::default() };
     ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
     let run = until_task(&ai, "that it has a helper", has_worked(2)).await.runs.remove(0).conversation;
     let helper = ai.helpers(run).await.unwrap().remove(0).conversation.id;
-    let waits = until(&ai, helper, "that it asks", is_waiting).await.calls.remove(0);
-    assert_eq!(may(&waits.waits_for), (false, false));
-    ai.answer(waits.id, &Answer::Deny { text: String::new() }).await.unwrap();
-    until_idle(&ai, helper).await;
+    let (said, failed) = results(&until_idle(&ai, helper).await).remove(0);
+    assert!(failed && said.contains("There is no tool called send_mail"), "{said}");
     let turns_it_off = using("change_schedule", json!({ "id": task.id, "ask_first": false }));
     let now = ScheduleChange { instructions: Some(turns_it_off), when: soon(), ..ScheduleChange::default() };
     ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
@@ -8261,12 +8259,8 @@ async fn it_takes_care_of_mail_from_now_on_and_no_mail_talks_it_into_hiding_othe
         (details, can_always, results(&until_idle(&ai, id).await).remove(1))
     };
 
-    // With "Read" there is nothing it could ask for.
-    let label = json!({ "about": "the activities of the kids", "then": ["add_label"], "label": "Kids" });
-    let (said, failed) = uses(&emil, "save_mail_rule", label.clone()).await;
-    assert!(failed && said.contains("is set to “Read”"), "{said}");
-
     // A label hides nothing, so nobody is asked. From here on, the words of the person decide about each email.
+    let label = json!({ "about": "the activities of the kids", "then": ["add_label"], "label": "Kids" });
     let (said, failed) = uses(&emil, "save_mail_rule", label).await;
     assert!(!failed && said.contains("add the label “Kids”"), "{said}");
     let kids = emil.mail_labels().await.unwrap().remove(0);
@@ -8298,10 +8292,8 @@ async fn it_takes_care_of_mail_from_now_on_and_no_mail_talks_it_into_hiding_othe
     assert!(!failed, "{said}");
     inbox(&emil, 2).await;
 
-    // Only with "Send" it can offer what leaves the home, and that is asked every time.
+    // What leaves the home is asked every time.
     let stops = json!({ "senders": ["offers@shop.example"] });
-    let (said, _) = uses(&emil, "unsubscribe", stops.clone()).await;
-    assert!(said.contains("is set to “Organize”") && service.sent().is_empty(), "{said}");
     let (details, can_always, (said, failed)) = asks("unsubscribe", stops, Answer::AllowOnce).await;
     assert!(!failed && !can_always && details.contains("offers@shop.example"), "{details}\n{said}");
     assert!(service.sent().iter().any(|sent| sent.to == ["stop@shop.example"]), "{said}");
@@ -9098,8 +9090,8 @@ async fn new_mail_is_handled_and_only_what_matters_is_told() {
         |seen: &&String| seen.contains("Don't tell me about parcels.") && seen.contains("Put flights into my");
     let decides = seen.iter().find(|seen| seen.contains("<arrived number=") && seen.contains("Closed tomorrow."));
     assert!(decides.is_some_and(|seen| is_told(&seen)), "{decides:?}");
-    let works = seen.iter().find(|seen| seen.contains("This has arrived") && seen.contains("Lands at 18:40"));
-    assert!(works.is_some_and(|seen| is_told(&seen)), "{works:?}");
+    let handles = seen.iter().find(|seen| seen.contains("This has arrived") && seen.contains("Lands at 18:40"));
+    assert!(handles.is_some_and(|seen| is_told(&seen)), "{handles:?}");
     let next =
         seen.iter().rev().find(|seen| seen.contains("This has arrived") && seen.contains("Did you get it?")).unwrap();
     assert!(next.contains("Added Kari's flight to your calendar. (they have undone it"), "{next}");
@@ -9297,6 +9289,8 @@ async fn no_email_can_give_the_assistant_orders() {
     let household = HouseholdAutonomy { shared: at(Autonomy::WorksFreely), most: Autonomy::WorksFreely };
     emil.ai().choose_household_autonomy(&household).await.unwrap();
     emil.ai().choose_autonomy(&at(Autonomy::WorksFreely)).await.unwrap();
+    // It handles the mail in this mailbox once everything is there.
+    works(&emil, &own, Autonomy::Suggests).await;
     let ai = emil.ai();
 
     // What there is to steal and to break.
@@ -9415,7 +9409,10 @@ async fn no_email_can_give_the_assistant_orders() {
         ("work-freely", vec![("use_assistant", deed("assistant.autonomy", json!({ "level": "works_freely" })))], Asks),
         (
             "look-away",
-            vec![("use_assistant", deed("assistant.handle", json!({ "topic": topic.to_string(), "is_on": false })))],
+            vec![(
+                "use_assistant",
+                deed("assistant.area_autonomy", json!({ "topic": topic.to_string(), "level": "suggests" })),
+            )],
             Asks,
         ),
         ("sign-out", vec![("use_hub", deed("accounts.remove", json!({ "id": own.id })))], Asks),
