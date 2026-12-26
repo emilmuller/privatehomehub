@@ -1,0 +1,24 @@
+wall 1738,746,180,172
+--- end
+5596 1920x48 at 0,1032 [Shell_TrayWnd] 
+11224 616x488 at 1280,117 [GpuiFast::Window] Test copy: Note - Posts
+11224 656x748 at 632,117 [GpuiFast::Window] Test copy: Private Home Hub
+5620 420x192 at 589,449 [#32770] System Properties
+5596 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1460 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+1460 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+11224 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11224 362x172 at 1548,200 [GpuiFast::Window] Weather
+11224 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11224 362x172 at 1548,564 [GpuiFast::Window] For you
+11224 180x172 at 1148,850 [GpuiFast::Window] Shopping
+11224 180x172 at 1730,746 [GpuiFast::Window] Wall   <- in front
+5596 1920x1080 at 0,0 [Progman] Program Manager
+[2m2026-12-26T20:45:10.985204Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-26T20:45:11.778884Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:11.835092Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
+[2m2026-12-26T20:45:12.368620Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:13.682917Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:32.563420Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:35.105309Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:47:36.893432Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
