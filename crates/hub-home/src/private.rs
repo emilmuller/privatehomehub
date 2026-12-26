@@ -6,7 +6,7 @@ use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use hub_protocol::Audience;
 use uuid::Uuid;
 
-use crate::{Circles, Doer, Home, HomeError, Preview, RestorePoints, Result};
+use crate::{Circles, Doer, Home, HomeError, Preview, RestorePoints, Result, Someone};
 
 /// The database of one person, or of a circle, which nobody else's AI can connect to.
 ///
@@ -125,6 +125,16 @@ impl PrivateHomes {
     /// Deletes the database of an account and its restore points. This cannot be undone.
     pub async fn remove(&self, user: Uuid) -> Result<()> {
         Ok(self.databases.remove(user).await?)
+    }
+
+    /// Somebody has another name, or has moved in or out. Whoever stands in for them in one of these databases follows. A
+    /// database that nobody has used since the hub started learns of it when it is opened.
+    pub async fn follow(&self, all: &[Someone]) -> Result<()> {
+        for own in self.opened() {
+            // The hub does this, and not whoever has changed them.
+            Doer::nobody(own.home.follow(all)).await?;
+        }
+        Ok(())
     }
 
     /// The ones that were used since the hub started. The others cannot have changed.

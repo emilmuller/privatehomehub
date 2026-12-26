@@ -195,7 +195,7 @@ async fn people_take_their_things_along() {
     let found = look(vec![mine.folder.clone()], &hints).things;
     assert_eq!(found.unreadable, []);
     let kinds = &found.data[0].kinds;
-    assert_eq!((found.data[0].name.as_str(), kinds["event"], kinds["contact"]), ("Private", 1, 1));
+    assert_eq!((found.data[0].name.as_str(), kinds["event"], kinds["person"]), ("Private", 1, 1));
     let chat = &found.chats[0];
     assert_eq!((chat.title.as_str(), chat.is_group), ("Anna", false));
     let said: Vec<_> = chat
@@ -272,7 +272,7 @@ async fn everything_comes_along_to_another_hub() {
     let made = format!(
         "insert into entities (id, kind, name)
              values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna'), ('{shoes}', 'fact', 'Shoe size');
-         insert into people (id) values ('{me}'), ('{her}');
+         insert into people (id, at_home) values ('{me}', true), ('{her}', true);
          insert into to_dos (list, name, who)
              select id, 'Call the bank', '{me}' from entities where kind = 'list' and name = 'Tasks';
          insert into facts (id, about, value) values ('{shoes}', '{her}', '39');
@@ -370,7 +370,7 @@ async fn everything_comes_along_to_another_hub() {
     let who = "select who from to_dos where name = 'Call the bank'";
     assert_eq!(one::<Uuid>(&mut private, who).await, me.person.id);
     let about = "select e.kind || ' ' || e.name || ' ' || f.value from facts f join entities e on e.id = f.about";
-    assert_eq!(one::<String>(&mut private, about).await, "contact Anna 39");
+    assert_eq!(one::<String>(&mut private, about).await, "person Anna 39");
     let event = "select c.name || ': ' || e.name || ', ' || v.notes from events v join entities e on e.id = v.id
         join entities c on c.id = v.calendar_id";
     assert_eq!(one::<String>(&mut private, event).await, "Personal: Dentist, Bring the card");

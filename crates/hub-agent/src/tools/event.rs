@@ -63,8 +63,8 @@ pub struct EventInput {
     location: Option<String>,
     #[serde(default)]
     notes: Option<String>,
-    /// The names of everyone who takes part: people at home, and contacts. Only those who can see a contact see that they
-    /// come. If a contact is private, choose a private calendar or a title without the name.
+    /// The names of everyone who takes part: people at home, and anyone from contacts.find. Only those who can see a guest
+    /// see that they come. If a guest is private, choose a private calendar or a title without the name.
     #[serde(default)]
     people: Option<Vec<String>>,
     /// Minutes before the start. For whole days, -540 is at nine that morning.
@@ -242,7 +242,7 @@ fn author(account: &Account) -> Option<Uuid> {
     }
 }
 
-/// The one contact with this name, or this first name.
+/// The one guest with this name, or this first name.
 fn contact<'a>(all: &'a [Contact], name: &str) -> Option<&'a Contact> {
     let wanted = name.trim().to_lowercase();
     let one = |is_it: &dyn Fn(&str) -> bool| {
@@ -252,7 +252,7 @@ fn contact<'a>(all: &'a [Contact], name: &str) -> Option<&'a Contact> {
     one(&|name| name == wanted).or_else(|| one(&|name| name.split_whitespace().next() == Some(wanted.as_str())))
 }
 
-/// Contacts can be for fewer people than the event, so its title must not tell the others about them.
+/// Guests can be known to fewer people than the event, so its title must not tell the others about them.
 fn check_title(title: &str, guests: &[Guest], calendar: &Calendar) -> Result<(), Failure> {
     let title = title.to_lowercase();
     let mut hidden = guests.iter().filter(|guest| !calendar.audience.is_within(guest.audience));
@@ -267,7 +267,7 @@ fn check_title(title: &str, guests: &[Guest], calendar: &Calendar) -> Result<(),
     match named {
         None => Ok(()),
         Some(Guest { name, .. }) => Err(Failure(format!(
-            "Not everyone who sees “{}” can see the contact {name}, and the title names them. Choose a calendar that only \
+            "Not everyone who sees “{}” can see {name}, and the title names them. Choose a calendar that only \
              the person sees, or a title without the name",
             calendar.details.name
         ))),
@@ -319,7 +319,7 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
             let is_there = |guest: &&Guest| there.iter().any(|other| other.contact == guest.contact);
             for Guest { contact, name, .. } in guests.iter().filter(|guest| !is_there(guest)) {
                 later.push_str(&format!(
-                    "\n{name} is a contact and not in it yet. Add them with guests.add in use_calendars: {{ id: {}, contact: \
+                    "\n{name} doesn't live here and is not in it yet. Add them with guests.add in use_calendars: {{ id: {}, contact: \
                      {contact} }}",
                     planned.event
                 ));

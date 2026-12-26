@@ -65,7 +65,7 @@ impl Screens {
                 return refuse(format!("“{}” uses the same data. Ask the assistant to change both", other.name));
             }
         }
-        let moving = Moving { tables, rows: vec![("screens", "screen", id)], code: &row.code };
+        let moving = Moving { tables, rows: vec![("screens", "screen", id)], code: &row.code, ..Moving::default() };
         move_between(home, to, &self.family, &moving).await.map_err(told)?;
 
         // It can have read something that isn't there.

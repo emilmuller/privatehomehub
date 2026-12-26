@@ -18,8 +18,8 @@ struct Behind {
 
 /// Nothing in here is a secret that somebody would not expect: the address that a calendar comes from is left out.
 const BEHIND: &[Behind] = &[
-    Behind { area: Area::People, kinds: &["person"], tables: &[("people", &["id"])], can_change: false },
-    Behind { area: Area::Birthdays, kinds: &["person"], tables: &[("people", &["id", "birthday"])], can_change: false },
+    Behind { area: Area::People, kinds: &["person"], tables: &[("people", &["id", "at_home"])], can_change: false },
+    Behind { area: Area::Birthdays, kinds: &["person"], tables: &[("people", &["id", "at_home", "birthday"])], can_change: false },
     Behind {
         area: Area::Calendar,
         kinds: &["calendar", "event"],
@@ -54,7 +54,7 @@ const BEHIND: &[Behind] = &[
 /// Kinds of things that belong to the hub, apart from those above. No add-on can call its own things that.
 const OF_THE_HUB: &[&str] = &[
     "person",
-    "contact",
+    "organization",
     "calendar",
     "event",
     "folder",

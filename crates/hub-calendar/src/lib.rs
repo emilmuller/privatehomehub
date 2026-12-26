@@ -24,6 +24,7 @@ mod store;
 mod suggest;
 mod undo;
 
+pub use guests::moved_in;
 pub use homes::between_homes;
 pub use hub_contacts::Ties;
 pub use hub_dates::describe;

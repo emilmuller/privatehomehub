@@ -127,17 +127,18 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "calendars",
-        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there already",
+        about: "whole calendars: add, follow, combine, holidays. Also adds guests to events that are there already",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],
     },
     Group {
         name: "people",
-        about: "birthdays, numbers, sizes, allergies and other details of people at home, contacts, and groups of people",
+        about: "birthdays, numbers, sizes, allergies and other details of people at home, everyone else they know, \
+                organizations such as a school or a plumber, and groups of people",
         tools: &[of(deeds::PEOPLE)],
         guides: &[Guide::Audience],
-        kinds: &["person", "contact"],
+        kinds: &["person", "organization"],
     },
     Group {
         name: "posts",

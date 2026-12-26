@@ -1,7 +1,8 @@
 use hub_protocol::{
     Audience,
     contacts::{
-        Contact, ContactPicture, Contacts, ContactsFile, ImportContacts, ImportedContacts, Introduce, Known, Ways,
+        AtHome, Belongs, Contact, ContactPicture, Contacts, ContactsFile, ImportContacts, ImportedContacts, Introduce,
+        Known, Role, Ways,
     },
 };
 use reqwest::Method;
@@ -10,7 +11,7 @@ use uuid::Uuid;
 use crate::{Error, Session};
 
 impl Session {
-    /// The contacts of the family and of this person, and how to reach everybody at home.
+    /// Everybody whom the family and this person know, organizations included, and how to reach those at home.
     pub async fn contacts(&self) -> Result<Contacts, Error> {
         self.get("/contacts").await
     }
@@ -22,6 +23,22 @@ impl Session {
 
     pub async fn remove_contact(&self, id: Uuid) -> Result<(), Error> {
         self.send(Method::DELETE, &format!("/contacts/{id}"), |request| request).await.map(drop)
+    }
+
+    /// Somebody belongs to this home from now on, or doesn't any more. They stay the same person.
+    pub async fn set_at_home(&self, person: Uuid, at_home: bool) -> Result<(), Error> {
+        let path = format!("/people/{person}/at-home");
+        self.send(Method::PUT, &path, |request| request.json(&AtHome { at_home })).await.map(drop)
+    }
+
+    /// Somebody belongs to this organization, and does this there.
+    pub async fn belongs(&self, organization: Uuid, person: Uuid, role: &str) -> Result<Belongs, Error> {
+        let (path, role) = (format!("/contacts/{organization}/people/{person}"), Role { role: role.into() });
+        Ok(self.send(Method::PUT, &path, |request| request.json(&role)).await?.json().await?)
+    }
+
+    pub async fn leaves(&self, organization: Uuid, person: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/contacts/{organization}/people/{person}"), |request| request).await.map(drop)
     }
 
     /// The pictures of all contacts that this person sees, and where each is from.

@@ -95,7 +95,7 @@ async fn says_what_it_could_not_do_alone(world: &mut World) -> anyhow::Result<()
     world
         .in_home(
             "with p as (insert into entities (kind, name) values ('person', 'Leo') returning id)
-             insert into people (id) select id from p;
+             insert into people (id, at_home) select id, true from p;
              insert into entities (kind, name, attributes)
              values ('school', 'Lakeside School', '{\"pupil\": \"Leo\", \"class\": \"3b\", \"email\": \"office@lakeside.example\"}')",
         )

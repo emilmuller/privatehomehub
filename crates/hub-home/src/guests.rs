@@ -119,6 +119,10 @@ pub(crate) const HOUSE_RULES: &str = "
         ) allowed
         where g.role = session_user
     $$;
+    create or replace function hub.is_at_home(one uuid) returns boolean
+    language sql stable security definer set search_path = pg_catalog, pg_temp as $$
+        select exists (select from public.people p where p.id = one and p.at_home)
+    $$;
     do $rules$
     begin
         if exists (select from pg_class where oid = 'public.entities'::regclass and not relrowsecurity) then
@@ -137,6 +141,19 @@ pub(crate) const HOUSE_RULES: &str = "
                 with check (kind = any ((select hub.guest_kinds(true))::text[]));
             create policy guests_delete on public.entities for delete
                 using (kind = any ((select hub.guest_kinds(true))::text[]));
+        end if;
+        -- Programs from other homes can work with the family. Whom else these people know is not for them.
+        if not exists (select from pg_policy where polrelid = 'public.entities'::regclass and polname = 'guests_know') then
+            create policy guests_know on public.entities as restrictive for select
+                using (kind <> 'person' or hub.is_at_home(id));
+        end if;
+        if exists (select from pg_class where oid = to_regclass('public.people') and not relrowsecurity) then
+            alter table public.people enable row level security;
+        end if;
+        if to_regclass('public.people') is not null and not exists (
+            select from pg_policy where polrelid = to_regclass('public.people') and polname = 'guests_know'
+        ) then
+            create policy guests_know on public.people for select using (at_home);
         end if;
         if to_regclass('public.links') is not null and not exists (
             select from pg_policy where polrelid = to_regclass('public.links') and polname = 'guests_see'

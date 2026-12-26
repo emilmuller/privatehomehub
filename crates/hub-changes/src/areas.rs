@@ -22,7 +22,7 @@ pub fn part_of(area: Area) -> PartOf {
             &["calendar"],
         ),
         Area::ToDo => part(&["task", "list"], &["to_dos"], &[]),
-        Area::People => part(&["person", "contact", "fact"], &["people", "contacts", "facts"], &[]),
+        Area::People => part(&["person", "organization", "fact"], &["people", "organizations", "facts"], &[]),
         Area::Mail => part(&["mail", "rule", "label", "template"], &[], &["mail"]),
         Area::Files => part(
             &["file", "folder", "album", "photo", "paper"],

@@ -6,13 +6,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_contacts::{Ties, known_in};
+use hub_contacts::{Tie, Ties, known_in};
+use hub_home::Home;
 use hub_live::To;
 use hub_protocol::{
-    Audience,
+    Audience, Person,
     calendar::{Event, Guest, Reply},
     contacts::Contact,
 };
+use serde_json::json;
+use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{
@@ -50,6 +53,34 @@ pub(crate) async fn come_along(ties: &Ties, changes: &[Change]) -> Result<()> {
         if let Change::Add(Row { id, series_id: Some(series), .. }) = change {
             ties.copy(*series, *id, true).await?;
         }
+    }
+    Ok(())
+}
+
+/// Somebody belongs to this home now, so the events in this database say themselves that they come.
+pub async fn moved_in(home: &Home, person: &Person, comes_to: &[Tie]) -> Result<()> {
+    if comes_to.is_empty() {
+        return Ok(());
+    }
+    let things: Vec<Uuid> = comes_to.iter().map(|tie| tie.thing).collect();
+    let here: Vec<Uuid> = sqlx::query_scalar("select id from events where id = any($1)")
+        .bind(things)
+        .fetch_all(&mut *home.connection().await?)
+        .await?;
+    if here.is_empty() {
+        return Ok(());
+    }
+    home.ensure_person(person.id, &person.name).await?;
+    for tie in comes_to.iter().filter(|tie| here.contains(&tie.thing)) {
+        sqlx::query(
+            "insert into links (from_id, relation, to_id, attributes) values ($1, 'attends', $2, $3)
+             on conflict (from_id, relation, to_id) do nothing",
+        )
+        .bind(person.id)
+        .bind(tie.thing)
+        .bind(Json(json!({ "reply": tie.reply.unwrap_or(Reply::Waiting) })))
+        .execute(&mut *home.connection().await?)
+        .await?;
     }
     Ok(())
 }

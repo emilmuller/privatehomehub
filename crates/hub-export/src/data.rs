@@ -17,15 +17,16 @@ use uuid::Uuid;
 use crate::{Export, Part, files::Placed, json, names::Names};
 
 /// These are in files of their own already, or only hold the others together.
-const NOT_FOR_PEOPLE: [&str; 9] = [
+const NOT_FOR_PEOPLE: [&str; 10] = [
     "calendars",
-    "contacts",
     "customizations",
     "entities",
     "events",
     "followed_calendars",
     "home_wishes",
     "links",
+    "organizations",
+    "people",
     "screens",
 ];
 

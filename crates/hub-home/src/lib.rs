@@ -18,6 +18,7 @@ mod preview;
 mod private;
 pub mod reads;
 mod restore;
+mod someone;
 pub mod sql;
 mod tables;
 mod taking;
@@ -36,6 +37,7 @@ pub use place::time_zone_at;
 pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
+pub use someone::{Someone, stand_in, turn_into};
 pub use tables::{Tables, made_by};
 pub use taking::{bring, rename, take};
 
@@ -47,11 +49,10 @@ use std::{
 };
 
 use hub_live::{Live, To};
-use hub_protocol::Person;
 use jiff::civil::Date;
 use jiff_sqlx::Date as SqlDate;
 use parking_lot::RwLock;
-use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
+use sqlx::{PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use tokio::sync::OwnedRwLockReadGuard;
 use uuid::Uuid;
 
@@ -135,8 +136,16 @@ impl DerefMut for HomeConnection {
 pub type Part = (&'static str, &'static str, &'static str);
 
 /// What the server itself reads and writes. The AI can change anything else.
-const NEEDED: &[Part] =
-    &[("entities", "id", "uuid"), ("entities", "kind", "text"), ("entities", "name", "text"), ("people", "id", "uuid")];
+const NEEDED: &[Part] = &[
+    ("entities", "id", "uuid"),
+    ("entities", "kind", "text"),
+    ("entities", "name", "text"),
+    ("people", "id", "uuid"),
+    ("people", "at_home", "boolean"),
+    ("people", "stands_in", "boolean"),
+    ("organizations", "id", "uuid"),
+    ("organizations", "stands_in", "boolean"),
+];
 
 impl Home {
     /// Opens the database, creating or updating its first tables. Knows about its restore points, so that making one
@@ -282,73 +291,12 @@ impl Home {
             .collect())
     }
 
-    /// Adds a person, or makes sure one with this id exists.
-    pub async fn ensure_person(&self, id: Uuid, name: &str) -> Result<Person> {
-        let mut connection = self.connection().await?;
-        let mut tx = connection.begin().await?;
-        sqlx::query("insert into entities (id, kind, name) values ($1, 'person', $2) on conflict (id) do nothing")
-            .bind(id)
-            .bind(name)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("insert into people (id) values ($1) on conflict (id) do nothing")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        let name = sqlx::query_scalar("select name from entities where id = $1").bind(id).fetch_one(&mut *tx).await?;
-        tx.commit().await?;
-        Ok(Person { id, name })
-    }
-
-    /// Calls the people it knows by these names. The others stay unknown.
-    pub async fn rename_people(&self, people: &[Person]) -> Result<()> {
-        let (ids, names): (Vec<Uuid>, Vec<&str>) =
-            people.iter().map(|person| (person.id, person.name.as_str())).unzip();
-        sqlx::query(
-            "update entities set name = new.name, updated_at = now()
-             from unnest($1::uuid[], $2::text[]) new (id, name)
-             where entities.id = new.id and entities.name <> new.name
-               and exists (select from people where people.id = new.id)",
-        )
-        .bind(ids)
-        .bind(names)
-        .execute(&mut *self.connection().await?)
-        .await?;
-        Ok(())
-    }
-
-    /// Takes their connections to everything else along, but nothing that they were connected to.
-    pub async fn remove_person(&self, id: Uuid) -> Result<()> {
-        sqlx::query("delete from entities where id = $1 and exists (select from people where id = $1)")
-            .bind(id)
-            .execute(&mut *self.connection().await?)
-            .await?;
-        Ok(())
-    }
-
-    pub async fn person(&self, id: Uuid) -> Result<Option<Person>> {
-        let row: Option<(Uuid, String)> =
-            sqlx::query_as("select e.id, e.name from people p join entities e on e.id = p.id where p.id = $1")
-                .bind(id)
-                .fetch_optional(&mut *self.connection().await?)
-                .await?;
-        Ok(row.map(|(id, name)| Person { id, name }))
-    }
-
     /// The days people were born, where somebody has said so.
     pub async fn birthdays(&self) -> Result<HashMap<Uuid, Date>> {
         let days: Vec<(Uuid, SqlDate)> = sqlx::query_as("select id, birthday from people where birthday is not null")
             .fetch_all(&mut *self.connection().await?)
             .await?;
         Ok(days.into_iter().map(|(id, day)| (id, day.to_jiff())).collect())
-    }
-
-    pub async fn people(&self) -> Result<Vec<Person>> {
-        let rows: Vec<(Uuid, String)> =
-            sqlx::query_as("select e.id, e.name from people p join entities e on e.id = p.id order by e.name, e.id")
-                .fetch_all(&mut *self.connection().await?)
-                .await?;
-        Ok(rows.into_iter().map(|(id, name)| Person { id, name }).collect())
     }
 }
 

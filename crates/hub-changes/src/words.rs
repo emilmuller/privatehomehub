@@ -506,7 +506,8 @@ mod tests {
         let told_of_it = told(&[row("project_things", Value::Null, member)], &names_of_projects);
         assert_eq!(told_of_it, ["changed file Plan.pdf, Project: >Bathroom"]);
         let phones = |number: &str| json!({ "id": id(8), "phones": [{ "label": "Work", "value": number }] });
-        let names = names(&[(8, "contact", "Dr. Moe")]);
-        assert_eq!(told(&[row("contacts", phones("1"), phones("2"))], &names), ["changed contact Dr. Moe, Phone: 1>2"]);
+        let names = names(&[(8, "organization", "City Clinic")]);
+        let told = told(&[row("organizations", phones("1"), phones("2"))], &names);
+        assert_eq!(told, ["changed organization City Clinic, Phone: 1>2"]);
     }
 }

@@ -110,12 +110,14 @@ async fn bring_data(
     }
     let mut same: HashMap<Uuid, Uuid> = people.iter().map(|(theirs, (ours, _))| (*theirs, *ours)).collect();
     same.extend(same_things(&copy, &home).await?);
-    let contacts = make_it_fit(&mut copy, &people.keys().copied().collect());
+    let known = match to {
+        Audience::Home => HashSet::new(),
+        _ => family.known(None).await?.into_iter().map(|one| one.id).collect(),
+    };
+    make_it_fit(&mut copy, &people.keys().copied().collect(), &known);
     rename(&mut copy, &same);
     whose(&mut copy, me.person_id, &family).await?;
-    let brought = bring(&home, &copy).await?;
-    add_contacts(&home, contacts).await?;
-    Ok(Json(brought))
+    Ok(Json(bring(&home, &copy).await?))
 }
 
 type Row = serde_json::Map<String, Value>;
@@ -244,24 +246,21 @@ async fn same_things(copy: &DataCopy, home: &Home) -> Result<HashMap<Uuid, Uuid>
     Ok(same)
 }
 
-/// Somebody who lived in the other home and not in this one is a contact here. And a calendar from an account elsewhere is
-/// one like all others, because the account did not come along. Returns the new contacts with their birthdays.
-fn make_it_fit(copy: &mut DataCopy, here: &HashSet<Uuid>) -> HashMap<Uuid, Option<String>> {
-    let people = rows(copy, "people").filter_map(|person| {
-        let birthday = person.get("birthday").and_then(Value::as_str).map(str::to_owned);
-        Some((id(&person, "id").filter(|id| !here.contains(id))?, birthday))
-    });
-    let gone: HashMap<Uuid, Option<String>> = people.collect();
-    for table in copy.tables.iter_mut().filter(|table| table.name == "people") {
-        table.rows.retain(|row| id(&read(row), "id").is_none_or(|id| !gone.contains_key(&id)));
+/// Whoever lived in the other home and not in this one is somebody who doesn't live here. And a calendar from an account
+/// elsewhere is one like all others, because the account did not come along. `here` are those whom both homes know, by their
+/// ids in the copy, and `known` everybody whom everyone at home sees in this one.
+fn make_it_fit(copy: &mut DataCopy, here: &HashSet<Uuid>, known: &HashSet<Uuid>) {
+    for table in ["people", "organizations"] {
+        change(copy, table, |row| {
+            let Some(id) = id(row, "id").filter(|id| !here.contains(id)) else { return false };
+            if table == "people" {
+                row.insert("at_home".into(), json!(false));
+            }
+            // Otherwise nobody would ever see somebody whose entry is still in the other hub.
+            row.insert("stands_in".into(), json!(known.contains(&id)));
+            true
+        });
     }
-    change(copy, "entities", |row| {
-        let is_gone = id(row, "id").is_some_and(|id| gone.contains_key(&id));
-        if is_gone {
-            row.insert("kind".into(), "contact".into());
-        }
-        is_gone
-    });
     change(copy, "calendars", |row| {
         let kind = row.get("content").and_then(|content| content.get("type")).and_then(Value::as_str);
         let is_elsewhere = matches!(kind, Some("connected" | "shared"));
@@ -270,17 +269,6 @@ fn make_it_fit(copy: &mut DataCopy, here: &HashSet<Uuid>) -> HashMap<Uuid, Optio
         }
         is_elsewhere
     });
-    gone
-}
-
-/// Everybody who can be reached has a row of their own.
-async fn add_contacts(home: &Home, new: HashMap<Uuid, Option<String>>) -> Result<(), ApiError> {
-    let (ids, birthdays): (Vec<Uuid>, Vec<Option<String>>) = new.into_iter().unzip();
-    let contacts = "insert into contacts (id, birthday)
-        select n.id, n.birthday::date from unnest($1::uuid[], $2::text[]) n (id, birthday) join entities using (id)
-        on conflict (id) do nothing";
-    sqlx::query(contacts).bind(ids).bind(birthdays).execute(&mut *home.connection().await?).await?;
-    Ok(())
 }
 
 /// Whoever brings something that nobody here added has added it. Otherwise nobody could hide it from the others again.

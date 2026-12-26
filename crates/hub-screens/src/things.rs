@@ -18,7 +18,7 @@ struct Found {
 
 /// These are shared in another way, or cannot be. The rest of them would stay behind.
 const OTHERS: &[&str] = &[
-    "person", "contact", "calendar", "event", "folder", "file", "photo", "video", "part", "album", "device", "project",
+    "person", "organization", "calendar", "event", "folder", "file", "photo", "video", "part", "album", "device", "project",
     "paper", "post",
 ];
 

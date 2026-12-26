@@ -858,7 +858,7 @@ enum Arrangement {
     SetCover,
     /// The photos themselves stay.
     DeleteAlbum,
-    /// Says that a person or a contact is in the photos. Only those who can see the contact see that.
+    /// Says that someone is in the photos. Whoever is private stays that way: only those who can see them see it.
     TagPerson,
     /// Says that a person is not in the photos.
     UntagPerson,
@@ -899,7 +899,7 @@ pub struct ArrangePhotosInput {
     /// Who sees a new album. An album of the home only holds photos of the home.
     #[serde(default)]
     place: Option<Place>,
-    /// The id of the person or the contact.
+    /// The id of the person, from people.list or contacts.find.
     #[serde(default)]
     person: Option<Uuid>,
     /// When the earliest of them was taken, as local time, such as 1994-07-12T15:00:00.

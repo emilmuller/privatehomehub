@@ -1,11 +1,12 @@
-//! How to reach people and businesses.
+//! Whom people know besides those at home, and how to reach all of them.
 //!
-//! Contacts are entities in the database of those who can see them, so the AI, the search and the wiki know them like
-//! anything else there, and know nothing of those that are for somebody else. Whoever adds one is the only one who can see
-//! it, until they share it. Then it moves into the database of those others, with everything that belongs to it.
+//! Everybody is a person, wherever they live, or an organization such as a school. They are entities in the database of
+//! those who can see them, so the AI, the search and the wiki know them like anything else there, and know nothing of those
+//! that are for somebody else. Whoever adds one is the only one who can see it, until they share it. Then it moves into the
+//! database of those others. What somebody has written about them only for themselves stays with whoever wrote it.
 //!
-//! Somebody who lives here is no contact. Everyone at home knows them, and the ways to reach them are kept in the same
-//! table.
+//! Everyone sees the people at home. Whoever [moves in](Contacts::move_in) stays the same person. In here, a contact is
+//! whoever is not one of them.
 
 mod cards;
 mod found;
@@ -18,20 +19,20 @@ mod store;
 mod ties;
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
-use hub_home::{Asking, Home, HomeError, Journal, Moving, PrivateHomes, may_move, move_between};
+use hub_home::{Asking, Home, HomeError, Journal, Moving, PrivateHomes, Someone, may_move, move_between};
 use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
-use hub_live::Live;
+use hub_live::{Live, To};
 use hub_logos::Logos;
 use hub_protocol::{
-    Audience, NameError, clean_name,
+    Audience, NameError, Person, clean_name,
     contacts::{
-        self, Contact, ContactsFile, EditContact, ImportContacts, ImportedContacts, Introduce, Known, KnownAs,
-        PersonWays, Way, Ways, Whom,
+        self, Belonging, Belongs, CONTACTS, Contact, ContactsFile, EditContact, FoundContact, ImportContacts,
+        ImportedContacts, Introduce, Is, Known, KnownAs, PersonWays, Way, Ways, Whom,
     },
 };
 use uuid::Uuid;
@@ -44,7 +45,7 @@ pub use ties::{Tie, Ties, known_in};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ContactsError {
-    #[error("this contact does not exist")]
+    #[error("this person does not exist")]
     NotFound,
     #[error("A name {0}")]
     Name(#[from] NameError),
@@ -61,7 +62,7 @@ pub enum ContactsError {
 
 pub type Result<T, E = ContactsError> = std::result::Result<T, E>;
 
-/// The contacts of the family and of each person. Cheap to clone.
+/// Everybody whom the family and each person know. Cheap to clone.
 #[derive(Clone)]
 pub struct Contacts {
     family: Home,
@@ -91,7 +92,7 @@ pub struct Setup {
     pub journal: Journal,
 }
 
-/// Puts the table into a database. Whoever opens one does this before the AI can use it.
+/// Brings a database up to date. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home) -> Result<()> {
     store::furnish(&home).await
 }
@@ -101,7 +102,8 @@ fn own(stores: &[Store]) -> &Store {
     stores.iter().find(|store| store.audience() == Audience::Private).unwrap_or(&stores[0])
 }
 
-/// What somebody wrote about what somebody is to them, on one line that is not too long. `My mother` is a mother.
+/// What somebody wrote about what somebody is to them, or to an organization, on one line that is not too long. `My mother`
+/// is a mother.
 fn relation(words: &str) -> String {
     const LONGEST: usize = 40;
     let mut words = words.split_whitespace().peekable();
@@ -112,6 +114,14 @@ fn relation(words: &str) -> String {
 /// What an address is compared by. Services treat small and capital letters alike.
 fn plain(address: &str) -> String {
     address.trim().to_lowercase()
+}
+
+/// Somebody who belongs to this home from now on, with what they had before.
+pub struct MovedIn {
+    pub person: Person,
+    pub picture: Option<Vec<u8>>,
+    /// Such as events. Everyone who sees one of them sees that they come.
+    pub comes_to: Vec<Tie>,
 }
 
 /// Everybody whom one person knows, and by which addresses.
@@ -223,7 +233,21 @@ impl Contacts {
         }
         all.sort_by_cached_key(|contact| (contact.name.to_lowercase(), contact.id));
         let known = own(&stores).known().await?;
-        Ok(contacts::Contacts { contacts: all, people: stores[0].people().await?, known })
+        let belong = self.belong(&all).await?;
+        Ok(contacts::Contacts { contacts: all, people: stores[0].people().await?, known, belong })
+    }
+
+    /// Who belongs to which organization, among those that somebody can see and the people at home.
+    async fn belong(&self, seen: &[Contact]) -> Result<Vec<Belongs>> {
+        let organizations = seen.iter().filter(|one| one.is == Is::Organization).map(|one| one.id);
+        let mut belong = self.ties.belong(&organizations.collect::<Vec<_>>()).await?;
+        if !belong.is_empty() {
+            let at_home = self.family.people().await?;
+            let people: HashSet<Uuid> =
+                seen.iter().map(|one| one.id).chain(at_home.into_iter().map(|person| person.id)).collect();
+            belong.retain(|one| people.contains(&one.person));
+        }
+        Ok(belong)
     }
 
     /// The same in the order in which to look for one by its id, see [`PrivateHomes::everywhere`].
@@ -247,15 +271,33 @@ impl Contacts {
         self.find(me, id).await?.map(|(_, contact)| contact).ok_or(ContactsError::NotFound)
     }
 
-    /// Those with all of these words in what is known about them.
-    pub async fn search(&self, me: Asking, text: &str) -> Result<Vec<Contact>> {
+    /// Those with all of these words in what is known about them, or in what they belong to: `teacher` finds Leo's.
+    pub async fn search(&self, me: Asking, text: &str) -> Result<Vec<FoundContact>> {
         let words: Vec<String> = text.to_lowercase().split_whitespace().map(str::to_owned).collect();
-        let mut all = self.all(me).await?.contacts;
-        all.retain(|contact| {
-            let known = contact.words().to_lowercase();
-            words.iter().all(|word| known.contains(word))
+        let contacts::Contacts { contacts, belong, .. } = self.all(me).await?;
+        let mut names: HashMap<Uuid, String> = contacts.iter().map(|one| (one.id, one.name.clone())).collect();
+        if !belong.is_empty() {
+            names.extend(self.family.people().await?.into_iter().map(|person| (person.id, person.name)));
+        }
+        let found = contacts.into_iter().map(|contact| {
+            let other = |one: &Belongs| match contact.id {
+                id if id == one.person => Some(one.organization),
+                id if id == one.organization => Some(one.person),
+                _ => None,
+            };
+            let belong = belong.iter().filter_map(|one| {
+                let id = other(one)?;
+                Some(Belonging { id, name: names.get(&id)?.clone(), role: one.role.clone() })
+            });
+            FoundContact { belong: belong.collect(), contact }
         });
-        Ok(all)
+        let is_it = |one: &FoundContact| {
+            let mut known = one.contact.words();
+            one.belong.iter().for_each(|other| known += &format!("\n{}\n{}", other.name, other.role));
+            let known = known.to_lowercase();
+            words.iter().all(|word| known.contains(word))
+        };
+        Ok(found.filter(is_it).collect())
     }
 
     /// What those in one database are called: the family's, or that of an account or a circle. Whoever calls this has made
@@ -272,26 +314,43 @@ impl Contacts {
         Ok(contacts.into_iter().map(|contact| (contact.id, contact.name)).collect())
     }
 
-    /// Changes the contact with this id, or adds it. A new one is only for whoever adds it, unless they say otherwise.
+    /// Changes whoever has this id, or adds them. New ones are only for whoever adds them, unless they say otherwise.
     pub async fn save(&self, me: Asking, id: Uuid, edit: EditContact) -> Result<Contact> {
-        let there = self.find(me, id).await?;
-        let now = there.as_ref().map(|(_, contact)| contact.audience);
-        let contact = edit.change(there.map_or(Contact { id, ..Contact::new() }, |(_, contact)| contact));
-        let contact = Contact {
-            name: clean_name(&contact.name)?,
-            about: contact.about.trim().chars().take(Contact::LONGEST).collect(),
-            ways: contact.ways.clean(),
-            ..contact
-        };
-        if now.is_some_and(|now| now != contact.audience) {
+        let before = self.find(me, id).await?.map(|(_, contact)| contact);
+        let contact = edit.change(before.clone().unwrap_or_else(|| Contact { id, ..Contact::new() })).clean();
+        let contact = Contact { name: clean_name(&contact.name)?, ..contact };
+        if before.as_ref().is_some_and(|before| before.audience != contact.audience) {
             self.show_to(me, id, contact.audience).await?;
         }
         let store = self.store(me, contact.audience).await?;
         store.save(&contact).await?;
+        if let Some(before) = before {
+            if before.is != contact.is {
+                self.ties.turned(id).await?;
+            }
+            if (before.is, &before.name) != (contact.is, &contact.name) {
+                let now = Someone { id, name: contact.name, is: contact.is, at_home: false };
+                self.private.follow(&[now]).await?;
+            }
+        }
+        self.tell(me, contact.audience);
         store.contact(id).await?.ok_or(ContactsError::NotFound)
     }
 
-    /// Lets these people see it from now on, and nobody else. It takes along whatever belongs to it.
+    /// Something about them is another one that the databases don't say themselves.
+    fn tell(&self, me: Asking, seen_by: Audience) {
+        let to = match seen_by {
+            Audience::Home => To::Everyone,
+            Audience::Private => To::User(me.user),
+            Audience::Circle(circle) => To::User(circle),
+        };
+        self.live.tell(to, CONTACTS);
+    }
+
+    /// Lets these people see them from now on, and nobody else.
+    ///
+    /// Whoever hides somebody again gets back everything that the others added. But whatever is about them where fewer people
+    /// see it stays there: nobody agrees to show their own notes about somebody by sharing a phone number.
     pub async fn show_to(&self, me: Asking, id: Uuid, audience: Audience) -> Result<()> {
         let (from, contact) = self.find(me, id).await?.ok_or(ContactsError::NotFound)?;
         if from.audience() == audience {
@@ -304,13 +363,87 @@ impl Contacts {
         for thing in from.attends(id).await? {
             self.ties.change(thing, &[id], &[], me.person).await?;
         }
-        let moving = Moving { rows: vec![("entities", "id", id)], ..Moving::default() };
-        Ok(move_between(from.home(), to.home(), &self.family, &moving).await?)
+        let alone = from.audience() != Audience::Home && audience != Audience::Private;
+        let mut rows = vec![("entities", "id", id)];
+        if alone {
+            rows.push((if contact.is.is_person() { "people" } else { "organizations" }, "id", id));
+        }
+        let moving = Moving { rows, alone, ..Moving::default() };
+        move_between(from.home(), to.home(), &self.family, &moving).await?;
+        self.tell(me, from.audience());
+        self.tell(me, audience);
+        Ok(())
+    }
+
+    /// Somebody belongs to this home from now on, with or without an account, and stays the same person. Everyone there sees
+    /// them, so what is known about them here goes to where everyone finds it: their picture, and what they come to.
+    pub async fn move_in(&self, me: Asking, id: Uuid) -> Result<MovedIn> {
+        let contact = self.one(me, id).await?;
+        if !contact.is.is_person() {
+            return Err(ContactsError::Refused("An organization can't live here".into()));
+        }
+        let picture = match self.picture(me, id).await {
+            Ok((picture, _)) => Some(picture),
+            Err(ContactsError::NotFound) => None,
+            Err(error) => return Err(error),
+        };
+        self.show_to(me, id, Audience::Home).await?;
+        self.family.set_at_home(id, true).await?;
+        self.private.follow(&[Someone::at_home(id, contact.name.as_str())]).await?;
+        self.tell(me, Audience::Home);
+        self.ties.forget_pictures(&[id]).await?;
+        Ok(MovedIn { person: Person { id, name: contact.name }, picture, comes_to: self.ties.take(id).await? })
+    }
+
+    /// Somebody doesn't belong to this home any more. Everyone there still knows them.
+    pub async fn move_out(&self, person: &Person) -> Result<()> {
+        if !self.family.set_at_home(person.id, false).await? {
+            return Err(ContactsError::NotFound);
+        }
+        let now = Someone { at_home: false, ..Someone::at_home(person.id, person.name.as_str()) };
+        self.private.follow(&[now]).await?;
+        self.live.tell(To::Everyone, CONTACTS);
+        Ok(())
+    }
+
+    /// Somebody belongs to an organization, and does this there.
+    pub async fn belongs(&self, me: Asking, organization: Uuid, person: Uuid, role: &str) -> Result<Belongs> {
+        let there = self.one(me, organization).await?;
+        if there.is != Is::Organization {
+            return Err(ContactsError::Refused("People can only belong to an organization".into()));
+        }
+        let mut seen_by = there.audience;
+        if self.family.person(person).await?.is_none() {
+            let other = self.one(me, person).await?;
+            if !other.is.is_person() {
+                return Err(ContactsError::Refused("Only people can belong to an organization".into()));
+            }
+            if seen_by == Audience::Home {
+                seen_by = other.audience;
+            }
+        }
+        let one = Belongs { person, organization, role: relation(role) };
+        self.ties.say_belongs(&one, me.person).await?;
+        self.tell(me, seen_by);
+        Ok(one)
+    }
+
+    pub async fn leaves(&self, me: Asking, organization: Uuid, person: Uuid) -> Result<()> {
+        let seen_by = self.one(me, organization).await?.audience;
+        if self.family.person(person).await?.is_none() {
+            self.one(me, person).await?;
+        }
+        if !self.ties.leaves(organization, person).await? {
+            return Err(ContactsError::NotFound);
+        }
+        self.tell(me, seen_by);
+        Ok(())
     }
 
     pub async fn remove(&self, me: Asking, id: Uuid) -> Result<()> {
         for store in self.stores_for_one(me).await? {
             if store.remove(id).await? {
+                self.tell(me, store.audience());
                 return Ok(());
             }
         }
@@ -409,16 +542,16 @@ impl Contacts {
                 let one = everybody.all.iter().find(|one| one.id == *id).ok_or(ContactsError::NotFound)?;
                 Some(match one.audience == Audience::Private && !one.lives_here {
                     // Then only what they are to the person is new.
-                    _ if everybody.addresses(*id).contains(&address) => Whose::Known(*id),
+                    _ if everybody.addresses(*id).contains(&address) => Whose::Known(one.someone()),
                     true => Whose::Own(*id),
-                    false => Whose::Shared(*id),
+                    false => Whose::Shared(one.someone()),
                 })
             }
         };
         self.store(me, Audience::Private).await?.introduce(&address, whose.as_ref(), relation.as_deref()).await?;
         let known = self.everybody(me).await?.who(&address);
         if whose.is_none() && known.is_some() {
-            let words = "This address is with a contact that others see too. Change it in People, under Contacts";
+            let words = "Others see this address too. To remove it, edit the person it belongs to on the page People";
             return Err(ContactsError::Refused(words.into()));
         }
         Ok(known)
@@ -427,12 +560,12 @@ impl Contacts {
     /// Somebody says what somebody else is to them.
     async fn relate(&self, me: Asking, said: &Introduce) -> Result<Option<Known>> {
         let Some(Whom::Known(id)) = said.who else {
-            return Err(ContactsError::Refused("Choose a person or a contact".into()));
+            return Err(ContactsError::Refused("Choose a person or an organization".into()));
         };
         let everybody = self.everybody(me).await?;
         let one = everybody.all.iter().find(|one| one.id == id).ok_or(ContactsError::NotFound)?;
         let relation = relation(said.relation.as_deref().unwrap_or_default());
-        self.store(me, Audience::Private).await?.relate(id, &relation).await?;
+        self.store(me, Audience::Private).await?.relate(&one.someone(), &relation).await?;
         Ok(Some(Known { id, name: one.name.clone(), relation, lives_here: one.lives_here }))
     }
 
