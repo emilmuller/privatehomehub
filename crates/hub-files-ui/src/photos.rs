@@ -1082,6 +1082,8 @@ impl Photos {
         if let Showing::Album(id) = self.showing
             && let Some(album) = self.album(id).filter(|album| album.home.is_none())
         {
+            let access = AccessChip::new(("album-access", id.as_u64_pair().1), Named::file(id), album.space);
+            toolbar = toolbar.right(if is_narrow { access.icon_only() } else { access });
             let name = SharedString::from(album.name.clone());
             let button = Button::new("share-album", "Share").icon(Icon::Named("share")).kind(Kind::Subtle);
             let button =

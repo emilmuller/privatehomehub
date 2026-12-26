@@ -27,7 +27,8 @@
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
 //! - [`awaited`] says that something is being downloaded that somebody needs now, such as the pictures of a background.
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
-//! - [`Reference::way`] opens anything that the search found or the wiki names.
+//! - [`Reference::way`] opens anything that the search found or the wiki names, and [`open_thing`] what a notice or a task
+//!   is about.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
 //! - [`changed_things`] shows what is different about something, such as what the assistant has changed.
@@ -106,7 +107,7 @@ pub use nudge::{
 pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use reference::{Go, Reference, Ways, icon_of_kind, kind_in_words, places_in_words};
+pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, kind_in_words, open_thing, places_in_words};
 pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use section::{

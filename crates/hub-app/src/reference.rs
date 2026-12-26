@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{App, Global, Window};
-use hub_client::protocol::{Audience, search::Found};
+use hub_client::protocol::{Audience, notices::Thing, search::Found};
 use hub_ui::Icon;
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -31,6 +31,18 @@ pub type Go = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct Ways(pub fn(&Reference, &App) -> Option<Go>);
 
 impl Global for Ways {}
+
+/// Opens what a notice, a task or a page of the assistant is about. The app knows all sections and sets this.
+pub struct Opens(pub fn(&Thing, &mut Window, &mut App));
+
+impl Global for Opens {}
+
+/// Shows it in the part of the app that it belongs to, next to where somebody clicked if it is small.
+pub fn open_thing(thing: &Thing, window: &mut Window, cx: &mut App) {
+    if let Some(opens) = cx.try_global::<Opens>() {
+        opens.0(thing, window, cx);
+    }
+}
 
 impl Reference {
     /// Its id, if it is of this kind.

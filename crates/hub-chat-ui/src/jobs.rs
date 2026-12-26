@@ -40,8 +40,8 @@ impl Jobs {
     }
 
     /// Shows the details of this task.
-    pub fn open(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        self.tasks.update(cx, |tasks, cx| tasks.open(id, cx));
+    pub fn show(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.tasks.update(cx, |tasks, cx| tasks.show(id, cx));
     }
 
     /// How many tasks are not paused.

@@ -28,7 +28,7 @@ const TILE: Pixels = px(84.);
 /// Where a new post waits that somebody has begun to write.
 const NEW: &str = "post";
 /// Below this, who sees a post gets a line of its own.
-pub const NARROW: f32 = 560.;
+const NARROW: f32 = 560.;
 
 pub struct Composer {
     text: Entity<TextareaState>,

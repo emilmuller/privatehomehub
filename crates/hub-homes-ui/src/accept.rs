@@ -177,7 +177,7 @@ impl Render for Accept {
                     Button::new("connect", "Connect")
                         .primary()
                         .busy(self.is_busy)
-                        .disabled(!has_link)
+                        .needs((!has_link).then_some("Paste an invitation link"))
                         .on_click(cx.listener(|this, _, _, cx| this.connect(cx))),
                     Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                     None,

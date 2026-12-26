@@ -274,7 +274,7 @@ impl Render for Form {
             .child(seen_by_means(self.fact.audience, cx));
         let save = Button::new("save", "Save")
             .kind(Kind::Primary)
-            .disabled(written.name.is_empty() || written.value.is_empty())
+            .needs((written.name.is_empty() || written.value.is_empty()).then_some("Fill in both fields"))
             .busy(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));

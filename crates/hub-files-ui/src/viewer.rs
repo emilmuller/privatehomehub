@@ -1202,6 +1202,8 @@ impl Viewer {
             ("", count) => format!("{} of {count}", self.index + 1),
             (detail, count) => format!("{detail}, {} of {count}", self.index + 1),
         };
+        let access = (!self.is_fixed())
+            .then(|| on_photo(AccessChip::new(("access-of", self.index), Named::file(photo.id), photo.space).plain()));
         // A click on the photo behind them does something else.
         let tool =
             |id: &'static str, icon: Icon, name: &'static str, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
@@ -1271,7 +1273,16 @@ impl Viewer {
                     .min_w_0()
                     .pl(px(6.))
                     .child(div().text_strong(&style).text_color(white()).truncate().child(title))
-                    .child(div().text_caption(&style).text_color(faint(0.7)).truncate().child(detail)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .text_caption(&style)
+                            .text_color(faint(0.7))
+                            .child(div().min_w_0().truncate().child(detail))
+                            .children(access),
+                    ),
             )
             .children(groups)
     }

@@ -186,7 +186,10 @@ impl Render for Asks {
             .gap(px(18.))
             .child(div().child(DateField::new(&self.when, "Date and time")).children(note))
             .child(dialog_buttons(
-                Button::new("moment", self.button).primary().disabled(at.is_none()).on_click(go),
+                Button::new("moment", self.button)
+                    .primary()
+                    .needs(at.is_none().then_some("Select a date and time"))
+                    .on_click(go),
                 Button::new("no-moment", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,

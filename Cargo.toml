@@ -19,6 +19,7 @@ hub-calls = { path = "crates/hub-calls" }
 hub-sockets = { path = "crates/hub-sockets" }
 hub-call-in = { path = "crates/hub-call-in" }
 hub-relay = { path = "crates/hub-relay" }
+hub-licenses = { path = "crates/hub-licenses" }
 hub-line = { path = "crates/hub-line" }
 hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
@@ -33,6 +34,7 @@ hub-gpu = { path = "crates/hub-gpu" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
 hub-talk = { path = "crates/hub-talk" }
+hub-to-dos = { path = "crates/hub-to-dos" }
 hub-talk-ui = { path = "crates/hub-talk-ui" }
 hub-posts = { path = "crates/hub-posts" }
 hub-posts-ui = { path = "crates/hub-posts-ui" }
@@ -286,6 +288,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 sonora = "0.3.0"
+# Only while building, to collect the licenses of everything that others made.
+spdx = { version = "0.13.8", features = ["text"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "json", "tls-rustls-aws-lc-rs"] }
 sys-locale = "0.3.2"
 sysinfo = { version = "0.40.5", default-features = false }

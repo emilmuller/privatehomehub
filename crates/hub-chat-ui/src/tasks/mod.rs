@@ -91,7 +91,7 @@ impl Tasks {
     }
 
     /// Shows the details of this one, above all others, also if it is over.
-    pub fn open(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    pub fn show(&mut self, id: Uuid, cx: &mut Context<Self>) {
         (self.opened, self.shows_all) = (Some(id), false);
         match &mut self.all {
             Loaded::Ready(all) if all.iter().any(|task| task.id == id) => all.sort_by_key(|task| task.id != id),
@@ -331,7 +331,7 @@ impl Tasks {
         let add = Button::new("add-task", "Add")
             .primary()
             .busy(self.is_adding)
-            .disabled(is_empty || self.is_adding)
+            .needs(is_empty.then_some("Describe the task"))
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         let field = Textarea::new(&text)
             .appearance(false)
@@ -506,7 +506,7 @@ impl Tasks {
                 vec![
                     Button::new(("save", number), "Save")
                         .primary()
-                        .disabled(is_empty)
+                        .needs(is_empty.then_some("Describe the task"))
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     Button::cancel(("cancel", number)).on_click(cx.listener(|this, _, _, cx| {
                         this.editing = None;
