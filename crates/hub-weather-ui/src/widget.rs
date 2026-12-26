@@ -1,12 +1,11 @@
-//! The weather on Home and as a widget on the desktop, in as much room as there is for it.
+//! The widget with the weather, in as much room as there is for it.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, FontWeight, Pixels, Size, Window, div, px, size};
 use hub_app::go_to;
 use hub_client::protocol::weather::{Forecast, WeatherDay, WeatherHour};
 use hub_ui::{
-    ActiveStyle, HomeTile, SizedIcon, StyledText, high, large_number, region, tile_figure, tile_icon, tile_name,
-    tile_number, wide,
+    ActiveStyle, HomeTile, SizedIcon, StyledText, high, large_number, region, tile_icon, tile_name, tile_number, wide,
 };
 use hub_views::weather::Now;
 use jiff::{Timestamp, tz::TimeZone};
@@ -63,33 +62,8 @@ fn zone_of(forecast: &Forecast) -> TimeZone {
     TimeZone::get(&forecast.time_zone).unwrap_or(TimeZone::system())
 }
 
-/// None without a forecast for this moment.
-pub fn on_home(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyElement> {
-    let (now, zone) = (Timestamp::now(), zone_of(forecast));
-    let is = Shown::of(forecast, now, &zone)?;
-    let inside = HomeTile::inside(room);
-    if inside.width < HOURS {
-        let figure = tile_figure(is.icon(34., cx), is.0.degrees.clone(), is.0.said.clone(), cx);
-        return Some(is.tile().child(tile_name("Weather", None, cx)).child(figure).into_any_element());
-    }
-    let has_days = inside.width >= DAYS;
-    let left = if has_days { ((inside.width - APART) * 0.55).floor() } else { inside.width };
-    let side = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .w(left)
-        .justify_between()
-        .child(is.across(cx))
-        .child(hours(forecast, now, &zone, left, cx));
-    let days = has_days.then(|| {
-        let room = size(inside.width - APART - left, inside.height);
-        days(forecast, now, &zone, room, cx).flex_1().min_w_0()
-    });
-    Some(is.tile().child(div().flex().flex_1().min_h_0().gap(APART).child(side).children(days)).into_any_element())
-}
-
-/// The same as a widget on the desktop. A high one has the next days below the hours.
+/// None without a forecast for this moment. In a wide one the next days are beside the hours, and in a high one they are
+/// below them.
 pub fn widget(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyElement> {
     /// With this much room, the days fit below the hours.
     const HIGH: Pixels = px(240.);
@@ -102,6 +76,15 @@ pub fn widget(forecast: &Forecast, room: Size<Pixels>, cx: &App) -> Option<AnyEl
         let top = div().flex().flex_none().justify_between().child(tile_number("Weather", is.0.degrees.clone(), cx));
         let top = top.child(is.icon(28., cx));
         return Some(is.tile().justified().child(top).child(is.words(cx)).into_any_element());
+    }
+    if room.height < HIGH && inside.width >= DAYS {
+        let left = ((inside.width - APART) * 0.55).floor();
+        let side = div().flex().flex_col().flex_none().w(left).justify_between();
+        let side = side.child(is.across(cx)).child(hours(forecast, now, &zone, left, cx));
+        let room = size(inside.width - APART - left, inside.height);
+        let days = days(forecast, now, &zone, room, cx).flex_1().min_w_0().justify_between();
+        let both = div().flex().flex_1().min_h_0().gap(APART).child(side).child(days);
+        return Some(is.tile().child(both).into_any_element());
     }
     let hours = hours(forecast, now, &zone, inside.width, cx);
     if room.height < HIGH {

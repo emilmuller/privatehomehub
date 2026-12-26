@@ -3,9 +3,9 @@
 //! It is made like the desktop of a Mac: a whole and sharp picture, with panes of clear glass on it. From top to bottom there
 //! are the greeting with the day in a sentence, one row of panes, and the [`dock`] with every page.
 //!
-//! [`front`] knows what the hub chose, and keeps it still while somebody looks. [`tiles`] how wide its panes are,
-//! [`things`] draws them, and [`by_hand`] is what somebody can do with them. [`bar`] is the top of the window. A photo is
-//! one of the things too: it can be behind all the others, on a pane, or not there.
+//! The panes are the widgets of `hub-widgets-ui`, the same as on a desktop that has room for them. [`Front`] knows what the
+//! hub chose, and keeps it still while somebody looks. [`tiles`] is how wide they are, [`things`] draws them, and
+//! [`by_hand`] is what somebody can do with them. [`bar`] is the top of the window.
 //!
 //! Anybody in the room can look at it. So it shows nothing that somebody wrote, and nothing private.
 
@@ -15,24 +15,25 @@ mod dock;
 mod things;
 mod tiles;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Pose, ScrollHandle, Size, Task,
-    Window, black, div, posed, px, size,
+    AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Pose, ScrollHandle, Size, Window,
+    black, div, posed, px, size,
 };
-use hub_app::{Account, Badges, HomeBackground, keep_clear, on_arrangement, on_doing, on_windows_change};
+use hub_app::{Account, Badges, HomeBackground, keep_clear, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
 use hub_client::protocol::{
     background::Background,
     front::{HomeKind, HomePlaced, HomeSize},
 };
-use hub_day_ui::{Closed, Columns, Today, Whole};
+use hub_day_ui::{Closed, Today, Whole};
 use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
-use hub_posts_ui::WallWidget;
-use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, high, mark,
     motion::{Appears, SIDEBAR},
@@ -42,11 +43,13 @@ use hub_ui::{
 use crate::{
     look,
     remember::{self, Person},
+    sections::on_places,
     updates,
 };
 use dock::{Dock, Stands};
 use hub_day_ui::Front;
-use hub_views::home::{Pane, panes};
+use hub_views::home::panes;
+use hub_widgets_ui::{Face, HIGH_ON_HOME, Kind};
 
 /// Between the panes and the edges, in a narrow window that has no room to give away, and in a wide one with plenty.
 const EDGE: Pixels = px(24.);
@@ -57,8 +60,6 @@ const NARROW: Pixels = px(620.);
 const WIDEST: Pixels = px(1480.);
 /// Between two panes.
 const GAP: Pixels = px(16.);
-/// How high all of them are: three rows of two lines each.
-const PANE: f32 = 188.;
 /// How high the top of the window is, and the greeting with some of the picture above it.
 const BAR: f32 = 48.;
 const HEADLINE: f32 = 200.;
@@ -75,12 +76,11 @@ const TOGETHER: Duration = Duration::from_millis(2500);
 pub struct Home {
     backdrop: Entity<Backdrop>,
     front: Entity<Front>,
-    /// The one on a pane, and the one behind everything.
-    photo: Entity<PhotoOfTheDay>,
+    /// The photo behind everything.
     behind: Entity<PhotoOfTheDay>,
     today: Entity<Today>,
-    screens: Entity<Screens>,
-    wall: Entity<WallWidget>,
+    /// The widgets that are on the page.
+    faces: HashMap<Kind, Entity<Face>>,
     at_hand: Entity<AtHand>,
     /// That others see where this person is right now, which should never be a surprise.
     sharing: Entity<SharingPill>,
@@ -96,10 +96,6 @@ pub struct Home {
     is_there: bool,
     /// Whether everything that needs somebody is over the page.
     has_notices: bool,
-    /// What needs somebody, on the page.
-    rows: Columns,
-    /// While something among that comes or goes.
-    moves: Option<Task<()>>,
     focus: FocusHandle,
     scroll: ScrollHandle,
     /// Everybody who uses this computer.
@@ -114,13 +110,9 @@ impl Home {
         cx.observe_global::<Badges>(|_, cx| cx.notify()).detach();
         on_windows_change(cx, |_, cx| cx.notify()).detach();
         hub_house_ui::follow_house(cx);
-        let screens = Screens::all(cx);
-        cx.observe(&screens, |_, _, cx| cx.notify()).detach();
-        on_arrangement(cx, |_, cx| cx.notify());
+        on_places(cx, |_, cx| cx.notify());
         let front = Front::of(cx);
         cx.observe_in(&front, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
-        let photo = cx.new(PhotoOfTheDay::new);
-        cx.observe(&photo, |_, _, cx| cx.notify()).detach();
         let behind = cx.new(PhotoOfTheDay::background);
         cx.observe_in(&behind, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
         cx.observe_global_in::<HomeBackground>(window, Self::set_the_scene).detach();
@@ -148,11 +140,9 @@ impl Home {
         let mut home = Self {
             backdrop,
             front,
-            photo,
             behind,
             today,
-            screens,
-            wall: cx.new(WallWidget::new),
+            faces: HashMap::new(),
             at_hand: cx.new(AtHand::new),
             sharing: cx.new(SharingPill::new),
             whole,
@@ -162,8 +152,6 @@ impl Home {
             patient_until: None,
             is_there: false,
             has_notices: false,
-            rows: Columns::default(),
-            moves: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             known: remember::people(),
@@ -258,18 +246,23 @@ impl Home {
             let content = self.by_hand(placed, content).h_auto();
             div().pb(GAP).child(content).appears("danger")
         });
-        let panes = panes(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
-        let wide: Vec<_> = panes.iter().map(|pane| tiles::width(pane, self.is_list(pane, cx))).collect();
-        let mut places = stand(&wide, room.width, high(PANE), GAP);
+        let there: Vec<HomePlaced> = there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect();
+        let notices = there.iter().filter(|placed| placed.thing.kind == HomeKind::Notice).count();
+        let panes = panes(there);
+        let wide: Vec<_> = panes.iter().map(|placed| tiles::width(placed, notices)).collect();
+        let mut places = stand(&wide, room.width, high(HIGH_ON_HOME), GAP);
         if room.width >= NARROW {
             // A row that would only be there after scrolling is left out. The most important things come first.
-            let rows = ((room.height - high(HEADLINE) + GAP) / (high(PANE) + GAP)).floor().max(1.);
-            places.retain(|place| place.top() < (high(PANE) + GAP) * rows - px(1.));
+            let rows = ((room.height - high(HEADLINE) + GAP) / (high(HIGH_ON_HOME) + GAP)).floor().max(1.);
+            places.retain(|place| place.top() < (high(HIGH_ON_HOME) + GAP) * rows - px(1.));
         }
         let mut row = shelf("things").from_bottom(self.is_on_picture).leaves(|cx| ground(TILE_RADIUS, false, cx));
-        for (pane, place) in panes.iter().zip(places) {
-            let content = self.pane(pane, place.size, window, cx);
-            row = row.pane(tiles::key(pane), place, ground(TILE_RADIUS, false, cx), content);
+        let kinds: Vec<Kind> = panes.iter().filter_map(|placed| Kind::of_thing(&placed.thing)).collect();
+        self.faces.retain(|kind, _| kinds.contains(kind));
+        for ((placed, kind), place) in panes.iter().zip(kinds).zip(places) {
+            let face = self.face(kind, place.size, cx);
+            let content = self.by_hand(placed, face.into_any_element()).into_any_element();
+            row = row.pane(things::name(&placed.thing), place, ground(TILE_RADIUS, false, cx), content);
         }
         let headline = headline.first().map(|placed| {
             let content = self.headline(placed.size, window.viewport_size().width, cx);
@@ -278,16 +271,6 @@ impl Home {
             div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).appears("headline")
         });
         Some(div().flex().flex_col().children(headline).children(danger).child(row).into_any_element())
-    }
-
-    fn pane(&mut self, pane: &Pane, room: Size<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        match pane {
-            Pane::ToDo(all) => self.to_do(all, room, cx),
-            Pane::One(placed) => {
-                let content = self.draw_thing(placed, room, window, cx).unwrap_or_else(|| div().into_any_element());
-                self.by_hand(placed, content).into_any_element()
-            }
-        }
     }
 
     /// Everything that needs somebody, at the upper right, where the bell is.

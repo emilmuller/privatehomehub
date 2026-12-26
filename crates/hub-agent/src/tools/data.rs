@@ -32,6 +32,7 @@ use crate::{
     backs::Back,
     context,
     notes::{self, Used},
+    presses::Presses,
     previews::{Planned, consequences},
     secrecy::Secrecy,
 };
@@ -589,7 +590,8 @@ async fn change(
     let zone = work.account.time_zone().await?;
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, &zone).await?;
     let mut tx = connection.begin().await?;
-    let screens = Screens::begin(work, (place, space), statements, &mut tx).await?;
+    let uses = Presses::trial_for(work, "This page", place);
+    let screens = Screens::begin(work, &uses, (place, space), statements, &mut tx).await?;
     let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
     let mut results = execute(&mut tx, statements).await?;
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
@@ -640,6 +642,7 @@ impl<'a> Screens<'a> {
     /// Nothing if the statements leave the shape as it is.
     async fn begin(
         work: &'a Work,
+        uses: &'a Presses<'a>,
         (place, space): (Audience, &'a Space),
         statements: &[String],
         connection: &mut PgConnection,
@@ -651,7 +654,7 @@ impl<'a> Screens<'a> {
         if !statements.iter().any(words) {
             return Ok(None);
         }
-        let reach = screen::reach(&work.account, place, &space.home);
+        let reach = Reach { uses: Some(uses), ..screen::reach(&work.account, place, &space.home) };
         let viewer = screen::viewer(&work.account).await.map_err(|failure| Trouble::Other(failure.0))?;
         let pages = on_pages(work, place).await;
         let watch = Watch::begin(connection, reach, &viewer, pages).await.map_err(unclear)?;
