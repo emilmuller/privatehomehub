@@ -1,0 +1,56 @@
+widget 
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do2\6-cross.ps1:8 char:1
++ [Win]::Move($w[0] + 150, $w[1] + 66); Wait 0.8; [Win]::Move($w[0] + 1 ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do2\6-cross.ps1:8 char:49
++ ... , $w[1] + 66); Wait 0.8; [Win]::Move($w[0] + 152, $w[1] + 66); Wait 1 ...
++                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do2\6-cross.ps1:9 char:1
++ [Win]::Move($w[0] + 150, $w[1] + 118); Wait 1; Shot 6-second 95
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do2\6-cross.ps1:10 char:1
++ [Win]::Move($w[0] + 323, $w[1] + 118); Wait 2.5; Shot 6-cross 95
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do2\6-cross.ps1:11 char:1
++ [Win]::Click($w[0] + 323, $w[1] + 118); Wait 1.2; Shot 6-dismissed 95
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+Cannot index into a null array.
+At D:\a\privatehomehub\privatehomehub\look\do2\6-cross.ps1:12 char:1
++ [Win]::Click($w[0] + 310, $w[1] + 23); Wait 1.5; Shot 6-undone 95
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : NullArray
+ 
+--- after
+3028 1920x48 at 0,1032 [Shell_TrayWnd] 
+11220 362x172 at 1548,564 [GpuiFast::Window] For you
+11220 362x172 at 1548,200 [GpuiFast::Window] Weather
+11220 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11220 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+3028 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+2888 420x192 at 589,449 [#32770] System Properties
+3028 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+11220 160x28 at -32000,-32000 [GpuiFast::Window] Test copy: Messages
+11220 160x28 at -32000,-32000 [GpuiFast::Window] Test copy: Calendar
