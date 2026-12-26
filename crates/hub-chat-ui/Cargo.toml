@@ -17,6 +17,7 @@ hub-connectors-ui.workspace = true
 hub-disk.workspace = true
 hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
+hub-instructions-ui.workspace = true
 hub-papers-ui.workspace = true
 hub-sites.workspace = true
 hub-tasks.workspace = true

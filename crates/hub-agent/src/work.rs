@@ -329,6 +329,9 @@ impl Thread {
         Ok(match talk.shown.kind {
             _ if self.account.chat().is_some() => None,
             ConversationKind::Idea => ideas::lead(&self.account, talk.shown.id).await?,
+            ConversationKind::Tidying if talk.shown.title != tidy::TITLE => {
+                Some("A step didn't work, or something was corrected".into())
+            }
             ConversationKind::Tidying => Some("Runs automatically when there is something new to remember".into()),
             _ => match is_from(Origin::Person) {
                 Some(letter) => {

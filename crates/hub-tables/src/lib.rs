@@ -3,6 +3,7 @@
 //! - [`all`] lists the tables of one database, and [`open`] shows a part of one.
 //! - [`change`] changes one by hand: a value, a row, or what a column means. Who did it is written down like everything
 //!   else that somebody changes, so it can be undone.
+//! - [`origins`] says where the values of a row are from.
 //! - [`cells`] says how a value looks to people, also for what a page shows between its words.
 //!
 //! What a table and its columns are for stands in the comments of the database. So the AI reads the same words when it looks
@@ -14,7 +15,7 @@ mod shape;
 use std::time::Duration;
 
 use hub_home::{
-    Home,
+    Home, Origin,
     sql::{self, Trouble},
 };
 use hub_protocol::{
@@ -151,6 +152,32 @@ async fn rows(connection: &mut PgConnection, shape: &Shape, view: &TableView) ->
     Ok(rows.collect())
 }
 
+/// Where the values of a row are from, the latest first. Each one names its columns as people read them, and comes with
+/// whether these are all that the row says.
+pub async fn origins(home: &Home, of: Audience, name: &str, key: &[String], zone: &str) -> Result<Vec<(Origin, bool)>> {
+    let mut connection = connect(home, zone).await?;
+    let shape = shape::of(&mut connection, home, of, name).await?;
+    let mut query = QueryBuilder::<Postgres>::new(format!("select hub.as_kept(t)::text from {} t", quoted(name)));
+    shape.this_row(&mut query, key)?;
+    let row: String = query.build_query_scalar().fetch_optional(&mut *connection).await?.ok_or(TableError::NotFound)?;
+    drop(connection);
+    let says: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&row).unwrap_or_default();
+    let shown = |name: &str| {
+        let is_it = |column: &&Column| column.shown.name == name && column.is_shown() && !column.is_key;
+        shape.columns.iter().find(is_it)
+    };
+    let is_said = |name: &String| says.get(name).is_some_and(|value| !value.is_null()) && shown(name).is_some();
+    let said = says.keys().filter(|name| is_said(name)).count();
+    let origins = home.origins(name, &row).await.map_err(Trouble::Home)?;
+    let origins = origins.into_iter().map(|mut origin| {
+        let columns: Vec<&Column> = origin.columns.iter().filter_map(|name| shown(name)).collect();
+        let is_all = columns.len() >= said;
+        origin.columns = columns.into_iter().map(|column| column.shown.title.clone()).collect();
+        (origin, is_all)
+    });
+    Ok(origins.collect())
+}
+
 /// Changes something in the name of whoever is behind the work that runs now.
 pub async fn change(home: &Home, of: Audience, name: &str, change: &TableChange, zone: &str) -> Result<()> {
     let mut connection = connect(home, zone).await?;
@@ -162,7 +189,8 @@ pub async fn change(home: &Home, of: Audience, name: &str, change: &TableChange,
         return Err(refused("This table can't be edited here"));
     }
     let table = quoted(name);
-    let change = &with_ids(&mut connection, &shape, change).await?;
+    let mut tx = connection.begin().await?;
+    let change = &with_ids(&mut tx, &shape, change).await?;
     let changed = match change {
         TableChange::Add { cells } => {
             let mut set = Vec::new();
@@ -188,7 +216,7 @@ pub async fn change(home: &Home, of: Audience, name: &str, change: &TableChange,
                 value(&mut query, column, cell.is.as_deref());
             }
             query.push(")");
-            query.build().execute(&mut *connection).await
+            query.build().execute(&mut *tx).await
         }
         TableChange::Set { cells, .. } if cells.is_empty() => return Ok(()),
         TableChange::Set { key, cells } => {
@@ -204,18 +232,21 @@ pub async fn change(home: &Home, of: Audience, name: &str, change: &TableChange,
                 let now = format!("left(t.{}::text, {})", quoted(&cell.now.column), LONGEST_CELL + 1);
                 query.push(format!(" and {now} is not distinct from ")).push_bind(&cell.was);
             }
-            query.build().execute(&mut *connection).await
+            query.build().execute(&mut *tx).await
         }
         TableChange::Remove { key } => {
             let mut query = QueryBuilder::<Postgres>::new(format!("delete from {table} t"));
             shape.this_row(&mut query, key)?;
-            query.build().execute(&mut *connection).await
+            query.build().execute(&mut *tx).await
         }
         TableChange::Explain { .. } => return Ok(()),
     };
     match changed {
         Ok(done) if done.rows_affected() == 0 => Err(TableError::Changed),
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            home.note_origins(&mut tx, &[]).await.map_err(Trouble::Home)?;
+            Ok(tx.commit().await?)
+        }
         Err(error) => Err(in_words(error, &shape, change)),
     }
 }

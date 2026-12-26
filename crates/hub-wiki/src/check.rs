@@ -119,32 +119,13 @@ pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
     if grounds.is_empty() {
         return Err("It has no source. Every line needs one, except headings, which begin with ##".into());
     }
-    let mut numbers = HashSet::new();
-    let mut has_quote = false;
-    for ground in grounds {
-        let says = Folded::new(ground.says).text;
-        let quote = Folded::new(ground.quote).text;
-        if !quote.is_empty() {
-            if quote.chars().count() < SHORTEST_QUOTE || !has_words(&says, &quote) {
-                return Err(format!(
-                    "The source does not say “{}”. Quote its own words, without leaving any out",
-                    ground.quote.trim()
-                ));
-            }
-            has_quote = true;
-        }
-        numbers.extend(numbers_in(&says));
-        if let Some(on) = ground.on {
-            // Whoever says “1 March” in December means the next one.
-            let year = i32::from(on.year());
-            numbers.extend([year, year + 1, i32::from(on.month()), i32::from(on.day())].map(|n| n.to_string()));
-        }
+    for ground in grounds.iter().filter(|ground| !ground.quote.trim().is_empty()) {
+        says_quote(ground)?;
     }
-    if !has_quote {
+    if grounds.iter().all(|ground| Folded::new(ground.quote).text.is_empty()) {
         return Err("Quote the words of the source that say it".into());
     }
-    let folded = Folded::new(line).text;
-    if let Some(number) = numbers_in(&folded).find(|number| !numbers.contains(number)) {
+    if let Some(number) = unknown_number(line, grounds) {
         if has_id(line) {
             return Err("There is an id in the text. Ids only belong into sources".into());
         }
@@ -154,6 +135,33 @@ pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Whether the words that somebody quotes are in the source.
+pub fn says_quote(ground: &Ground) -> Result<(), String> {
+    let quote = Folded::new(ground.quote).text;
+    if quote.chars().count() < SHORTEST_QUOTE || !has_words(&Folded::new(ground.says).text, &quote) {
+        return Err(format!(
+            "The source does not say “{}”. Quote its own words, without leaving any out",
+            ground.quote.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// The first number in a text that none of the sources has.
+pub fn unknown_number(text: &str, grounds: &[Ground]) -> Option<String> {
+    let mut numbers = HashSet::new();
+    for ground in grounds {
+        numbers.extend(numbers_in(&Folded::new(ground.says).text));
+        if let Some(on) = ground.on {
+            // Whoever says “1 March” in December means the next one.
+            let year = i32::from(on.year());
+            numbers.extend([year, year + 1, i32::from(on.month()), i32::from(on.day())].map(|n| n.to_string()));
+        }
+    }
+    let folded = Folded::new(text).text;
+    numbers_in(&folded).find(|number| !numbers.contains(number))
 }
 
 /// A word that makes the source less sure than the line, and what is said there.

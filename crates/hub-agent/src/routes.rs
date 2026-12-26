@@ -1116,6 +1116,7 @@ impl From<ProjectError> for ApiError {
             ProjectError::NotYours => Self::refused(error.to_string()),
             ProjectError::Home(error) => error.into(),
             ProjectError::Database(error) => error.into(),
+            ProjectError::Wiki(error) => error.into(),
             other => Self::bad_request(other.to_string()),
         }
     }

@@ -244,6 +244,9 @@ pub struct WikiTopic {
     pub applies_to: AppliesTo,
     /// Such as `Mail to emil@example.org`. A new page about it is called that.
     pub name: String,
+    /// Whose wiki says what to do about it, such as that of the group whose project it is. The AI passes over a page about
+    /// it that is in another one.
+    pub audience: Audience,
 }
 
 /// One thing that a person wants the AI to do from now on.

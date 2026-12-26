@@ -1,7 +1,7 @@
 //! Lets the pages of the wiki show what is in the databases.
 
 use futures::future::BoxFuture;
-use hub_home::{Asking, Doer};
+use hub_home::{Asking, Doer, Home, Origin};
 use hub_protocol::{
     screens::{Look, Touch},
     tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
@@ -85,5 +85,21 @@ impl Data for OnPages {
             let is_written_down = !matches!(change, TableChange::Explain { .. });
             Ok(TableChanged { deed: Doer::now().filter(|_| is_written_down).map(|doer| doer.deed) })
         })
+    }
+
+    fn origins<'a>(
+        &'a self,
+        viewing: &'a Viewing,
+        name: &'a str,
+        key: &'a [String],
+    ) -> BoxFuture<'a, Result<Vec<(Origin, bool)>, ApiError>> {
+        Box::pin(async move {
+            let (home, zone) = self.0.database_of(&page_for(viewing)).await?;
+            Ok(hub_tables::origins(&home, viewing.of, name, key, &zone).await?)
+        })
+    }
+
+    fn database<'a>(&'a self, viewing: &'a Viewing) -> BoxFuture<'a, Result<Home, ApiError>> {
+        Box::pin(async move { Ok(self.0.database_of(&page_for(viewing)).await?.0) })
     }
 }

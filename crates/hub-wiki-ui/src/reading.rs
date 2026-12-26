@@ -36,12 +36,14 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, FileIcon, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu,
-    motion::Appears, progress_ring, region, smooth,
+    ActiveStyle, Button, Choice, CopyButton, FileIcon, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high,
+    menu, motion::Appears, progress_ring, region, smooth,
 };
 use hub_views::{
     wiki::{
-        Block, Piece, Target, edited, known_from, pieces, target,
+        Block, Piece, Target,
+        detail::detail,
+        edited, known_from, pieces, target,
         writing::{self, Place, Writing, line, said_anew, ticked},
     },
     wiki_sources::{details, numbers, title},
@@ -558,6 +560,9 @@ impl Reading {
         let add = Button::icon_only("add-below", Icon::Add, "Add below")
             .small()
             .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
+        // Only what stands there, without the words before it.
+        let copy = only.zip(self.laid.ready()).and_then(|(number, laid)| detail(&laid.page, line(&laid.page, number)?));
+        let copy = copy.map(|(_, value)| CopyButton::new("copy-detail", "Copy", value).small());
         let change = only.filter(|_| block.data.is_some()).map(|line| {
             Button::icon_only("change-data", Icon::Assistant, "Change with assistant").small().on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -592,6 +597,7 @@ impl Reading {
             // They reach over the edge, where the pointer would be on the block before this one.
             .occlude()
             .hover(|this| this.opacity(1.))
+            .children(copy)
             .children(change)
             .child(edit)
             .child(add)

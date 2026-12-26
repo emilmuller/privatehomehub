@@ -118,7 +118,7 @@ use crate::{
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
-    websites,
+    tidy, websites,
 };
 
 tokio::task_local! {
@@ -744,6 +744,10 @@ const FOR_TIDYING: &[&str] = &[
     <left_out::LeaveOut as Job>::NAME,
 ];
 
+/// The same for the database that belongs to a wiki.
+const FOR_TIDYING_DATA: &[&str] =
+    &[<data::DescribeData as Job>::NAME, <data::Query as Job>::NAME, <data::ChangeData as Job>::NAME];
+
 /// What the keeper of the wiki of the family or of a group does without. It has no conversations with anybody.
 const FOR_PEOPLE: &[&str] = &[<memory::Remember as Job>::NAME];
 
@@ -924,7 +928,9 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     tool.is_offered(talk)
         && (!is_report || account.autonomy().acts())
         && (!is_mail || has_mail(account))
-        && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
+        && (!is_tidying
+            || FOR_TIDYING.contains(&tool.name())
+            || FOR_TIDYING_DATA.contains(&tool.name()) && tidy::has_data(account, !talk.secrecy.is_open()))
         && (!is_in_a_folder
             || tool.is_on_the_computer()
             || IN_A_FOLDER.contains(&tool.name())
