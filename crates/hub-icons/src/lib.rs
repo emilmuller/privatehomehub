@@ -9,6 +9,7 @@
 //!
 //! The hub knows them too, because the AI chooses icons for the screens that it makes.
 
+mod app;
 mod draw;
 mod read;
 
@@ -17,6 +18,7 @@ use std::{
     sync::LazyLock,
 };
 
+pub use app::Look;
 use draw::MIDDLE;
 use read::{Icon, Icons, Point, Shape};
 
@@ -92,6 +94,13 @@ pub fn similar(word: &str) -> Vec<&'static str> {
 /// Draws an icon as an SVG that is this many pixels wide and high on the screen. None if there is no such icon.
 pub fn svg(name: &str, pixels: u32, layer: Layer) -> Option<String> {
     Some(draw::svg(icon(name)?, &ICONS.colors, pixels.max(1), layer))
+}
+
+/// Draws an icon as that of an app, as an SVG for a square of this many pixels. `air` is the part of the square that stays
+/// free on each side, for the shadow of the tile. With 0 the tile fills all of it, and has none. Icons of things look best,
+/// but all of them can be on a tile.
+pub fn app_svg(name: &str, pixels: u32, look: Look, air: f32) -> Option<String> {
+    Some(app::svg(icon(name)?, &ICONS, pixels.max(1), look, air))
 }
 
 /// The shapes of a painted icon, to draw with [`Layer::Part`] and [`Layer::PartLight`]. Empty for one that has only lines.

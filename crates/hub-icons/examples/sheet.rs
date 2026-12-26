@@ -1,16 +1,16 @@
 //! Draws icons as they look on the screen, to judge them: `cargo run -p hub-icons --example sheet -- out.png 16,24,48 home calendar`.
 //! Without names it draws all. `--zoom 4` makes every pixel larger, `--dark` puts them on a dark ground, and `--one` draws
-//! them in one color.
+//! them in one color. `--app default` draws them as icons of apps, or in the style `dark`, `clear` or `tinted`.
 
-use hub_icons::Layer;
+use hub_icons::{Layer, Look};
 use resvg::{
     tiny_skia::{Color, FilterQuality, Paint, Pixmap, PixmapPaint, Rect, Transform},
     usvg::{Options, Tree},
 };
 
 /// Twice as large and then halved, like the app does it.
-fn draw(name: &str, pixels: u32, layer: Layer, tint: [f32; 3]) -> Option<Pixmap> {
-    let tree = Tree::from_str(&hub_icons::svg(name, pixels, layer)?, &Options::default()).expect("it is an SVG");
+fn draw(svg: &str, pixels: u32, tint: Option<[f32; 3]>) -> Option<Pixmap> {
+    let tree = Tree::from_str(svg, &Options::default()).expect("it is an SVG");
     let mut large = Pixmap::new(pixels * 2, pixels * 2)?;
     resvg::render(&tree, Transform::from_scale(2., 2.), &mut large.as_mut());
     let mut small = Pixmap::new(pixels, pixels)?;
@@ -22,9 +22,9 @@ fn draw(name: &str, pixels: u32, layer: Layer, tint: [f32; 3]) -> Option<Pixmap>
             };
             let at = ((y * pixels + x) * 4) as usize;
             let alpha = mean(|p| p.alpha());
-            let color = match layer {
-                Layer::Colors => [mean(|p| p.red()), mean(|p| p.green()), mean(|p| p.blue())],
-                _ => tint.map(|tint| tint * alpha),
+            let color = match tint {
+                None => [mean(|p| p.red()), mean(|p| p.green()), mean(|p| p.blue())],
+                Some(tint) => tint.map(|tint| tint * alpha),
             };
             for (part, value) in color.into_iter().chain([alpha]).enumerate() {
                 small.data_mut()[at + part] = value.round() as u8;
@@ -38,13 +38,21 @@ fn main() {
     let mut given = std::env::args().skip(1).peekable();
     let out = given.next().expect("where to put the picture");
     let sizes: Vec<u32> = given.next().expect("sizes").split(',').map(|size| size.parse().expect("a size")).collect();
-    let (mut zoom, mut dark, mut one, mut across, mut names) = (1, false, false, 1600, Vec::new());
+    let (mut zoom, mut dark, mut one, mut across, mut app, mut names) = (1, false, false, 1600, None, Vec::new());
     while let Some(word) = given.next() {
         match word.as_str() {
             "--zoom" => zoom = given.next().unwrap().parse().unwrap(),
             "--across" => across = given.next().unwrap().parse().unwrap(),
             "--dark" => dark = true,
             "--one" => one = true,
+            "--app" => {
+                app = Some(match given.next().unwrap().as_str() {
+                    "dark" => Look::Dark,
+                    "clear" => Look::Clear,
+                    "tinted" => Look::Tinted([0, 0x88, 0xff]),
+                    _ => Look::Default,
+                });
+            }
             _ => names.push(word),
         }
     }
@@ -71,13 +79,16 @@ fn main() {
         }
         let mut x = column * wide + gap;
         for size in &sizes {
-            let layers: &[_] = match (one, hub_icons::is_thing(name)) {
-                (true, _) => &[(Layer::Shape, ink)],
-                (_, true) => &[(Layer::Colors, ink)],
-                (_, false) => &[(Layer::Ink, ink), (Layer::Accent, accent)],
+            let line = |layer, tint| (hub_icons::svg(name, *size, layer), Some(tint));
+            let layers = match (app, one, hub_icons::is_thing(name)) {
+                (Some(look), ..) => vec![(hub_icons::app_svg(name, *size, look, 0.), None)],
+                (_, true, _) => vec![line(Layer::Shape, ink)],
+                (_, _, true) => vec![(hub_icons::svg(name, *size, Layer::Colors), None)],
+                (_, _, false) => vec![line(Layer::Ink, ink), line(Layer::Accent, accent)],
             };
-            for (layer, tint) in layers {
-                let Some(icon) = draw(name, *size, *layer, *tint) else { panic!("{name} does not exist") };
+            for (svg, tint) in layers {
+                let svg = svg.unwrap_or_else(|| panic!("{name} does not exist"));
+                let icon = draw(&svg, *size, tint).unwrap();
                 let paint = PixmapPaint { quality: FilterQuality::Nearest, ..PixmapPaint::default() };
                 let place = Transform::from_row(zoom as f32, 0., 0., zoom as f32, x as f32, (row * high + gap) as f32);
                 sheet.draw_pixmap(0, 0, icon.as_ref(), &paint, place, None);
