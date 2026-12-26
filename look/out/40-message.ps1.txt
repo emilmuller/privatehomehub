@@ -1,0 +1,3 @@
+window: 924 8 996 728
+dialog: 1184 94 476 467
+closed: Messages; 
