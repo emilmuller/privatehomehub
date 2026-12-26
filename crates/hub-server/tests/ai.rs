@@ -5784,9 +5784,37 @@ async fn commands_in_the_sandbox_get_other_folders_once_somebody_allows_them() {
     let mut events = worker.events();
     let about = AboutComputer { has_sandbox: true, has_sandbox_for_commands: true, ..Default::default() };
     worker.ready(&ComputerReady { about, folders: vec!["/work/shop".into()], ..Default::default() }).await.unwrap();
+    // What the computer is asked to run, and what else that reaches there.
+    let (tell, mut ran) = tokio::sync::mpsc::unbounded_channel();
+    let works = tokio::spawn(async move {
+        while let Some(event) = events.next().await {
+            match event {
+                ComputerEvent::Call { call } => {
+                    let mut result = ComputerResult::default();
+                    if call.input["folders"][0] == "../lib" {
+                        let (path, kind) = ("lib/Cargo.lock".into(), ChangeKind::Changed);
+                        result.changes = vec![FileChange { path, kind, added: 1, removed: 0, diff: String::new() }];
+                        result.changed_in = Some("/work".into());
+                    }
+                    worker.result(call.id, &result).await.unwrap();
+                    let others = call.others.into_iter().map(|other| (other.folder, other.can_change));
+                    tell.send((call.in_sandbox, others.collect::<Vec<_>>())).unwrap();
+                }
+                ComputerEvent::Ask { id, ask } => {
+                    let told = match ask {
+                        Ask::UseFolder { freedom, .. } => computers::Told::Well { answer: json!(freedom) },
+                        _ => computers::Told::Wrong { why: "Not now".into() },
+                    };
+                    worker.tell(id, &told).await.unwrap();
+                }
+                _ => {}
+            }
+        }
+    });
     let ai = owner.ai();
+    let devices = owner.devices().await.unwrap();
     let computer = Computer {
-        device_id: owner.devices().await.unwrap().iter().find(|device| device.kind == DeviceKind::Helper).unwrap().id,
+        device_id: devices.iter().find(|device| device.kind == DeviceKind::Helper).unwrap().id,
         name: "Mac".into(),
         folder: "/work/shop".into(),
         platform: "macos".into(),
@@ -5797,36 +5825,16 @@ async fn commands_in_the_sandbox_get_other_folders_once_somebody_allows_them() {
     let project = Some(ai.make_project(&project).await.unwrap().id);
     let id = ai.start(&NewConversation { project, ..Default::default() }).await.unwrap().id;
 
-    // What the computer is asked to run, and what else that reaches there.
-    let mut runs = async |result: ComputerResult| loop {
-        match events.next().await.expect("the hub goes on") {
-            ComputerEvent::Call { call } => {
-                worker.result(call.id, &result).await.unwrap();
-                assert!(call.in_sandbox);
-                return call.others.into_iter().map(|it| (it.folder, it.can_change)).collect::<Vec<_>>();
-            }
-            ComputerEvent::Ask { id, .. } => {
-                worker.tell(id, &computers::Told::Wrong { why: "Not now".into() }).await.unwrap();
-            }
-            _ => {}
-        }
+    ai.say(id, "Build with it").await.unwrap();
+    let details = until(&ai, id, "a question", asks).await;
+    let Some(WaitsFor::Approval { question, always, can_always, .. }) = &details.calls[0].waits_for else {
+        unreachable!()
     };
-    let asked = async {
-        ai.say(id, "Build with it").await.unwrap();
-        let details = until(&ai, id, "a question", asks).await;
-        let Some(WaitsFor::Approval { question, always, can_always, .. }) = &details.calls[0].waits_for else {
-            unreachable!()
-        };
-        assert_eq!(question, "Allow this command to change files in /work/lib?");
-        assert_eq!((always.as_deref(), *can_always), (Some("changes in “lib”"), false));
-        ai.answer(details.calls[0].id, &Answer::AllowInConversation).await.unwrap();
-    };
-    let path = "lib/Cargo.lock".to_owned();
-    let change = FileChange { path, kind: ChangeKind::Changed, added: 1, removed: 0, diff: String::new() };
-    let changed = ComputerResult { changes: vec![change], changed_in: Some("/work".into()), ..Default::default() };
-    let (others, ()) = tokio::join!(runs(changed), asked);
-    assert_eq!(others, [("/work/lib".into(), true)]);
+    assert_eq!(question, "Allow this command to change files in /work/lib?");
+    assert_eq!((always.as_deref(), *can_always), (Some("changes in “lib”"), false));
+    ai.answer(details.calls[0].id, &Answer::AllowInConversation).await.unwrap();
     let details = until_idle(&ai, id).await;
+    assert_eq!(ran.recv().await.unwrap(), (true, vec![("/work/lib".into(), true)]));
     let changed_on = details.entries.iter().rev().find_map(|entry| match &entry.body {
         EntryBody::Result { changed_on, .. } => changed_on.clone(),
         _ => None,
@@ -5839,12 +5847,13 @@ async fn commands_in_the_sandbox_get_other_folders_once_somebody_allows_them() {
         ("Only build", vec![("/work/lib".into(), false)]),
     ] {
         ai.say(id, says).await.unwrap();
-        assert_eq!(runs(ComputerResult::default()).await, expected);
         until_idle(&ai, id).await;
+        assert_eq!(ran.recv().await.unwrap(), (true, expected));
     }
     ai.say(id, "With the keys").await.unwrap();
     let (output, failed) = results(&until_idle(&ai, id).await).pop().unwrap();
     assert!(failed && output.contains("can hold sign-ins and keys"), "{output}");
+    works.abort();
 }
 
 #[tokio::test]
