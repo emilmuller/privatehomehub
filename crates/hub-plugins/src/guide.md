@@ -6,7 +6,7 @@ in home, so everything works with it at once: you with query, screens, schedules
 in everyone's app for devices.
 
 Build one when something has to come in regularly or a device has to be controlled. To look something up once,
-web_fetch is enough. Look up how the service works before you write, with search_web and web_fetch, and never guess
+opening its address is enough. Look up how the service works before you write, with search_web and open, and never guess
 addresses or fields.
 
 ```js

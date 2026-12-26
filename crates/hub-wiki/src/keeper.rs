@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_index::{Audience, Key, OUTSIDE, Thing, is_private};
+use hub_protocol::wiki::AppliesTo;
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
@@ -12,10 +13,11 @@ use crate::{
     MEMOS, Result, Wiki, WikiError,
     check::{Doubt, Ground, doubt, proven},
     edit::{Draft, NewLine, Why},
+    instructions,
     overtaken::Since,
-    page::{Cited, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
+    page::{Cited, Cover, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
     refused, sources,
-    text::heading,
+    text::{self, heading},
 };
 
 /// What a line rests on, and the words that say so.
@@ -73,6 +75,10 @@ pub enum Step {
         number: u32,
         cites: Vec<Cite>,
     },
+    /// All lines that can be seen. The page goes with the last one, unless other steps add new ones.
+    RemoveAll {
+        cites: Vec<Cite>,
+    },
 }
 
 /// What is done to a page in one go. If one thing of it is not possible, nothing is done, and the error names everything
@@ -87,6 +93,8 @@ pub struct Write {
     /// A new page has to be in a folder.
     pub needs_folder: bool,
     pub always: Option<bool>,
+    /// For a page that says what the AI should do. One that says what is known never becomes one.
+    pub applies_to: Option<AppliesTo>,
     /// Without a source of its own, it rests on the lines of the page.
     pub about: Option<(String, Vec<Cite>)>,
     pub steps: Vec<Step>,
@@ -162,17 +170,32 @@ impl Wiki {
             let (folder, name) = apart(&path, write.folder.as_deref(), &folders);
             (write.folder, write.name) = (folder.map(str::to_owned), Some(name.to_owned()));
         }
-        let known = self.look_up(&write, sight).await?;
+        let before = match write.page {
+            Some(page) => Some(self.page_row(page).await?.cover),
+            None => None,
+        };
         let mut wrong = Vec::new();
+        if write.applies_to.is_some() && before.as_ref().is_some_and(|before| !before.is_instructions()) {
+            wrong.push(
+                "This page says what is known. What should be done belongs on a page with another name".to_owned(),
+            );
+        }
+        let applies_to = write.applies_to.clone().or(before.as_ref().and_then(Cover::applies_to));
+        if applies_to.is_some() {
+            write.steps = line_by_line(write.steps);
+            if write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
+                write.folder = Some(instructions::FOLDER.into());
+            }
+        }
+        let known = self.look_up(&write, sight).await?;
         if write.needs_folder && write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
             wrong.push(self.which_folder(sight).await?);
         }
         let mut draft = match write.page {
             Some(page) => Draft::of(&self.pool, page).await?,
             None => {
-                let name = write.name.as_deref().unwrap_or_default();
-                let folder = write.folder.as_deref().unwrap_or_default();
-                Draft::new(&self.pool, folder, name, write.always.unwrap_or(false), write.for_whom).await?
+                let cover = covered(&Cover::default(), &write, applies_to.as_ref());
+                Draft::new(&self.pool, &cover, write.for_whom).await?
             }
         };
         // What it cannot see is not there for it.
@@ -181,6 +204,8 @@ impl Wiki {
             return Err(WikiError::NotFound);
         }
         let mut pen = Pen {
+            wiki: self,
+            applies_to: applies_to.clone(),
             visible: visible.lines,
             write: &write,
             known,
@@ -214,13 +239,14 @@ impl Wiki {
             }
         }
         if write.page.is_some() {
-            draft.move_to(write.folder.as_deref(), write.name.as_deref(), write.always).await?;
+            draft.cover_with(covered(&draft.page.cover, &write, applies_to.as_ref())).await?;
         }
-        if draft.about().is_none() && !draft.lines.is_empty() {
+        let is_listed = matches!(applies_to, None | Some(AppliesTo::WhenItFits));
+        if draft.about().is_none() && !draft.lines.is_empty() && is_listed {
             pen.notes.push("The page does not say yet what someone finds there. Add that with about.".into());
         }
         let (page, mut notes, sources) = (draft.page.id, pen.notes, pen.sources.into_values().collect::<Vec<_>>());
-        if draft.lines.is_empty() {
+        if draft.lines.iter().all(|line| line.about) {
             if write.page.is_none() {
                 return Err(refused("A new page needs a line"));
             }
@@ -229,7 +255,7 @@ impl Wiki {
         let why = Why { says: &write.why, private: write.private, sources: &sources };
         let has_changed = draft.is_changed();
         let version = draft.finish(self, None, why).await?;
-        if has_changed {
+        if has_changed && applies_to.is_none() {
             let others = self.overtaken_by(self, Since::Version(page, version), sight).await?;
             notes.extend(others.iter().take(MOST_OTHERS).map(|other| {
                 format!(
@@ -268,7 +294,10 @@ impl Wiki {
     async fn look_up(&self, write: &Write, sight: Sight) -> Result<Vec<(Evidence, Result<Known, String>)>> {
         let about = write.about.iter().flat_map(|(_, cites)| cites);
         let steps = write.steps.iter().flat_map(|step| match step {
-            Step::Add { cites, .. } | Step::Replace { cites, .. } | Step::Remove { cites, .. } => cites,
+            Step::Add { cites, .. }
+            | Step::Replace { cites, .. }
+            | Step::Remove { cites, .. }
+            | Step::RemoveAll { cites } => cites,
         });
         let mut known: Vec<(Evidence, Result<Known, String>)> = Vec::new();
         for cite in about.chain(steps) {
@@ -296,8 +325,8 @@ impl Wiki {
             )),
             Evidence::Thing(key) => self.thing(key, sight).await,
             Evidence::Unknown(id) => Err(refused(format!(
-                "There is no source “{id}”. Use the id that search, read_page or remember shows, or the address of a page \
-                 that you opened with web_fetch in this conversation"
+                "There is no source “{id}”. Use the id that search, open or remember shows, or the address of a page \
+                 that you opened in this conversation"
             ))),
             Evidence::Web { address, title, text } => {
                 let end = text.floor_char_boundary(LONGEST_WEB_PAGE);
@@ -443,6 +472,9 @@ fn no_source() -> WikiError {
 
 /// The one who writes, with everything they may write about.
 struct Pen<'a> {
+    wiki: &'a Wiki,
+    /// If the page says what the AI should do.
+    applies_to: Option<AppliesTo>,
     visible: Vec<Line>,
     write: &'a Write,
     known: Vec<(Evidence, Result<Known, String>)>,
@@ -480,7 +512,9 @@ impl Pen<'_> {
     async fn step(&mut self, draft: &mut Draft, step: &Step) -> Result<Option<i32>> {
         match step {
             Step::Add { at, text, gap, cites, against, check_on } => {
-                if let Some(there) = self.same(draft, text) {
+                // Steps of the work can well be there twice, such as a line of a script.
+                let is_note = self.applies_to.is_some() && cites.is_empty();
+                if let Some(there) = self.same(draft, text).filter(|_| !is_note) {
                     return self.say_again(draft, at, &there.clone(), cites, *check_on).await;
                 }
                 let place = self.place(draft, at).await?;
@@ -535,6 +569,15 @@ impl Pen<'_> {
                 }
                 self.behind.insert(Place::Behind(*number), line.place.clone());
                 draft.end(line.id).await?;
+                Ok(None)
+            }
+            Step::RemoveAll { cites } => {
+                let lines: Vec<u32> =
+                    self.visible.iter().filter(|line| !line.about).map(|line| line.number as u32).collect();
+                for number in lines {
+                    let remove = Step::Remove { number, cites: cites.clone() };
+                    Box::pin(self.step(draft, &remove)).await?;
+                }
                 Ok(None)
             }
         }
@@ -610,8 +653,10 @@ impl Pen<'_> {
                 name = line.by_name
             )));
         }
-        // Others would see that something is different, and what is not there any more.
-        if self.write.private && !line.private {
+        // Others would see that something is different, and what is not there any more. Whoever wants the AI to do something
+        // else from now on wants that everywhere.
+        let wants_it = self.applies_to.is_some() && !cites.is_empty();
+        if self.write.private && !line.private && !wants_it {
             return Err(refused(format!("{what} is not private, and this conversation is. Add a line instead")));
         }
         Ok(())
@@ -712,6 +757,11 @@ impl Pen<'_> {
             let at = self.known.iter().position(|(evidence, _)| *evidence == cite.evidence);
             let at = at.ok_or_else(|| no_source().to_string())?;
             let known = self.known[at].1.as_ref().map_err(String::clone)?;
+            if self.applies_to.is_some() && !self.wiki.may_instruct(&known.source) {
+                return Err("Only a memo of what they said themselves can be the source of an instruction. If they \
+                            haven't said that they want this, ask them"
+                    .into());
+            }
             rests.private |= known.source.private;
             let on = known.source.said_at.map(|at| self.write.zone.to_datetime(at.to_jiff()).date());
             rests.grounds.push(Ground { says: &known.says, quote: &cite.quote, on });
@@ -727,14 +777,21 @@ impl Pen<'_> {
             return Err(refused("Every step is about one line. Make several steps of it"));
         }
         let is_statement = heading(text).is_none() && text.contains(char::is_alphanumeric);
-        if !is_statement && cites.is_empty() {
-            // It holds other lines together and says nothing.
+        let is_note = match &self.applies_to {
+            Some(AppliesTo::Topic(_)) | None => false,
+            Some(_) => cites.is_empty(),
+        };
+        if is_note || (!is_statement && cites.is_empty()) {
+            // It holds other lines together and says nothing, or it is what the AI found out about its own work.
             return Ok(NewLine { text: text.into(), private: self.write.private, ..NewLine::default() });
         }
         if let Some(line) = self.same(draft, text).filter(|line| before.is_some_and(|before| before.id != line.id)) {
             return Err(refused(format!("Line {} says that already: “{}”", line.number, begin(text))));
         }
-        if is_question(text) && !cites.iter().any(|cite| cite.quote.contains(QUESTION_MARKS)) {
+        if self.applies_to.is_none()
+            && is_question(text)
+            && !cites.iter().any(|cite| cite.quote.contains(QUESTION_MARKS))
+        {
             return Err(refused(format!(
                 "“{}” is a question, and a page says what is known. Put it into questions instead. If two sources \
                  contradict each other, write what each of them says, one line against the other",
@@ -807,6 +864,10 @@ impl Pen<'_> {
         if about.contains('\n') {
             return Err(refused("What the page is about has to fit on one line"));
         }
+        if self.applies_to.is_some() {
+            // When to read it is up to the AI.
+            return Ok(NewLine { text: about.into(), private: self.write.private, ..NewLine::default() });
+        }
         proven(about, &grounds).map_err(|why| refused(format!("“{}”: {why}", begin(about))))?;
         let mut cites: Vec<Cited> = Vec::new();
         for cite in lines.iter().flat_map(|line| line.cites.iter()) {
@@ -837,6 +898,49 @@ fn apart<'a>(path: &'a str, folder: Option<&'a str>, folders: &'a BTreeSet<Strin
         Some((there, name)) => (folder.or(Some(there)), name),
         None => (folder, path),
     }
+}
+
+/// What stands on the outside of a page after this.
+fn covered(before: &Cover, write: &Write, applies_to: Option<&AppliesTo>) -> Cover {
+    let or = |new: &Option<String>, before: &String| new.as_ref().unwrap_or(before).clone();
+    let cover = Cover::new(&or(&write.folder, &before.folder), &or(&write.name, &before.name));
+    cover.with(write.always.unwrap_or(before.always), applies_to)
+}
+
+/// Instructions can be long, such as the steps of some work with a script. They come as one text.
+fn line_by_line(steps: Vec<Step>) -> Vec<Step> {
+    let mut all = Vec::new();
+    for step in steps {
+        match step {
+            Step::Add { at, text, gap, cites, against, check_on } => {
+                for (n, line) in text::read(&text).into_iter().enumerate() {
+                    all.push(Step::Add {
+                        at: at.clone(),
+                        text: line.text,
+                        gap: if n == 0 { gap } else { line.gap },
+                        cites: cites.clone(),
+                        against,
+                        check_on,
+                    });
+                }
+            }
+            Step::Replace { number, text, cites, check_on } => {
+                let mut lines = text::read(&text).into_iter();
+                let Some(first) = lines.next() else { continue };
+                all.push(Step::Replace { number, text: first.text, cites: cites.clone(), check_on });
+                all.extend(lines.map(|line| Step::Add {
+                    at: Place::Behind(number),
+                    text: line.text,
+                    gap: line.gap,
+                    cites: cites.clone(),
+                    against: None,
+                    check_on,
+                }));
+            }
+            other => all.push(other),
+        }
+    }
+    all
 }
 
 /// Enough of a line to know which one it is.

@@ -1,8 +1,8 @@
 use hub_protocol::{
     Audience,
     wiki::{
-        NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage,
-        WikiQuestion, WikiSource,
+        AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
+        WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
     },
 };
 use reqwest::Method;
@@ -91,6 +91,30 @@ impl Session {
     /// What nobody knows yet.
     pub async fn wiki_questions(&self) -> Result<Vec<WikiQuestion>, Error> {
         self.get("/wiki/questions").await
+    }
+
+    /// What this person can give the assistant instructions for, besides everything.
+    pub async fn wiki_topics(&self) -> Result<Vec<WikiTopic>, Error> {
+        self.get("/wiki/topics").await
+    }
+
+    /// The page with the instructions for something, if there is one.
+    pub async fn wiki_instructions(&self, of: Audience, applies_to: &AppliesTo) -> Result<Option<WikiPage>, Error> {
+        self.get(&format!("/wiki/instructions?of={of}&applies_to={applies_to}")).await
+    }
+
+    /// Tells the assistant what to do from now on. The page is made if there is none yet.
+    pub async fn instruct(&self, new: &NewInstruction) -> Result<Instruction, Error> {
+        self.post("/wiki/instructions", new).await
+    }
+
+    /// Takes back what this person has asked for.
+    pub async fn withdraw_instruction(
+        &self,
+        of: Audience,
+        Instruction { page, line }: Instruction,
+    ) -> Result<(), Error> {
+        self.gone(&format!("/wiki/{of}/pages/{page}/instructions/{line}")).await
     }
 
     /// Nobody has to ask that any more.

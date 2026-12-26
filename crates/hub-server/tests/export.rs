@@ -93,6 +93,7 @@ async fn people_take_their_things_along() {
         name: name.into(),
         about: "What to deduct".into(),
         always: false,
+        applies_to: None,
         private: of == Audience::Private,
         text: text.into(),
         version: 0,

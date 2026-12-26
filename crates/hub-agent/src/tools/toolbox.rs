@@ -14,9 +14,9 @@ use hub_ai::ToolDefinition;
 use hub_protocol::ai::ConversationKind;
 
 use super::{
-    Failure, Job, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element, event, find, house,
-    is_offered, letter, library, map, memory, message, offered, page, past, piece, plugin, project, schedule, screen,
-    script, skill, whereabouts,
+    Failure, Job, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element, event, find, house,
+    is_offered, letter, library, loose, map, memory, message, offered, page, piece, places, plugin, project, schedule,
+    screen, script, skill, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -162,24 +162,14 @@ const GROUPS: &[Group] = &[
     Group {
         name: TASKS,
         about: "do something later, regularly or whenever something happens, also reminders, and change what you do already",
-        tools: &[
-            <schedule::CreateSchedule as Job>::NAME,
-            <schedule::ListSchedules as Job>::NAME,
-            <schedule::ChangeSchedule as Job>::NAME,
-        ],
+        tools: &[<schedule::CreateSchedule as Job>::NAME, <schedule::ChangeSchedule as Job>::NAME],
         guides: &[Guide::LaterWork],
         kinds: &[],
     },
     Group {
         name: "messages",
-        about: "write to someone at home or ask them something, read the chats you are in, notify the person or ask \
-            them to choose",
-        tools: &[
-            <message::SendMessage as Job>::NAME,
-            <message::ReadChat as Job>::NAME,
-            <ask::AskPerson as Job>::NAME,
-            <ask::Notify as Job>::NAME,
-        ],
+        about: "write to someone at home or ask them something, notify the person or ask them to choose",
+        tools: &[<message::SendMessage as Job>::NAME, <ask::AskPerson as Job>::NAME, <ask::Notify as Job>::NAME],
         guides: &[],
         kinds: &[],
     },
@@ -193,7 +183,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "mail",
-        about: "their email: browse, read, organize, reply, write, send, answer invitations",
+        about: "their email: organize, reply, write, send, answer invitations",
         tools: super::OF_THE_MAIL,
         guides: &[],
         kinds: &["mail"],
@@ -207,11 +197,11 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "files",
-        about: "browse, organize, rename and like photos, videos and files",
+        about: "organize, rename, save and like photos, videos and files, also those from emails and chats",
         tools: &[
-            <library::BrowseFiles as Job>::NAME,
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
+            <loose::KeepFile as Job>::NAME,
             of(deeds::PHOTOS),
         ],
         guides: &[Guide::Audience],
@@ -233,9 +223,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: WIKI,
-        about: "read an earlier conversation, write wiki pages, save how you do something as a skill, forget something",
+        about: "write wiki pages, save how you do something as a skill, forget something",
         tools: &[
-            <past::ReadConversation as Job>::NAME,
             <page::WritePage as Job>::NAME,
             <memory::Forget as Job>::NAME,
             <skill::SaveSkill as Job>::NAME,
@@ -265,7 +254,7 @@ const GROUPS: &[Group] = &[
     Group {
         name: BROWSER,
         about: "a real browser: look things up, order, book and fill in forms on websites, also where they are signed \
-            in, and pages that web_fetch cannot read",
+            in, and pages that open cannot read",
         tools: &[
             <browser::BrowserOpen as Job>::NAME,
             <browser::BrowserUse as Job>::NAME,
@@ -279,8 +268,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: PROJECTS,
-        about: "projects that they work on for longer",
-        tools: &[<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME],
+        about: "make and change projects that they work on for longer",
+        tools: &[<project::SaveProject as Job>::NAME],
         guides: &[],
         kinds: &[],
     },
@@ -304,6 +293,8 @@ pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
             for group in &groups {
                 definition.description.push_str(&format!("\n- {}: {}", group.name, group.about));
             }
+        } else if tool.name() == OPEN {
+            definition.description.push_str(&places(account, talk));
         }
         definition.on_request = groups.iter().any(|group| group.tools.contains(&tool.name()));
         definition

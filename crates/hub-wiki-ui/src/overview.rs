@@ -17,10 +17,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{
-    reading::Leads,
-    sign::{sign, sign_that_travels},
-};
+use crate::{reading::Leads, sign::sign};
 
 /// As many as somebody can take in at a glance.
 const PAGES: usize = 6;
@@ -264,7 +261,7 @@ impl Overview {
                             .flex()
                             .items_start()
                             .pb(px(5.))
-                            .child(sign_that_travels(card, px(36.), cx))
+                            .child(sign(card, px(36.), cx))
                             .child(div().flex_1())
                             .child(match card.open {
                                 0 => seen_by_icon(of).size(px(14.)).text_color(c.text_tertiary).into_any_element(),

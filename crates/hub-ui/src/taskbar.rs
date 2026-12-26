@@ -8,8 +8,8 @@ use gpui_kit::{App, Hsla, Rgba, SvgRenderer};
 use image::RgbaImage;
 
 use crate::{
-    ActiveStyle,
-    window_icon::{drawing, hex, paint},
+    ActiveStyle, Icon,
+    window_icon::{IconPainter, hex, paint},
 };
 
 /// Windows that stand together on the taskbar. Pinned there, they start again from there.
@@ -72,7 +72,7 @@ fn number(count: usize, pixels: u32, [ground, ink]: [Hsla; 2], painter: &SvgRend
 /// A dot on it says that something is new.
 pub fn clock_icon(is_new: bool, cx: &App) -> Option<(Vec<u8>, u32)> {
     let pixels = clock_icon_size();
-    let mut picture = paint(&drawing("homehub", pixels)?, pixels, &cx.svg_renderer())?;
+    let mut picture = IconPainter::of(cx).picture(Icon::Named("homehub"), pixels)?;
     if is_new {
         dot(&mut picture, cx.style().colors.waiting.into());
     }
