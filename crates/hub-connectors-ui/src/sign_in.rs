@@ -15,7 +15,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Copyable, Field, FormGroup, Icon, Notice, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, letter_tile, motion::Appears, open_dialog, progress_ring, pt,
+    come_back_to_front, dialog_buttons, dialog_content, letter_tile, motion::Appears, open_dialog, progress_ring, pt,
 };
 use uuid::Uuid;
 
@@ -161,7 +161,7 @@ impl SignIn {
                 None => this.trouble = Some("The sign-in wasn't completed. Try again.".into()),
             }
             // They are still in the browser.
-            window.activate_window();
+            come_back_to_front(window);
         };
         self.run(call, done, window, cx);
     }
