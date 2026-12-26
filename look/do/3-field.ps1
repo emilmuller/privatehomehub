@@ -1,6 +1,6 @@
 . .\look\tools.ps1
 $app = App; "app: $app"; Bar
-$other = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-ExecutionPolicy','Bypass','-File','look\open-close.ps1' -RedirectStandardOutput look\out\open-close.txt
+$other = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-ExecutionPolicy','Bypass','-File','look\open-close.ps1' -RedirectStandardOutput "$out\open-close.txt" -RedirectStandardError "$out\open-close-errors.txt"
 Wait 6; Strip 3-some
 [Bar]::Watch(24)
 Strip 3-end; Names 'after'; Bar

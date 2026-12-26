@@ -1,7 +1,8 @@
 name: Look at Windows
 
 # Only on the branch of whoever works on the taskbar: a Windows desktop to try the app on. It builds the app and a test
-# home, does what stands in look/do, and puts pictures of the screen and what it found into look/out.
+# home, does what stands in look/do, and puts pictures of the screen and what it found into look/out. What it built is
+# kept, so that the next one only builds what changed.
 on:
   push:
     branches: ["claude/project-thread-flx6vv"]
@@ -18,14 +19,28 @@ env:
 jobs:
   look:
     runs-on: windows-2025
-    timeout-minutes: 300
+    timeout-minutes: 330
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: false
       - run: .github/get-postgres.sh
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: look-${{ github.run_id }}
+          restore-keys: look-
+      - id: build
+        run: bash look/build.sh
+      - uses: actions/cache/save@v6
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: look-${{ github.run_id }}
       - run: bash look/run.sh

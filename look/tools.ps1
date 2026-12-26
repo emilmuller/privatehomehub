@@ -1,5 +1,5 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$out = if ($env:LOOK_OUT) { $env:LOOK_OUT } else { "out" }
+$out = if ($env:LOOK_OUT) { $env:LOOK_OUT } else { "$PWD\look\out" }
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading;
 public static class Win {
@@ -27,6 +27,8 @@ public static class Win {
   public static void Glide(int x, int y, int tox, int toy, int steps) { for (int i = 1; i <= steps; i++) { SetCursorPos(x + (tox - x) * i / steps, y + (toy - y) * i / steps); Thread.Sleep(16); } }
   public static void Wheel(int d) { mouse_event(0x800, 0, 0, d, IntPtr.Zero); }
   public static void Keys(params int[] ks) { foreach (int k in ks) keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(50); Array.Reverse(ks); foreach (int k in ks) keybd_event((byte)k, 0, 2, IntPtr.Zero); }
+  public static void Hold(int k) { keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(60); }
+  public static void Let(int k) { keybd_event((byte)k, 0, 2, IntPtr.Zero); Thread.Sleep(60); }
   public static int[] Rect(string title) { int[] found = null;
     EnumWindows((h, l) => { if (found != null || !IsWindowVisible(h)) return true;
       var t = new StringBuilder(200); GetWindowText(h, t, 200); if (t.ToString() != title) return true;
@@ -61,7 +63,7 @@ function Shot($name, $quality = 82) {
   $e = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | ? { $_.MimeType -eq 'image/jpeg' }
   $p = New-Object System.Drawing.Imaging.EncoderParameters 1
   $p.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]$quality)
-  $b.Save("$PWD\look\$out\$name.jpg", $e, $p); $g.Dispose(); $b.Dispose()
+  $b.Save("$out\$name.jpg", $e, $p); $g.Dispose(); $b.Dispose()
 }
 function Wait($s) { Start-Sleep -Milliseconds ([int]($s * 1000)) }
 # The middle of a window with this title.
@@ -110,8 +112,9 @@ public static class Bar {
     said.AppendFormat("{0} looks, worst {1:0.00} s\n", looks, worst); return said.ToString(); }
   // What stands in menus and in the Start menu.
   public static string Find(string words, bool click) {
-    var said = new StringBuilder();
+    var said = new StringBuilder(); var skip = new[] { "homehub", "powershell", "WindowsTerminal", "conhost", "notepad", "Notepad" };
     foreach (AutomationElement top in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition)) {
+      try { if (Array.IndexOf(skip, Process.GetProcessById(top.Current.ProcessId).ProcessName) >= 0) continue; } catch { continue; }
       AutomationElementCollection all; try { all = top.FindAll(TreeScope.Descendants, Condition.TrueCondition); } catch { continue; }
       foreach (AutomationElement e in all) { try {
         var name = e.Current.Name; if (name == null || name.IndexOf(words, StringComparison.OrdinalIgnoreCase) < 0) continue;
@@ -127,7 +130,7 @@ function Strip($name) {
   $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $h = 96
   $b = New-Object System.Drawing.Bitmap $s.Width, $h
   $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, $s.Height - $h, 0, 0, (New-Object System.Drawing.Size $s.Width, $h))
-  $b.Save("$PWD\look\$out\$name.png"); $g.Dispose(); $b.Dispose()
+  $b.Save("$out\$name.png"); $g.Dispose(); $b.Dispose()
 }
 
 # The hub that runs, and where it is.
@@ -136,3 +139,9 @@ $programs = "$env:LOCALAPPDATA\Programs\PrivateHomeHub"
 function App { (Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter homehub.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
 function CloseHub($title = $null) { "closed: $([Win]::CloseAll((Hub).Id, $title))" }
 $env:HOMEHUB_SIGN_IN = 'alice:123'; $env:HOMEHUB_MARK = 'off'
+
+function Open($what) { Start-Process $app -ArgumentList $what }
+function Button($name) { [Bar]::Buttons() | ? { $_.Name -like "$name*" } | Select-Object -First 1 }
+function ClickButton($name) { $b = Button $name; "button: $b"; if ($b) { [Win]::Click([int](($b.L + $b.Right) / 2), [int](($b.T + $b.B) / 2)) } }
+function RightClickButton($name) { $b = Button $name; "button: $b"; if ($b) { [Win]::Right([int](($b.L + $b.Right) / 2), [int](($b.T + $b.B) / 2)) } }
+function Running { "running: $(@(Get-Process homehub -ErrorAction SilentlyContinue).Count)" }
