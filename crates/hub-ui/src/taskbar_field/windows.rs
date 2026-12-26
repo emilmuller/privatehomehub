@@ -30,8 +30,8 @@ use windows::{
         },
         UI::{
             Accessibility::{
-                CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
-                UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
+                CUIAutomation, HWINEVENTHOOK, IUIAutomation, SetWinEventHook, TreeScope_Descendants,
+                UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UnhookWinEvent,
             },
             Controls::WM_MOUSELEAVE,
             HiDpi::GetDpiForWindow,
@@ -405,6 +405,8 @@ struct Here {
     /// Explorer says with this that there is a new taskbar, and Windows that something happened to a window.
     new_taskbar: u32,
     of_windows: u32,
+    /// Hears what happens to the windows that Explorer has on the taskbar, for as long as that one is there.
+    ear: Option<HWINEVENTHOOK>,
 }
 
 impl Here {
@@ -429,6 +431,27 @@ impl Here {
             pressed: None,
             new_taskbar: 0,
             of_windows: 0,
+            ear: None,
+        }
+    }
+
+    /// Listens to the windows of this taskbar and to no others. UI Automation would tell more, but whoever listens with
+    /// that in this program holds up the dialogs for files that Windows shows in it, and they hold up the program.
+    fn listen_to(&mut self, taskbar: isize) {
+        self.stop_listening();
+        // SAFETY: the function is there for as long as the program is, and this thread, which has a loop, gets the calls.
+        let ear = unsafe {
+            let explorer = process_of(window(taskbar));
+            let (from, to) = (EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE);
+            SetWinEventHook(from, to, None, Some(hear_taskbar), explorer, 0, WINEVENT_OUTOFCONTEXT)
+        };
+        self.ear = (!ear.is_invalid()).then_some(ear);
+    }
+
+    fn stop_listening(&mut self) {
+        if let Some(ear) = self.ear.take() {
+            // SAFETY: made by this thread.
+            let _ = unsafe { UnhookWinEvent(ear) };
         }
     }
 
@@ -450,6 +473,7 @@ impl Here {
         };
         self.field = field.inspect_err(|error| tracing::warn!(%error, "there is no field on the taskbar")).ok();
         self.shown.0 = 0.;
+        self.listen_to(taskbar);
         FIELD.store(self.field.map_or(0, |field| field.0 as isize), Ordering::Relaxed);
         self.field
     }
@@ -646,6 +670,18 @@ fn run(mut here: Here, ready: &Sender<isize>) {
     HERE.set(None);
 }
 
+/// Explorer has moved a window of the taskbar, such as the one with the clock when an icon has come to it.
+unsafe extern "system" fn hear_taskbar(_: HWINEVENTHOOK, _: u32, about: HWND, _: i32, _: i32, _: u32, _: u32) {
+    // SAFETY: only asks. It is about no window at all when the pointer moves.
+    let is_on_taskbar = !about.is_invalid()
+        && unsafe {
+            FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|taskbar| GetAncestor(about, GA_ROOT) == taskbar)
+        };
+    if is_on_taskbar {
+        has_changed();
+    }
+}
+
 fn has_changed() {
     with(|here| drop(here.tell.send(Told::Changed)));
 }
@@ -675,6 +711,7 @@ fn hear_owner(owner: HWND, message: u32, w: WPARAM) -> Option<LRESULT> {
             return None;
         }
         WM_CLOSE => {
+            with(Here::stop_listening);
             if let Some(field) = with(|here| here.field.take()).flatten() {
                 FIELD.store(0, Ordering::Relaxed);
                 // SAFETY: made by this thread. It may be gone already.
