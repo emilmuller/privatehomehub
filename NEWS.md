@@ -18,6 +18,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it.
 - Transcripts of voice messages, below the message in the chat. Recordings and videos in Files can be found by what people say in them. The hub transcribes them itself, so nothing is sent to the cloud.
 - Meeting links, so that people without an account can join a call in their browser.
+- Backgrounds for Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background.
 - Widgets on the desktop, and every page as an app in the Start menu.
 - Notifications for messages, reminders and questions from the assistant while every window is closed. The app starts with Windows for that, unless you turn it off in Settings.
 - Reply to messages right in the notification on Windows.
