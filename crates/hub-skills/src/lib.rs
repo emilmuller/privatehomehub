@@ -7,9 +7,10 @@
 //!   whatever leaves the hub asks as always.
 //!
 //! [`link`] understands what people paste, [`fetch`] downloads it, [`unpack`] opens archives, [`read`] finds out what is in
-//! there, and [`picked`] makes pages of it.
+//! there, and [`picked`] makes pages of it. A few skills come with the hub, see [`included`].
 
 mod fetch;
+mod included;
 mod leads;
 mod link;
 mod picked;
@@ -115,6 +116,8 @@ impl Skills {
         // Whoever copies a whole file begins with its first line.
         let found = if text.trim_start().starts_with("---") {
             Some((From::default(), read::text("", text)?))
+        } else if let Some(included) = included::at(text) {
+            Some(included?)
         } else {
             match link::read(text) {
                 Some(Place::Repository(at)) => Some(self.repository(&at).await?),

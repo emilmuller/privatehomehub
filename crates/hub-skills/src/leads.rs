@@ -12,7 +12,7 @@ use hub_internet::Internet;
 use hub_protocol::skills::Lead;
 
 use crate::{
-    fetch,
+    fetch, included,
     link::{self, Place},
     read,
 };
@@ -31,16 +31,16 @@ static KNOWN: LazyLock<Vec<Lead>> =
 pub struct Leads(Mutex<HashMap<String, (Instant, Vec<Lead>)>>);
 
 impl Leads {
-    /// The skills that have all these words in them. For no words, these are the collections.
+    /// The skills that have all these words in them. For no words, these are those of the hub and the collections.
     pub async fn find(&self, internet: &Internet, text: &str) -> Vec<Lead> {
         let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
         if words.is_empty() {
-            return KNOWN.clone();
+            return included::leads().iter().chain(KNOWN.iter()).cloned().collect();
         }
         let all = join_all(KNOWN.iter().map(|collection| self.inside(internet, collection))).await;
         let has = |text: &str| words.iter().all(|word| text.to_lowercase().contains(word));
         let mut found: Vec<(u8, Lead)> = Vec::new();
-        for lead in KNOWN.iter().chain(all.iter().flatten()) {
+        for lead in included::leads().iter().chain(KNOWN.iter()).chain(all.iter().flatten()) {
             let rank = match () {
                 () if lead.name.to_lowercase() == words.join(" ") => 0,
                 () if has(&lead.name) => 1,
