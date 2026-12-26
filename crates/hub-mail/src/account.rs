@@ -85,6 +85,7 @@ impl PartOfHub for Mail {
             lock(&self.0.workers).remove(&account.id);
             self.store(who.user).await.map_err(here)?.remove_mailbox(account.id).await.map_err(here)?;
             self.forget_what_was_fetched(who.user, account.id).await;
+            self.0.setup.handler.forget(who.user, account.id).await.map_err(here)?;
             self.tell(who.user, MAIL);
             Ok(())
         })

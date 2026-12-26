@@ -15,7 +15,7 @@ mod words;
 
 pub use front::{Front, opened, why, why_and_who};
 pub use matters::{Columns, danger, notice_alone, notice_choices, notice_row, noticed_by};
-pub use open::{open, open_paper};
+pub use open::{open, open_from_afar, open_paper};
 pub use ribbon::schedule;
 pub use tell::tell_what_cannot_wait;
 pub use today::Today;

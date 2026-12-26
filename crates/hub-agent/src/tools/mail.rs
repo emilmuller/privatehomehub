@@ -25,7 +25,7 @@ use super::{
     loose::FileId,
     mail_care, mail_invitation,
     open::{As, Asked, Opened},
-    reading,
+    reading, stranger,
 };
 use crate::{
     account::{Account, WorksFor},
@@ -469,6 +469,11 @@ pub struct ChangeMailInput {
     /// Local time, such as 2026-12-24T08:00.
     #[serde(default)]
     until: Option<String>,
+}
+
+/// Whether nothing else is changed than these conversations and mails.
+pub(super) fn changes_only(input: &serde_json::Value, these: &[String]) -> bool {
+    ChangeMailInput::deserialize(input).is_ok_and(|input| input.ids.iter().all(|id| these.contains(&id.to_string())))
 }
 
 /// What brings conversations back to what they are now, after this change. Nothing for those that it leaves as they are.
@@ -931,6 +936,12 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
         Body::Person { content, pressed: None, .. } => Some(text_of(content)),
         _ => None,
     });
+    // What they want for everything that comes in there is what they told it as well.
+    let standing = match &work.talk.source {
+        Some(topic) => account.instructions(topic).await?,
+        None => String::new(),
+    };
+    let told = told.chain((!standing.trim().is_empty()).then_some(standing));
     let question = format!(
         "<conversation>\n{conversation}\n</conversation>\n\n<the_person_told_the_assistant>\n{}\n\
          </the_person_told_the_assistant>\n\n<goes_out>\n{}\n</goes_out>",
@@ -985,7 +996,8 @@ impl Job for SendMail {
             None => format!("Send this email to {whom}?"),
         };
         // What somebody always allows is meant for what they ask for.
-        let mut keys = if work.is_unasked() { vec![] } else { letter.keys() };
+        let own = if work.is_unasked() { vec![] } else { letter.keys() };
+        let mut keys = stranger::keys(work, own.clone());
         let mut is_allowed = !keys.is_empty();
         for key in &keys {
             is_allowed = is_allowed && work.account.books.is_allowed(work.talk.shown.id, key, true).await?;
@@ -994,7 +1006,8 @@ impl Job for SendMail {
             question += &format!(" {what}");
             keys.clear();
         }
-        let always = match keys.as_slice() {
+        let always = match own.as_slice() {
+            _ if keys.is_empty() => None,
             [] => None,
             [one] => Some(format!("emails to {}", one.trim_start_matches(SENDS_TO))),
             _ => Some("emails to these people".into()),
