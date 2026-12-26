@@ -30,20 +30,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_sealed::Begin;
-use tokio::sync::Mutex;
+use hub_sealed::{Begin, Said};
+use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
 pub use deed::{Alone, Along, Deed, Plan, Target, may_act};
 pub use gate::{Internet, Reach, is_this_computer};
 pub use hub_protocol::ai::page::{Step, Way};
 pub use kept::{Keep, Profile};
-pub use keys::Held;
+pub use keys::{Held, Key, in_browsers};
 use program::{Program, Seals, Start};
 pub use sealed::{Files, Sealed};
 use tab::Home;
 pub use tab::{Seen, Tab};
-pub use view::{Press, Sight, Size, View};
+pub use view::{MouseButton, Press, Sight, Size, View};
 
 /// Nobody comes back to a page after this, and a browser takes up a lot of memory.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -149,8 +149,9 @@ impl Browsers {
         program::find().next().is_some()
     }
 
-    /// Starts a program of the AI. Nobody can sign in anywhere in it, and it is in none of the conversations here.
-    pub async fn seal(&self, begin: &Begin, size: Size, files: Files) -> Result<Sealed> {
+    /// Starts a program of the AI, and gives back what it says. Nobody can sign in anywhere in it, and it is in none of
+    /// the conversations here.
+    pub async fn seal(&self, begin: &Begin, size: Size, files: Files) -> Result<(Sealed, mpsc::Receiver<Said>)> {
         let slot = self.inner.lock().await.sealing.clone();
         let mut sealing = slot.lock().await;
         if !sealing.program.as_mut().is_some_and(Program::is_running) {
@@ -164,7 +165,7 @@ impl Browsers {
         }
         let running = sealing.program.as_ref().ok_or(BrowserError::Gone)?;
         let way_out = format!("http://{}", running.gate.address);
-        let sealed = Sealed::start(running.connection.clone(), way_out, begin, size, files).await?;
+        let (sealed, said) = Sealed::start(running.connection.clone(), way_out, begin, size, files).await?;
         sealing.running.retain(|life| life.strong_count() > 0);
         sealing.running.push(sealed.life());
         drop(sealing);
@@ -172,7 +173,7 @@ impl Browsers {
         if !std::mem::replace(&mut inner.is_tidied, true) {
             tokio::spawn(close_when_idle(Arc::downgrade(&self.inner)));
         }
-        Ok(sealed)
+        Ok((sealed, said))
     }
 
     /// The page a conversation is looking at, if it is looking at any.

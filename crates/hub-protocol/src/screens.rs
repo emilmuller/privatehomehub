@@ -107,6 +107,17 @@ pub struct Touch {
     pub time_zone: Option<String>,
     /// From now on this version of an element may share what the screen hands it, without asking again. See [`Shares`].
     pub always: Option<Uuid>,
+    /// Only remembers this. The answer shows nothing.
+    pub keep: Option<Keep>,
+}
+
+/// Something that a program on the device wants to find again the next time, see [`OnDevice::kept`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keep {
+    /// Its [`OnDevice::id`].
+    pub program: String,
+    /// JSON.
+    pub value: String,
 }
 
 /// Runs one of the screen's own actions.
@@ -428,6 +439,9 @@ pub struct OnDevice {
     pub about: String,
     /// JSON. As a text, because nothing in it means anything to anybody but the program.
     pub data: String,
+    /// JSON as well: what it asked to find again the last time that this person used it, on any device.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kept: String,
     pub acts: Vec<NamedAct>,
     /// How wide it is for its height.
     #[serde(skip_serializing_if = "Option::is_none")]

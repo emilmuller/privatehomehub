@@ -29,7 +29,6 @@ pub struct Sealed {
     session: String,
     context: String,
     view: View,
-    said: mpsc::Receiver<Said>,
     listener: JoinHandle<()>,
     /// The last question whether it is still there, and the last answer.
     asked: AtomicU64,
@@ -46,7 +45,7 @@ impl Sealed {
         begin: &Begin,
         size: Size,
         files: Files,
-    ) -> Result<Self> {
+    ) -> Result<(Self, mpsc::Receiver<Said>)> {
         let apart = json!({
             "disposeOnDetach": true, "proxyServer": way_out, "proxyBypassList": "<-loopback>",
         });
@@ -87,7 +86,7 @@ impl Sealed {
         };
         let listener = tokio::spawn(guard.listen(events));
         let this =
-            Self { connection, session, context, view, said, listener, asked: AtomicU64::new(0), life: Arc::default() };
+            Self { connection, session, context, view, listener, asked: AtomicU64::new(0), life: Arc::default() };
         for (method, params) in [
             ("Page.enable", json!({})),
             ("Runtime.enable", json!({})),
@@ -105,7 +104,7 @@ impl Sealed {
         if let Some(problem) = gone["errorText"].as_str() {
             return Err(BrowserError::Page(problem.into()));
         }
-        Ok(this)
+        Ok((this, said))
     }
 
     /// Lasts as long as this.
@@ -116,11 +115,6 @@ impl Sealed {
     /// To see and use it.
     pub fn view(&self) -> &View {
         &self.view
-    }
-
-    /// What the program says next. Nothing once it is gone.
-    pub async fn hear(&mut self) -> Option<Said> {
-        self.said.recv().await
     }
 
     pub fn tell(&self, what: &Tell) {
@@ -140,15 +134,56 @@ impl Sealed {
         self.connection.tell(Some(&self.session), "Page.setWebLifecycleState", json!({ "state": state }));
     }
 
-    /// What it looks like right now, as a PNG.
-    pub async fn picture(&self) -> Result<Vec<u8>> {
+    /// Gives it this much room, without anybody looking on.
+    pub async fn resize(&self, size: Size) -> Result<()> {
+        self.view.set_size(size);
+        self.view.shown.fit(&self.connection, &self.session).await.map(drop)
+    }
+
+    /// What it looks like right now, as a PNG with `scale` pixels for each point.
+    pub async fn picture(&self, scale: f32) -> Result<Vec<u8>> {
+        let size = self.view.shown.fit(&self.connection, &self.session).await?;
         let _fitted = self.view.shown.fitted.lock().await;
-        let taken =
-            self.connection.call(Some(&self.session), "Page.captureScreenshot", json!({ "format": "png" })).await?;
+        let all = json!({ "x": 0, "y": 0, "width": size.width, "height": size.height, "scale": scale });
+        let how = json!({ "format": "png", "clip": all });
+        let taken = self.connection.call(Some(&self.session), "Page.captureScreenshot", how).await?;
         let picture = STANDARD.decode(taken["data"].as_str().unwrap_or_default());
         picture.map_err(|error| BrowserError::Protocol(error.to_string()))
     }
+
+    /// The middle of the innermost thing with these words on it, such as a button.
+    pub async fn find(&self, words: &str) -> Result<Option<(f32, f32)>> {
+        let middle = self.evaluate(&format!("({FIND})({})", json!(words))).await?;
+        Ok(serde_json::from_value(middle).unwrap_or_default())
+    }
+
+    /// By how much it is wider and taller than its place, in points.
+    pub async fn too_large(&self) -> Result<(f32, f32)> {
+        const TOO_LARGE: &str = "(({ scrollWidth, scrollHeight }) => \
+            [Math.max(0, scrollWidth - innerWidth), Math.max(0, scrollHeight - innerHeight)])(document.body)";
+        Ok(serde_json::from_value(self.evaluate(TOO_LARGE).await?).unwrap_or_default())
+    }
+
+    /// The page can change what comes of this, as everything else that it says.
+    async fn evaluate(&self, script: &str) -> Result<Value> {
+        let what = json!({ "expression": script, "returnByValue": true });
+        let mut done = self.connection.call(Some(&self.session), "Runtime.evaluate", what).await?;
+        Ok(done["result"]["value"].take())
+    }
 }
+
+const FIND: &str = "words => {
+    const clean = text => String(text ?? '').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const wanted = clean(words);
+    const said = at => [at.innerText, at.value, at.ariaLabel, at.title, at.placeholder, at.alt].map(clean);
+    const seen = [...document.body.querySelectorAll('*')].filter(at => at.checkVisibility());
+    const at = seen.findLast(at => said(at).includes(wanted))
+        ?? seen.findLast(at => said(at).some(one => one.includes(wanted)));
+    if (!at || !wanted) return null;
+    at.scrollIntoView({ block: 'nearest' });
+    const { x, y, width, height } = at.getBoundingClientRect();
+    return [x + width / 2, y + height / 2];
+}";
 
 impl Drop for Sealed {
     fn drop(&mut self) {
@@ -241,7 +276,7 @@ mod tests {
     use super::*;
     use crate::{Browsers, Reach};
 
-    async fn start(page: &str) -> Option<(Browsers, Sealed, tempfile::TempDir)> {
+    async fn start(page: &str) -> Option<(Browsers, Sealed, mpsc::Receiver<Said>, tempfile::TempDir)> {
         if !Browsers::is_there() {
             return None;
         }
@@ -259,14 +294,14 @@ mod tests {
             Box::pin(async move { is_known.then(|| b"export default name => `Hello ${name}`".to_vec()) })
         });
         let size = Size { width: 400, height: 250, is_phone: false };
-        let sealed = browsers.seal(&begin, size, files).await.unwrap();
-        Some((browsers, sealed, folder))
+        let (sealed, said) = browsers.seal(&begin, size, files).await.unwrap();
+        Some((browsers, sealed, said, folder))
     }
 
     /// Everything that it says until it stops for a while.
-    async fn all(sealed: &mut Sealed) -> Vec<Said> {
+    async fn all(says: &mut mpsc::Receiver<Said>) -> Vec<Said> {
         let mut all = Vec::new();
-        while let Ok(Some(said)) = tokio::time::timeout(Duration::from_secs(5), sealed.hear()).await {
+        while let Ok(Some(said)) = tokio::time::timeout(Duration::from_secs(5), says.recv()).await {
             all.push(said);
         }
         all
@@ -281,9 +316,9 @@ mod tests {
             console.log(`${ok} ${said}`);
             hub.keep({ score: 3 });
         </script>"#;
-        let Some((browsers, mut sealed, _folder)) = start(page).await else { return };
+        let Some((browsers, sealed, mut says, _folder)) = start(page).await else { return };
         let mut heard = Vec::new();
-        while let Some(said) = sealed.hear().await {
+        while let Some(said) = says.recv().await {
             if let Said::Act { number, name, values } = &said {
                 assert_eq!((&**name, values["words"].as_str()), ("save", Some("Hello Emma")));
                 sealed.tell(&Tell::Done { number: *number, ok: true, said: Some("Saved".into()) });
@@ -297,8 +332,8 @@ mod tests {
         assert!(heard.contains(&Said::Note { text: "true Saved".into() }), "{heard:?}");
         assert!(heard.contains(&Said::Keep { value: json!({ "score": 3 }) }), "{heard:?}");
         let number = sealed.ask();
-        assert_eq!(sealed.hear().await, Some(Said::Here { number }));
-        assert!(sealed.picture().await.unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(says.recv().await, Some(Said::Here { number }));
+        assert!(sealed.picture(1.).await.unwrap().starts_with(b"\x89PNG"));
         browsers.stop().await;
     }
 
@@ -426,8 +461,8 @@ mod tests {
         </script>"#;
         let page = page.replace("HERE", &address.to_string());
         let page = page.replace("CALLS", &calling(phone).replace('\\', r"\\"));
-        let Some((browsers, mut sealed, _folder)) = start(&page).await else { return };
-        let said = all(&mut sealed).await;
+        let Some((browsers, sealed, mut says, _folder)) = start(&page).await else { return };
+        let said = all(&mut says).await;
         let Some(Said::Keep { value: says }) = said.iter().find(|said| matches!(said, Said::Keep { .. })) else {
             panic!("{said:?}")
         };

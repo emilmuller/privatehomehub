@@ -13,6 +13,8 @@ mod picture;
 mod shapes;
 mod words;
 
+pub(crate) use look::scheme;
+
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},

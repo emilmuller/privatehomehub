@@ -41,8 +41,8 @@ begin => {
         const before = console[name].bind(console);
         console[name] = (...all) => {
             before(...all);
-            if (name === 'error') broke(all.map(words).join(' '));
-            else if (lines++ < 40) say({ say: 'note', text: all.map(words).join(' ').slice(0, 500) });
+            const text = (name === 'error' ? 'Error: ' : '') + all.map(words).join(' ');
+            if (lines++ < 40) say({ say: 'note', text: text.slice(0, 500) });
         };
     }
 
@@ -145,6 +145,37 @@ begin => {
         broke("alert, confirm and prompt don't exist here. Show it in the page");
         return null;
     };
+
+    // The app draws the pointer and scrolls what is around the page, so it has to know what the pointer is over.
+    const wheels = new WeakSet();
+    const listen = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (kind, ...rest) {
+        if (kind === 'wheel' || kind === 'mousewheel') wheels.add(this ?? globalThis);
+        return listen.call(this ?? globalThis, kind, ...rest);
+    };
+    let under = '';
+    const look = target => {
+        const found = { cursor: 'auto', up: false, down: false, turns: wheels.has(globalThis) || wheels.has(document) };
+        if (target instanceof Element) {
+            found.cursor = getComputedStyle(target).cursor;
+            if (found.cursor === 'auto' && target.closest('input:not([type=range],[type=checkbox],[type=radio],[type=button]),textarea')) {
+                found.cursor = 'text';
+            }
+        }
+        for (let at = target; at instanceof Element; at = at.parentElement) {
+            if (wheels.has(at) || at.onwheel) found.turns = true;
+            if (at.scrollHeight > at.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(at).overflowY)) {
+                found.up ||= at.scrollTop > 0;
+                found.down ||= at.scrollTop + at.clientHeight < at.scrollHeight - 1;
+            }
+        }
+        const now = JSON.stringify(found);
+        if (now !== under) say({ say: 'under', ...found });
+        under = now;
+    };
+    let at;
+    addEventListener('pointermove', event => look(at = event.target), { capture: true, passive: true });
+    addEventListener('scroll', () => look(at), { capture: true, passive: true });
 
     addEventListener('DOMContentLoaded', () => {
         say({ say: 'ready' });

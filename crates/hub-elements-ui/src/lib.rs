@@ -6,6 +6,7 @@
 //! - [`Live`] is one program that runs on the hub: what it shows, what it remembers, and what happens when somebody
 //!   presses something.
 //! - `draw`, `items`, `chart`, `form` and `drawing` draw the parts, and `design` what the AI has designed itself.
+//! - `on_device` has programs run here, in a page that reaches nothing.
 //! - [`with_figures`] lets any text show diagrams and formulas, which `larger` opens in a window of their own.
 //! - [`links`] keeps links from running programs.
 //! - [`written`] draws what people write to each other, and [`look`] says how text to read looks everywhere.
@@ -27,6 +28,7 @@ mod larger;
 pub mod links;
 mod live;
 pub mod look;
+mod on_device;
 mod own;
 mod paint;
 mod screens;

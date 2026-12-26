@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use hub_app::online;
 use hub_client::protocol::ai::page::Device;
-use hub_local::{Held, Press, Sight, Size, View, size};
+use hub_local::{Held, Press, Sight, Size, View, in_browsers, size};
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, StyledText, high};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -278,24 +278,7 @@ impl Preview {
             command: modifiers.platform,
             shift: modifiers.shift,
         };
-        let text = text.filter(|_| !is_shortcut);
-        let (key, text) = match key {
-            "enter" => ("Enter", Some("\r")),
-            "space" => (" ", Some(" ")),
-            "tab" => ("Tab", None),
-            "escape" => ("Escape", None),
-            "backspace" => ("Backspace", None),
-            "delete" => ("Delete", None),
-            "left" => ("ArrowLeft", None),
-            "right" => ("ArrowRight", None),
-            "up" => ("ArrowUp", None),
-            "down" => ("ArrowDown", None),
-            "home" => ("Home", None),
-            "end" => ("End", None),
-            "pageup" => ("PageUp", None),
-            "pagedown" => ("PageDown", None),
-            key => (text.unwrap_or(key), text),
-        };
+        let (key, text) = in_browsers(key, text.filter(|_| !is_shortcut));
         view.key(key, text, held, press);
     }
 

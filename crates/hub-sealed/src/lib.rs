@@ -24,6 +24,7 @@ mod imports;
 
 use std::collections::BTreeMap;
 
+use hub_design::{Rgba, Scheme};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -99,6 +100,8 @@ pub struct Begin {
     /// Where each library is that it imports, below [`LIBRARIES`].
     pub libraries: BTreeMap<String, String>,
     pub theme: Theme,
+    /// It has no height of its own, and says how tall it is with [`Said::Tall`].
+    pub is_tall: bool,
 }
 
 /// How the app looks right now, so that a program can look the same.
@@ -114,11 +117,44 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// The colors have the names that they have in designs, such as `bg-card`.
+    pub fn new(scheme: &Scheme, size: f32, still: bool) -> Self {
+        // What is behind the page is not there for it, so it has to be solid.
+        let ground = scheme.card.over(scheme.page);
+        let solid = |color: Rgba| color.over(ground);
+        let colors = [
+            ("text", scheme.text),
+            ("quiet", scheme.quiet),
+            ("faint", scheme.faint),
+            ("accent", scheme.accent),
+            ("on-accent", scheme.on_accent),
+            ("accent-text", scheme.accent_text),
+            ("selected", scheme.selected),
+            ("page", scheme.page),
+            // What it lies on, which a program may change for itself.
+            ("ground", ground),
+            ("card", ground),
+            ("subtle", scheme.subtle),
+            ("track", scheme.track),
+            ("line", scheme.line),
+            ("critical", scheme.critical),
+        ];
+        let colors = colors.map(|(name, color)| (name.to_owned(), written_out(solid(color)))).into();
+        Self { dark: scheme.dark, still, size, colors }
+    }
+
     fn css(&self) -> String {
         let colors = self.colors.iter().filter(|(_, color)| is_color(color));
         let colors: String = colors.map(|(name, color)| format!("--{name}:{color};")).collect();
-        format!(":root{{color-scheme:{};font-size:{}px;{colors}}}", if self.dark { "dark" } else { "light" }, self.size)
+        let (scheme, hover) = if self.dark { ("dark", "--hover:1.15;") } else { ("light", "") };
+        format!(":root{{color-scheme:{scheme};font-size:{}px;{hover}{colors}}}", self.size)
     }
+}
+
+/// As CSS writes it, and as three.js and others read it.
+fn written_out(color: Rgba) -> String {
+    let [r, g, b, _] = color.0.map(|part| (part * 255.).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 fn is_color(text: &str) -> bool {
@@ -191,6 +227,21 @@ pub enum Said {
     Here {
         number: u64,
     },
+    /// What the pointer is over.
+    Under(Under),
+}
+
+/// What the pointer is over in a page.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Under {
+    /// As CSS calls it, such as `pointer`.
+    pub cursor: String,
+    /// Whether something there can be scrolled further up.
+    pub up: bool,
+    pub down: bool,
+    /// Whether the page does something of its own with the wheel, such as coming closer to a scene.
+    pub turns: bool,
 }
 
 /// Longer than this is nothing that a program has to say.
@@ -223,11 +274,12 @@ pub fn document(begin: &Begin) -> String {
         .collect();
     // An import map only counts before the first script that imports something.
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">\
+        "<!doctype html><html{}><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,user-scalable=no\">\
          <style>{faces}{}</style><style id=\"__theme\">{}</style>\
          <script type=\"importmap\">{}</script>\
          <script>({})({})</script></head><body>{}</body></html>",
+        if begin.is_tall { " class=\"as-tall-as-needed\"" } else { "" },
         include_str!("page.css"),
         begin.theme.css(),
         written(&json!({ "imports": imports })),
@@ -255,6 +307,12 @@ mod tests {
         assert!(matches!(said, Some(Said::Act { name, .. }) if name == "save"));
         assert_eq!(Said::read(r#"{"say":"open","address":"https://example.com"}"#), None);
         assert_eq!(Said::read("not even JSON"), None);
+    }
+
+    #[test]
+    fn colors_are_solid() {
+        let theme = Theme::new(&Scheme::usual(false), 14., false);
+        assert_eq!((&*theme.colors["accent"], &*theme.colors["text"]), ("#005fb8", "#1a1a1a"));
     }
 
     #[test]

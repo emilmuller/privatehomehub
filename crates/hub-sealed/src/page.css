@@ -7,5 +7,19 @@ body{font-family:Inter,system-ui,sans-serif;line-height:1.45;color:var(--text);o
 .as-tall-as-needed,.as-tall-as-needed body,.as-tall-as-needed #box{height:auto}
 canvas,svg,img,video{display:block;max-width:100%}
 button,input,select,textarea{font:inherit;color:inherit}
-input[type=range],input[type=checkbox],input[type=radio],progress{accent-color:var(--accent)}
+:where(button,select,input:not([type=range],[type=checkbox],[type=radio],[type=color]),textarea){
+  border:1px solid var(--line);border-radius:8px;background:var(--subtle);padding:.4em .85em;outline-offset:1px}
+:where(button){border-color:transparent;font-weight:500;cursor:pointer;transition:filter .1s,scale .1s}
+:where(button:hover:not(:disabled)){filter:brightness(var(--hover,.95))}
+:where(button:active:not(:disabled)){scale:.97}
+:where(button:disabled){opacity:.45;cursor:default}
+:where(:focus-visible){outline:2px solid var(--accent)}
+:where(canvas:focus-visible,[tabindex="-1"]:focus-visible){outline:none}
+input[type=checkbox],input[type=radio],progress{accent-color:var(--accent)}
+input[type=range]{appearance:none;height:20px;margin:0;background:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--track)}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:50%;
+  background:var(--accent);border:5px solid var(--card);box-shadow:0 0 0 1px var(--line),0 1px 4px #0003}
+input[type=range]::-webkit-slider-thumb{transition:border-width .1s}
+input[type=range]:hover::-webkit-slider-thumb{border-width:3px}
 input,textarea{user-select:text}

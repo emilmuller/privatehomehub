@@ -36,6 +36,7 @@ mod people;
 mod plans;
 mod post;
 mod previews;
+mod programs;
 mod projects;
 mod recorder;
 mod routes;
@@ -188,6 +189,7 @@ pub struct Shared {
     internet: Internet,
     engines: Engines,
     browsers: Browsers,
+    programs: programs::Programs,
     seal: Seal,
     home: Space,
     calendar_providers: hub_calendar::Providers,
@@ -398,6 +400,9 @@ struct Inner {
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let folder = setup.settings_file.parent().unwrap_or(Path::new("."));
+        // Tests run their web server on the same computer.
+        let reach = Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC };
+        let browsers = Browsers::new(setup.browser_folder, reach);
         let shared = Shared {
             era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
@@ -407,11 +412,8 @@ impl Agents {
             standins: Standins::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
-            browsers: Browsers::new(
-                setup.browser_folder,
-                // Tests run their web server on the same computer.
-                Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC },
-            ),
+            programs: programs::Programs::new(browsers.clone()),
+            browsers,
             journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,

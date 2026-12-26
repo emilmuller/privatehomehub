@@ -22,10 +22,13 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
     motion::Rise, open_dialog, page_column,
 };
+use hub_runner_ui::Runner;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, own, own::Pressed};
+use crate::{
+    design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, on_device::Told, own, own::Pressed,
+};
 
 type Answer = BoxFuture<'static, Result<Look, Error>>;
 
@@ -75,6 +78,12 @@ pub struct Live {
     pub(crate) drawings: HashMap<String, (String, Entity<Drawing>)>,
     /// How the designs in it look right now, by where they are.
     pub(crate) designs: HashMap<String, design::State>,
+    /// Programs that run on this device, by their names, and in which round each was drawn last.
+    pub(crate) runners: HashMap<String, (Entity<Runner>, u64)>,
+    /// Counts how often this was drawn, to forget what is not there any more.
+    pub(crate) round: u64,
+    /// What doesn't work in those programs, for the AI.
+    pub(crate) problems: Vec<String>,
     /// Somebody moves a slider. The hub is asked again once it has answered.
     slides: bool,
     /// What somebody said after it, when the conversation went on.
@@ -134,6 +143,9 @@ impl Live {
             own: HashMap::new(),
             drawings: HashMap::new(),
             designs: HashMap::new(),
+            runners: HashMap::new(),
+            round: 0,
+            problems: Vec::new(),
             slides: false,
             answer: None,
             is_picture: false,
@@ -207,12 +219,16 @@ impl Live {
         !self.look.ready().is_some_and(|look| look.may_share.contains(&shares.element))
     }
 
+    pub(crate) fn send(&self, touch: Touch, cx: &App) -> Task<Result<Look, Error>> {
+        let touch = Touch { on: self.program.on.clone(), ..touch };
+        online(cx, (self.program.touch)(Account::session(cx), touch))
+    }
+
     /// `always` is what they do not want to be asked about again.
     fn fetch(&mut self, act: Option<Doing>, always: Option<Uuid>, cx: &mut Context<Self>) -> Task<Outcome> {
         self.asked += 1;
         let (asked, acts) = (self.asked, act.is_some());
-        let touch = Touch { state: self.state.clone(), act, on: self.program.on.clone(), always, time_zone: None };
-        let answer = online(cx, (self.program.touch)(Account::session(cx), touch));
+        let answer = self.send(Touch { state: self.state.clone(), act, always, ..Touch::default() }, cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             if let Err(error) = &answer {
@@ -318,6 +334,24 @@ impl Live {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.press_and_tell(label, act, undo, values, Told::default(), window, cx);
+    }
+
+    /// The same for somebody who wants to know what came of it.
+    #[expect(clippy::too_many_arguments, reason = "all of it belongs to one press")]
+    pub(crate) fn press_and_tell(
+        &mut self,
+        label: Option<SharedString>,
+        act: &Act,
+        undo: Option<&Act>,
+        values: Map<String, Value>,
+        told: Told,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(act, Act::Run { .. }) {
+            told.tell(true, None);
+        }
         match act {
             Act::Run { action, with, confirm, of, shares } => {
                 let doing = Doing { action: action.clone(), with: with.clone(), values, of: of.clone() };
@@ -339,20 +373,22 @@ impl Live {
                     (question, Some(shares)) => {
                         let element = shares.element;
                         let then = move |always: bool, cx: &mut App| {
+                            let (doing, undo, told) = (doing.clone(), undo.clone(), told.clone());
                             let always = always.then_some(element);
-                            let _ = this.update(cx, |this, cx| this.do_it(doing.clone(), undo.clone(), always, cx));
+                            let _ = this.update(cx, |this, cx| this.do_it(doing, undo, always, told, cx));
                         };
                         let words = question.iter().chain([&shares.what]).cloned().collect::<Vec<_>>().join("\n\n");
                         Sure::ask_until_told(shares.title.clone(), words, shares.yes.clone(), then, window, cx);
                     }
                     (Some(question), None) => {
                         let then = move |cx: &mut App| {
-                            let _ = this.update(cx, |this, cx| this.do_it(doing.clone(), undo.clone(), None, cx));
+                            let (doing, undo, told) = (doing.clone(), undo.clone(), told.clone());
+                            let _ = this.update(cx, |this, cx| this.do_it(doing, undo, None, told, cx));
                         };
                         let label = label.unwrap_or_else(|| "Continue".into());
                         Sure::ask(label.clone(), question.clone(), label, "Cancel", then, window, cx);
                     }
-                    (None, None) => self.do_it(doing, undo, None, cx),
+                    (None, None) => self.do_it(doing, undo, None, told, cx),
                 }
             }
             Act::Set { to, forget } => {
@@ -386,10 +422,21 @@ impl Live {
         }
     }
 
-    fn do_it(&mut self, doing: Doing, undo: Option<Doing>, always: Option<Uuid>, cx: &mut Context<Self>) {
+    fn do_it(
+        &mut self,
+        doing: Doing,
+        undo: Option<Doing>,
+        always: Option<Uuid>,
+        told: Told,
+        cx: &mut Context<Self>,
+    ) {
         let answer = self.fetch(Some(doing), always, cx);
         cx.spawn(async move |this, cx| {
             let outcome = answer.await;
+            match &outcome {
+                Ok(words) => told.tell(true, words.as_ref()),
+                Err(trouble) => told.tell(false, Some(&trouble.words)),
+            }
             let _ = this.update(cx, |this, cx| match (outcome, undo) {
                 (Ok(words), Some(undo)) => {
                     let (touch, on) = (this.program.touch.clone(), this.program.on.clone());
@@ -509,7 +556,8 @@ impl Live {
 
     /// People do not have to know what is wrong, only that somebody can fix it.
     fn repair(&self) -> Option<impl IntoElement + use<>> {
-        let problem = self.broken.clone()?;
+        let on_device = (!self.problems.is_empty()).then(|| self.problems.join("\n"));
+        let problem = self.broken.clone().or(on_device)?;
         let (name, ask) = (self.program.name.clone(), self.program.ask.clone());
         let fix = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
             let words = format!("{name} has an error. Please fix it. The error is: {problem}");
@@ -558,6 +606,7 @@ impl Live {
 
 impl Render for Live {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.round += 1;
         let inside = match &self.look {
             Loaded::Ready(look) => {
                 let parts = look.parts.clone();
@@ -566,6 +615,7 @@ impl Render for Live {
             _ if self.broken.is_some() || self.program.room == Room::Added => div().into_any_element(),
             look => look.show(cx, |_| div().into_any_element()),
         };
+        self.sweep();
         let (repair, saying) = (self.repair(), self.saying(cx));
         match self.program.room {
             Room::Page => div()
