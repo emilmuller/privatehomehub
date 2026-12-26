@@ -6,7 +6,6 @@ use std::{
     path::Path,
 };
 
-use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Div, Pixels, SharedString, Task, Window};
 use hub_client::protocol::ai::{Computer, Freedom, computers::Ask};
 use hub_ui::{Beside, Button};

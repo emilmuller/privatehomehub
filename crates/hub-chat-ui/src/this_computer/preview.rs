@@ -27,7 +27,7 @@ use hub_ui::{
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use super::Hands;
+use super::{Hands, pages};
 use crate::watch::for_screen;
 
 /// A page is laid out anew once its pane keeps its size for so long, and not at every step while it glides.

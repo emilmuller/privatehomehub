@@ -87,6 +87,7 @@ pub struct Page {
     /// The command in the background whose output is in view.
     pub(crate) watched: Option<SharedString>,
     /// The pages that the AI makes on this computer.
+    #[cfg_attr(target_family = "wasm", expect(dead_code, reason = "there are none in a browser"))]
     pub(crate) previews: Previews,
     /// Something did not work, in words for the person.
     trouble: Option<SharedString>,

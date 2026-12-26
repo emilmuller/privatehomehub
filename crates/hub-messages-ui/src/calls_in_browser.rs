@@ -83,6 +83,7 @@ pub mod voice {
     }
 
     #[derive(Debug, Clone, Copy, PartialEq)]
+    #[expect(dead_code, reason = "a browser never begins one")]
     pub enum Recording {
         Starting,
         On { seconds: f32, level: f32 },
@@ -132,6 +133,7 @@ pub mod voice {
     }
 
     #[derive(Debug, Clone, Copy, PartialEq)]
+    #[expect(dead_code, reason = "a browser never begins one")]
     pub enum Playing {
         At(f32),
         Over(Option<Trouble>),
