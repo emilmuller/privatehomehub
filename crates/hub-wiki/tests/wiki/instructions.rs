@@ -157,7 +157,8 @@ async fn a_line_that_somebody_has_written_is_known_whatever_happens_to_it() {
 
     let doer = Doer::new(Some(EMIL), false);
     doer.does(home.withdraw(&emil(), now)).await.unwrap();
-    assert_eq!(home.who_ended(now).await.unwrap(), Some((doer.deed, false)));
+    let ended = home.who_ended(now).await.unwrap().unwrap();
+    assert_eq!((ended.change, ended.is_assistant), (Some(doer.deed), false));
     assert_eq!(home.who_ended(dinner).await.unwrap(), None);
     assert_eq!(own(&orders(EMIL).await), [(short.line, "Keep it short".to_owned())]);
     home.go_back(&emil(), short.page, 4).await.unwrap();

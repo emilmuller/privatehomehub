@@ -70,7 +70,7 @@ pub use check::{has_id, says};
 pub use data::{Data, OnPage, Viewing, Visit, Wrong};
 pub use files::{Brought, PageFile};
 pub use finds::{MEMOS, PAGES, add_to};
-pub use instructions::{FOLDER as INSTRUCTIONS, Order, Orders, Told, Topics};
+pub use instructions::{Ended, FOLDER as INSTRUCTIONS, Order, Orders, Told, Topics};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
 pub use mind::{InMind, Open};
 pub use overtaken::{Changed, Overtaken};

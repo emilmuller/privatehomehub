@@ -59,6 +59,14 @@ pub struct Told {
     pub noted: String,
 }
 
+/// How a line came to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct Ended {
+    /// The change in Activity. None if that has none, such as when somebody undoes another one.
+    pub change: Option<Uuid>,
+    pub is_assistant: bool,
+}
+
 /// A page on which somebody has written what they want.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Orders {
@@ -190,12 +198,14 @@ impl Wiki {
         Ok(orders.collect())
     }
 
-    /// The change in Activity that ended a line, and whether the assistant made it. Nothing if it is still there, or if the
-    /// hub did it by itself.
-    pub async fn who_ended(&self, line: Instruction) -> Result<Option<(Uuid, bool)>> {
-        let query =
-            "select e.change, e.is_assistant from edits e join lines l on l.page = e.page and l.gone_in = e.version
-                     where l.page = $1 and l.number = $2 and e.change is not null";
+    /// Who ended a line, and with which change in Activity. Nothing if it is still there.
+    pub async fn who_ended(&self, line: Instruction) -> Result<Option<Ended>> {
+        // Whoever does something again that was undone makes the same change once more.
+        let query = "select coalesce(e.change, again.change) as change, e.is_assistant
+            from lines l
+            join edits e on e.page = l.page and e.version = l.gone_in
+            left join edits again on again.page = e.page and again.redone_in = e.version
+            where l.page = $1 and l.number = $2 limit 1";
         let ended = sqlx::query_as(query).bind(line.page).bind(line.line as i32);
         Ok(ended.fetch_optional(&self.pool).await?)
     }

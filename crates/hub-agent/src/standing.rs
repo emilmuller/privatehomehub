@@ -17,7 +17,7 @@ use std::{
 use hub_changes::who_deletes;
 use hub_home::Doer;
 use hub_live::{Changed, Listening};
-use hub_postgres::trash::By;
+use hub_postgres::trash::{self, By};
 use hub_protocol::{
     Audience,
     wiki::{AppliesTo, Instruction, InstructionIn, Topic},
@@ -436,8 +436,8 @@ async fn ended_by(account: &Account, row: &Row, me: Me) -> anyhow::Result<By> {
         // They are not in the group any more.
         Err(_) => None,
     };
-    let (deed, by_assistant) = ended.unwrap_or_else(|| (Uuid::now_v7(), true));
-    Ok(By { deed, person: me.person, by_assistant })
+    let deed = ended.and_then(|ended| ended.change).unwrap_or_else(Uuid::now_v7);
+    Ok(By { deed, person: me.person, by_assistant: ended.is_none_or(|ended| ended.is_assistant) })
 }
 
 async fn line_is_gone(account: &Arc<Account>, row: &Row, me: Me) -> anyhow::Result<()> {
@@ -539,8 +539,8 @@ pub async fn done_by_tasks(account: &Account) -> sqlx::Result<HashSet<Instructio
 }
 
 impl Account {
-    /// Deletes a task, with the instruction that it comes from. Returns the change that restores both. None if there is no
-    /// such task.
+    /// Deletes a task, with the instruction that it comes from. Returns the change that restores both, also if the task is in
+    /// the trash already. None if there is no such task.
     pub async fn remove_task(self: &Arc<Self>, id: Uuid) -> anyhow::Result<Option<Uuid>> {
         let Some(me) = Me::of(self) else { return Ok(timer::unplan(self, id).await?.then(Doer::change)) };
         let _held = self.standing.lock().await;
@@ -559,7 +559,11 @@ impl Account {
             }
             let_go(self, row.id).await?;
         }
-        Ok(self.throw_task_away(id, by).await?.then_some(by.deed))
+        if self.throw_task_away(id, by).await? {
+            return Ok(Some(by.deed));
+        }
+        // It went with its line, or somebody was faster.
+        Ok(trash::deed_of(&self.books.pool, id).await?)
     }
 
     /// Somebody has written other words for a task, so they also stand among their instructions if it comes from there.
