@@ -1,0 +1,6 @@
+begin 1148,850,180,172
+after a selection 1148,850,180,172
+after Alt+F4 1148,850,180,172
+[2m2026-12-26T20:45:13.682917Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:32.563420Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:35.105309Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
