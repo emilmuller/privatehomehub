@@ -90,8 +90,15 @@ pub fn toggle_at<V: Render + 'static>(
                 cx.observe_window_activation(window, move |_, window, cx| {
                     if window.is_window_active() {
                         was_active.set(true);
-                    } else if was_active.get() && !stays(kind, cx) {
-                        close(kind, window, cx);
+                    } else if was_active.get() {
+                        let this = window.window_handle();
+                        // It takes a moment until the next window is in front.
+                        window.defer(cx, move |window, cx| {
+                            let is_ours = cx.active_window().is_some_and(|active| active != this);
+                            if is_ours || !stays(kind, cx) {
+                                close(kind, window, cx);
+                            }
+                        });
                     }
                 })
                 .detach();
@@ -173,7 +180,8 @@ fn is_open(kind: &'static str, cx: &mut App) -> bool {
     open.is_some_and(|open| cx.windows().contains(&open))
 }
 
-/// Leaves the one of this kind open when somebody clicks elsewhere. It needs a button to close it then.
+/// Leaves the one of this kind open when somebody goes to another program. It needs a button to close it then. Another
+/// window of the app takes its place as always.
 pub fn stay(kind: &'static str, cx: &mut App) {
     cx.default_global::<Open>().stay.insert(kind);
 }
