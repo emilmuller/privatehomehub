@@ -24,6 +24,9 @@ struct Args {
     letters: u64,
     #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/board/letters.txt"))]
     out: PathBuf,
+    /// Every letter is kept here as soon as it is written, so that nobody pays for it again if a later one fails.
+    #[arg(long, default_value = "target/letters")]
+    kept: PathBuf,
 }
 
 const PARAGRAPHS: usize = 14;
@@ -174,7 +177,18 @@ async fn main() -> anyhow::Result<()> {
         web_search: false,
         price: None,
     };
-    let letters = stream::iter(0..args.letters).map(|nr| write(&model, nr)).buffered(12);
+    std::fs::create_dir_all(&args.kept)?;
+    let (model, kept) = (&model, &args.kept);
+    let letters = stream::iter(0..args.letters).map(|nr| async move {
+        let file = kept.join(format!("{nr:03}.txt"));
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            return Ok((text, 0.));
+        }
+        let (text, cost) = write(model, nr).await?;
+        std::fs::write(&file, &text)?;
+        anyhow::Ok((text, cost))
+    });
+    let letters = letters.buffered(12);
     let (texts, costs): (Vec<String>, Vec<f64>) = letters.try_collect().await?;
     std::fs::write(&args.out, texts.join("\n\n=====\n\n") + "\n")?;
     println!("{} letters for ${:.3}", texts.len(), costs.iter().sum::<f64>());
@@ -210,6 +224,7 @@ async fn write(model: &Model, nr: u64) -> anyhow::Result<(String, f64)> {
         let text = ask(model, Effort::Low, &prompt, &mut cost).await?;
         let parts: Vec<_> = text.split("\n\n").map(|part| part.trim().replace('\n', " ")).collect();
         if parts.len() != PARAGRAPHS || parts.iter().any(|part| part.len() < 120) {
+            println!("letter {nr} again: {} paragraphs", parts.len());
             continue;
         }
         let text = parts.join("\n\n");
@@ -224,8 +239,9 @@ async fn write(model: &Model, nr: u64) -> anyhow::Result<(String, f64)> {
             println!("letter {nr} is written");
             return Ok((text, cost));
         }
+        println!("letter {nr} again: {}", verdict.replace('\n', " "));
     }
-    anyhow::bail!("letter {nr} did not become right in twelve tries")
+    anyhow::bail!("letter {nr} did not become right in twelve tries, which cost ${cost:.3}")
 }
 
 async fn ask(model: &Model, effort: Effort, prompt: &str, cost: &mut f64) -> anyhow::Result<String> {
@@ -233,7 +249,8 @@ async fn ask(model: &Model, effort: Effort, prompt: &str, cost: &mut f64) -> any
     let messages = [Message::user(prompt)];
     let mut tries = 0;
     loop {
-        let request = Request { messages: &messages, job: "writing letters", ..Request::default() };
+        let system = "You do exactly what the message asks for, and answer in plain English.";
+        let request = Request { system, messages: &messages, job: "writing letters", ..Request::default() };
         match Client::default().reply(&model, &request, |_| {}).await {
             Ok(reply) => {
                 *cost += hub_ai::cost(&model, reply.usage);
