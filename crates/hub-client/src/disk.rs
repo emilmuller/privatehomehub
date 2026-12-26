@@ -200,3 +200,7 @@ pub async fn fingerprint(file: &mut tokio::fs::File) -> std::io::Result<blake3::
         }
     }
 }
+
+pub(crate) async fn create_folder(path: &Path) -> Result<(), Error> {
+    Ok(tokio::fs::create_dir(path).await?)
+}

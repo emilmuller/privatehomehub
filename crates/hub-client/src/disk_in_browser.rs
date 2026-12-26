@@ -33,3 +33,7 @@ impl Session {
         no_disk()
     }
 }
+
+pub(crate) async fn create_folder(_: &Path) -> Result<(), Error> {
+    no_disk()
+}
