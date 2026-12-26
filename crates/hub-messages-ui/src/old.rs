@@ -20,13 +20,13 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, messages, progress_ring,
     pt, screen,
 };
+use hub_views::chat::{SAME_BREATH, first_name, is_only_emoji, is_same_day};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     MESSAGES,
     conversation::{FACE, aside},
-    rows::{SAME_BREATH, first_name, is_only_emoji, is_same_day},
     sent::Files,
 };
 
@@ -296,7 +296,7 @@ impl OldTalk {
             frame.text_emoji(pt(46.)).px(px(4.)).child(emoji)
         } else {
             let room = self.room;
-            let files = self.files.update(cx, |files, cx| files.of(&message.files, id, side, room, window, cx));
+            let files = self.files.update(cx, |files, cx| files.of(&message.files, &[], id, side, room, window, cx));
             self.writings.hug(bubble::room_for_words(room, &style));
             let words = (!message.text.trim().is_empty())
                 .then(|| self.writings.draw(id, &message.text, ink, side == Side::Mine, cx))

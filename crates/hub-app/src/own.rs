@@ -17,7 +17,8 @@ use crate::{Account, folder};
 /// Whoever left a moment ago may still be closing a file.
 const TRIES: usize = 5;
 
-fn folder_of(account: Uuid) -> Option<PathBuf> {
+/// The same for any account, for what is needed before somebody signs in.
+pub fn folder_of(account: Uuid) -> Option<PathBuf> {
     Some(folder()?.join("accounts").join(account.to_string()))
 }
 

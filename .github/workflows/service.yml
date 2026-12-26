@@ -118,9 +118,9 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo journalctl -u private-home-hub --no-pager | tail -50
-            sudo sh -c 'ls -la /var/lib/private-home-hub/data /opt/private-home-hub/bin; tail -n 300 /var/lib/private-home-hub/data/logs/*'
+            sudo sh -c 'ls -la /var/lib/private-home-hub/data /opt/private-home-hub/bin; tail -n 300 /var/lib/private-home-hub/data/logs/* /opt/private-home-hub/bin/update-hub/keeper*'
           else
             ls -la /c/ProgramData/PrivateHomeHub/data "/c/Program Files/Private Home Hub"
             sc.exe query PrivateHomeHub || true
-            tail -n 300 /c/ProgramData/PrivateHomeHub/data/logs/*
+            tail -n 300 /c/ProgramData/PrivateHomeHub/data/logs/* "/c/Program Files/Private Home Hub/update-hub"/keeper*
           fi

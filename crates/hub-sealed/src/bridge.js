@@ -46,7 +46,7 @@ begin => {
         };
     }
 
-    let { data, kept, theme } = begin;
+    let { data, files, kept, theme } = begin;
     const listeners = { data: [], theme: [] };
     const tell = (name, value) => {
         for (const listener of listeners[name]) {
@@ -72,7 +72,9 @@ begin => {
     globalThis.hub = Object.freeze({
         /// What the program was given. It can change while the program runs.
         get data() { return data; },
-        /// Calls this now, and again whenever the data is different.
+        /// The addresses of the photos and files that the program was given, in the same order.
+        get files() { return files; },
+        /// Calls this now, and again whenever the data or the files are different.
         on_data(listener) {
             listeners.data.push(listener);
             listener(data);
@@ -111,7 +113,7 @@ begin => {
     Object.defineProperty(globalThis, '__hear', {
         value(what) {
             if (what.tell === 'data') {
-                data = what.data;
+                ({ data, files } = what);
                 tell('data', data);
             } else if (what.tell === 'theme') {
                 theme = what.theme;

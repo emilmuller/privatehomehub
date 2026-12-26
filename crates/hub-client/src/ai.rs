@@ -3,14 +3,16 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
-        AutonomySettings, BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation,
-        ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround,
-        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
-        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
+        AiEffort, AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
+        AutonomySettings, BeginSignIn, Begun, ChatStep, ChooseEffort, ChooseForUse, ChooseModel, Content, Conversation,
+        ConversationChange, ConversationDetails, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee,
+        LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
+        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling, SetHandling},
     },
+    changes::DeletedBy,
+    data::ChatCopy,
     notices::Thing,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
@@ -57,6 +59,11 @@ impl Ai {
     /// Chooses the model for everything the AI does for this person. The default one when there is no name.
     pub async fn choose_model(&self, model: Option<String>) -> Result<(), Error> {
         self.with(Method::PUT, "/model", &ChooseModel { model }).await
+    }
+
+    /// Chooses how hard the AI thinks about what this person says. The usual effort of each model when there is none.
+    pub async fn choose_effort(&self, effort: Option<AiEffort>) -> Result<(), Error> {
+        self.with(Method::PUT, "/effort", &ChooseEffort { effort }).await
     }
 
     pub async fn status(&self) -> Result<AiStatus, Error> {
@@ -130,6 +137,21 @@ impl Ai {
     /// Newest first, with tasks and helpers.
     pub async fn conversations(&self) -> Result<Vec<Conversation>, Error> {
         self.get("/conversations").await
+    }
+
+    /// All that somebody may want to keep, the oldest first, without helpers.
+    pub async fn all_conversations(&self) -> Result<Vec<Conversation>, Error> {
+        self.get("/conversations/all").await
+    }
+
+    /// Everything in a chat, for another hub.
+    pub async fn copy_conversation(&self, id: Uuid) -> Result<ChatCopy, Error> {
+        self.get(&format!("/conversations/{id}/copy")).await
+    }
+
+    /// Whether the chat was new here.
+    pub async fn bring_conversation(&self, copy: &ChatCopy) -> Result<bool, Error> {
+        self.post("/conversations/bring", copy).await
     }
 
     pub async fn conversation(&self, id: Uuid) -> Result<ConversationDetails, Error> {
@@ -213,7 +235,8 @@ impl Ai {
         self.with(Method::PATCH, &format!("/conversations/{id}"), change).await
     }
 
-    pub async fn delete(&self, id: Uuid) -> Result<(), Error> {
+    /// Undoing the change that comes back restores it.
+    pub async fn delete(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/conversations/{id}"), &()).await
     }
 
@@ -247,7 +270,8 @@ impl Ai {
     }
 
     /// Its conversations stay, and so does everything that belonged to it.
-    pub async fn remove_project(&self, id: Uuid) -> Result<(), Error> {
+    /// Undoing the change that comes back restores it.
+    pub async fn remove_project(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/projects/{id}"), &()).await
     }
 
@@ -273,6 +297,11 @@ impl Ai {
     /// Returns the messages the AI had not seen yet.
     pub async fn stop(&self, conversation: Uuid) -> Result<Vec<Queued>, Error> {
         self.post(&format!("/conversations/{conversation}/stop"), &()).await
+    }
+
+    /// The helpers of a conversation, the first one first.
+    pub async fn helpers(&self, conversation: Uuid) -> Result<Vec<Helper>, Error> {
+        self.get(&format!("/conversations/{conversation}/helpers")).await
     }
 
     /// Lets the AI go on after a problem or after it was stopped.

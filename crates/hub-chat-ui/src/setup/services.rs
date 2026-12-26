@@ -6,9 +6,9 @@ use hub_accounts_ui::service_tile;
 use hub_app::{Account, online, words::capital};
 use hub_client::protocol::ai::{Absence, AiProvider, AiSettings};
 use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, in_order, menu, row};
+use hub_views::models;
 
 use super::{Place, Setup, heading, models::in_words};
-use crate::offers;
 
 /// What can be done with one of them.
 enum Do {
@@ -140,6 +140,6 @@ fn remove(settings: &mut AiSettings, provider: &AiProvider) {
         .filter(|model| model.provider == provider.name)
         .map(|model| model.name.clone())
         .collect();
-    names.iter().for_each(|name| offers::remove(settings, name));
+    names.iter().for_each(|name| models::remove(settings, name));
     settings.providers.retain(|other| other.name != provider.name);
 }

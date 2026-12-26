@@ -9,20 +9,18 @@ use gpui_kit::{
     relative,
 };
 use hub_app::{
-    Account, did_not_work, failure, online,
+    Account, can_restore, did_not_work, failure, online,
     tint::Tint,
     words::{ago, and, capital},
 };
 use hub_client::{
     Topic,
-    protocol::{ChangeNote, Note, NoteEnd, NoteStays, Post, WallPhoto},
+    protocol::{ChangeNote, Note, NoteEnd, NoteStays, Post, WallPhoto, changes::DeletedBy},
 };
 use hub_elements_ui::written::Writings;
 use hub_files_ui::{Room, Shelf, Shot, show_photos};
 use hub_talk_ui::Conversation;
-use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, Sure, menu, smooth,
-};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, Sure, menu, smooth};
 
 use crate::{
     audience::{Friends, in_words},
@@ -139,28 +137,23 @@ impl PostCard {
         &self.post
     }
 
-    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let act = move |cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                let (session, id) = (Account::session(cx), this.post.id);
-                let answer = online(cx, async move { session.delete_post(id).await });
-                this.trouble = None;
-                cx.spawn(async move |this, cx| {
-                    // Once it is gone, the page hears of it like everybody else.
-                    if let Err(error) = answer.await {
-                        let _ = this.update(cx, |this, cx| {
-                            this.trouble = Some(failure(&error, cx));
-                            cx.notify();
-                        });
-                    }
-                })
-                .detach();
-            });
-        };
-        let photos = if self.shots.is_empty() { "" } else { " The photos stay in your library." };
-        let words = format!("This deletes the post and its comments for everyone.{photos}");
-        Sure::ask("Delete this post?", words, "Delete", "Cancel", act, window, cx);
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        let (session, id) = (Account::session(cx), self.post.id);
+        let answer = online(cx, async move { session.delete_post(id).await });
+        self.trouble = None;
+        cx.spawn(async move |this, cx| {
+            // Once it is gone, the page hears of it like everybody else.
+            match answer.await {
+                Ok(DeletedBy { change }) => cx.update(|cx| can_restore("Post deleted", change, cx)),
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.trouble = Some(failure(&error, cx));
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     /// What somebody can do with this post. Only what is about the post itself, so nothing for those of other homes.
@@ -184,7 +177,7 @@ impl PostCard {
             let _ = this.update(cx, |this, cx| match index + others {
                 0 => Composer::change(this.post.clone(), window, cx),
                 1 => this.add_to_wall(window, cx),
-                _ => this.delete(window, cx),
+                _ => this.delete(cx),
             });
         };
         Some((options, Rc::new(run)))
