@@ -139,12 +139,13 @@ pub struct Part {
     pub enter: Option<fn(&mut Window, &mut App)>,
     /// What stands above it there. See [`hub_ui::place`].
     pub title: &'static str,
+    pub administrators_only: bool,
 }
 
 impl Part {
     /// One that is in view as soon as the page is.
     pub const fn of(name: &'static str, icon: Icon) -> Self {
-        Self { name, icon, enter: None, title: name }
+        Self { name, icon, enter: None, title: name, administrators_only: false }
     }
 
     /// Where the page calls it something else than what most people look for.
@@ -155,6 +156,12 @@ impl Part {
 
     pub const fn entered(mut self, enter: fn(&mut Window, &mut App)) -> Self {
         self.enter = Some(enter);
+        self
+    }
+
+    /// Only for whoever takes care of the hub, on a page that everybody has.
+    pub const fn for_administrators(mut self) -> Self {
+        self.administrators_only = true;
         self
     }
 }
@@ -316,6 +323,11 @@ impl Section {
     pub fn is_for_me(&self, cx: &App) -> bool {
         self.possible && (!self.administrators_only || cx.global::<Account>().me.role.is_in_charge())
     }
+
+    /// The [`parts`](Self::parts) that somebody can go to, who takes care of the hub or not.
+    pub fn parts_for(&self, is_in_charge: bool) -> impl Iterator<Item = &'static Part> + use<> {
+        self.parts.iter().filter(move |part| is_in_charge || !part.administrators_only)
+    }
 }
 
 /// Where somebody can ask to go.
@@ -451,6 +463,12 @@ pub const BRING: &str = "bring";
 
 /// The [`Section::id`] of the page where people decide what the assistant may do, see [`offer_access`].
 pub const ASSISTANT_MAY: &str = "assistant-mind";
+
+/// The [`Section::id`] of the page with all AI models, and its [`Part`]s that say which model does what, for everyone at
+/// home and for whoever looks.
+pub const AI_MODELS: &str = "ai-models";
+pub const MODELS_BY_TASK: &str = "Models by task";
+pub const OWN_MODELS_BY_TASK: &str = "Your models by task";
 
 /// The [`Section::id`] of the page with everybody, and its [`Part`] that asks whom somebody wants to add.
 pub const PEOPLE: &str = "people";
