@@ -10,3 +10,4 @@
 18:19:58 did 7-browser.ps1: 0
 18:21:29 did 8-allow.ps1: 0
 18:38:50 did 9-build.sh: 0
+18:41:29 did 10-start.ps1: 0
