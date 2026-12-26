@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use hub_index::{Audience as Shelf, Touch, gone};
 use hub_protocol::{
     ChangeNote, DAYS_NOTES_ARE_KEPT, LONGEST_NOTE, MOST_NOTES, NewNote, NoteEnd, NoteStays, POSTS, Post, Wall,
     free_paper,
@@ -18,7 +19,7 @@ use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
 
-use crate::{Posts, PostsError, Result, Row, checked, posts, title};
+use crate::{Posts, PostsError, Result, Row, checked, posts, title, touched};
 
 /// How often the hub looks at the wall if nothing on it ends sooner. The clock of a computer can be set, or it slept.
 const ROUND: Duration = Duration::from_secs(15 * 60);
@@ -119,6 +120,7 @@ impl Posts {
         .bind(chosen_by)
         .execute(&self.0.pool)
         .await?;
+        touched(id, Touch::Added);
         self.wall_is_different();
         self.post(me, id).await
     }
@@ -168,6 +170,7 @@ impl Posts {
                 .execute(&self.0.pool)
                 .await?;
         }
+        touched(id, Touch::Changed);
         self.wall_is_different();
         self.post(me, id).await
     }
@@ -184,8 +187,12 @@ impl Posts {
         .bind(person.name)
         .execute(&self.0.pool)
         .await?;
-        if done.rows_affected() == 0 && self.post(me, id).await?.note.is_none() {
+        let note = self.post(me, id).await?;
+        if note.note.is_none() {
             return Err(PostsError::NotFound);
+        }
+        if done.rows_affected() > 0 {
+            gone(POSTS, id, ("note", &title(&note.text)), Some(Shelf::Home));
         }
         Ok(())
     }
@@ -227,6 +234,7 @@ impl Posts {
                     .await?;
             }
         }
+        touched(id, Touch::Changed);
         self.wall_is_different();
         self.post(me, id).await
     }

@@ -13,7 +13,7 @@ use hub_client::{
     protocol::{
         Audience, ChangeFile, ChangeNote, ChangePost, Changed, Destination, NewNote, NewPost, Note, NoteEnd, NoteStays,
         Post, PreviewSize, ProblemCode,
-        search::{Find, Found},
+        search::{Find, Found, Named},
     },
 };
 use uuid::Uuid;
@@ -375,6 +375,10 @@ async fn posts_for_friends() {
     emil.change_post(post.id, &both).await.unwrap();
     let late = until("the post in the third home", || async { nils.posts(20).await.unwrap().posts.into_iter().next() });
     let late = late.await;
+    // The sign on a post says the same as the post itself.
+    let mut seen_in = emil.standing(&[Named::post(post.id)]).await.unwrap().remove(0).homes;
+    seen_in.sort_by_key(|home| *home != kari_home);
+    assert_eq!(seen_in, [kari_home, nils_home]);
     assert!(late.talk.comments.is_empty() && late.talk.hearts.is_empty());
     nils.add_comment(Topic::Post(late.id), "Hello from us").await.unwrap();
     let who = until("words of someone Kari does not know", || async {

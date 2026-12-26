@@ -30,7 +30,7 @@ use futures::future::BoxFuture;
 use hub_files::Files;
 use hub_home::Home;
 use hub_homes::{Homes, Share};
-use hub_index::Index;
+use hub_index::{Audience as Shelf, Index, Touch, gone};
 use hub_live::{Live, To};
 use hub_protocol::{
     Audience, ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, Note, NoteEnd, POSTS, Post, Posts as Page,
@@ -201,6 +201,11 @@ pub(crate) fn title(text: &str) -> String {
     let cut: String = line.chars().take(LONGEST).collect();
     let whole_words = cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words);
     format!("{}…", whole_words.trim_end_matches([',', '.', ' ']))
+}
+
+/// Says what happened to a post or a note. What the assistant did is under its answer then.
+fn touched(id: Uuid, how: Touch) {
+    hub_index::touched(POSTS, id, how, Some(Shelf::Home));
 }
 
 fn checked(text: &str) -> Result<String> {
@@ -398,6 +403,7 @@ impl Posts {
             .await?;
         self.share_with(me, id, &text, &new.homes).await?;
         self.0.entities_behind.notify_one();
+        touched(id, Touch::Added);
         self.post(me, id).await
     }
 
@@ -445,6 +451,7 @@ impl Posts {
             self.share_with(me, id, &text, &homes).await?;
             self.0.live.tell(To::Everyone, POSTS);
         }
+        touched(id, Touch::Changed);
         self.post(me, id).await
     }
 
@@ -476,7 +483,13 @@ impl Posts {
 
     async fn erase(&self, id: Uuid) -> Result<()> {
         self.0.homes.stop_sharing_everywhere(POSTS, &id.to_string()).await?;
-        sqlx::query("delete from posts where id = $1").bind(id).execute(&self.0.pool).await?;
+        let was: Option<(String, bool)> = sqlx::query_as("delete from posts where id = $1 returning text, is_note")
+            .bind(id)
+            .fetch_optional(&self.0.pool)
+            .await?;
+        if let Some((text, is_note)) = was {
+            gone(POSTS, id, (if is_note { "note" } else { "post" }, &title(&text)), Some(Shelf::Home));
+        }
         self.0.files.take_apart(id).await?;
         self.0.entities_behind.notify_one();
         Ok(())

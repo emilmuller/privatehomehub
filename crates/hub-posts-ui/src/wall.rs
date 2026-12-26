@@ -10,8 +10,8 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, Pixels, Role, SharedString, Size,
     Subscription, Window, black, div, px, relative, size, white,
 };
-use hub_app::tint::Tint;
-use hub_client::protocol::Post;
+use hub_app::{AccessChip, Fact, tint::Tint};
+use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
     ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high, page_width,
@@ -210,7 +210,8 @@ impl WallView {
                     )
                     .into_any_element()
             }
-            State::Arrived(_) => div().into_any_element(),
+            // Only what other homes would see is held.
+            State::Checks | State::Held | State::Arrived(_) => div().into_any_element(),
         }
     }
 
@@ -218,6 +219,12 @@ impl WallView {
         let style = cx.style();
         let history = Button::icon_only("history", Icon::History, "Note history").kind(Kind::Subtle);
         let new = Button::new("new-note", "New note").icon(Icon::Add).kind(Kind::Subtle);
+        let facts = [
+            Fact::new(Icon::Named("homes"), "Connected homes can't see notes."),
+            Fact::new(Icon::History, format!("Removed notes are in the note history for {DAYS_NOTES_ARE_KEPT} days.")),
+            Fact::in_the_database(),
+        ];
+        let access = AccessChip::of("wall-access", Audience::Home, "", facts);
         div()
             .flex()
             .items_center()
@@ -225,6 +232,7 @@ impl WallView {
             .pl(px(4.))
             .child(div().text_subtitle(&style).child("Wall"))
             .when(count > 0, |this| this.child(div().text_caption(&style).child(count.to_string())))
+            .child(access.plain())
             .child(div().flex_1())
             .child(history.on_click(|_, window, cx| history::open(window, cx)))
             .child(new.on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::New))))
