@@ -1,0 +1,24 @@
+{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe 
+{F38BF404-1D43-42F2-9305-67DE0B28FC23}\AzureArcSetup\Systray\AzureArcSysTray.exe 1
+C:\Users\runneradmin\AppData\Local\Programs\PrivateHomeHub\homehub.exe 
+{F38BF404-1D43-42F2-9305-67DE0B28FC23}\explorer.exe 
+{6D809377-6AF0-444B-8957-A3773F02200E}\Microsoft SDKs\Service Fabric\Tools\ServiceFabricLocalClusterManager\ServiceFabricLocalClusterManager.exe 
+field and buttons
+field: 1556 1040 1732 1072
+594-639 Start (StartButton)
+641-861 Search (SearchButton)
+863-907 Task View (TaskViewButton)
+907-951 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+951-995 Microsoft Edge pinned (Appid: MSEdge)
+995-1175 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x2014c)
+1175-1327 Private Home Hub - 1 running window (Window: 0x402ea)
+1742-1774 Show Hidden Icons (SystemTrayIcon)
+1774-1802 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1802-1830 Volume No audio device is installed (SystemTrayIcon)
+1830-1908 Clock 11:09 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
