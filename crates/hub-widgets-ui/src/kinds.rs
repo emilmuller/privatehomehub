@@ -1,17 +1,26 @@
-//! What a widget can show, and how large.
+//! What a widget can show, and how large. This is the only list of them: the desktop, Home and the start window have the
+//! same ones, and the hub chooses among them, see [`Kind::of_thing`].
 
 use gpui_kit::{App, Pixels, SharedString, size};
-use hub_app::OnDesktop;
+use hub_app::{OnDesktop, keep};
 use hub_client::protocol::{
     Audience,
+    front::{HomeKind, HomeSize, HomeThing},
     screens::{Screen, Widget},
 };
+use hub_day_ui::Today;
+use hub_files_ui::PhotoOfTheDay;
+use hub_posts_ui::WallWidget;
 use hub_screens_ui::{Brought, Screens};
-use hub_ui::{Icon, high};
+use hub_ui::{Icon, high, on_desktop::has_place};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::places::GAP;
+
+/// How high all widgets are on Home: three rows of two lines each.
+pub const HIGH_ON_HOME: f32 = 188.;
 
 /// A new one is drawn in `face`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -52,6 +61,29 @@ impl Extent {
             Self::Medium => "Medium",
             Self::Large => "Large",
         }
+    }
+
+    /// What the hub calls it.
+    pub fn on_home(self) -> HomeSize {
+        match self {
+            Self::Small => HomeSize::Small,
+            Self::Medium => HomeSize::Medium,
+            Self::Large => HomeSize::Large,
+        }
+    }
+
+    /// How large somebody sees it before they choose it. On Home, all of them are equally high, and the row decides how
+    /// wide exactly.
+    pub fn sample(self, cx: &App) -> gpui_kit::Size<Pixels> {
+        if has_place(cx) {
+            return self.room();
+        }
+        let wide = match self {
+            Self::Small => 188.,
+            Self::Medium => 290.,
+            Self::Large => 440.,
+        };
+        size(high(wide), high(HIGH_ON_HOME))
     }
 
     /// Two small ones with the gap between them are as wide as a medium one, and two medium ones as high as a large one.
@@ -99,6 +131,60 @@ impl Kind {
             OnDesktop::Wall => Self::Wall,
             OnDesktop::Program { screen, id } => Self::Brought { screen: *screen, id: id.clone().into() },
             OnDesktop::Glance(screen) => Self::Screen(*screen),
+        }
+    }
+
+    /// The one that shows what the hub has chosen for Home. None for what is no widget, such as the background.
+    pub fn of_thing(thing: &HomeThing) -> Option<Self> {
+        Some(match thing.kind {
+            HomeKind::Day => Self::Today,
+            HomeKind::Upcoming => Self::Events,
+            HomeKind::Schedule => Self::Schedule,
+            HomeKind::Weather => Self::Weather,
+            HomeKind::House => Self::House,
+            HomeKind::Photo => Self::Photo,
+            HomeKind::Notice => Self::Attention,
+            HomeKind::Wall => Self::Wall,
+            HomeKind::Screen => match thing.widget()? {
+                (screen, Some(id)) => Self::Brought { screen, id: id.to_owned().into() },
+                (screen, None) => Self::Screen(screen),
+            },
+            HomeKind::Background | HomeKind::Other => return None,
+        })
+    }
+
+    /// What the hub knows it as when it chooses. None for what it never leaves out, and for what shows its choice.
+    pub fn thing(&self) -> Option<HomeThing> {
+        Some(match self {
+            Self::Today => HomeKind::Day.into(),
+            Self::Events => HomeKind::Upcoming.into(),
+            Self::Schedule => HomeKind::Schedule.into(),
+            Self::Weather => HomeKind::Weather.into(),
+            Self::House => HomeKind::House.into(),
+            Self::Photo => HomeKind::Photo.into(),
+            Self::Wall => HomeKind::Wall.into(),
+            Self::Brought { screen, id } => HomeThing::of_widget(*screen, id),
+            Self::Screen(screen) => HomeThing::new(HomeKind::Screen, screen),
+            Self::Attention | Self::ForYou => return None,
+        })
+    }
+
+    /// Whether there is anything to see in it right now.
+    pub fn has_something(&self, cx: &mut App) -> bool {
+        let photo = (*self == Self::Photo).then(|| keep(cx, PhotoOfTheDay::new));
+        let (today, screens) = (Today::of(cx), Screens::all(cx));
+        match self {
+            Self::Events => today.read(cx).everybody().read(cx).is_known(),
+            Self::Weather => today.read(cx).forecast().is_some_and(|forecast| forecast.at(Timestamp::now()).is_some()),
+            Self::Attention => !today.read(cx).for_all_eyes().is_empty(),
+            Self::Schedule => !today.read(cx).people(cx).is_empty(),
+            Self::Photo => photo.is_some_and(|photo| photo.read(cx).words().is_some()),
+            Self::House => hub_house_ui::has_devices(cx),
+            Self::Wall => WallWidget::has_notes(cx),
+            Self::Screen(id) => screens.read(cx).glances().iter().any(|(screen, _)| screen.id == *id),
+            Self::Brought { screen, id } => Brought::all(cx).read(cx).get(*screen, id).is_some(),
+            Self::Today => true,
+            Self::ForYou => false,
         }
     }
 

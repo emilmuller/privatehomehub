@@ -1425,7 +1425,7 @@ impl Transcript {
         let list = (openness > 0.).then(|| {
             let all: Vec<AnyElement> = match steps {
                 // Its name stands there already.
-                [step] if self.has_more(step) => {
+                [step] if step.has_more(self.within.is_some()) => {
                     let details = self.details((false, number, 0), index, step, window, cx);
                     let details = smooth("step-more").children(details);
                     vec![div().w_full().pl(px(26.)).pb(px(8.)).child(details).into_any_element()]
@@ -1479,16 +1479,6 @@ impl Transcript {
             this.update(cx, |_, cx| cx.notify())
         })
         .detach();
-    }
-
-    fn has_more(&self, step: &Step) -> bool {
-        let is_known = !(step.input.is_empty()
-            && step.output.is_empty()
-            && step.changes.is_empty()
-            && step.sent.is_empty()
-            && step.record.acts.is_empty());
-        // In a chat, what is behind a step comes when somebody wants to see it.
-        step.kind != StepKind::Thinking && (is_known || (self.within.is_some() && !step.call.is_empty()))
     }
 
     /// What went into a step and what came out. Nothing while that is on its way.
@@ -1667,7 +1657,7 @@ impl Transcript {
             Fold::Asked(_) => (false, index, 0),
         };
         let is_open = self.opened.contains(&fold);
-        let has_more = self.has_more(step);
+        let has_more = step.has_more(self.within.is_some());
         let facts = match step.state {
             StepState::Running => did::running(step.began, Timestamp::now()),
             _ => did::facts(&[step]),
@@ -2385,7 +2375,7 @@ fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> 
     facts.push(match &sign_in.reader {
         Some(who) => {
             let words = format!("{who} reads the pages that your assistant opens there.");
-            let how = "To use an AI at home instead, go to Settings > Assistant > Websites.";
+            let how = "To use an AI at home instead, go to Settings > Connections.";
             (Icon::Eye, if has_home { format!("{words} {how}").into() } else { words.into() })
         }
         None => (Icon::Home, "An AI at home reads the pages, so they don't leave your home.".into()),

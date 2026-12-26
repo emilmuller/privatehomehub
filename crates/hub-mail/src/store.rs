@@ -38,6 +38,8 @@ use crate::{
 
 /// How many conversations come at once.
 const PAGE: i64 = 60;
+/// Mails from one address that somebody marks as unread again. Once or twice can be chance.
+const OFTEN: i64 = 3;
 /// How many new mails are told about at once.
 const MOST_NEWS: i64 = 20;
 /// A promise that the service did not keep by then is forgotten, in minutes.
@@ -1373,12 +1375,22 @@ impl Store {
         Ok(sqlx::query_scalar("select id from mails where is_read_by_ai and not seen").fetch_all(&self.pool).await?)
     }
 
-    pub async fn is_unread_again(&self, mails: &[Uuid]) -> Result<()> {
-        sqlx::query("update mails set is_read_by_ai = false where id = any($1) and not seen")
-            .bind(mails)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+    /// Notes that somebody wants to have these unread. Returns the mailboxes and addresses for which they have wanted that
+    /// [`OFTEN`] by now, and more often than not.
+    pub async fn is_unread_again(&self, mails: &[Uuid]) -> Result<Vec<(Uuid, String)>> {
+        let query = "update mails set is_read_by_ai = false, unread_again_at = now() where id = any($1) and not seen";
+        sqlx::query(query).bind(mails).execute(&self.pool).await?;
+        Ok(sqlx::query_as(
+            "select m.mailbox, lower(m.sender ->> 'address') as address from mails m
+             where (m.mailbox, lower(m.sender ->> 'address')) in (
+                 select mailbox, lower(sender ->> 'address') from mails where id = any($1))
+             group by 1, 2
+             having count(m.unread_again_at) >= greatest($2, count(*) filter (where m.is_read_by_ai))",
+        )
+        .bind(mails)
+        .bind(OFTEN)
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     /// The mailboxes that have mail to delete permanently.

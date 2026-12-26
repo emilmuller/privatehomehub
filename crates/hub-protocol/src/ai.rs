@@ -1764,52 +1764,6 @@ pub struct InView {
     pub conversation: Option<Uuid>,
 }
 
-/// Something the AI remembers about a person across conversations.
-/// How the AI does something, or how it behaves. It writes and improves its skills by itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Skill {
-    #[serde(flatten)]
-    pub name: SkillName,
-    /// When it is useful, in one sentence.
-    pub about: String,
-    /// Markdown.
-    pub text: String,
-    /// Always in the AI's mind instead of being looked up.
-    pub always: bool,
-    pub changed_at: Timestamp,
-}
-
-/// Which skill is meant. Skills with the same name can exist beside each other.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillName {
-    pub name: String,
-    /// For everyone in the household. Otherwise only for this person.
-    pub shared: bool,
-    /// Contains something the AI only learned from private data. It is not used in conversations that could tell others.
-    #[serde(default)]
-    pub private: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillVersion {
-    pub id: Uuid,
-    /// It was removed at this point.
-    pub removed: bool,
-    /// What was changed and where it comes from.
-    pub why: String,
-    /// The conversation in which the AI learned it, if whoever asks can open it.
-    #[serde(default)]
-    pub learned_in: Option<Uuid>,
-    pub skill: Skill,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillGoBack {
-    #[serde(flatten)]
-    pub skill: SkillName,
-    pub version: Uuid,
-}
-
 /// Something the person allowed for good.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Permission {
@@ -1888,7 +1842,6 @@ pub enum AiEvent {
     /// Something came in that the assistant handles, or it has done something about it, see [`handling`].
     HandlingChanged,
     IdeasChanged,
-    SkillsChanged,
     /// What this person has of a project is different, such as its folder. What everybody has of it is a topic of
     /// [`Changed`](crate::Changed).
     ProjectsChanged,

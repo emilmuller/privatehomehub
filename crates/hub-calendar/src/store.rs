@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use hub_colors::Hue;
 use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
-use hub_home::{Home, HomeConnection, Part, Preview};
+use hub_home::{Home, HomeConnection, Part, Preview, made_by};
 use hub_postgres::{quote_name, quote_text};
 use hub_protocol::{
     Audience,
@@ -295,7 +295,7 @@ impl Store {
         /// Only one at a time, so that nobody sees half of it.
         static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         home.needs(NEEDED);
-        home.brings(&["offered_calendars"]);
+        home.brings(DONE, || made_by(sqlx::migrate!().iter().map(|migration| migration.sql.as_str())));
         let store = Self { home, audience };
         Preview::none(async {
             if !store.is_ready().await? {

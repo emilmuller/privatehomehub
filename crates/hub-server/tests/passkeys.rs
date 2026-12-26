@@ -7,7 +7,7 @@ use std::sync::Arc;
 use common::{TestHub, family, form, owner};
 use hub_client::{
     Error, Hub, Session,
-    passkey::{self, Answer, Ask, Authenticator, Created, New, pretend::Pretend},
+    passkey::{self, Answer, Ask, Authenticator, Created, Kept, New, pretend::Pretend},
 };
 use hub_server::{Config, Maintenance};
 use uuid::Uuid;
@@ -99,6 +99,34 @@ async fn several_people_on_one_computer() {
     hub.running.stop().await.unwrap();
 }
 
+/// Among passkeys all homes have the same name, and one person may have an account at several.
+#[tokio::test]
+async fn two_homes_on_one_computer() {
+    let (hub, another) = (TestHub::start().await, TestHub::start().await);
+    let (session, session_there) = (owner(&hub).await, owner(&another).await);
+    let found = found(&hub).await;
+    let (me, keeper) = (person(&session).await, Arc::new(Pretend::default()));
+    let here = [(me, session.save().locked())];
+    let come = found.sign_in_with_passkey(keeper.clone(), &here, Some(me)).await;
+    assert!(matches!(come, Err(Error::NoPasskeyHere)), "{:?}", come.err());
+
+    // The one for the other home is not offered to somebody that this device knows, whether they have one or not.
+    let of_another = session_there.add_passkey(keeper.clone()).await.unwrap();
+    let come = found.sign_in_with_passkey(keeper.clone(), &here, Some(me)).await;
+    assert!(matches!(come, Err(Error::NoPasskeyHere)), "{:?}", come.err());
+    session.add_passkey(keeper.clone()).await.unwrap();
+    session_there.remove_passkey(&of_another, Some(keeper.clone())).await.unwrap();
+    session_there.add_passkey(keeper.clone()).await.unwrap();
+    assert!(!here[0].1.has_passkey());
+    let back = found.sign_in_with_passkey(keeper.clone(), &here, Some(me)).await.unwrap();
+    assert_eq!(person(&back).await, me);
+
+    // Whoever is new here picks one, and the hub says no to the wrong one.
+    assert!(matches!(found.sign_in_with_passkey(keeper, &[], None).await, Err(Error::NoPasskey)));
+    hub.running.stop().await.unwrap();
+    another.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn passkeys_that_are_not_wanted_any_more() {
     let hub = TestHub::start().await;
@@ -147,6 +175,10 @@ impl Authenticator for Liar {
         Ok(answer)
     }
 
+    fn kept(&self, rp_id: &str) -> Option<Vec<Kept>> {
+        self.0.kept(rp_id)
+    }
+
     fn forget(&self, _: &[u8]) {}
 }
 
@@ -162,6 +194,10 @@ impl Authenticator for Relay {
         let mut data: serde_json::Value = serde_json::from_slice(ask.client_data).unwrap();
         data["origin"] = "https://another.emilmuller.github.io".into();
         self.0.ask(&Ask { client_data: data.to_string().as_bytes(), ..*ask })
+    }
+
+    fn kept(&self, rp_id: &str) -> Option<Vec<Kept>> {
+        self.0.kept(rp_id)
     }
 
     fn forget(&self, _: &[u8]) {}

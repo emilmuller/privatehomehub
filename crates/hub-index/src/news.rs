@@ -34,14 +34,14 @@ pub enum How {
 
 impl Change {
     /// What happens to a thing when it is put on this shelf. Ask before it is.
-    pub(crate) fn of(thing: &Thing, shelf: &Shelf, is_known: bool) -> hub_search::Result<Self> {
-        let how = if is_known { How::Different { before: shelf.read(&thing.key)? } } else { How::New };
+    pub(crate) async fn of(thing: &Thing, shelf: &Shelf, is_known: bool) -> hub_search::Result<Self> {
+        let how = if is_known { How::Different { before: shelf.read(&thing.key).await? } } else { How::New };
         Ok(Self { thing: thing.clone(), how })
     }
 
     /// What disappears when this is taken from the shelf. Nothing if it does not stand there.
-    pub(crate) fn end_of(key: &Key, shelf: &Shelf) -> hub_search::Result<Option<Self>> {
-        let Some(name) = shelf.name_of(key)? else { return Ok(None) };
+    pub(crate) async fn end_of(key: &Key, shelf: &Shelf) -> hub_search::Result<Option<Self>> {
+        let Some(name) = shelf.name_of(key).await? else { return Ok(None) };
         let thing = Thing {
             key: key.clone(),
             version: 0,

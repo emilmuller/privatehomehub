@@ -8,13 +8,7 @@ use hub_astronomy_ui::SkyPicture;
 use hub_calls_ui::MeetingLink;
 use hub_client::{
     Session,
-    protocol::{
-        calendar::*,
-        mail::TellGuests,
-        notices::{Thing, ThingKind},
-        search::Named,
-        to_dos::Source,
-    },
+    protocol::{calendar::*, mail::TellGuests, search::Named},
 };
 use hub_elements_ui::{Additions, additions};
 use hub_ui::{
@@ -22,7 +16,7 @@ use hub_ui::{
     open_beside, region, smooth,
 };
 use hub_views::calendar::{
-    ahead::{done, screen_of},
+    ahead::{done, screen_of, source_of},
     guests as told,
     reminders::reminder,
 };
@@ -101,7 +95,7 @@ impl Details {
             if let Some(additions) = &additions {
                 cx.observe(additions, |_, _, cx| cx.notify()).detach();
             }
-            let tasks = source_of(&occurrence, &known).map(|source| TasksOf::new(source.thing, cx));
+            let tasks = source_of(&occurrence, &known.calendars).map(|source| TasksOf::new(source.thing, cx));
             Self {
                 occurrence,
                 now: Loaded::Loading,
@@ -327,7 +321,7 @@ impl Details {
         if !notes.is_empty() {
             lines.push(line(Icon::Notes, text(notes.clone())));
         }
-        if let Some((tasks, source)) = self.tasks.as_ref().zip(source_of(o, &self.known)) {
+        if let Some((tasks, source)) = self.tasks.as_ref().zip(source_of(o, &self.known.calendars)) {
             let tasks = TasksOf::lines(tasks, |_| true, cx);
             // Its words begin where those of the others do.
             let add = div().flex().ml(px(-10.)).child(add_to_do_button(source, o.title.clone()));
@@ -439,22 +433,6 @@ impl Render for Details {
             )
             .child(buttons)
     }
-}
-
-/// The event, or one of its days, for a task that is about it. `None` for what isn't an event of this home, such as the
-/// moon, or what is something to do already.
-pub fn source_of(occurrence: &Occurrence, known: &Known) -> Option<Source> {
-    if done(occurrence).is_some() {
-        return None;
-    }
-    let event = occurrence.event?;
-    let calendar = known.calendars.iter().find(|calendar| calendar.id == occurrence.calendar)?;
-    let day = occurrence.original.map(|original| format!("@{}", original.date())).unwrap_or_default();
-    Some(Source {
-        thing: Thing::new(ThingKind::Event, format!("{event}{day}")),
-        title: occurrence.title.clone(),
-        audience: occurrence.audience.unwrap_or(calendar.audience),
-    })
 }
 
 /// What is about to happen to an event that repeats.

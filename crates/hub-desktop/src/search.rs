@@ -24,8 +24,8 @@ use gpui_kit::{
     SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
-    Account, Hit, OpenSearch, SEARCH_ADD_ASK, bring_back, gather, go_to_and, keep_half_written, on_arrangement,
-    on_badges, online, open_window_set, show_twice, shown_in, window_count, window_sets,
+    Account, Hit, OpenSearch, SEARCH_ADD_ASK, bring_back, gather, go_to_and, keep_half_written, on_badges, online,
+    open_window_set, show_twice, shown_in, window_count, window_sets,
 };
 use hub_calendar_ui::ToAdd;
 use hub_client::protocol::{
@@ -49,7 +49,7 @@ use crate::{
     dock::Entry,
     floating::{self, Stand},
     remember::{self, Person},
-    sections::{all_places, creates, sections},
+    sections::{all_places, creates, on_places, sections},
     single::Ask,
     window_menu,
 };
@@ -259,7 +259,7 @@ impl Finder {
             }
         })
         .detach();
-        on_arrangement(cx, Self::look_again);
+        on_places(cx, Self::look_again);
         on_badges(cx, Self::look_again);
         let today = Today::of(cx);
         cx.observe(&today, |this, _, cx| this.attend(cx)).detach();
@@ -385,7 +385,7 @@ impl Finder {
         if self.stays { |_, _| () } else { |window, cx| floating::close(SEARCH, window, cx) }
     }
 
-    /// Something is new in an app, or somebody put the apps in another order.
+    /// Something is new in an app, there is another app, or somebody put them in another order.
     fn look_again(&mut self, cx: &mut Context<Self>) {
         if !self.apps.is_empty() {
             self.change(cx, Self::offer);

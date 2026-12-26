@@ -16,7 +16,6 @@ mod handing;
 mod home;
 mod hub_details;
 mod installing;
-mod locate;
 mod lock;
 mod look;
 mod menus;

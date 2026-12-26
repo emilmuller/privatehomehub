@@ -8,12 +8,12 @@ use hub_protocol::{
     PhotoSort, Photos, PhotosApart, PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
     background::Background,
 };
-use jiff::{Timestamp, ZonedDateTime};
+use jiff::Timestamp;
 use reqwest::{Method, header::RANGE};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use uuid::Uuid;
 
-use crate::{Error, Session, hub::read};
+use crate::{Error, Session, hub::read, now};
 
 /// Large files travel in pieces, so that a lost connection costs little.
 const PIECE: u64 = 8 << 20;
@@ -74,12 +74,12 @@ impl Session {
     /// `home_photos`.
     pub async fn photos_of_the_day(&self, kept: Option<Uuid>) -> Result<HomePhotos, Error> {
         let kept = kept.map(|kept| format!("&kept={kept}")).unwrap_or_default();
-        self.get(&format!("/photos/day?today={}{kept}", ZonedDateTime::now().date())).await
+        self.get(&format!("/photos/day?today={}{kept}", now().date())).await
     }
 
     /// The same for the widget, where the hub knows which one they keep. Changes are heard as `home_photos`.
     pub async fn home_photos(&self) -> Result<HomePhotos, Error> {
-        self.get(&format!("/photos/home?today={}", ZonedDateTime::now().date())).await
+        self.get(&format!("/photos/home?today={}", now().date())).await
     }
 
     /// Keeps one photo on the Home of whoever asks, or lets the hub choose again.

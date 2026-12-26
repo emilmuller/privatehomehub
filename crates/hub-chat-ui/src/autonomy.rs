@@ -2,15 +2,12 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Whose, access_rows, go_to};
+use hub_app::{Account, Whose, access_rows};
 use hub_client::protocol::ai::{Area, Autonomy, AutonomySettings, HouseholdAutonomy, Ideas};
 use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, StyledText, row, row_within};
 use hub_views::autonomy::{Level, about, about_shared, steps};
 
-use crate::{
-    levels::{Levels, choice},
-    mind::MIND,
-};
+use crate::levels::{Levels, choice};
 
 /// The names of the two rows, which are also what each place follows until somebody chooses something else there.
 fn name(whose: Whose) -> &'static str {
@@ -27,40 +24,20 @@ fn areas(whose: Whose) -> &'static [Area] {
     }
 }
 
-/// Where people decide it, in the settings. Next to what came of it, it only says how it is.
+/// Where people decide it, in the settings.
 pub struct HowMuch {
     levels: Entity<Levels>,
-    can_change: bool,
     /// What the sections of the app say about it, such as how much it does with mail.
     mine: Vec<AnyView>,
     shared: Vec<AnyView>,
 }
 
 impl HowMuch {
-    pub fn new(can_change: bool, cx: &mut Context<Self>) -> Self {
-        let rows = |whose, cx: &mut Context<Self>| if can_change { access_rows(whose, cx) } else { Vec::new() };
-        let (mine, shared) = (rows(Whose::Mine, cx), rows(Whose::Household, cx));
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let (mine, shared) = (access_rows(Whose::Mine, cx), access_rows(Whose::Household, cx));
         let levels = Levels::of(cx);
         cx.observe(&levels, |_, _, cx| cx.notify()).detach();
-        Self { levels, can_change, mine, shared }
-    }
-
-    /// How it is, and what people could change about it now.
-    fn in_short(&self, ideas: &Ideas, cx: &Context<Self>) -> AnyElement {
-        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
-        let Ideas { autonomy, household, .. } = ideas;
-        let level = autonomy.level.min(household.most);
-        let words = format!("Personal: {}. Shared: {}.", level.name(), household.shared.level.name().to_lowercase());
-        let change = Button::new("change", "Change").on_click(|_, _, cx| go_to(MIND.id, cx));
-        let icon = Icon::Shield.size(px(20.)).text_color(cx.style().colors.accent_text);
-        let mine_earned = ideas.has_earned_more && household.most >= Autonomy::HelpsOut;
-        let all_earned = ideas.household_has_earned_more && is_in_charge;
-        Card::new()
-            .flush()
-            .child(row(icon, "Autonomy", words, vec![change.into_any_element()], true, cx))
-            .children(mine_earned.then(|| self.offer(Whose::Mine, cx)))
-            .children((all_earned && !mine_earned).then(|| self.offer(Whose::Household, cx)))
-            .into_any_element()
+        Self { levels, mine, shared }
     }
 
     fn settings(&self, ideas: &Ideas, cx: &Context<Self>) -> AnyElement {
@@ -191,9 +168,6 @@ impl HowMuch {
 
 impl Render for HowMuch {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.levels.read(cx).ideas.show(cx, |ideas| match self.can_change {
-            true => self.settings(ideas, cx),
-            false => self.in_short(ideas, cx),
-        })
+        self.levels.read(cx).ideas.show(cx, |ideas| self.settings(ideas, cx))
     }
 }

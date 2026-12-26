@@ -66,7 +66,7 @@ mod wiki;
 
 pub use ai::Ai;
 pub use attach::{Prepared, Source, open_picture};
-pub use calendar::{Birthday, time_zone};
+pub use calendar::Birthday;
 pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
 pub use computers::{Arriving, Choosing, SavedWorker, Wanted, Worker};
@@ -85,7 +85,7 @@ pub use nearby::{Sighting, nearby};
 pub use news::{Contact, Loaded, News, turns};
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use on_map::EventsThere;
-pub use phone::Phone;
+pub use phone::{Phone, now, time_zone};
 pub use session::{SavedSession, Session};
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
