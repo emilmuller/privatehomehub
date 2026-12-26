@@ -76,25 +76,57 @@ fn keys(items: &[Item], path: &str) -> Vec<String> {
     keys.collect()
 }
 
-fn tag(tag: &Tag, style: &Style) -> impl IntoElement {
-    let c = &style.colors;
-    let (background, text) = match tag.color {
-        Some(color) => (paint(color, style).opacity(if style.dark { 0.24 } else { 0.15 }), ink(color, style)),
-        None => (c.subtle_hover, c.text_secondary),
-    };
-    div()
-        .flex_none()
-        .px(px(9.))
-        .py(px(2.))
-        .rounded_full()
-        .bg(background)
-        .text_caption(style)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(text)
-        .child(tag.text.clone())
-}
-
 impl Draw<'_, '_, '_> {
+    /// The words that stand out in a line. Those that lead somewhere have a light of their own under the pointer.
+    fn tags(&mut self, item: &Item, key: &str) -> Vec<AnyElement> {
+        let tags = item.tags.iter().enumerate();
+        tags.map(|(number, one)| self.tag(one, &format!("{key} tag {number}"))).collect()
+    }
+
+    fn tag(&mut self, tag: &Tag, id: &str) -> AnyElement {
+        let style = self.style.clone();
+        let c = &style.colors;
+        let strong = if style.dark { 0.24 } else { 0.15 };
+        let (background, lit, text) = match tag.color {
+            Some(color) => {
+                let light = paint(color, &style);
+                (light.opacity(strong), light.opacity(strong + 0.1), ink(color, &style))
+            }
+            None => (c.subtle_hover, c.selected, c.text_secondary),
+        };
+        let sign = tag.icon.as_deref().map(|name| icon(name).size(px(13.)).text_color(text));
+        let words = div().min_w_0().truncate().child(tag.text.clone());
+        let shape = div()
+            .id(SharedString::from(id.to_owned()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(5.))
+            .max_w(px(200.))
+            .px(px(9.))
+            .py(px(2.))
+            .rounded_full()
+            .bg(background)
+            .text_caption(&style)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(text)
+            .children(sign)
+            .child(words);
+        let Some(press) = tag.press.clone() else { return shape.into_any_element() };
+        shape
+            .role(Role::Link)
+            .aria_label(tag.text.clone())
+            .cursor_pointer()
+            .hover(move |this| this.bg(lit))
+            .reachable(self.cx)
+            .on_click(self.cx.listener(move |page, _, window, cx| {
+                // The line it is in does something else.
+                cx.stop_propagation();
+                page.press(&press, Map::new(), window, cx);
+            }))
+            .into_any_element()
+    }
+
     pub fn list(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
         let style = self.style.clone();
         // What is ticked off no longer counts, unless all of it is, and then a tick says so.
@@ -171,7 +203,7 @@ impl Draw<'_, '_, '_> {
                     .children(item.text.clone().map(|text| div().text_caption(&style).truncate().child(text))),
             )
             .children(buttons)
-            .children(item.tags.iter().map(|one| tag(one, &style)).collect::<Vec<_>>())
+            .children(self.tags(item, key))
             .children(
                 item.end.clone().map(|end| div().flex_none().text_body(&style).text_color(c.text_secondary).child(end)),
             );
@@ -315,13 +347,14 @@ impl Draw<'_, '_, '_> {
         let done = checked == Some(true);
         let group = SharedString::from(format!("{key} card"));
         let buttons = self.small_buttons(item, key, &group);
+        let tags = self.tags(item, key);
         let foot = (!item.tags.is_empty() || item.end.is_some() || buttons.is_some()).then(|| {
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .gap(px(6.))
-                .children(item.tags.iter().map(|one| tag(one, &style)).collect::<Vec<_>>())
+                .children(tags)
                 .child(div().flex_1())
                 .children(buttons)
                 .children(item.end.clone().map(|end| div().text_caption(&style).child(end)))

@@ -106,7 +106,7 @@ fn about(screen: Screen, plans: bool) -> ProviderAbout {
         icon: icon.unwrap_or_default(),
         options: vec![],
         offer: Some(screen.audience),
-        to_add: plans.then(|| json!(Doing { action: "plan".into(), with: Map::new(), values: Map::new(), of: None })),
+        to_add: plans.then(|| json!(Doing { action: "plan".into(), with: Map::new(), values: Map::new(), of: None, at: None })),
     }
 }
 
@@ -143,8 +143,8 @@ fn provided(dated: Dated, zone: &TimeZone, people: &HashMap<String, Uuid>) -> Pr
 /// Only what runs by itself can be done from outside of the screen.
 fn handle(act: Option<Act>) -> Option<Value> {
     match act? {
-        Act::Run { action, with, confirm: None, of, shares: None } => {
-            serde_json::to_value(Doing { action, with, values: Default::default(), of }).ok()
+        Act::Run { action, with, confirm: None, of, shares: None, at: None } => {
+            serde_json::to_value(Doing { action, with, values: Default::default(), of, at: None }).ok()
         }
         _ => None,
     }

@@ -380,8 +380,8 @@ impl Overview {
         }
         // Whoever ticks something should know what that does.
         let to_do = (!lines.is_empty()).then(|| {
-            let about = "Found in the emails in your inbox. Marking one as done removes it from this list and leaves the \
-                         email where it is.";
+            let about = "From the emails in your inbox. They're on your list in To-do as well, so marking one as done here \
+                         checks it off there. The email stays where it is.";
             let about = div().pl(px(4.)).text_caption(&style).max_w(style.metrics.measure).child(about);
             let head = div().flex().flex_col().gap(px(2.)).child(part("To-dos")).child(about);
             div().flex().flex_col().gap(px(8.)).child(head).child(card().children(lines))

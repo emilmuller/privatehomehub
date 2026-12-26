@@ -36,8 +36,13 @@ fn live(half: &Half, cx: &mut Context<ScreenPage>) -> Entity<Live> {
 }
 
 impl ScreenPage {
-    /// Opens the one with this id.
+    /// Opens the one with this id. Those that everyone has stand for the whole place, so people begin with
+    /// [everything](Screen::everything) then, if somebody has that.
     pub fn new(screen: Screen, id: Uuid, cx: &mut Context<Self>) -> Self {
+        let id = match &screen.everything {
+            Some(everything) if id == screen.id => everything.id,
+            _ => id,
+        };
         let screens = Screens::all(cx);
         cx.observe(&screens, |this, screens, cx| {
             if let Some(screen) = screens.read(cx).get(this.screen.id)
@@ -91,20 +96,29 @@ impl ScreenPage {
         if self.screen.others.is_empty() {
             return toolbar;
         }
-        let all: Vec<Twin> = self.screen.all().collect();
+        let mut all: Vec<Twin> = self.screen.all().collect();
+        let everything = self.screen.everything.as_ref();
+        all.sort_by_key(|one| everything.is_none_or(|everything| everything.id != one.id));
         let now = all.iter().position(|one| one.id == self.seen).unwrap_or(0);
         let ids: Vec<Uuid> = all.iter().map(|one| one.id).collect();
         let page = cx.weak_entity();
         let pick = move |index: usize, _: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.look_at(ids[index], cx));
         };
-        let names = all.iter().map(|one| seen_by(one.audience, cx));
+        let name = |one: &Twin| match everything {
+            Some(everything) if everything.id == one.id => everything.name.clone().into(),
+            _ => seen_by(one.audience, cx),
+        };
+        let sign = |one: &Twin| match everything {
+            Some(everything) if everything.id == one.id => icon(&self.screen.icon),
+            _ => seen_by_icon(one.audience),
+        };
+        let names = all.iter().map(name);
         if all.len() <= SIDE_BY_SIDE {
             return toolbar.right(Segmented::of("whose", names.collect(), now, pick));
         }
-        let icons = all.iter().map(|one| seen_by_icon(one.audience));
-        let options: Vec<_> = names.zip(icons).map(|(name, icon)| Picked::from(name).icon(icon)).collect();
-        let button = Button::new("whose", seen_by(all[now].audience, cx)).icon(seen_by_icon(all[now].audience));
+        let options: Vec<_> = names.zip(all.iter().map(sign)).map(|(name, icon)| Picked::from(name).icon(icon)).collect();
+        let button = Button::new("whose", name(&all[now])).icon(sign(&all[now]));
         toolbar.right(menu("whose-menu", button, Anchor::TopRight, options, pick))
     }
 

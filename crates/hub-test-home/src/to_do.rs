@@ -159,7 +159,7 @@ impl<'a> Page<'a> {
     async fn run(&self, action: &str, with: Value) -> anyhow::Result<Value> {
         let state = [("list".to_owned(), with["list"].clone())].into_iter().collect();
         let doing =
-            Doing { action: action.into(), with: serde_json::from_value(with)?, values: Default::default(), of: None };
+            Doing { action: action.into(), with: serde_json::from_value(with)?, values: Default::default(), of: None, at: None };
         look(self.session, self.screen.id, &Touch { act: Some(doing), state, ..Touch::default() }).await
     }
 

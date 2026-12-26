@@ -8,7 +8,7 @@
 //! To tell them apart, the hub signs what is handed over with who wrote it. An element cannot sign anything itself,
 //! because a signature only counts on something that was handed over just like that.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use hub_protocol::{
     Audience,
@@ -179,6 +179,8 @@ impl Drawer<'_> {
                 what["shares"] = json!(self.is_foreign().then(|| self.shares(&what["with"], in_form)));
                 self.asks |= self.is_foreign();
                 what["of"] = json!(self.is);
+                // It runs where the element is kept.
+                what["at"] = Value::Null;
             }
             "set" => {
                 if let Some(to) = what["to"].as_object_mut() {
@@ -203,46 +205,137 @@ impl Drawer<'_> {
 
     /// Says what would be seen by whom.
     fn shares(&self, with: &Value, in_form: bool) -> Shares {
-        let who = everyone_in(self.audience);
+        let is_known = |text: &str| text.is_empty() || text.parse().is_ok_and(|id| (self.is_known)(&id));
         let with = with.as_object().into_iter().flatten();
-        let lines: Vec<_> = with.filter_map(|(name, value)| Some((name, self.said(value)?))).collect();
-        let (yes, title, what) = match (in_form, lines.is_empty()) {
-            (true, true) => ("Share", "Share this with", format!("saves what you enter where {who} can see it")),
-            (true, false) => {
-                ("Share", "Share this with", format!("saves this and what you enter where {who} can see it"))
-            }
-            (false, false) => ("Share", "Share this with", format!("saves this where {who} can see it")),
-            (false, true) => ("Change", "Change this for", format!("changes something that {who} can see")),
-        };
-        let mut what = format!("“{}” {what}.", self.name);
-        if !lines.is_empty() {
-            let lines = lines.into_iter().map(|(name, value)| format!("\n{}: {value}", in_words(name)));
-            // A form has little room, and a question a lot.
-            if !in_form {
-                what.push('\n');
-            }
-            what.extend(lines);
-        }
-        Shares { element: self.version, title: format!("{title} {who}?"), what, yes: yes.into() }
+        let lines: Vec<_> = with.filter_map(|(name, value)| Some((name, said(value, &is_known)?))).collect();
+        shares(&format!("“{}”", self.name), self.version, self.audience, &lines, in_form)
     }
+}
 
-    /// What somebody would read there. Nothing if there is nothing to know, such as which of the things at home it is.
-    fn said(&self, value: &Value) -> Option<String> {
-        match value {
-            Value::Null => None,
-            Value::Bool(is_so) => Some(if *is_so { "Yes" } else { "No" }.into()),
-            Value::Array(all) => {
-                let all: Vec<_> = all.iter().filter_map(|one| self.said(one)).collect();
-                (!all.is_empty()).then(|| all.join(", "))
-            }
-            Value::String(text) if text.is_empty() => None,
-            Value::String(text) if text.parse().is_ok_and(|id| (self.is_known)(&id)) => None,
-            Value::String(text) => match text.parse::<Date>() {
-                Ok(day) if text.len() == 10 => Some(day.strftime("%-d %B %Y").to_string()),
-                _ => Some(text.clone()),
-            },
-            Value::Number(_) | Value::Object(_) => Some(value.to_string()),
+/// What to ask before these see something. `lines` say what that is, `by` who does it, and `element` what somebody can agree
+/// to for good.
+fn shares(by: &str, element: Uuid, audience: Audience, lines: &[(&String, String)], in_form: bool) -> Shares {
+    let who = everyone_in(audience);
+    let (yes, title, what) = match (in_form, lines.is_empty()) {
+        (true, true) => ("Share", "Share this with", format!("saves what you enter where {who} can see it")),
+        (true, false) => ("Share", "Share this with", format!("saves this and what you enter where {who} can see it")),
+        (false, false) => ("Share", "Share this with", format!("saves this where {who} can see it")),
+        (false, true) => ("Change", "Change this for", format!("changes something that {who} can see")),
+    };
+    let mut what = format!("{by} {what}.");
+    if !lines.is_empty() {
+        // A form has little room, and a question a lot.
+        if !in_form {
+            what.push('\n');
         }
+        what.extend(lines.iter().map(|(name, value)| format!("\n{}: {value}", in_words(name))));
+    }
+    Shares { element, title: format!("{title} {who}?"), what, yes: yes.into() }
+}
+
+/// What somebody would read there. Nothing if there is nothing to know, such as which of the things at home it is.
+fn said(value: &Value, is_known: &dyn Fn(&str) -> bool) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::Bool(is_so) => Some(if *is_so { "Yes" } else { "No" }.into()),
+        Value::Array(all) => {
+            let all: Vec<_> = all.iter().filter_map(|one| said(one, is_known)).collect();
+            (!all.is_empty()).then(|| all.join(", "))
+        }
+        Value::String(text) if is_known(text) => None,
+        Value::String(text) => match text.parse::<Date>() {
+            Ok(day) if text.len() == 10 => Some(day.strftime("%-d %B %Y").to_string()),
+            _ => Some(text.clone()),
+        },
+        Value::Number(_) | Value::Object(_) => Some(value.to_string()),
+    }
+}
+
+/// What a private program can see of the others with its name, for what it wants to do there.
+pub struct There<'a> {
+    /// The program that does it.
+    pub code: &'a str,
+    /// Every word and number that the private one has read there.
+    pub texts: &'a HashSet<String>,
+}
+
+/// Goes through what a private program shows and wants to do where others see it, such as ticking off something on the list
+/// of the family. What it hands over is either from there or something that somebody types, or it asks first. The error says
+/// what does not work.
+pub fn ask_before_telling(
+    shown: &mut Value,
+    there: &HashMap<Audience, There<'_>>,
+    viewer: &str,
+) -> Result<(), String> {
+    let all = match shown {
+        Value::Array(all) => return all.iter_mut().try_for_each(|one| ask_before_telling(one, there, viewer)),
+        Value::Object(all) => all,
+        _ => return Ok(()),
+    };
+    let chosen: Vec<Value> = all.get("fields").map(|fields| places_in(fields)).unwrap_or_default();
+    for (name, one) in all.iter_mut() {
+        if name != "run" {
+            ask_before_telling(one, there, viewer)?;
+        }
+        // Whoever fills in the form decides where it goes.
+        let (run, places) = match &**name {
+            "run" => {
+                let own = one["at"].clone();
+                (Some(one), if own.is_null() { vec![] } else { vec![own] })
+            }
+            "done" => (one.get_mut("run"), chosen.clone()),
+            _ => continue,
+        };
+        let Some(run) = run.filter(|run| run.is_object() && !run["of"].is_object()) else { continue };
+        for at in places {
+            let place = Audience::deserialize(&at).ok().and_then(|at| Some((at, there.get(&at)?)));
+            let Some((audience, place)) = place else {
+                return Err(format!("at: {at} is not the `at` of a place in everywhere"));
+            };
+            let is_there = |text: &str| {
+                let is_written = |quote: char| place.code.contains(&format!("{quote}{text}{quote}"));
+                text.is_empty()
+                    || text == viewer
+                    || place.texts.contains(text)
+                    || ['"', '\'', '`'].into_iter().any(is_written)
+            };
+            let with = run["with"].as_object().into_iter().flatten();
+            let news = with.filter(|(_, value)| !is_all_there(value, &is_there));
+            let news: Vec<_> = news.filter_map(|(name, value)| Some((name, said(value, &is_there)?))).collect();
+            if !news.is_empty() {
+                // Nobody agrees to that for good, because it can be something else every time.
+                run["shares"] = json!(shares("This page", Uuid::nil(), audience, &news, name == "done"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Where the fields of a form can send it.
+fn places_in(fields: &Value) -> Vec<Value> {
+    let fields = fields.as_array().into_iter().flatten();
+    let options = fields.flat_map(|field| field["options"].as_array().into_iter().flatten());
+    options.map(|option| option["at"].clone()).filter(|at| !at.is_null()).collect()
+}
+
+fn is_all_there(value: &Value, is_there: &dyn Fn(&str) -> bool) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) => true,
+        Value::Number(number) => is_there(&number.to_string()),
+        Value::String(text) => is_there(text),
+        Value::Array(all) => all.iter().all(|one| is_all_there(one, is_there)),
+        Value::Object(all) => all.values().all(|one| is_all_there(one, is_there)),
+    }
+}
+
+/// Every word and number in these rows.
+pub fn texts_in(value: &Value, found: &mut HashSet<String>) {
+    match value {
+        Value::Null | Value::Bool(_) => {}
+        Value::Number(number) => drop(found.insert(number.to_string())),
+        Value::String(text) => drop(found.insert(text.clone())),
+        Value::Array(all) => all.iter().for_each(|one| texts_in(one, found)),
+        Value::Object(all) => all.values().for_each(|one| texts_in(one, found)),
     }
 }
 
@@ -294,5 +387,38 @@ impl<'g> Handed<'g> {
             Value::String(text) if hub_design::is_safe_link(text) => drop(self.links.insert(text)),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_private_gets_to_the_others_without_a_question() {
+        let mut texts = HashSet::new();
+        texts_in(&json!([{ "id": "chore", "name": "Bins", "due": "2026-12-24", "size": 3 }]), &mut texts);
+        let there = HashMap::from([(Audience::Home, There { code: "kind === 'shopping'", texts: &texts })]);
+        let after = |mut shown: Value| ask_before_telling(&mut shown, &there, "me").map(|()| shown);
+        let run = |with: Value, at: &str| json!([{ "check": { "run": { "action": "add", "with": with, "at": at } } }]);
+        let asks = |shown: Value| after(shown).unwrap()[0]["check"]["run"]["shares"]["what"].as_str().map(str::to_owned);
+
+        let known = json!({ "id": "chore", "done": true, "was": { "due": "2026-12-24", "size": 3 }, "who": "me", "kind": "shopping" });
+        assert_eq!(asks(run(known, "home")), None);
+        let what = asks(run(json!({ "id": "chore", "name": "See a doctor" }), "home")).unwrap();
+        assert!(what.contains("where everyone at home can see it") && what.ends_with("\nName: See a doctor"), "{what}");
+        assert!(asks(run(json!({ "size": 4 }), "home")).is_some());
+        // Nobody has to agree to what stays private, and there is nowhere else to go.
+        let own = json!([{ "check": { "run": { "action": "add", "with": { "name": "See a doctor" }, "at": null } } }]);
+        assert_eq!(asks(own), None);
+        assert!(after(run(json!({}), "private")).is_err());
+
+        // What somebody chooses in a form says where it goes.
+        let form = |with: Value| {
+            json!({ "fields": [{ "name": "list", "options": [{ "value": "a" }, { "value": "b", "at": "home" }] }],
+                    "done": { "run": { "action": "add", "with": with, "at": null } } })
+        };
+        let shares = |shown: Value| after(shown).unwrap()["done"]["run"]["shares"].is_object();
+        assert!(!shares(form(json!({}))) && shares(form(json!({ "name": "See a doctor" }))));
     }
 }

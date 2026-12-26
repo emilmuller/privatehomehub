@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 async fn act(session: &Session, screen: Uuid, state: &Map<String, Value>, action: &str, with: Value) -> Look {
     let doing =
-        Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), values: Map::new(), of: None };
+        Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), ..Doing::default() };
     session.screen(screen, &Touch { state: state.clone(), act: Some(doing), ..Touch::default() }).await.unwrap()
 }
 
@@ -96,7 +96,7 @@ async fn each_trip_has_a_list() {
         action: "add".into(),
         with: Map::new(),
         values: serde_json::from_value(add("PASSPORTS", None)).unwrap(),
-        of: None,
+        ..Doing::default()
     };
     let again = anna.screen(screen, &Touch { act: Some(again), ..Touch::default() }).await.unwrap_err();
     assert!(matches!(&again, Error::Refused(problem) if problem.title == "This is already on the list"), "{again:?}");
@@ -153,9 +153,15 @@ async fn each_trip_has_a_list() {
     assert_ne!(hers, his);
     let own = act(&anna, hers, &nothing, "begin", begin).await.state;
     act(&anna, hers, &own, "add", json!({ "list": own["list"], "name": "A present for Emil" })).await;
-    assert_eq!(names(&below(&look(&anna, hers).await, "Packing")), ["Skiing"]);
+    let with_whom = |look: &Look, over: &str| -> Vec<String> {
+        let line = |item: &&Item| format!("{}: {}", item.title, item.text.clone().unwrap_or_default());
+        below(look, over).iter().map(line).collect()
+    };
+    let all = with_whom(&look(&anna, hers).await, "Packing");
+    assert!(all.len() == 4 && all.iter().any(|line| line.starts_with("Skiing") && line.ends_with("Private")), "{all:?}");
     let own_lists = look(&emil, his).await;
-    assert_eq!((names(&below(&own_lists, "Lists")), below(&own_lists, "Packing").len()), (vec!["Tasks"], 0));
+    let lists = ["Tasks: Private", "Chores: Everyone at home", "Shopping: Everyone at home"];
+    assert_eq!((with_whom(&own_lists, "Lists"), below(&own_lists, "Packing").len()), (lists.map(String::from).into(), 3));
     assert!(emil.screen(hers, &Touch::default()).await.is_err(), "nobody else gets there");
     let seen = act(&emil, screen, &own, "add", add("Umbrella", None)).await;
     assert!(!format!("{seen:?}").contains("present"));
@@ -164,6 +170,79 @@ async fn each_trip_has_a_list() {
     let gone = json!({ "id": lisbon["list"] });
     let left = act(&emil, screen, &lisbon, "drop", gone).await;
     assert_eq!(names(&below(&left, "Packing")), ["Skiing", "Kyoto"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_page_has_everything_that_somebody_has_to_do() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = to_do(&emil).await;
+    let (home, own) = (page.id, page.mine().unwrap());
+    let everything = page.everything.unwrap();
+    assert_eq!((everything.id, everything.name.as_str()), (own, "My tasks"));
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let annas = anna.me().await.unwrap().person.id;
+    act(&anna, home, &nothing, "add", json!({ "name": "Fix the fence", "due": today })).await;
+    act(&anna, home, &nothing, "add", json!({ "name": "Water the plants", "due": today, "who": annas })).await;
+    let added = json!({ "name": "Buy a present for Anna", "due": today.tomorrow().unwrap() });
+    act(&emil, own, &nothing, "add", added).await;
+    let seen = look(&emil, own).await;
+    assert_eq!(names(&below(&seen, "Today")), ["Fix the fence"], "Anna does the plants herself");
+    assert_eq!(names(&below(&seen, "Next 7 days")), ["Buy a present for Anna"]);
+    assert_eq!(below(&seen, "Today")[0].text.as_deref(), Some("Chores · Everyone at home"));
+
+    // Presses the way an app does, so everything happens where the task is.
+    let press = async |act: &Act| {
+        let Act::Run { action, with, at, shares: None, .. } = act else { panic!("{act:?}") };
+        let doing = Doing { action: action.clone(), with: with.clone(), at: *at, ..Doing::default() };
+        emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap()
+    };
+    let fence = below(&seen, "Today")[0].clone();
+    let seen = press(fence.check.as_ref().unwrap()).await;
+    assert_eq!(below(&seen, "Today")[0].checked, Some(true));
+    let done = "select e.name from to_dos t join entities e on e.id = t.done_by where t.name = 'Fix the fence'";
+    let done: String = sqlx::query_scalar(done).fetch_one(&mut hub.home().await).await.unwrap();
+    assert_eq!(done, emil.me().await.unwrap().person.name);
+    let delete = fence.buttons.iter().find(|button| button.label == "Delete").unwrap();
+    let seen = press(&delete.press).await;
+    assert!(below(&seen, "Today").is_empty() && seen.say.as_deref() == Some("“Fix the fence” deleted"), "{seen:?}");
+    let seen = press(delete.undo.as_ref().unwrap()).await;
+    assert_eq!(names(&below(&seen, "Today")), ["Fix the fence"]);
+
+    // Whoever picks a list picks who sees it.
+    let form = seen.parts.iter().find_map(|part| match part {
+        Part::Form(form) => Some(form),
+        _ => None,
+    });
+    let lists = &form.unwrap().fields.iter().find(|field| field.name == "list").unwrap().options;
+    let lists: Vec<_> = lists.iter().map(|list| (list.label.as_str(), list.at, list.value.clone())).collect();
+    let [("Tasks (Private)", None, _), ("Chores (Everyone at home)", Some(Audience::Home), chores), _] = &lists[..]
+    else {
+        panic!("{lists:?}")
+    };
+    let values = json!({ "name": "Call the plumber", "list": chores, "due": today });
+    let add = Doing {
+        action: "add".into(),
+        values: serde_json::from_value(values).unwrap(),
+        at: Some(Audience::Home),
+        ..Doing::default()
+    };
+    emil.screen(own, &Touch { act: Some(add), ..Touch::default() }).await.unwrap();
+    let seen = look(&anna, home).await;
+    assert_eq!(names(&below(&seen, "Today")), ["Fix the fence", "Water the plants", "Call the plumber"]);
+    assert!(!format!("{seen:?}").contains("present"));
+    // A new list opens right away, wherever it is.
+    let made = json!({ "name": "Party", "kind": "shopping", "seen_by": "home" });
+    let doing = Doing {
+        action: "create".into(),
+        values: serde_json::from_value(made).unwrap(),
+        at: Some(Audience::Home),
+        ..Doing::default()
+    };
+    let seen = emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap();
+    assert!(seen.state["list"].is_string() && format!("{:?}", seen.parts).contains("Party"), "{seen:?}");
+    assert_eq!(names(&below(&look(&anna, home).await, "Lists")), ["Chores", "Shopping", "Party"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

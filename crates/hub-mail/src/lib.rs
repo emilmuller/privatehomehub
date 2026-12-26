@@ -42,6 +42,7 @@ mod sort;
 mod store;
 mod sync;
 mod text;
+mod to_dos;
 mod typed;
 mod who;
 mod work;
@@ -78,6 +79,7 @@ use hub_protocol::{
     notices::{Thing, ThingKind},
     papers::Paper,
 };
+use hub_to_dos::{ToDoError, ToDos};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OnceCell, Semaphore, mpsc};
@@ -155,6 +157,8 @@ pub enum MailError {
     #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
+    ToDo(#[from] ToDoError),
+    #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
 
@@ -211,6 +215,8 @@ pub struct Setup {
     pub journal: Journal,
     /// Whoever writes to somebody may have their address there.
     pub contacts: Contacts,
+    /// Whatever there is to do because of a mail goes there.
+    pub to_dos: ToDos,
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
     pub writer: Box<Ask>,
@@ -236,6 +242,9 @@ struct Inner {
     waiting: tokio::sync::Mutex<mpsc::UnboundedReceiver<Job>>,
     unsorted: mpsc::UnboundedSender<Uuid>,
     to_sort: tokio::sync::Mutex<mpsc::UnboundedReceiver<Uuid>>,
+    /// Whose mail has changed, for [`to_dos`].
+    agreeing: mpsc::UnboundedSender<Uuid>,
+    to_agree: tokio::sync::Mutex<mpsc::UnboundedReceiver<Uuid>>,
     raws: Mutex<VecDeque<(Uuid, Arc<OnceCell<Arc<Vec<u8>>>>)>>,
     /// Whoever draws what a file looks like. Only a few at once, because that takes a lot of memory.
     drawing: Semaphore,
@@ -265,6 +274,7 @@ impl Mail {
         let lines = Lines::new(pretend)?;
         let (jobs, waiting) = mpsc::unbounded_channel();
         let (unsorted, to_sort) = mpsc::unbounded_channel();
+        let (agreeing, to_agree) = mpsc::unbounded_channel();
         Ok(Self(Arc::new(Inner {
             stores: setup.databases.each(PURPOSE),
             setup,
@@ -274,6 +284,8 @@ impl Mail {
             waiting: waiting.into(),
             unsorted,
             to_sort: to_sort.into(),
+            agreeing,
+            to_agree: to_agree.into(),
             raws: Default::default(),
             drawing: Semaphore::new(2),
         })))
@@ -307,6 +319,7 @@ impl Mail {
     fn tell(&self, user: Uuid, topic: &str) {
         if topic == MAIL {
             self.tell_index(user);
+            self.agree_soon(user);
         }
         self.0.setup.live.tell(To::User(user), topic);
     }

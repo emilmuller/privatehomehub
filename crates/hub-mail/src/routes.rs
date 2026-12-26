@@ -16,6 +16,7 @@ use hub_protocol::{
     },
     papers::Paper,
 };
+use hub_to_dos::ToDoError;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -93,8 +94,8 @@ impl From<MailError> for ApiError {
             MailError::Papers(error) => error.into(),
             MailError::Contacts(error) => error.into(),
             MailError::Calendar(error) => error.into(),
-            MailError::Home(error) => error.into(),
-            MailError::Database(error) => error.into(),
+            MailError::Home(error) | MailError::ToDo(ToDoError::Home(error)) => error.into(),
+            MailError::Database(error) | MailError::ToDo(ToDoError::Database(error)) => error.into(),
         }
     }
 }

@@ -66,6 +66,7 @@ use hub_posts::Posts;
 use hub_protocol::{Audience, HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, normalize_username};
 use hub_screens::{Screens, Things};
 use hub_sources::Sources;
+use hub_to_dos::ToDos;
 use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
 use hub_weather::{NightSky, WeatherService};
@@ -378,6 +379,7 @@ impl Hub {
             letter_reader(agents.clone()),
         );
         let facts = Facts::new(databases.home.clone(), databases.private_homes.clone());
+        let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         let mail = Mail::new(hub_mail::Setup {
             era,
             databases: databases.accounts.clone(),
@@ -391,6 +393,7 @@ impl Hub {
             live: live.clone(),
             journal: journal.clone(),
             contacts: contacts.clone(),
+            to_dos: to_dos.clone(),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
             tasks: tasks(agents.clone(), databases.vault.clone()),

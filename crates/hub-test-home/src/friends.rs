@@ -115,7 +115,7 @@ async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path
     if let Some(packing) = kari.screens().await?.into_iter().find(|screen| screen.name == "Packing") {
         let act = async |state: &Map<String, Value>, action: &str, with: Value| {
             let doing =
-                Doing { action: action.into(), with: serde_json::from_value(with)?, values: Map::new(), of: None };
+                Doing { action: action.into(), with: serde_json::from_value(with)?, values: Map::new(), of: None, at: None };
             let touch = Touch { state: state.clone(), act: Some(doing), ..Touch::default() };
             anyhow::Ok(kari.screen(packing.id, &touch).await?.state)
         };
