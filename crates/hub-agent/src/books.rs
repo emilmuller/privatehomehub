@@ -1,18 +1,20 @@
 //! The harness's own database about one account. Whatever happens is written here first and shown afterwards, so
 //! that the AI can go on exactly where it was when the hub is restarted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
 use hub_protocol::{
     Era,
+    access::Saved,
     activity::Sent,
     ai::{
         AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
         computer::{FileChange, Picture},
         record::{Kept, Record},
     },
+    screens::Keep,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -113,6 +115,9 @@ pub struct Extras {
     /// What it changed, see [`hub_home::changes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deed: Option<Uuid>,
+    /// What it saved, changed or deleted in the hub, and who could see that right afterwards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<Saved>,
     /// What the person said yes to before it ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<String>,
@@ -136,6 +141,27 @@ impl Body {
             | Self::Pause { .. } => String::new(),
         }
     }
+}
+
+/// As JSON for PostgreSQL, which cannot keep a text with the NUL character in it. Code that has `\u0000` written out stays as
+/// it is.
+fn without_nul(what: &impl Serialize) -> Result<String> {
+    fn clean(value: &mut Value) {
+        match value {
+            Value::String(text) => text.retain(|letter| letter != '\0'),
+            Value::Array(all) => all.iter_mut().for_each(clean),
+            Value::Object(all) => all.values_mut().for_each(clean),
+            _ => {}
+        }
+    }
+    let wrong = |error: serde_json::Error| sqlx::Error::Encode(error.into());
+    let text = serde_json::to_string(what).map_err(wrong)?;
+    if !text.contains("\\u0000") {
+        return Ok(text);
+    }
+    let mut value = serde_json::to_value(what).map_err(wrong)?;
+    clean(&mut value);
+    Ok(value.to_string())
 }
 
 /// The words of an answer, with those and the titles of the pieces in it.
@@ -645,7 +671,7 @@ impl Books {
             let kind = serde_json::to_value(&body).ok().and_then(|value| Some(value["kind"].as_str()?.to_owned()));
             // PostgreSQL cannot store this character, and binary files and broken web pages contain it.
             let text = body.text().replace('\0', "");
-            let json = serde_json::to_string(&body).map_err(|e| sqlx::Error::Encode(e.into()))?.replace("\\u0000", "");
+            let json = without_nul(&body)?;
             let (id, at): (Uuid, SqlTimestamp) = sqlx::query_as(
                 "insert into entries (conversation_id, parent_id, kind, body, text) values ($1, $2, $3, $4::json, $5)
                  returning id, created_at",
@@ -815,7 +841,7 @@ impl Books {
         .bind(position as i32)
         .bind(&call.id)
         .bind(&call.name)
-        .bind(call.input.to_string().replace("\\u0000", ""))
+        .bind(without_nul(&call.input)?)
         .execute(connection)
         .await?;
         Ok(())
@@ -929,7 +955,7 @@ impl Books {
     }
 
     pub async fn post(connection: &mut PgConnection, talk: Uuid, letter: &NewLetter) -> Result<Uuid> {
-        let content = serde_json::to_string(&letter.content).map_err(|error| sqlx::Error::Encode(error.into()))?;
+        let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
                  quiet, pressed)
@@ -937,7 +963,7 @@ impl Books {
         )
         .bind(talk)
         .bind(word(letter.origin))
-        .bind(content.replace("\\u0000", ""))
+        .bind(content)
         .bind(letter.later)
         .bind(letter.replaces)
         .bind(letter.schedule)
@@ -981,6 +1007,30 @@ impl Books {
             .bind(start)
             .fetch_all(&self.pool)
             .await
+    }
+
+    // Programs on the devices of the person
+
+    /// What the programs in this place want to find again, by their names.
+    pub async fn kept_by_programs(&self, place: &str) -> Result<HashMap<String, String>> {
+        let kept: Vec<(String, String)> = sqlx::query_as("select program, value from programs_keep where place = $1")
+            .bind(place)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(kept.into_iter().collect())
+    }
+
+    pub async fn keep_for_program(&self, place: &str, keep: &Keep) -> Result<()> {
+        sqlx::query(
+            "insert into programs_keep (place, program, value) values ($1, $2, $3)
+             on conflict (place, program) do update set value = excluded.value, changed_at = now()",
+        )
+        .bind(place)
+        .bind(&keep.program)
+        .bind(&keep.value)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     // Notifications
@@ -1065,4 +1115,18 @@ pub fn word(value: impl Serialize) -> String {
 
 pub fn from_word<T: DeserializeOwned>(word: &str) -> Option<T> {
     serde_json::from_value(Value::String(word.into())).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::without_nul;
+
+    #[test]
+    fn only_the_nul_character_itself_goes_away() {
+        let code = json!({ "text": "let end = \"\\u0000\";", "all": ["a\0b"] });
+        let kept: serde_json::Value = serde_json::from_str(&without_nul(&code).unwrap()).unwrap();
+        assert_eq!(kept, json!({ "text": "let end = \"\\u0000\";", "all": ["ab"] }));
+    }
 }

@@ -81,8 +81,16 @@ impl<const PART: usize> Job for Use<PART> {
             (Effect::Shared, None) => work.is_private(),
             (Effect::Final, _) => true,
         };
-        let question = format!("{}?", input.what.trim_end_matches(['.', '?', '!']));
-        let details = details(account, deed, &input.input).await?;
+        let what = input.what.trim_end_matches(['.', '?', '!']);
+        let seen_by = match &to {
+            Some(to) => Some(to.who(account).await?),
+            None => None,
+        };
+        let question = match &seen_by {
+            Some(who) if deed.effect == Effect::Shared => format!("Share this with {who}? {what}"),
+            _ => format!("{what}?"),
+        };
+        let details = details(account, deed, &input.input, seen_by).await?;
         if !is_sure {
             let knows_more = told.as_ref().is_some_and(|told| !told.may_know(account, &work.secrecy()));
             let is_news = |told: &Spot| knows_more || !told.may_know(account, &consent::of_the_talk(account));
@@ -142,7 +150,7 @@ impl<const PART: usize> Job for Use<PART> {
 
 /// Who gets to see what a deed is about, if it says so. The AI can name people and groups here as everywhere else.
 async fn audience(work: &Work, input: &Map<String, Value>) -> Result<Option<(&'static str, Spot)>, Failure> {
-    for name in ["audience", "space"] {
+    for name in SEEN_BY {
         if let Some(place) = input.get(name).and_then(|who| Place::deserialize(who).ok()) {
             return Ok(Some((name, place.find(&work.account).await?)));
         }
@@ -199,7 +207,7 @@ async fn look(
 
 /// Who sees something, if it says so.
 fn audience_of(one: &Value) -> Option<Audience> {
-    ["audience", "space"].iter().find_map(|name| one[*name].as_str()?.parse().ok())
+    SEEN_BY.iter().find_map(|name| one[*name].as_str()?.parse().ok())
 }
 
 /// Who may know an answer in which each thing says who sees it.
@@ -212,8 +220,16 @@ fn known_to(answer: &Value) -> Secrecy {
     audiences.map_or(Secrecy::Own, |all| all.into_iter().collect())
 }
 
+/// Where the input says who gets to see something.
+const SEEN_BY: [&str; 2] = ["audience", "space"];
+
 /// What exactly would happen, for whoever has to say yes. The AI wrote the question, and the hub writes this.
-async fn details(account: &Account, deed: &Deed, input: &Map<String, Value>) -> Result<String, Failure> {
+async fn details(
+    account: &Account,
+    deed: &Deed,
+    input: &Map<String, Value>,
+    seen_by: Option<String>,
+) -> Result<String, Failure> {
     let (people, groups) = (account.home.home.people().await?, account.groups.names().await?);
     // An id says nothing to them.
     let named = |text: &str| {
@@ -222,7 +238,8 @@ async fn details(account: &Account, deed: &Deed, input: &Map<String, Value>) -> 
         person.or_else(|| groups.all().iter().any(|group| group.id == id).then(|| groups.who(Audience::Circle(id))))
     };
     let mut lines = vec![format!("{} ({})", deed.about, deed.name)];
-    lines.extend(input.iter().map(|(name, value)| {
+    let is_said = |name: &str| seen_by.is_some() && SEEN_BY.contains(&name);
+    lines.extend(input.iter().filter(|(name, _)| !is_said(name)).map(|(name, value)| {
         let texts: Option<Vec<String>> = match value {
             Value::String(text) => Some(vec![named(text).unwrap_or_else(|| text.clone())]),
             Value::Array(all) => all.iter().map(|one| named(one.as_str()?)).collect(),
@@ -230,5 +247,6 @@ async fn details(account: &Account, deed: &Deed, input: &Map<String, Value>) -> 
         };
         format!("{name}: {}", texts.map_or_else(|| value.to_string(), |texts| texts.join(", ")))
     }));
+    lines.extend(seen_by.as_ref().map(|who| format!("Visible to: {who}")));
     Ok(lines.join("\n"))
 }

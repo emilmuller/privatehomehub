@@ -6,7 +6,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{AnyElement, App, Global, Pixels, SharedString, Task, Window, WindowId, px};
 use hub_client::{Error, Session};
-use hub_ui::{Button, Icon, motion::Leaving, passing, shortcut};
+use hub_ui::{Button, Icon, passing, shortcut};
 
 use crate::{Account, failure, online, windows::last_window};
 
@@ -34,7 +34,6 @@ struct Line {
     id: usize,
     words: SharedString,
     offers: Offers,
-    leaving: Option<Leaving>,
     _passes: Task<()>,
 }
 
@@ -88,7 +87,7 @@ pub fn went_wrong(words: impl Into<SharedString>, open: impl Fn(&mut App) + 'sta
 pub fn undo(cx: &mut App) {
     let done = cx.default_global::<Done>();
     let Some(back) = done.steps.pop() else { return };
-    leave(done);
+    done.line = None;
     let answer = back(cx);
     cx.refresh_windows();
     cx.spawn(async move |cx| {
@@ -108,24 +107,18 @@ pub(crate) fn forget(cx: &mut App) {
     cx.set_global(Done::default());
 }
 
-fn leave(done: &mut Done) {
-    if let Some(line) = &mut done.line {
-        line.leaving.get_or_insert_with(Leaving::now);
-    }
-}
-
 fn say(words: SharedString, offers: Offers, cx: &mut App) {
     let Some(window) = last_window(cx) else { return };
     let passes = cx.spawn(async move |cx| {
         cx.background_executor().timer(SHOWN).await;
         cx.update(|cx| {
-            leave(cx.global_mut::<Done>());
+            cx.global_mut::<Done>().line = None;
             cx.refresh_windows();
         });
     });
     let done = cx.default_global::<Done>();
     done.count += 1;
-    done.line = Some(Line { window, id: done.count, words, offers, leaving: None, _passes: passes });
+    done.line = Some(Line { window, id: done.count, words, offers, _passes: passes });
     cx.refresh_windows();
 }
 
@@ -156,10 +149,10 @@ pub(crate) fn line(window: &Window, cx: &App) -> Option<AnyElement> {
             Some(button.on_click(|_, _, cx| undo(cx)))
         }
         Offers::Open(open) => Some(Button::new("open", "Open").on_click(move |_, _, cx| {
-            leave(cx.default_global::<Done>());
+            cx.default_global::<Done>().line = None;
             open(cx);
         })),
     };
     let clear = cx.try_global::<Clear>().and_then(|clear| clear.0.get(&line.window)).copied().unwrap_or(px(28.));
-    passing(("undo-line", line.id), line.words.clone(), button, clear + px(12.), line.leaving, window, cx)
+    Some(passing(("undo-line", line.id), line.words.clone(), button, clear + px(12.), cx))
 }

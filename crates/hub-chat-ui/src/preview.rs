@@ -18,15 +18,15 @@ use gpui_kit::{
 };
 use hub_app::online;
 use hub_client::protocol::ai::page::Device;
-use hub_local::{Held, Press, Sight, Size, View, size};
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, StyledText, high};
+use hub_local::{Held, Press, Sight, Size, View, in_browsers, size};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Button, Icon, StyledText, high,
+    motion::{MOVES, Moves as _, USUAL},
+};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
-use crate::{
-    hands::Hands,
-    motion::{quick, smooth},
-};
+use crate::hands::Hands;
 
 /// A page is laid out anew once its pane keeps its size for so long, and not at every step while it glides.
 const SETTLED: Duration = Duration::from_millis(120);
@@ -278,24 +278,7 @@ impl Preview {
             command: modifiers.platform,
             shift: modifiers.shift,
         };
-        let text = text.filter(|_| !is_shortcut);
-        let (key, text) = match key {
-            "enter" => ("Enter", Some("\r")),
-            "space" => (" ", Some(" ")),
-            "tab" => ("Tab", None),
-            "escape" => ("Escape", None),
-            "backspace" => ("Backspace", None),
-            "delete" => ("Delete", None),
-            "left" => ("ArrowLeft", None),
-            "right" => ("ArrowRight", None),
-            "up" => ("ArrowUp", None),
-            "down" => ("ArrowDown", None),
-            "home" => ("Home", None),
-            "end" => ("End", None),
-            "pageup" => ("PageUp", None),
-            "pagedown" => ("PageDown", None),
-            key => (text.unwrap_or(key), text),
-        };
+        let (key, text) = in_browsers(key, text.filter(|_| !is_shortcut));
         view.key(key, text, held, press);
     }
 
@@ -377,10 +360,10 @@ impl Preview {
         let shown = self.place.get().size.width.as_f32().max(1.);
         let pointer = self.pointer.map(|((x, y), since)| {
             let scale = shown / page.width as f32;
-            let x = transition("pointer-x", x * scale, smooth(), window, cx);
-            let y = transition("pointer-y", y * scale, smooth(), window, cx);
+            let x = transition("pointer-x", x * scale, MOVES.transition(), window, cx);
+            let y = transition("pointer-y", y * scale, MOVES.transition(), window, cx);
             let is_leaving = since.elapsed() > POINTS.mul_f32(0.8);
-            let strength = transition("pointer", if is_leaving { 0. } else { 1.0_f32 }, quick(), window, cx);
+            let strength = transition("pointer", if is_leaving { 0. } else { 1.0_f32 }, USUAL.transition(), window, cx);
             div()
                 .absolute()
                 .left(px(x - 11.))

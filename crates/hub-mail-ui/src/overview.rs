@@ -14,7 +14,7 @@ use hub_client::protocol::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Field, Icon, Kind, Scrolls, StyledText, Tick, motion::Rise, smooth, to_go_to,
+    ActiveStyle, AssistantIcon, Button, Field, Icon, Kind, Scrolls, StyledText, Tick, motion::Appears, smooth, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -423,7 +423,7 @@ impl Overview {
             .child(self.ask(cx))
             .child(smooth("to-do").children(to_do))
             .child(smooth("news").children(news))
-            .rise("mail-overview", 0)
+            .appears("mail-overview")
             .into_any_element()
     }
 

@@ -19,7 +19,11 @@ use hub_client::{
     Session,
     protocol::{Audience, NewFolder},
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, glass, motion::spring, progress_ring};
+use hub_ui::{
+    ActiveStyle, Button, Icon, StyledText, glass,
+    motion::{Appears, PROGRESS, follow},
+    progress_ring,
+};
 use uuid::Uuid;
 
 use crate::{files::FILES, photos, pick};
@@ -344,12 +348,11 @@ impl Render for Uploads {
         let style = cx.style();
         let c = &style.colors;
         let there = self.looking || !self.items.is_empty();
-        let up = spring("uploads", f32::from(there), window, cx);
-        if up < 0.01 {
+        if !there {
             return div();
         }
         let failed = self.failed().next().cloned();
-        let share = spring("uploads-share", self.share(), window, cx);
+        let share = follow("uploads-share", self.share(), PROGRESS, window, cx);
         let busy = self.busy() || self.looking;
         let all = self.items.len();
         let title = match busy {
@@ -367,7 +370,7 @@ impl Render for Uploads {
                 .unwrap_or_default(),
         };
         let radius = px(20.);
-        div().absolute().right(px(28.)).bottom(px(28. - 60. * (1. - up))).opacity(up).child(
+        let card = {
             div().id("uploads").occlude().relative().w(px(330.)).rounded(radius).child(glass(radius)).child(
                 div()
                     .relative()
@@ -413,8 +416,9 @@ impl Render for Uploads {
                             )),
                         )
                     }),
-            ),
-        )
+            )
+        };
+        div().absolute().right(px(28.)).bottom(px(28.)).child(card.alerts("uploads-come"))
     }
 }
 

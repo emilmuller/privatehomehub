@@ -5,7 +5,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::tasks::{ShowChat, Tasks};
 use hub_client::protocol::mail::MAIL;
-use hub_ui::{ActiveStyle, PAGE_WIDTH, Scrolls, Segmented, StyledText, Toolbar, motion::Rise, screen};
+use hub_ui::{ActiveStyle, PAGE_WIDTH, Scrolls, Segmented, StyledText, Toolbar, motion::Appears, screen};
 
 use crate::{access::AllAccess, overview::Overview};
 
@@ -93,8 +93,8 @@ impl Render for Assistant {
             .gap(px(22.))
             .max_w(PAGE_WIDTH)
             .child(div().flex().child(Segmented::of("assistant-parts", names.into(), here, pick)))
-            .child(div().child(part).rise(("assistant-part", here), 0))
-            .rise("mail-assistant", 0);
+            .child(div().child(part).appears(("assistant-part", here)))
+            .appears("mail-assistant");
         let page = div().id("mail-assistant").size_full().scrolls().px(px(28.)).pt(px(6.)).pb(px(36.));
         screen(Toolbar::new(HomeAssistant::name(cx)).inner(), page.child(content), cx)
     }

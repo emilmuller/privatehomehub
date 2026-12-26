@@ -38,7 +38,9 @@ use hub_files::Files;
 use hub_home::Journal;
 use hub_live::{Live, To};
 use hub_postgres::Snapshots;
-use hub_protocol::{Backup, BackupOverview, Era, FoundBackup, NewBackup, Offer, PlaceConfig, Returning, clean_name};
+use hub_protocol::{
+    Backup, BackupOverview, Era, FilesHome, FoundBackup, NewBackup, Offer, PlaceConfig, Returning, clean_name,
+};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -202,6 +204,11 @@ impl Backups {
             all = all.join(other.inventory().await.map_err(anyhow::Error::from_boxed)?);
         }
         Ok(all)
+    }
+
+    /// Where files are now, and what the places are called that get a copy of everything.
+    pub fn places(&self) -> (FilesHome, Vec<String>) {
+        (self.files_home(), self.settings().targets.iter().map(|target| target.name.clone()).collect())
     }
 
     pub async fn overview(&self) -> anyhow::Result<BackupOverview> {

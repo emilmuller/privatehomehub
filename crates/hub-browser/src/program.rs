@@ -87,6 +87,14 @@ pub struct Start<'a> {
     /// What it remembers from before, and how far its pages may reach. Without it, it remembers nothing, and every
     /// conversation in it has a way out of its own.
     pub profile: Option<(&'a Profile, &'a Reach)>,
+    /// Set if it is only for programs of the AI, see [`crate::Sealed`].
+    pub seals: Option<Seals>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Seals {
+    /// Whether people hear them.
+    pub sounds: bool,
 }
 
 /// A running browser. It ends when this is dropped.
@@ -154,6 +162,8 @@ impl Program {
             // Browsers ask people before a page may talk to a computer nearby. Here, the gate decides about that.
             "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets",
             // Calls between browsers would look for ways around it too.
+            // The first name is the one that newer versions know.
+            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--disable-quic",
             "--no-first-run",
@@ -162,14 +172,19 @@ impl Program {
             "--disable-background-networking",
             "--disable-component-update",
             "--disable-sync",
-            "--mute-audio",
             "--password-store=basic",
             "--use-mock-keychain",
             "--hide-scrollbars",
             "--window-size=1280,900",
             "about:blank",
         ];
-        let arguments = arguments.into_iter().chain(always.map(str::to_owned)).collect();
+        let sometimes: &[&str] = match how.seals {
+            // 3D has to work on a computer without a graphics card as well. That is less safe for pages of strangers.
+            Some(Seals { sounds }) => &["--enable-unsafe-swiftshader", "--mute-audio"][..if sounds { 1 } else { 2 }],
+            None => &["--mute-audio"],
+        };
+        let always = sometimes.iter().copied().chain(always).map(str::to_owned);
+        let arguments = arguments.into_iter().chain(always).collect();
         let (child, connection) = spawn(program, arguments).map_err(wrong)?;
         let profile = how.profile.map(|(profile, _)| profile.clone());
         let mut this = Self { connection, gate: Arc::new(gate), child, folder, profile };
@@ -294,7 +309,7 @@ mod tests {
             return;
         }
         let folder = tempfile::tempdir().unwrap();
-        let how = Start { folder: folder.path(), scale: 1., profile: None };
+        let how = Start { folder: folder.path(), scale: 1., profile: None, seals: None };
         let programs = [PathBuf::from("/bin/false")].into_iter().chain(find());
         Program::start_first(programs, how).await.map_err(|error| error.to_string()).unwrap().stop().await;
         let none = Program::start_first([PathBuf::from("/bin/false")].into_iter(), how).await;

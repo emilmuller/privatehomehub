@@ -64,8 +64,11 @@ pub struct ComputerCall {
 /// Sent by a computer when it is ready to work, also after it lost the connection.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ComputerReady {
-    /// Calls it has started and will still answer.
+    /// Calls it has taken on and will still answer. The hub gives it all others again.
     pub running: Vec<Uuid>,
+    /// The steps whose commands still run there. All others are over.
+    #[serde(default)]
+    pub commands: Vec<Step>,
     pub about: AboutComputer,
     /// Those that the person has chosen for the AI there.
     pub folders: Vec<String>,

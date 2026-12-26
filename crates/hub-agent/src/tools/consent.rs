@@ -14,7 +14,7 @@ use hub_protocol::{Audience, PersonSummary, Role, ai::ConversationKind};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use super::{ASK_PERSON, Failure, Spot, Work, cut, title};
+use super::{ASK_PERSON, ASK_WHO_SEES, Failure, Spot, Work, cut, title};
 use crate::{
     account::{Account, WorksFor},
     books::{Body, Entry, text_of},
@@ -62,7 +62,7 @@ const MOST_BEFORE: usize = 3;
 const MOST_MEMOS: u32 = 40;
 
 /// How the result of a call begins that they did not want.
-pub const SAID_NO: &str = "The person said no";
+pub use hub_protocol::ai::SAID_NO;
 
 /// What is about to happen where others see it.
 pub struct Plan<'a> {
@@ -257,7 +257,7 @@ fn in_a_talk(path: &[Entry]) -> Vec<String> {
             Body::Result { call, name, output, failed, extras } => {
                 let asked = calls.iter().find(|asked| asked.id == *call);
                 match asked {
-                    Some(asked) if name == ASK_PERSON && !failed => {
+                    Some(asked) if [ASK_PERSON, ASK_WHO_SEES].contains(&name.as_str()) && !failed => {
                         let question = asked.input["question"].as_str().unwrap_or_default();
                         parts.push(format!("(The assistant had asked them: {})", cut(question, LONGEST_OFFER)));
                         parts.push(cut(output, LONGEST_MESSAGE));

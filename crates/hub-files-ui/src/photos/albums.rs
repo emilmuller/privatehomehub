@@ -2,7 +2,7 @@
 //! view are drawn.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Context, SharedString, div, px};
 use hub_client::protocol::Album;
 use hub_ui::{ActiveStyle, StyledText, pt};
 use jiff::Timestamp;
@@ -46,7 +46,7 @@ impl Photos {
         shelves
     }
 
-    pub(super) fn all_albums(&self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn all_albums(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let columns = ((width - 2. * EDGE + GAP) / (WIDTH + GAP)).floor().max(1.) as usize;
         let view = self.scroll.bounds().size.height.max(px(400.)).as_f32();
@@ -70,8 +70,7 @@ impl Photos {
                 if is_near(top, HEIGHT) {
                     let cards: Vec<Card> = row.iter().map(|album| album_card(album, cx)).collect();
                     let cards = cards.into_iter().enumerate();
-                    let cards: Vec<_> =
-                        cards.map(|(at, card)| self.card(n + at, card, px(HEIGHT), window, cx)).collect();
+                    let cards: Vec<_> = cards.map(|(at, card)| self.card(n + at, card, px(HEIGHT), cx)).collect();
                     // Those of the last row are as wide as the others.
                     let free = (row.len()..columns).map(|_| div().flex_1().min_w(px(120.)));
                     let line = div().absolute().top(px(top)).left(px(EDGE)).right(px(EDGE)).flex().gap(px(GAP));

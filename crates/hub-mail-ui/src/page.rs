@@ -32,8 +32,8 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Field, Icon, ListKey, ListKeys, Notice, Order, PATIENCE, Picked,
     RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Tools, Turn, apart, high, list_title,
-    main_row, menu, motion::Rise, on_page, open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side,
-    side_heading, side_icon, side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
+    main_row, menu, motion::Appears, on_page, open_menu, page_bounds, page_width, progress_ring, screen, share_ring,
+    side, side_heading, side_icon, side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
