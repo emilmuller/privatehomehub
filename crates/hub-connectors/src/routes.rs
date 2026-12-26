@@ -67,7 +67,7 @@ async fn one(State(connectors): State<Connectors>, me: SignedIn, Path(id): Path<
 }
 
 async fn look(State(connectors): State<Connectors>, me: SignedIn, Body(what): Body<LookFor>) -> Reply<Vec<Offer>> {
-    Ok(Json(connectors.look(person(&me)?, &what.text)))
+    Ok(Json(connectors.look(person(&me)?, &what.text).await?))
 }
 
 async fn add(State(connectors): State<Connectors>, me: SignedIn, Body(new): Body<NewConnector>) -> Reply<Connector> {

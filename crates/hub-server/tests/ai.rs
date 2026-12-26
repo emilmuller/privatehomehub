@@ -2704,6 +2704,8 @@ struct OtherApp {
     http: reqwest::Client,
     address: String,
     password: String,
+    /// What it can do by itself.
+    can: Value,
 }
 
 impl OtherApp {
@@ -2711,7 +2713,12 @@ impl OtherApp {
         let allowed = Allowed { areas: [("ai".to_owned(), access)].into(), private };
         let made = person.connect_app("Another AI", allowed).await.unwrap();
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
-        Self { http, address: format!("http://{}/mcp", hub.running.apps_address), password: made.password }
+        Self {
+            http,
+            address: format!("http://{}/mcp", hub.running.apps_address),
+            password: made.password,
+            can: json!({}),
+        }
     }
 
     async fn ask(&self, method: &str, mut params: Value) -> Value {
@@ -2719,7 +2726,7 @@ impl OtherApp {
         params["_meta"] = json!({
             "io.modelcontextprotocol/protocolVersion": version,
             "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
-            "io.modelcontextprotocol/clientCapabilities": {}
+            "io.modelcontextprotocol/clientCapabilities": self.can
         });
         let mut request = self
             .http
@@ -2728,7 +2735,7 @@ impl OtherApp {
             .header("accept", "application/json, text/event-stream")
             .header("mcp-protocol-version", version)
             .header("mcp-method", method);
-        if let Some(name) = params["name"].as_str() {
+        if let Some(name) = params["name"].as_str().or(params["taskId"].as_str()) {
             request = request.header("mcp-name", name);
         }
         let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
@@ -2750,6 +2757,58 @@ impl OtherApp {
         let result = self.ask("tools/call", json!({ "name": name, "arguments": input })).await;
         (result["content"][0]["text"].as_str().unwrap().into(), result["isError"] == true)
     }
+}
+
+#[tokio::test]
+async fn another_ai_app_hands_over_work_and_looks_in_later() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("Tuesday") => say("Tuesday it is."),
+        last if last.contains("which day") => {
+            call("ask_person", json!({ "question": "Which day suits you?", "choices": ["Monday", "Tuesday"] }))
+        }
+        _ => Say { slowly: Some(Duration::from_secs(20)), ..say("One moment please") },
+    })
+    .await;
+    let mut app = OtherApp::new(&hub, &emil, Access::Write, true).await;
+    app.can = json!({ "extensions": { "io.modelcontextprotocol/tasks": {} }, "elicitation": { "form": {} } });
+    let about = app.ask("server/discover", json!({})).await;
+    assert!(about["capabilities"]["extensions"]["io.modelcontextprotocol/tasks"].is_object(), "{about}");
+
+    let begin = async |task: &str| {
+        let input = json!({ "name": "ask_hub_ai", "arguments": { "task": task } });
+        let begun = app.ask("tools/call", input).await;
+        assert_eq!((&begun["resultType"], &begun["status"]), (&json!("task"), &json!("working")), "{begun}");
+        begun["taskId"].as_str().unwrap().to_owned()
+    };
+    let until = async |id: &str, status: &str| {
+        for _ in 0..200 {
+            let task = app.ask("tasks/get", json!({ "taskId": id })).await;
+            if task["status"] == status {
+                return task;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("it never was {status}: {}", app.ask("tasks/get", json!({ "taskId": id })).await);
+    };
+
+    // The app asks its person what the hub's AI wants to know.
+    let id = begin("Find out which day").await;
+    let asks = until(&id, "input_required").await;
+    let (key, question) = asks["inputRequests"].as_object().unwrap().iter().next().unwrap();
+    assert_eq!(question["params"]["message"], "Which day suits you?");
+    let choice = &question["params"]["requestedSchema"]["properties"]["choice"];
+    assert_eq!(choice["enum"], json!(["Monday", "Tuesday"]), "{question}");
+    let answers = json!({ key: { "action": "accept", "content": { "choice": "Tuesday" } } });
+    app.ask("tasks/update", json!({ "taskId": id, "inputResponses": answers })).await;
+    let done = until(&id, "completed").await;
+    let text = done["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("Tuesday it is.") && text.contains(&id), "{done}");
+
+    let id = begin("Take your time").await;
+    app.ask("tasks/cancel", json!({ "taskId": id })).await;
+    until(&id, "cancelled").await;
 }
 
 /// The app goes on by the clock when every window is closed. So that it is connected says nothing about who looks.
@@ -2802,7 +2861,7 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
     let (emil, anna) = family(&hub).await;
     model(&emil, 100_000, |seen| match seen.last_is_result() {
         false if seen.last().contains("which day") => {
-            call("ask_person", json!({ "question": "Which day suits you?", "options": ["Monday", "Tuesday"] }))
+            call("ask_person", json!({ "question": "Which day suits you?", "choices": ["Monday", "Tuesday"] }))
         }
         false => call("query", json!({ "database": "private", "sql": "select secret from diary" })),
         true => say(&format!("I found {}", seen.last())),

@@ -265,6 +265,7 @@ impl Hub {
             folder: data.join("connectors"),
             only_public: !config.allow_local_web,
             page: Some(hub_connectors::PAGE.into()),
+            registry: hub_connectors::REGISTRY.into(),
         })?;
         let screens = Screens::new(
             databases.home.clone(),

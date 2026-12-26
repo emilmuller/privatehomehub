@@ -13,6 +13,7 @@
 mod ask;
 mod call;
 mod catalog;
+mod find;
 mod line;
 mod old;
 mod outside;
@@ -52,6 +53,8 @@ use call::Failed;
 pub use call::{Asks, File, Kept, Open, Outcome, Output, Then};
 pub use catalog::words;
 use catalog::{Catalog, Listed};
+use find::Found;
+pub use find::REGISTRY;
 use line::{Line, NoLine};
 use outside::Outside;
 pub use routes::router;
@@ -111,6 +114,8 @@ pub struct Setup {
     pub only_public: bool,
     /// The address of the page that describes the hub to services where people sign in.
     pub page: Option<String>,
+    /// Where servers are found by their name, normally [`REGISTRY`].
+    pub registry: String,
 }
 
 /// Cheap to clone.
@@ -124,6 +129,7 @@ struct Inner {
     folder: PathBuf,
     outside: Outside,
     page: Option<String>,
+    registry: String,
     /// How each server is doing for each person.
     used: Mutex<HashMap<Use, Arc<Used>>>,
     /// Who is signing in somewhere right now.
@@ -223,6 +229,15 @@ pub struct OfferedTool {
     pub right: Right,
 }
 
+/// Whether the same server is there already, also if the way to it is another one.
+fn has(all: &[Found], server: &Server) -> bool {
+    let site = |server: &Server| match &server.way {
+        Way::Address { url, .. } => url::Url::parse(url).ok()?.host_str().map(str::to_owned),
+        Way::Program { .. } => None,
+    };
+    all.iter().any(|one| one.server.name.eq_ignore_ascii_case(&server.name) && site(&one.server) == site(server))
+}
+
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -247,17 +262,38 @@ struct Source {
 
 impl Connectors {
     pub fn open(setup: Setup) -> anyhow::Result<Self> {
-        let Setup { safe, is_in, live, folder, only_public, page } = setup;
+        let Setup { safe, is_in, live, folder, only_public, page, registry } = setup;
         std::fs::create_dir_all(&folder)?;
         let outside = Outside::new(only_public)?;
         let (used, visits, resting) = Default::default();
         let store = Store::new(safe);
-        Ok(Self(Arc::new(Inner { store, is_in, live, folder, outside, page, used, visits, resting })))
+        Ok(Self(Arc::new(Inner { store, is_in, live, folder, outside, page, registry, used, visits, resting })))
     }
 
-    /// What somebody could add, from whatever they pasted.
-    pub fn look(&self, who: Who, text: &str) -> Vec<Offer> {
-        let offer = |mut server: Server| {
+    /// What somebody could add: what is in the text that they have pasted, or what has the name that they are looking for.
+    /// Without any text these are the best known ones.
+    pub async fn look(&self, who: Who, text: &str) -> Result<Vec<Offer>> {
+        let pasted = servers::read(text).into_iter();
+        let mut found: Vec<_> = pasted.map(|server| Found { server, website: None, publisher: None }).collect();
+        if found.is_empty() && (text.trim().is_empty() || find::is_a_name(text)) {
+            found = find::known(text);
+        }
+        if find::is_a_name(text) && found.iter().all(|found| found.publisher.is_some()) {
+            match find::published(&self.0.registry, text, &self.0.outside.reach(false)).await {
+                Ok(published) => {
+                    let new: Vec<_> = published.into_iter().filter(|one| !has(&found, &one.server)).collect();
+                    found.extend(new);
+                }
+                Err(error) => {
+                    tracing::info!("The registry of MCP servers does not answer: {error}");
+                    if found.is_empty() {
+                        let words = "The hub can't search the MCP registry right now. You can paste a link instead";
+                        return Err(Error::Later(words.into()));
+                    }
+                }
+            }
+        }
+        let offer = |Found { mut server, website, publisher }| {
             let answers = server.take_secrets();
             let place = place(&server);
             let refused = self.refused(who, &server).err().map(|error| error.to_string());
@@ -270,11 +306,12 @@ impl Connectors {
                 blanks: server.blanks.iter().map(blank).collect(),
                 given,
                 refused,
-                website: None,
+                website,
+                publisher,
                 source: serde_json::to_value(Source { server, answers }).unwrap_or_default(),
             }
         };
-        servers::read(text).into_iter().map(offer).collect()
+        Ok(found.into_iter().map(offer).collect())
     }
 
     /// Why this person can't add a server.
@@ -286,7 +323,7 @@ impl Connectors {
             ));
         };
         if is_at_home(url) {
-            return match who.is_in_charge || !self.0.outside.only_public() {
+            return match who.is_in_charge {
                 true => Ok(()),
                 false => Err(Error::Refused("Only administrators can add servers at home".into())),
             };

@@ -51,10 +51,6 @@ impl Outside {
         Ok(Self { public: only_public_internet(client()).build()?, at_home: client().build()?, only_public })
     }
 
-    pub fn only_public(&self) -> bool {
-        self.only_public
-    }
-
     pub fn reach(&self, is_at_home: bool) -> Reach {
         let is_public = self.only_public && !is_at_home;
         Reach { client: if is_public { self.public.clone() } else { self.at_home.clone() }, is_public }

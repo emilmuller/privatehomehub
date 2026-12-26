@@ -89,6 +89,7 @@ impl Pretend {
             .route("/sse", get(oldest))
             .route("/messages", post(to_the_oldest))
             .route("/private/mcp", post(service::private))
+            .route("/v0.1/servers", get(registry))
             .merge(service::router())
             .with_state(pretend.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -227,6 +228,17 @@ fn reply(id: &Value, result: Value) -> Json<Value> {
 
 fn refuse(id: &Value, code: i32, message: &str) -> Json<Value> {
     Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }))
+}
+
+/// The registry of MCP, which has the notebook twice: from the service itself, and from somebody else.
+async fn registry(State(pretend): State<Pretend>, Query(asked): Query<HashMap<String, String>>) -> Json<Value> {
+    let is_wanted = asked.get("search").is_some_and(|text| "notebook".contains(&text.to_lowercase()));
+    let listed = |name: &str, path: &str| {
+        let remotes = json!([{ "type": "streamable-http", "url": format!("{}{path}", pretend.address) }]);
+        json!({ "server": { "name": name, "description": "Keeps notes", "version": "1.0.0", "remotes": remotes } })
+    };
+    let all = [listed("io.github.somebody/notebook", "/older/mcp"), listed("example.notebook/mcp", "/mcp")];
+    Json(json!({ "servers": if is_wanted { all.to_vec() } else { vec![] }, "metadata": { "count": all.len() } }))
 }
 
 async fn newest(State(pretend): State<Pretend>, headers: HeaderMap, Json(asked): Json<Value>) -> Response {

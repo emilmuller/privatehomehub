@@ -19,7 +19,8 @@ pub const CONNECTORS: &str = "connectors";
 /// What somebody typed, by the name of the [`Blank`].
 pub type Answers = BTreeMap<String, String>;
 
-/// What somebody pasted: an address, a configuration for another program, a command or a whole text about a server.
+/// What somebody pasted: an address, a configuration for another program, a command or a whole text about a server. Or the
+/// name of a service, to search for. Nothing for the best known ones.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LookFor {
     pub text: String,
@@ -44,6 +45,9 @@ pub struct Offer {
     /// The page of whoever made it.
     #[serde(default)]
     pub website: Option<String>,
+    /// Who published it, as far as that was checked: a domain, or an account at GitHub.
+    #[serde(default)]
+    pub publisher: Option<String>,
     /// Goes back to the hub as it is.
     pub source: Value,
 }

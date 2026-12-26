@@ -102,7 +102,7 @@ fn script(last: &str) -> &'static str {
         () if last.contains("Note that the door is broken") => {
             r#"call Notebook__add_note {"text":"The door is broken"}"#
         }
-        () if last.contains("Look at my calendar") => r#"call agenda {"database":"private","from":"2026-05-04"}"#,
+        () if last.contains("Look up my code") => r#"call query {"database":"private","sql":"select 4711 as code"}"#,
         () if last.contains("Note something else") => r#"call Notebook__add_note {"text":"The code is 4711"}"#,
         () if last.contains("Delete all notes") => "call Notebook__delete_notes {}",
         () => "Fine.",
@@ -134,7 +134,8 @@ async fn the_assistant_uses_what_somebody_has_connected() {
         // The model knows from the start that there is one, and gets its tools and what it says once it is needed.
         assert!(seen[0].contains("a connector of the person, Notebook"), "{}", seen[0]);
         assert!(!seen[0].contains("Notebook__read_notes"));
-        assert!(seen.last().unwrap().contains("Look at the notes before you add one."));
+        // The hub also asks it other things in between, such as for the title of the chat.
+        assert!(seen.iter().any(|request| request.contains("Look at the notes before you add one.")), "{seen:#?}");
     }
 
     // It asks before it changes something, until somebody says that it needn't.
@@ -151,7 +152,7 @@ async fn the_assistant_uses_what_somebody_has_connected() {
     assert_eq!(say(&ai, chat, "Note that the door is broken").await, "There are 3 notes now");
 
     // Something private from elsewhere doesn't go there unless somebody asked for it.
-    say(&ai, chat, "Look at my calendar").await;
+    assert!(say(&ai, chat, "Look up my code").await.contains("4711"));
     let call = say_and_wait(&ai, chat, "Note something else").await;
     let (asks, details) = question(&call);
     assert_eq!(asks, "Send this to Notebook?");
@@ -183,7 +184,8 @@ async fn somebody_answers_what_a_server_wants_to_know() {
     let (emil, _) = family(&hub).await;
     model(&emil, script).await;
     let pretend = Pretend::start(0).await.unwrap();
-    for path in ["mcp", "older/mcp", "sse"] {
+    // The oldest version has no questions.
+    for path in ["mcp", "older/mcp"] {
         let connector = add(&emil, &format!("{}/{path}", pretend.address)).await;
         let ai = emil.ai();
         let chat = ai.start(&NewConversation::default()).await.unwrap().id;

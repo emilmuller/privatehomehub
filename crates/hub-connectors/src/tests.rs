@@ -26,14 +26,15 @@ fn who(is_in_charge: bool) -> Who {
     Who { user: Uuid::now_v7(), person: Uuid::now_v7(), is_in_charge }
 }
 
-fn start(place: &TempDir, recovery: &Key, in_circle: (Uuid, Uuid), only_public: bool) -> Connectors {
+fn start(place: &TempDir, recovery: &Key, in_circle: (Uuid, Uuid), registry: Option<&Pretend>) -> Connectors {
     let setup = Setup {
         safe: Safe::open(place.path().join("safe"), recovery).unwrap(),
         is_in: Arc::new(move |circle, person| (circle, person) == in_circle),
         live: Live::default(),
         folder: place.path().join("connectors"),
-        only_public,
+        only_public: registry.is_none(),
         page: Some(PAGE.into()),
+        registry: registry.map_or("http://127.0.0.1:9", |pretend| &pretend.address).into(),
     };
     Connectors::open(setup).unwrap()
 }
@@ -42,17 +43,18 @@ impl Hub {
     async fn new() -> Self {
         let (place, recovery) = (tempfile::tempdir().unwrap(), Key::generate().unwrap());
         let (circle, ada) = (Uuid::now_v7(), who(false));
-        let connectors = start(&place, &recovery, (circle, ada.person), false);
-        Self { connectors, pretend: Pretend::start(0).await.unwrap(), circle, ada, place, recovery }
+        let pretend = Pretend::start(0).await.unwrap();
+        let connectors = start(&place, &recovery, (circle, ada.person), Some(&pretend));
+        Self { connectors, pretend, circle, ada, place, recovery }
     }
 
     /// The hub was started again.
     fn again(&mut self) {
-        self.connectors = start(&self.place, &self.recovery, (self.circle, self.ada.person), false);
+        self.connectors = start(&self.place, &self.recovery, (self.circle, self.ada.person), Some(&self.pretend));
     }
 
     async fn add(&self, who: Who, path: &str) -> Connector {
-        let offers = self.connectors.look(who, &format!("{}{path}", self.pretend.address));
+        let offers = self.connectors.look(who, &format!("{}{path}", self.pretend.address)).await.unwrap();
         let [offer] = &offers[..] else { panic!("one server, not {offers:?}") };
         assert_eq!(offer.refused, None);
         let new = NewConnector {
@@ -390,7 +392,7 @@ async fn never_shows_a_key_again() {
         "url": format!("{}/mcp", hub.pretend.address),
         "headers": { "Authorization": "Bearer sk-secret-123456789" },
     } } });
-    let offers = hub.connectors.look(bob, &pasted.to_string());
+    let offers = hub.connectors.look(bob, &pasted.to_string()).await.unwrap();
     let offer = &offers[0];
     let shown = serde_json::to_string(&Offer { source: Value::Null, ..offer.clone() }).unwrap();
     assert!(!shown.contains("sk-secret") && !offer.given.is_empty(), "{shown}");
@@ -414,13 +416,38 @@ async fn never_shows_a_key_again() {
 #[tokio::test]
 async fn reaches_only_what_somebody_may_reach() {
     let (place, recovery) = (tempfile::tempdir().unwrap(), Key::generate().unwrap());
-    let connectors = start(&place, &recovery, (Uuid::nil(), Uuid::nil()), true);
-    let refused = |who, text: &str| connectors.look(who, text)[0].refused.clone();
-    assert_eq!(refused(who(false), "https://mcp.example.com/mcp"), None);
-    assert!(refused(who(false), "http://mcp.example.com/mcp").unwrap().contains("https://"));
-    assert!(refused(who(false), "http://192.168.1.20:8123/mcp").unwrap().contains("administrators"));
-    assert_eq!(refused(who(true), "http://192.168.1.20:8123/mcp"), None);
-    assert!(refused(who(true), "npx -y @modelcontextprotocol/server-memory").unwrap().contains("program"));
+    let connectors = start(&place, &recovery, (Uuid::nil(), Uuid::nil()), None);
+    let refused = async |who, text: &str| connectors.look(who, text).await.unwrap()[0].refused.clone();
+    assert_eq!(refused(who(false), "https://mcp.example.com/mcp").await, None);
+    assert!(refused(who(false), "http://mcp.example.com/mcp").await.unwrap().contains("https://"));
+    assert!(refused(who(false), "http://192.168.1.20:8123/mcp").await.unwrap().contains("administrators"));
+    assert_eq!(refused(who(true), "http://192.168.1.20:8123/mcp").await, None);
+    assert!(refused(who(true), "npx -y @modelcontextprotocol/server-memory").await.unwrap().contains("program"));
+}
+
+#[tokio::test]
+async fn finds_a_server_by_the_name_of_its_service() {
+    let (hub, bob) = (Hub::new().await, who(true));
+    let best_known = hub.connectors.look(bob, "").await.unwrap();
+    assert!(best_known.iter().any(|offer| offer.name == "GitHub" && offer.website.is_some()));
+
+    let offers = hub.connectors.look(bob, "notebook").await.unwrap();
+    let publishers: Vec<_> = offers.iter().map(|offer| offer.publisher.as_deref().unwrap()).collect();
+    assert_eq!(publishers, ["notebook.example", "somebody on GitHub"]);
+    let new = NewConnector {
+        source: offers[0].source.clone(),
+        name: offers[0].name.clone(),
+        answers: Answers::new(),
+        audience: Audience::Private,
+    };
+    assert_eq!(hub.connectors.add(bob, new).await.unwrap().state, ConnectorState::Ready);
+    assert!(hub.connectors.look(bob, "nothing like this").await.unwrap().is_empty());
+
+    // The best known ones are there without the registry.
+    let (place, recovery) = (tempfile::tempdir().unwrap(), Key::generate().unwrap());
+    let alone = start(&place, &recovery, (Uuid::nil(), Uuid::nil()), None);
+    assert_eq!(alone.look(bob, "Todoist").await.unwrap()[0].name, "Todoist");
+    assert!(matches!(alone.look(bob, "Notebook").await, Err(Error::Later(_))));
 }
 
 #[test]
