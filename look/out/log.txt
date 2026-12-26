@@ -12,3 +12,4 @@
 22:25:08 did 10-photo.ps1: 0 after 25 s
 22:25:27 did 11-mail.ps1: 0 after 17 s
 22:25:39 did 12-messages.ps1: 0 after 9 s
+22:26:50 did 13-photo.ps1: 0 after 43 s
