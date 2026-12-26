@@ -49,6 +49,7 @@ use hub_updates::Updates;
 use hub_vault::Vault;
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
+use hub_web_address::WebAddress;
 use hub_wiki::{SharedPages, Wikis};
 use rustls::ServerConfig;
 use uuid::Uuid;
@@ -66,8 +67,11 @@ use crate::{
     relay::Relay,
     restore::Restore,
     secrets::Secrets,
-    set_up, space,
+    set_up,
+    site::Site,
+    space,
     start_by_itself::StartByItself,
+    web_address::{self, AtAddress},
     wiki_data,
     with_ai::{self, MailHandler, has_ai},
     workroom,
@@ -97,7 +101,8 @@ impl App {
     /// Opens all parts. Nothing works by itself yet, and nobody is let in.
     pub async fn open(ground: &Ground<'_>, about: Arc<About>) -> anyhow::Result<Self> {
         let Ground { config, data, secrets, identity, databases, live, journal, .. } = *ground;
-        let door = Door::new(&config.apps_addresses, ground.apps_address)?;
+        let address = WebAddress::default();
+        let door = Door::new(address.clone(), &config.apps_addresses, ground.apps_address)?;
         let era = hub_backup::era(data)?;
         let relay = Relay::open(config, databases.vault.clone(), live.clone(), secrets.relay()?).await?;
         let homes = ground.homes(about.listen.port(), &relay).await?;
@@ -261,7 +266,7 @@ impl App {
             era.clone(),
             live.clone(),
             hub_messages::Files { store: files.store().clone(), key: secrets.chat_files_key()? },
-            config.for_guests(secrets.guests()?, relay.chosen()),
+            config.for_guests(address.clone()),
         )
         .await?;
         let chat_ai = ChatAi::open(
@@ -398,6 +403,17 @@ impl App {
             crashes: Crashes::new(live.clone()),
             logins: Arc::default(),
             arrivals: Arc::default(),
+            approvals: Arc::default(),
+            web_address: AtAddress::new(web_address::Setup {
+                address,
+                vault: databases.vault.clone(),
+                live: live.clone(),
+                program: config.funnel.clone(),
+                folder: data.join("tailscale"),
+                listens_at: ground.apps_address,
+                given: config.apps_addresses.first().map(|address| address.trim_end_matches('/').to_owned()),
+            })?,
+            site: Site::new(config.site.clone(), ground.tls.clone(), databases.vault.clone(), live.clone()),
             live: live.clone(),
             files,
             backups,
@@ -470,6 +486,7 @@ impl App {
         notices.add(self.plugins.clone());
         notices.add(self.weather.clone());
         notices.add(self.relay.clone());
+        notices.add(self.web_address.clone());
         notices.add(space::DiskSpace::new(vault.clone(), self.backups.clone()));
         notices.add(set_up::SetUp { home: self.home.clone(), vault: vault.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });

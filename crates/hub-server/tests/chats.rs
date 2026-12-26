@@ -27,6 +27,7 @@ use hub_client::{
         meet::{Decision, NewGuestLink},
         notices::{Thing, ThingKind},
         screens::Touch,
+        web_address::AddressFrom,
     },
 };
 use parking_lot::Mutex;
@@ -1310,8 +1311,7 @@ async fn a_group_calls() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn links_for_guests_follow_the_calendar() {
-    const RELAY: &str = "http://127.0.0.1:9";
-    let hub = TestHub::start_with(|config| config.relays = vec![RELAY.into()]).await;
+    let hub = TestHub::start().await;
     let folder = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let emil = Person::open(&emil, folder.path()).await;
@@ -1346,14 +1346,8 @@ async fn links_for_guests_follow_the_calendar() {
 
     // Only who is in the chat can make links to it.
     emil.sees("the chat", |view| view.chat(chat).map(drop)).await;
-    let link = |relay: &str| NewGuestLink {
-        id: Uuid::new_v4(),
-        key: vec![7; 32].into(),
-        card: vec![1; 60].into(),
-        relay: relay.into(),
-        until: None,
-    };
-    let first = link(RELAY);
+    let link = || NewGuestLink { id: Uuid::new_v4(), key: vec![7; 32].into(), card: vec![1; 60].into(), until: None };
+    let first = link();
     let mut kept = emil.session.keep_guest_link(chat, &first).await;
     for _ in 0..100 {
         if kept.is_ok() {
@@ -1363,9 +1357,14 @@ async fn links_for_guests_follow_the_calendar() {
         kept = emil.session.keep_guest_link(chat, &first).await;
     }
     kept.unwrap();
-    assert!(emil.session.keep_guest_link(chat, &link("https://relay.example.com")).await.is_err());
-    assert!(anna.keep_guest_link(chat, &link(RELAY)).await.is_err());
+    assert!(anna.keep_guest_link(chat, &link()).await.is_err());
     assert!(anna.revoke_guest_link(chat, first.id).await.is_err());
+    // The page is where the home is on the internet.
+    assert_eq!(common::refusal(emil.session.guest_door(chat).await.unwrap_err()), ProblemCode::Refused);
+    let own = AddressFrom::Own { address: "home.example.com/".into() };
+    assert_eq!(common::refusal(anna.choose_web_address(Some(own.clone())).await.unwrap_err()), ProblemCode::NotAllowed);
+    emil.session.choose_web_address(Some(own)).await.unwrap();
+    assert_eq!(emil.session.guest_door(chat).await.unwrap().page, "https://home.example.com/meet/");
     assert!(anna.guest_door(chat).await.is_err());
     assert!(anna.decide_guest(chat, Uuid::new_v4(), Decision::Admit).await.is_err());
     assert_eq!(emil.session.guests().await.unwrap(), []);

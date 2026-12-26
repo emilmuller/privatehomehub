@@ -107,6 +107,9 @@ pub struct RegisterFinish {
     pub hub_name: Option<String>,
     pub upload: Bytes,
     pub wrapped_account_key: Bytes,
+    /// Whether the password is hard to guess, see [`LoginFinish::is_strong`].
+    #[serde(default)]
+    pub is_strong: bool,
     pub device: NewDevice,
 }
 
@@ -152,6 +155,46 @@ pub struct CodeLoginStarted {
 pub struct LoginFinish {
     pub login_id: Uuid,
     pub finalization: Bytes,
+    /// Whether the password is hard to guess. Only such a one gets somebody in from the internet. The hub never sees
+    /// it, so the app has to say that, and a page cannot.
+    #[serde(default)]
+    pub is_strong: Option<bool>,
+}
+
+/// What there is to know about a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordState {
+    pub changed_at: Timestamp,
+    /// Whether it gets somebody in from the internet, see [`LoginFinish::is_strong`]. The hub only knows once somebody
+    /// has typed it into an app.
+    pub is_strong: Option<bool>,
+}
+
+/// Somebody who is signed in chooses another password. They have to know the one they have, because somebody else may be
+/// sitting at their device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordChange {
+    /// The public key of this device.
+    pub device: Bytes,
+    /// As in [`LoginStart`], for the password they have.
+    pub login: Bytes,
+    /// As in [`RegisterStart`], for the one they want.
+    pub registration: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordChangeStarted {
+    pub login: LoginStarted,
+    pub registration: Bytes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasswordChangeFinish {
+    pub login_id: Uuid,
+    pub finalization: Bytes,
+    pub upload: Bytes,
+    pub wrapped_account_key: Bytes,
+    pub is_strong: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

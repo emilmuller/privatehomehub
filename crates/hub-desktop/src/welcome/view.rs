@@ -6,7 +6,7 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px,
     relative,
 };
-use hub_app::passkeys;
+use hub_app::{passkeys, password_meter};
 use hub_client::{
     Error, Hub,
     here::Start,
@@ -20,7 +20,7 @@ use hub_ui::{
 
 use hub_app::words::{and, explain};
 
-use super::{Ask, Step, Strength, Welcome};
+use super::{Ask, Step, Welcome};
 use crate::{
     NAME,
     code::ChooseCode,
@@ -417,7 +417,7 @@ impl Welcome {
                             .when(self.strength.is_none(), |this| this.hint("At least 10 characters.")),
                     )
                     .child(smooth("strength").in_gap(px(8.)).children(
-                        self.strength.filter(|_| self.trouble.is_none()).map(|strength| meter(strength, cx)),
+                        self.strength.filter(|_| self.trouble.is_none()).map(|strength| password_meter(strength, cx)),
                     )),
             )
             .child(self.next_time(cx))
@@ -729,24 +729,4 @@ pub(super) fn heading(title: impl Into<SharedString>, text: impl Into<SharedStri
         .pb(px(6.))
         .child(div().heading(&style, pt(34.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
         .child(div().text_note(&style).child(text.into()))
-}
-
-/// Four bars that fill up as the password gets better.
-fn meter(strength: Strength, cx: &Context<Welcome>) -> impl IntoElement {
-    let style = cx.style();
-    let c = &style.colors;
-    let color = match strength {
-        Strength::Weak => c.critical,
-        Strength::Fair => c.waiting_text,
-        Strength::Good | Strength::Strong => c.text_secondary,
-    };
-    let filled = strength as usize + 1;
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().flex().gap(px(4.)).children(
-            (0..4).map(|i| div().flex_1().h(px(3.)).rounded_full().bg(if i < filled { color } else { c.divider })),
-        ))
-        .child(div().text_caption(&style).child(strength.words()))
 }

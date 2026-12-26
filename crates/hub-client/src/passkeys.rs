@@ -10,7 +10,7 @@ use hub_protocol::{
     ai::browser::{self, PasskeyAsk},
     passkeys::{
         NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyAnswer, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID,
-        RP_NAME, RenamePasskey, SECRET_FOR, Whose, origin,
+        RP_NAME, RenamePasskey, SECRET_FOR, origin, whose,
     },
 };
 use reqwest::Method;
@@ -127,7 +127,7 @@ impl Hub {
             let kept = who.filter(|_| used.is_empty()).and_then(|who| Some((who, keeper.kept(RP_ID)?)));
             let Some((who, kept)) = kept else { return keeper.ask(&ask).map(Some) };
             let is_elsewhere = !kept.is_empty();
-            let theirs = kept.into_iter().filter(|one| Whose::read(&one.user).is_some_and(|whose| whose.person == who));
+            let theirs = kept.into_iter().filter(|one| whose(&one.user) == Some(who));
             let theirs: Vec<Vec<u8>> = theirs.map(|one| one.credential_id).collect();
             match keeper.ask(&Ask { only: &theirs, is_elsewhere: is_elsewhere && theirs.is_empty(), ..ask }) {
                 Err(Trouble::Cancelled) if theirs.is_empty() => Ok(None),
@@ -136,8 +136,7 @@ impl Hub {
         })
         .await?
         .ok_or(Error::NoPasskeyHere)?;
-        let whose = answer.user.and_then(|user| Whose::read(&user)).map(|whose| whose.person);
-        let person = whose.or(who).ok_or(Error::NoPasskey)?;
+        let person = answer.user.and_then(|user| whose(&user)).or(who).ok_or(Error::NoPasskey)?;
         let secret = answer.secret.ok_or(Trouble::NoSecret)?;
 
         let saved = saved_of(person);

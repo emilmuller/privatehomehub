@@ -13,7 +13,7 @@ use hub_line::{
 };
 use hub_meet::{
     Link,
-    link::{RELAYS, new_secret},
+    link::new_secret,
     talk::{Card, Gives, Person, Room, Stage, ToGuest, ToHub, Visitor, guest_id, read_packet},
 };
 use hub_protocol::Bytes;
@@ -60,28 +60,24 @@ fn bytes(bytes: &[u8]) -> Bytes {
 }
 
 /// A link, and the part of it that the page reads.
-fn link(relay: &str) -> (Link, String) {
-    let link = Link { secret: new_secret(), door: [7; 32], relay: relay.into() };
-    let code = link.write("").split_off(1);
+fn link() -> (Link, String) {
+    let link = Link { page: String::new(), secret: new_secret() };
+    let code = link.write().split_off(1);
     (link, code)
 }
 
 #[test]
 fn the_page_finds_the_same_in_a_link() {
     let mut page = Page::new();
-    for relay in RELAYS.into_iter().chain(["http://localhost:3340/"]) {
-        let (link, code) = link(relay);
-        let id = bytes(link.keys().id.as_bytes());
-        let read: Value = page.ask(json!(["link", code]));
-        assert_eq!(read, json!({ "id": id, "door": bytes(&link.door), "relay": relay }));
-        assert_eq!(page.ask::<Value>(json!(["link", code[..code.len() / 2]])), Value::Null);
-    }
+    let (link, code) = link();
+    assert_eq!(page.ask::<Bytes>(json!(["link", code])), bytes(link.keys().id.as_bytes()));
+    assert_eq!(page.ask::<Value>(json!(["link", code[..code.len() / 2]])), Value::Null);
 }
 
 #[test]
 fn a_guest_and_the_hub_understand_each_other() {
     let mut page = Page::new();
-    let (link, code) = link(RELAYS[0]);
+    let (link, code) = link();
     let keys = link.keys();
     let guest = [3; 32];
 
@@ -99,16 +95,16 @@ fn a_guest_and_the_hub_understand_each_other() {
 #[test]
 fn a_guest_and_the_family_understand_each_other() {
     let mut page = Page::new();
-    let (link, code) = link(RELAYS[0]);
+    let (link, code) = link();
     let keys = link.keys();
-    let (seed, relay_key) = (bytes(&*new_secret()), [3; 32]);
+    let (seed, browser) = (bytes(&*new_secret()), [3; 32]);
 
     let card = Card { title: "Grillfest på lørdag".into(), host: "Bob".into() };
     let read: Card = page.ask(json!(["open", code, "room", "card", bytes(b""), card.seal(&keys.room)]));
     assert_eq!(read, card);
 
-    let guest = guest_id(keys.id, &relay_key);
-    let known: Value = page.ask(json!(["guest", code, seed, bytes(&relay_key)]));
+    let guest = guest_id(keys.id, &browser);
+    let known: Value = page.ask(json!(["guest", code, seed, bytes(&browser)]));
     assert_eq!(known["id"], json!(bytes(guest.as_bytes())));
     let visitor = Visitor {
         name: "Maria".into(),

@@ -16,7 +16,7 @@ use hub_app::{
     words::{capital, explain},
 };
 use hub_client::{
-    Error, Hub, SavedSession, Session, SignUp,
+    Error, Hub, SavedSession, Session, SignUp, Strength,
     here::{Again, Start, come_back, find_out, may_be_here, new_here, sign_in, try_again, with_code, with_passkey},
     protocol::{
         FoundBackup, HubLink, LinkDetails, LinkPurpose, MIN_PASSWORD_CHARS, Me, Restored, clean_name,
@@ -31,7 +31,7 @@ use crate::{
     remember::{self, Known, Person, WayIn},
     updates,
 };
-use form::{Ask, Form, Strength};
+use form::{Ask, Form};
 pub use make::PACKAGES;
 use make::{Making, STARTS_BY_ITSELF};
 use restore::Source;

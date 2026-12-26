@@ -6,7 +6,8 @@ use std::{
 use anyhow::Context;
 use axum::Router;
 use hub_homes::{About, Chosen, HowFar};
-use hub_messages::{ForGuests, RELAYS, SERVERS};
+use hub_messages::{ForGuests, SERVERS};
+use hub_web_address::WebAddress;
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
 use hub_release::{RELEASES, Source};
 use sqlx::postgres::PgConnectOptions;
@@ -40,13 +41,8 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_HOMES_ONLY_HERE", global = true)]
     pub homes_only_here: bool,
 
-    /// The page that people without an account open to join a meeting, such as https://meet.example.com/. Any web server
-    /// can offer it, because it is plain files: crates/hub-guests/page.
-    #[arg(long, env = "HOMEHUB_GUEST_PAGE", global = true, value_name = "URL")]
-    pub guest_page: Option<String>,
-
-    /// Meeting links lead to no public relay, so that nothing goes out into the internet for them. They only work with a
-    /// relay of your own then.
+    /// Asks no server on the internet how the hub looks from outside. Guests can only take part in a call from the network
+    /// at home then.
     #[arg(long, env = "HOMEHUB_GUESTS_ONLY_HERE", global = true)]
     pub guests_only_here: bool,
 
@@ -68,6 +64,16 @@ pub struct Config {
         value_name = "URL"
     )]
     pub apps_addresses: Vec<String>,
+
+    /// The program that leads the internet to the hub with Tailscale, built from crates/hub-web-address/helper. For
+    /// development.
+    #[arg(long, env = "HOMEHUB_FUNNEL", global = true, hide = true, value_name = "FILE")]
+    pub funnel: Option<PathBuf>,
+
+    /// Folder with the app for browsers, as crates/hub-in-browser/build.sh makes it. The hub serves it at the address
+    /// above. For development.
+    #[arg(long, env = "HOMEHUB_SITE", global = true, hide = true, value_name = "FOLDER")]
+    pub site: Option<PathBuf>,
 
     /// Use this PostgreSQL (version 18 or newer) instead of the hub's own. The user must be allowed to create
     /// databases and roles.
@@ -144,6 +150,11 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_MAP", global = true, hide = true, value_name = "URL")]
     pub map: Option<String>,
 
+    /// Lets people sign in with a browser whatever their password is. Only for a home to try things out, because the page can
+    /// be reached from the internet.
+    #[arg(skip)]
+    pub any_password_in_browsers: bool,
+
     /// Changes what other homes can ask for and what they hear of this hub, the way a newer version or a fork would. For
     /// tests.
     #[arg(skip)]
@@ -157,13 +168,10 @@ impl Config {
         if self.homes_only_here { HowFar::ThisComputer { port } } else { HowFar::Internet { relays, port } }
     }
 
-    /// How people without an account reach this hub. `key` is what relays know it by.
-    pub(crate) fn for_guests(&self, key: [u8; 32], relays: Chosen) -> ForGuests {
-        let (public, servers) = match self.guests_only_here {
-            false => (RELAYS.map(Into::into).to_vec(), SERVERS.map(Into::into).to_vec()),
-            true => (Vec::new(), Vec::new()),
-        };
-        ForGuests { key, relays, public, servers, page: self.guest_page.clone() }
+    /// How people without an account reach this hub.
+    pub(crate) fn for_guests(&self, address: WebAddress) -> ForGuests {
+        let servers = if self.guests_only_here { Vec::new() } else { SERVERS.map(Into::into).to_vec() };
+        ForGuests { address, servers }
     }
 
     /// Where the models are that the hub runs itself.
@@ -199,11 +207,12 @@ impl Config {
             addresses,
             relays,
             homes_only_here,
-            guest_page,
             guests_only_here,
             unlisted,
             apps_listen,
             apps_addresses,
+            funnel,
+            site,
             database_url,
             postgres_programs,
             models,
@@ -220,20 +229,20 @@ impl Config {
             issue_service,
             mail_service,
             map,
+            any_password_in_browsers: _,
             between_homes: _,
         } = self;
         if database_url.is_some() {
             return Ok(None);
         }
         let mut arguments = vec![format!("--listen={listen}"), format!("--apps-listen={apps_listen}")];
-        for (name, folder) in [("data", data), ("postgres-programs", postgres_programs), ("models", models)] {
+        for (name, folder) in [("data", data), ("postgres-programs", postgres_programs), ("models", models), ("funnel", funnel), ("site", site)] {
             if let Some(folder) = folder {
                 arguments.push(format!("--{name}={}", std::path::absolute(folder)?.display()));
             }
         }
         arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
         arguments.extend(relays.iter().map(|address| format!("--relay={address}")));
-        arguments.extend(guest_page.iter().map(|address| format!("--guest-page={address}")));
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
         if let Some(place) = updates_from {
             arguments.push(match place.parse()? {

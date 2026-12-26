@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use hub_primitives::{derive, ed25519_public};
+use hub_primitives::{derive, ed25519_public, ed25519_sign, ed25519_verify};
 use zeroize::Zeroizing;
 
 use crate::device::DeviceKey;
@@ -36,6 +36,21 @@ impl AwayKey {
     pub fn name(&self) -> [u8; 32] {
         ed25519_public(&self.0)
     }
+
+    /// Shows to a hub that this is the owner. It has made up `question` just now. Only a page needs this, because
+    /// everything else gets to the hub through a network that knows its key.
+    pub fn answer(&self, question: &[u8; 32]) -> [u8; 64] {
+        ed25519_sign(&self.0, &in_words(question))
+    }
+}
+
+/// Whether the one with this name has answered.
+pub fn is_answer(name: &[u8; 32], question: &[u8; 32], answer: &[u8; 64]) -> bool {
+    ed25519_verify(name, &in_words(question), answer).is_ok()
+}
+
+fn in_words(question: &[u8; 32]) -> Vec<u8> {
+    [b"private home hub web way v1".as_slice(), question].concat()
 }
 
 impl fmt::Debug for AwayKey {

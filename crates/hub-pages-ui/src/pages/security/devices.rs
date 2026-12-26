@@ -117,8 +117,8 @@ impl Render for Devices {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let words = "Sign out devices you don't recognize or no longer use.";
-        let browser = self.access.ready().filter(|access| access.is_in_browsers()).map(|access| {
-            let page: SharedString = access.page_to_type().to_owned().into();
+        let browser = self.access.ready().and_then(|access| access.page_to_type()).map(|page| {
+            let page: SharedString = page.to_owned().into();
             Button::new("browser", "Sign in on a browser")
                 .icon(Icon::Globe)
                 .on_click(move |_, window, cx| sign_in_on_browser(page.clone(), window, cx))

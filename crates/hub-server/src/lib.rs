@@ -4,6 +4,7 @@ mod access;
 mod across;
 mod addresses;
 mod app;
+mod approvals;
 mod arrivals;
 mod auth;
 mod away;
@@ -32,10 +33,12 @@ mod restore;
 mod run;
 mod secrets;
 mod set_up;
+mod site;
 mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
+mod web_address;
 mod wiki_data;
 mod with_ai;
 mod work;
@@ -77,7 +80,6 @@ pub use start_by_itself::StartByItself;
 pub use trial::{Trouble, first_questions};
 
 use app::{About, App};
-use away::Behind;
 use databases::Databases;
 use jobs::Jobs;
 use nearby::Sign;
@@ -148,6 +150,7 @@ impl Hub {
             configured: config.addresses.clone(),
             listen: address,
             setup_link_file: data.join(SETUP_LINK_FILE),
+            any_password_in_browsers: config.any_password_in_browsers,
         });
         let setup_link = prepare_setup(&databases, &about).await?;
         let key = about.key.to_string();
@@ -170,8 +173,8 @@ impl Hub {
         };
         let app = App::open(&ground, about).await?;
         let audiences = work::audiences(&databases, &app.chat_ai).await?;
-        let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);
+        let outside = app::outside(&app, router.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
 
         // Up to here nobody has used this hub, and none of its own work has begun. So this is the last moment at which
@@ -179,7 +182,9 @@ impl Hub {
         prove(&data, programs, &inside, &databases, &journal).await?;
         app.open_to_homes(config);
         app.agents.give_hands(inside.clone());
-        app.away.start(Behind { door: router.clone(), for_browsers: passkeys::for_browsers(&app) }).await?;
+        app.away.start(router.clone()).await?;
+        app.site.start().await?;
+        app.web_address.start().await?;
 
         let handle = Handle::new();
         let tls = RustlsConfig::from_config(tls);
@@ -259,6 +264,8 @@ impl Hub {
         self.app.homes.stop().await;
         self.app.plugins.stop().await;
         self.app.away.stop().await;
+        self.app.site.stop();
+        self.app.web_address.stop().await;
         let served = self.server.await?.and(self.outside.await?);
         self.app.wikis.close().await;
         self.journal.finish().await;
@@ -353,6 +360,7 @@ impl Maintenance {
             configured: config.addresses.clone(),
             listen: config.listen,
             setup_link_file: data.join(SETUP_LINK_FILE),
+            any_password_in_browsers: config.any_password_in_browsers,
         };
         Ok(Self { databases: Databases::open(config, &data, &secrets, &Live::default()).await?, about })
     }

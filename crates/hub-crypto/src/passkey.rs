@@ -13,12 +13,6 @@ pub fn export_key(secret: &[u8], hub: &HubKey) -> ExportKey {
     Zeroizing::new(derive(b"private home hub passkey v1", secret, &hub.0).to_vec())
 }
 
-/// What a passkey signs for a browser that no hub has asked. It only fits this browser and this moment.
-pub fn challenge(device: &DevicePublicKey, at: Timestamp) -> [u8; 32] {
-    let at = at.as_millisecond().to_be_bytes();
-    sha256(&[b"private home hub browser sign-in v1".as_slice(), device.as_bytes(), &at].concat())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

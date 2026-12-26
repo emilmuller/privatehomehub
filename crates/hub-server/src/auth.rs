@@ -1,23 +1,24 @@
 use std::{
     collections::HashMap,
+    convert::Infallible,
     net::{IpAddr, SocketAddr},
     time::{Duration, Instant},
 };
 
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, State},
-    http::StatusCode,
+    extract::{ConnectInfo, FromRequestParts, State},
+    http::{StatusCode, request::Parts},
     routing::{delete, get, post},
 };
 use hub_crypto::{device::DevicePublicKey, password::PendingLogin, secret::hash_secret};
 use hub_live::To;
 use hub_protocol::{
     CodeFinish, CodeLoginStarted, CodeStart, CodeStarted, DeviceKind, InspectLink, LinkDetails, LinkPurpose,
-    LoginFinish, LoginStart, LoginStarted, Me, NewDevice, ProblemCode, RegisterFinish, RegisterStart, RegisterStarted,
-    Role, SignedIn as SignedInReply, clean_name, normalize_username,
+    LoginFinish, LoginStart, LoginStarted, Me, NewDevice, PasswordChange, PasswordChangeFinish, PasswordChangeStarted,
+    PasswordState, ProblemCode, RegisterFinish, RegisterStart, RegisterStarted, Role, SignedIn as SignedInReply, clean_name, normalize_username,
 };
-use hub_vault::NewAccount;
+use hub_vault::{NewAccount, NewPassword};
 use hub_web::{ApiError, SignedIn};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -40,10 +41,31 @@ pub fn router() -> Router<App> {
         .route("/auth/code", delete(forget_code))
         .route("/auth/code/start", post(choose_code))
         .route("/auth/code/finish", post(code_chosen))
+        .route("/auth/password", get(password).put(change_password))
+        .route("/auth/password/start", post(new_password))
         .route("/auth/lock", post(lock))
-        .route("/auth/browser", post(allow_browser))
         .route("/auth/sign-out", post(sign_out))
         .route("/me", get(me))
+}
+
+/// All of the above that a page can use before somebody has signed in there.
+pub fn for_strangers() -> Router<App> {
+    Router::new().route("/auth/login/start", post(login_start)).route("/auth/login/finish", post(login_finish))
+}
+
+/// In the extensions of whatever a page asks.
+#[derive(Clone, Copy)]
+pub struct InBrowser;
+
+/// What somebody signs in with now.
+pub struct With(pub DeviceKind);
+
+impl<S: Sync> FromRequestParts<S> for With {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        Ok(Self(if parts.extensions.get::<InBrowser>().is_some() { DeviceKind::Browser } else { DeviceKind::App }))
+    }
 }
 
 /// Sign-ins between their two steps, and the brakes against guessing.
@@ -53,7 +75,14 @@ pub struct Logins {
     by_place: Throttle<(IpAddr, String)>,
     /// Someone trying from many places. More patient, so that nobody can easily lock out a family member.
     by_account: Throttle<String>,
+    /// The same for everybody on the internet. There are more of them, so somebody who tries many names from one place is
+    /// slowed down too. At home nobody notices anything of them.
+    from_there: Throttle<IpAddr>,
+    on_the_web: Throttle<String>,
 }
+
+/// After so many tries for one account from the internet, somebody is guessing.
+const IS_GUESSING: u32 = 20;
 
 struct Waiting {
     login: PendingLogin,
@@ -70,11 +99,36 @@ impl Default for Logins {
             waiting: Mutex::default(),
             by_place: Throttle::new(6, Duration::from_secs(5 * 60)),
             by_account: Throttle::new(40, Duration::from_secs(30)),
+            from_there: Throttle::new(10, Duration::from_secs(5 * 60)),
+            on_the_web: Throttle::new(100, Duration::from_secs(30)),
         }
     }
 }
 
 impl Logins {
+    /// Whether somebody may try to sign in now.
+    fn may_try(&self, kind: DeviceKind, place: IpAddr, username: &str) -> bool {
+        if kind == DeviceKind::Browser {
+            return self.from_there.attempt(place) && self.on_the_web.attempt(username.into());
+        }
+        self.by_place.attempt((place, username.into())) && self.by_account.attempt(username.into())
+    }
+
+    fn succeeded(&self, kind: DeviceKind, place: IpAddr, username: String) {
+        if kind == DeviceKind::Browser {
+            self.from_there.succeeded(&place);
+            return self.on_the_web.succeeded(&username);
+        }
+        self.by_account.succeeded(&username);
+        self.by_place.succeeded(&(place, username));
+    }
+
+    /// How often somebody on the internet has tried to guess the password of this account within the last hour, if that
+    /// is more than anybody mistypes theirs.
+    pub fn guesses(&self, username: &str) -> Option<u32> {
+        Some(self.on_the_web.count(&username.to_owned())).filter(|count| *count >= IS_GUESSING)
+    }
+
     fn waiting(&self) -> parking_lot::MutexGuard<'_, HashMap<Uuid, Waiting>> {
         self.waiting.lock()
     }
@@ -98,31 +152,22 @@ impl Logins {
 pub(crate) struct CheckedDevice {
     pub name: String,
     pub platform: String,
+    pub kind: DeviceKind,
     key: DevicePublicKey,
     away: Option<[u8; 32]>,
 }
 
 impl CheckedDevice {
-    pub(crate) fn new(device: NewDevice) -> Result<Self, ApiError> {
+    pub(crate) fn new(device: NewDevice, kind: DeviceKind) -> Result<Self, ApiError> {
         let key = DevicePublicKey::from_bytes(&device.public_key.0)
             .map_err(|_| ApiError::bad_request("The device key is not valid"))?;
         let away = device.away.as_ref().map(endpoint).transpose()?;
-        Ok(Self { name: clean_name(&device.name)?, platform: clean_name(&device.platform)?, key, away })
+        Ok(Self { name: clean_name(&device.name)?, platform: clean_name(&device.platform)?, kind, key, away })
     }
 
     pub(crate) fn as_new(&self) -> hub_vault::NewDevice<'_> {
         let (name, platform) = (&self.name, &self.platform);
-        hub_vault::NewDevice { name, platform, key: &self.key, away: self.away, kind: DeviceKind::App }
-    }
-
-    /// The same for the helper, which gets into nothing but its work.
-    pub(crate) fn as_helper(&self) -> hub_vault::NewDevice<'_> {
-        hub_vault::NewDevice { kind: DeviceKind::Helper, ..self.as_new() }
-    }
-
-    /// The same for a browser, which does not stay signed in.
-    pub(crate) fn as_browser(&self) -> hub_vault::NewDevice<'_> {
-        hub_vault::NewDevice { kind: DeviceKind::Browser, ..self.as_new() }
+        hub_vault::NewDevice { name, platform, key: &self.key, away: self.away, kind: self.kind }
     }
 
     pub(crate) fn key(&self) -> &DevicePublicKey {
@@ -170,10 +215,11 @@ async fn register_start(
 
 async fn register_finish(
     State(app): State<App>,
+    With(kind): With,
     Json(body): Json<RegisterFinish>,
 ) -> Result<Json<SignedInReply>, ApiError> {
     let link = app.vault.link(&body.secret).await?;
-    let device = CheckedDevice::new(body.device)?;
+    let device = CheckedDevice::new(body.device, kind)?;
     let password_record = app.passwords.record(&body.upload.0).map_err(|_| malformed())?;
     let hub_name = body.hub_name.as_deref().map(clean_name).transpose()?;
 
@@ -192,8 +238,11 @@ async fn register_finish(
     };
     let account = NewAccount {
         username: &username,
-        password_record: &password_record,
-        wrapped_account_key: &body.wrapped_account_key.0,
+        password: NewPassword {
+            record: &password_record,
+            wrapped_account_key: &body.wrapped_account_key.0,
+            is_strong: body.is_strong,
+        },
         hub_name: hub_name.as_deref(),
     };
     let token = app.vault.redeem_link(&link, account, device.as_new()).await?;
@@ -208,16 +257,21 @@ async fn register_finish(
 async fn login_start(
     State(app): State<App>,
     ConnectInfo(from): ConnectInfo<SocketAddr>,
+    With(kind): With,
     Json(body): Json<LoginStart>,
 ) -> Result<Json<LoginStarted>, ApiError> {
     // A name that cannot exist gets the same answer as one that does not.
     let username = normalize_username(&body.username).map_err(|_| wrong_password())?;
-    let device = CheckedDevice::new(body.device)?;
+    let device = CheckedDevice::new(body.device, kind)?;
     let place = from.ip();
-    if !app.logins.by_place.attempt((place, username.clone())) || !app.logins.by_account.attempt(username.clone()) {
+    if !app.logins.may_try(kind, place, &username) {
         return Err(slow_down());
     }
-    let credentials = app.vault.credentials(&username).await?;
+    // Everybody on the internet can try, so a password that is easy to guess gets the same answer as a wrong one.
+    // Nobody on the internet should get in with a password that is easy to guess, even while somebody tries things out.
+    let any_password = app.about.any_password_in_browsers && app.apps.public_address().is_none();
+    let may_come = |is_strong: Option<bool>| kind != DeviceKind::Browser || is_strong == Some(true) || any_password;
+    let credentials = app.vault.credentials(&username).await?.filter(|found| may_come(found.is_strong));
     let (user_id, record) = match &credentials {
         Some(found) => (Some(found.user_id), Some(found.password_record.as_slice())),
         None => (None, None),
@@ -235,11 +289,12 @@ async fn login_start(
 async fn login_with_code(
     State(app): State<App>,
     ConnectInfo(from): ConnectInfo<SocketAddr>,
+    With(kind): With,
     Json(body): Json<LoginStart>,
 ) -> Result<Json<CodeLoginStarted>, ApiError> {
     let no_code = || ApiError::new(ProblemCode::NoCode, "Please sign in with your password");
     let username = normalize_username(&body.username).map_err(|_| no_code())?;
-    let device = CheckedDevice::new(body.device)?;
+    let device = CheckedDevice::new(body.device, kind)?;
     let key = device.key.thumbprint();
     let code = app.vault.try_code(&username, &key).await?.ok_or_else(no_code)?;
     let (login, response) = app
@@ -286,24 +341,56 @@ async fn login_finish(State(app): State<App>, Json(body): Json<LoginFinish>) -> 
     let waiting = app.logins.take(body.login_id).ok_or_else(wrong_password)?;
     waiting.login.finish(&body.finalization.0).map_err(|_| wrong_password())?;
     let user_id = waiting.user_id.ok_or_else(wrong_password)?;
-    app.logins.by_account.succeeded(&waiting.username);
-    app.logins.by_place.succeeded(&(waiting.place, waiting.username));
+    app.logins.succeeded(waiting.device.kind, waiting.place, waiting.username);
+    if let Some(is_strong) = body.is_strong.filter(|_| waiting.device.kind != DeviceKind::Browser) {
+        app.vault.password_is_strong(user_id, is_strong).await?;
+    }
     let token = app.vault.sign_in(user_id, waiting.device.as_new()).await?;
     signed_in(&app, token).await
 }
 
-/// Signs in a browser that somebody has allowed on this device. See `hub_approval` for how the two found each other.
-async fn allow_browser(
+async fn password(State(app): State<App>, me: SignedIn) -> Result<Json<PasswordState>, ApiError> {
+    Ok(Json(app.vault.password_state(me.user_id).await?))
+}
+
+async fn new_password(
     State(app): State<App>,
-    device: SignedIn,
-    Json(browser): Json<NewDevice>,
-) -> Result<Json<SignedInReply>, ApiError> {
-    let from_anywhere = app.vault.from_anywhere().await?;
-    if device.is_assistant || !(from_anywhere.on && from_anywhere.browsers) {
-        return Err(ApiError::new(ProblemCode::NotAllowed, "Browser access is off. An administrator can turn it on"));
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    me: SignedIn,
+    Json(body): Json<PasswordChange>,
+) -> Result<Json<PasswordChangeStarted>, ApiError> {
+    let key = DevicePublicKey::from_bytes(&body.device.0).ok().filter(|key| key.thumbprint() == me.key_thumbprint);
+    let key = key.ok_or_else(|| ApiError::bad_request("The device key is not valid"))?;
+    let (place, username) = (from.ip(), me.username.clone());
+    if !app.logins.may_try(me.kind, place, &username) {
+        return Err(slow_down());
     }
-    let token = app.vault.sign_in(device.user_id, CheckedDevice::new(browser)?.as_browser()).await?;
-    signed_in(&app, token).await
+    let known = app.vault.credentials(&username).await?.ok_or_else(wrong_password)?;
+    let account = me.user_id.as_bytes();
+    let (login, response) =
+        app.passwords.login(&body.login.0, account, Some(&known.password_record), &key).map_err(|_| malformed())?;
+    let registration = app.passwords.register(&body.registration.0, account).map_err(|_| malformed())?;
+    let device = CheckedDevice { name: String::new(), platform: String::new(), kind: me.kind, key, away: None };
+    let user_id = Some(me.user_id);
+    let login_id = app.logins.add(Waiting { login, user_id, device, username, place, since: Instant::now() })?;
+    let login = LoginStarted { login_id, response: response.into() };
+    Ok(Json(PasswordChangeStarted { login, registration: registration.into() }))
+}
+
+async fn change_password(
+    State(app): State<App>,
+    me: SignedIn,
+    Json(body): Json<PasswordChangeFinish>,
+) -> Result<StatusCode, ApiError> {
+    let waiting = app.logins.take(body.login_id).filter(|waiting| waiting.user_id == Some(me.user_id));
+    let waiting = waiting.ok_or_else(wrong_password)?;
+    waiting.login.finish(&body.finalization.0).map_err(|_| wrong_password())?;
+    app.logins.succeeded(waiting.device.kind, waiting.place, waiting.username);
+    let record = app.passwords.record(&body.upload.0).map_err(|_| malformed())?;
+    let wrapped_account_key = &body.wrapped_account_key.0;
+    app.vault.change_password(&me, NewPassword { record: &record, wrapped_account_key, is_strong: body.is_strong }).await?;
+    app.devices_changed(me.user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(crate) async fn signed_in(app: &App, token: String) -> Result<Json<SignedInReply>, ApiError> {

@@ -8,13 +8,17 @@ use futures::{
     Stream,
     future::{Either, select},
 };
-use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
+use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::{Login, Registration}};
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
     FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
-    NewInvite, NewPerson, NewRelay, NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place,
+    NewInvite, NewPerson, NewRelay, NewRestorePoint, Outside, PasswordChange,
+    PasswordChangeFinish, PasswordChangeStarted, PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place,
     PlaceShown, ProblemCode, RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn,
-    StartByItself, WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
+    StartByItself, WallPhoto,
+    emergency::EMERGENCY_HEADER,
+    weather::Forecast,
+    web_address::{AddressFrom, ChooseAddress, WebAddressSetup},
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -27,6 +31,7 @@ use crate::{
     copies::{Copies, Question},
     hub::{read, slow, url},
     line::Line,
+    password::is_strong,
     road::Whereabouts,
 };
 
@@ -339,6 +344,17 @@ impl Session {
         self.send(Method::PUT, "/hub/relay", |request| request.json(&choice)).await.map(drop)
     }
 
+    /// The address that leads to the hub from the internet, and how far it is. Only for administrators.
+    pub async fn web_address(&self) -> Result<WebAddressSetup, Error> {
+        self.get("/hub/web-address").await
+    }
+
+    /// Has the hub use another address, or none. Only for administrators.
+    pub async fn choose_web_address(&self, from: Option<AddressFrom>) -> Result<(), Error> {
+        let choice = ChooseAddress { from };
+        self.send(Method::PUT, "/hub/web-address", |request| request.json(&choice)).await.map(drop)
+    }
+
     pub fn hub(&self) -> &Hub {
         self.0.line.hub()
     }
@@ -388,6 +404,33 @@ impl Session {
         self.send(Method::POST, "/auth/code/finish", |request| request.json(&finish)).await?;
         *self.code() = Some(self.account_key().wrap(&result.export_key).into());
         Ok(())
+    }
+
+    pub async fn password_state(&self) -> Result<PasswordState, Error> {
+        self.get("/auth/password").await
+    }
+
+    /// Everything that is encrypted for this person stays as it is, and other devices stay signed in. Browsers do not.
+    pub async fn change_password(&self, current: &str, new: &str) -> Result<(), Error> {
+        let malformed = |_| Error::Protocol;
+        let is_strong = is_strong(new, &[self.username()]);
+        let (login, request) = Login::start(current).map_err(malformed)?;
+        let (registration, wanted) = Registration::start(new).map_err(malformed)?;
+        let device = self.line().device_key().public_key();
+        let start =
+            PasswordChange { device: device.as_bytes().to_vec().into(), login: request.into(), registration: wanted.into() };
+        let started: PasswordChangeStarted = self.post("/auth/password/start", &start).await?;
+        let (response, hub) = (started.login.response, self.hub().key());
+        let known = slow(move || login.finish(&response.0, &hub, &device)).await?;
+        let result = slow(move || registration.finish(&started.registration.0)).await?;
+        let finish = PasswordChangeFinish {
+            login_id: started.login.login_id,
+            finalization: known.finalization.into(),
+            upload: result.upload.into(),
+            wrapped_account_key: self.account_key().wrap(&result.export_key).into(),
+            is_strong,
+        };
+        self.send(Method::PUT, "/auth/password", |request| request.json(&finish)).await.map(drop)
     }
 
     /// Only the password gets in again from now on.

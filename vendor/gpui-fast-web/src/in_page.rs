@@ -18,6 +18,9 @@ use crate::{events::EventListenerHandle, window::WebWindowInner};
 
 /// How much of a window stays in the page, so that somebody can get hold of it again.
 const IN_REACH: Pixels = px(48.);
+
+/// What somebody types stays this far above the keyboard of a phone.
+const AROUND_CARET: Pixels = px(12.);
 /// How far inside and outside of an edge it can be taken.
 const EDGE: f32 = 5.;
 /// A window without a smallest size gets no smaller than this.

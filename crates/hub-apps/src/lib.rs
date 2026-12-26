@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use axum::{Router, middleware, routing::get};
 use hub_vault::Vault;
-use hub_web::{ApiError, Area};
+use hub_web::Area;
 
 pub use door::Door;
 pub use routes::router;
@@ -52,6 +52,11 @@ impl Apps {
         })))
     }
 
+    /// The address that leads here from the internet, if there is one.
+    pub fn public_address(&self) -> Option<String> {
+        self.0.door.public()
+    }
+
     /// Every permission there is for what is at this path, as OAuth calls them. Only some parts have a path of their own.
     fn scopes(&self, path: &str) -> Vec<String> {
         let is_there = |area: &&Area| area.path.is_some_and(|there| there.trim_matches('/') == path.trim_matches('/'));
@@ -66,7 +71,8 @@ impl Apps {
     }
 }
 
-/// All that is behind the door for other apps. `features` are the routes that features open for them.
+/// All that is behind the door for other apps. `features` are the routes that features open for them, and whatever else
+/// is there.
 pub fn outside(apps: &Apps, features: Router) -> Router {
     Router::new()
         .route("/.well-known/oauth-authorization-server", get(token::about_the_hub))
@@ -76,6 +82,5 @@ pub fn outside(apps: &Apps, features: Router) -> Router {
         .merge(authorize::router(apps.clone()))
         .merge(token::router(apps.clone()))
         .merge(features)
-        .fallback(async || ApiError::not_found())
         .layer(middleware::from_fn_with_state(apps.clone(), door::guard))
 }

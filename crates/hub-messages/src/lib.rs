@@ -28,10 +28,11 @@ use std::{
 
 use hub_guests::Guests;
 use hub_home::Home;
-use hub_homes::{Chosen, Homes};
+use hub_homes::Homes;
 use hub_live::{Live, To};
 use hub_protocol::{Era, HubKey, chats::*, meet::Guest};
 use hub_vault::Vault;
+use hub_web_address::WebAddress;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -44,7 +45,7 @@ pub use between::between_homes;
 pub use error::{MessagesError, Result};
 pub use files::Files;
 pub use guests::GuestWish;
-pub use hub_guests::{RELAYS, SERVERS};
+pub use hub_guests::SERVERS;
 pub use positions::PositionForAi;
 pub use routes::router;
 
@@ -77,7 +78,7 @@ struct Inner {
     /// Who is at the door of other homes, as each of them said it last.
     far_guests: Mutex<HashMap<Uuid, Vec<Guest>>>,
     /// The page that guests open, if it is not the usual one.
-    guest_page: Option<String>,
+    web_address: WebAddress,
     renewing_links: tokio::sync::Mutex<()>,
     /// Which chats have a change in their calls. Only [`Messages::work`] listens.
     changed_calls: tokio::sync::Mutex<UnboundedReceiver<Uuid>>,
@@ -87,15 +88,10 @@ struct Inner {
 
 /// How people without an account reach this hub.
 pub struct ForGuests {
-    /// The key by which relays know this hub.
-    pub key: [u8; 32],
-    /// The relays where they can meet the hub, and the public ones to choose from if it uses those.
-    pub relays: Chosen,
-    pub public: Vec<String>,
+    /// Where their browsers find it.
+    pub address: WebAddress,
     /// Servers that say how a device looks from outside, as `host:port`.
     pub servers: Vec<String>,
-    /// The page they open, if it is not the usual one.
-    pub page: Option<String>,
 }
 
 /// The device that asks, of this home or another one.
@@ -145,9 +141,8 @@ impl Messages {
         let (changed, changed_calls) = unbounded_channel();
         let calls = hub_relay::Calls::start(changed, None)?;
         let (changed, changed_guests) = unbounded_channel();
-        let ForGuests { key: secret, relays: chosen, public, servers, page } = for_guests;
-        let guests =
-            Guests::start(hub_guests::Setup { secret, chosen, public, servers, calls: calls.clone(), changed });
+        let ForGuests { address: web_address, servers } = for_guests;
+        let guests = Guests::start(hub_guests::Setup { servers, calls: calls.clone(), changed });
         Ok(Self(Arc::new(Inner {
             pool,
             vault,
@@ -164,7 +159,7 @@ impl Messages {
             far_calls: Default::default(),
             guests,
             far_guests: Default::default(),
-            guest_page: page,
+            web_address,
             renewing_links: Default::default(),
             changed_calls: changed_calls.into(),
             changed_guests: changed_guests.into(),

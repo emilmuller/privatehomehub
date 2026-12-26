@@ -4,6 +4,7 @@
 mod browser;
 mod devices;
 mod emergency;
+mod password;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, Window, div, px};
@@ -11,7 +12,7 @@ use hub_app::{AccessChip, Account, Fact, Part, Section, Seen};
 use hub_client::protocol::{Audience, Role};
 use hub_ui::{Icon, page};
 
-use self::{devices::Devices, emergency::Emergency};
+use self::{devices::Devices, emergency::Emergency, password::Password};
 
 pub use devices::device_row;
 
@@ -19,6 +20,7 @@ pub const SECURITY: Section =
     Section::new("security", "Sign-in and security", Icon::Shield, |_, cx| cx.new(|cx| Security::new([], cx)).into())
         .setting()
         .parts(&[
+            Part::of("Password", Icon::Lock),
             Part::of("Your devices", Icon::Devices),
             Part::of("Sign in on a browser", Icon::Globe),
             Part::of("Emergency access", Icon::Key),
@@ -43,6 +45,7 @@ fn who_sees(cx: &App) -> AccessChip {
 }
 
 pub struct Security {
+    password: Entity<Password>,
     /// The ways to sign in on this device.
     ways_in: Vec<AnyView>,
     devices: Entity<Devices>,
@@ -63,7 +66,8 @@ impl Security {
             }
         })
         .detach();
-        Self { ways_in: ways_in.into(), devices: cx.new(Devices::new), emergency, emergency_first: false }
+        let (password, devices) = (cx.new(Password::new), cx.new(Devices::new));
+        Self { password, ways_in: ways_in.into(), devices, emergency, emergency_first: false }
     }
 }
 
@@ -78,6 +82,7 @@ impl Render for Security {
             .flex_col()
             .gap(px(28.))
             .children(first)
+            .child(self.password.clone())
             .children(self.ways_in.clone())
             .child(self.devices.clone())
             .children(last);

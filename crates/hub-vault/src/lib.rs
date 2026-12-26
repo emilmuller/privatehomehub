@@ -13,6 +13,7 @@ mod pictures;
 mod removed;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
+pub use away::KnownAddress;
 pub use codes::Code;
 pub use passkeys::{FoundPasskey, NewPasskey};
 
@@ -22,7 +23,7 @@ use hub_crypto::{
     secret::{hash_secret, new_secret},
 };
 use hub_live::{Changed, Live, To};
-use hub_protocol::{Account, Device, DeviceKind, LinkPurpose, Role};
+use hub_protocol::{Account, Device, DeviceKind, LinkPurpose, PasswordState, Role};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
@@ -91,6 +92,8 @@ pub struct Link {
 pub struct Credentials {
     pub user_id: Uuid,
     pub password_record: Vec<u8>,
+    /// Whether it is hard to guess, if an app has said so.
+    pub is_strong: Option<bool>,
 }
 
 /// A user on a device, as established by a signed request.
@@ -107,10 +110,17 @@ pub struct SignedInDevice {
 
 pub struct NewAccount<'a> {
     pub username: &'a str,
-    pub password_record: &'a [u8],
-    pub wrapped_account_key: &'a [u8],
+    pub password: NewPassword<'a>,
     /// Only used when claiming the hub.
     pub hub_name: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub struct NewPassword<'a> {
+    pub record: &'a [u8],
+    pub wrapped_account_key: &'a [u8],
+    /// Whether it is hard to guess.
+    pub is_strong: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -266,15 +276,7 @@ impl Vault {
             return Err(VaultError::LinkNotValid);
         }
         if link.purpose == LinkPurpose::Recover {
-            sqlx::query(
-                "update users set password_record = $2, wrapped_account_key = $3, password_changed_at = now()
-                 where id = $1",
-            )
-            .bind(link.user_id)
-            .bind(account.password_record)
-            .bind(account.wrapped_account_key)
-            .execute(&mut *tx)
-            .await?;
+            new_password(&mut tx, link.user_id, account.password).await?;
             // Whoever had the old password may still be signed in somewhere, or have let an app in.
             sqlx::query("delete from devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from known_devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
@@ -284,15 +286,17 @@ impl Vault {
             sqlx::query("delete from apps where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
         } else {
             sqlx::query(
-                "insert into users (id, person_id, username, role, password_record, wrapped_account_key)
-                 values ($1, $2, $3, $4, $5, $6)",
+                "insert into users (id, person_id, username, role, password_record, wrapped_account_key,
+                                    password_is_strong)
+                 values ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(link.user_id)
             .bind(link.person_id)
             .bind(account.username)
             .bind(role_text(link.role))
-            .bind(account.password_record)
-            .bind(account.wrapped_account_key)
+            .bind(account.password.record)
+            .bind(account.password.wrapped_account_key)
+            .bind(account.password.is_strong)
             .execute(&mut *tx)
             .await
             .map_err(|error| match error.as_database_error().and_then(|e| e.constraint()) {
@@ -324,11 +328,46 @@ impl Vault {
     /// What proves that somebody knows the password. Also for accounts that were removed: whoever knows it hears what
     /// happened when they sign in.
     pub async fn credentials(&self, username: &str) -> Result<Option<Credentials>> {
-        let row: Option<(Uuid, Vec<u8>)> = sqlx::query_as("select id, password_record from users where username = $1")
-            .bind(username)
-            .fetch_optional(&self.pool)
+        let row: Option<(Uuid, Vec<u8>, Option<bool>)> =
+            sqlx::query_as("select id, password_record, password_is_strong from users where username = $1")
+                .bind(username)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.map(|(user_id, password_record, is_strong)| Credentials { user_id, password_record, is_strong }))
+    }
+
+    pub async fn password_state(&self, user_id: Uuid) -> Result<PasswordState> {
+        let (changed_at, is_strong): (SqlTimestamp, Option<bool>) =
+            sqlx::query_as("select password_changed_at, password_is_strong from accounts where id = $1")
+                .bind(user_id)
+                .fetch_optional(&self.pool)
+                .await?
+                .ok_or(VaultError::NotFound)?;
+        Ok(PasswordState { changed_at: changed_at.to_jiff(), is_strong })
+    }
+
+    /// Notes what the app said about the password that somebody has just typed.
+    pub async fn password_is_strong(&self, user_id: Uuid, is_strong: bool) -> Result<()> {
+        sqlx::query("update users set password_is_strong = $2 where id = $1")
+            .bind(user_id)
+            .bind(is_strong)
+            .execute(&self.pool)
             .await?;
-        Ok(row.map(|(user_id, password_record)| Credentials { user_id, password_record }))
+        Ok(())
+    }
+
+    /// Somebody who knows their password has chosen another one. Browsers are signed out, because one of them may be
+    /// the reason.
+    pub async fn change_password(&self, by: &SignedInDevice, password: NewPassword<'_>) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        new_password(&mut tx, by.user_id, password).await?;
+        sqlx::query("delete from devices where user_id = $1 and kind = 'browser'")
+            .bind(by.user_id)
+            .execute(&mut *tx)
+            .await?;
+        event(&mut tx, by.user_id, "password", "").await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Signs a device in after the password was checked. Returns the session token.
@@ -609,6 +648,21 @@ async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewD
     }
     codes::came_in(tx, user_id, &device.key.thumbprint()).await?;
     Ok(token)
+}
+
+async fn new_password(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, password: NewPassword<'_>) -> Result<()> {
+    sqlx::query(
+        "update users set password_record = $2, wrapped_account_key = $3, password_is_strong = $4,
+                password_changed_at = now()
+         where id = $1",
+    )
+    .bind(user_id)
+    .bind(password.record)
+    .bind(password.wrapped_account_key)
+    .bind(password.is_strong)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 async fn event(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, kind: &str, detail: &str) -> Result<()> {

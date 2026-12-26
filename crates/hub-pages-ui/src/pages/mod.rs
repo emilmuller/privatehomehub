@@ -7,6 +7,7 @@ mod people;
 mod privacy;
 mod relay;
 mod security;
+mod web_address;
 mod your_home;
 
 pub use appearance::APPEARANCE;

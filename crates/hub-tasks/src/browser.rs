@@ -11,8 +11,10 @@ use send_wrapper::SendWrapper;
 
 pub type JoinHandle<T> = SendWrapper<task::JoinHandle<T>>;
 
+pub type Here<T> = SendWrapper<T>;
+
 /// For what waits for something of the browser itself. A page has only one thread, so it is always the right one.
-pub fn here<T>(waits: T) -> SendWrapper<T> {
+pub fn here<T>(waits: T) -> Here<T> {
     SendWrapper::new(waits)
 }
 

@@ -1,15 +1,16 @@
 //! People without an account who join a meeting with a link, on the hub.
 //!
-//! A guest opens a page in their browser. It cannot call a hub at home, so both go to a relay and find each other there
-//! by the key in the link. What they tell each other is sealed with a key from the link (`hub-meet`), so the relay
-//! understands nothing. Sound and pictures do not go through it: once somebody in the chat has let the guest in, the
-//! browser and the hub connect directly.
+//! A guest opens a page in their browser. The hub offers it itself, at the address that leads to it from the internet,
+//! and the page connects to where it came from. What the two tell each other is sealed with a key from the link
+//! (`hub-meet`), so whoever leads people from the internet to the hub understands nothing. Sound and pictures do not go
+//! that way: once somebody in the chat has let the guest in, the browser and the hub connect directly.
 //!
 //! - [`Guests`] is what the rest of the hub sees.
-//! - `sessions` decides what happens, and `door` is the connection to a relay.
-//! - `page/` is the page itself. It is plain files, so any web server can offer it.
+//! - `sessions` decides what happens, `door` is the connection to a browser, and `page` offers the page.
+//! - `page/` is the page itself.
 
 mod door;
+mod page;
 mod sessions;
 
 use std::{
@@ -19,28 +20,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+use axum::{Router, routing::any};
 use hub_line::Part;
 use hub_protocol::{
     Bytes,
     meet::{Decision, Guest},
 };
-use hub_reach::{Chosen, Relays};
 use hub_relay::{Calls, Going, JoiningGuest, RelayError};
-use iroh::SecretKey;
+use hub_web::visitors::Visitors;
 use jiff::Timestamp;
 use parking_lot::Mutex;
 use tokio::{
     net::lookup_host,
-    sync::{
-        Notify,
-        mpsc::{UnboundedSender, unbounded_channel},
-    },
-    task::{AbortHandle, JoinSet},
+    sync::{Notify, mpsc::UnboundedSender},
+    task::JoinSet,
     time::sleep,
 };
 use uuid::Uuid;
 
-pub use hub_meet::link::RELAYS;
+pub use page::PATH;
 use sessions::{Act, Now, Sessions};
 pub use sessions::{Link, Works};
 
@@ -49,16 +47,11 @@ pub const SERVERS: [&str; 2] = ["stun.cloudflare.com:3478", "stun.l.google.com:1
 
 /// How often to look whether a guest has heard everything.
 const LOOK: Duration = Duration::from_millis(300);
-/// How long the nearest relay stays the nearest one.
-const NEAR: Duration = Duration::from_secs(60 * 60);
+/// How many pages can be open at once. Everybody who comes to a big party may be on the same network.
+const PAGES: usize = 500;
+const PAGES_FROM_ONE_PLACE: usize = 60;
 
 pub struct Setup {
-    /// The key by which relays know this hub.
-    pub secret: [u8; 32],
-    /// The relays that the home uses.
-    pub chosen: Chosen,
-    /// The ones to choose from for new links while it uses the public ones. Nobody can join from outside without any.
-    pub public: Vec<String>,
     /// Servers that say how a device looks from outside, as `host:port`.
     pub servers: Vec<String>,
     pub calls: Calls,
@@ -73,17 +66,12 @@ pub struct Guests(Arc<Inner>);
 struct Inner {
     setup: Setup,
     sessions: Mutex<Sessions>,
-    /// The connections to relays, by address.
-    doors: Mutex<HashMap<String, Door>>,
-    nearest: tokio::sync::Mutex<Option<(Instant, String)>>,
+    /// The browsers that are connected, by their keys.
+    doors: Mutex<HashMap<[u8; 32], door::Says>>,
+    visitors: Visitors,
     /// Somebody came, so there is something to look after.
     came: Notify,
     work: Mutex<JoinSet<()>>,
-}
-
-struct Door {
-    say: UnboundedSender<door::Packet>,
-    work: AbortHandle,
 }
 
 fn now() -> Now {
@@ -97,7 +85,7 @@ impl Guests {
             setup,
             sessions: Mutex::new(Sessions::new(servers)),
             doors: Mutex::default(),
-            nearest: tokio::sync::Mutex::default(),
+            visitors: Visitors::new(PAGES, PAGES_FROM_ONE_PLACE),
             came: Notify::new(),
             work: Mutex::default(),
         }));
@@ -117,68 +105,15 @@ impl Guests {
         this
     }
 
-    /// The key by which relays know this hub.
-    pub fn key(&self) -> [u8; 32] {
-        *SecretKey::from_bytes(&self.0.setup.secret).public().as_bytes()
-    }
-
-    /// The relays to choose from for new links. Older ones stay with theirs.
-    fn relays(&self) -> Vec<String> {
-        match self.0.setup.chosen.now() {
-            Relays::Own(relays) => relays,
-            Relays::Public => self.0.setup.public.clone(),
-        }
-    }
-
-    /// Whether new links may use this relay.
-    pub fn uses(&self, relay: &str) -> bool {
-        self.relays().iter().any(|it| it == relay)
-    }
-
-    /// The relay for a new link.
-    pub async fn relay(&self) -> Option<String> {
-        let mut nearest = self.0.nearest.lock().await;
-        if let Some((since, relay)) = &*nearest
-            && since.elapsed() < NEAR
-            && self.uses(relay)
-        {
-            return Some(relay.clone());
-        }
-        let relay = door::nearest(&self.relays()).await?;
-        *nearest = Some((Instant::now(), relay.clone()));
-        Some(relay)
+    /// The page, and where it connects. All of it is open to everybody.
+    pub fn router(&self) -> Router {
+        page::router().route(&format!("{PATH}way"), any(door::come)).with_state(self.clone())
     }
 
     /// All links there are. Those that do not work any more should stay for a while, so that whoever opens one learns
     /// that.
     pub fn keep(&self, links: Vec<Link>) {
         Inner::act(&self.0, |sessions| sessions.keep(now(), links));
-        let relays = self.0.sessions.lock().relays();
-        let mut doors = self.0.doors.lock();
-        doors.retain(|relay, door| {
-            let stays = relays.contains(relay);
-            if !stays {
-                door.work.abort();
-            }
-            stays
-        });
-        for relay in relays {
-            doors.entry(relay.clone()).or_insert_with(|| self.open(relay));
-        }
-    }
-
-    fn open(&self, relay: String) -> Door {
-        let (say, to_say) = unbounded_channel();
-        let (inner, secret) = (Arc::downgrade(&self.0), self.0.setup.secret);
-        let work = self.0.work.lock().spawn(async move {
-            let heard = |browser, packet: &[u8]| {
-                let Some(inner) = inner.upgrade() else { return };
-                Inner::act(&inner, |sessions| sessions.arrived(now(), &relay, browser, packet));
-                inner.came.notify_one();
-            };
-            door::stay(&relay, secret, to_say, heard).await;
-        });
-        Door { say, work }
     }
 
     /// The guests of a chat who ask to join or were let in.
@@ -218,6 +153,11 @@ impl Guests {
 }
 
 impl Inner {
+    fn arrived(this: &Arc<Self>, browser: [u8; 32], packet: &[u8]) {
+        Self::act(this, |sessions| sessions.arrived(now(), browser, packet));
+        this.came.notify_one();
+    }
+
     fn act(this: &Arc<Self>, what: impl FnOnce(&mut Sessions) -> Vec<Act>) {
         let acts = what(&mut this.sessions.lock());
         Self::carry_out(this, acts);
@@ -226,9 +166,9 @@ impl Inner {
     fn carry_out(this: &Arc<Self>, acts: Vec<Act>) {
         for act in acts {
             match act {
-                Act::Send { relay, to, packet } => {
-                    if let Some(door) = this.doors.lock().get(&relay) {
-                        _ = door.say.send((to, packet));
+                Act::Send { to, packet } => {
+                    if let Some(door) = this.doors.lock().get(&to) {
+                        door.send_replace(Some(packet));
                     }
                 }
                 Act::Changed { chat } => _ = this.setup.changed.send(chat),

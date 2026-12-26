@@ -13,13 +13,8 @@ pub const GUESTS: &str = "guests";
 /// What a device needs from the hub to make a link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuestDoor {
-    /// The page that guests open, if it is not the usual one.
-    #[serde(default)]
-    pub page: Option<String>,
-    /// The key by which the relay knows the hub.
-    pub key: Bytes,
-    /// The relay where the hub and the guests meet.
-    pub relay: String,
+    /// The page that guests open, which the hub offers itself.
+    pub page: String,
 }
 
 /// When there is a meeting, as somebody planned it in the calendar.
@@ -37,7 +32,6 @@ pub struct NewGuestLink {
     pub key: Bytes,
     /// What guests see before they join. Only they can open it.
     pub card: Bytes,
-    pub relay: String,
     /// When it stops working. A link without that belongs to the calendar: it works around the time of every event with
     /// a meeting in this chat, and while somebody from the chat is in the call.
     #[serde(default)]

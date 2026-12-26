@@ -39,7 +39,7 @@ pub struct WayHome {
 pub struct FromAnywhere {
     /// Devices that were at home before, and people with an invitation.
     pub on: bool,
-    /// People of the home with any browser as well, if `on` is.
+    /// People of the home with any browser. The hub serves a page for them, and that is another way in.
     #[serde(default)]
     pub browsers: bool,
 }
@@ -49,9 +49,9 @@ pub struct FromAnywhere {
 pub struct RemoteAccess {
     #[serde(flatten)]
     pub who: FromAnywhere,
-    /// The page to sign in on with a browser.
-    #[serde(default)]
-    pub page: String,
+    /// Where the hub serves the app for browsers. None if nothing leads there from the internet yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
     #[serde(default)]
     pub relay: RelayInUse,
 }
@@ -95,13 +95,10 @@ pub struct NewRelay {
 }
 
 impl RemoteAccess {
-    pub fn is_in_browsers(&self) -> bool {
-        self.who.on && self.who.browsers
-    }
-
-    /// The page the way people type it.
-    pub fn page_to_type(&self) -> &str {
-        self.page.trim_start_matches("https://").trim_end_matches('/')
+    /// Where people sign in with a browser now, the way they type it.
+    pub fn page_to_type(&self) -> Option<&str> {
+        let page = self.page.as_deref().filter(|_| self.who.browsers)?;
+        Some(page.trim_start_matches("https://").trim_end_matches('/'))
     }
 }
 
