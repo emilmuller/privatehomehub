@@ -462,13 +462,39 @@ impl Control {
         }
     }
 
+    /// Whether Windows has to know where it is, to show its snap layouts, and then also acts on a click. It isn't told about
+    /// the others, because it would show a yellow label from the time of Windows 95 over them.
+    fn has_snap_layouts(self) -> bool {
+        matches!(self, Self::Maximize | Self::Restore)
+    }
+
     fn act(self, window: &mut Window) {
         match self {
             Self::Minimize => window.minimize_window(),
             Self::Maximize | Self::Restore => window.zoom_window(),
-            Self::Close => window.remove_window(),
+            Self::Close => close(window),
         }
     }
+}
+
+/// Closes a window as its system does, so that it hears of it before, as a call does that hangs up.
+fn close(window: &mut Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::{
+            Foundation::{LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
+        };
+        if let Some(handle) = native(window) {
+            // SAFETY: The window is there while it handles a click, and nothing is handed over.
+            #[allow(unsafe_code)]
+            let asked = unsafe { PostMessageW(Some(handle), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            if asked.is_ok() {
+                return;
+            }
+        }
+    }
+    window.remove_window();
 }
 
 /// What the buttons of a window take in its upper left corner, before anything else begins. Only a Mac has them there.
@@ -513,9 +539,10 @@ fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl Into
             .text_color(color)
             .hover(|this| this.bg(hover).text_color(over))
             .active(|this| this.bg(pressed))
-            .window_control_area(control.area())
-            // On Windows the system acts on the area above, and shows its snap layouts for it.
-            .when(!cfg!(target_os = "windows"), |this| {
+            .when(!cfg!(target_os = "windows") || control.has_snap_layouts(), |this| {
+                this.window_control_area(control.area())
+            })
+            .when(!cfg!(target_os = "windows") || !control.has_snap_layouts(), |this| {
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, window, _| control.act(window))
             })

@@ -695,7 +695,7 @@ fn check_color(color: &str) -> Result<()> {
     if digits.len() == 6 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(())
     } else {
-        invalid("A color must look like #3F7AE0")
+        invalid("A color must look like #0088FF")
     }
 }
 

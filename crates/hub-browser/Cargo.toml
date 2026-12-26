@@ -12,6 +12,7 @@ futures.workspace = true
 hub-crypto.workspace = true
 hub-internet.workspace = true
 hub-protocol.workspace = true
+hub-sealed.workspace = true
 hub-sites.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true

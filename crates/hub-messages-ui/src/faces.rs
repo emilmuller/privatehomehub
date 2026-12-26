@@ -61,7 +61,7 @@ pub fn names_in(chat: &ChatView) -> Vec<(String, Option<Uuid>)> {
 /// The face of a member.
 pub fn member_face(id: u64, member: &MemberView, size: Pixels, cx: &App) -> AnyElement {
     match member.role {
-        MemberRole::Ai => ai_face(id, member.home.as_deref(), size, false, cx),
+        MemberRole::Ai => ai_face(id, member.home.as_deref(), size, Default::default(), cx),
         _ => Avatar::new(member.name.clone()).of(member.person).size(size).into_any_element(),
     }
 }

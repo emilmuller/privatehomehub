@@ -14,20 +14,18 @@ use crate::pictures::{PictureEvent, Pictures, take};
 const FADE: f32 = 0.22;
 
 /// A photo that fills whatever it is put in: first its blur, then the small preview, and with `large` the large one.
-/// `zoom` enlarges it inside its frame.
 pub fn photo(
     photo: &WallPhoto,
     large: bool,
     corners: impl Into<Corners<Pixels>>,
-    zoom: f32,
     pictures: &Entity<Pictures>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let (focus, corners) = (photo.focus, corners.into());
     layers(photo, large, pictures, window, cx, |image| match focus {
-        Some(focus) => framed(image, corners, move |frame, size| grown(around(focus, frame, size), zoom)),
-        None => filling(image, corners, zoom),
+        Some(focus) => framed(image, corners, move |frame, size| around(focus, frame, size)),
+        None => filling(image, corners, 1.),
     })
 }
 
@@ -113,7 +111,7 @@ fn layers(
         .into_any_element()
 }
 
-/// Covers its frame with an image, cutting off what sticks out.
+/// Covers its frame with an image, cutting off what sticks out. `zoom` enlarges it inside of the frame.
 pub fn filling(image: Arc<RenderImage>, corners: impl Into<Corners<Pixels>>, zoom: f32) -> gpui_kit::Div {
     framed(image, corners, move |frame, size| grown(ObjectFit::Cover.get_bounds(frame, size), zoom))
 }

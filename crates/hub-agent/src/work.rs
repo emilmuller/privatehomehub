@@ -12,7 +12,8 @@ use std::{
 use hub_ai::{Error, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
-    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, WaitsFor,
+    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, STOPPED,
+    WaitsFor,
     computers::{ComputerCall, ComputerEvent, ComputerResult},
     record::Record,
     signed_out_of,
@@ -22,8 +23,10 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::{
+    account::lock,
     account::{Account, WorksFor},
     answer::Composer,
+    backs::Back,
     begun,
     books::{
         self, Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk,
@@ -40,7 +43,6 @@ use crate::{
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, BrowserTakeOver, Failure, Work, consent::SAID_NO},
-    unasked::Back,
 };
 
 /// Longer than any sensible task. A person can let it go on.
@@ -111,6 +113,8 @@ struct Shift {
     standin: Option<(String, Instead)>,
     /// Those who cannot do something with this conversation, such as a model that knows no pictures.
     failed: HashSet<String>,
+    /// See [`Thread::deed`].
+    deed: Option<Uuid>,
 }
 
 impl Thread {
@@ -394,13 +398,13 @@ impl Thread {
                 Piece::Thinking(text) | Piece::Text(text) | Piece::Input(text) => context::tokens(text) as u64,
                 Piece::Call(_) | Piece::Web(_) => 0,
             };
-            *crate::account::lock(&output).get_or_insert_default() += long;
+            *lock(&output).get_or_insert_default() += long;
             match piece {
                 Piece::Thinking(text) => {
                     account.think(id, text);
                 }
                 Piece::Text(text) => {
-                    crate::account::lock(&draft).push_str(&text);
+                    lock(&draft).push_str(&text);
                     account.write(id, text);
                 }
                 Piece::Call(name) => {
@@ -441,9 +445,10 @@ impl Thread {
                 }
             }
         };
-        let written = std::mem::take(&mut *crate::account::lock(&draft));
+        let written = std::mem::take(&mut *lock(&draft));
         match answer {
-            Some(Ok(reply)) => {
+            Some(Ok(mut reply)) => {
+                tell_apart(self.path(), &mut reply);
                 let made = made(reply.usage);
                 self.take_answer(talk, run, reply, made).await?;
             }
@@ -453,7 +458,7 @@ impl Thread {
             }
             None => {
                 // The provider wants to be paid for what it has done until now.
-                let output = crate::account::lock(&output).take();
+                let output = lock(&output).take();
                 let usage = output.map(|output| Usage { output, ..spending::asked(&request) });
                 let made = usage.map(made);
                 if let Some(made) = &made {
@@ -759,7 +764,7 @@ impl Thread {
         let (books, id) = (&account.books, talk.shown.id);
         for call in books.calls(id).await?.iter().filter(|call| call.state != CallState::Done) {
             self.cancel(call);
-            books.call_done(call.id, "Stopped by the person.", true, &Extras::default()).await?;
+            books.call_done(call.id, STOPPED, true, &Extras::default()).await?;
         }
         self.file_results(talk).await?;
         account.hub.browsers.take_back(id).await;
@@ -818,6 +823,16 @@ impl Thread {
         .await
     }
 
+    /// Everything that comes of one question is one change, so that people can undo it at once. What the AI does after
+    /// somebody has undone it is another one.
+    fn deed(&mut self, run: &Run) -> Uuid {
+        let deed = self.shift.deed.unwrap_or(run.id);
+        let is_undone = lock(&self.account.hub.undone).contains(&deed);
+        let deed = if is_undone { Uuid::now_v7() } else { deed };
+        self.shift.deed = Some(deed);
+        deed
+    }
+
     async fn handle_calls(
         &mut self,
         talk: &Talk,
@@ -830,7 +845,8 @@ impl Thread {
             self.path = Some(self.account.books.path(talk.head).await?);
         }
         let speaks_up = letters.iter().any(Letter::interrupts);
-        let work = Work::new(self.account.clone(), talk.clone(), run.origin());
+        let mut work = Work::new(self.account.clone(), talk.clone(), run.origin());
+        work.doer.deed = self.deed(run);
         if speaks_up && let Some(computer) = &talk.shown.computer {
             // What takes long there goes on in the background, so that the AI can listen.
             self.account.tell_computer(computer.device_id, &ComputerEvent::Hurry { conversation: talk.shown.id });
@@ -1213,7 +1229,7 @@ impl Thread {
             Err(trouble) => return Ok(Err(trouble.into())),
         };
         if work.is_recorded() {
-            work.can_go_back(Back::Rows { place: planned.place, recorded }).await?;
+            work.can_go_back(Back::Rows { place: planned.place, recorded }, vec![]).await?;
             work.did(&tools::title(&call.call.name, &call.call.input)).await?;
         }
         Ok(Ok("The person chose Apply, so all of it is changed now.".into()))
@@ -1478,5 +1494,27 @@ pub async fn call_it(account: &Account, id: Uuid, title: &str) {
         account.note_title(&talk.shown).await;
         account.changed(CONVERSATIONS, id);
         account.show(talk.shown);
+    }
+}
+/// Gives calls another id if there was one with the same before. Some programs that run models begin to count anew with
+/// each answer, and then nobody could say which result belongs to which call.
+fn tell_apart<'a>(path: impl IntoIterator<Item = &'a Entry>, reply: &mut Reply) {
+    let earlier = path.into_iter().filter_map(|entry| match &entry.body {
+        Body::Ai { reply, .. } => Some(reply.calls().map(|call| call.id.clone())),
+        _ => None,
+    });
+    let mut taken: HashSet<String> = earlier.flatten().collect();
+    for part in &mut reply.parts {
+        let Part::Call(call) = part else { continue };
+        if taken.insert(call.id.clone()) {
+            continue;
+        }
+        let id = format!("call_{}", Uuid::now_v7().simple());
+        let originals = reply.original.iter_mut().flat_map(|original| &mut original.content);
+        for original in originals.filter(|original| original["id"] == *call.id) {
+            original["id"] = id.clone().into();
+        }
+        taken.insert(id.clone());
+        call.id = id;
     }
 }

@@ -3,10 +3,10 @@
 
 use std::{fs, io, path::PathBuf};
 
-use gpui_kit::{App, BorrowAppContext, Global};
+use gpui_kit::{App, BorrowAppContext, Global, Subscription};
 use hub_app::Account;
-use hub_chat_ui::{AtField, at_field, when_at_field};
-use hub_ui::{FieldDeed, FieldLook, Icon, TaskbarField};
+use hub_chat_ui::{at_field, when_at_field};
+use hub_ui::{Effects, FieldDeed, FieldLook, TaskbarField, effects_anywhere, when_effects_change};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -35,7 +35,9 @@ impl Default for Kept {
 pub struct AtTaskbar {
     pub is_on: bool,
     field: Option<TaskbarField>,
-    says: Option<AtField>,
+    look: Option<FieldLook>,
+    /// Changes the look with the effects of the app.
+    _effects: Subscription,
     tell: UnboundedSender<FieldDeed>,
 }
 
@@ -49,7 +51,8 @@ pub fn is_possible() -> bool {
 pub fn init(cx: &mut App) {
     let (tell, mut told) = unbounded_channel();
     let kept: Kept = file().and_then(|file| serde_json::from_slice(&fs::read(file).ok()?).ok()).unwrap_or_default();
-    cx.set_global(AtTaskbar { is_on: kept.assistant, field: None, says: None, tell });
+    let _effects = when_effects_change(show, cx);
+    cx.set_global(AtTaskbar { is_on: kept.assistant, field: None, look: None, _effects, tell });
     cx.spawn(async move |cx| {
         while let Some(deed) = told.recv().await {
             cx.update(|cx| match deed {
@@ -76,7 +79,7 @@ pub fn start(cx: &mut App) {
 /// Nobody is in any more.
 pub fn stop(cx: &mut App) {
     let here = cx.global_mut::<AtTaskbar>();
-    (here.field, here.says) = (None, None);
+    (here.field, here.look) = (None, None);
 }
 
 pub fn turn(on: bool, cx: &mut App) {
@@ -102,13 +105,19 @@ fn show(cx: &mut App) {
         return;
     }
     let says = at_field(cx);
+    let look = FieldLook {
+        words: says.words.into(),
+        mood: says.mood,
+        // Every picture of it is work for the processor.
+        is_still: cx.reduce_motion() || effects_anywhere(cx) != Effects::All,
+        calls: says.waits,
+    };
     let painter = cx.svg_renderer();
     let here = cx.global_mut::<AtTaskbar>();
-    if here.says.replace(says) == Some(says) {
+    if here.look.as_ref() == Some(&look) {
         return;
     }
-    let look =
-        FieldLook { icon: Icon::Assistant, words: says.words.into(), is_busy: says.is_working, calls: says.waits };
+    here.look = Some(look.clone());
     match &here.field {
         Some(field) => field.set(look),
         None => {

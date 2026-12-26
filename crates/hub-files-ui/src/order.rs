@@ -207,7 +207,7 @@ impl Order {
                     .relative()
                     .flex_none()
                     .size(px(SMALL))
-                    .child(photo(it, false, px(5.), 1., &self.pictures, window, cx))
+                    .child(photo(it, false, px(5.), &self.pictures, window, cx))
                     .into_any_element()
             })
             .collect();

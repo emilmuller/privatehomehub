@@ -21,8 +21,8 @@ struct Pane {
     // How much of red, green and blue the frosted part lets through, and what the light that it holds back becomes, from 0
     // for black to 1 for white.
     through: vec4f,
-    // How wide the round edge is, how far it moves light where it is half as steep as it can be, nothing, and how much it
-    // shines.
+    // How wide the round edge is, how far it moves light where it is half as steep as it can be, how much of the way to the
+    // middle may be round, and how much it shines.
     edge: vec4f,
     // How far down the shadow falls, how soft and how dark it is, and how dark the line around the glass.
     shadow: vec4f,
@@ -262,7 +262,7 @@ fn glass(in: Corner) -> @location(0) vec4f {
 
     // The round part has rounder corners than the glass where those are sharp, so that nothing breaks along the diagonal.
     // It is narrower on something small.
-    let width = clamp(pane.edge.x, 0.001, 0.4 * min(middle.x, middle.y));
+    let width = clamp(pane.edge.x, 0.001, pane.edge.z * min(middle.x, middle.y));
     let lens = edge_of(at, middle, max(pane.corners, vec4f(width)));
     var color = pane.tint.rgb;
     var covered = pane.tint.a;

@@ -47,7 +47,7 @@ impl Shelf {
 
     /// Fills whatever it is put in, which has to be `relative`. `large` is for more than about 500 pixels.
     pub fn photo(&self, it: &WallPhoto, large: bool, radius: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-        photo(it, large, radius, 1., &self.pictures, window, cx)
+        photo(it, large, radius, &self.pictures, window, cx)
     }
 
     /// What to say about photos from another home if some of them don't come because its hub is offline.

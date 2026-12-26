@@ -138,8 +138,22 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "app",
-        about: "the app itself: pages, Home, your name, notices, backups, signed-in devices",
+        about: "the app itself: pages, Home, notices, muted chats",
         tools: &[of(deeds::APP)],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: "hub",
+        about: "the hub: name, updates, backups, access from anywhere, signed-in devices, connected accounts and apps",
+        tools: &[of(deeds::HUB)],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: "assistant",
+        about: "yourself: your name, models and what they cost, what you do unasked, renaming and deleting conversations",
+        tools: &[of(deeds::ASSISTANT)],
         guides: &[],
         kinds: &[],
     },

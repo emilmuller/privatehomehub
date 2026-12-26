@@ -1,7 +1,7 @@
 //! The harness's own database about one account. Whatever happens is written here first and shown afterwards, so
 //! that the AI can go on exactly where it was when the hub is restarted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
@@ -13,6 +13,7 @@ use hub_protocol::{
         computer::{FileChange, Picture},
         record::{Kept, Record},
     },
+    screens::Keep,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -1002,6 +1003,30 @@ impl Books {
             .bind(start)
             .fetch_all(&self.pool)
             .await
+    }
+
+    // Programs on the devices of the person
+
+    /// What the programs in this place want to find again, by their names.
+    pub async fn kept_by_programs(&self, place: &str) -> Result<HashMap<String, String>> {
+        let kept: Vec<(String, String)> = sqlx::query_as("select program, value from programs_keep where place = $1")
+            .bind(place)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(kept.into_iter().collect())
+    }
+
+    pub async fn keep_for_program(&self, place: &str, keep: &Keep) -> Result<()> {
+        sqlx::query(
+            "insert into programs_keep (place, program, value) values ($1, $2, $3)
+             on conflict (place, program) do update set value = excluded.value, changed_at = now()",
+        )
+        .bind(place)
+        .bind(&keep.program)
+        .bind(&keep.value)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     // Notifications

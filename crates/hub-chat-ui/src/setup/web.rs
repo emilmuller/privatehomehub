@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Subscription, Window, div, px};
 use hub_client::protocol::ai::{AiSettings, SearchEngine, WebSearch};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Field, Icon, Link, Picked, motion::Rise, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Field, Icon, Link, Picked, motion::Appears, row, smooth};
 
 use super::{Setup, heading};
 
@@ -124,6 +124,6 @@ impl Setup {
             )
             .px(px(16.))
             .pb(px(16.))
-            .rise("search-form", 0)
+            .appears("search-form")
     }
 }

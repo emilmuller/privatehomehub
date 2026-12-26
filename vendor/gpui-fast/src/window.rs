@@ -1102,6 +1102,7 @@ pub(crate) struct Frame {
     pub(crate) tab_stops: TabStopMap,
     pub(crate) retained: crate::fast::retained::RetainedSubtrees,
     pub(crate) looks: crate::fast::hover_look::FrameLooks,
+    pub(crate) poses: crate::fast::pose::FramePoses,
 }
 
 #[derive(Clone, Default)]
@@ -1169,6 +1170,7 @@ impl Frame {
             tab_stops: TabStopMap::default(),
             retained: crate::fast::retained::RetainedSubtrees::default(),
             looks: Default::default(),
+            poses: Default::default(),
         }
     }
 
@@ -1190,6 +1192,7 @@ impl Frame {
         self.tab_stops.clear();
         crate::fast::retained::RetainedSubtrees::clear(&mut self.retained);
         self.looks.clear();
+        self.poses.clear();
         self.focus = None;
 
         #[cfg(any(test, feature = "test-support"))]
@@ -2679,9 +2682,7 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move || {
                 handle
-                    .update(&mut cx, |_, window, _cx| {
-                        window.window_control_at_pointer()
-                    })
+                    .update(&mut cx, |_, window, _cx| window.window_control_at_pointer())
                     .with_context(|| {
                         format!(
                             "hit-testing window controls for window {:?}",
@@ -3495,6 +3496,9 @@ impl Window {
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
         let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
         self.rendered_frame.scene.advance_animations(elapsed);
+        // A texture that moves by itself knows when it has come to rest.
+        self.scene_animation_interval
+            .set(self.rendered_frame.scene.animation_frame_interval());
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -4683,6 +4687,8 @@ impl Window {
         crate::fast::composition::finish_input(self);
         self.mouse_hit_test = crate::fast::pointer::hit_test(self, &self.next_frame);
 
+        crate::fast::pose::find_leaving(self);
+
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]
         let paint_start = self.window_profiler.now();
@@ -4695,6 +4701,7 @@ impl Window {
 
         crate::fast::composition::begin_overlay(self);
         self.paint_deferred_draws(cx);
+        crate::fast::pose::last_layer(self);
 
         if let Some(mut prompt_element) = prompt_element {
             prompt_element.paint(self, cx);
@@ -4755,7 +4762,8 @@ impl Window {
                 log::error!("Unexpectedly absent TooltipRequest");
                 continue;
             };
-            let mut element = tooltip_request.tooltip.view.clone().into_any_element();
+            let element = tooltip_request.tooltip.view.clone().into_any_element();
+            let mut element = crate::fast::tooltip::element(element, cx);
             let mouse_position = tooltip_request.tooltip.mouse_position;
             let tooltip_size = element.layout_as_root(AvailableSpace::min_size(), self, cx);
 
@@ -4802,6 +4810,7 @@ impl Window {
             self.with_absolute_element_offset(tooltip_bounds.origin, |window| {
                 element.prepaint(window, cx)
             });
+            crate::fast::tooltip::note_seen(self, cx);
 
             self.tooltip_bounds = Some(TooltipBounds {
                 id: tooltip_request.id,
@@ -4920,6 +4929,7 @@ impl Window {
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
 
+            crate::fast::pose::next_layer(self);
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
@@ -5042,6 +5052,7 @@ impl Window {
 
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
         crate::fast::retained::reuse_paint_records(self, &range);
+        crate::fast::pose::reuse(self, &range);
         crate::fast::hover_look::reuse(self, &range);
         crate::fast::composition::reuse_starts(self, &range);
         // Cached elements still exist in the frame even when their paint methods don't run.

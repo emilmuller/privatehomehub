@@ -130,8 +130,10 @@ pub fn windows_bitmap(size: u32, rgba: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use hub_colors::Hue;
+
     use super::*;
-    use crate::read::Paint;
+    use crate::read::{Color, Paint};
 
     #[test]
     fn draws_every_icon_at_every_size() {
@@ -167,6 +169,23 @@ mod tests {
             .map(|(_, color)| color)
             .collect();
         assert!(painted.len() <= 11, "a new color makes the whole set louder: {painted:?}");
+    }
+
+    /// A tile goes from light to dark, and its middle is the system color of the same name.
+    #[test]
+    fn tiles_have_the_colors_of_the_system() {
+        let channels = |color: u32| [color >> 16 & 255, color >> 8 & 255, color & 255];
+        let read = |hex: &str| channels(u32::from_str_radix(&hex[1..], 16).unwrap());
+        for hue in Hue::ALL {
+            let Color { from, to } = ICONS.tiles[hue.name().to_lowercase().as_str()];
+            for ((from, to), system) in read(from).into_iter().zip(read(to)).zip(channels(hue.fill(false))) {
+                assert!(
+                    (from + to).div_ceil(2).abs_diff(system) < 40,
+                    "{} is too far from the system color",
+                    hue.name()
+                );
+            }
+        }
     }
 
     #[test]
