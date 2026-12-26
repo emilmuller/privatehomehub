@@ -1,0 +1,18 @@
+built: 0
+hub-papers-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-papers-ui)
+   Compiling hub-chat-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-chat-ui)
+   Compiling hub-setup v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-setup)
+   Compiling hub-activity-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-activity-ui)
+   Compiling hub-messages-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-messages-ui)
+   Compiling hub-features-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-features-ui)
+   Compiling hub-wiki-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-wiki-ui)
+   Compiling hub-screens-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-screens-ui)
+   Compiling hub-mail-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-mail-ui)
+   Compiling hub-house-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-house-ui)
+   Compiling hub-atlas-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-atlas-ui)
+   Compiling hub-day-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-day-ui)
+   Compiling hub-export-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-export-ui)
+   Compiling hub-posts-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-posts-ui)
+   Compiling hub-widgets-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-widgets-ui)
+   Compiling hub-desktop v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-desktop)
+    Finished `dev` profile [unoptimized] target(s) in 2m 59s
