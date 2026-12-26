@@ -1,0 +1,2 @@
+front 1524 832 396 200
+no start window
