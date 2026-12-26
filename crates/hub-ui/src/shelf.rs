@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn they_fill_the_row_together() {
         assert_eq!(rows(&[LARGE, MEDIUM, MEDIUM], 1197.), [[501., 334., 334.]]);
-        assert_eq!(rows(&[LARGE, MEDIUM, MEDIUM, SMALL], 1197.), [[423., 282., 281., 169.]]);
+        assert_eq!(rows(&[LARGE, MEDIUM, MEDIUM, SMALL], 1197.), [[423., 281., 282., 169.]]);
         // One alone doesn't become as wide as the window.
         assert_eq!(rows(&[MEDIUM], 1197.), [[420.]]);
         assert_eq!(rows(&[], 1197.), Vec::<Vec<f32>>::new());

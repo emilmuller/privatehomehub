@@ -41,7 +41,7 @@ pub struct Colors {
     /// A breath of it, behind what is selected.
     pub selected: Hsla,
     pub selected_border: Hsla,
-    /// Behind what you said yourself. There may be a lot of it, so in the dark it is calmer than the accent.
+    /// Behind what you said yourself. There may be a lot of it, so in the dark it is a little calmer than the accent.
     pub said: Hsla,
     pub on_said: Hsla,
 
@@ -213,7 +213,7 @@ impl Colors {
         let Shades { fill, text } = if dark { accent.dark } else { accent.light };
         // White where it reads well, because that is what people know from buttons.
         let on_accent = rgb(if contrast(rgb(WHITE), fill) >= 4.4 { WHITE } else { BLACK });
-        let said = if dark { legible(blend(ground, fill, 0.52), rgb(WHITE), 5.) } else { fill };
+        let said = if dark { legible(fill, rgb(WHITE), 5.5) } else { fill };
         Self {
             // Pure white glows on a dark page, and a little less of it is read just as fast.
             text: ink(either_f(dark, 0.9, 0.93)),
