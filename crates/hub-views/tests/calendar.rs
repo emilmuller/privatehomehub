@@ -1,5 +1,5 @@
-use hub_calendar_ui::layout::{Bar, bars, blocks, days, month_weeks};
 use hub_protocol::calendar::{EventStatus, Look, Occurrence, When};
+use hub_views::calendar::{Bar, bars, blocks, days, month_weeks};
 use jiff::civil::{Weekday, date};
 use jiff::tz::TimeZone;
 use uuid::Uuid;

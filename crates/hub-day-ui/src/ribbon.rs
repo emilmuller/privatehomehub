@@ -2,10 +2,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, Hsla, Pixels, Size, Window, div, point, px, relative};
-use hub_calendar_ui::{Plan, Tint, board::about, day, open_event, show_family};
+use hub_calendar_ui::{Tint, board::about, day, open_event, show_family};
 use hub_client::protocol::{Person, calendar::Look};
 use hub_ui::{ActiveStyle, Avatar, HomeTile, StyledText, region, tile_name};
-use hub_views::hours::{Scale, span};
+use hub_views::{
+    calendar::plans::Plan,
+    hours::{Scale, span},
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
