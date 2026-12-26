@@ -16,3 +16,4 @@
 22:15:47 did 12-mail.ps1: 0 after 30 s
 22:16:12 did 13-call.ps1: 0 after 23 s
 22:16:58 did 14-forms.ps1: 0 after 38 s
+22:17:57 did 15-ring.ps1: 0 after 23 s
