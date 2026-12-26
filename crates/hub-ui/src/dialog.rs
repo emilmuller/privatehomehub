@@ -67,9 +67,16 @@ impl Asked {
     }
 }
 
-/// How high dialogs were the last time, so that they open at the right size.
+/// By its title, how high each dialog was the last time, so that it opens at the right size, and how high it can get, so
+/// that it opens where there is room for that.
 #[derive(Default)]
-struct Heights(HashMap<SharedString, Pixels>);
+struct Heights(HashMap<SharedString, Height>);
+
+#[derive(Clone, Copy)]
+struct Height {
+    now: Pixels,
+    most: Pixels,
+}
 
 impl Global for Heights {}
 
@@ -219,10 +226,10 @@ pub fn open_one_beside<A: Into<Asked>>(
     open(title.into(), width, Look::Beside, make, window, cx);
 }
 
-/// Says how high a dialog gets before it opens for the first time. Without that, there is only sure to be room for one of a
-/// usual height, because it opens where whatever it belongs to is and stays there.
+/// Says how high a dialog can get before it opens. Without that, there is only sure to be room for what it showed the last
+/// time, because it opens where whatever it belongs to is and stays there.
 pub fn expect_height(title: impl Into<SharedString>, height: Pixels, cx: &mut App) {
-    cx.default_global::<Heights>().0.entry(title.into()).or_insert(height);
+    cx.default_global::<Heights>().0.entry(title.into()).or_insert(Height { now: height, most: height });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -250,16 +257,15 @@ fn open<A: Into<Asked>>(
     };
     // The first time nobody knows how high it will be, so it leaves room to grow.
     let known = cx.default_global::<Heights>().0.get(&title).copied();
-    let height = known.unwrap_or(px(320.));
-    let whole = size(width, height);
+    let whole = size(width, known.map_or(px(320.), |height| height.now));
     let around = window.bounds();
-    let up = known.map_or(around.size.height * 0.38, |height| height / 2.);
+    let up = known.map_or(around.size.height * 0.38, |height| height.now / 2.);
     let mut origin = point(around.center().x - width / 2., around.center().y - up);
     let display = window.display(cx);
     if let Some(screen) = display.as_ref().map(|display| display.visible_bounds().inset(px(8.))) {
         // Nobody can move it up later, when something more comes into it.
         let to_grow = if look == Look::Beside { ROOM_TO_GROW } else { px(0.) };
-        let height = known.map_or(px(720.), |known| known + to_grow).min(screen.size.height);
+        let height = known.map_or(px(720.), |height| height.most + to_grow).min(screen.size.height);
         // Something small is next to what was clicked, and does not cover it.
         let pointer = window.mouse_position();
         if kind == WindowKind::Floating && Bounds::new(Point::default(), around.size).contains(&pointer) {
@@ -380,7 +386,9 @@ impl Render for DialogWindow {
                 // Nobody sees a pixel too many, but one too few already shows a scroll bar.
                 let is_off = now.height - wanted > px(1.) || wanted - now.height > px(0.5);
                 if to_come >= px(0.) && is_off {
-                    cx.default_global::<Heights>().0.insert(title, wanted);
+                    let heights = &mut cx.default_global::<Heights>().0;
+                    let height = heights.entry(title).or_insert(Height { now: wanted, most: wanted });
+                    *height = Height { now: wanted, most: height.most.max(wanted) };
                     window.defer(cx, move |window, _| window.resize(size(now.width, wanted)));
                 }
                 if !is_shown.replace(true) {
