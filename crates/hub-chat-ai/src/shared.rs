@@ -4,9 +4,9 @@ use std::sync::{Arc, Weak};
 
 use anyhow::Context;
 use bytes::Bytes;
-use futures::{TryStreamExt, future::BoxFuture};
+use futures::future::BoxFuture;
 use hub_agent::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
-use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, Message, Text, pieces};
+use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, Message, Text};
 use hub_protocol::HubKey;
 use uuid::Uuid;
 
@@ -90,12 +90,7 @@ impl Chats for SharedChats {
 
     fn fetch(&self, file: &SentFile) -> BoxFuture<'_, anyhow::Result<Bytes>> {
         let (ai, SentFile { chat, id, key, .. }) = (self.0.upgrade(), file.clone());
-        Box::pin(async move {
-            let ai = ai.context("The hub is being switched off")?;
-            let (_, sealed) = ai.messages.file(ai.me, chat, id).await?;
-            let content = pieces::opened(sealed.map_err(anyhow::Error::from), pieces::locker(&key.0)?);
-            Ok(content.try_concat().await?.into())
-        })
+        Box::pin(async move { ai.context("The hub is being switched off")?.content(chat, id, &key.0).await })
     }
 }
 

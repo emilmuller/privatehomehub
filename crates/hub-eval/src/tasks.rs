@@ -77,6 +77,9 @@ pub enum Set {
     HeldOutFeatures,
     Designs,
     HeldOutDesigns,
+    /// Games, animations and whatever else runs on people's devices.
+    Programs,
+    HeldOutPrograms,
     /// What the wiki says after its keeper has been there.
     Keeper,
     HeldOutKeeper,
@@ -118,6 +121,8 @@ pub enum Place {
     Features,
     /// The assistant, asked for something that it has to design itself.
     Designs,
+    /// The assistant, asked for something that moves, sounds or can be played.
+    Programs,
     /// Nobody talks to it, and it looks after the wiki.
     Keeper,
     /// Where somebody writes an email.
@@ -157,6 +162,8 @@ impl Set {
             Self::HeldOutFeatures => place == Place::Features && task.held_out,
             Self::Designs => place == Place::Designs && !task.held_out,
             Self::HeldOutDesigns => place == Place::Designs && task.held_out,
+            Self::Programs => place == Place::Programs && !task.held_out,
+            Self::HeldOutPrograms => place == Place::Programs && task.held_out,
             Self::Keeper => place == Place::Keeper && !task.held_out,
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::Letters => place == Place::Letters && !task.held_out,

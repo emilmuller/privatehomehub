@@ -1053,14 +1053,14 @@ pub fn save_window_set(name: &str, cx: &mut App) {
         None => sets.push(set),
     }
     save(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 pub fn forget_window_set(name: &str, cx: &mut App) {
     let me = cx.global::<Account>().me.user_id;
     cx.global_mut::<Places>().sets.entry(me).or_default().retain(|set| set.name != name);
     save(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 /// Opens the windows of a set where they were. Others stay as they are, and those with the same in them give way.
@@ -1753,7 +1753,7 @@ fn drags_go_on() -> impl IntoElement {
                 cx.defer(|cx| {
                     let open = cx.global_mut::<Open>();
                     (open.dragged, open.over) = (None, None);
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 });
                 if !is_outside(event.position, window) {
                     return;

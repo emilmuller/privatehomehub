@@ -251,7 +251,7 @@ pub fn ask(folders: bool, window: &Window, cx: &mut App) {
 
 /// Photos take the most time by far, so everything else hardly counts next to them.
 pub fn share(progress: &Progress) -> f32 {
-    let parts = [(progress.photos, 100), (progress.calendars, 20), (progress.messages, 1)];
+    let parts = [(progress.photos, 100), (progress.files, 100), (progress.calendars, 20), (progress.messages, 1)];
     let (done, of) =
         parts.iter().fold((0, 0), |(done, of), (count, weight)| (done + count.done * weight, of + count.of * weight));
     done as f32 / of.max(1) as f32
@@ -261,11 +261,13 @@ pub fn how_far(progress: &Progress) -> String {
     if progress.state == State::Waiting {
         return "Can't connect to your hub. The import will continue automatically".into();
     }
-    let (photos, messages) = (progress.photos, progress.messages);
+    let (photos, messages, files) = (progress.photos, progress.messages, progress.files);
     if messages.done < messages.of {
         format!("{} remaining", words::many(messages.of - messages.done, "message", "messages"))
     } else if photos.done < photos.of {
         format!("{} remaining", words::many(photos.of - photos.done, "photo or video", "photos and videos"))
+    } else if files.done < files.of {
+        format!("{} remaining", words::many(files.of - files.done, "file", "files"))
     } else {
         "Finishing up".into()
     }
@@ -277,6 +279,11 @@ pub fn summary(outcome: &Outcome) -> String {
         (outcome.photos, "photo or video", "photos and videos"),
         (outcome.events, "new event", "new events"),
         (outcome.messages, "old message", "old messages"),
+        (outcome.files, "other file", "other files"),
+        (outcome.entries, "new entry in lists and other data", "new entries in lists and other data"),
+        (outcome.pages, "new wiki page", "new wiki pages"),
+        (outcome.assistant, "chat with the assistant", "chats with the assistant"),
+        (outcome.posts, "post", "posts"),
     ];
     let parts: Vec<_> = counts
         .iter()

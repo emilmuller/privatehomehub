@@ -8,6 +8,7 @@ use hub_ui::{
     ActiveStyle, HomeTile, Icon, SizedIcon, StyledText, high, large_number, region, tile_figure, tile_icon, tile_name,
     tile_number, wide,
 };
+use hub_views::weather;
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{WEATHER, words};
@@ -34,7 +35,7 @@ struct Now {
 impl Now {
     fn of(forecast: &Forecast, now: Timestamp, zone: &TimeZone) -> Option<Self> {
         let hour = forecast.at(now)?;
-        let coming = words::coming(forecast, now, zone).unwrap_or_default();
+        let coming = weather::coming(forecast, now, words::clock(zone)).unwrap_or_default();
         let coming = coming.trim_end_matches('.').to_owned();
         let degrees = |degrees: f64| region().temperature(degrees);
         let today = zone.to_datetime(now).date();

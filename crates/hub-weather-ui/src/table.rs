@@ -6,9 +6,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, SharedString, UniformListScrollHandle, Window, div, px, uniform_list};
 use hub_client::protocol::weather::{Forecast, WeatherHour};
 use hub_ui::{ActiveStyle, StyledText, high, region, with_bar};
+use hub_views::weather;
 use jiff::{Timestamp, tz::TimeZone};
 
-use crate::{front::arrow, strip::span, words};
+use crate::{front::arrow, words};
 
 const ROW: f32 = 34.;
 /// What stands over the numbers, and how wide they are.
@@ -101,11 +102,11 @@ fn row(at: usize, row: &Row, zone: &TimeZone, columns: usize, on_pick: OnPick, c
     };
     let time = match (is_now, hour.hours) {
         (true, _) => "Now".into(),
-        (_, 1) => words::clock(hour.from, zone),
-        _ => span(hour, zone),
+        (_, 1) => words::clock(zone).time(hour.from),
+        _ => weather::span(hour, words::clock(zone)),
     };
     let percent = |part: Option<f64>| part.map(|part| format!("{part:.0} %")).unwrap_or_default();
-    let falls = if hour.precipitation >= 0.05 { words::millimetres(hour.precipitation) } else { String::new() };
+    let falls = if hour.precipitation >= 0.05 { weather::millimetres(hour.precipitation) } else { String::new() };
     let gusts = hour.gusts.map(|gusts| format!(" ({:.0})", gusts.round())).unwrap_or_default();
     let values = [
         region().temperature(hour.temperature),

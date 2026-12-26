@@ -452,6 +452,11 @@ impl Homes {
         Ok(seen)
     }
 
+    /// Which homes see something, each with the account that shared it.
+    pub async fn shares(&self, area: &str, item: &str) -> Result<Vec<(Uuid, Uuid)>> {
+        Ok(self.0.store.shares_of(area, item).await?.into_iter().map(|share| (share.home, share.by)).collect())
+    }
+
     /// Everything of one area that a home may see.
     pub async fn shared(&self, home: Uuid, area: &str) -> Result<Vec<String>> {
         self.0.store.shared(home, area).await

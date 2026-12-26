@@ -495,26 +495,26 @@ pub(crate) fn add_to(agents: &Agents) {
     agents.notices().add(Latest(Arc::downgrade(&agents.0)));
 }
 
-impl Latest {
-    /// None for somebody who has never used the AI.
-    async fn account(&self, asked: &Asked) -> Result<Option<Arc<Account>>, String> {
-        let Some(inner) = self.0.upgrade() else { return Ok(None) };
-        let account = async {
-            if !inner.books.is_there(asked.user).await? {
-                return Ok(None);
-            }
-            Agents(inner).account(asked.user, asked.person).await.map(Some)
-        };
-        account.await.map_err(|error: anyhow::Error| error.to_string())
-    }
+/// None for somebody who has never used the AI.
+pub(crate) async fn account_of(agents: &Weak<Inner>, asked: &Asked) -> Result<Option<Arc<Account>>, String> {
+    let Some(inner) = agents.upgrade() else { return Ok(None) };
+    let account = async {
+        if !inner.books.is_there(asked.user).await? {
+            return Ok(None);
+        }
+        Agents(inner).account(asked.user, asked.person).await.map(Some)
+    };
+    account.await.map_err(|error: anyhow::Error| error.to_string())
+}
 
+impl Latest {
     async fn keeper(&self) -> Option<Arc<Account>> {
         self.0.upgrade()?.shared.post.keeper().await
     }
 
     /// The account in whose books this idea stands.
     async fn whose(&self, asked: &Asked, id: Uuid) -> Result<Option<Arc<Account>>, String> {
-        match self.account(asked).await? {
+        match account_of(&self.0, asked).await? {
             Some(account) => whose(&account, id).await.map_err(|error| error.to_string()),
             None => Ok(self.keeper().await),
         }
@@ -559,7 +559,7 @@ impl Lookout for Latest {
     fn look<'a>(&'a self, asked: &'a Asked) -> Noticed<'a, Vec<Notice>> {
         Box::pin(async {
             let mut rows = Vec::new();
-            if let Some(account) = self.account(asked).await? {
+            if let Some(account) = account_of(&self.0, asked).await? {
                 let own = list(&account.books).await.map_err(|error| error.to_string())?;
                 rows.extend(own.into_iter().map(|row| (row, false)));
             }

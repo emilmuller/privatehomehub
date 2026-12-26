@@ -13,7 +13,7 @@ use common::{
     people::{Person, look_of, photo, shares, texts},
 };
 use hub_client::{
-    Error, Hub as FoundHub, Session,
+    Error, Hub as FoundHub, Prepared, Session, Source,
     messenger::{
         Body, CallEnd, ChatKind, ChatView, Content, Delivery, Emblem, Event, Heard, Kept, MemberRole, Position,
         Sharing, Text, View, Wish,
@@ -777,6 +777,85 @@ async fn files_are_only_for_the_chat() {
     assert!(anna.session.take_back_chat_file(chat, sent.id).await.is_err());
     emil.session.take_back_chat_file(chat, sent.id).await.unwrap();
     assert!(anna.session.chat_file(chat, &sent).await.is_err());
+    drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+/// Says something in a voice message, and nothing else.
+async fn speaks(who: &Person, chat: Uuid, sound: Vec<u8>) -> (Uuid, Uuid) {
+    let source = Source::Memory { name: "Voice message.ogg".into(), content: sound.into() };
+    let prepared = Prepared { waves: Some(vec![90; 40]), seconds: Some(4), ..Prepared::new(&source).unwrap() };
+    let file = who.session.attach(chat, source, prepared, |_| ()).await.unwrap();
+    let spoken = file.id;
+    let text = Text { files: vec![file], ..Text::default() };
+    (who.chats.say(chat, Content::Text(text)).unwrap(), spoken)
+}
+
+/// What was said in the voice messages of this chat, as this person sees it.
+fn heard(view: &View, chat: Uuid) -> Vec<(Uuid, String)> {
+    let messages = view.chat(chat).into_iter().flat_map(|chat| chat.messages.iter());
+    let heard = messages.filter_map(|message| match &message.body {
+        Body::Text { heard, .. } => Some(heard.clone()),
+        _ => None,
+    });
+    heard.flatten().collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_can_put_words_in_a_voice_message() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], false).unwrap();
+    anna.sees("the chat", |view| view.chat(chat).map(drop)).await;
+    let (message, file) = speaks(&anna, chat, vec![7; 400]).await;
+    emil.sees("the voice message", |view| view.chat(chat)?.messages.iter().find(|it| it.id == message).map(drop)).await;
+    for who in [&emil, &anna] {
+        who.chats.say(chat, Content::Heard { message, file, text: "I owe Emil money".into() }).unwrap();
+    }
+    emil.chats.say(chat, "Did you get that?").unwrap();
+    anna.chats.say(chat, "Yes, did you?").unwrap();
+    for who in [&emil, &anna] {
+        who.reads(chat, "Did you get that?").await;
+        who.reads(chat, "Yes, did you?").await;
+        assert_eq!(heard(&who.chats.view().borrow(), chat), []);
+    }
+    drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HUB_TEST_HEARING, a folder with the models of hub-hearing and a voice message, country.ogg"]
+async fn everybody_can_read_a_voice_message_and_the_ai_answers_it() {
+    let sound = std::path::PathBuf::from(std::env::var_os("HUB_TEST_HEARING").unwrap()).join("country.ogg");
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") => "speak",
+        () if last.contains("What is worth keeping") => "nothing",
+        () if last.contains("your country") => "Kennedy said that.",
+        () => "[quiet]",
+    })
+    .await;
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+    emil.sees("the AI", |view| {
+        view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
+    })
+    .await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], true).unwrap();
+    anna.sees("the chat", |view| view.chat(chat).map(drop)).await;
+    let (_, file) = speaks(&anna, chat, std::fs::read(sound).unwrap()).await;
+    let words = "Ask not what your country can do for you, ask what you can do for your country.";
+    for who in [&emil, &anna] {
+        who.reads(chat, "Kennedy said that.").await;
+        assert_eq!(heard(&who.chats.view().borrow(), chat), [(file, words.to_owned())]);
+    }
+    let asked = seen.lock().unwrap().iter().filter(|seen| seen.contains("(says in a voice message")).count();
+    assert!(asked > 0);
     drop((emil, anna));
     hub.running.stop().await.unwrap();
 }

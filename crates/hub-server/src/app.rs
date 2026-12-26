@@ -29,7 +29,6 @@ use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
-use hub_to_dos::ToDos;
 use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{
@@ -41,6 +40,7 @@ use hub_protocol::{
 use hub_screens::Screens;
 use hub_search_models::Models;
 use hub_sources::Sources;
+use hub_to_dos::ToDos;
 use hub_updates::Updates;
 use hub_vault::{DEVICES, SignedInDevice, Vault};
 use hub_weather::WeatherService;
@@ -54,7 +54,7 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, emergency, live, manage, passkeys, place,
+    circles, data, emergency, live, manage, passkeys, place,
     restore::{self, Restore},
     start_by_itself::{self, StartByItself},
 };
@@ -177,6 +177,7 @@ pub fn router(app: &App) -> Router {
         .merge(manage::router())
         .merge(circles::router())
         .merge(access::router())
+        .merge(data::router())
         .merge(emergency::router())
         .merge(place::router())
         .merge(start_by_itself::router())

@@ -568,9 +568,10 @@ pub static DEEDS: &[Deed] = &[
         "conversations.delete",
         "DELETE",
         "/ai/conversations/{id}",
-        Final,
+        Mine,
         "{ id }",
-        "Deletes a conversation of the person with the assistant for good. What was made in it stays.",
+        "Deletes a conversation of the person with the assistant. What was made in it stays. Undo it with changes.undo \
+         within 30 days.",
     ),
     deed(
         "websites.list",
@@ -701,9 +702,10 @@ pub static DEEDS: &[Deed] = &[
         "projects.remove",
         "DELETE",
         "/ai/projects/{id}",
-        Final,
+        Shared,
         "{ id }",
-        "Deletes a project. Its conversations stay, and so does everything that belongs to it.",
+        "Deletes a project. Its conversations stay, and so does everything that belongs to it. Undo it with changes.undo \
+         within 30 days.",
     ),
     // Calendars
     deed(
@@ -754,7 +756,14 @@ pub static DEEDS: &[Deed] = &[
         "Give all of it as calendars.list shows it, with what should be different. Undo it the same way.",
     )
     .tells(Tells::WhoeverSeesIt("/shares/calendars/{id}")),
-    deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
+    deed(
+        "calendars.delete",
+        "DELETE",
+        "/calendars/{id}",
+        Shared,
+        "{ id }",
+        "With all events in it. Undo it with changes.undo within 30 days. One of an account has to be connected again.",
+    ),
     deed(
         "calendars.of_account",
         "GET",
@@ -1067,9 +1076,9 @@ pub static DEEDS: &[Deed] = &[
         "photos.remove_comment",
         "DELETE",
         "/files/{id}/comments/{comment}",
-        Final,
+        Shared,
         "{ id, comment: id from photos.details }",
-        "Deletes a comment of the person on a photo.",
+        "Deletes a comment of the person on a photo. Undo it with changes.undo within 30 days.",
     ),
     deed(
         "photos.people",
@@ -1197,7 +1206,14 @@ pub static DEEDS: &[Deed] = &[
         "{ id, text?: string, photos?: ids, homes?: ids }",
         "Changes a post of the person. What you give takes the place of what was there.",
     ),
-    deed("posts.remove", "DELETE", "/posts/{id}", Final, "{ id }", "Deletes a post, with all that was said about it."),
+    deed(
+        "posts.remove",
+        "DELETE",
+        "/posts/{id}",
+        Shared,
+        "{ id }",
+        "Deletes a post, with all that was said about it. Undo it with changes.undo within 30 days.",
+    ),
     deed("posts.talk", "GET", "/posts/{id}/talk", Looks, "{ id }", "The comments on a post, and who liked it."),
     deed(
         "posts.comment",
@@ -1211,9 +1227,9 @@ pub static DEEDS: &[Deed] = &[
         "posts.remove_comment",
         "DELETE",
         "/posts/{id}/comments/{comment}",
-        Final,
+        Shared,
         "{ id, comment: id from posts.talk }",
-        "Deletes a comment of the person.",
+        "Deletes a comment of the person. Undo it with changes.undo within 30 days.",
     ),
     deed("posts.heart", "PUT", "/posts/{id}/heart", Shared, "{ id }", "The person likes a post. Undo it with posts.no_heart."),
     deed("posts.no_heart", "DELETE", "/posts/{id}/heart", Shared, "{ id }", "Undo it with posts.heart."),
