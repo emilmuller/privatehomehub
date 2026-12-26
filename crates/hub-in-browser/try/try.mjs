@@ -158,6 +158,35 @@ const steps = {
     await loaded;
     console.log(await asks("devices"));
   },
+  async use() {
+    // One line for each thing that somebody does there: click 100 200, type words, key Escape, drag 1 2 3 4, wheel 1 2 300,
+    // wait 2, shot name. An empty line ends it.
+    const does = {
+      click: (x, y) => page.mouse.click(+x, +y),
+      twice: (x, y) => page.mouse.dblclick(+x, +y),
+      right: (x, y) => page.mouse.click(+x, +y, { button: "right" }),
+      move: (x, y) => page.mouse.move(+x, +y),
+      drag: async (x, y, toX, toY) => {
+        await page.mouse.move(+x, +y);
+        await page.mouse.down();
+        await page.mouse.move(+toX, +toY, { steps: 12 });
+        await page.mouse.up();
+      },
+      wheel: async (x, y, by) => {
+        await page.mouse.move(+x, +y);
+        await page.mouse.wheel(0, +by);
+      },
+      type: (...words) => page.keyboard.type(words.join(" ")),
+      key: (key) => page.keyboard.press(key),
+      size: (width, height) => page.setViewportSize({ width: +width, height: +height }),
+      wait: (seconds) => pause(+seconds),
+      shot: (name) => shot(name),
+    };
+    for (let line; (line = await reads("next")); ) {
+      const [what, ...how] = line.split(" ");
+      await Promise.resolve(does[what]?.(...how)).catch((error) => console.log(String(error)));
+    }
+  },
   async left() {
     // Whatever a page can keep.
     console.log("kept:", await page.evaluate(async () => ({

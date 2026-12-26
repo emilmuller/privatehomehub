@@ -22,7 +22,7 @@ hub-ui.workspace = true
 hub-views.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "sync"] }
 tracing.workspace = true
 uuid.workspace = true
 

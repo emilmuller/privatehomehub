@@ -69,7 +69,7 @@ mod posts;
 mod road;
 mod screens;
 mod session;
-#[cfg(not(target_family = "wasm"))]
+#[cfg_attr(target_family = "wasm", path = "sign_in_in_browser.rs")]
 mod sign_in;
 mod skills;
 mod sources;
@@ -109,7 +109,6 @@ pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use on_map::EventsThere;
 pub use phone::Phone;
 pub use session::{SavedSession, Session};
-#[cfg(not(target_family = "wasm"))]
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
 #[cfg(not(target_family = "wasm"))]
