@@ -21,6 +21,12 @@ impl Session {
         if touch.act.is_none() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
     }
 
+    /// A file of a library that a program on this device imports, by its place in `OnDevice::libraries`.
+    pub async fn library(&self, place: &str) -> Result<Vec<u8>, Error> {
+        let response = self.get_picture(&format!("/libraries/{place}")).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
     /// The one on which people find something from the database, if there is one.
     pub async fn screen_showing(&self, thing: Uuid) -> Result<Option<Uuid>, Error> {
         self.get(&format!("/screens/showing/{thing}")).await

@@ -31,6 +31,7 @@ hub-homes.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
 hub-index.workspace = true
 hub-internet.workspace = true
+hub-libraries.workspace = true
 hub-live.workspace = true
 hub-plugins.workspace = true
 hub-map.workspace = true

@@ -2,14 +2,15 @@
 //! that nobody sees: so that the AI can try out what it has written, and for devices that can only show a picture of it.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
 use hub_browser::{BrowserError, Browsers, Files, Key, MouseButton, Press, Sealed, Size};
+use hub_libraries::Libraries;
 use hub_protocol::screens::{Look, OnDevice};
-use hub_sealed::{Begin, LETTERS, Said, Tell, Theme};
+use hub_sealed::{Begin, LETTERS, LIBRARIES, Said, Tell, Theme};
 use hub_snapshot::{Shot, Shots, Side, is_empty};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -94,6 +95,7 @@ pub struct Tried {
 /// Where the hub runs them.
 pub struct Programs {
     browsers: Browsers,
+    libraries: Libraries,
     /// A browser with many programs is slow, and what a slow one shows isn't what people see.
     turns: Semaphore,
     /// The newest programs that worked.
@@ -101,18 +103,42 @@ pub struct Programs {
 }
 
 impl Programs {
-    pub fn new(browsers: Browsers) -> Self {
-        Self { browsers, turns: Semaphore::new(2), fine: Mutex::default() }
+    pub fn new(browsers: Browsers, libraries: Libraries) -> Self {
+        Self { browsers, libraries, turns: Semaphore::new(2), fine: Mutex::default() }
+    }
+
+    /// Says to every program in it where its libraries are, of those that the hub has.
+    pub async fn bring_libraries(&self, look: &mut Look) {
+        hub_screens::bring_libraries(&self.libraries, look).await;
+    }
+
+    /// Gets what a program imports. This is the only place where the hub downloads something for a program, and only while
+    /// the AI writes it.
+    async fn get_libraries(&self, program: &OnDevice) -> Result<BTreeMap<String, String>, String> {
+        let about = self.libraries.get(&program.page).await.map_err(|error| error.to_string())?;
+        if !about.versions.is_empty() {
+            tracing::info!(versions = ?about.versions, "a program uses libraries");
+        }
+        Ok(about.places)
     }
 
     /// Runs what somebody would see, the way people see it by day and by night, and then does these steps in the first
     /// program. None if there is nothing to run, or no browser to run it with.
     pub async fn try_out(&self, look: &Look, steps: &[Step]) -> Option<Tried> {
-        let programs = hub_screens::programs(look);
+        let mut programs = hub_screens::programs(look);
+        let mut tried = Tried::default();
+        for program in &mut programs {
+            match self.get_libraries(program).await {
+                Ok(places) => program.libraries = places,
+                Err(problem) => tried.problems.push(problem),
+            }
+        }
+        if !tried.problems.is_empty() {
+            return Some(tried);
+        }
         if programs.is_empty() || !Browsers::is_there() {
             return None;
         }
-        let mut tried = Tried::default();
         for (number, program) in programs.iter().take(MOST_PROGRAMS).enumerate() {
             let _turn = self.turns.acquire().await.ok()?;
             let steps = if number == 0 { steps } else { &[] };
@@ -142,9 +168,16 @@ impl Programs {
         let programs = hub_screens::programs(look);
         let new = programs.into_iter().filter(|program| !self.is_fine(program)).take(MOST_PROGRAMS);
         let mut problems = vec![];
-        for program in new {
+        for mut program in new {
+            match self.get_libraries(&program).await {
+                Ok(places) => program.libraries = places,
+                Err(problem) => {
+                    problems.push(problem);
+                    continue;
+                }
+            }
             if !Browsers::is_there() {
-                break;
+                continue;
             }
             let Ok(_turn) = self.turns.acquire().await else { break };
             match self.run(&program, Side::Day, &[]).await {
@@ -183,12 +216,27 @@ impl Programs {
             kept: read(&program.kept),
             acts: program.acts.iter().map(|act| act.name.clone()).collect(),
             theme: Theme::new(&side.scheme(), hub_design::BODY, false),
+            libraries: program.libraries.clone(),
             is_tall: program.ratio.is_none() && program.height.is_none(),
-            ..Begin::default()
         };
-        let (sealed, said) = self.browsers.seal(&begin, size, files()).await?;
+        let (sealed, said) = self.browsers.seal(&begin, size, self.files()).await?;
         let run = Run { sealed, said, size, seen: Seen::default() };
         timeout(LONGEST, run.all(steps)).await.map_err(|_| BrowserError::Gone)?
+    }
+
+    /// Everything that a program may load.
+    fn files(&self) -> Files {
+        let libraries = self.libraries.clone();
+        Arc::new(move |address| {
+            let libraries = libraries.clone();
+            Box::pin(async move {
+                if let Some(font) = address.strip_prefix(LETTERS) {
+                    return hub_snapshot::font(font).map(<[u8]>::to_vec);
+                }
+                let (bundle, file) = address.strip_prefix(LIBRARIES)?.split_once('/')?;
+                libraries.file(bundle, file).await.ok().flatten().map(String::into_bytes)
+            })
+        })
     }
 }
 
@@ -406,21 +454,12 @@ fn read(json: &str) -> Value {
     serde_json::from_str(json).unwrap_or_default()
 }
 
-/// The files that every program may have.
-fn files() -> Files {
-    Arc::new(|address| {
-        Box::pin(async move {
-            let font = address.strip_prefix(LETTERS).and_then(hub_snapshot::font);
-            font.map(<[u8]>::to_vec)
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use hub_browser::Reach;
     use hub_protocol::screens::{Act, NamedAct, Part};
     use serde_json::Map;
+    use sqlx::PgPool;
 
     use super::*;
 
@@ -428,7 +467,10 @@ mod tests {
     fn programs() -> Option<(Programs, tempfile::TempDir)> {
         let folder = tempfile::tempdir().unwrap();
         let browsers = Browsers::new(folder.path().into(), Reach::PUBLIC);
-        Browsers::is_there().then(|| (Programs::new(browsers), folder))
+        // Nothing here imports something, so nobody asks the database.
+        let database = PgPool::connect_lazy("postgres://nobody@localhost/nothing").unwrap();
+        let libraries = Libraries::without_tables(database, folder.path().into());
+        Browsers::is_there().then(|| (Programs::new(browsers, libraries), folder))
     }
 
     fn look(script: &str) -> Look {

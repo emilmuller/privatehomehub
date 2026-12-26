@@ -88,6 +88,7 @@ use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
@@ -152,6 +153,8 @@ pub struct Setup {
     pub homes: Homes,
     /// The pages that people and the AI made.
     pub screens: Screens,
+    /// The libraries that programs on devices import.
+    pub libraries: Libraries,
     /// Everything that can be found.
     pub index: Index,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
@@ -414,7 +417,7 @@ impl Agents {
             standins: Standins::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
-            programs: programs::Programs::new(browsers.clone()),
+            programs: programs::Programs::new(browsers.clone(), setup.libraries),
             browsers,
             journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
             home: Space { home: setup.home, restore_points: setup.restore_points },

@@ -12,7 +12,7 @@ use gpui_kit::{
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent,
     SharedString, Subscription, Task, WeakEntity, Window, canvas, div, img, point, px,
 };
-use hub_app::online;
+use hub_app::{Account, online, own_folder};
 use hub_browser::{BrowserError, Held, MouseButton as Pressed, Press, Sealed, Size, in_browsers};
 use hub_client::protocol::screens::{Act, OnDevice};
 use hub_sealed::{Begin, Said, Tell, Theme, Under};
@@ -24,7 +24,7 @@ use hub_ui::{
 use serde_json::{Map, Value};
 
 use crate::{
-    engine::{self, Started},
+    engine::{self, Bring, Started},
     large,
     pointer::{cursor, takes_wheel},
     running::Running,
@@ -201,7 +201,9 @@ impl Runner {
             return;
         }
         let names = |piece: &OnDevice| piece.acts.iter().map(|act| act.name.clone()).collect::<Vec<_>>();
-        let is_other = self.piece.page != piece.page || names(&self.piece) != names(piece);
+        let is_other = self.piece.page != piece.page
+            || self.piece.libraries != piece.libraries
+            || names(&self.piece) != names(piece);
         let has_other_data = self.piece.data != piece.data;
         self.piece = piece.clone();
         if is_other {
@@ -274,11 +276,20 @@ impl Runner {
             kept: read(&self.piece.kept),
             acts: self.piece.acts.iter().map(|act| act.name.clone()).collect(),
             theme: self.told.clone(),
+            libraries: self.piece.libraries.clone(),
             is_tall: self.is_as_tall_as_needed(),
-            ..Begin::default()
         };
         let browsers = all.read(cx).browsers.clone().sharp(place.scale);
-        let started = online(cx, engine::start(browsers, begin, page_size(place.bounds)));
+        let session = Account::session(cx);
+        let bring: Bring = Arc::new(move |place| {
+            let session = session.clone();
+            Box::pin(async move {
+                let file = session.library(&place).await;
+                file.inspect_err(|error| tracing::warn!(%error, place, "a library doesn't come")).ok()
+            })
+        });
+        let libraries = own_folder(cx).map(|own| own.join("libraries"));
+        let started = online(cx, engine::start(browsers, begin, page_size(place.bounds), bring, libraries));
         self.works = Some(cx.spawn(async move |this, cx| {
             let Started { sealed, mut said, mut pictures } = match started.await {
                 Ok(started) => started,

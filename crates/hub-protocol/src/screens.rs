@@ -467,6 +467,9 @@ pub struct OnDevice {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub kept: String,
     pub acts: Vec<NamedAct>,
+    /// Where the hub has the libraries that it imports, below `/libraries/`, by how they stand in the page.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub libraries: BTreeMap<String, String>,
     /// How wide it is for its height.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ratio: Option<f32>,

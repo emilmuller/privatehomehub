@@ -1,10 +1,14 @@
 //! The web engine that runs a program. For now that is always an installed browser.
 
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
+use futures::future::BoxFuture;
 use gpui_kit::RenderImage;
 use hub_browser::{BrowserError, Browsers, Files, Sealed, Sight, Size, View};
-use hub_sealed::{Begin, FONTS, LETTERS, Said};
+use hub_sealed::{Begin, FONTS, LETTERS, LIBRARIES, Said};
 use hub_ui::{TEXT_FONTS, blue_first};
 use image::ImageReader;
 use tokio::sync::{
@@ -20,8 +24,17 @@ pub(crate) struct Started {
     pub pictures: watch::Receiver<Option<Arc<RenderImage>>>,
 }
 
-pub(crate) async fn start(browsers: Browsers, begin: Begin, size: Size) -> Result<Started, BrowserError> {
-    let (sealed, said) = browsers.seal(&begin, size, files()).await?;
+/// Brings a file of a library from the hub, by its place.
+pub type Bring = Arc<dyn Fn(String) -> BoxFuture<'static, Option<Vec<u8>>> + Send + Sync>;
+
+pub(crate) async fn start(
+    browsers: Browsers,
+    begin: Begin,
+    size: Size,
+    bring: Bring,
+    kept: Option<PathBuf>,
+) -> Result<Started, BrowserError> {
+    let (sealed, said) = browsers.seal(&begin, size, files(bring, kept)).await?;
     let view = sealed.view().clone();
     let (show, pictures) = watch::channel(None);
     let sights = view.sights();
@@ -71,14 +84,63 @@ fn read(picture: &[u8]) -> Option<Arc<RenderImage>> {
     Some(blue_first(pixels))
 }
 
-/// The files that every program may have.
-fn files() -> Files {
-    Arc::new(|address| {
-        let name = address.strip_prefix(LETTERS).map(str::to_owned);
+/// Everything that a program may load. What comes from the hub is kept in a folder, because it never changes.
+fn files(bring: Bring, kept: Option<PathBuf>) -> Files {
+    Arc::new(move |address| {
+        let (bring, kept) = (bring.clone(), kept.clone());
         Box::pin(async move {
-            // The first fonts of the app are the same ones in the same order.
-            let at = FONTS.iter().position(|(_, file)| Some(*file) == name.as_deref())?;
-            Some(TEXT_FONTS[at].to_vec())
+            if let Some(name) = address.strip_prefix(LETTERS) {
+                // The first fonts of the app are the same ones in the same order.
+                let at = FONTS.iter().position(|(_, file)| *file == name)?;
+                return Some(TEXT_FONTS[at].to_vec());
+            }
+            let place = address.strip_prefix(LIBRARIES).filter(|place| is_place(place))?;
+            let kept = kept.map(|folder| folder.join(place));
+            if let Some(kept) = &kept
+                && let Ok(file) = tokio::fs::read(kept).await
+            {
+                return Some(file);
+            }
+            let file = bring(place.to_owned()).await?;
+            if let Some(kept) = kept
+                && let Err(error) = keep(&kept, &file).await
+            {
+                tracing::warn!(%error, "a library is not kept");
+            }
+            Some(file)
         })
     })
+}
+
+/// A bundle and a file in it, and nothing that leads out of the folder.
+fn is_place(place: &str) -> bool {
+    let is_name = |name: &str| {
+        !name.is_empty()
+            && !name.starts_with('.')
+            && name.chars().all(|letter| letter.is_ascii_alphanumeric() || "-_.".contains(letter))
+    };
+    place.split_once('/').is_some_and(|(bundle, file)| is_name(bundle) && is_name(file))
+}
+
+/// It only gets its name once all of it is there.
+async fn keep(place: &Path, file: &[u8]) -> std::io::Result<()> {
+    if let Some(folder) = place.parent() {
+        tokio::fs::create_dir_all(folder).await?;
+    }
+    let partial = place.with_extension("part");
+    tokio::fs::write(&partial, file).await?;
+    tokio::fs::rename(&partial, place).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_stays_in_its_folder() {
+        assert!(is_place("0a1b/three-0.js"));
+        for place in ["0a1b", "../x", "a/..", "a/b/c", "/etc/passwd", "a/", "C:/x", "a/.b", "a\\b/c"] {
+            assert!(!is_place(place), "{place}");
+        }
+    }
 }

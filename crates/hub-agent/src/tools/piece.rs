@@ -176,6 +176,7 @@ pub async fn touch(
         && hub_screens::has_programs(look)
     {
         hub_screens::hand_back(look, account.books.kept_by_programs(&keeps).await?);
+        account.hub.programs.bring_libraries(look).await;
     }
     Ok(look)
 }

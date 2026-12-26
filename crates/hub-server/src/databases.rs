@@ -37,6 +37,8 @@ pub struct Databases {
     pub wiki: PgPool,
     /// For `hub-contacts`, the same.
     pub contacts: PgPool,
+    /// For `hub-libraries`, the same.
+    pub libraries: PgPool,
 }
 
 /// What every private database starts with. A feature that keeps private things adds itself here, and to
@@ -81,7 +83,7 @@ impl Databases {
                 home,
                 restore_points,
                 circles,
-                [files, messages, sources, homes, posts, plugins, wiki, contacts],
+                [files, messages, sources, homes, posts, plugins, wiki, contacts, libraries],
             )) => {
                 let secrets = secrets.clone();
                 let accounts = AccountDatabases::new(admin, move |role| {
@@ -103,6 +105,7 @@ impl Databases {
                     plugins,
                     wiki,
                     contacts,
+                    libraries,
                 })
             }
             Err(error) => {
@@ -118,7 +121,7 @@ impl Databases {
         admin: &PgConnectOptions,
         secrets: &Secrets,
         live: &Live,
-    ) -> anyhow::Result<(Vault, Home, RestorePoints, Circles, [PgPool; 8])> {
+    ) -> anyhow::Result<(Vault, Home, RestorePoints, Circles, [PgPool; 9])> {
         let password = secrets.database_password("vault")?;
         let vault = Database { name: "vault", role: "hub_vault", password: &password, max_connections: 20 };
         let password = secrets.database_password("home")?;
@@ -139,6 +142,8 @@ impl Databases {
         let wiki = Database { name: "wiki", role: "hub_wiki", password: &password, max_connections: 20 };
         let password = secrets.database_password("contacts")?;
         let contacts = Database { name: "contacts", role: "hub_contacts", password: &password, max_connections: 10 };
+        let password = secrets.database_password("libraries")?;
+        let libraries = Database { name: "libraries", role: "hub_libraries", password: &password, max_connections: 5 };
         let password = secrets.database_password("circles")?;
         let circles = Database { name: "circles", role: "hub_circles", password: &password, max_connections: 5 };
 
@@ -159,6 +164,7 @@ impl Databases {
         plugins.ensure(&administrator).await?;
         wiki.ensure(&administrator).await?;
         contacts.ensure(&administrator).await?;
+        libraries.ensure(&administrator).await?;
         circles.ensure(&administrator).await?;
         administrator.close().await;
 
@@ -176,7 +182,7 @@ impl Databases {
         hub_projects::furnish(home.clone()).await?;
         let circles = Circles::open(circles.pool(admin), live.clone()).await?;
         let pools =
-            [files, messages, sources, homes, posts, plugins, wiki, contacts].map(|database| database.pool(admin));
+            [files, messages, sources, homes, posts, plugins, wiki, contacts, libraries].map(|database| database.pool(admin));
         Ok((vault, home, restore_points, circles, pools))
     }
 
