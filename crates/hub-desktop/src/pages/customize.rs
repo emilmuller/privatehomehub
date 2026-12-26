@@ -538,7 +538,7 @@ impl Render for Customizing {
                     Button::new("ask", "Ask")
                         .large()
                         .primary()
-                        .disabled(is_empty)
+                        .needs(is_empty.then_some("Describe what you want"))
                         .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
                 ),
         );

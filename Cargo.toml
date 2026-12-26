@@ -34,6 +34,7 @@ hub-gpu = { path = "crates/hub-gpu" }
 hub-crypto = { path = "crates/hub-crypto" }
 hub-tls = { path = "crates/hub-tls" }
 hub-talk = { path = "crates/hub-talk" }
+hub-to-dos = { path = "crates/hub-to-dos" }
 hub-talk-ui = { path = "crates/hub-talk-ui" }
 hub-posts = { path = "crates/hub-posts" }
 hub-posts-ui = { path = "crates/hub-posts-ui" }

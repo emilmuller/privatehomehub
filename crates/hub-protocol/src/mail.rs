@@ -330,6 +330,9 @@ pub struct ToDo {
     pub due: Option<Date>,
     #[serde(default)]
     pub is_done: bool,
+    /// The task on the lists of To-do. `None` if there are no lists, because the assistant took them away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Uuid>,
 }
 
 /// A reply that would fit, so that somebody only has to choose.
@@ -624,6 +627,8 @@ pub enum Change {
     ToAnswer(bool),
     /// Whether they did what there was to do. See [`ToDo`].
     Done(bool),
+    /// There was nothing to do in the first place, although the AI thought so.
+    NoToDo(bool),
     /// Out of the inbox until then. It comes back before that if somebody writes in it. Right away with no time.
     Snooze(Option<Timestamp>),
     /// Somebody hears of it if nobody has answered them until then, or not any more. See [`Reminder`].

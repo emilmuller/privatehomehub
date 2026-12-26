@@ -8377,6 +8377,7 @@ dependencies = [
  "hub-reader",
  "hub-search",
  "hub-sites",
+ "hub-to-dos",
  "hub-web",
  "hub-wiki",
  "image",
@@ -9205,6 +9206,7 @@ dependencies = [
  "hub-stamp",
  "hub-sync",
  "hub-tls",
+ "hub-to-dos",
  "hub-updates",
  "hub-vault",
  "hub-weather",
@@ -9467,6 +9469,23 @@ dependencies = [
  "rustls",
  "thiserror 2.0.21",
  "zeroize",
+]
+
+[[package]]
+name = "hub-to-dos"
+version = "0.1.0"
+dependencies = [
+ "hub-home",
+ "hub-live",
+ "hub-protocol",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

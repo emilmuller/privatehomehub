@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
 use hub_app::{
-    Account, Destination, Goal, Openers, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
-    count_window, follow_arrangement, go_to, is_opening, keep_in, keep_windows_for_later, online, open::ShowText,
-    own_section, reopen_windows, show, show_and, show_window, shown_in, usual_place,
+    Account, Destination, Goal, Openers, Opens, Section, SignedOut, Things, Ways, app_id, begin_to_use,
+    close_own_windows, count_window, follow_arrangement, go_to, is_opening, keep_in, keep_windows_for_later, online,
+    open::ShowText, own_section, reopen_windows, show, show_and, show_window, shown_in, usual_place,
 };
 use hub_screens_ui::{Screens, Whereabouts, section_thing};
 use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
@@ -78,6 +78,7 @@ pub fn init(cx: &mut App) {
     on_desktop::keep_free(is_on_wall, cx);
     cx.set_global(Things(sections::thing));
     cx.set_global(Ways(sections::way));
+    cx.set_global(Opens(hub_day_ui::open));
     cx.set_global(Openers(handing::opener));
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {

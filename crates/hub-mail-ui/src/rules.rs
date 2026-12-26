@@ -179,6 +179,7 @@ fn does(change: &Change, post: &Post) -> String {
         Change::ToAnswer(true) => "mark as needs reply".into(),
         Change::ToAnswer(false) => "never ask for a reply".into(),
         Change::Done(_) => "mark as done".into(),
+        Change::NoToDo(_) => "remove the to-do".into(),
         Change::Label { label, on } => {
             let name = post.label(label).map_or("a label", |label| label.name.as_str());
             if on { format!("label “{name}”") } else { format!("remove “{name}”") }
@@ -600,7 +601,11 @@ impl Render for RuleForm {
         });
 
         let details = self.details(cx);
-        let is_ready = !details.fits.is_empty() && !details.changes.is_empty();
+        let missing = match () {
+            () if details.fits.is_empty() => Some("Enter which emails the rule is for"),
+            () if details.changes.is_empty() => Some("Select what to do with them"),
+            () => None,
+        };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let content = div()
             .flex()
@@ -624,7 +629,7 @@ impl Render for RuleForm {
             Button::new("save-rule", if self.id.is_some() { "Save" } else { "Create" })
                 .primary()
                 .busy(self.busy)
-                .disabled(!is_ready)
+                .needs(missing)
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             Button::new("no-rule", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
             None,

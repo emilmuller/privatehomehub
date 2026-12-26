@@ -1,15 +1,20 @@
-use std::{mem::take, rc::Rc};
+use std::{mem::take, rc::Rc, time::Duration};
 
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, ElementId, FontWeight, Role, SharedString, Window, div, px, transparent_black};
+use gpui_kit::{
+    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Task, Window, anchored,
+    deferred, div, px, relative, transparent_black,
+};
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText,
     cancel::hears_escape,
+    choose::floats,
     focus::KeyboardFocus,
     frame::{page_width, tool_in_another},
-    motion::{Late, Lights, Surface},
+    in_front::MARGIN,
+    motion::{Late, Lights, Opens, Surface},
     parts::{fold_arrow, progress_ring_on},
     style::wide,
 };
@@ -47,6 +52,8 @@ pub struct Button {
     folds: bool,
     busy: bool,
     disabled: bool,
+    /// See [`Button::needs`].
+    needs: Option<SharedString>,
     held: bool,
     leads_to_menu: bool,
     is_open: Option<bool>,
@@ -91,6 +98,7 @@ impl Button {
             folds: false,
             busy: false,
             disabled: false,
+            needs: None,
             held: false,
             leads_to_menu: false,
             is_open: None,
@@ -172,6 +180,14 @@ impl Button {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Can't be clicked before somebody has done something, such as "Enter a name". It says so to whoever clicks it anyway,
+    /// because nothing is worse than a button on which nothing happens.
+    pub fn needs(mut self, what: Option<impl Into<SharedString>>) -> Self {
+        self.needs = what.map(Into::into);
+        self.disabled |= self.needs.is_some();
         self
     }
 
@@ -284,6 +300,7 @@ impl RenderOnce for Button {
             div().absolute().inset_0().flex().items_center().justify_center().child(ring)
         });
 
+        let needs = self.needs.filter(|_| !self.busy).map(|what| (self.id.clone(), what));
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
         let [rest, lit] = surfaces(self.kind, self.disabled, &style.colors);
         let lit = if quiet { rest } else { lit };
@@ -329,6 +346,7 @@ impl RenderOnce for Button {
                     this.on_click(move |event, window, cx| on_click(event, window, cx))
                 })
             })
+            .when_some(needs, |this, (id, what)| asks(this, id, what, window, cx))
             .child(words)
             .children(ring)
             .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
@@ -341,6 +359,37 @@ impl RenderOnce for Button {
 }
 
 /// What a button is made of while nobody touches it, and with the pointer over it.
+/// How long a button says what it needs.
+const SAYS_FOR: Duration = Duration::from_secs(4);
+
+/// A button that can't be clicked yet, see [`Button::needs`]. It says what is missing above itself to whoever clicks it.
+fn asks(button: Stateful<Div>, id: ElementId, what: SharedString, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let says = window.use_keyed_state(ElementId::from((id, "needs")), cx, |_, _| None::<Task<()>>);
+    let words = says.read(cx).is_some().then(|| {
+        let words = floats().px(px(12.)).py(px(7.)).max_w(px(280.)).text_body(&cx.style()).child(what.clone());
+        let words = anchored().anchor(Anchor::BottomCenter).snap_to_window_with_margin(MARGIN).child(words.opens(true));
+        // The button can be in something that floats itself.
+        let words = deferred(words).with_priority(gpui_kit::base::TOP_PRIORITY + 1);
+        div().absolute().top(px(-8.)).left(relative(0.5)).child(words)
+    });
+    button
+        // Nothing gives way under the pointer.
+        .active(|this| this)
+        .on_click(move |_, _, cx| {
+            says.update(cx, |says, cx| {
+                *says = Some(cx.spawn(async move |says, cx| {
+                    cx.background_executor().timer(SAYS_FOR).await;
+                    let _ = says.update(cx, |says, cx| {
+                        *says = None;
+                        cx.notify();
+                    });
+                }));
+                cx.notify();
+            });
+        })
+        .children(words)
+}
+
 fn surfaces(kind: Kind, is_disabled: bool, c: &Colors) -> [Surface; 2] {
     let none = transparent_black();
     if is_disabled {

@@ -191,7 +191,7 @@ impl Render for LabelForm {
                 Button::new("save-label", if self.id.is_some() { "Save" } else { "Create" })
                     .primary()
                     .busy(self.busy)
-                    .disabled(is_empty)
+                    .needs(is_empty.then_some("Enter a name"))
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                 Button::new("no-label", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
