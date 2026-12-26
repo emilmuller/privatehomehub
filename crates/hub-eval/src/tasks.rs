@@ -702,8 +702,7 @@ pub fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -
         act: serde_json::from_value(act).ok(),
         state: state.clone(),
         time_zone: Some(TIME_ZONE.into()),
-        on: None,
-        always: None,
+        ..Touch::default()
     })
 }
 

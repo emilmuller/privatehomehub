@@ -352,7 +352,7 @@ impl World {
         self.seen = self.pictures.len();
         for look in self.looks.iter().filter(|look| format!("{look:?}").contains("Design(")) {
             let words = |part: &Part| hub_screens::outline(&Look { parts: vec![part.clone()], ..Look::default() });
-            self.pictures.extend(hub_snapshot::picture(&look.parts, &words));
+            self.pictures.extend(hub_snapshot::picture(&look.parts, &words, &hub_snapshot::Shots::new()));
         }
         Ok(())
     }
