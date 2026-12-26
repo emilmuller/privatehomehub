@@ -284,6 +284,22 @@ impl Account {
         let _ = self.events.send(event);
     }
 
+    /// Remembers a permission, for one conversation or for good.
+    pub async fn allow(&self, key: &str, talk: Option<Uuid>) -> sqlx::Result<()> {
+        self.books.allow(key, talk).await?;
+        if talk.is_none() {
+            self.emit(AiEvent::PermissionsChanged);
+        }
+        Ok(())
+    }
+
+    /// Takes back what was allowed for good.
+    pub async fn disallow(&self, key: &str) -> sqlx::Result<()> {
+        self.books.disallow(key).await?;
+        self.emit(AiEvent::PermissionsChanged);
+        Ok(())
+    }
+
     /// There are other models now, or this person has chosen another one.
     pub fn models_changed(&self, event: AiEvent) {
         self.emit(event);

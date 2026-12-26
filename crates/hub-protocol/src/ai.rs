@@ -1705,6 +1705,8 @@ pub enum AiEvent {
     ComputersChanged,
     /// The person has signed in to a website or removed one, or the AI has used one.
     WebsitesChanged,
+    /// Something is allowed for good now, or not any more.
+    PermissionsChanged,
     #[serde(other)]
     Unknown,
 }

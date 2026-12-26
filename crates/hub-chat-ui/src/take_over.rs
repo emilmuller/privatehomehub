@@ -297,6 +297,7 @@ impl Render for TakeOver {
         let style = cx.style();
         let c = &style.colors;
         let sign_in = self.sign_in(cx);
+        let is_there = self.page.as_ref().is_some_and(|page| page.read(cx).page(cx).is_there());
         let title = if matches!(self.whose, Whose::Chat) { "Couldn't continue" } else { "Couldn't open the website" };
         let about = match (&self.whose, sign_in) {
             (Whose::Chat, _) => "Your assistant can't see this page or what you type until you're done.",
@@ -312,6 +313,8 @@ impl Render for TakeOver {
                  automatically when you're signed in."
             }
             (_, SignInState::Done) => "You're signed in. Your assistant can use this website as you now.",
+            // Whether the hub knows the way in only turns out there.
+            (Whose::Website(_), _) if !is_there => "Opening the website. Your assistant can't see this page.",
             (Whose::Website(_), _) if self.looks => {
                 "Your assistant can use this website as you. It can't see what you do in this window. You can sign out in \
                  Settings > Assistant > Websites."
@@ -331,7 +334,6 @@ impl Render for TakeOver {
         let room = window.display(cx).map(|display| f32::from(display.visible_bounds().size.height) - AROUND);
         let height = px(room.unwrap_or(HEIGHT).clamp(SMALLEST, HEIGHT));
         let is_used = self.page.as_ref().is_some_and(|page| page.focus_handle(cx).is_focused(window));
-        let is_there = self.page.as_ref().is_some_and(|page| page.read(cx).page(cx).is_there());
         let waits = || {
             let light = AssistantIcon::new("opens", px(22.)).working(self.trouble.is_none());
             div().absolute().inset_0().flex().items_center().justify_center().child(light)
@@ -356,7 +358,7 @@ impl Render for TakeOver {
             );
         let done = Button::new("done", "Done")
             .kind(Kind::Primary)
-            .disabled(!is_there || self.is_busy || sign_in == SignInState::Done)
+            .disabled(!is_there || self.is_busy)
             .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()

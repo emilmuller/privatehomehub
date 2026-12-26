@@ -35,7 +35,7 @@ impl Websites {
         this.load(cx);
         let listening = Assistant::listening(cx);
         cx.subscribe(&listening, |this, _, event, cx| {
-            if matches!(event, AiEvent::Reload | AiEvent::WebsitesChanged) {
+            if matches!(event, AiEvent::Reload | AiEvent::WebsitesChanged | AiEvent::PermissionsChanged) {
                 this.load(cx);
             }
         })

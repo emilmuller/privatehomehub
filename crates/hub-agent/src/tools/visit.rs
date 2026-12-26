@@ -142,7 +142,7 @@ impl Job for VisitSite {
 /// From now on, this conversation may use the website as them.
 async fn allow(work: &Work, known: &Known) -> Result<(), Failure> {
     for key in stranger::keys(work, vec![right_key(known.name(), WebsiteRight::Visit)]) {
-        work.account.books.allow(&key, Some(work.talk.shown.id)).await?;
+        work.account.allow(&key, Some(work.talk.shown.id)).await?;
     }
     Ok(())
 }

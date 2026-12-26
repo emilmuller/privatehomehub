@@ -106,6 +106,7 @@ impl Mind {
         cx.subscribe(&listening, |this, _, event, cx| match event {
             AiEvent::Reload => this.load(cx),
             AiEvent::SkillsChanged => this.load_skills(cx),
+            AiEvent::PermissionsChanged => this.load_permissions(cx),
             _ => {}
         })
         .detach();
@@ -116,6 +117,10 @@ impl Mind {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.load_skills(cx);
         self.load_memos(cx);
+        self.load_permissions(cx);
+    }
+
+    fn load_permissions(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         Loaded::fetch(cx, |this: &mut Self| &mut this.permissions, async move { ai.permissions().await });
     }

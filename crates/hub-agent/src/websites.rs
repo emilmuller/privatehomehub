@@ -355,9 +355,9 @@ impl Account {
             for right in ALL_RIGHTS {
                 let key = row.permission(right);
                 if may.contains(&right) {
-                    self.books.allow(&key, None).await?;
+                    self.allow(&key, None).await?;
                 } else {
-                    self.books.disallow(&key).await?;
+                    self.disallow(&key).await?;
                 }
             }
         }
@@ -495,6 +495,7 @@ impl Account {
         self.hub.browsers.forget(id).await;
         let rights = sqlx::query("delete from permissions where key = any(may_there($1))").bind(sites);
         rights.execute(&self.books.pool).await?;
+        self.emit(AiEvent::PermissionsChanged);
         self.emit(AiEvent::WebsitesChanged);
         Ok(())
     }

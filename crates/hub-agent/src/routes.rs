@@ -1284,11 +1284,7 @@ struct PermissionKey {
 }
 
 async fn take_permission(mine: Mine, permission: Sent<PermissionKey>) -> Reply<()> {
-    sqlx::query("delete from permissions where conversation_id is null and key = $1")
-        .bind(&permission?.key)
-        .execute(&mine.account.books.pool)
-        .await?;
-    Ok(Json(()))
+    Ok(Json(mine.account.disallow(&permission?.key).await?))
 }
 
 // Going back in the private database

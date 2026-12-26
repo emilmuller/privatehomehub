@@ -1398,7 +1398,7 @@ impl Thread {
             _ => return Ok(()),
         };
         for key in &request.keys {
-            self.account.books.allow(key, counts_for).await?;
+            self.account.allow(key, counts_for).await?;
         }
         Ok(())
     }
