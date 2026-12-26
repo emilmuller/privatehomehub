@@ -6,7 +6,7 @@ use anyhow::Context;
 use hub_index::{Audience as Kept, Reader};
 use hub_protocol::{
     Audience,
-    wiki::{WikiCard, WikiMemo},
+    wiki::{SaidIn, WikiCard, WikiMemo},
 };
 use hub_wiki::{Evidence, For, InMind, NewMemo, Origin, Sight, Wiki, says};
 use jiff::tz::TimeZone;
@@ -242,7 +242,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
                 by: Some(*user),
                 by_name: name_of(account, *person).await?,
                 at: at.to_jiff(),
-                origin: Some(Origin { talk, message, is_chat: false }),
+                origin: Some(Origin { talk, message, said_in: SaidIn::Assistant }),
                 also_from: Vec::new(),
                 outside: false,
             }))
@@ -263,7 +263,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
                 by,
                 by_name: who,
                 at: at.to_jiff(),
-                origin: message.map(|message| Origin { talk: chat.room().chat, message, is_chat: true }),
+                origin: message.map(|message| Origin { talk: chat.room().chat, message, said_in: SaidIn::Chat }),
                 also_from: Vec::new(),
             }))
         }

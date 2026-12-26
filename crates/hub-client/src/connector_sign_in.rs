@@ -3,25 +3,11 @@
 use hub_protocol::connectors::{BeginConnectorSignIn, ConnectorSignInStep, HubThere};
 use uuid::Uuid;
 
-use crate::{Error, PageSignIn, Session, sign_in::listen};
+use crate::{ConnectorPage, Error, PageSignIn, Session, sign_in::listen};
 
 /// Where a service comes back to after somebody has signed in. Some only go to an address that somebody has entered
 /// there exactly like this, so it stays the same as long as no other program has taken it.
 const PORT: u16 = 47_653;
-
-/// How signing in to a connector goes on.
-pub enum ConnectorPage {
-    /// The page to open in a browser.
-    Open(PageSignIn),
-    /// The service only lets in programs that somebody has registered there.
-    Register {
-        site: String,
-        /// The address to enter there.
-        go_back_to: String,
-        /// Where somebody does that, if the hub knows the page.
-        page: Option<String>,
-    },
-}
 
 impl Session {
     /// Finds out where to sign in. `client` is what the hub is called there, once somebody has registered it.

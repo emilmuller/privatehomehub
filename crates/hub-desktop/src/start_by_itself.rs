@@ -7,8 +7,9 @@ use std::io;
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, WindowsEnableMode};
 use gpui_kit::App;
 use hub_app::QUIET;
+use hub_pages_ui::look;
 
-use crate::{look, remember};
+use crate::remember;
 
 /// Whether this app can do that. On Linux it needs a window, and an app to try things out is not one to keep.
 pub fn is_possible() -> bool {

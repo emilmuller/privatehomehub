@@ -32,9 +32,23 @@ pub const COMPUTERS: Section =
         .seen(Seen::Each)
         .setting();
 
-const EVERY_CHAT: &str = "Use in every chat";
-const SHARE: &str = "Use from my other devices";
 const WHO: &str = "Can be used by";
+
+/// What somebody can turn on, only on the computer itself.
+#[derive(Clone, Copy)]
+pub enum Use {
+    InEveryChat,
+    FromOtherDevices,
+}
+
+impl Use {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::InEveryChat => "Use in every chat",
+            Self::FromOtherDevices => "Use from my other devices",
+        }
+    }
+}
 
 /// A helper that was closed again leaves without a word.
 const LOOKS_AGAIN: Duration = Duration::from_secs(20);
@@ -246,8 +260,10 @@ fn why_only_its_owner(computer: &KnownComputer, cx: &App) -> Option<String> {
     if !computer.about.takes_others {
         return Some("To share this computer, open the newest version of the app there.".into());
     }
-    (!is_here && !computer.about.is_shared)
-        .then(|| format!("To share this computer, turn on “{SHARE}” there, in Settings > Computers."))
+    (!is_here && !computer.about.is_shared).then(|| {
+        let what = Use::FromOtherDevices.name();
+        format!("To share this computer, turn on “{what}” there, in Settings > Computers.")
+    })
 }
 
 /// Lets other people use it, or nobody any more.

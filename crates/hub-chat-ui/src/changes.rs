@@ -1,6 +1,6 @@
 //! What the AI did to files on one of the person's computers: which lines are new and which are gone, and the way back.
 
-use std::{collections::HashSet, time::Instant};
+use std::collections::HashSet;
 
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
@@ -13,6 +13,7 @@ use hub_client::protocol::ai::{
     computer::ChangeKind,
     computers::{Ask, Step, StepsThere, Undone},
 };
+use hub_tasks::Instant;
 use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, fold_arrow, high, paper, smooth};
 use hub_views::conversation::{Changed, ChangedFile, is_for_photos, is_result};
 use uuid::Uuid;

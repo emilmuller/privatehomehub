@@ -1,8 +1,6 @@
 //! Everything about one computer: who can use it, in which folders the assistant works there and how freely, what it does
 //! there right now, and what the computer can do. It has a window of its own, so that the page behind it stays as it is.
 
-use std::io;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Loaded, faces, visible_to};
@@ -13,7 +11,6 @@ use hub_client::protocol::{
         computers::{Ask, ChosenFolder, KnownComputer, UsedNow},
     },
 };
-use hub_local::Folders;
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Choice, FormGroup, Icon, Kind, Notice, Picked, StyledText, Tone,
     close_dialog, dialog_buttons, dialog_content, form_row, form_words, menu, open_one_beside, pt, smooth, switch,
@@ -25,12 +22,8 @@ use hub_views::{
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
-use super::{EVERY_CHAT, SHARE, WHO, act, name_of, offered, offers, open_to, state, why_only_its_owner};
-use crate::{
-    assistant::Assistant,
-    hands::{self, Hands},
-    page,
-};
+use super::{Use, WHO, act, name_of, offered, offers, open_to, state, why_only_its_owner};
+use crate::{assistant::Assistant, hands, page, this_computer};
 
 /// Opens the window with everything about a computer.
 pub fn open(computer: Uuid, name: SharedString, window: &mut Window, cx: &mut App) {
@@ -130,10 +123,8 @@ impl Details {
         self.ask::<()>(Ask::ForgetFolder { folder }, cx);
     }
 
-    /// Only for somebody who sits at this computer.
-    fn change(&mut self, act: impl FnOnce(&Folders) -> io::Result<()>, cx: &mut Context<Self>) {
-        let folders = Hands::of_the_ai(cx).read(cx).folders.clone();
-        let trouble = act(&folders).err();
+    fn turn(&mut self, what: Use, on: bool, cx: &mut Context<Self>) {
+        let trouble = this_computer::turn(what, on, cx).err();
         self.trouble = trouble.map(|error| format!("Couldn't save this setting: {error}").into());
         cx.notify();
     }
@@ -228,36 +219,25 @@ impl Details {
                                 assistant asks before it runs a command that changes something.";
         let share_words = "Lets you select folders on this computer from any device you're signed in to, and the \
                            assistant work in them.";
-        let row =
-            |row: AnyElement, words: &'static str, cx: &App| div().w_full().child(row).child(form_words(words, cx));
-        let (every_chat, share) = match self.is_here(cx) {
-            true => {
-                let folders = Hands::of_the_ai(cx).read(cx).folders.clone();
+        let is_here = self.is_here(cx);
+        let row = |id: &'static str, what: Use, on: bool, words: &'static str, cx: &mut Context<Self>| {
+            let row = if is_here {
                 let this = cx.weak_entity();
-                let every_chat = switch("every-chat", EVERY_CHAT, folders.is_for_every_chat(), cx, move |on, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.change(|folders| folders.let_every_chat(on), cx));
-                });
-                let this = cx.weak_entity();
-                let share = switch("share", SHARE, folders.is_shared(), cx, move |on, _, cx| {
-                    let _ = this.update(cx, |this, cx| this.change(|folders| folders.share(on), cx));
-                });
-                (every_chat.into_any_element(), share.into_any_element())
-            }
-            false => {
-                let on_off = |on: bool| if on { "On" } else { "Off" };
-                let every_chat = form_row(EVERY_CHAT, on_off(computer.about.is_for_every_chat), cx);
-                (
-                    every_chat.into_any_element(),
-                    form_row(SHARE, on_off(computer.about.is_shared), cx).into_any_element(),
-                )
-            }
+                let is_on = this_computer::is_on(what, cx);
+                let turn = move |on: bool, _: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.turn(what, on, cx));
+                };
+                switch(id, what.name(), is_on, cx, turn).into_any_element()
+            } else {
+                form_row(what.name(), if on { "On" } else { "Off" }, cx).into_any_element()
+            };
+            div().w_full().child(row).child(form_words(words, cx))
         };
-        let note = (!self.is_here(cx) && !computer.is_helper).then_some("You can change these on that computer.");
-        let group = FormGroup::new().title("Availability").child(row(every_chat, every_chat_words, cx)).child(row(
-            share,
-            share_words,
-            cx,
-        ));
+        let about = &computer.about;
+        let every_chat = row("every-chat", Use::InEveryChat, about.is_for_every_chat, every_chat_words, cx);
+        let share = row("share", Use::FromOtherDevices, about.is_shared, share_words, cx);
+        let note = (!is_here && !computer.is_helper).then_some("You can change these on that computer.");
+        let group = FormGroup::new().title("Availability").child(every_chat).child(share);
         Some(match note {
             Some(note) => group.note(note).into_any_element(),
             None => group.into_any_element(),

@@ -592,7 +592,7 @@ impl Reading {
         let session = Account::session(cx);
         let fetch = async move |path: std::path::PathBuf| {
             let page = whole(&session, mail).await?;
-            tokio::fs::write(path, page).await.map_err(|error| Error::Disk(error.into()))
+            hub_disk::write(path, page).await.map_err(|error| Error::Disk(error.into()))
         };
         let opened = open::open_elsewhere(mail, "Mail.html", fetch, cx);
         self.wait_for(opened, cx);
@@ -900,7 +900,7 @@ impl Reading {
         });
         let about = div()
             // Below the words, which are beside the box.
-            .pl(px(35.))
+            .pl(px(32.))
             .max_w(style.metrics.measure)
             .flex()
             .flex_col()

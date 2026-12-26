@@ -24,7 +24,6 @@ mod start;
 pub use details::open_details;
 pub use finder::{Chosen, Finder, Hit};
 pub use list::ConnectorList;
-pub use look::sentence;
 pub use questions::{Answered, Questions};
 pub use sign_in::sign_in_again;
 pub use start::add_skill;

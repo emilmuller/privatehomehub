@@ -3,9 +3,10 @@
 
 use gpui_kit::App;
 use hub_app::{Handed, HandedKind, Handles};
+use hub_pages_ui::sections::sections;
 use hub_setup::Opens;
 
-use crate::{desk, sections::sections, send_to};
+use crate::{desk, send_to};
 
 /// Everything that the app opens for other programs.
 pub fn all() -> impl Iterator<Item = &'static Handles> {

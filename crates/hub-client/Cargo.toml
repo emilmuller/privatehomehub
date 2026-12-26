@@ -46,6 +46,7 @@ reqwest = { workspace = true, features = ["query", "rustls-no-provider", "stream
 tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+hub-disk.workspace = true
 hub-http.workspace = true
 tokio = { version = "1.55.0", features = ["io-util", "macros", "sync"] }
 
