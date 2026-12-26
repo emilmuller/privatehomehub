@@ -451,6 +451,34 @@ pub static DEEDS: &[Deed] = &[
     .so_far("/contacts/{id}"),
     deed("contacts.delete", "DELETE", "/contacts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
+        "contacts.pictures",
+        "GET",
+        "/contacts/pictures",
+        Looks,
+        "",
+        "Which contacts have a picture, and where it is from. All others are shown with their initials.",
+    ),
+    deed(
+        "contacts.picture",
+        "PUT",
+        "/contacts/{id}/picture/found",
+        Shared,
+        "{ id, page: address of a page about them, picture?: address of one of the pictures on it, called?: the name on the page if the contact has another one }",
+        "Gives a contact a picture that you found on the web, if someone asked for one. The page has to be about exactly \
+         this person, such as the team page of where they work or their own website. Many people have the same name: \
+         unless something else that you know about the contact is on the page too, such as where they work, link the page \
+         and ask if it's them first. It never replaces a picture that someone chose. For a business, add its website with \
+         contacts.change instead, and the hub gets the logo from there. Undo it with contacts.remove_picture.",
+    ),
+    deed(
+        "contacts.remove_picture",
+        "DELETE",
+        "/contacts/{id}/picture",
+        Final,
+        "{ id }",
+        "Takes away the picture that a contact has now. One that someone chose is gone for good.",
+    ),
+    deed(
         "contacts.known",
         "PUT",
         "/contacts/known",
@@ -535,6 +563,32 @@ pub static DEEDS: &[Deed] = &[
         "{ what: a kind of work from assistant.models, model: string | null /* null for the usual one */ }",
         "The same for everyone who has not chosen another one, and for what people share. Undo it with the old one. Only for \
          administrators.",
+    ),
+    deed(
+        "assistant.chat_models",
+        "GET",
+        "/chats/{id}/ai/model",
+        Looks,
+        "{ id: id of a chat }",
+        "Which model the assistant uses in a chat between people, who chose that, which providers get to read the messages, \
+         and what else there is. The home pays for all of them.",
+    ),
+    deed(
+        "assistant.choose_chat_model",
+        "PUT",
+        "/chats/{id}/ai/model",
+        Final,
+        "{ id: id of a chat, model: string | null /* null for the choice of the home */ }",
+        "Another model for the assistant in one chat between people. Everyone in the chat sees who changed it. Undo it with \
+         the old one.",
+    ),
+    deed(
+        "assistant.choose_chat_effort",
+        "PUT",
+        "/chats/{id}/ai/effort",
+        Shared,
+        "{ id: id of a chat, effort: \"low\" | \"medium\" | \"high\" | \"highest\" | null /* null for the usual effort of the model */ }",
+        "How hard the assistant thinks in one chat between people.",
     ),
     deed(
         "assistant.model",
@@ -728,32 +782,6 @@ pub static DEEDS: &[Deed] = &[
         "{ id: id of a chat, pinned: boolean, mute?: \"always\" | { until: \"2026-01-31T08:00:00Z\" } }",
         "Keeps a chat at the top for the person, and says nothing about new messages in it for a while or for good. What \
          is left out is off.",
-    ),
-    deed(
-        "chats.assistant_models",
-        "GET",
-        "/chats/{id}/ai/model",
-        Looks,
-        "{ id: id of a chat }",
-        "Which model the assistant uses in a chat between people, who chose that, which providers get to read the messages, \
-         and what else there is. The home pays for all of them.",
-    ),
-    deed(
-        "chats.choose_assistant_model",
-        "PUT",
-        "/chats/{id}/ai/model",
-        Final,
-        "{ id: id of a chat, model: string | null /* null for the choice of the home */ }",
-        "Another model for the assistant in one chat between people. Everyone in the chat sees who changed it. Undo it with \
-         the old one.",
-    ),
-    deed(
-        "chats.assistant_effort",
-        "PUT",
-        "/chats/{id}/ai/effort",
-        Shared,
-        "{ id: id of a chat, effort: \"low\" | \"medium\" | \"high\" | \"highest\" | null /* null for the usual effort of the model */ }",
-        "How hard the assistant thinks in one chat between people.",
     ),
     // The app itself
     deed(

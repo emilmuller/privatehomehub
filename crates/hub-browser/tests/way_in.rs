@@ -18,7 +18,7 @@ use axum::{
     routing::get,
 };
 use futures::future::BoxFuture;
-use hub_browser::{Browsers, Does, Held, Internet, Keep, Press, Profile, Progress, Reach, View, WayIn};
+use hub_browser::{Browsers, Does, Held, Helps, Internet, Keep, Press, Profile, Progress, Reach, View, WayIn};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -201,7 +201,7 @@ async fn the_hub_does_the_steps_of_a_sign_in_the_next_time() {
         let tab = browsers.kept(me, &profile).await.unwrap();
         tab.lock().await.go_to(&address).await.unwrap();
         tab.lock().await.set_private(true);
-        browsers.lead_in(me, known, true).await.unwrap();
+        browsers.lead_in(me, known, Helps::Along).await.unwrap();
         tokio::time::sleep(Duration::from_millis(900)).await;
         let person = Person(tab.lock().await.view());
         (me, tab, person)

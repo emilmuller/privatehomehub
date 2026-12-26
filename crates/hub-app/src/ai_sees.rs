@@ -14,7 +14,7 @@ use hub_views::{
     models::picker::Place,
 };
 
-use crate::{Account, Loaded, ModelPicker, did_not_work, online, seen_by_icon};
+use crate::{Account, AskHub, Loaded, ModelPicker, did_not_work, online, seen_by_icon};
 
 /// What the AI may look at, as the hub says.
 struct Answers {

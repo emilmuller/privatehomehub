@@ -260,6 +260,7 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     for (applies_to, text) in [
         (AppliesTo::Everything, "Keep answers short, and use bullet points for lists."),
         (AppliesTo::Everything, "I'm vegetarian. Suggest recipes without meat."),
+        (AppliesTo::Everything, "Every Sunday at six, help me plan the week's dinners."),
         (Topic::mail().into(), "Put bills into the calendar on the day they are due."),
         (Topic::mail().into(), "Don't notify me about parcels, the app of the carrier does that."),
     ] {

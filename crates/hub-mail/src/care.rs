@@ -19,6 +19,7 @@ use crate::{
     Mail, MailError, Reader, Result,
     content::Stop,
     invalid,
+    logos::TRUSTED,
     store::{Errand, FINDABLE, Store, add_errand, lock_mailboxes, refresh, tidy_up},
 };
 
@@ -173,6 +174,7 @@ pub async fn put_label(tx: &mut PgConnection, threads: &[Uuid], label: Uuid, on:
 #[derive(FromRow)]
 struct SubscriptionRow {
     sender: Json<Party>,
+    is_trusted: bool,
     mails: i64,
     read: i64,
     last_at: SqlTimestamp,
@@ -299,6 +301,7 @@ impl Store {
     pub async fn subscriptions(&self) -> Result<Vec<Subscription>> {
         let query = format!(
             "select (array_agg(m.sender order by m.at desc))[1] as sender, count(*) as mails,
+                 (array_agg({TRUSTED} order by m.at desc))[1] as is_trusted,
                  count(*) filter (where m.seen) as read, max(m.at) as last_at,
                  (array_agg(m.mailbox order by m.at desc))[1] as mailbox,
                  (array_agg(m.thread order by m.at desc))[1] as thread,
@@ -308,8 +311,10 @@ impl Store {
                  and ($1::uuid[] is null or m.mailbox = any($1)) and {FINDABLE}
              group by lower(m.sender ->> 'address') order by mails desc, last_at desc"
         );
-        let rows: Vec<SubscriptionRow> =
+        let mut rows: Vec<SubscriptionRow> =
             sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(&self.only).fetch_all(&self.pool).await?;
+        let logos = self.logos().await?;
+        rows.iter_mut().for_each(|row| logos.show_sender(&mut row.sender, true, row.is_trusted));
         Ok(rows
             .into_iter()
             .map(|row| Subscription {
