@@ -33,8 +33,8 @@ use hub_client::{
     protocol::{
         contacts::{CONTACTS, KNOWN},
         mail::{
-            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail,
-            MailAccess, NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
+            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, MailAccess,
+            NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
         },
         notices::{Thing, ThingKind},
         papers::Paper,
