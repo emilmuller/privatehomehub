@@ -368,8 +368,8 @@ POST /ai/conversations/{id}/pieces/{call}
 GET /ai/conversations/{id}/requests
 POST /ai/conversations/{id}/stop
 GET /ai/events
-POST /ai/ideas/look
 PUT /ai/in-view
+POST /ai/ideas/look
 POST /ai/messages
 GET /ai/notifications
 POST /ai/notifications/read
