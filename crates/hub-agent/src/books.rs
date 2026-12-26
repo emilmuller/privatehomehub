@@ -380,6 +380,18 @@ pub struct StoredCall {
     pub began_at: Option<Timestamp>,
 }
 
+/// A call that needs the person to sign in to a website.
+#[derive(Debug, FromRow)]
+pub struct WaitingSignIn {
+    pub id: Uuid,
+    /// The website as people read it. Empty if only they can say which one it is.
+    pub site: String,
+    /// What the AI called it.
+    pub wanted: Option<String>,
+    /// Whether something from outside is the reason, such as an email.
+    pub from_outside: bool,
+}
+
 #[derive(FromRow)]
 struct CallRow {
     id: Uuid,
@@ -1130,15 +1142,26 @@ impl Books {
         .await
     }
 
-    /// The calls that wait until the person has signed in to one of these websites.
-    pub async fn waiting_sign_ins(&self, sites: &[String]) -> Result<Vec<Uuid>> {
-        let sites: Vec<String> = sites.iter().map(|site| hub_sites::readable(site)).collect();
-        sqlx::query_scalar(
-            "select id from calls where state = 'waiting' and answer is null and waits_for->>'type' = 'sign_in'
-                 and waits_for->>'site' = any($1) order by began_at, id",
+    /// What waits until the person has signed in to a website, the oldest first.
+    pub async fn waiting_sign_ins(&self) -> Result<Vec<WaitingSignIn>> {
+        sqlx::query_as(
+            "select a.id, a.waits_for->>'site' as site, a.input->>'site' as wanted, c.from_outside
+             from calls a join conversations c on c.id = a.conversation_id
+             where a.state = 'waiting' and a.answer is null and a.waits_for->>'type' = 'sign_in' order by a.id",
         )
-        .bind(sites)
         .fetch_all(&self.pool)
+        .await
+    }
+
+    /// Lets a call begin once more that waits for an answer, because there is something else to ask now, or nothing.
+    /// Returns its conversation.
+    pub async fn ask_anew(&self, id: Uuid) -> Result<Option<Uuid>> {
+        sqlx::query_scalar(
+            "update calls set state = 'new', waits_for = null where id = $1 and state = 'waiting' and answer is null
+             returning conversation_id",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
         .await
     }
 
