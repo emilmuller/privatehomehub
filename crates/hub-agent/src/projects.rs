@@ -7,13 +7,16 @@
 
 use std::sync::Arc;
 
+use hub_changes::who_deletes;
 use hub_emoji::Emoji;
 use hub_home::Home;
-use hub_projects::Projects;
+use hub_postgres::trash::{self, Unwanted};
+use hub_projects::{KIND as PROJECT, Projects};
 use hub_protocol::{
     ai::{AiEvent, Computer, Conversation},
     projects::{NewProject, Project, ProjectChange, ProjectThing},
 };
+use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -183,17 +186,32 @@ impl Account {
         Ok(Whole { project, own }.shown())
     }
 
-    /// Its conversations stay, and so does everything that belonged to it.
-    pub async fn remove_project(self: &Arc<Self>, id: Uuid) -> Result<()> {
+    /// Its conversations stay, and so does everything that belonged to it. They still know which project they were in, so
+    /// that they are in it again when somebody restores it. Returns the change that does.
+    pub async fn remove_project(self: &Arc<Self>, id: Uuid) -> Result<Uuid> {
         let (projects, person) = self.shelf().await?.ok_or(ProjectError::NotFound)?;
         let project = projects.one(id).await?.ok_or(ProjectError::NotFound)?;
         if !project.private && project.made_by.is_some_and(|maker| maker != person) {
             return Err(ProjectError::NotYours);
         }
         projects.remove(&project).await?;
-        for conversation in self.books.forget_project(id).await? {
-            self.show_conversation(conversation).await?;
-        }
+        self.delete_own_project(id, &project.name, person).await?;
+        Ok(who_deletes(person).deed)
+    }
+
+    /// The databases of the home keep the project itself, see `History`. This is what only this person has of it.
+    pub(crate) async fn delete_own_project(self: &Arc<Self>, id: Uuid, name: &str, person: Uuid) -> Result<bool> {
+        let mut tx = self.books.pool.begin().await?;
+        let own = Unwanted { table: Some("projects"), id, kind: PROJECT, name, about: &Value::Null };
+        let was_there = trash::throw_away(&mut tx, who_deletes(person), own).await?;
+        tx.commit().await?;
+        self.project_changed(id).await?;
+        Ok(was_there)
+    }
+
+    /// It was deleted or restored.
+    pub(crate) async fn project_changed(self: &Arc<Self>, id: Uuid) -> Result<()> {
+        self.show_conversations_of(id).await?;
         self.emit(AiEvent::ProjectsChanged);
         Ok(())
     }
@@ -291,15 +309,6 @@ impl Books {
         .execute(&self.pool)
         .await?;
         Ok(())
-    }
-
-    /// Returns the conversations that were in it.
-    async fn forget_project(&self, id: Uuid) -> sqlx::Result<Vec<Uuid>> {
-        sqlx::query("delete from projects where id = $1").bind(id).execute(&self.pool).await?;
-        sqlx::query_scalar("update conversations set project_id = null where project_id = $1 returning id")
-            .bind(id)
-            .fetch_all(&self.pool)
-            .await
     }
 
     async fn set_project(&self, conversation: Uuid, project: Option<Uuid>) -> sqlx::Result<()> {

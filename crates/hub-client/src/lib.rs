@@ -24,6 +24,7 @@ mod circles;
 mod computers;
 mod contacts;
 mod copies;
+mod data;
 mod emergency;
 mod error;
 mod events;
@@ -52,6 +53,7 @@ mod session;
 mod sign_in;
 mod sources;
 mod talk;
+mod to_dos;
 mod updates;
 mod wiki;
 

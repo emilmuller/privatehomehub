@@ -77,6 +77,15 @@ pub struct Shot {
     pub height: f32,
 }
 
+impl Shot {
+    /// A PNG with so many pixels for each point.
+    pub fn new(png: Vec<u8>, scale: f32) -> Self {
+        // It begins with its size.
+        let height = png.get(20..24).and_then(|size| size.try_into().ok()).map_or(0, u32::from_be_bytes);
+        Self { png, height: height as f32 / scale }
+    }
+}
+
 /// Draws what somebody would see now, as a PNG. `outline` says in words what a ready-made part shows, because only the apps
 /// know how those look. It takes some tenths of a second.
 pub fn picture(parts: &[Part], outline: &dyn Fn(&Part) -> String, shots: &Shots) -> Option<Vec<u8>> {

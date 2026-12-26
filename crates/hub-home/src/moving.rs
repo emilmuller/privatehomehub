@@ -62,20 +62,21 @@ pub async fn own_tables(home: &Home, code: &str) -> Result<BTreeSet<String>> {
 
 /// Something in one table that refers to a row of another one.
 #[derive(Debug, Clone, FromRow)]
-struct Tie {
-    child: String,
-    parent: String,
-    columns: Vec<String>,
+pub(crate) struct Tie {
+    pub(crate) child: String,
+    pub(crate) parent: String,
+    pub(crate) columns: Vec<String>,
     keys: Vec<String>,
     /// The row is deleted together with what it refers to.
     goes_along: bool,
     /// Both rows are about the same thing.
-    is_itself: bool,
-    can_be_empty: bool,
+    pub(crate) is_itself: bool,
+    pub(crate) can_be_empty: bool,
 }
 
 impl Tie {
-    fn on(&self) -> String {
+    /// That the row `p` is what the row `c` refers to.
+    pub(crate) fn on(&self) -> String {
         let pairs = self.columns.iter().zip(&self.keys);
         pairs.map(|(column, key)| format!("c.{} = p.{}", quoted(column), quoted(key))).collect::<Vec<_>>().join(" and ")
     }
@@ -86,7 +87,7 @@ impl Tie {
         format!("jsonb_build_array({})::text", columns.join(", "))
     }
 
-    fn refers(&self) -> String {
+    pub(crate) fn refers(&self) -> String {
         let columns = self.columns.iter().map(|column| format!("c.{} is not null", quoted(column)));
         columns.collect::<Vec<_>>().join(" and ")
     }
@@ -107,7 +108,7 @@ const TIES: &str = "
     where k.contype = 'f' and c.relnamespace = 'public'::regnamespace and p.relnamespace = 'public'::regnamespace
     order by k.oid";
 
-async fn ties(connection: &mut PgConnection) -> Result<Vec<Tie>> {
+pub(crate) async fn ties(connection: &mut PgConnection) -> Result<Vec<Tie>> {
     Ok(sqlx::query_as(TIES).fetch_all(connection).await?)
 }
 
@@ -117,7 +118,7 @@ struct Emptied {
     keys: Vec<String>,
 }
 
-fn quoted(name: &str) -> String {
+pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
@@ -145,7 +146,7 @@ fn in_words(error: sqlx::Error) -> HomeError {
 
 const HAS_ONE: &str = "There is already data with the same name there. Ask the assistant to combine them";
 
-async fn run(connection: &mut PgConnection, statement: String) -> Result<u64> {
+pub(crate) async fn run(connection: &mut PgConnection, statement: String) -> Result<u64> {
     let done = sqlx::raw_sql(AssertSqlSafe(statement)).execute(connection).await.map_err(in_words)?;
     Ok(done.rows_affected())
 }
@@ -334,7 +335,7 @@ async fn introduce(here: &mut PgConnection, there: &mut PgConnection, people: Ve
     Ok(())
 }
 
-async fn tables_of(connection: &mut PgConnection) -> Result<BTreeSet<String>> {
+pub(crate) async fn tables_of(connection: &mut PgConnection) -> Result<BTreeSet<String>> {
     let names = "select relname::text from pg_class where relnamespace = 'public'::regnamespace
         and relkind in ('r', 'p', 'v', 'm', 'f')";
     Ok(sqlx::query_scalar(names).fetch_all(connection).await?.into_iter().collect())
@@ -409,6 +410,60 @@ const COLUMN: &str = "format('%I %s%s%s%s', a.attname, format_type(a.atttypid, a
 const COLUMNS: &str = "pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
     join pg_type t on t.oid = a.atttypid left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum";
 
+const THESE: &str = "c.relnamespace = 'public'::regnamespace and c.relname = any($1)";
+
+pub(crate) fn create<'a>(table: &str, columns: impl Iterator<Item = &'a str>) -> String {
+    format!("create table public.{} ({})", quoted(table), columns.collect::<Vec<_>>().join(", "))
+}
+
+/// The columns of some tables in their order, each with how it is made.
+pub(crate) async fn columns_of(
+    connection: &mut PgConnection,
+    tables: &[String],
+) -> Result<BTreeMap<String, Vec<(String, String)>>> {
+    let query = format!("select c.relname::text, a.attname::text, {COLUMN} from {COLUMNS} where {THESE} order by a.attnum");
+    let all: Vec<(String, String, String)> =
+        sqlx::query_as(AssertSqlSafe(query)).bind(tables).fetch_all(connection).await?;
+    let mut columns: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (table, name, made) in all {
+        columns.entry(table).or_default().push((name, made));
+    }
+    Ok(columns)
+}
+
+/// What has to be true of the rows of some tables, how they are found fast, and what they are for. Each comes with the name
+/// of its table. What refers to another table comes after what that has to have.
+pub(crate) async fn rules_of(connection: &mut PgConnection, tables: &[String]) -> Result<Vec<(String, String)>> {
+    let rules = format!(
+        "select c.relname::text, format('alter table public.%I add constraint %I %s', c.relname, k.conname, pg_get_constraintdef(k.oid))
+         from pg_constraint k join pg_class c on c.oid = k.conrelid
+         where {THESE} and k.contype in ('p', 'u', 'c', 'x', 'f') order by k.contype = 'f', k.oid"
+    );
+    let mut rules: Vec<(String, String)> =
+        sqlx::query_as(AssertSqlSafe(rules)).bind(tables).fetch_all(&mut *connection).await?;
+    let looks = format!(
+        "select c.relname::text, pg_get_indexdef(i.indexrelid) from pg_index i join pg_class c on c.oid = i.indrelid
+         where {THESE} and not exists (
+             select from pg_constraint k where k.conindid = i.indexrelid and k.conrelid = c.oid and k.contype <> 'f')
+         union all
+         select c.relname::text, case when d.objsubid = 0 then format('comment on table public.%I is %L', c.relname, d.description)
+             else format('comment on column public.%I.%I is %L', c.relname, a.attname, d.description) end
+         from pg_description d join pg_class c on c.oid = d.objoid and d.classoid = 'pg_class'::regclass
+         left join pg_attribute a on a.attrelid = c.oid and a.attnum = d.objsubid where {THESE}"
+    );
+    let looks: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(looks)).bind(tables).fetch_all(connection).await?;
+    rules.extend(looks);
+    Ok(rules)
+}
+
+pub(crate) async fn triggers_of(connection: &mut PgConnection, tables: &[String]) -> Result<Vec<String>> {
+    let triggers = format!(
+        "select pg_get_triggerdef(g.oid) from pg_trigger g join pg_class c on c.oid = g.tgrelid
+         where {THESE} and not g.tgisinternal and g.tgname not like 'hub\\_%' order by g.oid"
+    );
+    Ok(sqlx::query_scalar(AssertSqlSafe(triggers)).bind(tables).fetch_all(connection).await?)
+}
+
 async fn plan(here: &mut PgConnection, new: &BTreeSet<String>) -> Result<Plan> {
     if new.is_empty() {
         return Ok(Plan::default());
@@ -417,7 +472,6 @@ async fn plan(here: &mut PgConnection, new: &BTreeSet<String>) -> Result<Plan> {
     let mut ask = async |query: String| -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(AssertSqlSafe(query)).bind(&new).fetch_all(&mut *here).await?)
     };
-    const THESE: &str = "c.relnamespace = 'public'::regnamespace and c.relname = any($1)";
     let types = ask(format!(
         "select e.typname::text from pg_type e where e.typtype = 'e' and e.typnamespace = 'public'::regnamespace and e.oid in (
              select unnest(array[t.oid, t.typelem]) from {COLUMNS} where {THESE})"
@@ -429,43 +483,20 @@ async fn plan(here: &mut PgConnection, new: &BTreeSet<String>) -> Result<Plan> {
     if !odd.await?.is_empty() {
         return Err(stays(UNUSUAL));
     }
-    let tables = ask(format!(
-        "select format('create table public.%I (%s)', c.relname, string_agg({COLUMN}, ', ' order by a.attnum))
-         from {COLUMNS} where {THESE} group by c.oid, c.relname"
-    ));
-    let tables = tables.await?;
-    let mut rules = ask(format!(
-        "select format('alter table public.%I add constraint %I %s', c.relname, k.conname, pg_get_constraintdef(k.oid))
-         from pg_constraint k join pg_class c on c.oid = k.conrelid
-         where {THESE} and k.contype in ('p', 'u', 'c', 'x', 'f') order by k.contype = 'f', k.oid"
-    ))
-    .await?;
-    let looks = ask(format!(
-        "select pg_get_indexdef(i.indexrelid) from pg_index i join pg_class c on c.oid = i.indrelid
-         where {THESE} and not exists (
-             select from pg_constraint k where k.conindid = i.indexrelid and k.conrelid = c.oid and k.contype <> 'f')
-         union all
-         select case when d.objsubid = 0 then format('comment on table public.%I is %L', c.relname, d.description)
-             else format('comment on column public.%I.%I is %L', c.relname, a.attname, d.description) end
-         from pg_description d join pg_class c on c.oid = d.objoid and d.classoid = 'pg_class'::regclass
-         left join pg_attribute a on a.attrelid = c.oid and a.attnum = d.objsubid where {THESE}"
-    ));
-    rules.extend(looks.await?);
-    let triggers = ask(format!(
-        "select pg_get_triggerdef(g.oid) from pg_trigger g join pg_class c on c.oid = g.tgrelid
-         where {THESE} and not g.tgisinternal and g.tgname not like 'hub\\_%' order by g.oid"
-    ));
-    let triggers = triggers.await?;
-    Ok(Plan { types, tables, rules, triggers })
+    let columns = columns_of(here, &new).await?;
+    let tables = columns.iter().map(|(table, columns)| create(table, columns.iter().map(|(_, made)| made.as_str())));
+    let rules = rules_of(here, &new).await?.into_iter().map(|(_, rule)| rule).collect();
+    let triggers = triggers_of(here, &new).await?;
+    Ok(Plan { types, tables: tables.collect(), rules, triggers })
 }
 
 /// Finds a type, a function or a view by its name, and says how it is made.
-const TYPES: &str = "select e.typname::text, format('create type public.%I as enum (%s)', e.typname,
+pub(crate) const TYPES: &str = "select e.typname::text, format('create type public.%I as enum (%s)', e.typname,
         (select string_agg(quote_literal(l.enumlabel), ', ' order by l.enumsortorder) from pg_enum l where l.enumtypid = e.oid))
     from pg_type e where e.typtype = 'e' and e.typnamespace = 'public'::regnamespace and e.typname = any($1)";
-const FUNCTIONS: &str = "select p.oid::regprocedure::text, pg_get_functiondef(p.oid) from pg_proc p
+pub(crate) const FUNCTIONS: &str = "select p.oid::regprocedure::text, pg_get_functiondef(p.oid) from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.prokind in ('f', 'p') and p.proname = any($1) order by p.oid";
-const VIEWS: &str =
+pub(crate) const VIEWS: &str =
     "select c.relname::text, format('create view public.%I as %s', c.relname, pg_get_viewdef(c.oid)) from pg_class c
     where c.relnamespace = 'public'::regnamespace and c.relkind = 'v' and c.relname = any($1) order by c.oid";
 
@@ -551,6 +582,11 @@ async fn carry(here: &mut PgConnection, there: &mut PgConnection, table: &str, e
     )
     .await?;
     run(there, "truncate pg_temp.hub_arriving".into()).await?;
+    count_on(there, table).await
+}
+
+/// Numbers that count up by themselves go on behind those that are there.
+pub(crate) async fn count_on(there: &mut PgConnection, table: &str) -> Result<()> {
     let counting =
         "select a.attname::text from pg_attribute a where a.attrelid = to_regclass(format('public.%I', $1::text))
         and a.attnum > 0 and not a.attisdropped
@@ -559,8 +595,9 @@ async fn carry(here: &mut PgConnection, there: &mut PgConnection, table: &str, e
     for column in counting {
         let next = format!(
             "select setval(pg_get_serial_sequence(format('public.%I', $1::text), $2),
-                 (select coalesce(max({}), 0) + 1 from public.{name}), false)",
-            quoted(&column)
+                 (select coalesce(max({}), 0) + 1 from public.{}), false)",
+            quoted(&column),
+            quoted(table)
         );
         sqlx::query(AssertSqlSafe(next)).bind(table).bind(&column).execute(&mut *there).await?;
     }

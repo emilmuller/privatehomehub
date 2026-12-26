@@ -33,6 +33,7 @@ mod keeper;
 mod mentions;
 mod mind;
 mod naming;
+mod noticing;
 mod overtaken;
 mod page;
 mod person;

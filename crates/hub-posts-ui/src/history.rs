@@ -2,9 +2,9 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, tint::Tint, words::ago};
-use hub_client::protocol::{DAYS_NOTES_ARE_KEPT, Post};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Scrolls, StyledText, Sure, open_one_beside, wide};
+use hub_app::{Account, Loaded, can_restore, failure, online, tint::Tint, words::ago};
+use hub_client::protocol::{DAYS_NOTES_ARE_KEPT, Post, changes::DeletedBy};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Scrolls, StyledText, open_one_beside, wide};
 use hub_written::in_short;
 use uuid::Uuid;
 
@@ -28,14 +28,19 @@ impl History {
     }
 
     /// Asks the hub for something. The list hears of it like everybody else.
-    fn ask<F>(&mut self, does: impl FnOnce(hub_client::Session) -> F, cx: &mut Context<Self>)
-    where
-        F: Future<Output = Result<(), hub_client::Error>> + Send + 'static,
+    fn ask<T: Send + 'static, F>(
+        &mut self,
+        does: impl FnOnce(hub_client::Session) -> F,
+        then: impl FnOnce(T, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = Result<T, hub_client::Error>> + Send + 'static,
     {
         self.trouble = None;
         let answer = online(cx, does(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            if let Err(error) = answer.await {
+        cx.spawn(async move |this, cx| match answer.await {
+            Ok(done) => cx.update(|cx| then(done, cx)),
+            Err(error) => {
                 let _ = this.update(cx, |this, cx| {
                     this.trouble = Some(failure(&error, cx));
                     cx.notify();
@@ -46,20 +51,10 @@ impl History {
         cx.notify();
     }
 
-    fn delete(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let act = move |cx: &mut App| {
-            let delete = |this: &mut Self, cx: &mut Context<Self>| {
-                this.ask(|session| async move { session.delete_post(id).await }, cx);
-            };
-            let _ = this.update(cx, delete);
-        };
-        Sure::lose(
-            "Delete this note?",
-            "This deletes the note and its comments for everyone.",
-            "Delete",
-            act,
-            window,
+    fn delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.ask(
+            |session| async move { session.delete_post(id).await },
+            |DeletedBy { change }, cx| can_restore("Note deleted", change, cx),
             cx,
         );
     }
@@ -76,13 +71,13 @@ impl History {
         };
         let words = if note.text.is_empty() { photos_in_words(note) } else { in_short(&note.text) };
         let restore = cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.ask(|session| async move { session.put_on_wall(id).await.map(drop) }, cx);
+            this.ask(|session| async move { session.put_on_wall(id).await }, |_, _| {}, cx);
         });
         let may_delete = note.is_mine || cx.global::<Account>().me.role.is_in_charge();
         let delete = may_delete.then(|| {
             Button::icon_only("delete", Icon::Delete, "Delete")
                 .kind(Kind::Subtle)
-                .on_click(cx.listener(move |this, _, window, cx| this.delete(id, window, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.delete(id, cx)))
         });
         div()
             .id(id)

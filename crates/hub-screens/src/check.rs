@@ -17,6 +17,8 @@ use crate::{
 const LARGEST_DRAWING: usize = 200_000;
 /// Whatever is larger than this has a picture or a library written into it.
 const LARGEST_PAGE: usize = 1_500_000;
+/// Each one is loaded once the program asks for it.
+const MOST_FILES: usize = 200;
 
 pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError> {
     let mut looks = Vec::new();
@@ -137,6 +139,9 @@ fn programs(parts: &mut [Part]) -> std::result::Result<(), String> {
         }
         if program.page.len() > LARGEST_PAGE {
             return Err("on_device: It is too large. Hand over what it shows as data, and import libraries".into());
+        }
+        if program.files.len() > MOST_FILES {
+            return Err(format!("on_device: It can have {MOST_FILES} files at most"));
         }
         let mut number = 1;
         let given = std::mem::take(&mut program.id);

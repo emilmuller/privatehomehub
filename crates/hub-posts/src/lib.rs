@@ -14,6 +14,7 @@
 //!   do something about it.
 
 mod between;
+mod deleted;
 mod entities;
 mod find;
 mod for_home;
@@ -279,12 +280,21 @@ impl Posts {
         );
     }
 
-    /// The newest posts, as many as asked for.
-    pub async fn newest(&self, me: &Me, count: u32) -> Result<Page> {
+    /// The newest posts, as many as asked for, or those that are older than `before`.
+    pub async fn newest(&self, me: &Me, count: u32, before: Option<Uuid>) -> Result<Page> {
         let count = count.clamp(1, MOST);
         let looked = self.looked(me).await?;
-        let mut rows: Vec<Row> = sqlx::query_as(posts!("where not is_note order by at desc, id desc limit $1"))
+        let before = match before {
+            Some(id) => Some((self.post(me, id).await?.at.to_sqlx(), id)),
+            None => None,
+        };
+        let page = posts!(
+            "where not is_note and ($2::timestamptz is null or (at, id) < ($2, $3)) order by at desc, id desc limit $1"
+        );
+        let mut rows: Vec<Row> = sqlx::query_as(page)
             .bind(i64::from(count) + 1)
+            .bind(before.map(|(at, _)| at))
+            .bind(before.map(|(_, id)| id))
             .fetch_all(&self.0.pool)
             .await?;
         let more = rows.len() > count as usize;
@@ -504,31 +514,20 @@ impl Posts {
     }
 
     async fn share_with(&self, me: &Me, id: Uuid, text: &str, homes: &[Uuid]) -> Result<()> {
-        let (item, label) = (id.to_string(), title(text));
         for home in homes {
-            let share = Share {
-                area: POSTS,
-                item: &item,
-                label: &label,
-                by: me.user,
-                audience: Audience::Home,
-                access: Access::Read,
-                shows: &[],
-            };
-            self.0.homes.share(*home, share).await?;
+            self.share_as(me.user, id, &title(text), *home).await?;
         }
         Ok(())
     }
 
-    /// Deletes a post with everything that was said about it. The photos stay among the photos. The owner of the hub can
-    /// do that too, because somebody has to be able to.
-    pub async fn remove(&self, me: &Me, id: Uuid) -> Result<()> {
-        if self.author(id).await? != me.person && !me.is_owner {
-            return Err(PostsError::NotAllowed("Only the author of a post can delete it"));
-        }
-        self.erase(id).await
+    async fn share_as(&self, by: Uuid, id: Uuid, label: &str, home: Uuid) -> Result<()> {
+        let item = &id.to_string();
+        let (audience, access) = (Audience::Home, Access::Read);
+        self.0.homes.share(home, Share { area: POSTS, item, label, by, audience, access, shows: &[] }).await?;
+        Ok(())
     }
 
+    /// Deletes it for good.
     async fn erase(&self, id: Uuid) -> Result<()> {
         self.0.homes.stop_sharing_everywhere(POSTS, &id.to_string()).await?;
         let was: Option<(String, bool)> = sqlx::query_as("delete from posts where id = $1 returning text, is_note")

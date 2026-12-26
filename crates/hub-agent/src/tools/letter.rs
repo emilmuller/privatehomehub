@@ -48,7 +48,7 @@ impl Job for ReadLetter {
     type Input = ReadLetterInput;
     const NAME: &'static str = "read_letter";
     const ABOUT: &'static str = "Reads one letter, invoice, invitation, school note, appointment or email that the person \
-        gives you, and shows them in the conversation which events, reminders and tasks would come out of it, each with \
+        gives you, and shows them in the conversation which events and tasks would come out of it, each with \
         buttons to add, change or dismiss it. Use it without being asked whenever something with dates, bills or tasks from \
         someone else is pasted, photographed or attached, instead of adding events yourself. Call it once for each letter. \
         For files and pictures that are something else, and for questions about them, open or looking at the picture is \
@@ -181,16 +181,22 @@ fn about(paper: &Paper) -> String {
 fn line(proposal: &Proposal) -> String {
     let (kind, day) = match &proposal.what {
         Suggested::Event(details) => ("Event", Some(details.when.start().to_string())),
-        Suggested::Reminder(details) => ("Reminder", Some(details.when.start().date().to_string())),
-        Suggested::Chore(chore) => ("Task", chore.due.map(|due| due.to_string())),
+        Suggested::Task(task) => ("Task", task.due.map(|due| format!("due {due}"))),
     };
     let state = match proposal.state {
         ProposalState::Waiting => None,
-        ProposalState::Added { .. } => Some("added".to_owned()),
+        ProposalState::Added { .. } => Some(match (&proposal.what, &proposal.task) {
+            (Suggested::Task(_), Some(task)) if task.task.is_done => "added and done".into(),
+            (Suggested::Task(_), None) => "added, and deleted since".into(),
+            _ => "added".to_owned(),
+        }),
         ProposalState::Dismissed => Some("dismissed".to_owned()),
     };
     let doubt = proposal.doubt.as_ref().map(|doubt| format!("to check: {doubt}"));
-    let already = proposal.already.as_ref().map(|title| format!("“{title}” is in the calendar on that day already"));
+    let already = proposal.already.as_ref().map(|title| match proposal.what {
+        Suggested::Event(_) => format!("“{title}” is in the calendar on that day already"),
+        Suggested::Task(_) => format!("“{title}” is on a list of To-do already"),
+    });
     let all =
         [Some(format!("{kind} “{}”", proposal.what.title())), day, proposal.repeats.clone(), doubt, already, state];
     all.into_iter().flatten().collect::<Vec<_>>().join(", ")

@@ -17,7 +17,7 @@ use hub_day_ui::{SUGGESTION, Today, offered_about};
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
     ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high,
-    page_width, settling, smooth, wide,
+    page_width, progress_ring_on, settling, smooth, wide,
 };
 use uuid::Uuid;
 
@@ -178,34 +178,39 @@ impl WallView {
             .into_any_element()
     }
 
-    /// What the assistant can do about it with one press. If it has done that already, this says so, and the rest is behind
-    /// a click on the note.
+    /// What the assistant can do about it with one press. While it is at it and when it has done it, this says so, and the
+    /// rest is behind a click on the note.
     fn offer(&self, note: &Post, is_on_photo: bool, cx: &App) -> Option<AnyElement> {
         let notice = offered_about(&self.today, &thing_of(note.id), cx).into_iter().next()?;
         let style = cx.style();
         let color = note.note.as_ref().map(|note| note.color.as_str()).unwrap_or_default();
         let tint = Tint::of(color, &style);
         let ink = if is_on_photo { white() } else { tint.text };
-        // One without a button is being done.
         let press = notice.presses.first().filter(|_| notice.kind == SUGGESTION).cloned();
-        let icon = if notice.kind == SUGGESTION { Icon::Assistant } else { Icon::Check };
+        let is_done = notice.kind != SUGGESTION;
         let words = press.as_ref().map_or_else(|| notice.title.clone(), |press| press.label.clone());
         let all = SharedString::from(format!("{}\n{}", notice.title, notice.text).trim().to_owned());
         let ground = if is_on_photo { white().opacity(0.24) } else { tint.solid.opacity(0.16) };
+        let id = note.id.as_u64_pair().1;
+        let sign = match (&press, is_done) {
+            (Some(_), _) => Icon::Assistant.size(px(13.)).plain().text_color(ink).into_any_element(),
+            (None, true) => Icon::Check.size(px(13.)).plain().text_color(ink).into_any_element(),
+            // One without a button is being done.
+            (None, false) => progress_ring_on(("at-it", id), px(13.), ink).into_any_element(),
+        };
         let pill = div()
-            .id(("offer", note.id.as_u64_pair().1))
+            .id(("offer", id))
             .flex()
             .items_center()
             .gap(px(5.))
             .min_w_0()
-            .h(high(OFFER))
+            // What is done is no button any more, and starts where the name stood.
+            .when(is_done, |this| this.flex_1())
+            .when(!is_done, |this| this.h(high(OFFER)).px(px(10.)).rounded_full().bg(ground))
             // It is higher than the line that it stands in.
-            .my(px(-4.))
-            .px(px(10.))
-            .rounded_full()
+            .when(!is_done, |this| this.my(px(-4.)))
             .text_color(ink)
-            .bg(ground)
-            .child(icon.size(px(13.)).plain().text_color(ink))
+            .child(sign)
             .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(words.clone()))
             .tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx));
         let Some(press) = press else { return Some(pill.into_any_element()) };

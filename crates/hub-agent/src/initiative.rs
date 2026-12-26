@@ -32,9 +32,14 @@ use crate::{
     account::{Account, WorksFor},
     backs,
     books::{Books, NewLetter, Origin, from_word},
-    chat, clock, handling, ideas, knowledge, tasks, timer,
+    chat, clock, handling, ideas, knowledge,
+    questions::QUESTIONS,
+    tasks, timer,
     tools::{self, consent::plain},
 };
+
+/// So many of the things that the hub noticed, the most important first.
+const MOST_NOTICED: usize = 12;
 
 /// How often it is asked whether the moment is right, which only takes a look into the books.
 const TICK: Duration = Duration::from_secs(10 * 60);
@@ -235,6 +240,7 @@ pub async fn run(account: Arc<Account>) {
             ideas::forget_old_ones(&account).await?;
             backs::forget_old_ones(&account).await?;
             tasks::forget_old_ones(&account).await?;
+            account.forget_deleted_talks().await?;
             handling::forget_old_ones(&account).await?;
             let moment = Moment::now(&account).await?;
             if moment.is_day() {
@@ -545,7 +551,9 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
             Vec::new()
         });
     }
-    let noticed = noticed.iter().map(|notice| format!("- {} {}\n", notice.title, notice.text));
+    // It is the one that asked these.
+    let noticed = noticed.iter().filter(|notice| !notice.id.starts_with(QUESTIONS)).take(MOST_NOTICED);
+    let noticed = noticed.map(|notice| format!("- {} {}\n", notice.title, notice.text));
 
     let planned = timer::list(account).await?;
     let planned = planned.iter().map(|(schedule, _)| schedule).filter(|schedule| schedule.enabled);

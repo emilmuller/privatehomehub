@@ -108,8 +108,8 @@ impl Posts {
             self.0.files.put_together(&viewer, POSTS, id, &new.photos).await?;
         }
         sqlx::query(
-            "insert into posts (id, author, name, text, is_note, color, until, chosen_by)
-             values ($1, $2, $3, $4, true, $5, $6, $7)",
+            "insert into posts (id, author, name, text, is_note, color, until, chosen_by, at)
+             values ($1, $2, $3, $4, true, $5, $6, $7, least($8, now()))",
         )
         .bind(id)
         .bind(person.id)
@@ -118,6 +118,7 @@ impl Posts {
         .bind(color)
         .bind(until)
         .bind(chosen_by)
+        .bind(new.at.map(|at| at.to_sqlx()))
         .execute(&self.0.pool)
         .await?;
         touched(id, Touch::Added);
@@ -246,7 +247,7 @@ impl Posts {
         self.post(me, id).await
     }
 
-    fn wall_is_different(&self) {
+    pub(crate) fn wall_is_different(&self) {
         self.0.entities_behind.notify_one();
         self.0.wall_changed.notify_one();
         self.0.undecided.notify_one();

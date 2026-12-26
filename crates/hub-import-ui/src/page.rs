@@ -95,7 +95,8 @@ impl Bring {
                             .text_center()
                             .text_body(&style)
                             .text_color(c.text_secondary)
-                            .child("Photo folders, downloaded zip files, calendars and chats. Duplicates are skipped."),
+                            .child("Photo folders, downloaded zip files, calendars, chats and the export of another hub. \
+                                    Duplicates are skipped."),
                     )
                     .child(buttons),
             )

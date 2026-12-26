@@ -2,13 +2,12 @@
 
 use std::{rc::Rc, time::Duration};
 
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels, SharedString, Task, Window, div, px};
 use hub_client::protocol::notices::{Notice, Thing, Weight};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_ROW, high, menu, open_menu, over_photo, smooth,
-    tile_picture, tile_row,
+    ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, menu, open_menu, over_photo,
+    smooth, tile_picture, tile_row,
 };
 
 use crate::{Today, open};
@@ -26,9 +25,8 @@ pub fn notice_row(today: &Entity<Today>, notice: &Notice, wide: Pixels, cx: &App
     let style = cx.style();
     // More of it is there one click away.
     let (text, color) = text_of(today, notice, in_short(&notice.text), cx);
-    let has_presses = !notice.presses.is_empty();
-    let buttons = has_presses.then(|| presses(today, notice, if wide >= TWO { 2 } else { 1 }).into_any_element());
-    let row = tile_row(sign_of(today, notice, cx), notice.title.clone(), text, color, buttons, cx);
+    let end = ends(today, notice, if wide >= TWO { 2 } else { 1 });
+    let row = tile_row(sign_of(notice, cx), notice.title.clone(), text, color, Some(end), cx);
     let row = row.h(high(TILE_ROW)).mx(px(-8.)).px(px(8.)).rounded(px(10.));
     leads_on(row, today, notice)
         .hover(|this| this.bg(style.colors.subtle_hover))
@@ -42,8 +40,11 @@ pub fn notice_alone(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElem
     let (text, color) = text_of(today, notice, &notice.text, cx);
     let title = div().text_strong(&style).line_clamp(2).text_ellipsis().child(notice.title.clone());
     let text = div().text_note(&style).text_color(color).line_clamp(3).text_ellipsis().child(text);
-    let said = div().flex().flex_1().min_h_0().gap(px(12.)).child(tile_picture(sign_of(today, notice, cx)));
-    let said = said.child(div().flex_1().min_w_0().child(title).child(text));
+    let picture = tile_picture(sign_of(notice, cx));
+    // As high as the picture, so that both are on one line.
+    let cross = div().flex().flex_none().items_center().h(TILE_PICTURE).mr(-AROUND_CROSS).child(cross(today, notice));
+    let said = div().flex().flex_1().min_h_0().gap(px(12.)).child(picture);
+    let said = said.child(div().flex_1().min_w_0().child(title).child(text)).child(cross);
     let buttons = (!notice.presses.is_empty()).then(|| presses(today, notice, 3));
     let all = div().flex().flex_col().flex_1().min_h_0().gap(px(8.)).child(said).children(buttons);
     leads_on(all, today, notice).into_any_element()
@@ -55,9 +56,8 @@ pub fn danger<V>(today: &Entity<Today>, notice: &Notice, radius: Pixels, cx: &mu
     let draw = |cx: &mut Context<V>| {
         let style = cx.style();
         let (text, _) = text_of(today, notice, &notice.text, cx);
-        let buttons = presses(today, notice, 2).into_any_element();
-        let row =
-            tile_row(sign_of(today, notice, cx), notice.title.clone(), text, style.colors.text, Some(buttons), cx);
+        let end = ends(today, notice, 2);
+        let row = tile_row(sign_of(notice, cx), notice.title.clone(), text, style.colors.text, Some(end), cx);
         leads_on(row.min_h(high(DANGER)).px(px(16.)).rounded(radius).bg(red), today, notice)
     };
     over_photo(cx, draw).into_any_element()
@@ -91,36 +91,34 @@ fn group_of(notice: &Notice) -> SharedString {
     format!("of-{}", notice.id).into()
 }
 
-/// Its picture. Under the pointer there is a small cross at its corner, which dismisses it.
-fn sign_of(today: &Entity<Today>, notice: &Notice, cx: &App) -> Div {
-    const CROSS: Pixels = px(18.);
-    let style = cx.style();
-    let light = style.colors.text;
-    let ink = if style.dark || style.on_photo { gpui_kit::black() } else { gpui_kit::white() };
-    let wave_off = choose(today, notice);
-    let cross = div()
-        .id(SharedString::from(format!("dismiss-{}", notice.id)))
-        .role(gpui_kit::Role::Button)
-        .aria_label("Dismiss")
-        .tooltip(|window, cx| Tooltip::new("Dismiss").build(window, cx))
-        .absolute()
-        .top(px(-7.))
-        .left(px(-7.))
-        .size(CROSS)
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(light)
+fn sign_of(notice: &Notice, cx: &App) -> Picture {
+    Picture::new(&notice.icon).size(px(26.)).grey(cx.style().on_photo)
+}
+
+/// How far the sign in the cross is from its edge. At the end of a line it ends where the words above it do.
+const AROUND_CROSS: Pixels = px(8.);
+
+/// What stands at the end of its row: what can be done about it, and before that the cross.
+fn ends(today: &Entity<Today>, notice: &Notice, most: usize) -> AnyElement {
+    let buttons = (!notice.presses.is_empty()).then(|| presses(today, notice, most));
+    let cross = cross(today, notice).when(buttons.is_none(), |this| this.mr(-AROUND_CROSS));
+    div().flex().flex_none().items_center().gap(px(6.)).child(cross).children(buttons).into_any_element()
+}
+
+/// Dismisses it. It only shows under the pointer, but always has its place, so that nothing moves.
+fn cross(today: &Entity<Today>, notice: &Notice) -> Div {
+    let dismiss = choose(today, notice);
+    let id = SharedString::from(format!("dismiss-{}", notice.id));
+    let cross = Button::icon_only(id, Icon::Close, "Dismiss").small().on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        dismiss(0, window, cx);
+    });
+    div()
+        .flex_none()
         .opacity(0.)
         .group_hover(group_of(notice), |this| this.opacity(1.))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            wave_off(0, window, cx);
-        })
-        .child(Icon::Close.size(px(10.)).text_color(ink));
-    div().relative().child(Picture::new(&notice.icon).size(px(26.)).grey(style.on_photo)).child(cross)
+        .child(cross)
 }
 
 /// What one part of the hub noticed, for the page of that part. `part` is the start of the ids, such as `contacts`.

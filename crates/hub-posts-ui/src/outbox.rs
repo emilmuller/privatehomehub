@@ -373,7 +373,7 @@ impl Outbox {
         let (id, photos, session) = (Some(id), ids(&shots), Account::session(cx));
         Some(match note {
             Some(NewLook { color, stays }) => {
-                let new = NewNote { id, text, photos, color: Some(color), stays };
+                let new = NewNote { id, text, photos, color: Some(color), stays, at: None };
                 online(cx, async move { session.write_note(&new).await })
             }
             None => {
