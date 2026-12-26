@@ -4,7 +4,7 @@
 //! everything, [`front`] what the weather is like at the moment that [`time`] says, and [`week`] and [`strip`] are the
 //! days and the hours to go to another one. [`lines`] is what all charts draw alike. [`notes`] are the warnings and the rain of the next minutes. [`table`] has all
 //! of it in numbers, [`weeks`] what is known about three weeks, and [`on_home`](mod@on_home) the few that
-//! Home shows.
+//! Home and the widget on the desktop show.
 
 mod front;
 mod lines;
@@ -26,7 +26,7 @@ use std::time::Duration;
 use gpui_kit::{Context, Task};
 use hub_app::Section;
 use hub_ui::Icon;
-pub use on_home::on_home;
+pub use on_home::{on_home, widget};
 pub use words::{icon, warmth};
 
 /// What the hub says when there is a new forecast, or home is somewhere else, or somebody changed a calendar.

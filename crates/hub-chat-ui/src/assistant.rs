@@ -291,6 +291,15 @@ impl Assistant {
         first(ConversationState::Waiting).or_else(|| first(ConversationState::Working))
     }
 
+    /// The chats with a question or an answer that nobody has seen, newest first.
+    pub(crate) fn waiting(&self) -> impl Iterator<Item = &Conversation> {
+        let waits = |chat: &&Conversation| {
+            let asks = chat.state == ConversationState::Waiting;
+            chat.kind == ConversationKind::Chat && !chat.archived && (asks || self.unseen.contains(&chat.id))
+        };
+        self.conversations().iter().filter(waits)
+    }
+
     // Who looks
 
     /// A page in this window. What it returns is where the page writes down what is in view.

@@ -3,6 +3,7 @@
 //! - [`install_app`] puts the app onto this computer. The file that people download, see `hub-installer`, unpacks the app
 //!   and lets it do this.
 //! - [`set_up_hub`] puts a hub onto this computer, or onto another one in the same network, such as a Raspberry Pi.
+//! - [`keep_parts`] puts every part of the app into the Start menu, as an app of its own.
 //! - [`take_away`] removes all programs from this computer.
 //!
 //! Nothing here needs an administrator. Everything goes into the folders of whoever does it, so the programs can also
@@ -15,12 +16,14 @@ mod app;
 mod hub;
 #[cfg(windows)]
 mod opens;
+mod parts;
 mod ssh;
 #[cfg(windows)]
 mod windows;
 
 pub use app::{has_hub, has_packages, install_app, is_installed, keep_entry, newer_app, take_away};
 pub use hub::{Done, Place, Stage, has_hub_for_here, has_hub_for_others, set_up_hub, sleeps, wake};
+pub use parts::{Part, keep_parts};
 pub use ssh::{Computer, host, likely_computer};
 
 /// A kind of link or file that the app can open for other programs.
@@ -81,6 +84,17 @@ pub fn set_send_to(
         opens::set_send_to(on.then_some((app.as_path(), id)))?;
     }
     Ok(())
+}
+
+/// What people see in the Start menu and in the settings of the system.
+fn name() -> &'static str {
+    if hub_keeper::is_tryout() { "Private Home Hub (test)" } else { "Private Home Hub" }
+}
+
+/// What Windows calls the hub when it starts it, and where it keeps what it knows about the programs.
+#[cfg(windows)]
+fn key() -> &'static str {
+    if hub_keeper::is_tryout() { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
 }
 
 /// For programs without a black window of their own.

@@ -47,6 +47,8 @@ pub struct Composer {
     trouble: Option<SharedString>,
     /// The AI is busy, so the button stops it as long as nothing is written.
     pub is_working: bool,
+    /// It is all that a small window has, which looks like a field then.
+    pub is_bare: bool,
     /// The AI asked something, and what is written here is the answer.
     pub is_answering: bool,
     /// Where the AI may work.
@@ -93,13 +95,15 @@ pub const WIDEST: f32 = WIDTH + 24.;
 const LARGEST_FILE: u64 = 16 << 20;
 
 /// Half as high as the field with one line, so that its ends are round.
-const RADIUS: Pixels = px(25.);
+const RADIUS: Pixels = px(ROUND);
+pub(crate) const ROUND: f32 = 25.;
 
 impl Composer {
-    pub fn new(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// It gets higher with what somebody writes, up to so many lines.
+    pub fn new(place: Place, lines: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let begun = half_written(&place.name, cx).unwrap_or_default();
         let text = cx.new(|cx| {
-            let mut text = TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true);
+            let mut text = TextareaState::new(window, cx).auto_grow(1, lines).submit_on_enter(true);
             go_on_with(begun, &mut text, window, cx);
             text
         });
@@ -125,6 +129,7 @@ impl Composer {
             trouble: None,
             is_working: false,
             is_answering: false,
+            is_bare: false,
             computer: None,
             place,
             aside: HashMap::new(),
@@ -798,6 +803,7 @@ impl Render for Composer {
         let c = &style.colors;
         let is_empty = self.is_empty(cx);
         let focused = self.text.focus_handle(cx).is_focused(window);
+        let bare = transition("bare", if self.is_bare { 1.0_f32 } else { 0. }, quick(), window, cx);
         let lit = transition("lit", if focused { 1.0_f32 } else { 0. }, quick(), window, cx);
         let hint: SharedString = match (self.is_answering, self.is_working) {
             (true, _) => "Your answer".into(),
@@ -860,7 +866,7 @@ impl Render for Composer {
             .max_w(px(WIDEST))
             .rounded(RADIUS)
             .children(self.light(window, cx))
-            .child(well(RADIUS, lit))
+            .child(div().absolute().inset_0().opacity(1. - bare).child(well(RADIUS, lit)))
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -878,6 +884,8 @@ impl Render for Composer {
             .capture_action(cx.listener(|this, _: &Escape, _, cx| {
                 if let Some(start) = this.offers(cx).map(|mention| mention.range.start) {
                     (this.mention, this.left_alone) = (None, Some(start));
+                    // It closes only that, and not the window as well.
+                    cx.stop_propagation();
                 }
             }))
             .children(self.mention.as_ref().and_then(|mention| mention.list(top, cx)))

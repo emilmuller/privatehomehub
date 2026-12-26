@@ -90,6 +90,8 @@ mod spring;
 mod style;
 mod system;
 mod taskbar;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such a taskbar"))]
+mod taskbar_field;
 mod theme_preview;
 mod tick;
 mod travel;
@@ -146,10 +148,10 @@ pub use glide::{glides, takes_steps};
 pub use ground::{ground, ground_for};
 pub use halo::halo;
 pub use home_tile::{
-    HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_picture,
-    tile_row, tile_words,
+    HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_number,
+    tile_picture, tile_row, tile_words,
 };
-pub use icon::{Assets, Icon, logo};
+pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use icon_tile::icon_tile;
 pub use in_front::in_front;
@@ -196,6 +198,7 @@ pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,
 };
+pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
 pub use theme_preview::ThemePreview;
 pub use tick::Tick;
 pub use travel::{Travels, travels};
@@ -207,7 +210,7 @@ pub use window::{
     see_through, set_title, take_clicks_in, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in, window_line};
-pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
+pub use window_icon::{IconFile, icon_png, keep_icon_file, set_window_face, set_window_icon};
 
 use gpui_kit::App;
 

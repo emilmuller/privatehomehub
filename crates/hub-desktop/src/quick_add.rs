@@ -13,7 +13,7 @@ use hub_app::{Account, half_written, keep_half_written};
 use hub_calendar_ui::{Quick, QuickEvent, fill_in};
 use hub_ui::{ActiveStyle, Button, Follows, Icon, Style, StyledText, high, progress_ring, region, smooth};
 
-use crate::{desk, floating};
+use crate::{assistant_panel, desk, floating};
 
 actions!(quick_add, [Take, Leave, NextCalendar, LastCalendar]);
 
@@ -112,8 +112,7 @@ impl QuickAdd {
         match self.question(cx) {
             Some(question) => {
                 keep_half_written(KIND, "", cx);
-                floating::close(KIND, window, cx);
-                hub_chat_ui::ask(question, cx);
+                assistant_panel::answer(question, KIND, cx);
             }
             None => self.quick.update(cx, |quick, cx| quick.add(window, cx)),
         }
@@ -180,7 +179,7 @@ impl Render for QuickAdd {
             .aria_label("Add an event or a task")
             .px(px(0.))
             .letters(style.metrics.subtitle);
-        let card = floating::card(size(WIDTH, HEIGHT), cx)
+        floating::card(size(WIDTH, HEIGHT), cx)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Take, window, cx| this.take(window, cx)))
             .on_action(cx.listener(|this, _: &Leave, window, cx| this.leave(window, cx)))
@@ -210,7 +209,6 @@ impl Render for QuickAdd {
                     .min_h_0()
                     .overflow_hidden()
                     .child(smooth("below").child(div().p(px(16.)).child(self.below(cx)))),
-            );
-        floating::around(KIND, card, cx)
+            )
     }
 }
