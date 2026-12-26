@@ -374,7 +374,7 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `PlaceSearch` finds a place on the map, and `SavedPlaces` offers those that are saved already below any field that asks for one.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
-`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, what the app was busy with, and what happened around that (`watch` in `hub-ui`). On Windows it also names the functions that the app was in, including those of Windows and the graphics driver. `hub_ui::mark` adds a line of your own.
+`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, what the app was busy with, and what happened around that (`watch` in `hub-ui`). On Windows it also names the functions that the app was in, including those of Windows and the graphics driver. While something moves, there is a line for each second: how long a picture of the window takes, in which parts, how long it is from one to the next, and how long the graphics card works on it. `hub_ui::mark` adds a line of your own. On Windows, `HUB_CARD=intel` draws with the graphics card that has that in its name, and `HUB_CARD=none` without any, to see how the app runs on a weaker computer.
 
 ### What makes a page clear
 
@@ -567,6 +567,8 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 - What turns or pulses for as long as something takes is an SVG with a `TimedTransformation`. The graphics card moves it, and nothing around it is drawn again.
 - Pictures that change all the time, such as a video, are a `hub_ui::MovingPicture`. On Windows, a new one only joins the last frame of the window. A `Live` goes further: the scene is drawn with Direct3D 12 into textures that the window has as well, so no picture goes through the memory of the computer. `vendor/gpui-fast-d3d11` has what gpui lacks for both, see `CHANGES.md` there.
+- Views that don't change keep what they drew last, also while something is dragged (`vendor/gpui-fast`). So whoever moves something gives it a view of its own, and calls `cx.notify()` only when something is different.
+- What costs a lot to draw asks `hub_ui::effects(window, cx)` first: `All`, `Reduced` or `Off`. The app starts with everything and measures how long the graphics card works on each frame. If that is too long for the screen, it leaves out one step, notes it for the next start, and tries again later, because another program may have needed the graphics card. Settings > Appearance says what it found out, and people can choose for themselves. Without a graphics card it is `Off`.
 
 **Without a window** the app goes on, so that reminders and messages still come. On Windows there is an icon by the clock (`tray.rs`), on a Mac the Dock. On Linux the app ends with its last window. Opening the app again shows the one that runs (`single.rs`). Whoever wants that can let it start with the computer (`start_by_itself.rs`, off until somebody switches it on): with `--quiet` it opens no window, lets the only person in who stays signed in on this computer, keeps trying until the hub answers, and brings their windows back when they open it. What came in while the computer was off is one notification then.
 
