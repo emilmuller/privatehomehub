@@ -13,6 +13,5 @@ pub use assistants::{
 };
 pub use people::{Writer, cut_off, first_name, names_in, others, silence};
 pub use rows::{
-    QUICK, Row, SAME_BREATH, Said, call_in_words, find, in_short, is_only_emoji, is_same_day, last_words, rows,
-    same_memos, writer_of,
+    QUICK, Row, SAME_BREATH, Said, call_in_words, find, in_short, is_same_day, last_words, rows, same_memos, writer_of,
 };

@@ -85,7 +85,7 @@ pub fn pull_edge(
         .group_hover(group.clone(), |this| this.bg(accent.opacity(0.7)));
     let let_go = |window: &mut Window, cx: &mut App| {
         if cx.default_global::<Pulls>().held.take().is_some() {
-            window.refresh();
+            window.draw_changed();
         }
     };
     let (taken, moved) = (id.clone(), id.clone());
@@ -105,7 +105,7 @@ pub fn pull_edge(
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             let held = Held { edge: taken.clone(), at: event.position.x, width };
             cx.default_global::<Pulls>().held = Some(held);
-            window.refresh();
+            window.draw_changed();
         })
         .on_mouse_up(MouseButton::Left, move |_, window, cx| let_go(window, cx))
         .on_mouse_up_out(MouseButton::Left, move |_, window, cx| let_go(window, cx))
@@ -119,14 +119,14 @@ pub fn pull_edge(
             let wanted = wanted(held, event.event.position.x, stands);
             pulls.count += 1;
             on_pull(Some(wanted), window, cx);
-            window.refresh();
+            window.draw_changed();
         })
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
             if event.click_count() == 2 {
                 cx.default_global::<Pulls>().count += 1;
                 back(None, window, cx);
-                window.refresh();
+                window.draw_changed();
             }
         })
 }

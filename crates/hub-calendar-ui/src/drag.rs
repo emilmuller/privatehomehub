@@ -190,9 +190,23 @@ pub fn grab_in_days(first: Date, drawn_from: Date, x: Pixels, day_width: f32) ->
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
-    use crate::next::tests::event;
+
+    /// Something in Paris from one moment to another.
+    pub fn event(start: &str, end: &str) -> Occurrence {
+        let there = |moment: &str| {
+            let zone = TimeZone::get("Europe/Paris").unwrap();
+            zone.to_datetime(moment.parse().unwrap())
+        };
+        let when =
+            When::Times { start: there(start), end: there(end), time_zone: "Europe/Paris".into(), end_time_zone: None };
+        let event = serde_json::json!({
+            "calendar": uuid::Uuid::nil(), "event": null, "title": "Dentist", "when": when, "starts_at": start,
+            "ends_at": end, "busy": true, "status": "confirmed",
+        });
+        serde_json::from_value(event).unwrap()
+    }
 
     #[test]
     fn stays_where_it_was_grabbed() {

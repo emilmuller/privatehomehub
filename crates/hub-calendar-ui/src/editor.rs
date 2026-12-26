@@ -9,6 +9,10 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice, StyledText, Tone,
     close_dialog, date_state, dialog_buttons, dialog_content, high, open_beside, smooth, switch,
 };
+use hub_views::calendar::{
+    guests::Shape,
+    reminders::{DAY_REMINDERS, REMINDERS},
+};
 use jiff::{
     ToSpan, ZonedDateTime,
     civil::{Date, DateTime},
@@ -18,33 +22,10 @@ use uuid::Uuid;
 use crate::{
     details::{Details, which},
     guests,
-    inviting::{self, Inviting, Shape},
-    open::find_first,
+    inviting::{self, Inviting},
     page::{Known, undoable},
     tint::Tint,
 };
-
-/// An event with nothing but a time.
-pub fn empty(calendar: Uuid, when: When) -> EventDetails {
-    let reminders = if matches!(when, When::Times { .. }) { vec![30] } else { vec![] };
-    EventDetails {
-        calendar,
-        title: String::new(),
-        when,
-        repeat: None,
-        location: String::new(),
-        notes: String::new(),
-        color: None,
-        icon: None,
-        busy: true,
-        status: EventStatus::Confirmed,
-        reminders,
-        people: vec![],
-        guests: Some(vec![]),
-        about: vec![],
-        meeting: None,
-    }
-}
 
 /// The form for an event, new or not.
 pub struct Editor {
@@ -73,24 +54,6 @@ pub struct Editor {
     trouble: Option<SharedString>,
 }
 
-const REMINDERS: [(&str, Option<i32>); 7] = [
-    ("No reminder", None),
-    ("When it starts", Some(0)),
-    ("10 minutes before", Some(10)),
-    ("30 minutes before", Some(30)),
-    ("1 hour before", Some(60)),
-    ("1 day before", Some(24 * 60)),
-    ("1 week before", Some(7 * 24 * 60)),
-];
-/// Whole days start at midnight.
-const DAY_REMINDERS: [(&str, Option<i32>); 5] = [
-    ("No reminder", None),
-    ("On the day at 9:00", Some(-9 * 60)),
-    ("The day before at 9:00", Some(15 * 60)),
-    ("The day before at 18:00", Some(6 * 60)),
-    ("1 week before", Some(7 * 24 * 60 - 9 * 60)),
-];
-
 /// What a calendar is called where those of the home, of a group and of one person are in the same list. They can have the
 /// same name, such as To-do.
 pub fn name_in_list(calendar: &Calendar, cx: &App) -> String {
@@ -108,21 +71,6 @@ pub fn name_in_list(calendar: &Calendar, cx: &App) -> String {
 /// A calendar in a list to choose from, with whoever else can see it.
 pub fn as_option(calendar: &Calendar, cx: &App) -> hub_ui::Picked {
     hub_ui::Picked::from(name_in_list(calendar, cx)).color(Tint::of(&calendar.details.color, &cx.style()).plain)
-}
-
-/// Such as `30 minutes before`. Other calendar programs know more kinds than the form has.
-pub fn reminder(minutes: i32, whole_days: bool) -> String {
-    let known: &[(&str, Option<i32>)] = if whole_days { &DAY_REMINDERS } else { &REMINDERS };
-    if let Some((name, _)) = known.iter().find(|(_, known)| *known == Some(minutes)) {
-        return (*name).into();
-    }
-    let side = if minutes < 0 { "after it starts" } else { "before" };
-    let (count, unit) = match minutes.abs() {
-        minutes if minutes % (24 * 60) == 0 => (minutes / (24 * 60), "day"),
-        minutes if minutes % 60 == 0 => (minutes / 60, "hour"),
-        minutes => (minutes, "minute"),
-    };
-    format!("{count} {unit}{} {side}", if count == 1 { "" } else { "s" })
 }
 
 impl Editor {
@@ -207,7 +155,7 @@ impl Editor {
         let editor = cx.weak_entity();
         let there = move |cx: &App| editor.upgrade().map(|editor| editor.read(cx).invited()).unwrap_or_default();
         let button = || Button::new("add-person", "Add a person").icon(Icon::Add).kind(Kind::Subtle);
-        let add_who = cx.new(|cx| AddWho::new(button, Anchor::BottomLeft, there, window, cx));
+        let add_who = cx.new(|cx| AddWho::new(button, Anchor::BottomCenter, there, window, cx));
         cx.subscribe(&add_who, |this, _, WhoPicked(known), cx| {
             match known.contact {
                 Some(audience) => {
@@ -442,7 +390,7 @@ impl Editor {
             events.push(saved.id);
             // Whoever adds a meeting wants to send somebody its link, which is in the details of the event.
             let with_meeting = match is_new_meeting {
-                true => find_first(&session, saved.id, day, 1).await.ok().flatten(),
+                true => session.first_of(saved.id, day, 1).await.ok().flatten(),
                 false => None,
             };
             Ok::<_, hub_client::Error>((with_meeting, events))

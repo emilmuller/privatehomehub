@@ -11,6 +11,8 @@ use hub_protocol::{
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling, SetHandling},
     },
+    changes::DeletedBy,
+    data::ChatCopy,
     notices::Thing,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
@@ -137,6 +139,21 @@ impl Ai {
         self.get("/conversations").await
     }
 
+    /// All that somebody may want to keep, the oldest first, without helpers.
+    pub async fn all_conversations(&self) -> Result<Vec<Conversation>, Error> {
+        self.get("/conversations/all").await
+    }
+
+    /// Everything in a chat, for another hub.
+    pub async fn copy_conversation(&self, id: Uuid) -> Result<ChatCopy, Error> {
+        self.get(&format!("/conversations/{id}/copy")).await
+    }
+
+    /// Whether the chat was new here.
+    pub async fn bring_conversation(&self, copy: &ChatCopy) -> Result<bool, Error> {
+        self.post("/conversations/bring", copy).await
+    }
+
     pub async fn conversation(&self, id: Uuid) -> Result<ConversationDetails, Error> {
         self.get(&format!("/conversations/{id}")).await
     }
@@ -218,7 +235,8 @@ impl Ai {
         self.with(Method::PATCH, &format!("/conversations/{id}"), change).await
     }
 
-    pub async fn delete(&self, id: Uuid) -> Result<(), Error> {
+    /// Undoing the change that comes back restores it.
+    pub async fn delete(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/conversations/{id}"), &()).await
     }
 
@@ -252,7 +270,8 @@ impl Ai {
     }
 
     /// Its conversations stay, and so does everything that belonged to it.
-    pub async fn remove_project(&self, id: Uuid) -> Result<(), Error> {
+    /// Undoing the change that comes back restores it.
+    pub async fn remove_project(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/projects/{id}"), &()).await
     }
 

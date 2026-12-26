@@ -382,11 +382,14 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("Decide whether there is one thing it should") {
         return ideas::noticed(&question);
     }
+    if is_told("Decide whether something follows from it") {
+        return ideas::follows(&question);
+    }
     if is_told("# Nobody has asked for this") {
         return ideas::look_into(&question, turn, is_told("You may also act here"));
     }
-    if is_told("They want it. You can do everything") {
-        return ideas::wanted(turn);
+    if messages.iter().any(|message| text(message).contains("They want it. You can do everything")) {
+        return ideas::wanted(turn, about("oat milk"));
     }
     if is_told("Here you set up a task") {
         return tasks::set_up(&question, turn);
@@ -700,7 +703,7 @@ fn game_nights() -> Build {
              references people on delete set null, played date not null default current_date)",
             "comment on table games is 'Games the family has played, and who won.'",
             "insert into games (name, winner, played) select game, (select id from people join entities e using (id) \
-             where e.name like who || '%' limit 1), current_date - days from (values ('Yahtzee', 'Emma', 1), \
+             order by e.name like who || '%' desc, md5(e.name || days) limit 1), current_date - days from (values ('Yahtzee', 'Emma', 1), \
              ('Memory', 'Leo', 1), ('Chess', 'Bob', 6), ('Ludo', 'Leo', 8), ('Scrabble', 'Rose', 13), \
              ('Yahtzee', 'Alice', 15), ('Memory', 'Leo', 20)) played (game, who, days) \
              where not exists (select from games)",

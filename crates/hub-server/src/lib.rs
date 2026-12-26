@@ -10,6 +10,7 @@ mod away;
 mod circles;
 mod config;
 mod control;
+mod data;
 mod databases;
 mod diary;
 mod emergency;
@@ -42,12 +43,12 @@ use axum_server::{Handle, tls_rustls::RustlsConfig};
 use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
-use hub_agent::{Agents, Arrival, AskError, Occasion};
+use hub_agent::{Agents, Arrival, AskError, Heard, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_calendar::{Calendars, Viewer};
-use hub_changes::History;
+use hub_changes::{Deleted, History};
 use hub_chat_ai::ChatAi;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
@@ -228,6 +229,7 @@ impl Hub {
                 folder: models.clone(),
                 search: !config.no_photo_search,
                 read: !config.no_photo_reading,
+                hear: !config.no_transcription,
             },
             index.clone(),
             live.clone(),
@@ -453,8 +455,10 @@ impl Hub {
                     })
                 }
             }),
+            tell: tell_the_assistant(agents.clone()),
         })
         .await?;
+        wikis.add_topics(Arc::new(posts.clone()));
         index.add(Arc::new(files.clone()));
         index.add(Arc::new(posts.clone()));
         let calls = messages.clone();
@@ -505,6 +509,7 @@ impl Hub {
         notices.add(papers.clone());
         notices.add(mail.clone());
         notices.add(contacts.clone());
+        notices.add(wikis.clone());
         notices.add(plugins.clone());
         notices.add(weather.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
@@ -613,7 +618,12 @@ impl Hub {
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
-                vec![Arc::new(agents.clone())],
+                vec![
+                    Arc::new(agents.clone()),
+                    Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
+                ],
             ),
             screens: screens.clone(),
             agents: agents.clone(),
@@ -648,9 +658,9 @@ impl Hub {
             about,
         };
         let (between_homes, about_this_hub) = app::between_homes(&app);
-        let between_homes = match config.between_homes {
-            Some(put_in_front) => put_in_front(between_homes),
-            None => between_homes,
+        let (between_homes, about_this_hub) = match config.between_homes {
+            Some(change) => change(between_homes, about_this_hub),
+            None => (between_homes, about_this_hub),
         };
         let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);
@@ -948,6 +958,26 @@ impl hub_mail::Handler for MailHandler {
             Ok(self.wikis.of(Audience::Private, user, person).await?.drop_topic(&topic).await?)
         })
     }
+}
+
+/// Lets the AI of the household read what somebody writes for everyone at home.
+fn tell_the_assistant(agents: Agents) -> Box<dyn Fn(hub_posts::News) + Send + Sync> {
+    Box::new(move |news| {
+        let agents = agents.clone();
+        tokio::spawn(async move {
+            let heard = match news {
+                hub_posts::News::Written { id, is_note, by, text } => {
+                    let thing = Thing::new(ThingKind::Post, id);
+                    let kind = if is_note { "note" } else { "post" };
+                    agents.heard(&Heard { thing, kind, topic: Topic::posts(), by, text }).await
+                }
+                hub_posts::News::Over(id) => agents.is_over(&Thing::new(ThingKind::Post, id)).await,
+            };
+            if let Err(error) = heard {
+                tracing::warn!("The AI could not read what somebody has written: {error:#}");
+            }
+        });
+    })
 }
 
 fn person(vault: Vault) -> Box<hub_mail::AskPerson> {

@@ -24,7 +24,12 @@ pub fn size(bytes: i64) -> String {
 
 /// How long a video is, the way players write it.
 pub fn length(seconds: f32) -> String {
-    let whole = seconds.round().max(1.) as u64;
+    playback_time(seconds.round().max(1.))
+}
+
+/// A moment in a video or a recording, such as `0:00` for its start.
+pub fn playback_time(seconds: f32) -> String {
+    let whole = seconds as u64;
     let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
     if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }

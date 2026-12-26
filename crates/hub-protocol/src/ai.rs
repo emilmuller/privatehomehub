@@ -21,7 +21,12 @@ use self::{
     record::Record,
 };
 use crate::{
-    Audience, access::Saved, activity::Sent, changes::ChangedThing, known_look::from_elsewhere, notices::Notice,
+    Audience,
+    access::Saved,
+    activity::Sent,
+    changes::ChangedThing,
+    known_look::from_elsewhere,
+    notices::{Notice, Thing},
     screens::Look,
 };
 
@@ -597,6 +602,9 @@ pub struct Idea {
     pub saved: Vec<Saved>,
     /// None as long as it is open.
     pub outcome: Option<IdeaOutcome>,
+    /// What somebody wrote that it follows from, such as a note on the wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Thing>,
     pub at: Timestamp,
 }
 
@@ -1114,8 +1122,14 @@ pub enum WaitsFor {
     /// The AI wants to do something that somebody has to allow.
     Approval {
         question: String,
-        /// Exactly what would happen, such as the file it would write.
+        /// What would happen, in words that everybody understands, or the command that it would run.
         details: String,
+        /// What would be different in the databases, and who could see it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<Box<Preview>>,
+        /// Exactly what would run, for those who want to know.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        code: String,
         /// Whether [`Answer::AllowAlways`] is possible.
         can_always: bool,
         /// What that would allow, when it is not obvious.
@@ -1180,6 +1194,21 @@ pub enum WaitsFor {
     },
     /// That computer has to do it.
     Computer { device_id: Uuid },
+}
+
+impl WaitsFor {
+    /// What it asks somebody. Nothing if it only waits for a computer.
+    pub fn asks(&self) -> Option<&str> {
+        match self {
+            Self::Approval { question: asks, .. }
+            | Self::Question { question: asks, .. }
+            | Self::WhoSees { question: asks, .. }
+            | Self::Preview { summary: asks, .. }
+            | Self::Folder { question: asks, .. }
+            | Self::TakeOver { what: asks, .. } => Some(asks),
+            Self::Computer { .. } => None,
+        }
+    }
 }
 
 /// People at home who may see something.

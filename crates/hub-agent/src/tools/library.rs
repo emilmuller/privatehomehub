@@ -321,8 +321,7 @@ async fn before_sharing(work: &Work, files: &[File], to: &Spot) -> Result<Option
         keys: vec![format!("files:{}", to.key(account))],
         question: format!("Share {} with {}?", many(news.len(), "file"), to.who(account).await?),
         details: listed(news),
-        can_always: false,
-        always: None,
+        ..Request::default()
     }))
 }
 

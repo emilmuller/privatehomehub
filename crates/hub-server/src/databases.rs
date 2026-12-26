@@ -183,8 +183,8 @@ impl Databases {
         hub_day::furnish(home.clone(), Audience::Home).await?;
         hub_projects::furnish(home.clone()).await?;
         let circles = Circles::open(circles.pool(admin), live.clone()).await?;
-        let pools =
-            [files, messages, sources, homes, posts, plugins, wiki, contacts, libraries].map(|database| database.pool(admin));
+        let pools = [files, messages, sources, homes, posts, plugins, wiki, contacts, libraries]
+            .map(|database| database.pool(admin));
         Ok((vault, home, restore_points, circles, pools))
     }
 

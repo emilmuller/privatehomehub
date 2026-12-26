@@ -35,12 +35,14 @@ const IN_A_LINK: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(
 
 impl Export<'_> {
     /// Every page as Markdown, with an index. `notes` are files that are there already.
-    pub async fn wiki(&mut self, to: &Path, notes: &[Place]) -> Result<(), Error> {
+    /// Returns the pages as the hub knows them.
+    pub async fn wiki(&mut self, to: &Path, notes: &[Place]) -> Result<Vec<WikiPage>, Error> {
         let mut cards = self.session.wiki().await?;
         cards.retain(|card| card.of != Audience::Home || self.wanted.shared);
         if cards.is_empty() && notes.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
+        let mut pages = Vec::new();
         let places = Places::new(&cards, &self.tops().await?, notes);
         for (done, card) in cards.iter().enumerate() {
             self.tell(Part::Wiki, done, cards.len());
@@ -48,8 +50,10 @@ impl Export<'_> {
             if let Some(place) = places.of(card.of, card.id) {
                 self.write(to.join(place.path()), markdown(&page, place, &places)).await?;
             }
+            pages.push(page);
         }
-        self.write(to.join(RESERVED[0]), index(&cards, &places, notes)).await
+        self.write(to.join(RESERVED[0]), index(&cards, &places, notes)).await?;
+        Ok(pages)
     }
 
     /// What the assistant noted down for the pages of the wiki. Says where the files are.

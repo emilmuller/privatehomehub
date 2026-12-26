@@ -122,7 +122,7 @@ impl RenderOnce for Field {
         let state = self.state.clone();
         let id = ElementId::from(("field", self.state.entity_id()));
         let line = if failed { c.critical } else { c.accent };
-        let on_glass = is_search || self.in_toolbar;
+        let on_glass = (is_search || self.in_toolbar) && !style.on_glass;
         let (rest, lit) = match on_glass {
             // The glass is its ground.
             true => ((transparent_black(), transparent_black()), (transparent_black(), line)),

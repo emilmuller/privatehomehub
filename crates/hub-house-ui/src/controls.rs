@@ -8,15 +8,16 @@ use hub_client::protocol::house::{Command, Device, DeviceKind};
 use hub_colors::Hue;
 use hub_ui::{
     ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Segmented, Slider, StyledText, Swatch, Swatches, Tone,
-    open_beside, smooth, switch,
+    open_beside, region, smooth, switch,
 };
+use hub_views::house::{self, step};
 use uuid::Uuid;
 
 use crate::{
     dial::Dial,
+    signs,
     state::{House, act},
-    tile::{menu, step},
-    words,
+    tile::menu,
 };
 
 /// Colors that lamps look good in.
@@ -70,7 +71,7 @@ fn light(device: &Device) -> Vec<AnyElement> {
     if device.can("warmth") && coolest > warmest {
         let share = details.warmth.map_or(0.3, |warmth| (warmth - warmest) / (coolest - warmest)) as f32;
         let colors =
-            (0..=4).map(|part| words::white_of(warmest + (coolest - warmest) * f64::from(part) / 4.)).collect();
+            (0..=4).map(|part| signs::white_of(warmest + (coolest - warmest) * f64::from(part) / 4.)).collect();
         // Nobody sees a difference of less than fifty.
         let to = move |share: f32| {
             let kelvin = warmest + (coolest - warmest) * f64::from(share);
@@ -84,7 +85,7 @@ fn light(device: &Device) -> Vec<AnyElement> {
         parts.push(warmth.into_any_element());
     }
     if device.can("color") {
-        let hue = details.color.as_ref().map(|_| words::glow(device).h);
+        let hue = details.color.as_ref().map(|_| signs::glow(device).h);
         let rainbow = (0..=12).map(|part| hsla(part as f32 / 12., 0.9, 0.62, 1.)).collect();
         let to = |share: f32| Command::to("color", code(hsla(share.min(0.999), 1., 0.6, 1.)));
         parts.push(
@@ -116,7 +117,7 @@ fn target(device: &Device, cx: &App) -> Option<AnyElement> {
             .on_click(move |_, window, cx| act(&of, step(&of, turns), window, cx))
     };
     let (less, more) = (stepper("less", "minus", "Decrease", -1.), stepper("more", "add", "Increase", 1.));
-    let big = words::measure(target, unit);
+    let big = house::measure(target, unit, region());
     // The nearest step to wherever somebody points.
     let nearest = {
         let of = device.clone();
@@ -130,9 +131,13 @@ fn target(device: &Device, cx: &App) -> Option<AnyElement> {
             most,
             target,
             value: device.value,
-            color: if device.is_on == Some(false) { style.colors.text_tertiary } else { words::tint(device, &style) },
+            color: if device.is_on == Some(false) { style.colors.text_tertiary } else { signs::tint(device, &style) },
             big: big.into(),
-            small: device.value.map(|value| format!("{} now", words::measure(value, unit))).unwrap_or_default().into(),
+            small: device
+                .value
+                .map(|value| format!("{} now", house::measure(value, unit, region())))
+                .unwrap_or_default()
+                .into(),
             on_turn: std::rc::Rc::new(move |value, window, cx| {
                 let command = nearest(value);
                 if command.to.as_f64() != of.target {
@@ -159,7 +164,7 @@ fn modes(device: &Device) -> Option<AnyElement> {
     if modes.is_empty() || !device.can("mode") {
         return None;
     }
-    let names: Vec<SharedString> = modes.iter().map(|mode| words::plain(mode).into()).collect();
+    let names: Vec<SharedString> = modes.iter().map(|mode| house::plain(mode).into()).collect();
     let now = device.mode.as_ref().and_then(|now| modes.iter().position(|mode| mode == now));
     let of = device.clone();
     let pick = move |index: usize, window: &mut Window, cx: &mut App| {
@@ -212,7 +217,7 @@ impl Render for Controls {
             return div().text_body(&style).text_color(c.text_secondary).child(words);
         };
         let is_on = device.is_on == Some(true);
-        let color = words::tint(&device, &style);
+        let color = signs::tint(&device, &style);
         let sign = div()
             .flex()
             .flex_none()
@@ -224,7 +229,7 @@ impl Render for Controls {
                 true => this.bg(color).text_color(crate::tile::ink_on(color)),
                 false => this.bg(c.subtle_hover).text_color(c.text_secondary),
             })
-            .child(words::icon(&device).size(px(24.)).plain());
+            .child(signs::icon(&device).size(px(24.)).plain());
         let switches = device.can("on") && device.can("off");
         let of = device.clone();
         let power = switches.then(|| {
@@ -235,8 +240,8 @@ impl Render for Controls {
         // The dial says how warm it is.
         let has_dial = device.kind == DeviceKind::Climate && device.can("target") && device.reachable;
         let how = match device.state.as_deref().filter(|_| has_dial) {
-            Some(state) => words::plain(state),
-            None => words::how(&device),
+            Some(state) => house::plain(state),
+            None => house::how(&device, region()),
         };
         let place = device.room.clone().unwrap_or_else(|| "No room".into());
         let heading = div()
@@ -255,7 +260,7 @@ impl Render for Controls {
         let level = device.can("level").then(|| {
             let share = device.level.filter(|_| is_on || device.kind == DeviceKind::Media).unwrap_or(0.);
             let to = |share: f32| Command::to("level", f64::from((share * 100.).round()));
-            let line = Slider::new("level", words::level(device.kind), share as f32 / 100., sends(&device, to));
+            let line = Slider::new("level", house::level(device.kind), share as f32 / 100., sends(&device, to));
             let line = line.words(format!("{}%", share.round()));
             if device.kind == DeviceKind::Light { line.color(color) } else { line }
         });

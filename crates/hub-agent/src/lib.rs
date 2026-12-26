@@ -18,6 +18,7 @@ mod computers;
 mod consents;
 mod context;
 mod deeds;
+mod deleted;
 mod doubts;
 mod engines;
 mod finds;
@@ -35,6 +36,7 @@ mod journal;
 mod knowledge;
 mod mcp;
 mod minutes;
+mod moving;
 mod own;
 mod parcels;
 mod people;
@@ -43,6 +45,7 @@ mod post;
 mod previews;
 mod programs;
 mod projects;
+mod questions;
 mod recorder;
 mod routes;
 mod saved;
@@ -69,6 +72,7 @@ pub use chat::{Kind, Member, OtherAi, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use handling::Arrival;
 pub use happenings::Happening;
+pub use initiative::Heard;
 pub use journal::Occasion;
 pub use mcp::AREA;
 pub use minutes::{Amends, Minute, Shown};
@@ -104,6 +108,7 @@ use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Audience, Device, Era, PersonSummary,
     ai::{Absence, AiChoice, AiMaySee, AiSees, AiTrouble, AiUse},
+    notices::Thing,
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
@@ -471,6 +476,7 @@ impl Agents {
         }));
         finds::add_to(&agents.0.shared.index, &agents);
         ideas::add_to(&agents);
+        questions::add_to(&agents);
         Ok(agents)
     }
 
@@ -716,6 +722,27 @@ impl Agents {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
         let cell = lock(&self.0.accounts).entry(user).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(user, WorksFor::Person { user, person })).await?.clone())
+    }
+
+    /// Somebody who lives here has written this for everyone at home, or changed the words. The AI of the household does
+    /// what follows from it, as far as people let it. Only for what comes from people at home: what others write is not
+    /// theirs to decide.
+    pub async fn heard(&self, heard: &Heard) -> anyhow::Result<()> {
+        if self.is_ready() {
+            let keeper = self.keeper().await?;
+            // What it suggested because of the words before is not true any more.
+            ideas::are_over(&keeper, &heard.thing).await?;
+            initiative::heard(&keeper, heard).await?;
+        }
+        Ok(())
+    }
+
+    /// This is over or gone, and so is what the AI suggested because of it.
+    pub async fn is_over(&self, thing: &Thing) -> anyhow::Result<()> {
+        if self.is_ready() {
+            ideas::are_over(&self.keeper().await?, thing).await?;
+        }
+        Ok(())
     }
 
     /// The AI as the one who looks after the wiki of the family. It works for nobody in particular.
