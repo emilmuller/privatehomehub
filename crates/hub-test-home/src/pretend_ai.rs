@@ -26,7 +26,9 @@ use hub_client::{
 use jiff::ToSpan;
 use serde_json::{Value, json};
 
-use crate::{access, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki};
+use crate::{
+    access, clinic, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki,
+};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -64,7 +66,8 @@ pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/v1/chat/completions", post(answer))
         .route("/v1/models", get(models))
-        .merge(pretend_web::router(address(hub)));
+        .merge(pretend_web::router(address(hub)))
+        .merge(clinic::router(address(hub)));
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
 }
@@ -309,6 +312,8 @@ fn decide(messages: &[Value]) -> Say {
     let since = messages.iter().rposition(|message| is_person(&message)).unwrap_or_default();
     let turn = messages[since..].iter().filter(|message| message["role"] == "assistant").count();
     let about = |word: &str| question.contains(word);
+    // The hub may add a note after the result.
+    let result = || messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
 
     let is_told =
         |words: &str| messages.iter().any(|message| message["role"] != "user" && text(message).contains(words));
@@ -328,7 +333,12 @@ fn decide(messages: &[Value]) -> Say {
         return Say { text: if is_for_all { "yes" } else { "no" }, ..Say::default() };
     }
     if is_told("Decide whether that needs a yes") {
-        return Say { text: if about("order") { "yes" } else { "no" }, ..Say::default() };
+        let text = match () {
+            () if about("order") => "yes",
+            () if about("change appointment") => "book",
+            () => "no",
+        };
+        return Say { text, ..Say::default() };
     }
     if is_told("Someone who lives here is about to share something") {
         return access::second_look(&question);
@@ -416,6 +426,9 @@ fn decide(messages: &[Value]) -> Say {
         return Say { calls: vec![("decide", mail::arrivals::decided(&question))], ..Say::default() };
     }
     if is_told("Something came in for") {
+        if about("title: new letter from fjord clinic") {
+            return clinic::visit(result().as_deref());
+        }
         return mail::arrivals::work(&question, turn);
     }
     if is_told("You sort the new mail of one person") {
@@ -433,6 +446,7 @@ fn decide(messages: &[Value]) -> Say {
     if about("write its title") {
         let text = match () {
             () if about("order the stroller") => "Order the stroller",
+            () if about("clinic") => "Letter from the clinic",
             () if about("stroller") => "Price of a travel stroller",
             () if about("engineer-visit") => "Engineer visit from FibreNet",
             () if about("football-season") => "Football in spring",
@@ -502,9 +516,7 @@ fn decide(messages: &[Value]) -> Say {
         return loans().turn(turn);
     }
     if about("personal number") {
-        // The hub may add a note after the result.
-        let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
-        return access::personal_number(turn, &result.unwrap_or_default());
+        return access::personal_number(turn, &result().unwrap_or_default());
     }
     if about("shopping") {
         return shopping(turn);
@@ -519,9 +531,10 @@ fn decide(messages: &[Value]) -> Say {
         return piece("This is best shown as a chart.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
     }
     if about("order the stroller") {
-        // The hub may add a note after the result.
-        let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
-        return pretend_web::order(result.as_deref());
+        return pretend_web::order(result().as_deref());
+    }
+    if about("clinic") {
+        return clinic::visit(result().as_deref());
     }
     if about("in the shop") {
         return pretend_web::in_the_shop(turn);

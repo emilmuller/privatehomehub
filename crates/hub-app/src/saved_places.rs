@@ -237,7 +237,7 @@ impl Render for SavedPlaces {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::Audience;
+    use hub_client::protocol::{Audience, ShownIn};
     use uuid::Uuid;
 
     use super::*;
@@ -255,6 +255,8 @@ mod tests {
                 icon: None,
                 country: None,
             },
+            shown_in: ShownIn::default(),
+            time_zone: None,
         };
         let all = [place("Cabin", "Fjellveien 3, Geilo"), place("Sports Hall", "Cabin Road 1"), place("Oslo", "")];
         let names = |words| like(&all, words).into_iter().map(|saved| saved.place.name).collect::<Vec<_>>();

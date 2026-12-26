@@ -278,6 +278,7 @@ GET /ai/own/troubles
 GET,PUT /ai/sees
 GET,DELETE /ai/troubles
 POST /ai/websites
+PATCH /ai/websites/{id}
 POST /ai/websites/{id}/cancel
 POST /ai/websites/{id}/done
 POST /apps
