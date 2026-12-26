@@ -359,6 +359,9 @@ impl Agents {
             account.stop().await;
         }
         self.0.shared.own.forget(memory)?;
+        if let Some(workroom) = self.0.shared.workroom.clone() {
+            tokio::task::spawn_blocking(move || workroom.forget(memory)).await??;
+        }
         self.0.books.remove(memory).await?;
         self.0.private_homes.remove(memory).await?;
         self.0.shared.wikis.remove(memory).await?;
@@ -652,7 +655,12 @@ pub(crate) async fn ask(
 /// The call that waits for a permission from the chat.
 async fn waiting(account: &Account, talk: &Talk) -> anyhow::Result<Option<StoredCall>> {
     let calls = account.books.calls(talk.shown.id).await?;
-    Ok(calls.into_iter().find(|call| call.state == CallState::Waiting && call.answer.is_none()))
+    Ok(calls.into_iter().find(is_asking))
+}
+
+/// Whether somebody has to say something about it, and has not yet.
+fn is_asking(call: &StoredCall) -> bool {
+    call.state == CallState::Waiting && call.answer.is_none() && question(call).is_some()
 }
 
 pub fn question(call: &StoredCall) -> Option<String> {
@@ -692,11 +700,9 @@ pub async fn outcome(account: &Account, id: Uuid) -> anyhow::Result<Option<Outco
     let look = account.books.look_at(id).await?.context("the conversation is gone")?;
     match run {
         Some(run) if run.is_waiting() => {
-            let waiting =
-                look.calls.into_iter().filter(|call| call.state == CallState::Waiting && call.answer.is_none());
-            let waiting: Vec<_> = waiting.collect();
-            // It goes on in a moment if everything is answered.
-            return Ok((!waiting.is_empty()).then_some(Outcome::Asks(waiting)));
+            let asks = look.calls.into_iter().filter(is_asking).collect::<Vec<_>>();
+            // Otherwise it goes on in a moment, or a computer is still at it.
+            return Ok((!asks.is_empty()).then_some(Outcome::Asks(asks)));
         }
         Some(_) => return Ok(None),
         None if !look.letters.is_empty() => return Ok(None),

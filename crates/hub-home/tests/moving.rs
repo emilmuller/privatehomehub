@@ -2,11 +2,12 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use common::{BOOKS, all, has, open, run};
 use hub_home::{HomeError, Moving, move_between, own_tables};
 use hub_postgres::Engine;
+use sqlx::Connection;
 use uuid::Uuid;
 
 fn why<T: std::fmt::Debug>(answer: Result<T, HomeError>) -> String {
@@ -123,5 +124,23 @@ async fn what_the_ai_made_moves_with_everything_in_it() {
     .await;
     assert_eq!(there, [r#"{"name": "Momo", "notes": 3, "shelf": null, "stars": 5}"#]);
     assert_eq!(all(&own, names).await, [r#"{"name": "Heidi"}"#, r#"{"name": "The shop"}"#]);
+
+    // When something else changes the same at that moment, it begins again.
+    let heidi = Uuid::from_u128(12);
+    let change = format!("values (gen_random_uuid(), false, 'entities', '{{\"id\": \"{heidi}\"}}')");
+    run(&own, &format!("insert into hub.changes (deed, by_assistant, tab, became) {change}")).await;
+    let mut other = own.connection().await.unwrap();
+    let mut other = other.begin().await.unwrap();
+    sqlx::query("delete from hub.changes").execute(&mut *other).await.unwrap();
+    let in_the_way = async {
+        while all(&own, "select from pg_stat_activity where wait_event_type = 'Lock'").await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        other.commit().await.unwrap();
+    };
+    let one = Moving { rows: vec![("entities", "id", heidi)], ..Moving::default() };
+    let (moved, ()) = tokio::join!(move_between(&own, &family, &family, &one), in_the_way);
+    moved.unwrap();
+    assert_eq!(all(&own, names).await, [r#"{"name": "The shop"}"#]);
     engine.stop().await.unwrap();
 }

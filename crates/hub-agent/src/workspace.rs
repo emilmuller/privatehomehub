@@ -11,13 +11,15 @@ use std::sync::Arc;
 use hub_protocol::ai::{
     Computer, Conversation, Freedom,
     computer::{Rules, Surroundings},
-    computers::{AboutComputer, Ask, KnownComputer},
+    computers::{AboutComputer, Ask, KnownComputer, THE_HUB},
 };
 use hub_protocol::projects::ProjectChange;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::{account::Account, books::Talk, computers::NotDone, finds::CONVERSATIONS, folder};
+use crate::{
+    account::Account, books::Talk, computers::NotDone, finds::CONVERSATIONS, folder, on_the_hub::ABOUT_IT,
+};
 
 /// The topic that says where a conversation works.
 pub const PLACE: &str = "Where you work";
@@ -27,6 +29,16 @@ impl Account {
     /// Gives a conversation a folder of its own, on that computer if one is named. Otherwise it is the one that somebody
     /// writes on, or one that all of their devices may use. If it has a place there already, it is that one.
     pub async fn give_folder(self: &Arc<Self>, talk: &Talk, on: Option<Uuid>) -> Result<Computer, NotDone> {
+        self.give_folder_for(talk, on, true).await
+    }
+
+    /// The same for something that the hub itself may not be able to do.
+    pub async fn give_folder_for(
+        self: &Arc<Self>,
+        talk: &Talk,
+        on: Option<Uuid>,
+        works_on_the_hub: bool,
+    ) -> Result<Computer, NotDone> {
         // Helpers begin at the same moment, and share the folder of whoever has sent them.
         let _turn = self.computers.giving.lock().await;
         let first = self.first_of(talk).await?;
@@ -39,7 +51,7 @@ impl Account {
         }
         let computer = match there(&first) {
             Some(computer) => computer,
-            None => self.new_folder(&first, on).await?,
+            None => self.new_folder(&first, on, works_on_the_hub).await?,
         };
         // One that goes to another computer goes alone.
         if on.is_none() && first.shown.id != talk.shown.id && first.shown.computer.is_none() {
@@ -62,8 +74,14 @@ impl Account {
         Ok(first)
     }
 
-    async fn new_folder(&self, talk: &Talk, on: Option<Uuid>) -> Result<Computer, NotDone> {
-        let known = self.known_computers().await?;
+    async fn new_folder(
+        self: &Arc<Self>,
+        talk: &Talk,
+        on: Option<Uuid>,
+        works_on_the_hub: bool,
+    ) -> Result<Computer, NotDone> {
+        let mut known = self.known_computers().await?;
+        known.retain(|computer| works_on_the_hub || on.is_some() || computer.id != THE_HUB);
         let usable = match on {
             // It says itself what is wrong with it.
             Some(on) => known.iter().filter(|computer| computer.id == on).collect(),
@@ -153,7 +171,7 @@ impl Account {
 
     /// Everything about the place where a conversation works that the AI should know before it begins there. One that has none
     /// yet gets it when it does something there, and not before.
-    pub async fn place_for(&self, talk: &Talk) -> Result<Vec<(String, String)>, NotDone> {
+    pub async fn place_for(self: &Arc<Self>, talk: &Talk) -> Result<Vec<(String, String)>, NotDone> {
         let first = self.first_of(talk).await?;
         let known = self.known_computers().await?;
         if let Some(computer) = talk.shown.computer.as_ref().or(first.shown.computer.as_ref()) {
@@ -169,10 +187,14 @@ impl Account {
             computer.name
         );
         let about = &computer.about;
-        let system = format!("{}. Commands run in {}.", about.system, about.shell);
         let mut topics = vec![(PLACE.to_owned(), place)];
-        topics.extend(folder::what_it_may(Freedom::Files, about));
-        topics.push(("The computer".to_owned(), folder::system_and_programs(&system, &about.programs)));
+        if computer.id == THE_HUB {
+            topics.push((folder::MAY.into(), ABOUT_IT.into()));
+        } else {
+            let system = format!("{}. Commands run in {}.", about.system, about.shell);
+            topics.extend(folder::what_it_may(Freedom::Files, about));
+            topics.push(("The computer".to_owned(), folder::system_and_programs(&system, &about.programs)));
+        }
         topics.extend(all_computers(talk, &known));
         Ok(topics)
     }
@@ -194,13 +216,17 @@ fn is_from_here(computer: &KnownComputer, talk: &Talk) -> bool {
 /// Whether a conversation gets a folder on it. The person has said so on that computer.
 fn is_allowed(computer: &KnownComputer, talk: &Talk) -> bool {
     let about = &computer.about;
-    about.is_for_every_chat && (is_from_here(computer, talk) || about.is_shared)
+    // Nothing of the person is within reach there.
+    computer.id == THE_HUB
+        || about.is_for_every_chat && (is_from_here(computer, talk) || about.is_shared)
 }
 
 /// The computers where a conversation can get a folder of its own right now, the best one first.
 fn usable<'a>(known: &'a [KnownComputer], talk: &Talk) -> Vec<&'a KnownComputer> {
     let mut usable: Vec<_> = known.iter().filter(|computer| computer.is_on && is_allowed(computer, talk)).collect();
-    usable.sort_by_key(|computer| !is_from_here(computer, talk));
+    // The hub does less than a computer, but nobody turns it off. So it comes first where nobody is there.
+    let is_hub = |computer: &KnownComputer| computer.id == THE_HUB;
+    usable.sort_by_key(|computer| (!is_from_here(computer, talk), is_hub(computer) == talk.written_on.is_some()));
     usable
 }
 
@@ -235,6 +261,11 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>, known: &[Known
         place += " That computer doesn't answer at the moment. What you ask it for is done when it is back.";
     }
     let mut topics = vec![(PLACE.to_owned(), place)];
+    if computer.device_id == THE_HUB {
+        topics.push((folder::MAY.into(), ABOUT_IT.into()));
+        topics.extend(around.map(|around| (folder::FILES.into(), folder::files_in(around))));
+        return topics;
+    }
     let about = known.iter().find(|known| known.id == computer.device_id).map(|known| &known.about);
     topics.extend(folder::topics(computer, about.unwrap_or(&AboutComputer::default()), around));
     topics
@@ -256,6 +287,9 @@ pub fn rules(talk: &Conversation, place: Option<&Computer>, rules: &Rules) -> (S
     let is_main = |place: &&Computer| talk.computer.as_ref().is_some_and(|main| main.device_id == place.device_id);
     (place.filter(|place| !is_main(place)).map_or(topic.clone(), |place| on(&place.name, &topic)), text)
 }
+
+/// What it is good for, among the computers.
+const HUB: &str = "the hub itself, always on. Only files and Python, for when no other computer is there";
 
 const CHOOSING: &str = "\
 Name one in `computer` to do a part of the work there. Where you have no folder yet, you get one the first time. Stay where \
@@ -284,6 +318,7 @@ pub fn all_computers(talk: &Talk, known: &[KnownComputer]) -> Option<(String, St
         let writes = if is_from_here(computer, talk) { ", where the person writes" } else { "" };
         let AboutComputer { system, programs, .. } = &computer.about;
         let has = [system.clone(), computer.about.strength().unwrap_or_default(), programs.join(", ")];
+        let has = if computer.id == THE_HUB { [HUB.into(), String::new(), String::new()] } else { has };
         let has: Vec<_> = has.into_iter().filter(|one| !one.is_empty()).collect();
         format!("- “{}” ({state}{place}{writes}): {}", computer.name, has.join(". "))
     };

@@ -160,8 +160,14 @@ impl Account {
     }
 
     /// Nobody can restore these any more, so what computers keep for them can go as well.
-    pub async fn forget_deleted_talks(&self) -> sqlx::Result<()> {
-        for gone in trash::forget(&self.books.pool).await?.into_iter().filter(|gone| gone.kind == TALK) {
+    pub async fn forget_deleted_talks(self: &Arc<Self>) -> sqlx::Result<()> {
+        let mut gone = trash::forget(&self.books.pool).await?;
+        gone.retain(|gone| gone.kind == TALK);
+        if !gone.is_empty() {
+            // What was made there has no other place, so it goes with the chat.
+            self.wake_the_hub();
+        }
+        for gone in gone {
             self.tell_computers(&ComputerEvent::ConversationDeleted { conversation: gone.id });
         }
         Ok(())

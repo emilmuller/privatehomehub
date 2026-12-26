@@ -240,6 +240,9 @@ impl Account {
         for conversation in open {
             self.nudge(conversation);
         }
+        if self.has_work_on_the_hub().await? {
+            self.wake_the_hub();
+        }
         Ok(())
     }
 
@@ -299,6 +302,9 @@ impl Account {
             });
         }
         futures::future::join_all(tasks).await;
+        if let Some(works) = self.computers.the_hub_works.lock().take() {
+            works.abort();
+        }
     }
 
     pub fn emit(&self, event: AiEvent) {

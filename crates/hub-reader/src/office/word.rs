@@ -7,7 +7,7 @@ use roxmltree::Node;
 use super::{
     Archive,
     markup::{Reader, Styles, attribute, child},
-    objects, parse,
+    objects, old, parse,
 };
 use crate::{
     enclosed::Take,
@@ -94,7 +94,10 @@ fn flows(archive: &mut Archive<'_>) -> Option<Vec<Flow>> {
 }
 
 pub fn text(bytes: &[u8]) -> Option<String> {
-    text_of(&mut Archive::open(bytes)?)
+    if old::is_rich_text(bytes) {
+        return old::rich_text(bytes);
+    }
+    text_of(&mut Archive::open(&old::word(bytes)?)?)
 }
 
 pub fn text_of(archive: &mut Archive<'_>) -> Option<String> {
@@ -110,7 +113,11 @@ pub fn text_of(archive: &mut Archive<'_>) -> Option<String> {
 }
 
 pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {
-    let mut archive = Archive::open(bytes)?;
+    if old::is_rich_text(bytes) {
+        return Some(());
+    }
+    let bytes = old::word(bytes)?;
+    let mut archive = Archive::open(&bytes)?;
     for flow in flows(&mut archive)? {
         take_flow(flow, None, None, &mut archive, taker);
     }
