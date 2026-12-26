@@ -1,0 +1,86 @@
+--- started
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+828 346x267 at 104,73 [#32770] Performance Options   <- in front
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+9716 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9716 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9716 362x172 at 1184,18 [GpuiFast::Window] Weather
+4712 1920x1080 at 0,0 [Progman] Program Manager
+--- menu
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+9716 326x267 at 1307,54 [GpuiFast::PopupInput] 
+9716 326x267 at 1307,54 [GpuiFast::Popup] 
+828 346x267 at 104,73 [#32770] Performance Options
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+9716 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9716 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9716 362x172 at 1184,18 [GpuiFast::Window] Weather   <- in front
+4712 1920x1080 at 0,0 [Progman] Program Manager
+--- esc
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+828 346x267 at 104,73 [#32770] Performance Options
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+9716 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9716 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9716 362x172 at 1184,18 [GpuiFast::Window] Weather   <- in front
+4712 1920x1080 at 0,0 [Progman] Program Manager
+--- menu again
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+9716 326x267 at 1307,54 [GpuiFast::PopupInput] 
+9716 326x267 at 1307,54 [GpuiFast::Popup] 
+828 346x267 at 104,73 [#32770] Performance Options
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+9716 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9716 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9716 362x172 at 1184,18 [GpuiFast::Window] Weather   <- in front
+4712 1920x1080 at 0,0 [Progman] Program Manager
+--- beside
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+828 346x267 at 104,73 [#32770] Performance Options
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+9716 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9716 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9716 362x172 at 1184,18 [GpuiFast::Window] Weather
+4712 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+--- menu on the shown desktop
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+9716 326x267 at 1307,54 [GpuiFast::PopupInput] 
+9716 326x267 at 1307,54 [GpuiFast::Popup] 
+9716 362x172 at 1184,18 [GpuiFast::Window] Weather   <- in front
+9716 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9716 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+4712 1920x1080 at 0,0 [Progman] Program Manager
+828 346x267 at 104,73 [#32770] Performance Options
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+--- beside
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+9716 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9716 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9716 362x172 at 1184,18 [GpuiFast::Window] Weather
+4712 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+828 346x267 at 104,73 [#32770] Performance Options
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+--- large
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+9716 362x354 at 1184,18 [GpuiFast::Window] Weather   <- in front
+9716 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9716 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+4712 1920x1080 at 0,0 [Progman] Program Manager
+828 346x267 at 104,73 [#32770] Performance Options
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
