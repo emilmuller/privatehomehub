@@ -127,7 +127,8 @@ impl Batch {
         }
     }
 
-    /// Where they are, in the order in which they were uploaded and with what was deleted at the end.
+    /// Where they are, in the order in which they were uploaded. What is in no folder comes after all others, and what was
+    /// deleted at the end.
     pub fn places(&self) -> Vec<Placed<'_>> {
         let mut all: Vec<Placed<'_>> = Vec::new();
         for file in &self.files {
@@ -137,7 +138,11 @@ impl Batch {
                 None => all.push(Placed { spot, space: file.space, files: vec![file] }),
             }
         }
-        all.sort_by_key(|placed| placed.spot == Spot::Trash);
+        all.sort_by_key(|placed| match placed.spot {
+            Spot::Photos(_) | Spot::Folder(Where::Folder(_)) => 0,
+            Spot::Folder(_) => 1,
+            Spot::Trash => 2,
+        });
         all
     }
 

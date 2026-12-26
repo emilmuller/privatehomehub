@@ -28,8 +28,8 @@ use gpui_kit::{
     NavigationDirection, Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, Create, DraggedFiles, InTab, Loaded, Section, Taker, TasksOf, Thing, Turns, failure, keep_in, on_change,
-    online, open, open_tab, open_window, show, show_and, soon,
+    Account, Create, DraggedFiles, InTab, Loaded, Section, Taker, TasksOf, Thing, Turns, failure, keep_in, kept_in,
+    on_change, online, open, open_tab, open_window, show, show_and, soon,
 };
 use hub_client::{
     Error, Session,
@@ -91,7 +91,7 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
     Some(Rc::new(move |_, cx| open_by_id(file, cx)))
 });
 
-const SIZE: (f32, f32) = (1100., 740.);
+const SIZE: (f32, f32) = (1180., 760.);
 
 /// Opens the files of a group, or of whoever else can see them.
 pub fn show_files(space: Audience, cx: &mut App) {
@@ -679,6 +679,24 @@ pub fn show_place(place: Where, cx: &mut App) {
 /// Shows where a file lies.
 pub fn show_in_folder(file: &File, cx: &mut App) {
     choose_in(Where::around(file), file.within.as_ref().map_or(file.id, |within| within.file), cx);
+}
+
+/// Goes to a place in the page with files that somebody clicked in, and chooses a file there. From everywhere else, it
+/// opens like any other place.
+pub fn go_from_here(place: Where, file: Option<Uuid>, window: &mut Window, cx: &mut App) {
+    let Some(page) = kept_in::<Explorer>(window, cx) else {
+        return match file {
+            Some(file) => choose_in(place, file, cx),
+            None => show_place(place, cx),
+        };
+    };
+    page.update(cx, |page, cx| {
+        page.go(place, window, cx);
+        if let Some(file) = file {
+            page.expected = vec![file];
+            page.load(cx);
+        }
+    });
 }
 
 fn choose_in(place: Where, file: Uuid, cx: &mut App) {

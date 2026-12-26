@@ -7,6 +7,7 @@ use hub_client::{
     Session,
     protocol::{ai::ConversationState, wiki::Topic},
 };
+use hub_words::listed;
 use serde_json::{Value, json};
 
 use crate::pretend_ai::Say;
@@ -16,11 +17,11 @@ use crate::pretend_ai::Say;
 type Rule = (&'static str, &'static str, &'static str, &'static str);
 
 const RULES: &[Rule] = &[
+    ("dishwasher", MANUALS, "", "Manual of the dishwasher in the kitchen, with its error codes"),
     ("electricity", "Bills", "Electricity bill May 2026", "Electricity bill for May 2026, 812 kr, due on 14 June"),
     ("water", "Bills", "Water bill 2026", "Water bill for the first half of 2026, 1,460 kr"),
     ("survey", "Work/Survey", "", "Survey of 1,200 households about their energy use, one row for each household"),
     ("contract", "Work", "", "Employment contract, signed in 2024"),
-    ("dishwasher", MANUALS, "", "Manual of the dishwasher in the kitchen, with its error codes"),
 ];
 /// The only thing that the others need as well.
 const MANUALS: &str = "Manuals";
@@ -89,10 +90,12 @@ pub fn put_away(question: &str, turn: usize) -> Say {
             Say { text: "Everything stayed where it was, because nothing says what it belongs to.", ..Say::default() }
         }
         _ => {
-            let mut folders: Vec<&str> = own.iter().chain(&shared).map(|(.., (_, folder, ..))| *folder).collect();
-            folders.sort_unstable();
-            folders.dedup();
-            Say { made: format!("Your files are in {}.", folders.join(", ")), ..Say::default() }
+            // Up to the comma, it says what a file is, and after that what is in it.
+            let what = |about: &str| about.split(',').next().unwrap_or(about).to_owned();
+            let mut all: Vec<String> = own.iter().chain(&shared).map(|(.., (.., about))| what(about)).collect();
+            all.dedup();
+            all.iter_mut().skip(1).for_each(|words| words[..1].make_ascii_lowercase());
+            Say { made: format!("{}.", listed(&all)), ..Say::default() }
         }
     }
 }

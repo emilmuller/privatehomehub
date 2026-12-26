@@ -27,6 +27,7 @@ hub-homes.workspace = true
 hub-pretend-mail.workspace = true
 hub-pretend-mcp.workspace = true
 hub-server.workspace = true
+hub-words.workspace = true
 image.workspace = true
 jiff.workspace = true
 mail-builder.workspace = true

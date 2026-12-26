@@ -36,15 +36,15 @@ pub fn upload_photos(uploads: Entity<Uploads>, cx: &mut App) -> AnyElement {
 }
 
 fn arrow() -> Button {
-    Button::arrow_only("upload-choices", false, "More upload options")
+    Button::icon_only("upload-choices", Icon::ChevronDown, "More upload options")
 }
 
 /// The same for files of any kind. `here` is the folder that somebody looks at, if things can be put into that.
-pub fn upload_files(uploads: Entity<Uploads>, here: Option<Destination>, has_room: bool, cx: &mut App) -> Tools {
+pub fn upload_files(uploads: Entity<Uploads>, here: Option<Destination>, has_words: bool, cx: &mut App) -> Tools {
     let organizer = Organizer::of(cx);
     let (is_there, is_usual) = (organizer.read(cx).is_there(), organizer.read(cx).is_usual());
     let folder = here.unwrap_or(PRIVATE);
-    let button = match has_room {
+    let button = match has_words {
         true => Button::new("upload", "Upload").icon(Icon::Upload),
         false => Button::icon_only("upload", Icon::Upload, "Upload files"),
     };

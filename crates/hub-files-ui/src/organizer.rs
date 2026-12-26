@@ -38,7 +38,7 @@ use hub_views::{
 use uuid::Uuid;
 
 use crate::{
-    files::{FILES, open_from_anywhere, places::AllFolders, show_in_folder, show_place},
+    files::{FILES, go_from_here, open_from_anywhere, places::AllFolders},
     photos::PHOTOS,
 };
 
@@ -351,15 +351,15 @@ fn name_of(spot: &Spot, folders: &Folders) -> String {
     match spot {
         Spot::Photos(_) => "Photos".into(),
         Spot::Trash => "Trash".into(),
-        Spot::Folder(place) => folders.way_within(place).unwrap_or_else(|| "Files".into()),
+        Spot::Folder(place) => folders.way_within(place).unwrap_or_else(|| "Not in a folder".into()),
     }
 }
 
-fn open_spot(spot: &Spot, cx: &mut App) {
+fn open_spot(spot: &Spot, window: &mut Window, cx: &mut App) {
     match spot {
         Spot::Photos(_) => go_to(PHOTOS.id, cx),
-        Spot::Trash => show_place(Where::Trash, cx),
-        Spot::Folder(place) => show_place(place.clone(), cx),
+        Spot::Trash => go_from_here(Where::Trash, None, window, cx),
+        Spot::Folder(place) => go_from_here(place.clone(), None, window, cx),
     }
 }
 
@@ -459,7 +459,7 @@ impl Organizer {
             .py(px(4.))
             .rounded(px(8.))
             .hover(|this| this.bg(c.subtle_hover))
-            .on_click(move |_, _, cx| open_spot(&spot, cx))
+            .on_click(move |_, window, cx| open_spot(&spot, window, cx))
             .child(div().flex_none().child(icon))
             .child(div().min_w_0().truncate().text_label(&style).child(name_of(&placed.spot, self.folders.read(cx))));
         // With a single file, there is room for what it is.
@@ -502,9 +502,10 @@ impl Organizer {
             .text_caption(&style)
             .text_color(c.text)
             .when(!is_gone, |this| {
-                this.hover(|this| this.bg(c.subtle_hover)).on_click(move |_, _, cx| match shown.kind {
-                    FileKind::Photo | FileKind::Video | FileKind::Folder => open_from_anywhere(&shown, cx),
-                    _ => show_in_folder(&shown, cx),
+                this.hover(|this| this.bg(c.subtle_hover)).on_click(move |_, window, cx| match shown.kind {
+                    FileKind::Photo | FileKind::Video => open_from_anywhere(&shown, cx),
+                    FileKind::Folder => go_from_here(Where::Folder(shown.id), None, window, cx),
+                    _ => go_from_here(Where::around(&shown), Some(shown.id), window, cx),
                 })
             })
             .child(
