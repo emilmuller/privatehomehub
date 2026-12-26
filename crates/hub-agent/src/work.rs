@@ -22,8 +22,10 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::{
+    account::lock,
     account::{Account, WorksFor},
     answer::Composer,
+    backs::Back,
     begun,
     books::{
         self, Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk,
@@ -40,7 +42,6 @@ use crate::{
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, BrowserTakeOver, Failure, Work, consent::SAID_NO},
-    unasked::Back,
 };
 
 /// Longer than any sensible task. A person can let it go on.
@@ -111,6 +112,8 @@ struct Shift {
     standin: Option<(String, Instead)>,
     /// Those who cannot do something with this conversation, such as a model that knows no pictures.
     failed: HashSet<String>,
+    /// See [`Thread::deed`].
+    deed: Option<Uuid>,
 }
 
 impl Thread {
@@ -394,13 +397,13 @@ impl Thread {
                 Piece::Thinking(text) | Piece::Text(text) | Piece::Input(text) => context::tokens(text) as u64,
                 Piece::Call(_) | Piece::Web(_) => 0,
             };
-            *crate::account::lock(&output).get_or_insert_default() += long;
+            *lock(&output).get_or_insert_default() += long;
             match piece {
                 Piece::Thinking(text) => {
                     account.think(id, text);
                 }
                 Piece::Text(text) => {
-                    crate::account::lock(&draft).push_str(&text);
+                    lock(&draft).push_str(&text);
                     account.write(id, text);
                 }
                 Piece::Call(name) => {
@@ -441,7 +444,7 @@ impl Thread {
                 }
             }
         };
-        let written = std::mem::take(&mut *crate::account::lock(&draft));
+        let written = std::mem::take(&mut *lock(&draft));
         match answer {
             Some(Ok(reply)) => {
                 let made = made(reply.usage);
@@ -453,7 +456,7 @@ impl Thread {
             }
             None => {
                 // The provider wants to be paid for what it has done until now.
-                let output = crate::account::lock(&output).take();
+                let output = lock(&output).take();
                 let usage = output.map(|output| Usage { output, ..spending::asked(&request) });
                 let made = usage.map(made);
                 if let Some(made) = &made {
@@ -813,6 +816,16 @@ impl Thread {
         .await
     }
 
+    /// Everything that comes of one question is one change, so that people can undo it at once. What the AI does after
+    /// somebody has undone it is another one.
+    fn deed(&mut self, run: &Run) -> Uuid {
+        let deed = self.shift.deed.unwrap_or(run.id);
+        let is_undone = lock(&self.account.hub.undone).contains(&deed);
+        let deed = if is_undone { Uuid::now_v7() } else { deed };
+        self.shift.deed = Some(deed);
+        deed
+    }
+
     async fn handle_calls(
         &mut self,
         talk: &Talk,
@@ -825,7 +838,8 @@ impl Thread {
             self.path = Some(self.account.books.path(talk.head).await?);
         }
         let speaks_up = letters.iter().any(Letter::interrupts);
-        let work = Work::new(self.account.clone(), talk.clone(), run.origin());
+        let mut work = Work::new(self.account.clone(), talk.clone(), run.origin());
+        work.doer.deed = self.deed(run);
         if speaks_up && let Some(computer) = &talk.shown.computer {
             // What takes long there goes on in the background, so that the AI can listen.
             self.account.tell_computer(computer.device_id, &ComputerEvent::Hurry { conversation: talk.shown.id });
@@ -1212,7 +1226,7 @@ impl Thread {
             Err(trouble) => return Ok(Err(trouble.into())),
         };
         if work.is_recorded() {
-            work.can_go_back(Back::Rows { place: planned.place, recorded }).await?;
+            work.can_go_back(Back::Rows { place: planned.place, recorded }, vec![]).await?;
             work.did(&tools::title(&call.call.name, &call.call.input)).await?;
         }
         Ok(Ok("The person chose Apply, so all of it is changed now.".into()))

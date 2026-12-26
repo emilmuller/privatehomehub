@@ -418,7 +418,7 @@ impl MailPage {
         if let Place::Inbox(_) = place {
             let others = words::KINDS.into_iter().filter(|kind| !known.iter().all(|line| line.kind == *kind));
             for (index, kind) in others.enumerate() {
-                let picked = Picked::from(words::kind(kind));
+                let picked = Picked::from(kind.name());
                 let picked =
                     if index == 0 { picked.heading("Show mail from this sender in").divided() } else { picked };
                 add(picked, Deed::Change(Change::Sort(kind)));

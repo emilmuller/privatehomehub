@@ -3,6 +3,7 @@
 
 use hub_protocol::{
     ai::Area,
+    changes::{ChangedThing, How, Said},
     mail::{
         Away, Change, Fits, FolderRole, Kind, Label, Mailbox, NewLabel, NewRule, Rule, RuleDetails, StopSubscription,
         Subscription, Template, TriedRule, Unsubscribe,
@@ -18,7 +19,7 @@ use super::{
     Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
     mail::{ask, get, mailbox_called, may_send, post, zone},
 };
-use crate::{books::Talk, clock, secrecy::Secrecy, unasked::Back};
+use crate::{backs::Back, books::Talk, clock, secrecy::Secrecy};
 
 /// The permission to have rules that keep mail out of somebody's sight.
 const HIDES_MAIL: &str = "mail:rules";
@@ -81,11 +82,7 @@ impl Names {
                 FolderRole::Sent | FolderRole::Drafts => "move".into(),
             },
             Change::MoveTo(id) => format!("move to “{}”", folder(*id)),
-            Change::Sort(kind) => match kind {
-                Kind::ForYou => "show under For you".into(),
-                Kind::Updates => "show under Updates".into(),
-                Kind::News => "show under Newsletters".into(),
-            },
+            Change::Sort(kind) => format!("show under {}", kind.name()),
             Change::ToAnswer(on) => if *on { "mark as needing a reply" } else { "mark as needing no reply" }.into(),
             Change::Done(on) => if *on { "mark as done" } else { "mark as not done" }.into(),
             Change::Label { label: id, on: true } => format!("add the label “{}”", label(*id)),
@@ -390,9 +387,9 @@ impl Job for SaveMailRule {
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Mail);
 
-    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
-        if input.id.is_some() {
-            return Some("What the rule was before cannot be brought back".into());
+    fn cannot_undo(work: &Work, input: &Self::Input) -> Option<String> {
+        if input.id.is_some() && !work.may_replace() {
+            return Some("People have this rule as they want it".into());
         }
         let hides = input.then.iter().flatten().any(|then| then.hides());
         (hides || input.also_old).then(|| "They would not know where their mail went".into())
@@ -451,19 +448,27 @@ impl Job for SaveMailRule {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let before = before(work, &input).await?;
         if input.remove {
-            let id = before.ok_or_else(|| Failure("Say which rule".into()))?.id;
+            let rule = before.ok_or_else(|| Failure("Say which rule".into()))?;
+            let id = rule.id;
+            let told = ChangedThing::new(How::Deleted, "rule", id, Names::of(work).await?.fits(&rule.details));
+            work.can_go_back(Back::NewMailRule { details: rule.details, task: rule.task }, vec![told]).await?;
             let _: Value = ask(&work.account, "DELETE", format!("/mail/rules/{id}"), None::<&()>).await?;
             return Ok("Removed. What it did stays.".into());
         }
         let mut names = Names::of(work).await?;
         let details = details(work, &input, before.as_ref(), &mut names, true).await?;
-        let rule: Rule = match before {
+        let rule: Rule = match &before {
             Some(before) => ask(&work.account, "PUT", format!("/mail/rules/{}", before.id), Some(&details)).await?,
             None => {
                 post(work, "/mail/rules", &NewRule { details, also_old: input.also_old, task: work.task() }).await?
             }
         };
-        work.can_go_back(Back::MailRule { id: rule.id }).await?;
+        let (how, back) = match before {
+            Some(before) => (How::Changed, Back::MailRuleWas { id: rule.id, details: before.details }),
+            None => (How::Added, Back::MailRule { id: rule.id }),
+        };
+        let told = ChangedThing::new(how, "rule", rule.id, names.fits(&rule.details));
+        work.can_go_back(back, vec![told.with("Action", None, Said::from(names.changes(&rule.details)))]).await?;
         let mut text = format!("Rule {}. {}: {}.", rule.id, names.fits(&rule.details), names.changes(&rule.details));
         if input.also_old {
             text += &match rule.details.fits.about.trim().is_empty() {

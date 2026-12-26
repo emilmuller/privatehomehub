@@ -27,10 +27,10 @@ use uuid::Uuid;
 use crate::{
     Agents, Inner, Shared,
     account::{Account, WorksFor},
+    backs,
     books::{Body, Books, Entry, NewLetter, Origin, from_word, word},
     clock, initiative,
     tools::{self, ReportInput, SUGGEST, SuggestInput},
-    unasked,
 };
 
 /// How long a suggestion stays when nothing says until when it makes sense.
@@ -292,7 +292,7 @@ pub async fn undo(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Option<Und
     .fetch_optional(&account.books.pool)
     .await?;
     let Some(talk) = talk else { return Ok(None) };
-    let undone = unasked::undo_and_say(account, talk).await?;
+    let undone = backs::undo_and_say(account, talk).await?;
     changed(account);
     Ok(Some(undone))
 }
@@ -380,7 +380,7 @@ impl Row {
 
 async fn list(books: &Books) -> sqlx::Result<Vec<Row>> {
     sqlx::query_as(
-        "select i.*, exists (select from backs b where b.conversation_id = i.conversation_id) as can_undo,
+        "select i.*, exists (select from backs b where b.conversation_id = i.conversation_id and b.undone_at is null) as can_undo,
              (select c.id from calls c where c.conversation_id = i.conversation_id and c.name = $1
                   and c.state = 'waiting' and c.answer is null limit 1) as call
          from ideas i order by i.created_at desc limit 50",

@@ -7,13 +7,14 @@ use std::{
 
 use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
 use hub_index::Audience;
-use hub_live::Listening;
+use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
     ai::{
         AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
         computer::{CommandState, RunningCommand},
     },
+    changes::CHANGES,
 };
 use tokio::{
     sync::{Notify, broadcast, watch},
@@ -155,6 +156,15 @@ impl Account {
             protocol::Audience::Private => Ok(self.private.clone()),
             protocol::Audience::Circle(id) => self.groups.open(id).await,
         }
+    }
+
+    /// Lets the apps show again what was changed, for what is not in the databases of the home. Those say it themselves.
+    pub fn show_changes(&self) {
+        let to = match self.works_for {
+            WorksFor::Person { user, .. } => To::User(user),
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => To::Everyone,
+        };
+        self.hub.live.tell(to, CHANGES);
     }
 
     pub fn chat(&self) -> Option<&Arc<Chat>> {
