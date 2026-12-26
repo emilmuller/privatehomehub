@@ -26,6 +26,7 @@ pub const HANDLES: &[Handles] = &[Handles {
             look_into(path, cx);
         }
     },
+    is_ready: |_| true,
 }];
 
 fn look_into(path: PathBuf, cx: &mut App) {

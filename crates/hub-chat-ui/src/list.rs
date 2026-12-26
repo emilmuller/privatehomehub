@@ -437,7 +437,7 @@ impl Page {
             .children(whose)
             .child(div().flex_1())
             .children(mark.map(|mark| at_rest(group.clone(), mark)))
-            .child(tools(group, [begin, more], cx));
+            .child(tools(group, [begin, more], is_here, cx));
         let all = self.list.shows_all_of.contains(&id);
         let most = if all { chats.len() } else { IN_A_PROJECT };
         let lines = is_unfolded.then(|| {
@@ -551,7 +551,7 @@ impl Page {
             .children(task)
             .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time)), &style).flex_1())
             .children(mark.map(|mark| at_rest(group.clone(), mark)))
-            .child(tools(group, [more], cx))
+            .child(tools(group, [more], is_here, cx))
             .into_any_element()
     }
 
@@ -853,8 +853,10 @@ fn at_rest(group: SharedString, mark: AnyElement) -> Div {
 }
 
 /// Buttons at the end of a row, which are there while the pointer is over it.
-fn tools<const N: usize>(group: SharedString, buttons: [Button; N], cx: &App) -> Div {
+fn tools<const N: usize>(group: SharedString, buttons: [Button; N], is_here: bool, cx: &App) -> Div {
     let c = &cx.style().colors;
+    // They cover the end of a long name, on the ground that the row has.
+    let ground = if is_here { c.here } else { c.flyout };
     div()
         .absolute()
         .right(px(3.))
@@ -864,7 +866,7 @@ fn tools<const N: usize>(group: SharedString, buttons: [Button; N], cx: &App) ->
         .items_center()
         .opacity(0.)
         .group_hover(group, |this| this.opacity(1.))
-        .child(div().flex().rounded(px(6.)).bg(c.flyout).children(buttons))
+        .child(div().flex().rounded(px(6.)).bg(ground).children(buttons))
 }
 
 /// Those whose name has all of the words, also when they were put away.

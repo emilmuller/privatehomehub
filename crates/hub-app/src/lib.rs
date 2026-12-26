@@ -85,7 +85,7 @@ pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, Known, WhoPicked};
 pub use half_written::{half_written, keep_half_written};
-pub use handed::{Handed, HandedKind, Handles};
+pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
@@ -107,7 +107,7 @@ pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces};
 pub use section::{
     ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
-    go_to_part, go_to_screen, go_to_screen_called, offer_access, set_badge, set_badges, when_badges,
+    go_to_part, go_to_screen, go_to_screen_called, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;

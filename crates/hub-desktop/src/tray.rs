@@ -28,16 +28,38 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 pub fn init(cx: &mut App) {
-    cx.set_quit_mode(if cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed });
+    cx.set_quit_mode(QuitMode::Explicit);
 }
 
-/// Where the app ends with its last window: whether it goes on for now, while its windows make room for another one.
-pub fn go_on_without_window(goes_on: bool, cx: &mut App) {
-    if cfg!(not(any(target_os = "windows", target_os = "macos"))) {
-        cx.set_quit_mode(if goes_on { QuitMode::Explicit } else { QuitMode::LastWindowClosed });
-    }
+/// A window that is on its way counts too. Somebody who picks an app in the search closes the search with that, and there
+/// may be no other window at that moment.
+#[cfg(target_os = "linux")]
+pub fn init(cx: &mut App) {
+    /// How long whatever closed a window has to ask for the next one.
+    const MOMENT: std::time::Duration = std::time::Duration::from_millis(500);
+    cx.set_quit_mode(QuitMode::Explicit);
+    cx.on_window_closed(|cx, _| {
+        if !cx.windows().is_empty() {
+            return;
+        }
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(MOMENT).await;
+                if !cx.update(|cx| hub_app::is_opening(cx) || crate::desk::is_opening_home(cx)) {
+                    break;
+                }
+            }
+            cx.update(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
+    })
+    .detach();
 }
 
 #[cfg(target_os = "windows")]

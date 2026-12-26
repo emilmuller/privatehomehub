@@ -10,7 +10,7 @@ use gpui_kit::{
     point, px, size,
 };
 use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, StyledText, floating_sheet, glides,
+    ActiveStyle, FLOATING_SHADOW, StyledText, floating_sheet, glides, menu_layer,
     motion::{PAGE, settle},
     remove_system_shadow, screen_in_use, see_through, window_options,
 };
@@ -213,7 +213,7 @@ struct Around<V> {
 }
 
 impl<V: Render> Render for Around<V> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let kind = self.kind;
         let from = px(if self.is_above { 8. } else { -8. });
@@ -228,6 +228,7 @@ impl<V: Render> Render for Around<V> {
             .text_color(style.colors.text)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| close(kind, window, cx))
             .child(self.inside.clone())
+            .children(menu_layer(window, cx))
             .child(glides())
             .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), move |this, t| {
                 this.opacity(t).relative().top(from * (1. - t))

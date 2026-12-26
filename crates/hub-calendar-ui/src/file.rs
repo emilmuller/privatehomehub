@@ -29,6 +29,7 @@ pub const HANDLES: &[Handles] = &[
         name: "Calendar files",
         about: "Shows the events, and adds them to a calendar you choose",
         open,
+        is_ready: |_| true,
     },
     Handles {
         kinds: &[HandedKind::Link("webcal"), HandedKind::Link("webcals")],
@@ -36,6 +37,7 @@ pub const HANDLES: &[Handles] = &[
         name: "Calendar links",
         about: "Subscribes to a calendar on the web",
         open,
+        is_ready: |_| true,
     },
 ];
 

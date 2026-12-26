@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
 use hub_app::{
-    Account, Destination, Goal, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
+    Account, Destination, Goal, Openers, Section, SignedOut, Things, Ways, app_id, begin_to_use, close_own_windows,
     count_window, follow_arrangement, go_to, is_opening, keep_in, keep_windows_for_later, online, open::ShowText,
     own_section, reopen_windows, show, show_and, show_window, shown_in, usual_place,
 };
@@ -31,7 +31,6 @@ use crate::{
     send_to,
     settings::Settings,
     single::Ask,
-    tray,
     welcome::{Again, Arrival, Start, try_again},
 };
 
@@ -79,6 +78,7 @@ pub fn init(cx: &mut App) {
     on_desktop::keep_free(is_on_wall, cx);
     cx.set_global(Things(sections::thing));
     cx.set_global(Ways(sections::way));
+    cx.set_global(Openers(handing::opener));
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {
         // Taking it is a change too, which leads here once more.
@@ -229,7 +229,6 @@ fn open_home(way: Way, cx: &mut App) {
         let opened = opening.await;
         cx.update(|cx| {
             cx.global_mut::<Desk>().is_opening = false;
-            tray::go_on_without_window(false, cx);
             match opened {
                 Ok((window, desktop)) => {
                     let desk = cx.global_mut::<Desk>();
@@ -247,6 +246,12 @@ fn open_home(way: Way, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// Whether Home or the door is on its way.
+#[cfg(target_os = "linux")]
+pub fn is_opening_home(cx: &App) -> bool {
+    cx.global::<Desk>().is_opening
 }
 
 /// Lets whoever uses this computer in without a window, so that messages and reminders come before anybody opens the app.
@@ -549,8 +554,7 @@ fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) {
     let desk = cx.global_mut::<Desk>();
     desk.is_quiet = false;
     let Some((window, desktop)) = desk.home.clone() else {
-        desk.arrival = Some((arrival, ready));
-        return tray::go_on_without_window(true, cx);
+        return desk.arrival = Some((arrival, ready));
     };
     // It was open, so it is again for whoever comes in.
     desk.wants_home = true;

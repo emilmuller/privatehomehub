@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::Map;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, screen, sharing, skill::Edit};
+use super::{Failure, Job, Output, Place, Request, Work, screen, screen::Trial, sharing, skill::Edit};
 use crate::{books::Talk, unasked::Back};
 
 #[derive(Deserialize, JsonSchema)]
@@ -49,7 +49,7 @@ impl Job for PreviewDesign {
         work.mark(place.into()).await?;
         let home = account.space(place).await?.home;
         let viewer = screen::viewer(account).await?;
-        let reach = screen::reach(account, place, &home);
+        let reach = screen::reach_here(account, place, &home);
         let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), Task::Try(vec![])).await?;
         let look = ran.looks.into_iter().next().unwrap_or_default();
         if look.parts.is_empty() {
@@ -123,6 +123,9 @@ pub struct SaveInput {
     /// Instead of the code, brings back this earlier version.
     #[serde(default)]
     go_back_to: Option<Uuid>,
+    /// Actions of its own to try out one after another before it is saved, like for save_screen. All of it is undone.
+    #[serde(default)]
+    trials: Vec<Trial>,
     /// What is new, in one sentence.
     why: String,
 }
@@ -204,7 +207,8 @@ impl Job for SaveElement {
             hub_screens::run(reach, code, &viewer, Map::new(), Task::Try(vec![])).await
         };
         let reach = screen::reach(account, place, &home);
-        let mut ran = screen::tried(work, reach, &tag, &code, vec![]).await?;
+        let attempts = input.trials.iter().map(Trial::attempt).collect();
+        let mut ran = screen::tried(work, reach, &tag, &code, attempts).await?;
         if let Some(element) = &mut ran.brings.element {
             element.tag.clone_from(&tag);
         }
@@ -229,6 +233,9 @@ impl Job for SaveElement {
             text.push_str("\n\nWith its example it shows ");
             text.push_str(if has_picture { "what is on the picture below:\n" } else { "this:\n" });
             text.push_str(&outline(look));
+        }
+        for (trial, look) in input.trials.iter().zip(ran.looks.iter().skip(1)) {
+            text.push_str(&format!("\nAfter trying {} (undone now):\n{}", trial.action, outline(look)));
         }
         if !ran.doubts.is_empty() {
             text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));

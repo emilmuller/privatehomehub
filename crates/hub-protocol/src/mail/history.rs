@@ -100,6 +100,10 @@ pub enum Did {
     Snoozed(Option<Timestamp>),
     /// What was snoozed is in the inbox again.
     CameBack,
+    /// Somebody hears of it if nobody has answered until then, or not any more.
+    Reminds(Option<Timestamp>),
+    /// It is in the inbox again, because nobody has answered.
+    NoReply,
     Labeled {
         name: String,
         on: bool,
@@ -170,6 +174,9 @@ impl Did {
             Self::Snoozed(Some(until)) => format!("Snoozed until {}", time(*until)),
             Self::Snoozed(None) => "Unsnoozed".into(),
             Self::CameBack => "Moved back to Inbox after the snooze".into(),
+            Self::Reminds(Some(at)) => format!("Set a reminder for {} if no one replies", time(*at)),
+            Self::Reminds(None) => "Removed the reminder".into(),
+            Self::NoReply => "Moved back to Inbox because no one replied".into(),
             Self::Labeled { name, on: true } => format!("Added the label {name}"),
             Self::Labeled { name, on: false } => format!("Removed the label {name}"),
             Self::Muted(true) => "Muted".into(),
