@@ -4,7 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, ElementId, Entity, Hsla, MouseButton, Pixels, Role, SharedString, Size, Window, div, px,
-    relative, size, white,
+    relative, white,
 };
 use hub_client::protocol::{Face, FaceIn, WallPhoto};
 use hub_ui::{

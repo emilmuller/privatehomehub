@@ -800,6 +800,8 @@ enum Arrangement {
     /// The photos themselves stay.
     RemoveFromAlbum,
     RenameAlbum,
+    /// Has one photo of the album stand for it.
+    SetCover,
     /// The photos themselves stay.
     DeleteAlbum,
     /// Says that a person or a contact is in the photos. Only those who can see the contact see that.
@@ -889,6 +891,7 @@ impl Job for ArrangePhotos {
             Arrangement::AddToAlbum => format!("Adding {photos} to an album"),
             Arrangement::RemoveFromAlbum => format!("Removing {photos} from an album"),
             Arrangement::RenameAlbum => format!("Renaming an album to {name}"),
+            Arrangement::SetCover => "Setting the cover of an album".into(),
             Arrangement::DeleteAlbum => "Deleting an album, but not its photos".into(),
             Arrangement::TagPerson | Arrangement::UntagPerson => format!("Tagging people in {photos}"),
             Arrangement::TakenAt => format!("Setting the date of {photos}"),
@@ -988,6 +991,14 @@ impl Job for ArrangePhotos {
                 }
                 files.rename_album(viewer, album, &name).await?;
                 format!("Done. It was called “{}”.", before.map(|album| album.name).unwrap_or_default())
+            }
+            Arrangement::SetCover => {
+                let album = needed(input.album, "an album")?;
+                let cover = needed(photos.first().copied(), "a photo of the album")?;
+                let before = files.albums(viewer).await?.into_iter().find(|other| other.id == album);
+                files.choose_cover(viewer, album, cover).await?;
+                let before = before.and_then(|album| album.cover).map(|cover| format!(" Before, it was {cover}."));
+                format!("The album has a new cover.{}", before.unwrap_or_default())
             }
             Arrangement::DeleteAlbum => {
                 let album = needed(input.album, "an album")?;

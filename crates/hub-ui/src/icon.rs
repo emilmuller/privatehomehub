@@ -369,7 +369,7 @@ impl RenderOnce for SizedIcon {
             return place;
         }
         if is_painted {
-            let image = painted(name, pixels, || hub_icons::svg(name, pixels, Layer::Colors), cx);
+            let image = painted(name, pixels, false, || hub_icons::svg(name, pixels, Layer::Colors), cx);
             return place.children(image.map(|image| img(image).size(exact)));
         }
         let ink = given.unwrap_or_else(|| window.text_style().color);
@@ -392,7 +392,7 @@ impl RenderOnce for SizedIcon {
 
 /// What was painted already. It stays, because an app only shows so many icons in so many sizes.
 #[derive(Default)]
-struct Painted(HashMap<(&'static str, u32), Arc<RenderImage>>);
+struct Painted(HashMap<(&'static str, u32, bool), Arc<RenderImage>>);
 
 impl Global for Painted {}
 
@@ -400,10 +400,11 @@ impl Global for Painted {}
 pub(crate) fn painted(
     name: &'static str,
     pixels: u32,
+    on_dark: bool,
     draw: impl FnOnce() -> Option<String>,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
-    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels)) {
+    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels, on_dark)) {
         return Some(image.clone());
     }
     let svg = draw()?;
@@ -414,7 +415,7 @@ pub(crate) fn painted(
             return None;
         }
     };
-    cx.default_global::<Painted>().0.insert((name, pixels), image.clone());
+    cx.default_global::<Painted>().0.insert((name, pixels, on_dark), image.clone());
     Some(image)
 }
 

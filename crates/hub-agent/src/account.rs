@@ -250,6 +250,12 @@ impl Account {
         let _ = self.events.send(event);
     }
 
+    /// There are other models now, or this person has chosen another one.
+    pub fn models_changed(&self, event: AiEvent) {
+        self.emit(event);
+        self.hub.files.judge_changed();
+    }
+
     pub fn listen(&self) -> broadcast::Receiver<AiEvent> {
         self.events.subscribe()
     }

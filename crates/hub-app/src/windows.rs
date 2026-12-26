@@ -1203,9 +1203,7 @@ impl HubWindow {
                 set_window_face(name, *person, window, cx);
             }
         }
-        if self.signed.as_ref().is_some_and(|before| before.3 != now.3) {
-            taskbar::follow_style(cx);
-        }
+        taskbar::follow_style(cx);
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {
             taskbar::join(&now.1, window, cx);
         }

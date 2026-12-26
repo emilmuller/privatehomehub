@@ -87,7 +87,7 @@ use across::ThroughContacts;
 use app::{About, App};
 use away::Away;
 use databases::Databases;
-use diary::HomeDiary;
+use diary::{HomeDiary, PhotoJudge};
 use jobs::{CrashNotices, Crashes, Jobs};
 use nearby::Sign;
 use restore::Restore;
@@ -320,7 +320,11 @@ impl Hub {
             vault: databases.vault.clone(),
             providers: calendar_providers.clone(),
             ties: contacts.ties().clone(),
+        }));
+        files.set_judge(Arc::new(PhotoJudge {
             agents: agents.clone(),
+            vault: databases.vault.clone(),
+            private_homes: databases.private_homes.clone(),
         }));
         let messages = Messages::open(
             databases.messages.clone(),
@@ -763,7 +767,7 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
             match agents.ask_for(owner, is_small, &occasion, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => {
-                    let hub_agent::Answered { reply, by, request } = other?;
+                    let hub_agent::Answered { reply, by, request, .. } = other?;
                     Ok(hub_mail::Answered { reply, by, request })
                 }
             }
