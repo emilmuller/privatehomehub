@@ -399,6 +399,29 @@ fn a_narrow_line_gets_small_pictures_and_disturbs_nobody() {
 }
 
 #[test]
+fn everybody_is_seen_on_a_slow_line() {
+    let slow = Weather {
+        room: 600_000,
+        delay: Duration::from_millis(30),
+        jitter: Duration::from_millis(5),
+        loss: 0.002,
+        burst: 2.,
+        queue: Duration::from_millis(400),
+    };
+    let mut group = Group::new(720);
+    let two = [(); 2].map(|()| group.join(Weather::HOME, Weather::HOME));
+    group.join(slow, slow);
+    group.run(seconds(20));
+    group.print("One of three has 600 kbit/s", seconds(8));
+    for whose in two {
+        let all = [Kind::Camera, Kind::Small].map(|kind| group.seen(2, whose, kind, seconds(8)).0);
+        assert!(all.iter().sum::<usize>() > 5 * 12, "{all:?} in 12 seconds");
+    }
+    // Those with a good line see each other as large as before.
+    assert!(group.seen(0, two[1], Kind::Camera, seconds(8)).0 > 300);
+}
+
+#[test]
 fn whoever_comes_later_is_seen_at_once_and_whoever_leaves_is_gone() {
     let mut group = Group::new(SMALL);
     group.join(Weather::HOME, Weather::HOME);
@@ -540,7 +563,7 @@ fn a_bad_line_costs_pictures_first_and_the_voice_last() {
     let lines = [
         ("1 Mbit/s up, 10 down", slow(1000), slow(10_000), (300., 15.)),
         ("500 kbit/s", slow(500), slow(500), (300., 5.)),
-        ("250 kbit/s", slow(250), slow(250), (300., 1.)),
+        ("250 kbit/s", slow(250), slow(250), (300., 3.)),
         ("120 kbit/s", slow(120), slow(120), (300., 0.)),
         ("60 kbit/s", slow(60), slow(60), (550., 0.)),
         ("5 % lost", lossy(0.05), lossy(0.05), (100., 50.)),

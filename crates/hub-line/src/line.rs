@@ -181,6 +181,8 @@ const PEEKS: Lane = Lane { whose: 0, kind: Kind::Word, again: true };
 /// How often a line that became slow is asked whether it has become better, and what counts as better.
 const PEEK: Duration = Duration::from_millis(1000);
 const BETTER: f64 = 1.5;
+/// ...and how many have to say the same before a line believes that a little more fits than it thought.
+const AGREE: usize = 3;
 
 /// If more than this gets lost, and so much more than usual, then it may be because too much is sent.
 const LOSES: f64 = 0.05;
@@ -225,7 +227,7 @@ pub struct Line {
     first_look: u32,
     room: u32,
     measured: bool,
-    /// How much of the room for what is new came or went since somebody heard of it.
+    /// How many times as much was sent as what was new when somebody heard of the room the last time.
     told: f64,
     looks: Option<Looks>,
     now: Instant,
@@ -323,6 +325,8 @@ struct Careful {
     peek: Instant,
     pause: Duration,
     seemed_better: bool,
+    /// What the last peeks said, the newest last.
+    peeks: VecDeque<u32>,
     /// When it looked for more room, and how much there was.
     looked: Option<(Instant, u32)>,
     /// All that fitted during the last jam.
@@ -357,7 +361,16 @@ fn is_handshake(data: &[u8]) -> bool {
 
 impl Careful {
     fn new(now: Instant, fits: u32, pause: Duration) -> Self {
-        let mut careful = Self { next: now, soonest: now, peek: now, pause, seemed_better: false, looked: None, fits };
+        let mut careful = Self {
+            next: now,
+            soonest: now,
+            peek: now,
+            pause,
+            seemed_better: false,
+            peeks: VecDeque::new(),
+            looked: None,
+            fits,
+        };
         careful.rest(now);
         careful
     }
@@ -448,7 +461,7 @@ impl Line {
             first_look: 0,
             room: FIRST_GUESS,
             measured: false,
-            told: 0.,
+            told: 1.,
             looks: None,
             now,
             watch: Watch::default(),
@@ -771,11 +784,20 @@ impl Line {
             careful.peek = now;
         }
         careful.seemed_better = seems_better;
+        // What arrived while everything piled up is sometimes less than what fits, for example because something got lost as
+        // well. If several peeks in a row agree on more, that is right.
+        careful.peeks.push_back(fits);
+        if careful.peeks.len() > AGREE {
+            careful.peeks.pop_front();
+        }
+        if careful.peeks.len() == AGREE {
+            careful.fits = careful.fits.max(careful.peeks.iter().copied().min().unwrap_or_default());
+        }
         let room = (f64::from(fits.min(careful.fits)) * SPARE) as u32;
         if self.jammed.is_none() && self.losses.trial.is_none() && room > self.room {
             self.room = room;
             self.rtc.bwe().reset(Bitrate::from(u64::from(room)));
-            self.steps.push_back(Step::Room(self.fits()));
+            self.say_room();
         }
     }
 
@@ -835,7 +857,7 @@ impl Line {
         };
         self.room = room;
         self.rtc.bwe().reset(Bitrate::from(u64::from(room)));
-        self.steps.push_back(Step::Room(self.fits()));
+        self.say_room();
     }
 
     fn climb(&mut self, now: Instant, is_too_high: bool) {
@@ -861,7 +883,7 @@ impl Line {
         self.room = room;
         self.rtc.bwe().reset(Bitrate::from(u64::from(room)));
         self.look();
-        self.steps.push_back(Step::Room(self.fits()));
+        self.say_room();
     }
 
     fn jam(&mut self, now: Instant, waits: Duration, all: u32) {
@@ -919,7 +941,7 @@ impl Line {
         if let Some(careful) = &mut self.careful {
             careful.rest(now);
         }
-        self.steps.push_back(Step::Room(self.fits()));
+        self.say_room();
     }
 
     pub fn ask_for_whole(&mut self, lane: Lane) {
@@ -950,8 +972,14 @@ impl Line {
     }
 
     /// The room for what is new. Spare packets and what is sent again need the rest.
-    fn fits(&self) -> u32 {
-        (f64::from(self.room) / self.sent.times) as u32
+    fn for_new(&mut self) -> Step {
+        self.told = self.sent.times;
+        Step::Room((f64::from(self.room) / self.sent.times) as u32)
+    }
+
+    fn say_room(&mut self) {
+        let step = self.for_new();
+        self.steps.push_back(step);
     }
 
     /// A packet with sound came. Asks for those that are missing before it if that is quick enough to be of use, and
@@ -1017,12 +1045,9 @@ impl Line {
         while let Some((_, step)) = self.twice.pop_front_if(|(at, _)| now >= *at) {
             self.steps.push_back(step);
         }
-        let before = self.sent.times;
         self.sent.pass(now);
-        self.told += (self.sent.times - before).abs();
-        if self.told > 0.05 && self.measured && self.jammed.is_none() {
-            self.told = 0.;
-            self.steps.push_back(Step::Room(self.fits()));
+        if (self.sent.times - self.told).abs() > 0.05 && self.measured && self.jammed.is_none() {
+            self.say_room();
         }
         self.look_again(now);
         self.rtc.handle_input(Input::Timeout(now))?;
@@ -1116,7 +1141,7 @@ impl Line {
                     if !self.believe(estimate) || self.jammed.is_some() {
                         continue;
                     }
-                    Step::Room(self.fits())
+                    self.for_new()
                 }
                 Event::AppSpecificFeedback(said) if said.media_ssrc == JAMS.ssrc() => {
                     if let Some(report) = Report::read(&said.payload) {

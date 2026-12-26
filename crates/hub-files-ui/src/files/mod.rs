@@ -44,7 +44,6 @@ use uuid::Uuid;
 
 use crate::{
     bring::save,
-    cover::follow,
     pictures::{Pictures, open_file},
     uploads::Uploads,
     viewer::{Viewer, ViewerEvent},
@@ -238,7 +237,7 @@ impl Explorer {
             searching: None,
             scroll: UniformListScrollHandle::new(),
             order: Order::default(),
-            pictures: follow(cx),
+            pictures: Pictures::of(cx),
             uploads,
             trouble: None,
             said: None,

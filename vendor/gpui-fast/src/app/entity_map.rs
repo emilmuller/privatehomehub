@@ -301,10 +301,13 @@ impl EntityMap {
 
     #[inline(never)]
     fn lease_inner(&mut self, entity_id: EntityId) -> Option<Box<dyn Any>> {
-        self.accessed_entities
-            .get_mut()
-            .innermost()
-            .insert(entity_id);
+        // fast: a view doesn't depend on what it is lent through `Entity::aside`
+        if self.access_log.aside != Some(entity_id) {
+            self.accessed_entities
+                .get_mut()
+                .innermost()
+                .insert(entity_id);
+        }
         self.entities.remove(entity_id)
     }
 
@@ -588,6 +591,27 @@ impl<T: 'static> Entity<T> {
         update: impl FnOnce(&mut T, &mut Context<T>) -> R,
     ) -> R {
         cx.update_entity(self, update)
+    }
+
+    /// Draws a part of what this entity shows from within the `render` of another view. As when it renders itself, that
+    /// doesn't count as a change of it, for which the views that read it would have to be built again.
+    pub fn draw<R>(
+        &self,
+        cx: &mut App,
+        draw: impl FnOnce(&mut T, &mut Context<T>) -> R,
+    ) -> R {
+        crate::fast::dependencies::render_next(&mut cx.entities, self.entity_id());
+        self.update(cx, draw)
+    }
+
+    /// Lends this entity to a view that is drawn, without the view depending on it. That is for something that many views
+    /// share, such as a store of pictures, where each of them only needs a little. Whoever takes something out of it has to
+    /// be notified when just that changes.
+    pub fn aside<R>(&self, cx: &mut App, take: impl FnOnce(&mut T, &mut Context<T>) -> R) -> R {
+        let outer = cx.entities.access_log.aside.replace(self.entity_id());
+        let taken = self.update(cx, take);
+        cx.entities.access_log.aside = outer;
+        taken
     }
 
     /// Updates the entity referenced by this handle with the given function.
