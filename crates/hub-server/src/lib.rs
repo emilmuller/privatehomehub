@@ -962,6 +962,8 @@ impl hub_mail::Handler for MailHandler {
                 id: mail.mail,
                 thing: Thing { kind: ThingKind::Mail, id: mail.thread.to_string() },
                 from: mail.from,
+                address: mail.address,
+                written_by: mail.written_by,
                 title: mail.subject,
                 text: mail.text,
                 facts: mail.facts,
