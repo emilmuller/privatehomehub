@@ -1,0 +1,32 @@
+[Calendar]
+Button "Geminid meteor shower" at 391,717 109x20
+
+name: Geminid meteor shower
+press Geminid meteor shower at 445 727
+--- sky
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+13544 436x627 at 461,304 [GpuiFast::Window] Geminid meteor shower   <- in front
+13544 1096x748 at 0,284 [GpuiFast::Window] Calendar
+13544 1296x861 at 132,140 [GpuiFast::Window] Photo, 24 December 2026 - Photos
+13544 1196x788 at 0,8 [GpuiFast::Window] Photos
+13544 1256x828 at 664,8 [GpuiFast::Window] What did the clinic write? - Assistant
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+9504 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+13544 1096x748 at 64,72 [GpuiFast::Window] Smart home
+13544 1196x788 at 724,244 [GpuiFast::Window] Map
+13544 996x708 at 924,324 [GpuiFast::Window] Settings
+13544 1336x848 at 584,8 [GpuiFast::Window] Mail
+13544 836x908 at 1084,124 [GpuiFast::Window] Posts
+13544 1196x808 at 0,224 [GpuiFast::Window] Weather
+13544 996x728 at 924,304 [GpuiFast::Window] Messages
+13544 1096x788 at 32,40 [GpuiFast::Window] People
+13544 876x768 at 0,264 [GpuiFast::Window] Widgets
+13544 476x628 at 96,104 [GpuiFast::Window] Needs attention
+13544 656x608 at 632,101 [GpuiFast::Window] Private Home Hub
+13544 1196x788 at 0,244 [GpuiFast::Window] Wiki
+13544 1116x748 at 804,8 [GpuiFast::Window] Files
+13544 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+13544 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+13544 362x172 at 1548,564 [GpuiFast::Window] For you
+13544 362x172 at 1548,200 [GpuiFast::Window] Weather
+7696 1920x1080 at 0,0 [Progman] Program Manager
