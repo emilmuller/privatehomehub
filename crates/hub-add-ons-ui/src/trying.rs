@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, InTab, Loaded, Thing, did_not_work, online};
+use hub_app::{Account, AskHub, InTab, Loaded, Thing, did_not_work};
 use hub_client::protocol::add_ons::{ADD_ONS, AddOns, Arrived, Trial};
 use hub_elements_ui::{Live, Program, Room, icon};
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, Toolbar, screen};
@@ -60,18 +60,14 @@ impl Trying {
 
     fn add(&mut self, cx: &mut Context<Self>) {
         let (id, audience, is_new) = (self.arrived.id, self.trial.audience, self.arrived.updates.is_none());
-        let added = online(cx, add(Account::session(cx), id, audience));
         self.is_adding = true;
-        cx.spawn(async move |this, cx| {
-            let added = added.await;
-            _ = this.update(cx, |this, cx| {
-                this.is_adding = false;
-                match added {
-                    Ok(added) => is_added(&added, is_new, cx),
-                    Err(error) => did_not_work("Couldn't add the page.", &error, cx),
-                }
-                cx.notify();
-            });
+        cx.ask(add(Account::session(cx), id, audience), move |this, added, cx| {
+            this.is_adding = false;
+            match added {
+                Ok(added) => is_added(&added, is_new, cx),
+                Err(error) => did_not_work("Couldn't add the page.", &error, cx),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

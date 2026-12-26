@@ -1,14 +1,12 @@
 //! Models that a program at home runs, such as llama.cpp, Ollama, LM Studio or vLLM. They all speak the same language.
 
-use std::{
-    sync::{Mutex, PoisonError},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
 use hub_ai::{Client, Endpoint, Error, Protocol};
 use hub_protocol::search::ModelServer;
 use hub_search::SearchError;
+use parking_lot::Mutex;
 use tokio::{runtime::Handle, time::timeout};
 
 /// Whoever searches waits no longer than this for a model. Then only words are found, or the order stays as it is.
@@ -49,28 +47,24 @@ struct Health {
     used: Mutex<Option<Instant>>,
 }
 
-fn lock<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    what.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Health {
     fn new() -> Self {
         Self { failed: Mutex::default(), used: Mutex::default() }
     }
 
     fn note<T>(&self, done: Result<T, String>) -> Result<T, String> {
-        *lock(&self.failed) = done.as_ref().err().map(|why| (Instant::now(), why.clone()));
-        *lock(&self.used) = Some(Instant::now());
+        *self.failed.lock() = done.as_ref().err().map(|why| (Instant::now(), why.clone()));
+        *self.used.lock() = Some(Instant::now());
         done
     }
 
     fn problem(&self) -> Option<String> {
-        lock(&self.failed).as_ref().map(|(_, why)| why.clone())
+        self.failed.lock().as_ref().map(|(_, why)| why.clone())
     }
 
     /// For a question that somebody waits for.
     async fn ask<T>(&self, answer: impl Future<Output = Result<T, String>>) -> Result<T, String> {
-        if let Some((at, why)) = &*lock(&self.failed)
+        if let Some((at, why)) = &*self.failed.lock()
             && at.elapsed() < REST
         {
             return Err(why.clone());
@@ -166,7 +160,7 @@ impl hub_search::Model for Embedder {
     }
 
     fn get_ready(&self) {
-        let mut used = lock(&self.health.used);
+        let mut used = self.health.used.lock();
         if used.is_none_or(|at| at.elapsed() > FORGOTTEN) {
             *used = Some(Instant::now());
             let (ai, server) = (self.ai.clone(), self.server.clone());

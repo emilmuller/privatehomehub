@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{
-    Account, failure, online,
+    Account, AskHub, failure, online,
     tint::{Tint, color_dots},
 };
 use hub_client::protocol::{
@@ -143,15 +143,15 @@ impl LabelForm {
         }
         (self.busy, self.trouble) = (true, None);
         let (session, id, new) = (Account::session(cx), self.id, NewLabel { name, color: Some(self.color.clone()) });
-        let answer = online(cx, async move {
-            match id {
-                Some(id) => session.change_mail_label(id, &new).await,
-                None => session.add_mail_label(&new).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match id {
+                    Some(id) => session.change_mail_label(id, &new).await,
+                    None => session.add_mail_label(&new).await,
+                }
+            },
+            |this, answer, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(label) => {
@@ -162,8 +162,8 @@ impl LabelForm {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

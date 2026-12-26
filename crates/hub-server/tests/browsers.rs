@@ -111,7 +111,7 @@ async fn a_browser_gets_in_with_a_passkey_and_learns_nothing_before() {
     // Not as long as the owner does not want it.
     emil.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await.unwrap();
     let place = place(&anna).await;
-    let user = keeper.passkeys.lock().unwrap()[0].user_handle.clone().unwrap();
+    let user = keeper.passkeys.lock()[0].user_handle.clone().unwrap();
     assert_eq!(Whose::read(&user).unwrap().hub, Some(place.endpoint), "a passkey says where its hub is");
     let key = DeviceKey::generate();
     assert!(Page::open(&place, &key).await.is_none());

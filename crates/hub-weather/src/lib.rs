@@ -27,7 +27,7 @@ pub use routes::router;
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as QuickMutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -36,6 +36,7 @@ use hub_live::{Live, To};
 use hub_protocol::weather::{Forecast, LaterDay, More, WeatherDay, WeatherHour};
 use hub_vault::Vault;
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use parking_lot::Mutex as QuickMutex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::Mutex;
 
@@ -137,7 +138,7 @@ impl WeatherService {
         let place = self.place(area)?;
         let now = Timestamp::now();
         let (is_known, is_due, noted) = {
-            let mut kept = place.kept.lock().unwrap();
+            let mut kept = place.kept.lock();
             kept.looked_at = now;
             let noted = (now.duration_since(kept.noted_at) > SignedDuration::from_hours(1)).then(|| {
                 kept.noted_at = now;
@@ -162,7 +163,7 @@ impl WeatherService {
 
     /// Everything that is known about a place without asking anybody.
     fn known(&self, area: Area, place: &Place, now: Timestamp) -> Option<Forecast> {
-        let kept = place.kept.lock().unwrap();
+        let kept = place.kept.lock();
         let mut forecast = kept.forecast.value.clone()?;
         let Around { soon, weeks, air, sea } = &kept.around;
         let today = TimeZone::get(&forecast.time_zone).unwrap_or(TimeZone::UTC).to_datetime(now).date();
@@ -171,7 +172,7 @@ impl WeatherService {
         if let Some(soon) = &soon {
             radar::correct(&mut forecast.hours, soon);
         }
-        let alerts = self.0.alerts.lock().unwrap();
+        let alerts = self.0.alerts.lock();
         forecast.more = More {
             soon,
             warnings: alerts.warnings(area, now),
@@ -186,12 +187,12 @@ impl WeatherService {
     /// Whose clocks people have at a place.
     async fn zone(&self, latitude: f64, longitude: f64) -> TimeZone {
         let area = Area::around(latitude, longitude);
-        if let Some(zone) = self.0.zones.lock().unwrap().get(&area) {
+        if let Some(zone) = self.0.zones.lock().get(&area) {
             return zone.clone();
         }
         let name = hub_home::time_zone_at(area.latitude(), area.longitude()).await;
         let zone = name.and_then(|name| TimeZone::get(&name).ok()).unwrap_or(TimeZone::UTC);
-        self.0.zones.lock().unwrap().insert(area, zone.clone());
+        self.0.zones.lock().insert(area, zone.clone());
         zone
     }
 
@@ -209,10 +210,10 @@ impl WeatherService {
                 continue;
             }
             for (area, place) in self.places() {
-                let looked_at = place.kept.lock().unwrap().looked_at;
+                let looked_at = place.kept.lock().looked_at;
                 let quiet = Timestamp::now().duration_since(looked_at);
                 if quiet > FORGOTTEN {
-                    self.0.places.lock().unwrap().remove(&area);
+                    self.0.places.lock().remove(&area);
                     let _ = std::fs::remove_file(self.0.folder.join(area.file()));
                 } else if quiet < LOOKED_AT {
                     self.renew(area, &place).await;
@@ -224,11 +225,11 @@ impl WeatherService {
     }
 
     fn places(&self) -> Vec<(Area, Arc<Place>)> {
-        self.0.places.lock().unwrap().iter().map(|(area, place)| (*area, place.clone())).collect()
+        self.0.places.lock().iter().map(|(area, place)| (*area, place.clone())).collect()
     }
 
     fn place(&self, area: Area) -> Option<Arc<Place>> {
-        let mut places = self.0.places.lock().unwrap();
+        let mut places = self.0.places.lock();
         if !places.contains_key(&area) && places.len() >= MOST_PLACES {
             tracing::warn!("The hub follows the weather at {MOST_PLACES} places already");
             return None;
@@ -239,7 +240,7 @@ impl WeatherService {
     /// Asks for a new forecast if it is time to.
     async fn renew(&self, area: Area, place: &Place) {
         let _alone = place.asking.lock().await;
-        let mut forecast = place.kept.lock().unwrap().forecast.clone();
+        let mut forecast = place.kept.lock().forecast.clone();
         let now = Timestamp::now();
         if forecast.next > now {
             return;
@@ -264,7 +265,7 @@ impl WeatherService {
         let _alone = place.asking_around.lock().await;
         let now = Timestamp::now();
         let (mut around, is_watched) = {
-            let kept = place.kept.lock().unwrap();
+            let kept = place.kept.lock();
             (kept.around.clone(), now.duration_since(kept.looked_at) < WATCHED)
         };
         if !around.is_due(now, is_watched) {
@@ -288,16 +289,16 @@ impl WeatherService {
     async fn renew_alerts(&self) {
         let _alone = self.0.asking_alerts.lock().await;
         let now = Timestamp::now();
-        let is_wanted = |place: &Place| now.duration_since(place.kept.lock().unwrap().looked_at) < LOOKED_AT;
+        let is_wanted = |place: &Place| now.duration_since(place.kept.lock().looked_at) < LOOKED_AT;
         let areas: Vec<Area> =
             self.places().iter().filter(|(_, place)| is_wanted(place)).map(|(area, _)| *area).collect();
-        let mut alerts = self.0.alerts.lock().unwrap().clone();
+        let mut alerts = self.0.alerts.lock().clone();
         if !alerts.is_due(&areas, now) {
             return;
         }
         let is_new = alerts.renew(&self.0.met, &areas).await;
         self.write(ALERTS, &alerts);
-        *self.0.alerts.lock().unwrap() = alerts;
+        *self.0.alerts.lock() = alerts;
         if is_new {
             self.0.live.tell(To::Everyone, WEATHER);
         }
@@ -305,7 +306,7 @@ impl WeatherService {
 
     fn keep(&self, area: Area, place: &Place, change: impl FnOnce(&mut Kept)) {
         let kept = {
-            let mut kept = place.kept.lock().unwrap();
+            let mut kept = place.kept.lock();
             change(&mut kept);
             kept.clone()
         };

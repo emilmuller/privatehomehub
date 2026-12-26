@@ -12,12 +12,13 @@
 use std::{
     collections::{BTreeSet, HashMap},
     sync::{
-        Arc, PoisonError, RwLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 
+use parking_lot::RwLock;
 use tokio::sync::broadcast::{
     self,
     error::{RecvError, TryRecvError},
@@ -111,7 +112,7 @@ impl Live {
     pub fn set_circle(&self, id: Uuid, people: impl IntoIterator<Item = Uuid>) {
         let people: BTreeSet<Uuid> = people.into_iter().collect();
         let concerned: Arc<[Uuid]> = {
-            let mut circles = self.circles.write().unwrap_or_else(PoisonError::into_inner);
+            let mut circles = self.circles.write();
             let before = circles.remove(&id).unwrap_or_default();
             let concerned = before.union(&people).copied().collect();
             if !people.is_empty() {
@@ -216,7 +217,7 @@ impl Listening {
             Whom::To(To::Everyone) => true,
             Whom::To(To::User(id)) if *id == user => true,
             Whom::To(To::User(id)) => {
-                let circles = self.circles.read().unwrap_or_else(PoisonError::into_inner);
+                let circles = self.circles.read();
                 person.is_some_and(|person| circles.get(id).is_some_and(|people| people.contains(&person)))
             }
             Whom::People(people) => person.is_some_and(|person| people.contains(&person)),

@@ -3,7 +3,7 @@
 use std::{
     io,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU32, Ordering},
     },
     time::Duration,
@@ -18,6 +18,7 @@ use axum::{
 };
 use futures::future::BoxFuture;
 use hub_browser::{Along, BrowserError, Browsers, Deed, Held, Internet, Keep, Press, Profile, Reach, Step, Tab};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
@@ -126,12 +127,12 @@ struct Shelf(Mutex<Option<Vec<u8>>>);
 
 impl Keep for Shelf {
     fn read(&self) -> BoxFuture<'_, io::Result<Option<Vec<u8>>>> {
-        Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
+        Box::pin(async { Ok(self.0.lock().clone()) })
     }
 
     fn write(&self, encrypted: Vec<u8>) -> BoxFuture<'_, io::Result<()>> {
         Box::pin(async {
-            *self.0.lock().unwrap() = Some(encrypted);
+            *self.0.lock() = Some(encrypted);
             Ok(())
         })
     }
@@ -192,7 +193,7 @@ async fn a_sign_in_stays_with_its_person_and_its_website() {
 
     // It is written down encrypted, and is there again after the hub has started anew.
     browsers.stop().await;
-    assert!(shelf.0.lock().unwrap().is_some() && std::fs::read_dir(&folder).unwrap().next().is_none());
+    assert!(shelf.0.lock().is_some() && std::fs::read_dir(&folder).unwrap().next().is_none());
     let browsers = Browsers::new(folder.clone(), HERE);
     let tab = browsers.kept(me, &profile).await.unwrap();
     let mut tab = tab.lock().await;
@@ -306,7 +307,7 @@ async fn a_sign_in_stays_with_its_person_and_its_website() {
     assert!(!left(gone).exists() && !left(profile.id).exists());
 
     browsers.forget(profile.id).await;
-    shelf.0.lock().unwrap().take();
+    shelf.0.lock().take();
     let tab = browsers.kept(me, &profile).await.unwrap();
     let mut tab = tab.lock().await;
     tab.go_to(&address).await.unwrap();

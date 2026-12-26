@@ -21,14 +21,16 @@ mod unpack;
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
+use hub_agent_files::rules;
 use hub_connectors::{Connectors, Who, words};
 use hub_internet::{Internet, is_at_home, owner_of};
-use hub_protocol::skills::{FoundSkills, Package};
+use hub_protocol::skills::{FoundSkills, InstructionsOffer, Package};
 use hub_wiki::Brought;
+use parking_lot::{Mutex, MutexGuard};
 use url::Url;
 use uuid::Uuid;
 
@@ -186,7 +188,16 @@ impl Skills {
 
     /// `file` is the name of the file that somebody has chosen.
     fn keep(&self, who: Who, file: &str, from: From, contents: Contents) -> Result<Package, Error> {
-        let Contents { name, about, version, skills, instructions, servers, left_out, files } = contents;
+        let Contents { name, about, version, skills, mut instructions, servers, left_out, files } = contents;
+        if let Some(placed) = &from.placed {
+            let project = placed.at.name.rsplit('/').next().unwrap_or(&placed.at.name);
+            let is_named_like_others = |one: &&mut InstructionsOffer| {
+                rules::has_common_name(&one.path) && one.name == read::name_for_people(&one.path)
+            };
+            for one in instructions.iter_mut().filter(is_named_like_others) {
+                one.name = format!("{} ({})", words(project), read::name_of(&one.path));
+            }
+        }
         if skills.is_empty() && instructions.is_empty() && servers.is_empty() {
             let nothing = "There are no skills or instructions in there";
             return Err(Error::Invalid(match left_out.is_empty() {
@@ -245,7 +256,7 @@ impl Skills {
     }
 
     fn all(&self) -> MutexGuard<'_, HashMap<Uuid, Arc<Opened>>> {
-        self.0.opened.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.opened.lock()
     }
 }
 

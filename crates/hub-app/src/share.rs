@@ -26,7 +26,7 @@ use hub_views::sharing::{
 use uuid::Uuid;
 
 use crate::{
-    Account, Circles, HomePeople, Loaded, before_sharing, can_undo, did_not_work, failure, go_to, gone, online,
+    Account, AskHub, Circles, HomePeople, Loaded, before_sharing, can_undo, did_not_work, failure, go_to, gone, online,
     seen_by, seen_by_icon, visible::whom_list, words::ago,
 };
 
@@ -313,16 +313,15 @@ impl Share {
         self.trouble = None;
         let Some(item) = self.thing.only().map(str::to_owned) else { return };
         let (session, area) = (Account::session(cx), self.thing.area.clone());
-        let answer = online(cx, async move {
-            match access {
-                Some(access) => session.share_with_home(&area, &item, home, access).await?,
-                None => session.unshare_with_home(&area, &item, home).await?,
-            }
-            session.sharing(&area, &item).await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            _ = this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                match access {
+                    Some(access) => session.share_with_home(&area, &item, home, access).await?,
+                    None => session.unshare_with_home(&area, &item, home).await?,
+                }
+                session.sharing(&area, &item).await
+            },
+            move |this, answer, cx| {
                 // Somebody can choose again before the hub has answered.
                 if this.chosen.get(&home) == Some(&access) {
                     this.chosen.remove(&home);
@@ -332,8 +331,8 @@ impl Share {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
