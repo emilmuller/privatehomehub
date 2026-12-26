@@ -11,7 +11,7 @@ use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, MODELS, Queued, SCHEDULES,
+        AiChoice, AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, MODELS, Queued, SCHEDULES,
         computer::{CommandState, RunningCommand},
         computers::Step,
         handling::CameFrom,
@@ -102,6 +102,8 @@ pub struct Account {
     events: broadcast::Sender<AiEvent>,
     /// The conversation that somebody has in front of them, for each device with one.
     in_view: Mutex<HashMap<Uuid, Uuid>>,
+    /// The devices with an open app, and how many connections each of them has.
+    listening: Mutex<HashMap<Uuid, usize>>,
     /// What conversations wait for, as the apps have heard it.
     pub questions: Mutex<HashMap<Uuid, Option<String>>>,
     workers: Mutex<HashMap<Uuid, Worker>>,
@@ -126,13 +128,27 @@ pub struct Account {
 
 /// An app that listens. Without a connection it cannot say that nobody looks at anything there any more.
 pub struct Listener {
-    pub account: Arc<Account>,
-    pub device: Uuid,
+    account: Arc<Account>,
+    device: Uuid,
+}
+
+impl Listener {
+    pub fn new(account: Arc<Account>, device: Uuid) -> Self {
+        *account.listening.lock().entry(device).or_default() += 1;
+        Self { account, device }
+    }
 }
 
 impl Drop for Listener {
     fn drop(&mut self) {
         self.account.looks_at(self.device, None);
+        // One that comes back does so before the hub notices that it was gone.
+        let mut listening = self.account.listening.lock();
+        let left = listening.get(&self.device).map_or(0, |connections| connections - 1);
+        match left {
+            0 => listening.remove(&self.device),
+            left => listening.insert(self.device, left),
+        };
     }
 }
 
@@ -175,6 +191,7 @@ impl Account {
             autonomy: RwLock::default(),
             events: broadcast::channel(1024).0,
             in_view: Mutex::default(),
+            listening: Mutex::default(),
             questions: Mutex::default(),
             workers: Mutex::default(),
             drafts: Mutex::default(),
@@ -372,6 +389,11 @@ impl Account {
 
     pub fn listen(&self) -> broadcast::Receiver<AiEvent> {
         self.events.subscribe()
+    }
+
+    /// Whether the app is open on this device.
+    pub fn is_listening(&self, device: Uuid) -> bool {
+        self.listening.lock().contains_key(&device)
     }
 
     /// What somebody has in front of them on a device from now on.

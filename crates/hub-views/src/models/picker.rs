@@ -385,7 +385,8 @@ mod tests {
         let (opus, qwen) = (model("Opus", "Claude"), model("Qwen", "Ollama"));
         let mut all = uses(vec![now(AiUse::Assistant, &opus, ChosenBy::Default)]);
         let own = Own { model: Some("Llama".into()), effort: None };
-        let of = |all: &AiUses| Picker::new(Place::Conversation(Uuid::nil()), AiUse::Assistant, &own, all, false).unwrap();
+        let of =
+            |all: &AiUses| Picker::new(Place::Conversation(Uuid::nil()), AiUse::Assistant, &own, all, false).unwrap();
         // One that ran elsewhere: the usual one goes on.
         assert_eq!((of(&all).label().as_str(), chosen(&of(&all))[0]), ("Opus, High", "Default: Opus"));
         all.instead = [("Llama".into(), Some(qwen))].into();

@@ -528,7 +528,7 @@ async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiP
 type Events = Stream<KeepAliveStream<BoxStream<'static, Result<Sse, Infallible>>>>;
 
 async fn events(State(gate): State<Gate>, mine: Mine) -> Events {
-    let listener = Listener { account: mine.account.clone(), device: mine.who.device_id };
+    let listener = Listener::new(mine.account.clone(), mine.who.device_id);
     let news = tokio_stream::wrappers::BroadcastStream::new(mine.account.listen());
     let news = news.map(move |event| {
         let _listens = &listener;
@@ -779,6 +779,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         private: false,
         pressed: message.pressed,
         effects: Effects::default(),
+        written_on: Some(mine.who.device_id),
     };
     let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
     mine.account.show_queue(id).await?;

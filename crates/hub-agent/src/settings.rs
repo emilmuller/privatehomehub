@@ -163,10 +163,12 @@ impl Settings {
         let mut were_at_home = at_home(&known);
         were_at_home.extend(known.were_at_home.iter().cloned());
         were_at_home.retain(|name| !are_at_home.contains(name));
-        let gets_another =
-            |model: &AiModel| Some((model.name.clone(), model.provider.clone())).filter(|(name, _)| were_at_home.contains(name));
+        let gets_another = |model: &AiModel| {
+            Some((model.name.clone(), model.provider.clone())).filter(|(name, _)| were_at_home.contains(name))
+        };
         for (name, provider) in new.models.iter().filter_map(gets_another).collect::<Vec<_>>() {
-            let is_taken = |name: &String| were_at_home.contains(name) || new.models.iter().any(|one| one.name == *name);
+            let is_taken =
+                |name: &String| were_at_home.contains(name) || new.models.iter().any(|one| one.name == *name);
             let first = format!("{name} ({provider})");
             let mut others = (2..).map(|number| format!("{name} ({provider} {number})"));
             let other = Some(first).filter(|first| !is_taken(first)).or_else(|| others.find(|other| !is_taken(other)));

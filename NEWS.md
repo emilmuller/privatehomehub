@@ -6,6 +6,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 - Pictures for contacts, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
 - Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.
+- The assistant knows which device you write on and which others you have, so it can tell you where something opens or runs.
+- If a model that runs at home is removed, chats that used it stay at home: another model at home answers, or you choose a new one.
 - Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.

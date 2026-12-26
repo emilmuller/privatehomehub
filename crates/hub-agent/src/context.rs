@@ -23,7 +23,7 @@ use crate::{
     Shared,
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
-    children, clock, folder,
+    children, clock, devices, folder,
     guides::Guide,
     helpers, initiative, instructions, knowledge, people,
     projects::Here,
@@ -439,14 +439,14 @@ pub async fn news(
         topics.flatten().map(|(name, _)| name)
     };
     let mut left = vec![];
+    let devices = account.devices_around().await?;
     if talk.shown.computer.is_some() {
-        let computers = account.known_computers().await?;
-        let lenders = account.lenders(&computers).await?;
+        let (computers, lenders) = (&devices.computers, &devices.lenders);
         for (at, (place, around)) in talk.shown.places().zip(&scene.around).enumerate() {
             if at == 0 && talk.is_in_a_folder {
                 continue;
             }
-            let mut place_topics = workspace::topics(place, around.as_ref(), &computers, &lenders);
+            let mut place_topics = workspace::topics(place, around.as_ref(), computers, lenders);
             if at > 0 {
                 let is_known =
                     |name: &str| name == folder::THE_SANDBOX && topics.iter().any(|(topic, _)| topic == name);
@@ -459,11 +459,11 @@ pub async fn news(
             place_topics.retain(|(name, _)| is_new || !name.ends_with(folder::FILES));
             topics.extend(place_topics);
         }
-        topics.extend(workspace::all_computers(talk, &computers, &lenders));
         let is_there = |name: &String| topics.iter().any(|(topic, _)| topic == name);
         left = told().filter(|name| name.starts_with("On “") && name.ends_with(workspace::PLACE)).collect();
         left.retain(|name| !is_there(name));
     }
+    topics.extend(devices::topic(account, talk, &devices));
     // What it was told to have in mind stays there until it hears that it is no longer so.
     let gone = told().filter(|name| name.starts_with(knowledge::PAGE));
     let gone: BTreeSet<&String> = gone.filter(|name| !topics.iter().any(|(topic, _)| topic == *name)).collect();
@@ -727,8 +727,8 @@ fn short(lines: Vec<String>, most: usize) -> String {
 }
 
 /// What the hub adds to every message.
-pub fn note(now: Timestamp, zone: &str) -> String {
-    format!("[{}]", clock::written(now, &clock::zone(zone)))
+pub fn note(now: Timestamp, zone: &str, written_on: Option<&String>) -> String {
+    devices::note(&clock::written(now, &clock::zone(zone)), written_on)
 }
 
 /// The instructions, the tools and the messages for the model.

@@ -19,6 +19,7 @@ mod consents;
 mod context;
 mod deeds;
 mod deleted;
+mod devices;
 mod doubts;
 mod engines;
 mod finds;

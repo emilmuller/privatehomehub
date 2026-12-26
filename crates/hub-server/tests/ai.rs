@@ -2076,6 +2076,43 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
     hub.running.stop().await.unwrap();
 }
 
+/// Somebody goes from one device to another in the middle of a chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_knows_the_devices_and_where_somebody_writes() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |_| say("Sure.")).await;
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let phone = found.sign_in("emil", "correct horse").await.unwrap();
+    for (session, name) in [(&emil, "Emil's PC"), (&phone, "Emil's phone")] {
+        let devices = session.devices().await.unwrap();
+        emil.rename_device(devices.iter().find(|one| one.current).unwrap().id, name).await.unwrap();
+    }
+    let answers = |seen: &[Value]| seen.iter().cloned().map(Seen).filter(|seen| !seen.is_title()).collect::<Vec<_>>();
+
+    let chat = new_chat(&emil.ai()).await;
+    emil.ai().say(chat, "hello").await.unwrap();
+    until_idle(&emil.ai(), chat).await;
+    let first = answers(&model.seen.lock()).pop().unwrap();
+    assert!(Seen::text(first.last_message()).contains(", on “Emil's PC”]"), "{}", first.all());
+    assert!(first.all().contains("- “Emil's phone” (the app isn't open): you can't work there"), "{}", first.all());
+
+    let mut open = Box::pin(phone.ai().events());
+    open.next().await.unwrap();
+    phone.ai().say(chat, "And now from here").await.unwrap();
+    until_idle(&phone.ai(), chat).await;
+    let second = answers(&model.seen.lock()).pop().unwrap();
+    assert!(Seen::text(second.last_message()).contains(", on “Emil's phone”]"), "{}", second.all());
+    assert!(second.all().contains("- “Emil's phone” (the app is open)"), "{}", second.all());
+
+    // Nobody else hears of them.
+    let chat = new_chat(&anna.ai()).await;
+    anna.ai().say(chat, "hello").await.unwrap();
+    until_idle(&anna.ai(), chat).await;
+    let of_anna = answers(&model.seen.lock()).pop().unwrap().all();
+    assert!(!of_anna.contains("Emil's phone") && of_anna.contains("Devices of this person"), "{of_anna}");
+}
+
 /// What is sent with the first message of every chat is paid for again and again, so it has to stay small. Prints what it
 /// consists of, which `cargo test -- --nocapture` shows.
 #[tokio::test]
@@ -5991,7 +6028,7 @@ async fn it_uses_several_computers_in_one_conversation() {
     assert_eq!(std::fs::read_to_string(there).unwrap(), "there\n");
     let known = Seen(model.seen.lock().last().unwrap().clone()).all();
     let line = format!("- “{}” (on, with a folder for you)", OtherComputer::NAME);
-    assert!(known.contains(&line) && known.contains("(on, where you work, where the person writes)"), "{known}");
+    assert!(known.contains(&line) && known.contains("(on, where you work)"), "{known}");
     assert!(known.contains(&format!("On “{}”: ", OtherComputer::NAME)), "{known}");
 
     // One that nobody has is an error that says which there are.
