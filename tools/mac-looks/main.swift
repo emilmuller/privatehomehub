@@ -426,7 +426,7 @@ struct Asking: View {
         for title in ["Keep", "Delete", "Cancel"] { alert.addButton(withTitle: title) }
         alert.buttons[1].hasDestructiveAction = true
         alert.showsSuppressionButton = true
-        alert.beginSheetModal(for: window)
+        alert.beginSheetModal(for: window, completionHandler: { _ in })
         await pause(0.8)
         await picture("\(mode)-asking-three", around(window))
         window.endSheet(alert.window)
@@ -439,7 +439,7 @@ struct Asking: View {
         naming.accessoryView = field
         naming.addButton(withTitle: "Create")
         naming.addButton(withTitle: "Cancel")
-        naming.beginSheetModal(for: window)
+        naming.beginSheetModal(for: window, completionHandler: { _ in })
         await pause(0.8)
         await picture("\(mode)-asking-name", around(window))
         window.endSheet(naming.window)
