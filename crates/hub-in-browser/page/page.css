@@ -1,0 +1,30 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #f3f3f3;
+  color: #1b1b1b;
+  font: 15px/1.4 system-ui, sans-serif;
+}
+#loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  gap: 12px;
+  place-content: center;
+  justify-items: center;
+  padding: 24px;
+  text-align: center;
+}
+#loading progress {
+  width: 220px;
+}
+@media (prefers-color-scheme: dark) {
+  html,
+  body {
+    background: #202020;
+    color: #fff;
+  }
+}

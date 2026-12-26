@@ -2,9 +2,8 @@
 //! They keep their speed when they are sent somewhere else on the way, so nothing ever stops or jumps. An element that
 //! moves alone uses `with_spring` instead.
 
-use std::time::Instant;
-
 use gpui_kit::{App, SpringConfig, SpringState, Window};
+use web_time::Instant;
 
 /// A value that moves.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -1,22 +1,24 @@
 //! Tools that work on the person's own computer. The app there does the work, see the crate `hub-local`. How much of it
-//! happens without a question is up to the person, see [`Freedom`].
+//! happens without a question is up to the person, see [`Freedom`]. Some of them also work [on the hub](super::ON_THE_HUB).
 
 use std::net::IpAddr;
 
 use hub_protocol::ai::{
     Computer, Conversation, ConversationKind, Freedom, WaitsFor,
     computer::{Edit, FileAt, FindIn, FolderAt, LookAtCommand, NewFile, Program, PythonScript, StopCommand},
+    computers::THE_HUB,
     page::PageUse,
 };
 use reqwest::Url;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
     Failure, Job, Output, Request, Work,
     commands::{Judged, Reach, judge},
+    other_folder::{self, other_folder},
 };
 use crate::{books::Talk, workspace};
 
@@ -28,7 +30,7 @@ const ONLY_DIRECTLY: &str = "Tools for the computer have to be called directly, 
 /// What a tool for a computer has to do, and on which one.
 #[derive(Deserialize, JsonSchema)]
 pub struct There<T> {
-    /// The name of the computer to do it on. The one where you work when left out.
+    // What it is for stands with the list of computers, and not once more with each tool.
     #[serde(default)]
     computer: Option<String>,
     #[serde(flatten)]
@@ -50,7 +52,19 @@ impl<T> There<T> {
         let missing = || Failure(ONLY_DIRECTLY.into());
         place_called(&work.talk.shown, self.computer.as_deref()).ok_or_else(missing)
     }
+
+    /// The same for what the hub itself doesn't do.
+    fn computer<'a>(&self, work: &'a Work) -> Result<&'a Computer, Failure> {
+        let place = self.place(work)?;
+        if place.device_id == THE_HUB { Err(Failure(NOT_ON_THE_HUB.into())) } else { Ok(place) }
+    }
 }
+
+const NOT_ON_THE_HUB: &str = "The hub itself doesn't do this. Name one of the person's own computers in `computer` if there \
+    is one, or do it with run_python";
+
+const ONLY_THIS_FOLDER: &str = "On the hub you only reach the folder of this conversation. Bring files of the home there with \
+    bring_files, or open them with open";
 
 /// The place with this name, or the main one.
 fn place_called<'a>(talk: &'a Conversation, name: Option<&str>) -> Option<&'a Computer> {
@@ -89,9 +103,9 @@ pub const OWN_FOLDERS: &str = "own";
 
 /// What is allowed for good counts for one folder on one computer, or for all that conversations have for themselves
 /// there. Nobody wants to allow the same again in every conversation.
-fn keys(place: &Computer, what: &[String]) -> Vec<String> {
+pub(super) fn key(place: &Computer, what: &str) -> String {
     let folder = if place.is_own { OWN_FOLDERS } else { &place.folder };
-    what.iter().map(|what| format!("computer:{}:{folder}:{what}", place.device_id)).collect()
+    format!("computer:{}:{folder}:{what}", place.device_id)
 }
 
 type Asked = Result<Option<Request>, Failure>;
@@ -103,7 +117,7 @@ pub(super) fn to_change(place: &Computer, path: &str, question: String, details:
         Freedom::Look => Err(Failure(ONLY_LOOKING.into())),
         Freedom::Files | Freedom::Everything if !sets_off => Ok(None),
         _ => Ok(Some(Request {
-            keys: keys(place, &[if sets_off { format!("write {path}") } else { "write".into() }]),
+            keys: vec![key(place, &if sets_off { format!("write {path}") } else { "write".into() })],
             question,
             details,
             can_always: !sets_off,
@@ -141,7 +155,7 @@ fn is_this_computer(url: &Url) -> bool {
 }
 
 /// Other programs start what stands in these files without asking anybody.
-fn runs_by_itself(path: &str) -> bool {
+pub(super) fn runs_by_itself(path: &str) -> bool {
     let path = path.replace('\\', "/").to_lowercase();
     let mut steps = path.split('/');
     steps.any(|step| [".vscode", ".idea", ".husky", ".githooks", ".envrc", ".devcontainer"].contains(&step))
@@ -249,8 +263,7 @@ fn may_run(place: &Computer, wish: Wish<'_>, has_sandbox: bool) -> Asked {
     let can_always = judged.reach <= Reach::Works;
     let always = can_always.then(|| judged.kinds.as_deref().map_or("this command".into(), named_kinds));
     let kinds = judged.kinds.unwrap_or_else(|| vec![text.to_owned()]);
-    let what: Vec<_> = kinds.iter().map(|kind| format!("run:{kind}")).collect();
-    let keys = keys(place, &what).into_iter().chain(to_reach).collect();
+    let keys = kinds.iter().map(|kind| key(place, &format!("run:{kind}"))).chain(to_reach).collect();
     Ok(Some(Request { keys, question, details: text.into(), can_always, always, ..Request::default() }))
 }
 
@@ -283,7 +296,19 @@ macro_rules! on_the_computer {
 
             async fn permission(work: &Work, input: &Self::Input) -> Asked {
                 let permission: fn(&Work, &Computer, &$input) -> Asked = $permission;
-                permission(work, input.place(work)?, &input.what)
+                let is_on_the_hub = super::ON_THE_HUB.contains(&$name);
+                let place = if is_on_the_hub { input.place(work)? } else { input.computer(work)? };
+                let Some(there) = other_folder(place, $name, &json!(input.what)) else {
+                    return permission(work, place, &input.what);
+                };
+                if place.device_id == THE_HUB {
+                    return Err(Failure(ONLY_THIS_FOLDER.into()));
+                }
+                // What may happen without a question only counts for the folder of the conversation.
+                let freedom = place.freedom.min(Freedom::Ask);
+                let asks = permission(work, &Computer { freedom, ..place.clone() }, &input.what)?;
+                let details = asks.map(|request| request.details).unwrap_or_default();
+                other_folder::permission(work, place, there, $name, details).await
             }
 
             async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
@@ -389,7 +414,7 @@ impl Job for RunCommand {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Asked {
-        let (place, input) = (input.place(work)?, &input.what);
+        let (place, input) = (input.computer(work)?, &input.what);
         let Program { command, purpose, outside, .. } = input;
         let hosts = input.reaches();
         let wish = Wish { judged: judge(command), purpose, text: command, outside: *outside, hosts };
@@ -418,9 +443,9 @@ pub struct RunPython;
 impl Job for RunPython {
     type Input = There<PythonScript>;
     const NAME: &'static str = "run_python";
-    const ABOUT: &'static str = "Runs a Python script on the computer of the person, in the folder of this conversation: \
-        draws pictures and charts, makes documents and spreadsheets, calculates, works through data. Python and the \
-        packages are installed automatically. You get what it prints, and you see the pictures that it saves. The person \
+    const ABOUT: &'static str = "Runs a Python script in the folder of this conversation: finds out what is in a file \
+        of any kind, draws pictures and charts, makes documents and spreadsheets, calculates, works through data. Python \
+        and the packages are installed automatically. You get what it prints, and you see the pictures that it saves. The person \
         gets every file that it saves. It has no internet, and nobody can answer its questions.";
     const CHANGES: bool = true;
     const IS_ON_THE_COMPUTER: bool = true;
@@ -459,8 +484,8 @@ pub struct ComputerInput {
     /// The name of the computer. The one where you work when left out.
     #[serde(default)]
     computer: Option<String>,
-    /// Whether the work is in a folder that the person already has, such as the one of a program they are writing. Then
-    /// they choose it, and you get to know which one it is. Otherwise it is a folder of your own.
+    /// True for a folder that the person already has, such as the one of a program they are writing. They choose it.
+    /// Otherwise it is one of your own.
     #[serde(default)]
     their_folder: bool,
     /// What you need it for, in a sentence for the person.
@@ -473,8 +498,8 @@ impl Job for UseComputer {
     type Input = ComputerInput;
     const NAME: &'static str = "use_computer";
     const ABOUT: &'static str = "Gets you a folder to work in: one of the person's, or one on another computer of theirs. You \
-        have one folder on each computer, so another one there takes the place of the one before. A folder of your own needs \
-        no question, and for one of theirs they only have to click. Then you see what lies in it.";
+        have one on each computer, and a new one takes its place. One of your own needs no question, and for one of \
+        theirs they only have to click.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -573,10 +598,10 @@ on_the_computer!(
     PageUse,
     "use_page",
     true,
-    "Opens a page that you make in a browser, clicks and types on it, and shows you how it looks: as a picture, as text \
-     in which everything that can be used has a number, such as [13 button: Play], and with what is in its console. The \
-     person sees the same page beside the conversation. Files of the folder need no server. They reload automatically when you change something, so only open a page once. Look at everything you make that has a page, also \
-     on a phone, and use it like someone who sees it for the first time.",
+    "Opens a page that you make in a browser, uses it, and shows how it looks: a picture, its text with a number at \
+     everything that can be used, such as [13 button: Play], and its console. The person sees the same page beside the \
+     conversation. Files of the folder need no server and reload automatically, so open a page only once. Look at \
+     everything you make that has a page, also on a phone, like someone who sees it for the first time.",
     |input| match (input.purpose.trim().trim_end_matches('.'), &input.open) {
         ("", Some(open)) => format!("Opening {open}"),
         ("", None) => "Checking the page".into(),

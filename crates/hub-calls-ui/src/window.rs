@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_app::{For, app_id, awaited, go_to, on_awaited, plain_frame};
 use hub_call_in::Waiting;
-use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage, Trouble};
+use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage};
 use hub_colors::Hue;
 use hub_ui::{
     ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, OnGlass, Picked, Sign, Style,
@@ -22,7 +22,7 @@ use hub_words::playback_time;
 
 use crate::{
     Calls,
-    devices::{Connected, Part, system_settings, trouble_in_words},
+    devices::{Connected, Part, troubles_in_words},
     effects::open_effects,
     grid::{beside_screen, grid},
     guests::{copy_link, has_link, turn_off_link, who_wants_to_join},
@@ -859,35 +859,31 @@ fn backdrop(name: &str, radius: Pixels) -> impl IntoElement + use<> {
 
 impl Render for CallWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        by_night(cx, |cx| {
+            let content = self.content(window, cx);
+            plain_frame(content, window, cx)
+        })
+    }
+}
+
+/// The pictures that others send, and one's own.
+#[derive(Default)]
+struct Pictures {
+    screen: Option<AnyElement>,
+    camera: Option<AnyElement>,
+    mine: Option<AnyElement>,
+}
+
+/// What a call looks like. It is always dark, whatever the rest of the app looks like.
+impl CallWindow {
+    fn content(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = window.viewport_size();
-        let is_group = self.call.as_ref().is_some_and(|call| call.group);
-        let (screen, camera, mine) = match self.seen.as_ref().filter(|_| self.goodbye.is_none()) {
-            Some(seen) => {
-                // The first screen that somebody shares is the one to look at.
-                let shares = |sitting: &&Sitting| sitting.screen.read(cx).is_there();
-                let first = seen.others.iter().find(shares).map(|sitting| sitting.seat);
-                for sitting in &seen.others {
-                    let is_seen = first.is_none_or(|first| first == sitting.seat);
-                    sitting.screen.read(cx).expect(is_seen.then_some(view), window);
-                }
-                let sitting = seen.others.iter().find(|sitting| first.is_none_or(|first| first == sitting.seat));
-                let screen = sitting.and_then(|it| it.screen.read(cx).view(Fit::Whole, px(0.)));
-                let screen = screen.map(IntoElement::into_any_element);
-                // In a group and beside a screen, everybody has a place of their own, also the person themselves.
-                let sits_there = (is_group || screen.is_some()) && !self.people.is_empty();
-                let camera = sitting.filter(|_| !sits_there);
-                let camera = camera.and_then(|it| it.camera.read(cx).view(Fit::Face, px(0.)));
-                let camera = camera.map(IntoElement::into_any_element);
-                let mine = seen.mine.read(cx);
-                let mine = if sits_there { None } else { mine.view(Fit::Fill, MIRROR_RADIUS) };
-                let mine = mine.map(IntoElement::into_any_element);
-                (screen, camera, mine)
-            }
-            None => (None, None, None),
-        };
+        let is_small = self.is_small;
+        let is_going_on = self.goodbye.is_none();
+        let Pictures { screen, camera, mine } = self.pictures(view, window, cx);
         let has_screen = screen.is_some();
         let has_picture = has_screen || camera.is_some();
-        let has_places = (is_group || has_screen) && self.goodbye.is_none() && !(has_screen && self.is_small);
+        let has_places = (self.is_group() || has_screen) && is_going_on && !(has_screen && is_small);
         let (place, everybody) = if has_places {
             self.everybody(has_screen, view, window, cx)
         } else {
@@ -899,225 +895,251 @@ impl Render for CallWindow {
         });
         // Instead of a face in the middle.
         let has_people = has_picture || !everybody.is_empty();
-        let said = self.said.as_ref().filter(|(_, since)| since.elapsed() < SAYS && self.goodbye.is_none());
+        let is_gone = has_people && is_going_on && self.is_lost();
+        let said = self.said.as_ref().filter(|(_, since)| is_going_on && since.elapsed() < SAYS);
         let said = said.map(|(words, _)| words.clone());
         let is_asked = !self.waiting.is_empty() || said.is_some();
         let shows = !has_picture || self.is_over_bar || self.moved.0.elapsed() < REST || self.is_lost() || is_asked;
-        let trouble: Vec<Trouble> =
-            self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none()).collect();
-        let is_small = self.is_small;
-        let style = cx.style();
         let row = Row::new(is_small, view.width);
-        // A picture of one's own is a quarter as wide as the window, within reason.
-        let tile_size = |ratio: f32| {
-            let wide = (view.width * ratio).clamp(px(92.), px(260.));
-            size(wide, wide * (9. / 16.))
-        };
-        let words = self.words();
-        // The last picture stays below, dark, so that nobody takes it for somebody who sits still. In a group, each
-        // place says so by itself, unless it is this device that lost the others.
-        let gone = (has_people && self.goodbye.is_none() && self.is_lost()).then(|| {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(20.))
-                .bg(hsla(0., 0., 0.04, 0.68))
-                .letters(if is_small { style.metrics.caption } else { style.metrics.subtitle })
-                .text_color(gpui_kit::white())
-                .child(words.clone())
-        });
-
         // Once is enough.
-        let beside_name = if gone.is_some() { SharedString::default() } else { words.clone() };
-        by_night(cx, |cx| {
-            let c = &style.colors;
-            let name = SharedString::from(self.other.title().to_owned());
-            let change = if is_small { "Expand" } else { "Mini window" };
-            let tools = div().relative().occlude().flex().flex_none().pr(px(6.)).when(CAN_STAY_ON_TOP, |this| {
-                let icon = Icon::Named(if is_small { "screen-large" } else { "screen-small" }).size(px(16.)).plain();
-                this.child(
-                    div()
-                        .id("size")
-                        .role(gpui_kit::Role::Button)
-                        .aria_label(change)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(32.))
-                        .rounded(px(7.))
-                        .hover(|this| this.bg(hsla(0., 0., 1., 0.14)))
-                        .on_click(cx.listener(|this, _, window, cx| this.change_size(window, cx)))
-                        .child(icon.text_color(gpui_kit::white())),
-                )
-            });
-            let title = div()
-                .flex()
-                .size_full()
-                .items_center()
-                .gap(px(9.))
-                .pl(px(14.))
-                .child(div().flex().flex_1().min_w_0().items_baseline().gap(px(9.)).when(has_people, |this| {
-                    this.child(div().truncate().text_strong(&style).text_color(c.text).child(name.clone()))
-                        .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(beside_name))
-                }))
-                .child(tools);
-            let is_alone = self.goodbye.is_none()
-                && self.call.as_ref().is_some_and(|call| {
-                    call.group && call.others.is_empty() && matches!(call.stage, Stage::Talking { .. })
-                });
-            // In a low window it would cover the name. The link is behind a button of the row as well.
-            let has_room = !is_small && view.height >= px(360.);
-            let copy_link = (is_alone && has_room).then(|| {
-                let copy = Button::new("copy-link", "Copy meeting link").icon(Icon::Link).busy(self.is_copying);
-                div().occlude().mt(px(18.)).child(copy.on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))))
-            });
-            let middle = (!has_people).then(|| {
-                let wide = (view.width.min(view.height) * 0.34).clamp(px(56.), px(168.));
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .pb(px(if is_small { 34. } else { 60. }))
-                    .child(if is_group { self.faces(wide, cx) } else { self.face(wide) })
-                    .child(
-                        div()
-                            .mt(px(if is_small { 8. } else { 26. }))
-                            .max_w_full()
-                            .px(px(20.))
-                            .truncate()
-                            .map(|this| match is_small {
-                                true => this.letters(style.metrics.body),
-                                false => this.text_as_large_as(pt(26.)),
-                            })
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text)
-                            .child(name),
-                    )
-                    .child(div().text_body(&style).text_color(c.text_secondary).child(words))
-                    .children(copy_link)
-            });
-            let shade = |up: bool| {
-                let dark = linear_gradient(
-                    if up { 0. } else { 180. },
-                    linear_color_stop(hsla(0., 0., 0., 0.62), 0.),
-                    linear_color_stop(gpui_kit::transparent_black(), 1.),
-                );
-                let shade = div().absolute().left_0().right_0().bg(dark);
-                if up { shade.bottom_0().h(px(130.)) } else { shade.top_0().h(px(84.)) }
-            };
-            let framed = |id: &'static str, picture: AnyElement, space: Size<Pixels>| {
-                div().id(id).absolute().w(space.width).h(space.height).child(picture).child(
-                    div().absolute().inset_0().rounded(MIRROR_RADIUS).border_1().border_color(hsla(0., 0., 1., 0.28)),
-                )
-            };
-            let trouble = trouble.into_iter().map(|trouble| {
-                let link = system_settings(trouble).map(|url| {
-                    Link::new(("allow", trouble as usize), "Open Windows settings", move |_, _, cx| cx.open_url(url))
-                });
-                (SharedString::from(trouble_in_words(trouble)), link)
-            });
-            let coming = awaited(For::Calls, cx).map(|awaited| awaited.words);
-            let notes =
-                trouble.chain(said.into_iter().chain(coming).map(|words| (words, None))).map(|(words, link)| {
-                    div()
-                        .pb(px(10.))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .px(px(14.))
-                                .py(px(8.))
-                                .rounded(px(10.))
-                                .on_glass(glass(px(10.)))
-                                .text_body(&style)
-                                .text_color(c.text)
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .child(words)
-                                .children(link),
-                        )
-                        .into_any_element()
-                });
-            let below = px(if is_small { 10. } else { 22. });
-            let bottom = div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(below)
-                .flex()
-                .flex_col()
-                .child(smooth("notes").children(notes.filter(|_| !is_small)))
-                .child(smooth("asks").children(self.asks(cx)))
-                .children(self.bar(row, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
-                    let over = cx.listener(|this, over: &bool, _, cx| {
-                        this.is_over_bar = *over;
+        let beside_name = if is_gone { SharedString::default() } else { self.words() };
+        let title = TitleBar::new().child(self.title(has_people.then_some(beside_name), cx));
+        let tools = div()
+            .absolute()
+            .inset_0()
+            .when(has_picture, |this| this.child(shade(false)).child(shade(true)))
+            .child(div().absolute().top_0().left_0().right_0().child(title))
+            .child(self.below(row, said, cx))
+            .shown("tools", shows);
+        div()
+            .id("call")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(BEHIND)
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                // Windows also says so when something under a pointer that rests has changed.
+                if event.position != this.moved.1 {
+                    let was_away = this.moved.0.elapsed() >= REST;
+                    this.moved = (Instant::now(), event.position);
+                    if was_away {
                         cx.notify();
-                    });
-                    div().flex().justify_center().child(div().id("bar").occlude().on_hover(over).child(bar))
-                }));
-            // Out of the way of the buttons while they are there.
-            let mirror = tile_size(if is_small { 0.28 } else { 0.22 });
-            let is_beside = !is_small && view.width >= row.size.width + (mirror.width + px(28.)) * 2.;
-            let above = match (shows, is_beside) {
-                (false, _) => px(14.),
-                (true, true) => px(24.),
-                (true, false) => below + row.size.height + px(6.),
-            };
-            let content = div()
-                .id("call")
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                .bg(BEHIND)
-                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                    // Windows also says so when something under a pointer that rests has changed.
-                    if event.position != this.moved.1 {
-                        let was_away = this.moved.0.elapsed() >= REST;
-                        this.moved = (Instant::now(), event.position);
-                        if was_away {
-                            cx.notify();
-                        }
                     }
-                }))
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    if event.click_count() == 2 {
-                        if this.is_small { this.change_size(window, cx) } else { window.toggle_fullscreen() }
-                    }
-                }))
-                .when(!has_people, |this| this.child(backdrop(self.other.title(), px(0.))))
-                .children(main)
-                .children(everybody)
-                .children(middle)
-                .children(gone)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .when(has_picture, |this| this.child(shade(false)).child(shade(true)))
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .child(TitleBar::new().in_the_dark().child(title)),
-                        )
-                        .child(bottom)
-                        .shown("tools", shows),
-                )
-                // In front of the shade, or the person themselves would get dark with it.
-                .children(mine.map(|picture| {
-                    framed("mine", picture, mirror).right(px(if is_small { 10. } else { 16. })).bottom(above)
-                }))
-                .children(self.sharing(view, cx));
-            plain_frame(content, window, cx)
-        })
+                }
+            }))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    if this.is_small { this.change_size(window, cx) } else { window.toggle_fullscreen() }
+                }
+            }))
+            .when(!has_people, |this| this.child(backdrop(self.other.title(), px(0.))))
+            .children(main)
+            .children(everybody)
+            .children((!has_people).then(|| self.middle(view, cx)))
+            .children(is_gone.then(|| self.gone(cx)))
+            .child(tools)
+            // In front of the shade, or the person themselves would get dark with it.
+            .children(mine.map(|picture| self.mirror(picture, view, row, shows)))
+            .children(self.sharing(view, cx))
     }
+
+    fn is_group(&self) -> bool {
+        self.call.as_ref().is_some_and(|call| call.group)
+    }
+
+    fn pictures(&self, view: Size<Pixels>, window: &Window, cx: &App) -> Pictures {
+        let Some(seen) = self.seen.as_ref().filter(|_| self.goodbye.is_none()) else { return Pictures::default() };
+        // The first screen that somebody shares is the one to look at.
+        let shares = |sitting: &&Sitting| sitting.screen.read(cx).is_there();
+        let first = seen.others.iter().find(shares).map(|sitting| sitting.seat);
+        for sitting in &seen.others {
+            let is_seen = first.is_none_or(|first| first == sitting.seat);
+            sitting.screen.read(cx).expect(is_seen.then_some(view), window);
+        }
+        let sitting = seen.others.iter().find(|sitting| first.is_none_or(|first| first == sitting.seat));
+        let screen = sitting.and_then(|it| it.screen.read(cx).view(Fit::Whole, px(0.)));
+        // In a group and beside a screen, everybody has a place of their own, also the person themselves.
+        let sits_there = (self.is_group() || screen.is_some()) && !self.people.is_empty();
+        let camera = sitting.filter(|_| !sits_there);
+        let camera = camera.and_then(|it| it.camera.read(cx).view(Fit::Face, px(0.)));
+        let mine = if sits_there { None } else { seen.mine.read(cx).view(Fit::Fill, MIRROR_RADIUS) };
+        Pictures {
+            screen: screen.map(IntoElement::into_any_element),
+            camera: camera.map(IntoElement::into_any_element),
+            mine: mine.map(IntoElement::into_any_element),
+        }
+    }
+
+    /// `beside_name` is how the call is going. Without it, the name is in the middle already.
+    fn title(&self, beside_name: Option<SharedString>, cx: &mut Context<Self>) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let (change, icon) = if self.is_small { ("Expand", "screen-large") } else { ("Mini window", "screen-small") };
+        let size = div()
+            .id("size")
+            .role(gpui_kit::Role::Button)
+            .aria_label(change)
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(32.))
+            .rounded(px(7.))
+            .hover(|this| this.bg(hsla(0., 0., 1., 0.14)))
+            .on_click(cx.listener(|this, _, window, cx| this.change_size(window, cx)))
+            .child(Icon::Named(icon).size(px(16.)).plain().text_color(gpui_kit::white()));
+        let name = beside_name.into_iter().flat_map(|beside| {
+            let name = self.other.title().to_owned();
+            [
+                div().truncate().text_strong(&style).text_color(c.text).child(name),
+                div().flex_none().text_caption(&style).text_color(c.text_secondary).child(beside),
+            ]
+        });
+        div()
+            .flex()
+            .size_full()
+            .items_center()
+            .gap(px(9.))
+            .pl(px(14.))
+            .child(div().flex().flex_1().min_w_0().items_baseline().gap(px(9.)).children(name))
+            .child(div().relative().occlude().flex().flex_none().pr(px(6.)).children(CAN_STAY_ON_TOP.then_some(size)))
+    }
+
+    /// Who is at the other end, as long as there is no picture of them.
+    fn middle(&self, view: Size<Pixels>, cx: &mut Context<Self>) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_small = self.is_small;
+        let is_alone = self.goodbye.is_none()
+            && self.call.as_ref().is_some_and(|call| {
+                call.group && call.others.is_empty() && matches!(call.stage, Stage::Talking { .. })
+            });
+        // In a low window it would cover the name. The link is behind a button of the row as well.
+        let has_room = !is_small && view.height >= px(360.);
+        let copy_link = (is_alone && has_room).then(|| {
+            let copy = Button::new("copy-link", "Copy meeting link").icon(Icon::Link).busy(self.is_copying);
+            div().occlude().mt(px(18.)).child(copy.on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))))
+        });
+        let wide = (view.width.min(view.height) * 0.34).clamp(px(56.), px(168.));
+        let name = div()
+            .mt(px(if is_small { 8. } else { 26. }))
+            .max_w_full()
+            .px(px(20.))
+            .truncate()
+            .map(|this| match is_small {
+                true => this.letters(style.metrics.body),
+                false => this.text_as_large_as(pt(26.)),
+            })
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c.text)
+            .child(self.other.title().to_owned());
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .pb(px(if is_small { 34. } else { 60. }))
+            .child(if self.is_group() { self.faces(wide, cx) } else { self.face(wide) })
+            .child(name)
+            .child(div().text_body(&style).text_color(c.text_secondary).child(self.words()))
+            .children(copy_link)
+    }
+
+    /// The last picture stays below, dark, so that nobody takes it for somebody who sits still. In a group, each place
+    /// says so by itself, unless it is this device that lost the others.
+    fn gone(&self, cx: &App) -> Div {
+        let metrics = &cx.style().metrics;
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(20.))
+            .bg(hsla(0., 0., 0.04, 0.68))
+            .letters(if self.is_small { metrics.caption } else { metrics.subtitle })
+            .text_color(gpui_kit::white())
+            .child(self.words())
+    }
+
+    /// How far the buttons are from the edge below them.
+    fn edge(&self) -> Pixels {
+        px(if self.is_small { 10. } else { 22. })
+    }
+
+    /// The buttons, and above them what somebody should know or decide.
+    fn below(&self, row: Row, said: Option<SharedString>, cx: &mut Context<Self>) -> Div {
+        let notes = if self.is_small { Vec::new() } else { self.notes(said, cx) };
+        let bar = self.bar(row, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
+            let over = cx.listener(|this, over: &bool, _, cx| {
+                this.is_over_bar = *over;
+                cx.notify();
+            });
+            div().flex().justify_center().child(div().id("bar").occlude().on_hover(over).child(bar))
+        });
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(self.edge())
+            .flex()
+            .flex_col()
+            .child(smooth("notes").children(notes))
+            .child(smooth("asks").children(self.asks(cx)))
+            .children(bar)
+    }
+
+    fn notes(&self, said: Option<SharedString>, cx: &App) -> Vec<AnyElement> {
+        let style = cx.style();
+        let trouble = self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none());
+        let trouble = troubles_in_words(&trouble.collect::<Vec<_>>()).into_iter().map(|(words, settings)| {
+            let open = |url| Link::new(url, "Open Windows settings", move |_, _, cx| cx.open_url(url));
+            (words, settings.map(open))
+        });
+        let coming = awaited(For::Calls, cx).map(|awaited| awaited.words);
+        let notes = trouble.chain(said.into_iter().chain(coming).map(|words| (words, None)));
+        let note = |(words, link): (SharedString, Option<Link>)| {
+            let note = div()
+                .px(px(14.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .on_glass(glass(px(10.)))
+                .text_body(&style)
+                .text_color(style.colors.text)
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(words)
+                .children(link);
+            div().pb(px(10.)).flex().justify_center().child(note).into_any_element()
+        };
+        notes.map(note).collect()
+    }
+
+    /// The person themselves, a quarter as wide as the window within reason, and out of the way of the buttons while
+    /// they are there.
+    fn mirror(&self, picture: AnyElement, view: Size<Pixels>, row: Row, shows: bool) -> impl IntoElement + use<> {
+        let (ratio, right) = if self.is_small { (0.28, px(10.)) } else { (0.22, px(16.)) };
+        let wide = (view.width * ratio).clamp(px(92.), px(260.));
+        let is_beside = !self.is_small && view.width >= row.size.width + (wide + px(28.)) * 2.;
+        let above = match (shows, is_beside) {
+            (false, _) => px(14.),
+            (true, true) => px(24.),
+            (true, false) => self.edge() + row.size.height + px(6.),
+        };
+        let frame = div().absolute().inset_0().rounded(MIRROR_RADIUS).border_1().border_color(hsla(0., 0., 1., 0.28));
+        div().id("mine").absolute().w(wide).h(wide * (9. / 16.)).right(right).bottom(above).child(picture).child(frame)
+    }
+}
+
+/// Behind the buttons or the title, so that they can be read in front of any picture.
+fn shade(up: bool) -> Div {
+    let dark = linear_gradient(
+        if up { 0. } else { 180. },
+        linear_color_stop(hsla(0., 0., 0., 0.62), 0.),
+        linear_color_stop(gpui_kit::transparent_black(), 1.),
+    );
+    let shade = div().absolute().left_0().right_0().bg(dark);
+    if up { shade.bottom_0().h(px(130.)) } else { shade.top_0().h(px(84.)) }
 }

@@ -52,7 +52,7 @@ impl Finder {
         if let Some((from, day)) = from.zip(day) {
             cx.defer(move |cx| drop(from.update(cx, |_, window, cx| turn_to(day, window, cx))));
         }
-        let stays = self.stays;
+        let stays = self.stays();
         if stays {
             self.words.update(cx, |words, cx| words.set_value("", window, cx));
             self.look(cx);

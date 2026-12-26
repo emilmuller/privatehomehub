@@ -11,6 +11,7 @@ mod calendar;
 mod chats;
 mod clinic;
 mod coding;
+mod companies;
 mod connectors;
 mod contacts;
 mod day;
@@ -133,8 +134,9 @@ async fn start() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
-    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it.
-    config.homes_only_here = true;
+    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
+    // starts a relay for this home wants to be somewhere else with it, such as in a browser.
+    config.homes_only_here = config.relays.is_empty();
     let data = config.data()?;
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;
@@ -144,6 +146,7 @@ async fn start() -> anyhow::Result<()> {
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
+    config.logo_service = Some(companies::start().await?);
     let post = mail::open(practice_restore_from.as_deref().unwrap_or(&data)).await?;
     config.mail_service = Some(post.address().to_owned());
     if let Some(folder) = practice_restore_from {

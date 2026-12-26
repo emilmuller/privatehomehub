@@ -1,6 +1,6 @@
 //! Reading and changing files in one folder.
 
-use std::{collections::BTreeMap, fmt::Write, fs, io, path::Path, sync::Mutex};
+use std::{collections::BTreeMap, fmt::Write, fs, io, path::Path};
 
 use grep_matcher::LineTerminator;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
@@ -14,6 +14,7 @@ use ignore::{
     WalkBuilder, WalkState,
     overrides::{Override, OverrideBuilder},
 };
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{
@@ -22,7 +23,7 @@ use crate::{
     diff::{self, Hunk},
     edit::apply,
     history::History,
-    lock, pictures,
+    pictures,
     place::{inside, name, to_change, walk},
     said,
 };
@@ -285,13 +286,13 @@ pub fn search(here: &Place, input: &FindIn) -> Outcome {
                 let sink = Collect { finds: &mut finds, only_count: input.only_names };
                 let _ = searcher.search_path(matcher, entry.path(), sink);
                 if finds.count > 0 {
-                    lock(found).insert(name(root, entry.path()), finds);
+                    found.lock().insert(name(root, entry.path()), finds);
                 }
             }
             WalkState::Continue
         })
     });
-    let mut found = found.into_inner().unwrap_or_default();
+    let mut found = found.into_inner();
     // Everything if it is not much, so that nobody has to read the files as well. Otherwise a few from each.
     if found.values().map(|finds: &Finds| finds.lines.len()).sum::<usize>() > ALL_FINDS {
         for finds in found.values_mut() {

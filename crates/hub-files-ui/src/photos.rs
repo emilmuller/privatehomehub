@@ -12,14 +12,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Task, Window,
-    div, point, px, size,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Subscription,
+    Task, Window, div, point, px, size,
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    ToShare, Turns, Whose, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to,
-    go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show,
-    show_on_desktop_words, soon, who_can_see, words,
+    Thing, ToShare, Turns, Whose, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure,
+    go_to, go_to_and, gone, gone_and, hide_shared, keep, keep_in, offer_access, on_change, online, open_window,
+    seen_by, seen_by_icon, share, show, show_on_desktop_words, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -55,12 +55,12 @@ use crate::{
     order::{Order, OrderEvent, OrderLine},
     pick,
     pictures::Pictures,
+    roll::{Roll, Turned},
     shelf::unavailable,
     slides::can_show,
     tile::{Being, tile},
     uploads::{Uploads, drop_zone},
-    viewer::{self, Viewer, ViewerEvent},
-    when_where,
+    viewer, when_where,
 };
 
 pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |window, cx| {
@@ -99,7 +99,7 @@ struct Talk(#[expect(dead_code, reason = "it only has to be there")] Entity<List
 
 impl Talk {
     fn new(cx: &mut Context<Self>) -> Self {
-        let open = |photo: Uuid, cx: &mut App| viewer::reopen(&photo.to_string(), cx);
+        let open = |photo: Uuid, cx: &mut App| viewer::open_one(photo, cx);
         Self(cx.new(|cx| Listener::new(Topics::Files, PHOTOS.id, "photo", ThingKind::File, open, cx)))
     }
 }
@@ -211,7 +211,8 @@ pub struct Photos {
     lasso: Option<Lasso<Uuid>>,
     /// Guesses that somebody has just said something about.
     answered: HashSet<Uuid>,
-    viewer: Option<Entity<Viewer>>,
+    /// What the window with one of these photos goes through, once there is one.
+    roll: Option<(Entity<Roll>, Subscription)>,
     search: Entity<InputState>,
     searching: Option<Task<()>>,
     pictures: Entity<Pictures>,
@@ -287,7 +288,7 @@ impl Photos {
             add_who,
             lasso: None,
             answered: HashSet::new(),
-            viewer: None,
+            roll: None,
             search,
             searching: None,
             pictures,
@@ -400,6 +401,8 @@ impl Photos {
             self.visit += 1;
         }
         self.showing = to;
+        // Whoever looks at a photo goes on there with the others that were next to it.
+        self.roll = None;
         self.failed = None;
         self.at = None;
         self.laid_out = None;
@@ -413,13 +416,13 @@ impl Photos {
         let Some(wall) = self.wall.ready().cloned() else { return };
         self.laid_out = None;
         match &self.showing {
-            Showing::Timeline | Showing::Albums | Showing::People | Showing::Order => self.shown = Some(wall),
+            Showing::Timeline | Showing::Albums | Showing::People | Showing::Order => self.put(wall, cx),
             Showing::Memory(year) => {
                 let today = jiff::ZonedDateTime::now().date();
-                self.shown = Some(Arc::new(photos::around(&wall, today, *year, &TimeZone::system()).to_vec()));
+                self.put(Arc::new(photos::around(&wall, today, *year, &TimeZone::system()).to_vec()), cx);
             }
             Showing::Only(_, ids) => {
-                self.shown = Some(Arc::new(wall.iter().filter(|photo| ids.contains(&photo.id)).cloned().collect()));
+                self.put(Arc::new(wall.iter().filter(|photo| ids.contains(&photo.id)).cloned().collect()), cx);
             }
             showing => {
                 let showing = showing.clone();
@@ -433,6 +436,14 @@ impl Photos {
         }
     }
 
+    /// Has these photos on the wall, and in the window with one of them.
+    fn put(&mut self, photos: Arc<Vec<WallPhoto>>, cx: &mut Context<Self>) {
+        if let Some((roll, _)) = &self.roll {
+            roll.update(cx, |roll, cx| roll.change(photos.clone(), cx));
+        }
+        self.shown = Some(photos);
+    }
+
     fn arrived(&mut self, at: &Showing, answer: Result<(Vec<WallPhoto>, u64), Error>, cx: &mut Context<Self>) {
         if self.showing != *at {
             return;
@@ -443,7 +454,8 @@ impl Photos {
                 let wall = self.wall.ready().cloned().unwrap_or_default();
                 let known: HashMap<Uuid, &WallPhoto> = wall.iter().map(|photo| (photo.id, photo)).collect();
                 let photos = photos.into_iter().map(|it| known.get(&it.id).copied().cloned().unwrap_or(it));
-                self.shown = Some(Arc::new(photos.collect()));
+                let photos = Arc::new(photos.collect());
+                self.put(photos, cx);
                 (self.failed, self.unseen, self.laid_out) = (None, unseen, None);
             }
             // What is there stays.
@@ -499,25 +511,39 @@ impl Photos {
         cx.notify();
     }
 
-    fn open(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown) = self.shown.clone() else { return };
-        let from = self.place_on_window(index);
-        let viewer = cx.new(|cx| Viewer::new(shown, index, from, window, cx));
-        cx.subscribe_in(&viewer, window, |this, viewer, event, window, cx| match event {
-            ViewerEvent::Turned(photo) => this.reveal(*photo, cx),
-            ViewerEvent::Closing(photo) => {
-                let to = this.index_of(*photo).and_then(|index| this.place_on_window(index));
-                viewer.update(cx, |viewer, _| viewer.land_on(to));
-            }
-            ViewerEvent::Closed => {
-                this.viewer = None;
-                window.focus(&this.focus, cx);
-                cx.notify();
-            }
-        })
-        .detach();
-        self.viewer = Some(viewer);
-        cx.notify();
+    /// Shows a photo in a window of its own. The next one shows there too.
+    fn open(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(thing) = self.look_at(index, cx) {
+            show(thing, cx);
+        }
+    }
+
+    fn open_apart(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(thing) = self.look_at(index, cx) {
+            open_window(thing, cx);
+        }
+    }
+
+    fn look_at(&mut self, index: usize, cx: &mut Context<Self>) -> Option<Thing> {
+        let photo = self.shown.as_ref()?.get(index)?.id;
+        self.at = Some(photo);
+        let roll = self.roll(cx)?;
+        viewer::one_of(&roll, photo, cx)
+    }
+
+    /// The photos that are shown, for a window with one of them. The wall goes along when somebody turns to another.
+    fn roll(&mut self, cx: &mut Context<Self>) -> Option<Entity<Roll>> {
+        if let Some((roll, _)) = &self.roll {
+            return Some(roll.clone());
+        }
+        let shown = self.shown.clone()?;
+        let roll = cx.new(|_| Roll::new(shown));
+        let turned = cx.subscribe(&roll, |this, _, Turned(photo), cx| {
+            this.at = Some(*photo);
+            this.reveal(*photo, cx);
+        });
+        self.roll = Some((roll.clone(), turned));
+        Some(roll)
     }
 
     /// The wall can change while a photo is open.
@@ -570,9 +596,6 @@ impl Photos {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.viewer.is_some() {
-            return;
-        }
         let keys = &event.keystroke;
         if self.is_wall() && self.on_wall_key(event, window, cx) {
             cx.stop_propagation();
@@ -587,7 +610,7 @@ impl Photos {
                 self.chosen.choose_all(self.shown.iter().flat_map(|shown| shown.iter().map(|photo| photo.id)));
             }
             "delete" if !self.chosen.is_empty() && !self.is_away() => self.trash(cx),
-            "f5" if self.is_wall() => self.show_slides(window, cx),
+            "f5" if self.is_wall() => self.show_slides(cx),
             "+" | "=" if keys.modifiers.secondary(cx) => self.resize_rows(1, cx),
             "-" if keys.modifiers.secondary(cx) => self.resize_rows(-1, cx),
             _ => return,
@@ -618,7 +641,7 @@ impl Photos {
             // The first press goes to what is in view, wherever somebody has scrolled.
             ("left" | "right" | "up" | "down" | "pageup" | "pagedown", None) => self.first_in_view(),
             ("enter", Some(here)) => {
-                self.open(here, window, cx);
+                self.open(here, cx);
                 return true;
             }
             ("space", Some(here)) => {
@@ -673,12 +696,12 @@ impl Photos {
     }
 
     /// An album is a story, so it begins with its oldest photo. Everything else begins with the first one.
-    fn show_slides(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_slides(&mut self, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.clone().filter(|shown| can_show(shown)) else { return };
         let is_story = matches!(self.showing, Showing::Album(_));
-        self.open(if is_story { shown.len() - 1 } else { 0 }, window, cx);
-        if let Some(viewer) = &self.viewer {
-            viewer.update(cx, |viewer, cx| viewer.show_slides(is_story, window, cx));
+        let first = shown[if is_story { shown.len() - 1 } else { 0 }].id;
+        if let Some(thing) = self.roll(cx).and_then(|roll| viewer::slideshow(&roll, first, is_story, cx)) {
+            show(thing, cx);
         }
     }
 
@@ -750,7 +773,7 @@ impl Photos {
             self.chosen.clear();
         }
         let mut all: Vec<(Picked, Does)> = vec![
-            (Picked::from("Open").icon(Icon::Eye), Box::new(move |this, window, cx| this.open(index, window, cx))),
+            (Picked::from("Open").icon(Icon::Eye), Box::new(move |this, _, cx| this.open(index, cx))),
             (
                 Picked::from("Open in new window").icon(Icon::Apart),
                 Box::new(move |this, _, cx| this.open_apart(index, cx)),
@@ -844,13 +867,6 @@ impl Photos {
         };
         open_menu(at, options, pick, window, cx);
         cx.notify();
-    }
-
-    fn open_apart(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(shown) = self.shown.clone() else { return };
-        if let Some(thing) = Viewer::apart(shown, index) {
-            show(thing, cx);
-        }
     }
 
     /// What goes with the pointer when somebody drags a photo: all that are chosen, if it is one of them.
@@ -1107,7 +1123,7 @@ impl Photos {
                 .kind(Kind::Subtle)
                 .folds()
                 .disabled(self.shown.as_ref().is_some_and(|shown| !can_show(shown)))
-                .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
+                .on_click(cx.listener(|this, _, _, cx| this.show_slides(cx)));
             toolbar = toolbar.right(slides);
             if searches {
                 toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Zoom out", -1)).right(zoom(
@@ -1234,7 +1250,6 @@ impl Photos {
         let top = -self.scroll.offset().y.as_f32() - self.lead;
         // Half a window more on either side, so that pictures are there when they come into view.
         let layout = self.layout.clone();
-        let away = self.viewer.as_ref().map(|viewer| viewer.read(cx).current());
         let all_chosen: Arc<[Uuid]> = self.chosen.iter().copied().collect();
         let mut elements = Vec::new();
         for strip in layout.between(top - view / 2., top + view * 1.5) {
@@ -1270,7 +1285,6 @@ impl Photos {
                         let being = Being {
                             chosen: self.chosen.contains(&photo.id),
                             choosing: !self.chosen.is_empty(),
-                            away: away == Some(photo.id),
                             at: self.at == Some(photo.id) && window.last_input_was_keyboard(),
                         };
                         let place = Bounds::new(
@@ -1281,14 +1295,14 @@ impl Photos {
                         let this = cx.entity().downgrade();
                         let on_click = move |corner: bool,
                                              event: &gpui_kit::ClickEvent,
-                                             window: &mut Window,
+                                             _: &mut Window,
                                              cx: &mut gpui_kit::App| {
                             let keys = event.modifiers();
                             let _ = this.update(cx, |this, cx| {
                                 if corner || being.choosing || keys.secondary(cx) || keys.shift {
                                     this.choose(index, keys.shift, cx);
                                 } else {
-                                    this.open(index, window, cx);
+                                    this.open(index, cx);
                                 }
                             });
                         };
@@ -1956,7 +1970,7 @@ impl Render for Photos {
             .children(ask_ai)
             .child(photos)
             .children(self.actions(window, cx));
-        let page = page.child(self.uploads.clone()).children(self.viewer.clone());
+        let page = page.child(self.uploads.clone());
         let page = drop_zone(page, self.uploads.clone(), None, true, cx);
         let places = side("photo-places-list", Edge::Left, 208., places, cx);
         with_list(places, screen(toolbar, page, cx), AfterClick::Goes, window, cx)
@@ -2073,6 +2087,11 @@ fn failed(couldnt: &'static str, why: &SharedString) -> AnyElement {
 
 /// Lets people take back that they moved something to the trash.
 pub fn out_of_the_trash(ids: Vec<Uuid>, cx: &mut App) {
+    out_of_the_trash_and(ids, |_| {}, cx);
+}
+
+/// The same for whoever wants to know at once that they are back.
+pub fn out_of_the_trash_and(ids: Vec<Uuid>, then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let words = match ids.len() {
         0 => return,
         1 => "Moved to trash".into(),
@@ -2084,5 +2103,5 @@ pub fn out_of_the_trash(ids: Vec<Uuid>, cx: &mut App) {
         }
         Ok(())
     };
-    gone(words, back, cx);
+    gone_and(words, back, then, cx);
 }

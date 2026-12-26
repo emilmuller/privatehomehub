@@ -15,6 +15,7 @@ use hub_client::{
     protocol::{Audience, Destination, NewFolder},
 };
 use hub_sync::drive::{Drive, Left, Place};
+use parking_lot::Mutex;
 use tempfile::TempDir;
 use tokio::runtime::Handle;
 
@@ -24,7 +25,7 @@ const SOON: Duration = Duration::from_secs(30);
 /// Both ways to work with a folder, with paths like `Everyone at home/Taxes/2025.pdf`.
 #[cfg(not(windows))]
 mod folder {
-    use std::sync::{Arc, Mutex, atomic::Ordering};
+    use std::sync::{Arc, atomic::Ordering};
 
     use hub_sync::{
         drive::News,
@@ -64,7 +65,7 @@ mod folder {
         }
 
         fn heard<T>(&self, result: io::Result<T>) -> io::Result<T> {
-            if let Some(news) = &*self.news.lock().unwrap() {
+            if let Some(news) = &*self.news.lock() {
                 let _ = news.send(News::Somewhere);
             }
             result
@@ -92,7 +93,7 @@ mod folder {
 
         /// The system does not say any more what happens.
         pub fn go_silent(&self) {
-            if let Some(news) = self.news.lock().unwrap().take() {
+            if let Some(news) = self.news.lock().take() {
                 let _ = news.send(News::Silence);
             }
         }
@@ -730,7 +731,7 @@ async fn nobody_who_looks_through_it_gets_stuck() {
         path::Path,
         process::{Child, Command, Stdio},
         sync::{
-            Arc, Mutex,
+            Arc,
             atomic::{AtomicBool, Ordering},
         },
     };
@@ -739,7 +740,7 @@ async fn nobody_who_looks_through_it_gets_stuck() {
     type Look = Arc<Mutex<(PathBuf, Instant, Vec<String>)>>;
 
     fn look(folder: &Path, now: &Look) {
-        *now.lock().unwrap() = (folder.into(), Instant::now(), Vec::new());
+        *now.lock() = (folder.into(), Instant::now(), Vec::new());
         let mut folders = Vec::new();
         for entry in std::fs::read_dir(folder).into_iter().flatten() {
             // Whatever goes wrong with one, most programs ask for the next.
@@ -747,7 +748,7 @@ async fn nobody_who_looks_through_it_gets_stuck() {
                 Ok(entry) => entry.file_name().to_string_lossy().into_owned(),
                 Err(error) => error.to_string(),
             };
-            let mut now = now.lock().unwrap();
+            let mut now = now.lock();
             now.2.push(seen);
             let count = now.2.len();
             assert!(count < 10_000, "{} never ends: {:?}", folder.display(), &now.2[count - 10..]);
@@ -833,7 +834,7 @@ async fn nobody_who_looks_through_it_gets_stuck() {
         if count() < before + 2 {
             stuck.push(format!("turn {turn}: PowerShell, after {left:?}"));
         }
-        let (folder, since, seen) = now.lock().unwrap().clone();
+        let (folder, since, seen) = now.lock().clone();
         if since.elapsed() > Duration::from_secs(5) {
             stuck.push(format!("turn {turn}: {} after {} things", folder.display(), seen.len()));
         }

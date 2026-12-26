@@ -5,11 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, Stateful, Window, div};
-use hub_app::HomeBackground;
-use hub_client::protocol::{
-    background::Background,
-    front::{HomePlaced, HomeSize, Wish},
-};
+use hub_client::protocol::front::{HomePlaced, HomeSize, Wish};
 use hub_day_ui::Front;
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{Icon, Picked, RightClickMenu};
@@ -18,6 +14,7 @@ use hub_widgets_ui::{Face, Kind, show_gallery};
 
 use super::{Home, things::name};
 use crate::{
+    behind::{self, Behind},
     desk,
     pages::{BACKGROUND, HOME_SCREEN},
     sections,
@@ -31,7 +28,7 @@ type Offers = Vec<(Picked, Run)>;
 #[derive(Clone)]
 pub(super) struct Hands {
     front: Entity<Front>,
-    behind: Entity<PhotoOfTheDay>,
+    behind: Entity<Behind>,
     /// The widget that somebody clicked.
     face: Option<Entity<Face>>,
 }
@@ -68,24 +65,38 @@ fn split(offers: Offers) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) 
 
 /// Why it is there, everything there is to do with it, and how to get rid of it.
 fn about(hands: &Hands, placed: &HomePlaced, cx: &App) -> Offers {
-    let mut offers = Offers::new();
-    let is_behind = placed.size == HomeSize::Background;
-    let is_scene = matches!(HomeBackground::get(cx), Background::Scene(_));
-    let (options, act): (Vec<Picked>, Rc<dyn Fn(usize, &mut App)>) = match &hands.face {
-        _ if is_behind && is_scene => (Vec::new(), Rc::new(|_, _| {})),
-        _ if is_behind => {
-            let (options, act) = PhotoOfTheDay::offers(&hands.behind, cx);
-            (options, Rc::new(act))
-        }
-        Some(face) => face.read(cx).offers(cx),
-        None => (Vec::new(), Rc::new(|_, _| {})),
+    let offers = match placed.size {
+        HomeSize::Background => of_background(&hands.behind, cx),
+        _ => of_widget(hands, placed, cx),
     };
+    with_hide(offers, &hands.front, placed)
+}
+
+fn with_hide(mut offers: Offers, front: &Entity<Front>, placed: &HomePlaced) -> Offers {
+    let (front, thing) = (front.clone(), placed.thing.clone());
+    let name = if placed.size == HomeSize::Background { "Hide background" } else { "Hide from Home" };
+    let hide = does(move |_, cx| front.update(cx, |front, cx| front.hide(thing.clone(), cx)));
+    let option = Picked::from(name).icon(Icon::Named("eye-off"));
+    offers.push((if offers.is_empty() { option } else { option.divided() }, hide));
+    let first = &mut offers[0].0;
+    *first = first.clone().heading(why_and_who(placed));
+    offers
+}
+
+/// What a list of options does that comes with one function for all of them.
+fn each(options: Vec<Picked>, act: Rc<dyn Fn(usize, &mut App)>) -> Offers {
     let run = |index: usize| {
         let act = act.clone();
         does(move |_, cx| act(index, cx))
     };
-    offers.extend(options.into_iter().enumerate().map(|(index, option)| (option, run(index))));
-    let kind = Kind::of_thing(&placed.thing).filter(|kind| !is_behind && kind.thing().is_some());
+    options.into_iter().enumerate().map(|(index, option)| (option, run(index))).collect()
+}
+
+/// What there is to do with it, and how large it can be.
+fn of_widget(hands: &Hands, placed: &HomePlaced, cx: &App) -> Offers {
+    let offers = hands.face.as_ref().map(|face| face.read(cx).offers(cx));
+    let mut offers = offers.map(|(options, act)| each(options, act)).unwrap_or_default();
+    let kind = Kind::of_thing(&placed.thing).filter(|kind| kind.thing().is_some());
     let extents = kind.map(|kind| kind.extents()).filter(|extents| extents.len() > 1).unwrap_or_default();
     let is_first = offers.is_empty();
     for (index, extent) in extents.iter().enumerate() {
@@ -100,18 +111,28 @@ fn about(hands: &Hands, placed: &HomePlaced, cx: &App) -> Offers {
         let option = Picked::from(extent.name()).chosen(size == placed.size);
         offers.push((if index == 0 && !is_first { option.divided() } else { option }, resize));
     }
-    if is_behind {
-        let open = does(|_, cx| desk::open_settings(sections::section(BACKGROUND.id), cx));
-        let option = Picked::from("Change background…").icon(BACKGROUND.icon);
-        offers.push((if offers.is_empty() { option } else { option.divided() }, open));
-    }
-    let (front, thing) = (hands.front.clone(), placed.thing.clone());
-    let hide = does(move |_, cx| front.update(cx, |front, cx| front.hide(thing.clone(), cx)));
-    let option = Picked::from("Hide from Home").icon(Icon::Named("eye-off"));
-    offers.push((if offers.is_empty() { option } else { option.divided() }, hide));
-    let first = &mut offers[0].0;
-    *first = first.clone().heading(why_and_who(placed));
     offers
+}
+
+fn of_background(behind: &Entity<Behind>, cx: &App) -> Offers {
+    let photo = behind.read(cx).photo(cx).map(|photo| PhotoOfTheDay::offers(photo, cx));
+    let mut offers = photo.map(|(options, act)| each(options, Rc::new(act))).unwrap_or_default();
+    let open = does(|_, cx| desk::open_settings(sections::section(BACKGROUND.id), cx));
+    let option = Picked::from("Change background…").icon(BACKGROUND.icon);
+    offers.push((if offers.is_empty() { option } else { option.divided() }, open));
+    offers
+}
+
+/// What a click beside everything offers in the start window: what there is to do with what is behind it.
+pub fn background_menu(
+    behind: &Entity<Behind>,
+    cx: &mut App,
+) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + 'static + use<>) {
+    let (front, offers) = (Front::of(cx), of_background(behind, cx));
+    split(match behind::placed(&front, cx) {
+        Some(placed) => with_hide(offers, &front, &placed),
+        None => offers,
+    })
 }
 
 pub(super) fn customize() -> [(Picked, Run); 2] {
@@ -139,9 +160,7 @@ pub(super) fn page_menu(
     window: &Window,
     cx: &App,
 ) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + 'static + use<>) {
-    let things = hands.front.read(cx).things();
-    let behind = things.iter().find(|placed| placed.size == HomeSize::Background);
-    let mut offers = behind.map(|behind| about(hands, behind, cx)).unwrap_or_default();
+    let mut offers = behind::placed(&hands.front, cx).map(|placed| about(hands, &placed, cx)).unwrap_or_default();
     offers.extend(customize());
     offers.push(full_screen(window));
     split(offers)

@@ -12,7 +12,7 @@ mod sources;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
@@ -29,6 +29,7 @@ use hub_protocol::{
 };
 use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Place, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 type Papers = HashMap<(Audience, Uuid), Thing>;
@@ -57,11 +58,11 @@ impl Drawer {
             with: Vec::new(),
         };
         thing.version = version_of(&thing);
-        self.0.lock().unwrap().insert((audience, key.id), thing);
+        self.0.lock().insert((audience, key.id), thing);
     }
 
     fn take(&self, audience: Audience, key: &Key) -> Thing {
-        self.0.lock().unwrap().remove(&(audience, key.id)).unwrap()
+        self.0.lock().remove(&(audience, key.id)).unwrap()
     }
 }
 
@@ -71,20 +72,20 @@ impl Source for Drawer {
     }
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
-        let papers = self.0.lock().unwrap();
+        let papers = self.0.lock();
         let all = papers.iter().filter(|((of, _), _)| *of == audience).map(|((_, id), thing)| (*id, thing.version));
         let all = all.collect();
         Box::pin(async move { Ok(all) })
     }
 
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
-        let papers = self.0.lock().unwrap();
+        let papers = self.0.lock();
         let read = ids.iter().filter_map(|id| papers.get(&(audience, *id)).cloned()).collect();
         Box::pin(async move { Ok(read) })
     }
 
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
-        let papers = self.0.lock().unwrap();
+        let papers = self.0.lock();
         let there = ids.iter().filter(|id| papers.contains_key(&(audience, **id))).copied().collect();
         Box::pin(async move { Ok(there) })
     }
@@ -669,7 +670,7 @@ async fn nothing_rests_on_what_is_gone() {
     assert!(!page(&wiki, "Emma").await.text.contains("Teeth"));
     let found = kit.find(Reader::home(), "dentist cost kroner").await;
     assert!(found.iter().all(|found| !found.text.contains("900")), "{found:?}");
-    kit.drawer.0.lock().unwrap().insert((Audience::Home, bill.id), paper);
+    kit.drawer.0.lock().insert((Audience::Home, bill.id), paper);
     assert!(page(&wiki, "Emma").await.text.contains("900 kroner"));
 
     // Somebody takes back what they said. It goes from every version, and what the other memo says is looked at again.
@@ -817,6 +818,25 @@ async fn what_is_private_stays_there() {
     for wiki in [&mine, &hers] {
         assert!(!wiki.memos(10, None).await.unwrap().iter().any(|memo| memo.id == cabin));
     }
+    kit.end().await;
+}
+
+#[tokio::test]
+async fn a_new_line_is_not_taken_for_one_that_was_there_before() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let id = wiki.save(&emil(), &by_hand("Plans", "- plan 1\n- plan 2")).await.unwrap().page.card.id;
+    let party = kit.remember(&[Audience::Home], "There is a party", "a party for her", false).await;
+    let party_line = add("There is a party", from(Evidence::Source(party), "a party"));
+    wiki.write(write(Some(id), vec![party_line])).await.unwrap();
+
+    // While somebody has the page open, its last line is taken out of the wiki and somebody else adds one.
+    let open = page(&wiki, "Plans").await;
+    kit.wikis.forget_memo(party).await.unwrap();
+    let change = changed(&page(&wiki, "Plans").await, |text| format!("Bring a cake\n{text}"));
+    wiki.save(&emil(), &change).await.unwrap();
+    wiki.save(&emil(), &changed(&open, |text| text.replace("plan 2", "plan 3"))).await.unwrap();
+    assert_eq!(texts(&page(&wiki, "Plans").await), ["Bring a cake", "- plan 1", "- plan 3"]);
     kit.end().await;
 }
 

@@ -1,6 +1,11 @@
-//! The pictures people chose for themselves.
+//! The pictures of people and the logos of companies.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui_kit::{App, BorrowAppContext, Global, RenderImage};
 use image::{Frame, ImageError, RgbaImage, imageops::FilterType};
@@ -13,15 +18,39 @@ pub struct Face {
     /// Each half as wide as the one before it. A graphics card only looks at a few pixels of a picture that it makes
     /// much smaller, which leaves sharp and restless edges.
     sizes: Arc<[Arc<RenderImage>]>,
+    /// Whether it is the logo of a company and not somebody's face.
+    is_logo: bool,
 }
+
+/// How round everything about a person is, as a share of its width: a circle.
+pub(crate) const CIRCLE: f32 = 0.5;
+/// The same for the logo of a company. Most of them are made for the screen of a phone, which has such corners.
+const LOGO: f32 = 0.24;
 
 /// Smaller ones are not worth keeping, because no face is ever drawn that small.
 const SMALLEST: u32 = 32;
+/// Sharp at the top of a page about somebody.
+const SMALL: u32 = 192;
 
 impl Face {
     /// `picture` is square, as the hub makes them. This takes a few milliseconds, so not while something is drawn.
     pub fn new(picture: &[u8]) -> Result<Self, ImageError> {
+        Ok(Self::of(image::load_from_memory(picture)?.into_rgba8()))
+    }
+
+    /// The same for one of many, such as a contact. It takes a seventh of the memory.
+    pub fn small(picture: &[u8]) -> Result<Self, ImageError> {
         let whole = image::load_from_memory(picture)?.into_rgba8();
+        let is_large = whole.width() > SMALL;
+        Ok(Self::of(if is_large { image::imageops::thumbnail(&whole, SMALL, SMALL) } else { whole }))
+    }
+
+    /// The same for the logo of a company. It has corners, which tells it apart from a person at a glance.
+    pub fn logo(picture: &[u8]) -> Result<Self, ImageError> {
+        Ok(Self { is_logo: true, ..Self::small(picture)? })
+    }
+
+    fn of(whole: RgbaImage) -> Self {
         let mut sizes = vec![for_screen(whole.clone())];
         let mut smaller = whole.clone();
         while smaller.width() / 2 >= SMALLEST {
@@ -29,7 +58,12 @@ impl Face {
             smaller = image::imageops::resize(&smaller, side, side, FilterType::Triangle);
             sizes.push(for_screen(smaller.clone()));
         }
-        Ok(Self { whole: Arc::new(whole), sizes: sizes.into() })
+        Self { whole: Arc::new(whole), sizes: sizes.into(), is_logo: false }
+    }
+
+    /// As a share of its width.
+    pub(crate) fn round(&self) -> f32 {
+        if self.is_logo { LOGO } else { CIRCLE }
     }
 
     /// The smallest picture that is still sharp when it covers `side` pixels of the screen.
@@ -51,12 +85,30 @@ impl Face {
     }
 }
 
+/// A picture that is not here, and that something on the screen has a place for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Wanted {
+    /// Of a person or a contact.
+    Face(Uuid),
+    /// Of a company that wrote an email.
+    Logo(Uuid),
+}
+
+type Get = Rc<dyn Fn(Wanted, &mut App)>;
+
 /// Everybody whose picture is known, and groups with a photo, by the id of their chat. When somebody chooses another one,
 /// whatever shows it is drawn again by itself.
 ///
 /// People are found by their id and never by their name, because somebody in another home may have the same name.
+///
+/// There can be thousands of contacts and companies, so their pictures come once somebody would see them.
 #[derive(Default)]
-pub struct Faces(HashMap<Uuid, Face>);
+pub struct Faces {
+    all: HashMap<Uuid, Face>,
+    get: Option<Get>,
+    /// What was asked for, whether there was anything or not.
+    asked: RefCell<HashSet<Wanted>>,
+}
 
 impl Global for Faces {}
 
@@ -64,8 +116,8 @@ impl Faces {
     /// Shows this person as `face` from now on, or with their initials when there is none.
     pub fn set(person: Uuid, face: Option<Face>, cx: &mut App) {
         let before = cx.update_global::<Self, _>(|faces, _| match face {
-            Some(face) => faces.0.insert(person, face),
-            None => faces.0.remove(&person),
+            Some(face) => faces.all.insert(person, face),
+            None => faces.all.remove(&person),
         });
         cx.draw_changed();
         // The graphics card may still have it.
@@ -75,27 +127,68 @@ impl Faces {
     }
 
     pub fn knows(person: Uuid, cx: &App) -> bool {
-        cx.global::<Self>().0.contains_key(&person)
+        cx.global::<Self>().all.contains_key(&person)
+    }
+
+    /// How round the picture of somebody is, as a share of its width, for whatever lies on it or around it.
+    pub fn round(person: Uuid, cx: &App) -> f32 {
+        cx.global::<Self>().all.get(&person).map_or(CIRCLE, Face::round)
+    }
+
+    /// Has `get` called once for each picture that somebody would see if it were here.
+    pub fn get_with(get: impl Fn(Wanted, &mut App) + 'static, cx: &mut App) {
+        Self::set_get(Some(Rc::new(get)), cx);
+    }
+
+    /// Nobody is there who could get one.
+    pub fn get_no_more(cx: &mut App) {
+        Self::set_get(None, cx);
+    }
+
+    fn set_get(get: Option<Get>, cx: &mut App) {
+        cx.update_global::<Self, _>(|faces, _| {
+            faces.get = get;
+            faces.asked.take();
+        });
+        cx.draw_changed();
+    }
+
+    /// There may be pictures of these now, or others than before.
+    pub fn ask_again(all: impl IntoIterator<Item = Wanted>, cx: &mut App) {
+        cx.update_global::<Self, _>(|faces, _| {
+            all.into_iter().for_each(|wanted| {
+                faces.asked.get_mut().remove(&wanted);
+            });
+        });
+        cx.draw_changed();
+    }
+
+    /// Somebody would see this one now.
+    pub(crate) fn want(wanted: Wanted, cx: &mut App) {
+        let faces = cx.global::<Self>();
+        if let Some(get) = faces.get.clone().filter(|_| faces.asked.borrow_mut().insert(wanted)) {
+            cx.defer(move |cx| get(wanted, cx));
+        }
     }
 
     pub(crate) fn whole(&self, person: Uuid) -> Option<Arc<RgbaImage>> {
-        Some(self.0.get(&person)?.whole.clone())
+        Some(self.all.get(&person)?.whole.clone())
     }
 
     /// Everybody with a picture.
     pub fn people(cx: &App) -> Vec<Uuid> {
-        cx.global::<Self>().0.keys().copied().collect()
+        cx.global::<Self>().all.keys().copied().collect()
     }
 }
 
 /// The picture of a person that is sharp at `side` pixels of the screen.
 pub(crate) fn face(person: Uuid, side: f32, cx: &App) -> Option<Arc<RenderImage>> {
-    Some(cx.global::<Faces>().0.get(&person)?.at(side))
+    Some(cx.global::<Faces>().all.get(&person)?.at(side))
 }
 
 /// All sizes of the picture of a person.
 pub(crate) fn whole_face(person: Uuid, cx: &App) -> Option<Face> {
-    cx.global::<Faces>().0.get(&person).cloned()
+    cx.global::<Faces>().all.get(&person).cloned()
 }
 
 /// The graphics card wants blue first.

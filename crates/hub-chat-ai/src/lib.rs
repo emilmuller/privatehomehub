@@ -16,7 +16,7 @@ mod voices;
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -33,6 +33,7 @@ use hub_protocol::{
     chats::{CHATS, CONTACTS, POSITIONS, Writing},
 };
 use hub_vault::Vault;
+use parking_lot::{Mutex, MutexGuard};
 use tokio::{
     sync::{
         Mutex as Slow,
@@ -208,11 +209,11 @@ impl ChatAi {
     }
 
     fn busy(&self) -> MutexGuard<'_, HashSet<Uuid>> {
-        self.0.busy.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.busy.lock()
     }
 
     fn turns(&self) -> MutexGuard<'_, JoinSet<()>> {
-        self.0.turns.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.turns.lock()
     }
 
     /// Stops in the middle of whatever it is doing. [`ChatAi::work`] has to be over already. Afterwards the file with

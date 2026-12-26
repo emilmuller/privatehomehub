@@ -1,9 +1,6 @@
 //! Keeps the connectors in the safe of the hub.
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use hub_agent_files::servers::Server;
 use hub_protocol::{
@@ -12,11 +9,12 @@ use hub_protocol::{
 };
 use hub_safe::Safe;
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{Result, Use, lock, sign_in::Keeper};
+use crate::{Result, Use, sign_in::Keeper};
 
 /// A server that somebody added.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,7 +114,7 @@ impl Store {
 
     /// Changes it as it is now, whoever else is changing it.
     pub fn change_mine(&self, user: Uuid, id: Uuid, change: impl FnOnce(&mut Mine)) -> Result<()> {
-        let _one = lock(&self.changing);
+        let _one = self.changing.lock();
         let mut now = self.mine(user, id)?;
         change(&mut now);
         self.write(&mine(user, id), &now)

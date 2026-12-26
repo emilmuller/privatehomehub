@@ -1,7 +1,8 @@
 name: Main
 
-# One small look at main in the background, at most once an hour: do the programs build, does a hub start, and would a home
-# take this version as an update. Everything else is tested for a release, see tests.yml. Nobody has to wait for this.
+# One small look at main in the background, at most once an hour: do the programs and the page build, does a hub start, and
+# would a home take this version as an update. Everything else is tested for a release, see tests.yml. Nobody has to wait
+# for this.
 #
 # It begins with a push, because GitHub does not run what is on a schedule if nobody with an account there wrote it down.
 #
@@ -54,6 +55,7 @@ jobs:
         include:
           - { system: Linux, on: ubuntu-24.04 }
           - { system: Windows, on: windows-2025 }
+          - { system: Browser, on: ubuntu-24.04 }
     name: ${{ matrix.system }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 55
@@ -64,7 +66,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Get the libraries for the app, and PostgreSQL
-        if: runner.os == 'Linux'
+        if: matrix.system == 'Linux'
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
@@ -76,7 +78,7 @@ jobs:
 
       - name: Build the hub and the app, start a hub, and ask it what a new version asks
         id: linux
-        if: runner.os == 'Linux'
+        if: matrix.system == 'Linux'
         continue-on-error: true
         run: |
           cargo build --locked --workspace --bins --test updates
@@ -88,15 +90,23 @@ jobs:
         continue-on-error: true
         run: cargo check --locked --workspace --bins
 
+      - name: Check the app as a page
+        id: browser
+        if: matrix.system == 'Browser'
+        continue-on-error: true
+        run: |
+          rustup target add wasm32-unknown-unknown
+          PATH="$(dirname "$(ls /usr/lib/llvm-*/bin/llvm-ar | tail -1)"):$PATH" crates/hub-in-browser/build.sh --check
+
       - name: Mark the commit
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          WORKS: ${{ steps.linux.outcome == 'success' || steps.windows.outcome == 'success' }}
+          WORKS: ${{ steps.linux.outcome == 'success' || steps.windows.outcome == 'success' || steps.browser.outcome == 'success' }}
         run: |
           case "$WORKS" in
             true) state=success said="It builds and works" ;;
-            *) state=failure said="It does not build, or the hub does not work" ;;
+            *) state=failure said="It does not build, or it does not work" ;;
           esac
           gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context="${{ matrix.system }}" -f state="$state" \
             -f description="$said" \

@@ -21,7 +21,7 @@ use self::{
     record::Record,
 };
 use crate::{
-    Audience,
+    Audience, Chosen,
     access::Saved,
     activity::Sent,
     changes::ChangedThing,
@@ -29,7 +29,7 @@ use crate::{
     known_look::from_elsewhere,
     notices::{Notice, Thing},
     screens::Look,
-    wiki::Topic,
+    wiki::{InstructionIn, Topic},
 };
 
 /// Whether the AI can be used, and what this person may choose from.
@@ -874,6 +874,16 @@ impl Computer {
     }
 }
 
+/// The computer that a step runs on. It may be gone by now, or have another name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunsOn {
+    pub device_id: Uuid,
+    /// The one that it had then.
+    pub name: String,
+    #[serde(default)]
+    pub in_sandbox: bool,
+}
+
 /// What the AI may do in a folder without a question. It is written down on that computer, which only lets the person's
 /// other devices change it if they may [use it](computers::AboutComputer::is_shared).
 ///
@@ -1116,6 +1126,9 @@ pub enum EntryBody {
         /// Where those files are. The conversation may work somewhere else by now.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         changed_on: Option<Computer>,
+        /// Nothing if it ran on the hub.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ran_on: Option<RunsOn>,
         /// The letter it read, which is shown with what the hub would add because of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<Uuid>,
@@ -1252,6 +1265,9 @@ pub struct Call {
     pub name: String,
     pub title: String,
     pub waits_for: Option<WaitsFor>,
+    /// Nothing if it runs on the hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<RunsOn>,
     /// Since when it runs. None while it waits for a person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub began_at: Option<Timestamp>,
@@ -1404,8 +1420,10 @@ pub enum TheirPart {
     /// Nobody knows yet how they sign in there.
     #[default]
     All,
-    /// The hub does the steps from the last time. They enter what only they know, such as a password.
+    /// The hub does the steps from the last time. They do what only they can, such as entering a password.
     Secrets,
+    /// The hub does all of it, except for their passkey.
+    Passkey,
     /// The hub does all of it, except for what they approve somewhere else, such as on their phone.
     Approval,
 }
@@ -1436,8 +1454,8 @@ impl WaitsFor {
 #[serde(rename_all = "snake_case")]
 pub enum Viewers {
     Audience(Audience),
-    /// Whoever is asked and these people. Nothing is shared with only them yet, so there is no group for them.
-    People(Vec<Uuid>),
+    /// Whoever is asked and these. Nothing is shared with only them yet, so there is no circle for them.
+    Chosen(Chosen),
 }
 
 /// A website that the person has signed in to for the AI. It belongs to them alone.
@@ -1491,7 +1509,7 @@ pub struct ChangeWebsite {
 
 /// Opens a page on which the person signs in. It can be seen and used under the id of the [`Website`], in the place of a
 /// conversation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BeginSignIn {
     /// People can leave out `https://`.
     pub address: String,
@@ -1501,6 +1519,9 @@ pub struct BeginSignIn {
     /// They want to look at the website or do it all themselves, so the hub does no steps for them.
     #[serde(default)]
     pub by_hand: bool,
+    /// The device in front of them can ask for their passkeys, see [`browser::BrowserNews::Passkey`].
+    #[serde(default)]
+    pub has_passkeys: bool,
 }
 
 /// What a change would do that nobody has made yet.
@@ -1558,6 +1579,9 @@ pub enum Answer {
     },
 }
 
+/// What the hub says when somebody's tasks change, see [`Schedule`].
+pub const SCHEDULES: &str = "schedules";
+
 /// Something that happens by itself, later or again and again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
@@ -1596,6 +1620,9 @@ pub struct Schedule {
     /// The latest times that it did something, or wants to know something, the newest first.
     #[serde(default)]
     pub runs: Vec<TaskRun>,
+    /// The line among the person's instructions that it does. Deleting one of them deletes the other as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<InstructionIn>,
 }
 
 /// One time that a task did its work.

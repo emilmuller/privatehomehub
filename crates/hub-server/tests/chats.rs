@@ -2,10 +2,7 @@
 
 mod common;
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use common::{
     TestHub, family, form,
@@ -31,6 +28,7 @@ use hub_client::{
         screens::Touch,
     },
 };
+use parking_lot::Mutex;
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -387,7 +385,7 @@ async fn the_ai_is_a_member_like_any_other() {
         () => "[quiet]",
     })
     .await;
-    let asked = |text: &str| seen.lock().unwrap().iter().filter(|seen| seen.contains(text)).count();
+    let asked = |text: &str| seen.lock().iter().filter(|seen| seen.contains(text)).count();
     let leo = emil.add_person("Leo").await.unwrap();
     let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
@@ -477,7 +475,7 @@ async fn the_ai_is_a_member_like_any_other() {
     leo.reads(group, "Thank you").await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     let answers = texts(leo.chats.view().borrow().chat(group).unwrap());
-    let requests = seen.lock().unwrap().iter().rev().take(4).cloned().collect::<Vec<_>>().join("\n\n");
+    let requests = seen.lock().iter().rev().take(4).cloned().collect::<Vec<_>>().join("\n\n");
     assert_eq!(answers.iter().filter(|text| text.contains("Friday")).count(), 1, "{answers:?} after\n{requests}");
     assert!(asked("Thank you") > 0);
     drop((emil, anna, leo));
@@ -515,7 +513,7 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
         () => "[quiet]",
     })
     .await;
-    let asked = || seen.lock().unwrap().iter().filter(|seen| seen.contains("What is worth keeping")).count();
+    let asked = || seen.lock().iter().filter(|seen| seen.contains("What is worth keeping")).count();
     let leo = emil.add_person("Leo").await.unwrap();
     let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
     let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
@@ -700,7 +698,7 @@ async fn what_somebody_has_to_do_because_of_a_chat_is_only_on_their_list() {
     // So does one that somebody deletes, but what is done stays.
     let again = emil.chats.say(chat, "Call the plumber after all").unwrap();
     listens(again).await;
-    let asked = seen.lock().unwrap().iter().rfind(|seen| seen.contains("because of the new messages")).cloned();
+    let asked = seen.lock().iter().rfind(|seen| seen.contains("because of the new messages")).cloned();
     assert_eq!(names(&anna).await, ["Pick up milk"], "it named an older message: {asked:?}");
     emil.chats.say(chat, Content::TakeBack { message: milk }).unwrap();
     for _ in 0..100 {
@@ -734,9 +732,9 @@ async fn files_are_only_for_the_chat() {
         let count = Arc::new(Mutex::new(0));
         let sent = {
             let count = count.clone();
-            emil.session.send_chat_file(chat, &path, move |so_far| *count.lock().unwrap() = so_far).await.unwrap()
+            emil.session.send_chat_file(chat, &path, move |so_far| *count.lock() = so_far).await.unwrap()
         };
-        assert_eq!(*count.lock().unwrap(), u64::from(size));
+        assert_eq!(*count.lock(), u64::from(size));
         assert!(anna.session.chat_file(chat, &sent).await.unwrap() == content, "{size}");
         let saved = folder.path().join("saved.mp4");
         anna.session.save_chat_file(chat, &sent, &saved).await.unwrap();
@@ -854,7 +852,7 @@ async fn everybody_can_read_a_voice_message_and_the_ai_answers_it() {
         who.reads(chat, "Kennedy said that.").await;
         assert_eq!(heard(&who.chats.view().borrow(), chat), [(file, words.to_owned())]);
     }
-    let asked = seen.lock().unwrap().iter().filter(|seen| seen.contains("(says in a voice message")).count();
+    let asked = seen.lock().iter().filter(|seen| seen.contains("(says in a voice message")).count();
     assert!(asked > 0);
     drop((emil, anna));
     hub.running.stop().await.unwrap();

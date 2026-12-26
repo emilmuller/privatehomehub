@@ -33,10 +33,35 @@ pub struct WayHome {
     pub place: Option<Place>,
 }
 
-/// Whether devices find the hub from everywhere. Only administrators decide that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Who gets to the hub from everywhere. Only administrators decide that.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FromAnywhere {
+    /// Devices that were at home before, and people with an invitation.
     pub on: bool,
+    /// People of the home with any browser as well, if `on` is.
+    #[serde(default)]
+    pub browsers: bool,
+}
+
+/// What everybody in the home hears about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteAccess {
+    #[serde(flatten)]
+    pub who: FromAnywhere,
+    /// The page to sign in on with a browser.
+    #[serde(default)]
+    pub page: String,
+}
+
+impl RemoteAccess {
+    pub fn is_in_browsers(&self) -> bool {
+        self.who.on && self.who.browsers
+    }
+
+    /// The page the way people type it.
+    pub fn page_to_type(&self) -> &str {
+        self.page.trim_start_matches("https://").trim_end_matches('/')
+    }
 }
 
 mod bytes32 {

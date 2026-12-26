@@ -3,13 +3,14 @@
 
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex, PoisonError},
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 
 use futures::future::join_all;
 use hub_internet::Internet;
 use hub_protocol::skills::Lead;
+use parking_lot::Mutex;
 
 use crate::{
     fetch, included,
@@ -55,7 +56,7 @@ impl Leads {
     }
 
     async fn inside(&self, internet: &Internet, collection: &Lead) -> Vec<Lead> {
-        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&collection.link).cloned();
+        let kept = self.0.lock().get(&collection.link).cloned();
         if let Some((_, leads)) = kept.filter(|(at, _)| at.elapsed() < FRESH) {
             return leads;
         }
@@ -76,7 +77,7 @@ impl Leads {
             is_collection: false,
         };
         let leads: Vec<Lead> = fetched.contents.skills.into_iter().map(lead).collect();
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.0.lock();
         all.insert(collection.link.clone(), (Instant::now(), leads.clone()));
         leads
     }

@@ -7,7 +7,7 @@
 //! What moves, grows or fades as a whole is [`posed`], which the graphics card does without anything being built again. A
 //! [`Moving`] is for what a view has to work out itself.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub use gpui_kit::Glide;
 use gpui_kit::{
@@ -15,6 +15,7 @@ use gpui_kit::{
     IntoElement, Pixels, Point, Pose, Posed, SpringAnimation, SpringConfig, SpringPlayback, SpringState,
     StyleRefinement, Styled, TooltipTimes, Window, anchored, base::motion::Transition, posed, px,
 };
+use web_time::Instant;
 
 use crate::turn::came_with_page;
 
@@ -260,17 +261,6 @@ pub trait Appears: IntoElement + 'static {
     /// Is there at once and fades when it's taken away, as a menu does.
     fn fades_out(self, id: impl Into<ElementId>) -> Posed {
         posed(id, self).goes(Pose::AWAY, MENU_GOES)
-    }
-
-    /// For something as large as the window, such as a photo: comes out of the small picture that was clicked, and goes
-    /// back into it. Without one it fades.
-    fn zooms_out_of(self, picture: Opener, id: impl Into<ElementId>, window: &Window) -> Posed {
-        let posed = posed(id, self);
-        let Some(picture) = picture.bounds else {
-            return posed.comes(Pose::AWAY, PHOTO_OPENS).goes(Pose::AWAY, PHOTO_CLOSES);
-        };
-        let small = Pose::AWAY.scaled((picture.size.width / window.viewport_size().width).min(1.));
-        posed.comes(small, PHOTO_OPENS).goes(small, PHOTO_CLOSES).out_of(picture)
     }
 
     /// Gets a little larger while somebody presses it, as everything does that floats on glass of its own.

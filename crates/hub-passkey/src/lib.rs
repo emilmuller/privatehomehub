@@ -1,8 +1,11 @@
-//! Asks whatever keeps somebody's passkeys: Windows Hello, a phone nearby or a security key.
+//! Asks whatever keeps somebody's passkeys: Windows Hello, a phone nearby or a security key. A page asks its
+//! [`browser`] for that.
 //!
 //! This is only the conversation with the system, which shows its own windows for it. What a hub makes of the answers is
 //! in `hub-server`, and why all of this works without a website in `hub_protocol::passkeys`.
 
+#[cfg(target_family = "wasm")]
+pub mod browser;
 #[cfg(feature = "pretend")]
 pub mod pretend;
 #[cfg(windows)]
@@ -48,7 +51,18 @@ pub struct Ask<'a> {
     pub only: &'a [Vec<u8>],
     /// Only a phone or a security key, because those on this computer are of other people.
     pub is_elsewhere: bool,
-    pub secret_for: &'a [u8],
+    /// Websites only want to know who it is.
+    pub secret_for: Option<&'a [u8]>,
+    pub verifies: Verifies,
+}
+
+/// Whether they have to show that it is them, such as with their finger or a PIN.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Verifies {
+    #[default]
+    Required,
+    Preferred,
+    Discouraged,
 }
 
 pub struct Answer {

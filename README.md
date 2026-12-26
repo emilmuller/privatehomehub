@@ -136,13 +136,13 @@ A friend may have a page that does it already. To ask them, select **Send to ano
 
 ### Groups
 
-A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
+A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. To share with several groups, or with a group and other people, select **People and groups**. You see by name who can see it in the end. People who join one of the groups later can see it too, and people who leave it can't any more. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
 
 ### Meeting links
 
 Select **New meeting** in **Messages**, or turn on **Video meeting** in a calendar event, and copy the meeting link. Whoever has the link can ask to join in a browser, without an account. Someone in the call has to admit them. In Chrome, Edge and Firefox, guests can keep the call in a mini window while they use or share another tab.
 
-Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/meet.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
+Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/pages.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
 
 ### Remote access
 

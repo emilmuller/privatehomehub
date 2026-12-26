@@ -13,7 +13,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyBinding, Pixels, Point, SharedString,
     Stateful, Subscription, Task, Window, actions, div, px,
 };
-use hub_app::{Account, InTab, audiences, faces, failure, keep_in, online, seen_by, seen_by_icon};
+use hub_app::{Account, AskHub, InTab, audiences, faces, failure, keep_in, named_group, online, seen_by, seen_by_icon};
 use hub_client::protocol::{
     Audience,
     search::{Find, Found},
@@ -409,16 +409,12 @@ impl WikiPages {
         }
         let ids = subject.parts().map(|card| card.id).collect();
         self.pages.update(cx, |pages, cx| pages.move_to(&folder, &ids, cx));
-        let answer = online(cx, move_to(subject.clone(), folder, Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(changed) => can_undo_all(changed, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(move_to(subject.clone(), folder, Account::session(cx)), |this, answer, cx| {
+            match answer {
+                Ok(changed) => can_undo_all(changed, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
@@ -616,6 +612,8 @@ impl WikiPages {
     /// Pages can also be dropped here, to take them out of their folder.
     fn heading(&self, of: Audience, cx: &mut Context<Self>) -> AnyElement {
         let c = cx.style().colors.clone();
+        // Without a name of its own, it is already called after those in it.
+        let faces = named_group(of, cx).and_then(|_| faces(of, 14., c.window, cx));
         div()
             .id(SharedString::from(of.to_string()))
             .rounded(px(7.))
@@ -635,7 +633,7 @@ impl WikiPages {
                     .items_end()
                     .pr(px(8.))
                     .child(side_heading(seen_by(of, cx), cx).flex_1().min_w_0().truncate())
-                    .children(faces(of, 14., c.window, cx)),
+                    .children(faces),
             )
             .into_any_element()
     }

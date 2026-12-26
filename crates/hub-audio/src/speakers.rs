@@ -2,7 +2,7 @@
 
 use std::{
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
         mpsc,
     },
@@ -15,6 +15,7 @@ use cpal::{
     traits::{DeviceTrait, StreamTrait},
 };
 use hub_sound::{FRAME, Frame, RATE, Stereo};
+use parking_lot::Mutex;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::{Result, device};
@@ -112,7 +113,7 @@ impl Speakers {
             move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
                 mixer.mix(out, usize::from(channels));
                 // Never waits. If somebody holds it, they are awake anyway.
-                if let Some(thread) = waker.try_lock().ok().as_deref().and_then(Option::as_ref) {
+                if let Some(thread) = waker.try_lock().as_deref().and_then(Option::as_ref) {
                     thread.unpark();
                 }
             }
@@ -137,7 +138,7 @@ impl Speakers {
 
     /// This thread is woken whenever sound was played, to bring more.
     pub fn wake(&self, thread: Thread) {
-        *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
+        *self.waker.lock() = Some(thread);
     }
 
     /// Somebody pulled the plug. Open other ones.

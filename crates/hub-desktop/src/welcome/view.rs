@@ -6,6 +6,7 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px,
     relative,
 };
+use hub_app::passkeys;
 use hub_client::{
     Error, Hub,
     here::Start,
@@ -13,7 +14,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
-    StyledText, TitleBar, Tone, by_night, logo, motion::Appears, on_photo, progress_ring, pt, sheet, smooth, switch,
+    StyledText, TitleBar, Tone, by_night, logo, motion::Appears, progress_ring, pt, sheet, smooth, switch,
 };
 
 use hub_app::words::{and, explain};
@@ -23,7 +24,6 @@ use crate::{
     NAME,
     code::ChooseCode,
     hub_details::hub_details,
-    passkeys,
     remember::{Known, Person, WayIn, about_way_in, choose_way_in},
 };
 
@@ -36,7 +36,7 @@ impl Render for Welcome {
 
 impl Welcome {
     fn view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let title_bar = on_photo(TitleBar::new().child(logo(px(16.))).child(NAME));
+        let title_bar = TitleBar::new().child(logo(px(16.))).child(NAME);
         let view = div().flex().flex_col().size_full().child(title_bar);
         if self.is_looking() {
             return view.child(looking(cx));

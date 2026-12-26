@@ -26,7 +26,7 @@ use hub_protocol::{
         Schedule, ScheduleChange, Undone, Viewers, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
-        computers::{Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
+        computers::{Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, THE_HUB, Told},
         handling::{Handled, Handling},
     },
     changes::DeletedBy,
@@ -51,7 +51,7 @@ use crate::{
     computers::NotDone,
     context, doubts,
     finds::CONVERSATIONS,
-    handling, helpers, hidden, ideas, mcp, moving,
+    handling, helpers, ideas, mcp, moving,
     own::Own,
     programs,
     projects::ProjectError,
@@ -559,7 +559,10 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
     Ok(Json(ConversationDetails {
         entries: look.path.iter().filter_map(show::entry).collect(),
-        calls: open.iter().map(|call| show::call(call, waits_for(call), account.running.record(call.id))).collect(),
+        calls: open
+            .iter()
+            .map(|call| show::call(&look.talk.shown, call, waits_for(call), account.running.record(call.id)))
+            .collect(),
         results: done.into_iter().map(result).collect(),
         queued: account::queued(look.letters),
         draft: account.draft(id),
@@ -853,8 +856,7 @@ async fn websites(mine: Mine) -> Reply<Vec<Website>> {
 }
 
 async fn begin_sign_in(mine: Mine, new: Sent<BeginSignIn>) -> Reply<Website> {
-    let BeginSignIn { address, call, by_hand } = new?.0;
-    Ok(Json(mine.account.begin_sign_in(&address, call, by_hand).await?))
+    Ok(Json(mine.account.begin_sign_in(new?.0).await?))
 }
 
 async fn change_website(mine: Mine, Path(id): Path<Uuid>, change: Sent<ChangeWebsite>) -> Reply<Website> {
@@ -911,6 +913,7 @@ async fn use_page(mine: Mine, Path(id): Path<Uuid>, hands: Sent<Vec<Hand>>) -> R
             }
             Hand::Back => view.back(),
             Hand::Reload => view.reload(),
+            Hand::Passkey { id, answer } => view.give_passkey(id, answer.as_ref()),
         }
     }
     if opens {
@@ -941,49 +944,16 @@ async fn save_answer(mine: &Mine, call: Uuid, answer: &serde_json::Value) -> Rep
     Ok(Json(()))
 }
 
-fn is_for(call: &StoredCall, device: Uuid) -> bool {
-    matches!(call.waits_for, Some(WaitsFor::Computer { device_id, .. }) if device_id == device)
-}
-
 async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {
-    let result = result?.0;
-    if mine.account.came_late(mine.who.device_id, id, &result).await.map_err(ApiError::internal)? {
-        return Ok(Json(()));
-    }
-    let call = mine.account.books.call(id).await?;
-    if !call.is_some_and(|call| is_for(&call, mine.who.device_id)) {
-        return Err(ApiError::not_found());
-    }
-    save_answer(&mine, id, &serde_json::to_value(result).map_err(ApiError::internal)?).await
+    mine.account.computer_result(mine.who.device_id, id, result?.0).await.map(Json)
 }
 
-/// Only a computer where a conversation works can say something about it.
-async fn here(mine: &Mine, conversation: Uuid) -> Result<Talk, ApiError> {
-    let talk = mine.talk(conversation).await?;
-    if talk.shown.place_on(mine.who.device_id).is_some() { Ok(talk) } else { Err(ApiError::not_found()) }
-}
-
-/// How a command is getting on. Only kept in memory, because what matters of it stands in the result.
 async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()> {
-    let mut command = command?.0;
-    here(&mine, command.conversation).await?;
-    command.printed = hidden::text(&command.printed);
-    command.command = hidden::text(&command.command);
-    command.device_id = mine.who.device_id;
-    mine.account.command(command);
-    Ok(Json(()))
+    mine.account.computer_command(mine.who.device_id, command?.0).await.map(Json)
 }
 
-/// Something happened on a computer that the AI should know.
 async fn computer_news(mine: Mine, Path(id): Path<Uuid>, news: Sent<ComputerNews>) -> Reply<()> {
-    let ComputerNews { mut text, now } = news?.0;
-    let talk = here(&mine, id).await?.shown;
-    let is_main = talk.computer.as_ref().is_some_and(|main| main.device_id == mine.who.device_id);
-    if let Some(place) = talk.place_on(mine.who.device_id).filter(|_| !is_main) {
-        text = format!("On “{}”: {text}", place.name);
-    }
-    mine.account.tell_about_a_computer(id, &text, now).await.map_err(ApiError::internal)?;
-    Ok(Json(()))
+    mine.account.computer_news(mine.who.device_id, id, news?.0).await.map(Json)
 }
 
 /// Gives a computer the work that waits for it.
@@ -1028,8 +998,11 @@ impl From<NotDone> for ApiError {
     }
 }
 
+/// Those that people take care of themselves. The hub is always there, and they have nothing to choose on it.
 async fn computers(mine: Mine) -> Reply<Vec<KnownComputer>> {
-    mine.account.known_computers().await.map(Json).map_err(ApiError::internal)
+    let mut known = mine.account.known_computers().await.map_err(ApiError::internal)?;
+    known.retain(|computer| computer.id != THE_HUB);
+    Ok(Json(known))
 }
 
 async fn ask_computer(mine: Mine, Path(id): Path<Uuid>, ask: Sent<Ask>) -> Reply<serde_json::Value> {
@@ -1139,8 +1112,9 @@ async fn change_schedule(mine: Mine, Path(id): Path<Uuid>, change: Sent<Schedule
     changed.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
 }
 
-async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
-    if timer::remove(&mine.account, id).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    let change = mine.account.remove_task(id).await?.ok_or_else(ApiError::not_found)?;
+    Ok(Json(DeletedBy { change }))
 }
 
 // What comes in, and what the AI does about it

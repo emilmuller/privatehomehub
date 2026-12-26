@@ -2,12 +2,10 @@
 
 use futures::StreamExt;
 use gpui_kit::{App, Task, Window};
-use hub_app::{Account, folder, forget_account, forget_face, online};
+use hub_app::{Account, folder, forget_account, forget_face, online, passkeys};
 pub use hub_client::here::{Folder, FolderIs, Known, LocksAfter, Person, WayIn};
 use hub_client::{SavedSession, Session, here::People, protocol::Me};
 use hub_ui::Segmented;
-
-use crate::passkeys;
 
 /// Those that this computer has, to pick from.
 fn ways_in() -> &'static [WayIn] {

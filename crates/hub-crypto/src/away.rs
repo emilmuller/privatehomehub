@@ -6,11 +6,7 @@
 
 use std::fmt;
 
-use aws_lc_rs::{
-    aead::AES_256_GCM_SIV,
-    hkdf,
-    signature::{Ed25519KeyPair, KeyPair},
-};
+use hub_primitives::{derive, ed25519_public};
 use zeroize::Zeroizing;
 
 use crate::device::DeviceKey;
@@ -29,13 +25,7 @@ impl AwayKey {
     }
 
     fn from(secret: &[u8], kind: &[u8]) -> Self {
-        let mut bytes = Zeroizing::new([0; 32]);
-        hkdf::Salt::new(hkdf::HKDF_SHA512, b"private home hub away key v1")
-            .extract(secret)
-            .expand(&[kind], &AES_256_GCM_SIV)
-            .and_then(|okm| okm.fill(bytes.as_mut()))
-            .expect("32 bytes is a valid HKDF length");
-        Self(bytes)
+        Self(derive(b"private home hub away key v1", secret, kind))
     }
 
     pub fn as_bytes(&self) -> &[u8; 32] {
@@ -44,8 +34,7 @@ impl AwayKey {
 
     /// What the hub knows the owner of this key by.
     pub fn name(&self) -> [u8; 32] {
-        let pair = Ed25519KeyPair::from_seed_unchecked(self.0.as_slice()).expect("any 32 bytes are a seed");
-        pair.public_key().as_ref().try_into().expect("an Ed25519 key is 32 bytes")
+        ed25519_public(&self.0)
     }
 }
 
