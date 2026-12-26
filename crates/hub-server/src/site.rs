@@ -26,8 +26,8 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{any, get},
 };
-use hub_live::{Live, To};
-use hub_vault::{DEVICES, Vault};
+use hub_live::Live;
+use hub_vault::Vault;
 use hub_web::{
     ApiError,
     visitors::{Visit, Visitors, place},
@@ -50,6 +50,7 @@ use crate::{
     app::App,
     approvals,
     auth::{self, InBrowser},
+    sign_ins::devices_changed,
 };
 
 /// How often to look for browsers that somebody has closed.
@@ -166,9 +167,7 @@ impl Inner {
     /// Signs out the browsers that nobody uses any more, or `all` of them.
     async fn end_browsers(&self, all: bool) -> anyhow::Result<()> {
         for owner in self.vault.end_browsers(all).await? {
-            for user in self.vault.who_sees_devices_of(owner).await? {
-                self.live.tell(To::User(user), DEVICES);
-            }
+            devices_changed(&self.vault, &self.live, owner).await?;
         }
         Ok(())
     }

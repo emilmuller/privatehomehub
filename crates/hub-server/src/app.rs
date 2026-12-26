@@ -26,7 +26,7 @@ use hub_front::Fronts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
-use hub_live::{Live, To};
+use hub_live::Live;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -46,7 +46,7 @@ use hub_skills::Skills;
 use hub_sources::Sources;
 use hub_to_dos::ToDos;
 use hub_updates::Updates;
-use hub_vault::{DEVICES, SignedInDevice, Vault};
+use hub_vault::{SignedInDevice, Vault};
 use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce, remember_who};
 use hub_wiki::Wikis;
@@ -64,6 +64,7 @@ use crate::{
     live, manage, passkeys, place,
     relay::{self, Relay},
     restore::{self, Restore},
+    sign_ins,
     site::Site,
     start_by_itself::{self, StartByItself},
     web_address::{self, AtAddress},
@@ -157,12 +158,9 @@ impl App {
         Ok(HubInfo { name: hub.name, version: hub_release::VERSION.into(), claimed: hub.claimed })
     }
 
-    /// Said after a device of this account was signed in or out. The parents of a child see its devices as well.
+    /// See [`sign_ins::devices_changed`].
     pub async fn devices_changed(&self, user: Uuid) -> Result<(), ApiError> {
-        for user in self.vault.who_sees_devices_of(user).await? {
-            self.live.tell(To::User(user), DEVICES);
-        }
-        Ok(())
+        Ok(sign_ins::devices_changed(&self.vault, &self.live, user).await?)
     }
 
     pub async fn me(&self, device: &SignedInDevice) -> Result<Me, ApiError> {

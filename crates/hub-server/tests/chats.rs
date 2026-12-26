@@ -1360,7 +1360,7 @@ async fn links_for_guests_follow_the_calendar() {
     assert!(anna.keep_guest_link(chat, &link()).await.is_err());
     assert!(anna.revoke_guest_link(chat, first.id).await.is_err());
     // The page is where the home is on the internet.
-    assert_eq!(common::refusal(emil.session.guest_door(chat).await.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(common::refusal(emil.session.guest_door(chat).await.unwrap_err()), ProblemCode::BadRequest);
     let own = AddressFrom::Own { address: "home.example.com/".into() };
     assert_eq!(common::refusal(anna.choose_web_address(Some(own.clone())).await.unwrap_err()), ProblemCode::NotAllowed);
     emil.session.choose_web_address(Some(own)).await.unwrap();

@@ -68,6 +68,7 @@ use crate::{
     restore::Restore,
     secrets::Secrets,
     set_up,
+    sign_ins,
     site::Site,
     space,
     start_by_itself::StartByItself,
@@ -489,6 +490,11 @@ impl App {
         notices.add(self.web_address.clone());
         notices.add(space::DiskSpace::new(vault.clone(), self.backups.clone()));
         notices.add(set_up::SetUp { home: self.home.clone(), vault: vault.clone() });
+        notices.add(sign_ins::SignIns {
+            vault: vault.clone(),
+            logins: self.logins.clone(),
+            live: self.live.clone(),
+        });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });
         notices.add(hub_backup::Watch { backups: self.backups.clone(), vault: vault.clone() });
         notices.add(CrashNotices { crashes: self.crashes.clone(), vault: vault.clone() });

@@ -17,6 +17,32 @@ jobs:
   page:
     uses: ./.github/workflows/web.yml
 
+  # As far as it goes without an account.
+  tailscale:
+    needs: page
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: windows-2025, program: x86_64-pc-windows-msvc/homehub-funnel.exe }
+          - { on: ubuntu-24.04, program: x86_64-unknown-linux-gnu/homehub-funnel }
+          - { on: ubuntu-24.04-arm, program: aarch64-unknown-linux-gnu/homehub-funnel }
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: web
+          path: web
+      - name: Ask Tailscale for the page to sign in on
+        shell: bash
+        run: |
+          chmod +x "web/${{ matrix.program }}"
+          # It ends when its input does.
+          sleep 60 | "web/${{ matrix.program }}" --dir "$RUNNER_TEMP/tailscale" --name home --to 127.0.0.1:7480 > said || true
+          cat said
+          grep -q 'https://login.tailscale.com/' said
+
   try:
     needs: page
     runs-on: ubuntu-24.04

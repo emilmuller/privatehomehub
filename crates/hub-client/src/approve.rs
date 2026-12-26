@@ -1,7 +1,11 @@
 //! Letting a browser in that shows a code. The browser's side is [`crate::browser::Approval`].
 
 use hub_crypto::approval::Approval;
-use hub_protocol::in_browser::{AnswerBrowser, FindBrowser, FoundBrowser};
+use hub_protocol::{
+    Bytes,
+    in_browser::{AnswerBrowser, FindBrowser, FoundBrowser},
+};
+use reqwest::Method;
 
 use crate::{Error, Session};
 
@@ -30,14 +34,19 @@ impl Session {
     /// Signs this person in there. The hub ends that by itself soon after the page is closed.
     pub async fn allow_browser(&self, browser: Browser) -> Result<(), Error> {
         let key = browser.seals.seal(self.account_key()).into();
-        self.post("/auth/browsers/answer", &AnswerBrowser { id: id(&browser.seals), account_key: Some(key) }).await
+        self.answer_browser(browser, Some(key)).await
     }
 
     pub async fn deny_browser(&self, browser: Browser) -> Result<(), Error> {
-        self.post("/auth/browsers/answer", &AnswerBrowser { id: id(&browser.seals), account_key: None }).await
+        self.answer_browser(browser, None).await
+    }
+
+    async fn answer_browser(&self, browser: Browser, account_key: Option<Bytes>) -> Result<(), Error> {
+        let answer = AnswerBrowser { id: id(&browser.seals), account_key };
+        self.send(Method::POST, "/auth/browsers/answer", |request| request.json(&answer)).await.map(drop)
     }
 }
 
-fn id(seals: &Approval) -> hub_protocol::Bytes {
+fn id(seals: &Approval) -> Bytes {
     seals.id().to_vec().into()
 }

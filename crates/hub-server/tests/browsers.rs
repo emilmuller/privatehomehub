@@ -13,6 +13,7 @@ use hub_client::{
         Device, DeviceKind, FromAnywhere, HubKey, LoginFinish, LoginStart, LoginStarted, NewDevice, Problem,
         ProblemCode, SignedIn,
         in_browser::{Approval, AskForApproval},
+        notices::{Does, PressNotice},
     },
 };
 use hub_crypto::{
@@ -268,7 +269,11 @@ async fn a_browser_gets_in_with_approval_on_another_device_and_not_for_long() {
     let connector = page.look_for_connectors("https://example.com/mcp").await;
     assert_eq!(refusal(connector.unwrap_err()), ProblemCode::NotAllowed);
 
-    page.sign_out().await.unwrap();
+    // Their other devices hear of it, and can end it.
+    let notices = anna.notices().await.unwrap();
+    let new = notices.iter().find(|notice| notice.title == "New sign-in: Chrome on Windows").unwrap();
+    let Does::Touch(with) = new.presses[0].does.clone() else { panic!("{new:?}") };
+    anna.press_notice(&PressNotice { id: new.id.clone(), with: Some(with) }).await.unwrap();
     assert!(page.me().await.is_err());
     assert!(browsers(&anna).await.is_empty());
 

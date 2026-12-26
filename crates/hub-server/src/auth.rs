@@ -423,3 +423,23 @@ async fn sign_out(State(app): State<App>, device: SignedIn) -> Result<StatusCode
     app.devices_changed(device.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn somebody_who_guesses_from_many_places_is_noticed_and_never_shuts_out_the_app() {
+        let logins = Logins::default();
+        let place = |number: u8| IpAddr::from([203, 0, 113, number]);
+        let tried = (0..15).filter(|_| logins.may_try(DeviceKind::Browser, place(1), "anna")).count();
+        assert_eq!((tried, logins.guesses("anna")), (10, None));
+        for number in 2..5 {
+            assert!((0..10).all(|_| logins.may_try(DeviceKind::Browser, place(number), "anna")));
+        }
+        assert_eq!((logins.guesses("anna"), logins.guesses("emil")), (Some(40), None));
+        assert!(logins.may_try(DeviceKind::App, place(1), "anna"));
+        logins.succeeded(DeviceKind::Browser, place(2), "anna".into());
+        assert_eq!(logins.guesses("anna"), None);
+    }
+}

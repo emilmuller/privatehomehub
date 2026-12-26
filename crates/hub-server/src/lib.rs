@@ -33,6 +33,7 @@ mod restore;
 mod run;
 mod secrets;
 mod set_up;
+mod sign_ins;
 mod site;
 mod space;
 mod start_by_itself;

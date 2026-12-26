@@ -177,7 +177,7 @@ fn is_lasting(method: &Method, path: &str) -> bool {
                 | ["computers", "arriving", _, "allow"]
                 | ["emergency-access", "contacts", _]
                 | ["homes", "invitations" | "received", ..]
-                | ["hub", "away"]
+                | ["hub", "away" | "relay" | "web-address"]
                 | ["people", _, "invite" | "password-link"]
         )
 }
