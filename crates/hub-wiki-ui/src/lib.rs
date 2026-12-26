@@ -2,7 +2,7 @@
 //!
 //! [`page`] has the list of all pages, and beside it one of these: the [`overview`], the [`memories`], a page to read
 //! ([`reading`]) or a page to write ([`editor`]). [`blocks`] makes something to draw of the lines of a page, and
-//! [`source`] opens what they are known from. What can be done with a page is in [`deeds`].
+//! [`source`] opens what they are known from, and [`sign`] is the picture that a page is known by. What can be done with a page is in [`deeds`].
 
 mod blocks;
 mod change;
@@ -12,6 +12,7 @@ mod memories;
 mod overview;
 mod page;
 mod reading;
+mod sign;
 mod source;
 mod tree;
 mod words;

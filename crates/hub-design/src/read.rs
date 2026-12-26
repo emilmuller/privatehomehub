@@ -106,7 +106,9 @@ impl<'a> Reader<'a> {
         for (number, value) in there.into_iter().enumerate() {
             let turn = Turn { number, is_last: number == last };
             match self.piece(value, from, turn, depth)? {
-                Some(piece) => nodes.extend(lined_up(vec![piece], from)),
+                // Where it goes is up to the box around it.
+                Some(Piece::Box(placed)) => nodes.push(placed),
+                Some(words) => nodes.extend(lined_up(vec![words], from)),
                 None => nodes.extend(self.node(value, from, turn, depth)?),
             }
         }
@@ -410,7 +412,10 @@ impl<'a> Reader<'a> {
                 Some("hours") => Some(TimePart::Hours),
                 Some("minutes") => Some(TimePart::Minutes),
                 Some("seconds") => Some(TimePart::Seconds),
-                Some(other) => return Err(format!("countdown: “{other}” is not days, hours, minutes or seconds")),
+                Some("rough") => Some(TimePart::Rough),
+                Some(other) => {
+                    return Err(format!("countdown: “{other}” is not days, hours, minutes, seconds or rough"));
+                }
             };
             return Ok(LiveText::Until { at: at(until)?, part });
         }

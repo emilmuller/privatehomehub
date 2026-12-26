@@ -12,7 +12,11 @@ use crate::drives::{self, Drives};
 pub const FILES_HERE: Section =
     Section::new("files-here", "File Explorer", Icon::Folder, |_, cx| cx.new(FilesHere::new).into())
         .setting()
-        .parts(&[Part::of("Show in File Explorer", Icon::Folder), Part::of("Available offline", Icon::Folder)])
+        .parts(&[
+            Part::of("Show in File Explorer", Icon::Folder),
+            Part::of("Available offline", Icon::Folder),
+            Part::of("Show in “Send to”", Icon::Folder),
+        ])
         .if_possible(Drive::IS_POSSIBLE);
 
 /// The folder in which somebody finds the files of the hub next to everything else on their computer.

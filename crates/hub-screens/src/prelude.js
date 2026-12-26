@@ -37,6 +37,20 @@
         // Data can look like a design, but only html`…` makes one.
         .filter(part => part.part !== 'html' || __hub.is_design(part))
         .map(part => isPlain(part) ? part : { part: 'text', text: part });
+    // What a small program ends with, when it does not return anything.
+    const last = program => {
+        if (!program) return [];
+        globalThis.state = remembered;
+        try {
+            return (0, eval)(program);
+        } catch (error) {
+            // It does return something in some cases, and this is another one.
+            if (error instanceof SyntaxError) return [];
+            throw error;
+        } finally {
+            delete globalThis.state;
+        }
+    };
     const press = act => typeof act === 'string' ? act_(act) : act;
     const act_ = (action, input = {}, more = {}) => ({ run: { action, with: input, ...more } });
     const with_press = (thing, ...names) => {
@@ -209,7 +223,7 @@
             parts: [{ part: 'html', inside: JSON.parse(__hub.draw(draw, example, [], remembered)) }],
             state: remembered,
         }),
-        view: view => json({ parts: tidy(view(remembered)), state: remembered }),
+        view: view => json({ parts: tidy(view(remembered) ?? last(view.whole)), state: remembered }),
         glance(glance) {
             const seen = glance();
             return json(nothing(isPlain(seen) || !seen ? seen || null : { big: seen }));

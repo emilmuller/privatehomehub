@@ -54,7 +54,8 @@ async fn check_design(world: &mut World, about: &str) -> anyhow::Result<bool> {
             "The person wanted {about}. On the left is what they see on a computer in the light theme, on the right the \
              same on a phone in the dark theme. Would a product designer with high standards ship this as it is? Say no if \
              something is cut off, crowded, out of line or hard to read, if nothing stands out, if colors clash, or if it \
-             looks like a plain form or a stack of text instead of the thing that it shows."
+             looks like a plain form or a stack of text instead of the thing that it shows. A gray area stands for a photo \
+             and a dashed box for a ready-made part of the app, so do not count those."
         );
         world.judge_pictures("it looks good", &question).await?;
     }
@@ -141,7 +142,8 @@ async fn designs_a_loan(world: &mut World) -> anyhow::Result<()> {
     let has_slider = world.shown.contains("Slider {") || world.shown.contains("Tabs {");
     world.check_saw("they can change the years", has_slider, world.shown.clone());
     // 20, 25 or 30 years, the usual ones to begin with.
-    let digits: String = world.shown.chars().filter(|c| c.is_ascii_digit()).collect();
+    let shown = world.shown.replace("\\u{202f}", "").replace("\\u{a0}", "");
+    let digits: String = shown.chars().filter(|c| c.is_ascii_digit()).collect();
     let is_right = ["15706", "15707", "13890", "13891", "12737", "12738"].iter().any(|sum| digits.contains(sum));
     world.check_saw("the sum is right", is_right, world.shown.clone());
     Ok(())

@@ -41,7 +41,9 @@ pub struct Said {
     pub closes: bool,
     /// Whether it says who wrote it. In a chat of two everybody knows.
     pub is_named: bool,
-    /// The time, and how far one's own message has come. Under the last one only.
+    pub time: SharedString,
+    /// The time, and how far one's own message has come. Only where nobody goes on for a while, so that a chat isn't full
+    /// of times.
     pub note: Option<SharedString>,
 }
 
@@ -130,11 +132,16 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
             Some(Delivery::Read) if Some(index) == last_mine => Some("Seen"),
             _ => None,
         };
-        let time = message.at.to_zoned_datetime(zone.clone()).strftime("%H:%M");
-        let note = (closes || matches!(delivery, Some(Delivery::Failed))).then(|| match word {
-            Some(word) => format!("{time} · {word}").into(),
-            None => time.to_string().into(),
+        let goes_on = messages.get(index + 1).is_some_and(|next| {
+            is_said(next) && is_same_day(message.at, next.at, zone) && next.at.duration_since(message.at) < SAME_BREATH
         });
+        let time: SharedString = message.at.to_zoned_datetime(zone.clone()).strftime("%H:%M").to_string().into();
+        let note = match word {
+            Some(word) if closes || matches!(delivery, Some(Delivery::Failed)) => {
+                Some(format!("{time} · {word}").into())
+            }
+            _ => (closes && !goes_on).then(|| time.clone()),
+        };
         // What the AI says has its own line for that, with the model.
         let note = note.filter(|_| !message.is_ai);
         rows.push(Row::Said(Box::new(Said {
@@ -142,6 +149,7 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
             opens,
             closes,
             is_named: opens && !message.is_mine && (chat.kind == ChatKind::Group || message.is_ai),
+            time,
             note,
         })));
     }
@@ -448,6 +456,27 @@ mod tests {
                 "new",
                 "named alone (08:22) all",
                 "Alice writes",
+            ]
+        );
+    }
+
+    #[test]
+    fn times_stand_where_a_chat_pauses() {
+        let now = "2026-12-22T21:40[Europe/Oslo]".parse().unwrap();
+        let chat = chat(vec![
+            message(1, 1, "22T08:00", text("Milk?")),
+            message(2, 0, "22T08:01", text("Got it")),
+            message(3, 1, "22T08:02", text("Thanks")),
+            message(4, 1, "22T09:30", text("And bread")),
+        ]);
+        assert_eq!(
+            in_words(&rows(&chat, Vec::new(), None, &now))[2..],
+            [
+                "named alone Milk?",
+                // How far one's own message has come is always there.
+                "alone (08:01 · Seen) Got it",
+                "named alone (08:02) Thanks",
+                "named alone (09:30) And bread",
             ]
         );
     }

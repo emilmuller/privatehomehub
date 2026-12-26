@@ -22,7 +22,9 @@ use hub_files_ui::{Pictures, show_photos};
 use hub_map::{Palette, Sight, Spot};
 use hub_map_ui::{MapEvent, MapView, Marker, Wish, on_wish, show_on_map, symbol, take_wish};
 use hub_messages_ui::{OnSharer, ShareWhere, Sharers, Somebody, find_people_on_map};
-use hub_ui::{ActiveStyle, AfterClick, AskName, Icon, ListKey, ListKeys, Rows, Toolbar, close_list, screen, with_list};
+use hub_ui::{
+    ActiveStyle, AfterClick, AskName, Icon, ListKey, ListKeys, Rows, Toolbar, close_list, screen_behind, with_list,
+};
 use jiff::{ToSpan, ZonedDateTime};
 use uuid::Uuid;
 
@@ -916,7 +918,7 @@ impl MapPage {
 impl Render for MapPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bar = Toolbar::new("").inner().places("Map").right(self.share.clone());
-        let page = screen(bar, div().relative().size_full().overflow_hidden().child(self.map.clone()), cx);
+        let page = screen_behind(bar, div().relative().size_full().overflow_hidden().child(self.map.clone()), cx);
         let page = with_list(self.list(window, cx), page, AfterClick::Stays, window, cx);
         let rows = self.rows(cx);
         let at = self.row.and_then(|row| rows.iter().position(|other| *other == row));

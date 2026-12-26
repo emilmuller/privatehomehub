@@ -162,6 +162,9 @@ pub struct CalendarPage {
     /// What somebody is drawing over the hours.
     pub pull: Option<Pull>,
     pub landing: Option<Landing>,
+    /// An event that somebody let go of a moment ago, and where if it wasn't drawn there already. Only the next frame
+    /// needs it.
+    pub dropped: Cell<Option<(Occurrence, Option<Point<Pixels>>)>>,
     /// Where the button of the mouse went down on an event.
     pub pressed: Rc<Cell<Point<Pixels>>>,
     /// The last change that can be taken back: its name, what it was, and when it stops being shown.
@@ -298,6 +301,7 @@ impl CalendarPage {
             around: Rc::new(Cell::new(100.)),
             pull: None,
             landing: None,
+            dropped: Cell::default(),
             pressed: Rc::default(),
             panel: None,
             wanted: None,

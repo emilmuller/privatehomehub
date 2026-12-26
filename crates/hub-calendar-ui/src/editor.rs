@@ -89,14 +89,19 @@ const DAY_REMINDERS: [(&str, Option<i32>); 5] = [
     ("1 week before", Some(7 * 24 * 60 - 9 * 60)),
 ];
 
-/// A calendar in a list to choose from, with whoever else can see it.
-pub fn as_option(calendar: &Calendar, cx: &App) -> hub_ui::Picked {
-    let name = match calendar.audience {
+/// What a calendar is called where those of the home, of a group and of one person are in the same list. They can have the
+/// same name, such as To-do.
+pub fn name_in_list(calendar: &Calendar, cx: &App) -> String {
+    match calendar.audience {
         Audience::Home => calendar.details.name.clone(),
         Audience::Private => format!("{} (private)", calendar.details.name),
         space => format!("{} ({})", calendar.details.name, seen_by(space, cx)),
-    };
-    hub_ui::Picked::from(name).color(Tint::of(&calendar.details.color, &cx.style()).solid)
+    }
+}
+
+/// A calendar in a list to choose from, with whoever else can see it.
+pub fn as_option(calendar: &Calendar, cx: &App) -> hub_ui::Picked {
+    hub_ui::Picked::from(name_in_list(calendar, cx)).color(Tint::of(&calendar.details.color, &cx.style()).solid)
 }
 
 /// Such as `30 minutes before`. Other calendar programs know more kinds than the form has.

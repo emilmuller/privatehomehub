@@ -36,6 +36,15 @@ struct Known(HashMap<(Kind, u16), Option<Arc<RenderImage>>>);
 
 impl Global for Known {}
 
+impl Known {
+    /// The picture that is closest in size, for the moment until the right one is there.
+    fn like(&self, kind: &Kind, pixels: u16) -> Option<Arc<RenderImage>> {
+        let of_kind = self.0.iter().filter(|((known, _), _)| known == kind);
+        let there = of_kind.filter_map(|((_, size), picture)| Some((size.abs_diff(pixels), picture.clone()?)));
+        there.min_by_key(|(off, _)| *off).map(|(_, picture)| picture)
+    }
+}
+
 impl FileIcon {
     pub fn folder() -> Self {
         Self { kind: Kind::Folder, size: px(16.) }
@@ -80,6 +89,7 @@ impl RenderOnce for FileIcon {
             .detach();
             None
         });
+        let picture = picture.or_else(|| cx.default_global::<Known>().like(&self.kind, pixels));
         let place = div().flex_none().size(self.size);
         match picture {
             Some(picture) => place.child(img(picture).size(self.size)),
