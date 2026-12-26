@@ -12,7 +12,7 @@ use hub_app::{
 };
 use hub_client::protocol::{
     Audience,
-    skills::{AddSkills, AddedSkill, InstructionsOffer, Package, SkillOffer},
+    skills::{AddSkills, AddedSkill, Adding, InstructionsOffer, Package, SkillOffer},
 };
 use hub_elements_ui::{links::safe_links, look::markdown};
 use hub_ui::{
@@ -309,7 +309,10 @@ impl Review {
             });
             let rows: Vec<_> = rows.collect();
             let words = match skill.files.iter().any(|file| file.is_program) {
-                true => "Your assistant can read these files and run the programs, closed off from everything else.",
+                true => {
+                    "Your assistant can read these files. It runs the programs on your computer, with the same \
+                     permissions as everything else that it runs there."
+                }
                 false => "Your assistant can read these files when it needs them.",
             };
             section("Files", words, cx).pt_0().child(Card::new().flush().children(rows))
@@ -354,14 +357,7 @@ impl Review {
     }
 
     fn done(&self, added: &[AddedSkill], cx: &App) -> AnyElement {
-        let names: Vec<String> = added.iter().map(|one| name(&one.name)).collect();
-        let title = if added.len() == 1 { format!("{} added", names[0]) } else { format!("{} added", added.len()) };
-        let words = "They are pages in your wiki now, where you can change them and see earlier versions.";
-        let words = if added.len() == 1 {
-            words.replace("They are pages", "It's a page").replace("them", "it")
-        } else {
-            words.into()
-        };
+        let (title, words) = what_changed(added);
         div().flex().flex_col().gap(px(12.)).child(head(&self.package.name, title, words, cx)).into_any_element()
     }
 
@@ -442,6 +438,26 @@ fn name(name: &str) -> String {
     capital(&name.replace(['-', '_'], " "))
 }
 
+/// What the hub has done with what somebody picked, as a title and a sentence.
+fn what_changed(added: &[AddedSkill]) -> (String, &'static str) {
+    if let [one] = added {
+        let name = name(&one.name);
+        return match one.how {
+            Adding::New => (
+                format!("{name} added"),
+                "It's a page in your wiki now, where you can change it and see earlier versions.",
+            ),
+            Adding::Updated => (format!("{name} updated"), "Your changes to the page in your wiki are still there."),
+            Adding::Same => (format!("{name} is up to date"), "You already have this version in your wiki."),
+        };
+    }
+    let kinds = [(Adding::New, "added"), (Adding::Updated, "updated"), (Adding::Same, "already up to date")];
+    let counts = kinds.map(|(how, word)| (added.iter().filter(|one| one.how == how).count(), word));
+    let title: Vec<String> =
+        counts.iter().filter(|(count, _)| *count > 0).map(|(n, word)| format!("{n} {word}")).collect();
+    (title.join(", "), "They are pages in your wiki, where you can change them and see earlier versions.")
+}
+
 /// When the assistant reads it, as a sentence.
 fn when(skill: &SkillOffer) -> String {
     match skill.is_only_on_request {
@@ -478,5 +494,21 @@ impl Render for Review {
             .children(audience)
             .child(smooth("trouble").children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))))
             .child(self.buttons(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[test]
+    fn it_says_what_is_different_now() {
+        let one = |name: &str, how| AddedSkill { page: Uuid::nil(), name: name.into(), how };
+        assert_eq!(what_changed(&[one("write-letters", Adding::New)]).0, "Write letters added");
+        assert_eq!(what_changed(&[one("Maps", Adding::Same)]).0, "Maps is up to date");
+        let several = [one("A", Adding::New), one("B", Adding::Same), one("C", Adding::New)];
+        assert_eq!(what_changed(&several).0, "2 added, 1 already up to date");
     }
 }

@@ -456,9 +456,6 @@ impl Look {
     }
 }
 
-/// They become pages of the wiki, which can't take them yet.
-const CAN_ADD_SKILLS: bool = false;
-
 /// Everything that this text leads to. Without any text, what many people know.
 async fn search(session: Session, is_for: For, text: String) -> Result<Vec<Found>, Error> {
     // Only a link or something longer can lead to the other kind. A word would find too much.
@@ -467,7 +464,7 @@ async fn search(session: Session, is_for: For, text: String) -> Result<Vec<Found
         if is_word && is_for != For::Connections { Ok(Vec::new()) } else { session.look_for_connectors(&text).await }
     };
     let skills = async {
-        let is_wanted = CAN_ADD_SKILLS && (!is_word || is_for == For::Skills);
+        let is_wanted = !is_word || is_for == For::Skills;
         if is_wanted { session.look_for_skills(&text).await } else { Ok(FoundSkills::default()) }
     };
     let (servers, skills) = futures::join!(servers, skills);

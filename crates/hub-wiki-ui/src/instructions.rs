@@ -366,20 +366,30 @@ impl AllInstructions {
 impl Render for AllInstructions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let topics = self.topics.ready().cloned().unwrap_or_default();
+        let cards = self.pages.read(cx).cards().to_vec();
         let general = self.about(AppliesTo::Everything, window, cx);
-        let mut parts = vec![section("Every conversation", "Your assistant always follows these.", cx).child(general)];
+        // Pages that somebody else has written, such as a CLAUDE.md, stand for themselves.
+        let shown =
+            general.read(cx).pages.ready().map(|pages| pages.iter().map(|page| page.card.id).collect::<Vec<_>>());
+        let others = shown.and_then(|shown| {
+            let others: Vec<WikiCard> = cards.iter().filter(|card| !shown.contains(&card.id)).cloned().collect();
+            self.read_when_needed("open-general", &others, |about| *about == AppliesTo::Everything, cx)
+        });
+        let every = section("Every conversation", "Your assistant always follows these.", cx);
+        let mut parts = vec![every.child(general).children(others)];
         for topic in topics {
             let about = self.about(topic.applies_to, window, cx);
             parts.push(section(topic.name, "", cx).child(about));
         }
-        let cards = self.pages.read(cx).cards().to_vec();
         let is_skill = |about: &AppliesTo| *about == AppliesTo::WhenItFits;
         let skills = self.read_when_needed("open-skill", &cards, is_skill, cx).unwrap_or_else(|| {
             let nothing = div().px(CARD_EDGE).py(px(12.)).text_note(&cx.style()).child("No skills yet");
             Card::new().flush().child(nothing).into_any_element()
         });
         let about = "How your assistant does something. It reads a skill when it needs it.";
-        parts.push(section("Skills", about, cx).child(skills));
+        let add = Button::new("add-skill", "Add skill").icon(Icon::Add);
+        let add = add.on_click(|_, window, cx| hub_connectors_ui::add_skill(window, cx));
+        parts.push(section("Skills", about, cx).child(skills).child(div().flex().child(add)));
         let is_used = |about: &AppliesTo| matches!(about, AppliesTo::Topic(topic) if topic.is_used());
         if let Some(used) = self.read_when_needed("open-used", &cards, is_used, cx) {
             let about = "How to use them. Your assistant adds what it learns.";

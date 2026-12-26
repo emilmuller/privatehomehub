@@ -7,6 +7,9 @@
 //! What is brought in stands on the page as if the person had written it who brought it, because the AI does what it says.
 //! So nothing is ever brought in or updated without somebody who has read it and wants it. The page remembers where it is
 //! from. An update changes what is different there, and leaves alone what people and the AI have changed here meanwhile.
+//!
+//! Nothing on such a page comes from the databases by itself. A query or a program in it is only code to read, because the
+//! person has said yes to a text.
 
 use std::collections::BTreeSet;
 
@@ -18,7 +21,7 @@ use crate::{
     Person, Result, Wiki, WikiError,
     edit::Draft,
     instructions::FOLDER,
-    page::{Sight, written},
+    page::{Sight, known_as, written},
     refused, text,
 };
 
@@ -40,6 +43,7 @@ pub struct PageFile {
 pub struct Brought {
     /// The one that this is a newer version of. Nothing for a new page.
     pub page: Option<Uuid>,
+    /// An update leaves the name as it is.
     pub name: String,
     pub about: String,
     pub text: String,
@@ -47,6 +51,14 @@ pub struct Brought {
     pub applies_to: AppliesTo,
     pub files: Vec<PageFile>,
     pub origin: Option<WikiOrigin>,
+}
+
+/// A page that is here already, and where it is from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Known {
+    pub page: Uuid,
+    pub name: String,
+    pub origin: WikiOrigin,
 }
 
 /// What a page gets besides its lines.
@@ -81,9 +93,11 @@ impl Wiki {
             Some(page) => {
                 let version = self.brought_as(page).await?;
                 let lines = self.lines_of(page, Some(version)).await?;
+                let then = self.cover_then(page, version).await?;
                 SaveWikiPage {
                     id: Some(page),
-                    folder: self.cover_then(page, version).await?.folder,
+                    folder: then.folder,
+                    name: then.name,
                     version: version as u32,
                     shown: lines.iter().filter(|line| !line.about).map(|line| line.number as u32).collect(),
                     ..new
@@ -114,6 +128,30 @@ impl Wiki {
         .fetch_one(&self.pool)
         .await?;
         version.ok_or(WikiError::NotFound)
+    }
+
+    /// Every page that was brought in from there, the oldest first.
+    pub async fn brought_from(&self, from: &str) -> Result<Vec<Known>> {
+        let query =
+            "select id, name, origin from pages where gone_at is null and origin->>'from' = $1 order by made_at";
+        let known: Vec<(Uuid, String, Json<WikiOrigin>)> =
+            sqlx::query_as(query).bind(from).fetch_all(&self.pool).await?;
+        Ok(known.into_iter().map(|(page, name, Json(origin))| Known { page, name, origin }).collect())
+    }
+
+    /// This name, or one like it with a number if there is such a page.
+    pub async fn free_name(&self, name: &str) -> Result<String> {
+        let taken: Vec<String> =
+            sqlx::query_scalar("select known_as from pages where gone_at is null").fetch_all(&self.pool).await?;
+        let mut name = name.to_owned();
+        let first = name.clone();
+        for number in 2.. {
+            if !taken.contains(&known_as(&name)) {
+                break;
+            }
+            name = format!("{first} {number}");
+        }
+        Ok(name)
     }
 
     /// Where a page was brought in from.
