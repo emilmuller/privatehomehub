@@ -1,10 +1,6 @@
 use std::sync::Arc;
 
-use hub_protocol::{
-    Audience, Location,
-    accounts::{FinishSignIn, NewAccount, Registration, Service},
-    calendar::*,
-};
+use hub_protocol::{Audience, Location, calendar::*};
 use jiff::{ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -71,39 +67,14 @@ impl Session {
         self.post(&here("/calendar/find"), &FindCalendar { text: text.into() }).await
     }
 
-    /// The services whose calendars the hub can connect, the best known first.
-    pub async fn calendar_services(&self) -> Result<Vec<Service>, Error> {
-        self.get("/calendar/services").await
-    }
-
-    /// The accounts of this person at other services. The hub asks each of them what is in it.
-    pub async fn calendar_accounts(&self) -> Result<Vec<AccountCalendars>, Error> {
-        self.get("/calendar/accounts").await
-    }
-
-    pub async fn add_calendar_account(&self, account: &NewAccount) -> Result<AccountCalendars, Error> {
-        self.post("/calendar/accounts", account).await
-    }
-
-    /// Tells the hub under which name a service knows it. Only for administrators.
-    pub async fn register_service(&self, service: &str, registration: &Registration) -> Result<(), Error> {
-        let path = format!("/calendar/services/{service}");
-        self.send(Method::PUT, &path, |request| request.json(registration)).await.map(drop)
-    }
-
-    /// Hands the hub what the page of a service answered, see [`PageSignIn`](crate::PageSignIn).
-    pub async fn finish_calendar_sign_in(&self, answer: &FinishSignIn) -> Result<AccountCalendars, Error> {
-        self.post("/calendar/accounts/finish", answer).await
+    /// What is in an account right now. The hub asks the service.
+    pub async fn calendars_in(&self, account: Uuid) -> Result<AccountCalendars, Error> {
+        self.get(&format!("/calendar/accounts/{account}/calendars")).await
     }
 
     /// Connects some calendars of an account. Their events arrive a moment later.
     pub async fn connect_calendars(&self, account: Uuid, wanted: &ConnectCalendars) -> Result<Vec<Calendar>, Error> {
         self.post(&format!("/calendar/accounts/{account}/calendars"), wanted).await
-    }
-
-    /// Lets go of an account. Its calendars disappear here and stay as they are there.
-    pub async fn remove_calendar_account(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/calendar/accounts/{id}"), |request| request).await.map(drop)
     }
 
     /// Deletes a calendar with everything in it.

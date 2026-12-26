@@ -30,6 +30,7 @@ mod mcp;
 mod minutes;
 mod own;
 mod people;
+mod plans;
 mod post;
 mod previews;
 mod projects;

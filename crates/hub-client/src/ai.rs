@@ -1,7 +1,6 @@
 use futures::{Stream, StreamExt};
 use hub_protocol::{
     RestorePoint,
-    accounts::{FinishSignIn, Service},
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
@@ -83,16 +82,6 @@ impl Ai {
     /// Like [`Self::models`], for a provider that is only for this person.
     pub async fn own_models(&self, provider: &AiProvider) -> Result<Vec<AiOffer>, Error> {
         self.post("/own/models", provider).await
-    }
-
-    /// Where people can sign in to use a subscription that they have.
-    pub async fn own_services(&self) -> Result<Vec<Service>, Error> {
-        self.get("/own/services").await
-    }
-
-    /// Lets the hub in after somebody signed in. The provider is among their own from then on, without a model.
-    pub async fn finish_sign_in(&self, finish: &FinishSignIn) -> Result<AiProvider, Error> {
-        self.post("/own/sign-in/finish", finish).await
     }
 
     pub async fn own_troubles(&self) -> Result<Vec<AiTrouble>, Error> {

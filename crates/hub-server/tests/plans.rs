@@ -19,8 +19,11 @@ use axum::{
 use common::{TestHub, family, model::model};
 use data_encoding::BASE64URL_NOPAD;
 use hub_client::{
-    Error, PageSignIn, Session, SignInFor,
-    protocol::{accounts::SignIn, ai::*},
+    Error, PageSignIn, Session,
+    protocol::{
+        accounts::{ConnectedAccount, Part, PartState, SignIn},
+        ai::*,
+    },
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -143,14 +146,22 @@ async fn chatgpt() -> (ChatGpt, String) {
 }
 
 /// What a person does: the app opens a page, and they say yes there.
-async fn sign_in(session: &Session, username: Option<&str>) -> Result<AiProvider, Error> {
-    let page = PageSignIn::begin(session, SignInFor::Models, "chatgpt", username.map(Into::into)).await?;
+async fn sign_in(session: &Session, again: Option<&ConnectedAccount>) -> Result<ConnectedAccount, Error> {
+    let username = again.map(|account| account.username.clone());
+    let parts = vec![Part::Models];
+    let page = PageSignIn::begin(session, "chatgpt", parts, username, again.map(|account| account.id)).await?;
     let browser = reqwest::Client::builder().no_proxy().build().unwrap();
     let address = page.address().to_owned();
     let visit = tokio::spawn(async move { browser.get(address).send().await.unwrap().text().await.unwrap() });
     let answer = page.answer().await.unwrap();
     assert!(visit.await.unwrap().contains("go back to Private Home Hub"));
-    session.ai().finish_sign_in(&answer).await
+    let opened = session.finish_sign_in(&answer).await?;
+    assert_eq!(opened.problems, []);
+    Ok(opened.account)
+}
+
+async fn goes(session: &Session, account: Uuid) -> PartState {
+    session.account(account).await.unwrap().used_for(Part::Models).unwrap().state.clone()
 }
 
 /// Asks something, and returns who answered.
@@ -183,12 +194,15 @@ async fn somebody_signs_in_and_their_plan_pays_only_for_them() {
     let ai = anna.ai();
 
     // Nobody has to make the hub known there first.
-    let services = ai.own_services().await.unwrap();
+    let services = anna.account_services_for(&[Part::Models]).await.unwrap();
     assert_eq!(services.iter().map(|service| service.id.as_str()).collect::<Vec<_>>(), ["chatgpt"]);
     assert!(matches!(services[0].sign_in, SignIn::Page { .. }) && services[0].setup.is_none());
 
-    let provider = sign_in(&anna, None).await.unwrap();
-    let account = provider.account.clone().unwrap();
+    let signed_in = sign_in(&anna, None).await.unwrap();
+    assert!(matches!(signed_in.used_for(Part::Models).unwrap().state, PartState::Current { .. }));
+    let [provider] = &ai.own_settings().await.unwrap().providers[..] else { panic!("not one provider") };
+    let (provider, account) = (provider.clone(), provider.account.clone().unwrap());
+    assert_eq!(account.id, signed_in.id);
     assert_eq!((&*provider.name, &*account.service, &*account.username), ("ChatGPT", "chatgpt", EMAIL));
     {
         let page = there.lock().unwrap().pages[0].clone();
@@ -260,7 +274,9 @@ async fn somebody_signs_in_and_their_plan_pays_only_for_them() {
     }
     assert_eq!(ask(&anna, id).await.instead.unwrap().why, Absence::SignedOut);
     there.lock().unwrap().has_ended = false;
-    assert_eq!(sign_in(&anna, Some(EMAIL)).await.unwrap(), provider);
+    assert!(matches!(goes(&anna, account.id).await, PartState::SignIn { .. }));
+    sign_in(&anna, Some(&signed_in)).await.unwrap();
+    assert!(matches!(goes(&anna, account.id).await, PartState::Current { .. }));
     {
         let page = there.lock().unwrap().pages[1].clone();
         assert_eq!((&*page["client_id"], &*page["login_hint"]), ("app-of-anna", EMAIL));

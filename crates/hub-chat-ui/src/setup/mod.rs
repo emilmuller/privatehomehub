@@ -26,7 +26,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         PersonSummary, ProblemCode,
-        accounts::Service,
+        accounts::{Part as Uses, Service},
         ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MyAiSpending},
     },
 };
@@ -129,8 +129,9 @@ impl Setup {
     fn load(&self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         if self.place == Place::Own {
-            let (costs, plans) = (ai.clone(), ai.clone());
-            Loaded::fetch(cx, |this: &mut Self| &mut this.plans, async move { plans.own_services().await });
+            let (costs, session) = (ai.clone(), Account::session(cx));
+            let plans = async move { session.account_services_for(&[Uses::Models]).await };
+            Loaded::fetch(cx, |this: &mut Self| &mut this.plans, plans);
             Loaded::fetch(cx, |this: &mut Self| &mut this.mine, async move { costs.my_spending().await });
             return Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.own_settings().await });
         }

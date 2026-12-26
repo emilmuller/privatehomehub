@@ -49,8 +49,8 @@ use hub_client::{
         homes::{self, CALENDARS, SCREENS},
         mail::{
             Answer as Comes, Author, Begins, Change, Did as MailDid, Doubt, Draft, DraftContent, DraftState,
-            FindThreads, FolderRole, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview,
-            OverviewLine, Party, Place, SendDraft, ThreadLine, Told, Wish,
+            FindThreads, FolderRole, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft, Overview, OverviewLine,
+            Party, Place, SendDraft, ThreadLine, Told, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -4867,9 +4867,7 @@ async fn post_office() -> (PretendMail, TestHub) {
 
 async fn add_mailbox(service: &PretendMail, session: &Session, email: &str) -> Mailbox {
     service.add_mailbox(email, "password");
-    let account =
-        NewAccount { service: "other".into(), address: None, username: email.into(), password: "password".into() };
-    let mailbox = session.add_mailbox(&NewMailbox { account, sends: None }).await.unwrap();
+    let mailbox = session.add_mailbox(&NewAccount::mailbox(email, "password")).await.unwrap();
     assert_eq!(mailbox.details.access, MailAccess::Read, "nobody has allowed more yet");
     mailbox
 }

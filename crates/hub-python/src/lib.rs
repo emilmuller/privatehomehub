@@ -98,17 +98,20 @@ impl Python {
 
     async fn find(&self, say: &impl Fn(&str)) -> Result<Found, Trouble> {
         let own = ["python", "find", VERSION, "--managed-python", "--no-python-downloads"];
-        let uv = match Uv::installed(&self.place) {
-            Some(uv) => uv,
+        let installing = format!("Installing Python {VERSION}. This only happens once…");
+        let (uv, has_said) = match Uv::installed(&self.place) {
+            Some(uv) => (uv, false),
             None => {
-                say("Installing Python. This only happens once…");
-                Uv::install(&self.place).await.map_err(Trouble::Python)?
+                say(&installing);
+                (Uv::install(&self.place).await.map_err(Trouble::Python)?, true)
             }
         };
         if let Ok(file) = uv.run(own).await {
             return look(&uv, &file).await;
         }
-        say(&format!("Installing Python {VERSION}. This only happens once…"));
+        if !has_said {
+            say(&installing);
+        }
         let install = ["python", "install", VERSION, "--no-bin", "--no-registry", "--compile-bytecode"];
         let file = match uv.run(install).await {
             Ok(_) => uv.run(own).await,

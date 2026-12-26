@@ -15,7 +15,6 @@ use hub_browser::{Held, Press, Size, View};
 use hub_notice::Here;
 use hub_protocol::{
     ProblemCode, RestorePoint,
-    accounts::{self as elsewhere, FinishSignIn, SignInPage},
     activity::ModelRequest,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUse,
@@ -78,9 +77,6 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/at-home", get(at_home))
         .route("/own/settings", get(own_settings).put(change_own_settings))
         .route("/own/models", post(own_models))
-        .route("/own/services", get(own_services))
-        .route("/own/sign-in/begin", post(begin_plan))
-        .route("/own/sign-in/finish", post(finish_plan))
         .route("/own/troubles", get(own_troubles))
         .route("/own/spending", get(my_spending))
         .route("/events", get(events))
@@ -273,25 +269,6 @@ async fn own_models(mine: Mine, provider: Sent<AiProvider>) -> Reply<Vec<AiOffer
     own.check(&provider).map_err(ApiError::bad_request)?;
     let endpoint = own.endpoint(&provider).await.map_err(|error| ApiError::bad_request(error.to_string()))?;
     offers(&mine.account.hub, &endpoint).await
-}
-
-/// Where somebody can sign in to use a subscription.
-async fn own_services(mine: Mine) -> Reply<Vec<elsewhere::Service>> {
-    Ok(Json(mine.own()?.services()))
-}
-
-/// Lets somebody use a subscription that they have with a provider.
-async fn begin_plan(mine: Mine, wanted: Sent<elsewhere::BeginSignIn>) -> Reply<SignInPage> {
-    Ok(Json(mine.own()?.begin(&wanted?.0).map_err(|error| ApiError::bad_request(error.to_string()))?))
-}
-
-async fn finish_plan(mine: Mine, finish: Sent<FinishSignIn>) -> Reply<AiProvider> {
-    let own = mine.own()?;
-    let provider = own.finish(&finish?.0).await.map_err(ApiError::bad_request)?;
-    mine.account.hub.standins.forget(Some(own.person()));
-    mine.account.go_on().await?;
-    mine.account.emit(AiEvent::Reload);
-    Ok(Json(provider))
 }
 
 async fn own_troubles(mine: Mine) -> Reply<Vec<AiTrouble>> {

@@ -8,10 +8,15 @@ publish.workspace = true
 
 [dependencies]
 aws-lc-rs.workspace = true
+axum.workspace = true
 data-encoding.workspace = true
+futures.workspace = true
 hub-internet.workspace = true
+hub-live.workspace = true
+hub-notice.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
+hub-web.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true

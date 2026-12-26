@@ -2,43 +2,16 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, px};
-use hub_accounts_ui::{PlaceField, Purpose, SignInForm, Went, service_tile};
-use hub_client::{
-    Error, Session, SignInFor,
-    protocol::{
-        accounts::{FinishSignIn, NewAccount, Service},
-        ai::AiProvider,
-    },
+use hub_accounts_ui::{Asks, SignInForm, Signed, service_tile};
+use hub_app::{Account, failure, online};
+use hub_client::protocol::{
+    accounts::{Part, Service},
+    ai::{AiAccount, AiProvider},
 };
 use hub_ui::{Button, close_dialog, open_dialog, row};
+use uuid::Uuid;
 
 use super::{Setup, adding::AddingDialog};
-
-/// The hub asks its models for this person.
-struct ForModels;
-
-impl Purpose for ForModels {
-    type Opened = AiProvider;
-
-    const WHAT: SignInFor = SignInFor::Models;
-    const NAME: &str = "Email address";
-    const WITH_PASSWORD: &str = Self::ON_PAGE;
-    const ON_PAGE: &str = "Only your requests use this plan.";
-    const PLACES: &[PlaceField] = &[];
-
-    async fn services(session: Session) -> Result<Vec<Service>, Error> {
-        session.ai().own_services().await
-    }
-
-    async fn sign_in(_: Session, _: NewAccount, _: Vec<Option<String>>) -> Result<AiProvider, Error> {
-        // None of them takes a password.
-        Err(Error::Protocol)
-    }
-
-    async fn finish(session: Session, finish: FinishSignIn) -> Result<AiProvider, Error> {
-        session.ai().finish_sign_in(&finish).await
-    }
-}
 
 impl Setup {
     /// A row for each service where somebody can sign in.
@@ -58,7 +31,7 @@ impl Setup {
     /// Signs in to one that is connected already, because the hub can't get in any more.
     pub(super) fn sign_in_again(&mut self, provider: &AiProvider, window: &mut Window, cx: &mut Context<Self>) {
         if let (Some(account), Some(service)) = (&provider.account, self.service_of(provider)) {
-            self.sign_in(service.clone(), Some(account.username.clone()), window, cx);
+            self.sign_in(service.clone(), Some(account.clone()), window, cx);
         }
     }
 
@@ -68,8 +41,8 @@ impl Setup {
         self.plans.ready()?.iter().find(|service| service.id == *id)
     }
 
-    /// `known` is who they are there if this only renews what is connected already.
-    fn sign_in(&mut self, service: Service, known: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// `known` is the account to sign in to again, if it is connected already.
+    fn sign_in(&mut self, service: Service, known: Option<AiAccount>, window: &mut Window, cx: &mut Context<Self>) {
         let setup = cx.entity();
         let title: SharedString = match known {
             Some(_) => format!("Sign in to {}", service.name).into(),
@@ -83,44 +56,87 @@ impl Setup {
 }
 
 enum Step {
-    SignIn(Entity<SignInForm<ForModels>>),
+    SignIn(Entity<SignInForm>),
     /// Which of its models, and what for.
     Model(Entity<AddingDialog>),
 }
 
-struct PlanDialog(Step);
+struct PlanDialog {
+    setup: Entity<Setup>,
+    step: Step,
+    /// Whether somebody still has to choose a model.
+    is_new: bool,
+}
 
 impl PlanDialog {
     fn new(
         setup: Entity<Setup>,
         service: Service,
-        known: Option<String>,
+        known: Option<AiAccount>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let form = cx.new(|cx| SignInForm::new(service, known.as_deref().unwrap_or_default(), false, window, cx));
         let is_new = known.is_none();
-        cx.subscribe_in(&form, window, move |this, _, went: &Went<ForModels>, window, cx| match went {
-            Went::Opened(provider) => {
-                setup.update(cx, |setup, cx| setup.signed_in(provider.clone(), is_new, window, cx));
-                if !is_new {
-                    return close_dialog(window, cx);
-                }
-                let setup = setup.clone();
-                this.0 = Step::Model(cx.new(|cx| AddingDialog::new(setup, window, cx)));
-                cx.notify();
-            }
-            Went::Known(_) => {}
-            Went::Back => close_dialog(window, cx),
+        let asks = Asks {
+            service,
+            username: known.as_ref().map(|account| account.username.clone()).unwrap_or_default(),
+            parts: vec![Part::Models],
+            choices: vec![],
+            needs_places: vec![],
+            account: known.map(|account| account.id),
+            trouble: None,
+            goes_back: false,
+            takes_link: false,
+        };
+        let form = cx.new(|cx| SignInForm::new(asks, window, cx));
+        cx.subscribe_in(&form, window, |this, _, signed: &Signed, window, cx| match signed {
+            Signed::In(opened) => this.go_on(opened.account.id, window, cx),
+            Signed::Link | Signed::Back => close_dialog(window, cx),
         })
         .detach();
-        Self(Step::SignIn(form))
+        Self { setup, step: Step::SignIn(form), is_new }
+    }
+
+    /// The hub has made a provider of the account.
+    fn go_on(&mut self, account: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        let settings = online(cx, async move { ai.own_settings().await });
+        cx.spawn_in(window, async move |this, cx| {
+            let settings = settings.await;
+            this.update_in(cx, |this, window, cx| {
+                let found = settings.map(|settings| {
+                    let mut all = settings.providers.into_iter();
+                    all.find(|provider| provider.account.as_ref().is_some_and(|known| known.id == account))
+                });
+                match found {
+                    Ok(Some(provider)) => {
+                        this.setup.update(cx, |setup, cx| setup.signed_in(provider, this.is_new, window, cx));
+                        if this.is_new {
+                            let setup = this.setup.clone();
+                            this.step = Step::Model(cx.new(|cx| AddingDialog::new(setup, window, cx)));
+                            return cx.notify();
+                        }
+                    }
+                    // It has just been disconnected somewhere else.
+                    Ok(None) => {}
+                    Err(error) => {
+                        let problem = failure(&error, cx);
+                        this.setup.update(cx, |setup, cx| {
+                            setup.problem = Some(problem);
+                            cx.notify();
+                        });
+                    }
+                }
+                close_dialog(window, cx);
+            })
+        })
+        .detach();
     }
 }
 
 impl Render for PlanDialog {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        match &self.0 {
+        match &self.step {
             Step::SignIn(form) => form.clone().into_any_element(),
             Step::Model(choose) => choose.clone().into_any_element(),
         }

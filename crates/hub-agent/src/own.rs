@@ -10,17 +10,15 @@ use std::{
     sync::Arc,
 };
 
-use hub_accounts::{Account, Accounts, Part, Proof};
+use hub_accounts::{Account, Accounts, Proof};
 use hub_ai::{Endpoint, Error};
-use hub_protocol::{
-    accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
-    ai::{AiAccount, AiProtocol, AiProvider, AiSettings},
-};
+use hub_protocol::ai::{AiAccount, AiProtocol, AiProvider, AiSettings};
 use hub_safe::Safe;
 use reqwest::Url;
 use uuid::Uuid;
 
 use crate::{
+    plans::is_plan,
     settings::{self, Limits, Settings},
     spending::Spending,
     standins::{Candidate, Payer},
@@ -63,6 +61,16 @@ impl Shelf {
             }
         }
         Ok(())
+    }
+
+    /// What the service is called where somebody signed in.
+    pub fn service_of(&self, account: &Account) -> String {
+        self.accounts.service_with(account).name
+    }
+
+    /// Where the models are that an account is good for.
+    pub fn place_of(&self, account: &Account) -> Option<String> {
+        self.accounts.place_for_models(account)
     }
 
     fn file(&self, account: Uuid, of: &str) -> PathBuf {
@@ -131,53 +139,38 @@ impl Own {
     }
 }
 
-/// Signing in, so that a subscription pays.
+/// What a subscription pays for, see [`crate::plans`].
 impl Own {
-    pub fn services(&self) -> Vec<Service> {
-        self.accounts.services(Part::Models)
+    /// Sets up the provider that goes with an account. Whoever signs in again has it already.
+    pub fn connect(&self, account: &Account, service: &str) -> Result<(), String> {
+        if self.provider_with(account.id).is_some() {
+            return Ok(());
+        }
+        let mut settings = self.settings.shown();
+        let is_taken = |name: &String| settings.providers.iter().any(|one| one.name == *name);
+        let mut names = (1..).map(|number| if number == 1 { service.into() } else { format!("{service} {number}") });
+        let name = names.find(|name| !is_taken(name)).unwrap_or_default();
+        settings.providers.push(self.provider(name, account));
+        self.settings.change(settings)
     }
 
-    /// Prepares the page on which they sign in.
-    pub fn begin(&self, wanted: &BeginSignIn) -> hub_accounts::Result<SignInPage> {
-        self.accounts.begin(self.user, Part::Models, wanted)
+    /// Takes away the provider that goes with an account, and its models.
+    pub fn disconnect(&self, account: Uuid) -> Result<(), String> {
+        let Some(gone) = self.provider_with(account) else { return Ok(()) };
+        let mut settings = self.settings.shown();
+        settings.models.retain(|model| model.provider != gone.name);
+        settings.providers.retain(|provider| provider.name != gone.name);
+        self.settings.change(settings)
     }
 
-    /// Takes what the page answered, and sets up the provider with it. They still have to choose a model.
-    pub async fn finish(&self, finish: &FinishSignIn) -> Result<AiProvider, String> {
-        let says = |error: hub_accounts::Error| error.to_string();
-        let mut account = self.accounts.finish(self.user, finish).await.map_err(says)?;
-        let known = self.accounts.of(self.user).map_err(says)?;
-        match known.iter().find(|one| one.service == account.service && one.username == account.username) {
-            Some(known) => {
-                let same = |now: &mut Account| {
-                    now.sign_in_like(&account);
-                    now.clone()
-                };
-                account = self.accounts.change(self.user, known.id, same).map_err(says)?;
-            }
-            None => self.accounts.add(&account).map_err(says)?,
-        }
-        let settings = self.settings.shown();
-        if let Some(provider) = settings.providers.iter().find(|one| account_of(one) == Some(account.id)) {
-            return Ok(provider.clone());
-        }
-        let service = self.accounts.about(&account, Part::Models).service.name;
-        let is_taken = |name: &str| settings.providers.iter().any(|one| one.name == name);
-        let numbered = (2..).map(|number| format!("{service} {number}"));
-        let name = std::iter::once(service.clone()).chain(numbered).find(|name| !is_taken(name));
-        let provider = self.provider(name.unwrap_or(service), &account);
-        let mut new = settings;
-        new.providers.push(provider.clone());
-        self.settings.change(new)?;
-        Ok(provider)
+    pub fn provider_with(&self, account: Uuid) -> Option<AiProvider> {
+        self.settings.get().providers.iter().find(|one| account_of(one) == Some(account)).cloned()
     }
 
     /// Signs out where nothing is used any more.
     pub async fn sign_out_of_the_rest(&self) {
-        let settings = self.settings.get();
         for account in self.accounts.of(self.user).unwrap_or_default() {
-            let is_for_models = self.accounts.place_for_models(&account).is_some();
-            if is_for_models && !settings.providers.iter().any(|one| account_of(one) == Some(account.id)) {
+            if is_plan(&account) && self.provider_with(account.id).is_none() {
                 self.accounts.give_back(&account).await;
                 if let Err(error) = self.accounts.remove(self.user, account.id) {
                     tracing::error!("An account that nobody uses any more is still in the safe: {error}");
