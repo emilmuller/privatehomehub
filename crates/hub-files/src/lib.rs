@@ -69,7 +69,7 @@ pub use lending::{Reach, SharedAlbums, SharedFiles};
 pub use order::{Diary, DiaryDay, FREELY, Form, Judge, Judging, Look, Shown, Verdict};
 pub use routes::{between_homes, router};
 pub use seen::{Closely, Loose, Seen, Shows};
-pub use texts::{FileText, LooseText, TextPage};
+pub use texts::{FileText, LooseText, TextPage, can_read};
 
 /// Everything about files. Cheap to clone.
 #[derive(Clone)]

@@ -24,6 +24,11 @@ const PART: usize = 6_000;
 /// Of one word, as many parts are looked at.
 const MOST_PARTS: i64 = 5_000;
 
+/// Whether the hub can get words out of a file like this. Everything else takes a program that was made for it.
+pub fn can_read(name: &str, mime: &str, size: u64) -> bool {
+    crate::is_sound(mime) || hub_reader::Kind::of(name, mime).is_some() && size <= LARGEST as u64
+}
+
 /// A page as it was read.
 #[derive(Debug, sqlx::FromRow)]
 pub struct TextPage {
