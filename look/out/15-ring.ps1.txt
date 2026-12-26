@@ -1,0 +1,11 @@
+press Bob Berg at 616 438
+press Video call at 1247 182
+nothing is called Call
+nothing is called Video call
+--- it rings
+5836 444x140 at 1476,892 [GpuiFast::Window] 
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+7980 1116x708 at 402,166 [GpuiFast::Window] Bob Berg   <- in front
+7980 996x728 at 462,156 [GpuiFast::Window] Messages
+5836 596x349 at 250,304 [GpuiFast::Window] New calendar
+--- names
