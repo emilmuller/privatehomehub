@@ -13,6 +13,7 @@ hub-client.workspace = true
 hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 jiff.workspace = true
 uuid.workspace = true
 

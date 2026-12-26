@@ -1,8 +1,7 @@
-//! Where things are in a day, and where their words go. Draws nothing.
+//! The day as one line from left to right: where things are in it, and where their words go. Draws nothing.
 
+use hub_protocol::calendar::Occurrence;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
-
-use crate::Plan;
 
 /// Between two things in one lane.
 const GAP: f32 = 4.;
@@ -20,8 +19,8 @@ pub fn hour_on(day: Date, moment: Timestamp, zone: &TimeZone) -> f32 {
 }
 
 /// From when to when something is on during a day, in hours.
-pub fn span(day: Date, plan: &Plan, zone: &TimeZone) -> (f32, f32) {
-    (hour_on(day, plan.occurrence.starts_at, zone), hour_on(day, plan.occurrence.ends_at, zone))
+pub fn span(day: Date, occurrence: &Occurrence, zone: &TimeZone) -> (f32, f32) {
+    (hour_on(day, occurrence.starts_at, zone), hour_on(day, occurrence.ends_at, zone))
 }
 
 /// The hours that are shown, and how wide they are together.

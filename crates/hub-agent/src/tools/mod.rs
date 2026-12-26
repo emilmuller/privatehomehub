@@ -70,7 +70,9 @@ pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use stranger::came_in;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{BROWSER, DATA, DESIGN, FEATURES, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
+pub use toolbox::{
+    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by,
+};
 pub use visit::VisitSite;
 pub use words::Words;
 

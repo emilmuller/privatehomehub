@@ -1,6 +1,6 @@
 //! Where every photo goes. Draws nothing.
 
-use hub_client::protocol::WallPhoto;
+use hub_protocol::WallPhoto;
 use jiff::{civil::Date, tz::TimeZone};
 
 /// Between photos.
@@ -164,7 +164,7 @@ fn shape(photo: &WallPhoto) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::Audience;
+    use hub_protocol::Audience;
     use uuid::Uuid;
 
     use super::*;

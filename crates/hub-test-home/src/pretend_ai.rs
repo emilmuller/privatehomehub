@@ -182,7 +182,7 @@ pub async fn change_the_app(owner: &Session) -> anyhow::Result<()> {
 }
 
 /// Starts a conversation with it, and waits for the answer.
-async fn ask(owner: &Session, question: &str) -> anyhow::Result<()> {
+pub async fn ask(owner: &Session, question: &str) -> anyhow::Result<()> {
     let id = owner.ai().start(&NewConversation::default()).await?.id;
     owner.ai().say(id, question).await?;
     projects::wait(owner, id).await
@@ -328,6 +328,10 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You look after a family's photo") {
         return photos::seen(&question, is_told);
     }
+    if is_told("Decide whether they have asked for that") {
+        let is_for_all = ["keep track of the boiler", "shopping list"].iter().any(|words| about(words));
+        return Say { text: if is_for_all { "yes" } else { "no" }, ..Say::default() };
+    }
     if is_told("Decide whether that needs a yes") {
         let text = match () {
             () if about("order") => "yes",
@@ -451,6 +455,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("their sizes") => "Sizes for everyone",
             () if about("pack") => "What to pack",
             () if about("electricity") => "Our electricity use",
+            () if about("keep track of the boiler") => "Boiler service and pressure",
             () if about("boiler") => "Humming boiler",
             () if about("film") => "Living room for a film",
             () if about("loan") => "Loan payments",
@@ -497,6 +502,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("pack") {
         return packing(&question, turn);
+    }
+    if about("keep track of the boiler") {
+        return boiler(turn);
     }
     if about("electricity") {
         return piece("This is best shown as a chart.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
@@ -704,6 +712,42 @@ fn game_nights() -> Build {
             "code": include_str!("screens/games.js"),
         }),
         last: "The page Game nights is ready. Everyone at home can see it in the app and add games.",
+    }
+}
+
+/// Makes the tables that the page about the boiler shows.
+fn boiler(turn: usize) -> Say {
+    let tables = [
+        "create table boiler_services (day date primary key, done_by text not null, work text not null, \
+         cost numeric(10, 2))",
+        "comment on table boiler_services is 'Every service and repair of the boiler. The cost is in NOK.'",
+        "insert into boiler_services values \
+         ('2022-10-03', 'Rune, Oslo Varme', 'Service', 1890), \
+         ('2023-10-12', 'Rune, Oslo Varme', 'Service', 1950), \
+         ('2024-02-08', 'Ida, Oslo Varme', 'New flue gas sensor', 3480), \
+         ('2024-10-09', 'Rune, Oslo Varme', 'Service', 2050), \
+         ('2025-10-21', 'Rune, Oslo Varme', 'Service', 2190), \
+         ('2026-10-14', 'Rune, Oslo Varme', 'Service', 2290)",
+        "create table boiler_pressure (day date primary key, bar numeric(3, 2) not null)",
+        "comment on table boiler_pressure is 'What the needle of the boiler shows when the heating is cold, in bar.'",
+        "insert into boiler_pressure select current_date - 7 * weeks, \
+         round((case when weeks > 9 then 1.72 - 0.035 * (24 - weeks) else 1.58 - 0.02 * (9 - weeks) end)::numeric, 2) \
+         from generate_series(0, 24) weeks",
+    ];
+    match turn {
+        0 => Say {
+            thinking: "Nothing keeps track of this yet, so I create a table for the services and one for the pressure.",
+            calls: vec![(
+                "change_data",
+                json!({ "database": "home", "summary": "Keep track of the boiler", "statements": tables }),
+            )],
+            ..Say::default()
+        },
+        _ => Say {
+            text: "I now keep track of every service of the boiler and of its pressure. Tell me when someone has serviced \
+                it, or what the needle shows.",
+            ..Say::default()
+        },
     }
 }
 

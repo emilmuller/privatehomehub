@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
     Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online};
+use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online, show};
 use hub_client::{
     Session,
     protocol::{
@@ -35,10 +35,11 @@ use hub_client::{
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, Button, DetailRows, Icon, Kind, Mood, Notice, Scrolls, Style, StyledText, Tone, dialog_content, high,
+    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, high,
     motion::{Moves as _, ROOM},
-    open_beside, paper, smooth,
+    paper, smooth,
 };
+use hub_views::conversation::{Built, Changed, Doing, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -54,13 +55,13 @@ use crate::{
     made::{in_full, in_short, read_elsewhere, sent_in_full},
     model_input::Of,
     motion::{FOLDING, appear},
+    page::thing_of,
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     saved::{self, SavedCard},
     setup::OWN_MODELS,
-    take_over,
-    talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
-    terminal,
+    signs::{icon_of, picture},
+    take_over, terminal,
     watch::{self, Watch},
     who_sees::who_sees,
     workplace::{Workplace, Workplaces},
@@ -96,7 +97,7 @@ struct Written {
     given: Given,
     output: Option<Code>,
     /// What the output was made of.
-    came: SharedString,
+    came: Arc<str>,
 }
 
 const SAYS_COPIED: Duration = Duration::from_secs(2);
@@ -107,13 +108,13 @@ const CONFIRMS: &str = "browser_confirm";
 enum Copied {
     Answer(usize),
     /// Of the step with this call.
-    Output(SharedString),
+    Output(Arc<str>),
 }
 
 pub struct Transcript {
     within: Option<InChat>,
     /// The steps that somebody looked into, by their calls. Only [`InChat`], where answers come without them.
-    behind: HashMap<SharedString, Behind>,
+    behind: HashMap<Arc<str>, Behind>,
     /// What people said after everything here, when that is in another place.
     said_after: Option<SharedString>,
     /// None until the hub has given the conversation one.
@@ -135,9 +136,9 @@ pub struct Transcript {
     _knows: Option<Subscription>,
     writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
-    pieces: HashMap<SharedString, Entity<Live>>,
+    pieces: HashMap<Arc<str>, Entity<Live>>,
     /// The letters that were in view, by the calls that read them.
-    letters: HashMap<SharedString, Entity<Suggestions>>,
+    letters: HashMap<Arc<str>, Entity<Suggestions>>,
     /// The changes that the AI shows before it makes them, for as long as nobody has answered.
     planned: HashMap<Uuid, Entity<Planned>>,
     /// What the AI wants to add looks like, by the calls that wait for a yes.
@@ -149,9 +150,9 @@ pub struct Transcript {
     /// What it saved in the hub, by the number of its row.
     saved: HashMap<usize, Entity<SavedCard>>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
-    lines: HashMap<SharedString, Rc<[(SharedString, Option<Lines>)]>>,
+    lines: HashMap<Arc<str>, Rc<[(SharedString, Option<Lines>)]>>,
     /// What went into the steps that were opened, and what came out.
-    written: HashMap<SharedString, Rc<Written>>,
+    written: HashMap<Arc<str>, Rc<Written>>,
     /// What the web pages looked like that steps opened.
     stills: Entity<Stills>,
     opened: HashSet<Fold>,
@@ -230,11 +231,12 @@ impl Transcript {
             title: String::new(),
             kind: ConversationKind::Chat,
             parent: None,
-            call: None,
+            calls: Vec::new(),
             state: ConversationState::Idle,
             problem: None,
             asks: None,
             model: None,
+            effort: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),
             task: None,
@@ -303,7 +305,7 @@ impl Transcript {
     }
 
     /// Gets what is behind a step.
-    fn look_into(&mut self, step: SharedString, cx: &mut Context<Self>) {
+    fn look_into(&mut self, step: Arc<str>, cx: &mut Context<Self>) {
         let Some(InChat { chat, is_ours, .. }) = self.within else { return };
         if step.is_empty() || matches!(self.behind.get(&step), Some(Behind::Loading | Behind::Known(_))) {
             return;
@@ -414,7 +416,7 @@ impl Transcript {
     }
 
     /// What the assistant does here right now, and how many letters of its answer there are, for its icon.
-    pub fn doing(&self) -> (Mood, usize) {
+    pub fn doing(&self) -> (Doing, usize) {
         self.talk.ready().map(Talk::doing).unwrap_or_default()
     }
 
@@ -848,14 +850,14 @@ impl Transcript {
         let time = self.dates.get(index).filter(|at| **at < Timestamp::MAX).map(|at| clock(*at));
         let content = match row {
             Row::Person(said) => self.person(index, said, shape, time, cx),
-            Row::Answer { number, text, is_writing } => self.answer_text(number, text, is_writing, shape, cx),
+            Row::Answer { number, text, is_writing } => self.answer_text(number, text.into(), is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Changed { number, changed } => self.changed(number, &changed, cx),
             Row::Saved { number, saved, deeds } => self.saved(number, &saved, &deeds, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
                 Some(piece) => {
                     let next = self.rows[index..].iter().find_map(|row| match row {
-                        Row::Person(said) => Some(said.text.clone()),
+                        Row::Person(said) => Some(said.text.clone().into()),
                         _ => None,
                     });
                     let answer = next.or(self.said_after.clone()).or(shape.is_past.then(SharedString::default));
@@ -872,10 +874,10 @@ impl Transcript {
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
             Row::Beginning => begins(cx).into_any_element(),
-            Row::Notice(text) => aside(Icon::Clock, text, cx).into_any_element(),
+            Row::Notice(text) => aside(Icon::Clock, text.into(), cx).into_any_element(),
             Row::Interrupted => aside(Icon::Info, "Stopped".into(), cx).into_any_element(),
             Row::Shortened => shortened(cx).into_any_element(),
-            Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem, cx)).into_any_element(),
+            Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem.into(), cx)).into_any_element(),
         };
         let born = self.born.get(&index).copied();
         let lit = match self.shining {
@@ -954,7 +956,7 @@ impl Transcript {
 
     /// What the hub would add because of a letter. It is loaded when it comes into view for the first time, and is always
     /// as it is now.
-    fn letter(&mut self, call: SharedString, paper: Uuid, cx: &mut Context<Self>) -> Entity<Suggestions> {
+    fn letter(&mut self, call: Arc<str>, paper: Uuid, cx: &mut Context<Self>) -> Entity<Suggestions> {
         if let Some(letter) = self.letters.get(&call) {
             return letter.clone();
         }
@@ -1289,9 +1291,9 @@ impl Transcript {
             cx,
         );
         let front = match (running, did().next_back()) {
-            (Some(step), _) => step.kind.icon().size(px(16.)).text_color(c.text),
+            (Some(step), _) => icon_of(step.kind).size(px(16.)).text_color(c.text),
             (None, Some(last)) if last.has_failed() => Icon::Warning.size(px(16.)).text_color(c.waiting_text),
-            (None, last) => last.map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)),
+            (None, last) => icon_of(last.map_or(StepKind::Thinking, |step| step.kind)).size(px(16.)),
         };
         // What went wrong on the way matters less once it goes on.
         let failed = match (did().filter(|step| step.has_failed()).count(), did().count()) {
@@ -1388,26 +1390,15 @@ impl Transcript {
             .into_any_element()
     }
 
-    /// The work of a helper, in a window beside this one.
-    fn show_helper(&self, call: SharedString, title: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(parent) = self.id else { return };
-        let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.conversations().await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                let found = answer.map(|all| {
-                    let is_it = |one: &Conversation| one.parent == Some(parent) && one.call.as_deref() == Some(&*call);
-                    all.into_iter().find(is_it)
-                });
-                match found {
-                    Ok(Some(helper)) => Beside::open(helper.id, title, window, cx),
-                    Ok(None) => this.show_trouble("These steps are no longer available.".into(), cx),
-                    Err(error) => this.show_trouble(failure(&error, cx), cx),
-                }
-            })
-        })
-        .detach();
+    /// The chat of a helper, in a window of its own.
+    fn show_helper(&mut self, call: &str, cx: &mut Context<Self>) {
+        let is_it = |one: &&Conversation| one.parent == self.id && one.calls.iter().any(|one| one == call);
+        let listening = Assistant::listening(cx);
+        let found = listening.read(cx).conversations().iter().find(is_it);
+        match found.map(|helper| (helper.id, helper.title.clone())) {
+            Some((id, title)) => show(thing_of(id, title.into()), cx),
+            None => self.show_trouble("This helper is no longer available.".into(), cx),
+        }
     }
 
     fn is_copied(&self, what: &Copied) -> bool {
@@ -1484,10 +1475,10 @@ impl Transcript {
             Some(all)
         };
         let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
-            let (call, title) = (step.call.clone(), step.title.clone());
-            Button::new(("helper", place), "Show helper steps").kind(Kind::Subtle).on_click(
-                cx.listener(move |this, _, window, cx| this.show_helper(call.clone(), title.clone(), window, cx)),
-            )
+            let call = step.call.clone();
+            Button::new(("helper", place), "Show helper")
+                .kind(Kind::Subtle)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_helper(&call, cx)))
         });
         let mut parts: Vec<AnyElement> = Vec::new();
         if !step.record.acts.is_empty() {
@@ -1528,8 +1519,8 @@ impl Transcript {
                 }
             }
         }
-        parts.extend(step.pictures.iter().map(|seen| {
-            let picture = img(seen.shot.picture.clone()).max_w_full().max_h(px(320.)).rounded(px(10.));
+        parts.extend(step.pictures.iter().filter_map(|seen| picture(&seen.shot)).map(|picture| {
+            let picture = img(picture).max_w_full().max_h(px(320.)).rounded(px(10.));
             div().flex().child(picture).into_any_element()
         }));
         for (name, lines) in self.lines_of(step, cx).iter() {
@@ -1615,9 +1606,9 @@ impl Transcript {
         };
         let facts = facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts));
         let icon = match step.state {
-            StepState::Running => step.kind.icon().size(px(14.)).text_color(c.text),
+            StepState::Running => icon_of(step.kind).size(px(14.)).text_color(c.text),
             StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text),
-            _ => step.kind.icon().size(px(14.)).text_color(c.text_tertiary),
+            _ => icon_of(step.kind).size(px(14.)).text_color(c.text_tertiary),
         };
         let title = div()
             .id(("step", place))
@@ -1626,7 +1617,7 @@ impl Transcript {
             .gap(px(6.))
             .text_body(&style)
             .text_color(if step.state == StepState::Running { c.text } else { c.text_secondary })
-            .child(div().min_w_0().child(step.words()))
+            .child(div().min_w_0().child(SharedString::from(step.words())))
             .children(facts)
             .children(changes::counts(added, removed, cx))
             .children(step.state.problem().map(|words| failure_note(words.into(), step.has_failed(), cx)))
@@ -1673,7 +1664,7 @@ impl Transcript {
                             this.child(title)
                         } else if is_thought {
                             let thoughts = div().text_body(&style).text_color(c.text_secondary);
-                            this.child(thoughts.w_full().child(step.output.clone()))
+                            this.child(thoughts.w_full().child(SharedString::from(step.output.clone())))
                         } else {
                             this.child(title)
                         }
@@ -2090,29 +2081,27 @@ pub fn said_bubble(
     let style = cx.style();
     let ink = style.colors.on_said;
     let has_more = !said.text.is_empty() || !said.files.is_empty();
-    let pictures = (!said.pictures.is_empty()).then(|| {
-        // One is large enough to see what it is, and several stand next to each other.
-        let (widest, highest) = if said.pictures.len() == 1 { (280., 320.) } else { (150., 150.) };
-        let shots = said.pictures.iter().map(move |Shot { picture, shape, .. }| {
-            let width = f32::min(widest, highest * shape);
+    let pictures =
+        (!said.pictures.is_empty()).then(|| {
+            // One is large enough to see what it is, and several stand next to each other.
+            let (widest, highest) = if said.pictures.len() == 1 { (280., 320.) } else { (150., 150.) };
+            let shots =
+                said.pictures.iter().map(move |shot| {
+                    let width = f32::min(widest, highest * shot.shape);
+                    div().flex_none().w(px(width)).h(px(width / shot.shape)).rounded(px(9.)).overflow_hidden().children(
+                        picture(shot).map(|it| img(it).size_full().object_fit(ObjectFit::Cover).rounded(px(9.))),
+                    )
+                });
+            // As close to the edge of the bubble as it gets, which is where words have more room.
             div()
-                .flex_none()
-                .w(px(width))
-                .h(px(width / shape))
-                .rounded(px(9.))
-                .overflow_hidden()
-                .child(img(picture.clone()).size_full().object_fit(ObjectFit::Cover).rounded(px(9.)))
+                .flex()
+                .flex_wrap()
+                .gap(px(4.))
+                .mx(px(-9.))
+                .mt(px(-3.))
+                .mb(px(if has_more { 7. } else { -3. }))
+                .children(shots)
         });
-        // As close to the edge of the bubble as it gets, which is where words have more room.
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(4.))
-            .mx(px(-9.))
-            .mt(px(-3.))
-            .mb(px(if has_more { 7. } else { -3. }))
-            .children(shots)
-    });
     let files = said.files.iter().enumerate().map(|(index, (file, name))| {
         let key = format!("photos:{file}");
         div()
@@ -2131,7 +2120,7 @@ pub fn said_bubble(
             .text_body(&style)
             .text_color(ink)
             .child(Icon::File.size(px(16.)).flex_none())
-            .child(div().min_w_0().truncate().child(name.clone()))
+            .child(div().min_w_0().truncate().child(SharedString::from(name.clone())))
             .on_click(move |_, _, cx| {
                 if let Some(thing) = hub_app::thing(&key, cx) {
                     hub_app::show(thing, cx);
@@ -2207,7 +2196,8 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
         (_, true) => "Added for everyone at home",
         (_, false) => "Added for you",
     };
-    let (name, radius) = (built.name.clone(), px(18.));
+    let (name, radius) = (SharedString::from(built.name), px(18.));
+    let title = name.clone();
     div()
         .id(("built", index))
         .relative()
@@ -2240,7 +2230,7 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_strong(&style).truncate().child(built.name))
+                .child(div().text_strong(&style).truncate().child(title))
                 .child(div().text_caption(&style).child(note)),
         )
         .child(div().text_body(&style).text_color(c.accent_text).child("Open"))
@@ -2260,39 +2250,6 @@ fn shortened(cx: &App) -> impl IntoElement + use<> {
         .child(line())
         .child("Earlier messages were summarized")
         .child(line())
-}
-
-/// A conversation to look at in a window of its own.
-struct Beside {
-    transcript: Entity<Transcript>,
-}
-
-impl Beside {
-    fn open(id: Uuid, title: SharedString, window: &mut Window, cx: &mut App) {
-        let make = move |_: &mut Window, cx: &mut App| {
-            let transcript = Assistant::listening(cx).update(cx, |all, cx| all.beside(id, cx));
-            cx.new(|cx| {
-                cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
-                Beside { transcript }
-            })
-        };
-        open_beside(title, px(720.), make, window, cx);
-    }
-}
-
-impl Render for Beside {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.transcript.read(cx).rows().len();
-        let rows: Vec<_> = (0..count)
-            .map(|index| {
-                self.transcript.update(cx, |this, cx| {
-                    this.row(index, Shape { opens: true, closes: true, ends: true, is_past: false }, window, cx)
-                })
-            })
-            .collect();
-        let rows = div().flex().flex_col().gap(px(14.)).pb(px(8.)).children(rows);
-        dialog_content(rows, window, cx)
-    }
 }
 
 /// What somebody should know before they sign in: what they have to do, where that is and who reads the pages.

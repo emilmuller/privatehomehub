@@ -3,14 +3,15 @@
 use std::{path::PathBuf, pin::pin, sync::Arc, time::Duration};
 
 use futures::future::{Either, select};
-use hub_client::{
-    Error, Hub, SavedSession, Session,
-    passkey::Authenticator,
-    protocol::{HubKey, HubLink, LinkDetails, LinkPurpose, Me},
-};
+use hub_passkey::Authenticator;
+use hub_protocol::{HubKey, HubLink, LinkDetails, LinkPurpose, Me};
 use uuid::Uuid;
 
-use crate::remember::Known;
+use super::Known;
+use crate::{Error, Hub, SavedSession, Session, local_hub, local_setup_link};
+
+/// How long the hub gets to answer until somebody can go on with what this device kept.
+const PATIENCE: Duration = Duration::from_secs(4);
 
 pub enum Start {
     /// No password needed.
@@ -29,7 +30,7 @@ pub enum Start {
 #[derive(Clone)]
 pub enum Again {
     Session(Box<SavedSession>),
-    /// The hub of somebody who used this computer before.
+    /// The hub of somebody who used this device before.
     Hub(Box<Known>),
 }
 
@@ -44,10 +45,10 @@ impl Again {
 
 /// Whether this hub may be the one that is installed on this very computer.
 pub fn may_be_here(hub: HubKey) -> bool {
-    hub_client::local_hub().is_none_or(|here| here == hub)
+    local_hub().is_none_or(|here| here == hub)
 }
 
-/// `last` is who used this computer last.
+/// `last` is who used this device last.
 pub async fn find_out(last: Option<Known>) -> Start {
     if let Some(last) = last {
         return try_again(Again::Hub(last.into())).await;
@@ -64,7 +65,7 @@ pub async fn find_out(last: Option<Known>) -> Start {
 
 /// A new hub on this very computer that waits for its owner.
 pub async fn new_here() -> Option<Start> {
-    let link = hub_client::local_setup_link()?;
+    let link = local_setup_link()?;
     let hub = Hub::from_link(&link).await.ok()?;
     let details = hub.inspect(&link).await.ok()?;
     (details.purpose == LinkPurpose::Claim).then_some(Start::SetUp(hub, link, details))
@@ -90,17 +91,11 @@ pub async fn try_again(again: Again) -> Start {
     }
 }
 
-/// How long the hub gets to answer until somebody can go on with what this computer kept.
-const PATIENCE: Duration = Duration::from_secs(4);
-
-/// Somebody who stays signed in comes back. While the hub cannot be reached, they come in to the copies in this folder.
-pub async fn come_back(saved: SavedSession, copies: Option<PathBuf>) -> Start {
+/// Somebody who stays signed in comes back. While the hub cannot be reached, they come in to their copies. `copies` is
+/// only asked for the folder with these then, and says `None` if something else helps them more.
+pub async fn come_back(saved: SavedSession, copies: impl Fn() -> Option<PathBuf>) -> Start {
     let offline = async || {
-        // Whoever has their hub on this very computer can start it, which helps them more.
-        if hub_setup::sleeps() && may_be_here(saved.hub_key()) {
-            return None;
-        }
-        let session = Session::restore_offline(saved.clone(), copies?)?;
+        let session = Session::restore_offline(saved.clone(), copies()?)?;
         let me = session.me().await.ok()?;
         Some(Start::Inside(session, me))
     };
@@ -130,7 +125,7 @@ pub async fn sign_in(
     Ok((session, me))
 }
 
-/// The same with the code that they chose on this computer.
+/// The same with the code that they chose on this device.
 pub async fn with_code(hub: &Hub, saved: &SavedSession, code: &str) -> Result<(Session, Me), Error> {
     let session = hub.sign_in_with_code(saved, code).await?;
     let me = session.me().await?;

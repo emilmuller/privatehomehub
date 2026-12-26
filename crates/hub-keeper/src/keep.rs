@@ -2,6 +2,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
+    sync::{Arc, Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -38,13 +39,43 @@ pub enum Asked {
     Nothing,
 }
 
-/// Runs the hub from this folder until somebody stops it. Starts it again when it ends by itself, and takes care of
-/// updates.
-pub fn keep(programs: &Path, arguments: &[String]) -> io::Result<Asked> {
-    keep_with(programs, arguments, FIRST_BREAK)
+/// Lets the system stop the hub through the program that keeps it running.
+#[derive(Debug, Clone, Default)]
+pub struct Quit(Arc<Mutex<Quitting>>);
+
+#[derive(Debug, Default)]
+struct Quitting {
+    is_asked: bool,
+    /// The input of the hub that runs. The hub hears that this program is gone when it closes, so somebody has to hold on
+    /// to it until then.
+    hub: Option<ChildStdin>,
 }
 
-fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io::Result<Asked> {
+impl Quit {
+    /// The hub stops, and [`keep`] returns after that.
+    pub fn ask(&self) {
+        let mut quitting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        quitting.is_asked = true;
+        quitting.hub = None;
+    }
+
+    fn is_asked(&self) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).is_asked
+    }
+
+    fn hold(&self, hub: Option<ChildStdin>) {
+        let mut quitting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        quitting.hub = hub.filter(|_| !quitting.is_asked);
+    }
+}
+
+/// Runs the hub from this folder until somebody stops it. Starts it again when it ends by itself, and takes care of
+/// updates.
+pub fn keep(programs: &Path, arguments: &[String], quit: &Quit) -> io::Result<Asked> {
+    keep_with(programs, arguments, quit, FIRST_BREAK)
+}
+
+fn keep_with(programs: &Path, arguments: &[String], quit: &Quit, first_break: Duration) -> io::Result<Asked> {
     let update = Update::of(programs, "hub");
     fs::create_dir_all(update.folder())?;
     // For as long as this runs. The system lets go of it whatever happens.
@@ -60,7 +91,7 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
     let keeper = file_name(KEEPER);
     let (mut crashes, mut is_followed) = (0, false);
     loop {
-        if is_asked(&stop) {
+        if is_asked(&stop, quit) {
             return Ok(Asked::Stop);
         }
         let is_new = update.begin(Some(&keeper)).unwrap_or_else(|error| {
@@ -69,12 +100,13 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
             false
         });
         // A copy of much data takes a while. What was begun is taken back at the next start.
-        if is_asked(&stop) {
+        if is_asked(&stop, quit) {
             return Ok(Asked::Stop);
         }
         let since = Instant::now();
         let ended = match start(programs, arguments) {
-            Ok((mut hub, _input)) => {
+            Ok((mut hub, input)) => {
+                quit.hold(input);
                 let proven = if is_new { update.watch(&mut hub, PATIENCE) } else { Ok(()) };
                 match proven {
                     Err(reason) => {
@@ -116,7 +148,7 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
             continue;
         }
         let pause = (first_break * 2u32.saturating_pow(crashes - 1)).min(LONGEST_BREAK);
-        if wait_or_stop(&stop, pause) {
+        if wait_or_stop(&stop, quit, pause) {
             return Ok(Asked::Stop);
         }
     }
@@ -147,10 +179,10 @@ fn put_back(update: &Update, reason: &str) {
 }
 
 /// True if somebody wants to stop meanwhile.
-fn wait_or_stop(stop: &Path, pause: Duration) -> bool {
+fn wait_or_stop(stop: &Path, quit: &Quit, pause: Duration) -> bool {
     let since = Instant::now();
     while since.elapsed() < pause {
-        if is_asked(stop) {
+        if is_asked(stop, quit) {
             return true;
         }
         thread::sleep(Duration::from_millis(200).min(pause));
@@ -158,12 +190,11 @@ fn wait_or_stop(stop: &Path, pause: Duration) -> bool {
     false
 }
 
-fn is_asked(stop: &Path) -> bool {
-    stop.exists() && remove(stop).is_ok()
+fn is_asked(stop: &Path, quit: &Quit) -> bool {
+    quit.is_asked() || stop.exists() && remove(stop).is_ok()
 }
 
-/// The hub hears that this program is gone when the other end of its input closes. So whoever starts it has to hold on
-/// to that, because waiting for a program closes it as well.
+/// Whoever starts the hub has to hold on to its input, because waiting for a program closes it as well.
 fn start(programs: &Path, arguments: &[String]) -> io::Result<(Child, Option<ChildStdin>)> {
     let mut command = Command::new(programs.join(file_name(SERVER)));
     command.arg(KEPT).args(arguments).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -257,7 +288,7 @@ mod tests {
         }
 
         fn keep(&self) -> Asked {
-            keep_with(self.0.path(), &["--data=x".into()], Duration::from_millis(1)).unwrap()
+            keep_with(self.0.path(), &["--data=x".into()], &Quit::default(), Duration::from_millis(1)).unwrap()
         }
 
         fn log(&self) -> String {
@@ -358,10 +389,27 @@ mod tests {
     }
 
     #[test]
+    fn the_system_stops_the_hub_through_it() {
+        // `cat` ends when its input does.
+        let programs = Programs::new("echo begun >> log; cat; sleep 0.1; echo ended >> log; exit 0");
+        let quit = Quit::default();
+        thread::scope(|scope| {
+            let kept = scope.spawn(|| keep_with(programs.0.path(), &[], &quit, Duration::from_secs(60)).unwrap());
+            while programs.log().is_empty() {
+                thread::sleep(Duration::from_millis(20));
+            }
+            quit.ask();
+            assert_eq!(kept.join().unwrap(), Asked::Stop);
+        });
+        assert_eq!(programs.log(), "begun\nended\n");
+    }
+
+    #[test]
     fn there_is_only_one_and_it_can_be_stopped_while_it_waits() {
         let programs = Programs::new("echo old >> log; exit 1");
         thread::scope(|scope| {
-            let first = scope.spawn(|| keep_with(programs.0.path(), &[], Duration::from_secs(60)).unwrap());
+            let first =
+                scope.spawn(|| keep_with(programs.0.path(), &[], &Quit::default(), Duration::from_secs(60)).unwrap());
             while programs.log().is_empty() {
                 thread::sleep(Duration::from_millis(20));
             }

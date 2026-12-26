@@ -19,11 +19,11 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending, AiStatus,
-        AiTrouble, AiUse, AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChooseForUse,
-        ChooseModel, Computer, Content, Conversation, ConversationChange, ConversationDetails, ConversationKind,
-        FirstWords, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
-        SkillName, SkillVersion, Undone, Viewers, WaitsFor, Website,
+        AiTrouble, AiUse, AiUseNow, AiUses, Answer, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChooseEffort,
+        ChooseForUse, ChooseModel, Computer, Content, Conversation, ConversationChange, ConversationDetails,
+        ConversationKind, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending,
+        NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange,
+        Skill, SkillGoBack, SkillName, SkillVersion, Undone, Viewers, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
@@ -45,11 +45,11 @@ use crate::{
     Agents, Shared,
     account::{self, Account, Listener},
     answer,
-    books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
+    books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of, word},
     computers::NotDone,
     context, doubts,
     finds::CONVERSATIONS,
-    handling, hidden, ideas, mcp,
+    handling, helpers, hidden, ideas, mcp,
     own::Own,
     projects::ProjectError,
     secrecy::Secrecy,
@@ -92,6 +92,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/kept/{kept}", get(kept))
         .route("/conversations/{id}/browser", get(browser).post(use_page))
+        .route("/conversations/{id}/helpers", get(all_helpers))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/projects", get(all_projects).post(make_project))
@@ -99,6 +100,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/projects/{id}/things", get(project_things).post(add_things))
         .route("/projects/{id}/things/{thing}", delete(take_thing_out))
         .route("/model", put(choose_model))
+        .route("/effort", put(choose_effort))
         .route("/uses", get(uses).put(choose_for_use))
         .route("/sees", get(may_see).put(let_see))
         .route("/queued/{id}", delete(take_back))
@@ -199,10 +201,11 @@ impl Mine {
 async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
     let settings = &agents.0.shared.settings;
     let models: Vec<_> = mine.account.models().into_iter().map(|one| one.choice).collect();
-    let line = mine.account.line_for(AiUse::Assistant).await?;
+    let first = mine.account.line_for(AiUse::Assistant).await?.into_iter().next();
     Ok(Json(AiStatus {
         ready: !models.is_empty(),
-        model: line.into_iter().next().map(|one| one.choice.name),
+        effort: first.as_ref().map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
+        model: first.map(|one| one.choice.name),
         models,
         standins: settings.get().standins.clone(),
         sends_to: agents.sends_to(mine.who.user_id, mine.who.person_id).await?,
@@ -214,6 +217,12 @@ async fn choose_model(mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
     is_known(&mine.account, model.as_deref())?;
     mine.choosing(mine.account.books.set_model(model.as_deref())).await?;
     mine.account.models_changed(AiEvent::ModelChosen { model });
+    Ok(Json(()))
+}
+
+async fn choose_effort(mine: Mine, choice: Sent<ChooseEffort>) -> Reply<()> {
+    mine.account.books.set_effort(choice?.0.effort).await?;
+    mine.account.emit(AiEvent::EffortChosen);
     Ok(Json(()))
 }
 
@@ -487,8 +496,7 @@ async fn begin(mine: &Mine, new: NewConversation) -> Result<Conversation, ApiErr
         mine.account.project(project).await?;
     }
     let books = &mine.account.books;
-    let talk =
-        books.new_talk(ConversationKind::Chat, None, &title, model.as_deref(), new.project, &Secrecy::Open).await?;
+    let talk = books.new_talk(ConversationKind::Chat, &title, model.as_deref(), new.project, &Secrecy::Open).await?;
     if !title.is_empty() {
         sqlx::query("update conversations set title_by_person = true where id = $1")
             .bind(talk.shown.id)
@@ -515,6 +523,11 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
         commands: account.commands(id),
         conversation: look.talk.shown,
     }))
+}
+
+async fn all_helpers(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<Helper>> {
+    mine.talk(id).await?;
+    Ok(Json(helpers::all(&mine.account, id).await?))
 }
 
 /// Something that is too large for the conversation itself, see [`Kept`](hub_protocol::ai::record::Kept).
@@ -562,13 +575,16 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     }
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
-             model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived)
+             model = case when $3 is null then model else nullif($3, '') end, archived = coalesce($4, archived),
+             effort = case when $5 then $6 else effort end
          where id = $1",
     )
     .bind(id)
     .bind(change.title)
     .bind(change.model)
     .bind(change.archived)
+    .bind(change.effort.is_some())
+    .bind(change.effort.flatten().map(word))
     .execute(&mine.account.books.pool)
     .await?;
     mine.account.changed(CONVERSATIONS, id);

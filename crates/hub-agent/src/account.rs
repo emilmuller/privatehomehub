@@ -448,15 +448,18 @@ impl Account {
     /// What somebody chose. A conversation can have a model of its own, which goes before everything else, except for the
     /// one that was chosen for a website that was used there.
     pub async fn wishes_in(&self, talk: &Conversation) -> sqlx::Result<Wishes> {
-        Ok(match self.chosen_for_websites(talk.id).await?.or_else(|| talk.model.clone()) {
-            Some(name) => Wishes { model: Some(name), ..self.without_wishes() },
-            None => self.wishes().await?,
+        let all = self.wishes().await?;
+        let effort = talk.effort.or(all.effort);
+        let chosen = self.chosen_for_websites(talk.id).await?.or_else(|| talk.model.clone());
+        Ok(match chosen {
+            Some(name) => Wishes { model: Some(name), effort, ..self.without_wishes() },
+            None => Wishes { effort, ..all },
         })
     }
 
     pub async fn wishes(&self) -> sqlx::Result<Wishes> {
-        let (model, uses) = self.books.wishes().await?;
-        Ok(Wishes { model, uses, ..self.without_wishes() })
+        let (model, uses, effort) = self.books.wishes().await?;
+        Ok(Wishes { model, uses, effort, ..self.without_wishes() })
     }
 
     /// What there is for them before they have chosen anything.

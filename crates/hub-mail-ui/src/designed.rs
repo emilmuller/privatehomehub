@@ -501,6 +501,7 @@ impl Designed {
             small: small_letters(&style.reading_font, metrics.reading.size, cx).into(),
             line: metrics.measure.as_f32(),
             font: cx.global::<ReadingFont>().name.as_ref().map(|name| Arc::from(name.as_ref())),
+            link: rgb(style.colors.accent_text),
         };
         let paper = self.paper(cx).0;
         Look { width, scale, text: metrics.text, reading, paper, hides_earlier: !self.shows_earlier }

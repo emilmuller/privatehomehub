@@ -4,16 +4,23 @@ use std::{
     time::Duration,
 };
 
+use futures::{StreamExt, stream::select};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
-use hub_client::protocol::Changed;
+use hub_client::{Contact, protocol::Changed};
 use hub_ui::Coming;
 use jiff::Timestamp;
 
-use crate::{Account, SignedOut, copies_of, faces, facts::TheFacts, let_go, nudge::hush, online::follow};
+use crate::{
+    Account, SignedOut, copies_of, faces,
+    facts::TheFacts,
+    let_go,
+    nudge::hush,
+    online::{follow, runtime},
+};
 
 /// What changes on the hub, for every page that wants to stay up to date.
-pub(crate) struct News(Option<Task<()>>);
+pub(crate) struct News(Option<(hub_client::News, Task<()>)>);
 
 impl EventEmitter<Changed> for News {}
 
@@ -66,45 +73,49 @@ impl Account {
 
     /// Makes this the account that the app works for, and starts to hear what changes on its hub.
     pub fn enter(mut self, cx: &mut App) {
-        let mut changes = follow(cx, self.session.changes_and_silences());
         let_go(cx);
         hush(cx);
         crate::own::make(self.me.user_id);
         if let Some(copies) = copies_of(self.me.user_id) {
             self.session = self.session.with_copies(copies);
         }
-        let is_away = self.session.is_silent();
-        cx.set_global(LastHeard(self.session.copied_at().filter(|_| is_away)));
-        cx.set_global(if is_away { HubIs::Away } else { HubIs::There });
+        let from_hub = {
+            let _online = runtime(cx).enter();
+            self.session.news()
+        };
+        let mut stands = from_hub.contact();
+        stand(stands, cx);
         cx.set_global(self);
         cx.set_global(SomebodyIsIn(true));
         crate::nudge::enter(cx);
         crate::live::enter(cx);
-        let news = cx.global::<TheNews>().0.clone();
-        news.update(cx, |news, cx| {
-            news.0 = Some(cx.spawn(async move |this, cx| {
-                while let Some(changed) = changes.recv().await {
-                    let heard = this.update(cx, |_, cx| {
-                        let now = if changed.is_ok() { HubIs::There } else { HubIs::Away };
-                        if *cx.global::<HubIs>() != now {
-                            // Until this moment, everything on the screen was as it is on the hub.
-                            cx.set_global(LastHeard((now == HubIs::Away).then(Timestamp::now)));
-                            cx.set_global(now);
+        let heard = select(from_hub.contacts().map(Heard::Contact), from_hub.changes().map(Heard::Changed));
+        let mut heard = follow(cx, heard);
+        cx.global::<TheNews>().0.clone().update(cx, |news, cx| {
+            let hears = cx.spawn(async move |this, cx| {
+                while let Some(heard) = heard.recv().await {
+                    let passed_on = this.update(cx, |_, cx| match heard {
+                        Heard::Contact(contact) if contact == stands => {}
+                        Heard::Contact(contact) => {
+                            stands = contact;
+                            stand(contact, cx);
                         }
-                        if let Ok(changed) = changed {
-                            cx.emit(changed);
-                        }
+                        Heard::Changed(changed) => cx.emit(changed),
                     });
-                    if heard.is_err() {
+                    if passed_on.is_err() {
                         return;
                     }
                 }
-                // The hub only ends this when it no longer knows this device.
-                cx.update(|cx| cx.set_global(SignedOut(true)));
-            }));
+            });
+            news.0 = Some((from_hub, hears));
         });
         TheFacts::follow(cx);
         faces::follow(cx);
+    }
+
+    /// What the app hears from the hub, over one connection for all its parts. `None` while nobody is signed in.
+    pub fn news(cx: &App) -> Option<hub_client::News> {
+        cx.global::<TheNews>().0.read(cx).0.as_ref().map(|(news, _)| news.clone())
     }
 
     /// Stops listening. The rest goes when somebody else enters.
@@ -119,6 +130,22 @@ impl Account {
         crate::dragged::clean();
         crate::undo::forget(cx);
     }
+}
+
+enum Heard {
+    Contact(Contact),
+    Changed(Changed),
+}
+
+/// Tells the app how it stands with the hub.
+fn stand(contact: Contact, cx: &mut App) {
+    let (now, last_heard) = match contact {
+        Contact::There => (HubIs::There, None),
+        Contact::Away { last_heard } => (HubIs::Away, last_heard),
+        Contact::SignedOut => return cx.set_global(SignedOut(true)),
+    };
+    cx.set_global(LastHeard(last_heard));
+    cx.set_global(now);
 }
 
 /// Runs `then` every time one of `topics` changes on the hub, for as long as the view is there. For what the calendar

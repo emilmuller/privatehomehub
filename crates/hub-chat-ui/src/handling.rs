@@ -18,7 +18,7 @@ use hub_client::{
         Audience,
         ai::{
             AiEvent, ConversationState, Undone,
-            handling::{Handled, Handling, Outcome},
+            handling::{Handled, Handling, Outcome, Reading},
         },
         notices::Thing,
         wiki::{NewInstruction, Topic},
@@ -28,9 +28,10 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, DetailRows, Icon, Kind, StyledText, go_on_with, on_off, progress_ring,
     row, smooth,
 };
+use hub_views::tasks::changes;
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::edges, made::name_of, model_input, page, tasks::words::changes};
+use crate::{assistant::Assistant, jobs::edges, made::name_of, model_input, page};
 
 /// More of it only shows on request.
 const AT_FIRST: usize = 6;
@@ -51,6 +52,9 @@ pub struct Needs {
     pub see_to: Rc<dyn Fn(&mut App) -> Task<Result<(), Error>>>,
 }
 
+/// Marks one of them as unread where it came in.
+type MarksUnread = Rc<dyn Fn(Uuid, &mut App) -> Task<Result<(), Error>>>;
+
 pub struct Arrivals {
     of: Of,
     /// What people call one thing that comes in there, such as `email`.
@@ -59,6 +63,7 @@ pub struct Arrivals {
     needs: Option<Needs>,
     /// Where people write down how they want it.
     instructions: Option<AnyView>,
+    marks_unread: Option<MarksUnread>,
     is_turning: bool,
     /// The one that shows its details.
     opened: Option<Uuid>,
@@ -108,6 +113,7 @@ impl Arrivals {
             all: Loaded::Loading,
             needs: None,
             instructions: None,
+            marks_unread: None,
             is_turning: false,
             opened: None,
             shows_all: false,
@@ -123,6 +129,12 @@ impl Arrivals {
     pub fn set_instructions(&mut self, instructions: impl Into<AnyView>, cx: &mut Context<Self>) {
         self.instructions = Some(instructions.into());
         cx.notify();
+    }
+
+    /// Lets people mark what the assistant has marked as read as unread again.
+    pub fn marks_unread(mut self, how: impl Fn(Uuid, &mut App) -> Task<Result<(), Error>> + 'static) -> Self {
+        self.marks_unread = Some(Rc::new(how));
+        self
     }
 
     pub fn set_needs(&mut self, needs: Option<Needs>, cx: &mut Context<Self>) {
@@ -204,6 +216,26 @@ impl Arrivals {
                 }
                 cx.notify();
             })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Somebody would rather have read it themselves. The assistant learns from that.
+    fn mark_unread(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(mark) = self.marks_unread.clone() else { return };
+        let one = self.all.ready_mut().and_then(|all| all.handled.iter_mut().find(|one| one.id == id));
+        one.into_iter().for_each(|one| one.reading = Reading::UnreadAgain);
+        self.trouble = None;
+        let answer = mark(id, cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = answer.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.trouble = Some(failure(&error, cx));
+                    this.load(cx);
+                    cx.notify();
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -306,7 +338,9 @@ impl Arrivals {
 
     /// What can be done about it right away.
     fn deed(&self, one: &Handled, cx: &Context<Self>) -> Option<AnyElement> {
-        let run = one.run.as_ref()?;
+        let Some(run) = &one.run else {
+            return self.unread_button("unread", one, cx).map(|button| button.small().into_any_element());
+        };
         let (chat, number) = (run.conversation, run.conversation.as_u64_pair().1);
         if run.question.is_some() {
             let answer = Button::new(("answer", number), "Answer").small().on_click(move |_, _, cx| {
@@ -324,6 +358,17 @@ impl Arrivals {
         run.can_undo.then(|| undo.into_any_element())
     }
 
+    fn unread_button(&self, name: &'static str, one: &Handled, cx: &Context<Self>) -> Option<Button> {
+        let id = one.id;
+        let button = || {
+            Button::new((name, id.as_u64_pair().1), "Mark as unread").on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.mark_unread(id, cx);
+            }))
+        };
+        (one.reading == Reading::Marked && self.marks_unread.is_some()).then(button)
+    }
+
     /// The words for one of them, and below them what else there is to know at a glance.
     fn words(&self, one: &Handled, said: String, is_quiet: bool, cx: &App) -> Div {
         let style = cx.style();
@@ -331,11 +376,14 @@ impl Arrivals {
         let run = one.run.as_ref();
         let is_undone = run.is_some_and(|run| run.undone);
         let told = one.told.is_some() && run.is_some();
-        let more: Vec<String> =
-            [run.and_then(changes), told.then(|| "Notified you".to_owned()), is_undone.then(|| "Undone".to_owned())]
-                .into_iter()
-                .flatten()
-                .collect();
+        let reading = match one.reading {
+            Reading::Untouched => None,
+            Reading::Marked => Some("Marked as read".to_owned()),
+            Reading::UnreadAgain => Some(format!("Marked as unread. Similar {}s will stay unread.", self.noun)),
+        };
+        let told = told.then(|| "Notified you".to_owned());
+        let undone = is_undone.then(|| "Undone".to_owned());
+        let more: Vec<String> = [run.and_then(changes), told, undone, reading].into_iter().flatten().collect();
         let stayed = run.and_then(|run| self.stayed.get(&run.conversation)).cloned();
         div()
             .child(
@@ -476,8 +524,17 @@ impl Arrivals {
                 .on_click(cx.listener(move |this, _, window, cx| this.instruct(&one, window, cx)))
         });
         let instruction = instructing.map(|instructing| self.instruction(number, instructing, cx));
-        let buttons =
-            div().flex().flex_wrap().gap(px(8.)).child(open).children(chat).children(instruct).children(input);
+        // Where it is not in the line already.
+        let unread = one.run.as_ref().and_then(|_| self.unread_button("unread-details", one, cx));
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(open)
+            .children(chat)
+            .children(unread)
+            .children(instruct)
+            .children(input);
         div()
             .flex()
             .flex_col()

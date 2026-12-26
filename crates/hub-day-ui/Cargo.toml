@@ -18,6 +18,7 @@ hub-files-ui.workspace = true
 hub-mail-ui.workspace = true
 hub-messages-ui.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 hub-weather-ui.workspace = true
 jiff.workspace = true
 tracing.workspace = true
