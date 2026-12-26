@@ -19,12 +19,14 @@ use anyhow::{Context, Result};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Dwm::{DWM_TIMING_INFO, DwmGetCompositionTimingInfo},
         Graphics::Gdi::{
             EnumDisplayMonitors, HDC, HMONITOR, MapWindowPoints, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
             RedrawWindow,
         },
         System::{
             LibraryLoader::GetModuleHandleW,
+            Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
             Power::{GetSystemPowerStatus, POWERBROADCAST_SETTING, RegisterPowerSettingNotification, SYSTEM_POWER_STATUS},
             RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
             SystemServices::GUID_SESSION_DISPLAY_STATUS,
@@ -533,6 +535,23 @@ pub fn is_full_screen() -> bool {
     // SAFETY: only asks.
     let state = unsafe { SHQueryUserNotificationState() };
     state.is_ok_and(|state| [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE].contains(&state))
+}
+
+/// When the screen has begun with one of its pictures, and for how long it shows each of them.
+pub fn beat_of_screen() -> Option<(Instant, Duration)> {
+    let mut about = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    let (mut now, mut second) = (0, 0);
+    // SAFETY: they only write into what they are given.
+    unsafe {
+        DwmGetCompositionTimingInfo(HWND::default(), &mut about).ok()?;
+        QueryPerformanceCounter(&mut now).ok()?;
+        QueryPerformanceFrequency(&mut second).ok()?;
+    }
+    let (began, length) = (about.qpcVBlank as i64, about.qpcRefreshPeriod as f64 / second as f64);
+    // It can also be the one that comes next.
+    let ago = ((now - began) as f64 / second as f64).rem_euclid(length);
+    let is_likely = (1. / 1000. ..1. / 10.).contains(&length) && ago.is_finite();
+    is_likely.then(|| Some((Instant::now().checked_sub(Duration::from_secs_f64(ago))?, Duration::from_secs_f64(length))))?
 }
 
 /// Whether somebody looks at this computer from another one.

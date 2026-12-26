@@ -30,7 +30,7 @@ fn main() -> Result<()> {
     let wallpaper = Wallpaper::begin(shows(&first)?, true, news)?;
     for line in stdin().lines() {
         let line = line?;
-        match line.trim() {
+        match line.trim_start_matches('\u{feff}').trim() {
             "still" => wallpaper.may_move(false),
             "moves" => wallpaper.may_move(true),
             line if line.starts_with("behind ") => {

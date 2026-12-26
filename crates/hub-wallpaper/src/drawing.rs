@@ -20,8 +20,8 @@ use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THR
 use crate::{
     Behind, News, Order, Rests, Shows, Wallpaper,
     covered::{Part, seen_of_desktop},
-    desktop::{Ask, Desktop, Pane, Told, is_full_screen, is_on_battery, is_remote},
-    rate::Rate,
+    desktop::{Ask, Desktop, Pane, Told, beat_of_screen, is_full_screen, is_on_battery, is_remote},
+    rate::{Rate, in_step},
 };
 
 /// How often it looks at what else happens on the screens.
@@ -57,7 +57,6 @@ fn draw(
     news: &dyn Fn(News),
 ) -> Result<()> {
     let desktop = Desktop::begin(move |told| drop(tell.send(Order::Told(told))))?;
-    let now = Instant::now();
     let mut drawing = Drawing {
         desktop,
         news,
@@ -71,10 +70,10 @@ fn draw(
         is_away: false,
         rests: None,
         looked: None,
-        drawn: None,
+        beat: None,
+        drawn: Instant::now(),
         speed: 0.,
         life: 0.,
-        passed_at: now,
         failed: Vec::new(),
     };
     drawing.open();
@@ -140,12 +139,14 @@ struct Drawing<'a> {
     is_away: bool,
     rests: Option<Rests>,
     looked: Option<Instant>,
-    drawn: Option<Instant>,
+    /// When the screen began with one of its pictures, and for how long it shows each of them.
+    beat: Option<(Instant, Duration)>,
+    /// When the last picture was due.
+    drawn: Instant,
     /// How fast it moves, from 0 to 1.
     speed: f32,
     /// The seconds that it has moved for.
     life: f64,
-    passed_at: Instant,
     failed: Vec<Instant>,
 }
 
@@ -197,11 +198,15 @@ impl Drawing<'_> {
         if self.is_opening || self.is_away || self.screens.is_empty() || matches!(self.view, View::Photo(..)) {
             return None;
         }
-        let next = self.drawn.map_or_else(Instant::now, |drawn| drawn + self.rate.every());
         Some(match self.looked {
-            Some(looked) if self.rests.is_some() && self.speed == 0. => next.max(looked + LOOK),
-            _ => next,
+            Some(looked) if self.rests.is_some() && self.speed == 0. => self.next().max(looked + LOOK),
+            _ => self.next(),
         })
+    }
+
+    /// When the next picture is due.
+    fn next(&self) -> Instant {
+        in_step(self.drawn, self.rate.every(), self.beat)
     }
 
     fn open(&mut self) {
@@ -238,7 +243,7 @@ impl Drawing<'_> {
             Order::Told(Told::Changed) => self.open(),
             Order::Told(Told::Away(is_away)) => {
                 self.is_away = is_away;
-                (self.looked, self.passed_at) = (None, Instant::now());
+                self.looked = None;
                 if is_away {
                     self.speed = 0.;
                     self.say(Some(Rests::Away));
@@ -264,9 +269,8 @@ impl Drawing<'_> {
             self.screens.push(OnScreen { pane, screen, seen: 1. });
         }
         self.is_opening = false;
-        self.passed_at = Instant::now();
+        (self.looked, self.drawn) = (None, Instant::now());
         self.draw()?;
-        self.looked = None;
         self.desktop.ask(Ask::Show(self.screens.iter().map(|one| one.pane.window).collect()));
         (self.news)(News::Changed);
         Ok(())
@@ -307,7 +311,7 @@ impl Drawing<'_> {
         if self.looked.is_some_and(|looked| now - looked < LOOK) {
             return;
         }
-        self.looked = Some(now);
+        (self.looked, self.beat) = (Some(now), beat_of_screen());
         for one in &mut self.screens {
             one.seen = seen_of_desktop(one.pane.place);
         }
@@ -341,20 +345,24 @@ impl Drawing<'_> {
     }
 
     fn draw_if_due(&mut self) -> Result<()> {
-        let now = Instant::now();
-        if matches!(self.view, View::Photo(..)) || self.drawn.is_some_and(|drawn| now < drawn + self.rate.every()) {
+        /// More than this and somebody has seen it stand still. It doesn't make up for that.
+        const LATE: Duration = Duration::from_millis(100);
+        let (now, due) = (Instant::now(), self.next());
+        if matches!(self.view, View::Photo(..)) || now < due {
             return Ok(());
         }
-        let passed = (now - self.passed_at).as_secs_f32().min(0.1);
-        self.passed_at = now;
         if self.pace() == Pace::Turning {
             // Otherwise as soon as somebody can see it.
             if self.rests.is_none() {
+                self.drawn = now;
                 self.draw()?;
                 (self.news)(News::Changed);
             }
             return Ok(());
         }
+        let at = if now - due > LATE { now } else { due };
+        let passed = (at - self.drawn).min(LATE).as_secs_f32();
+        self.drawn = at;
         self.speed = match self.rests {
             None => (self.speed + passed / EASES).min(1.),
             // Nobody sees how it stops.
@@ -371,7 +379,6 @@ impl Drawing<'_> {
     /// One picture on every screen that somebody sees.
     fn draw(&mut self) -> Result<()> {
         let mut took = Duration::ZERO;
-        let begins = Instant::now();
         // Something that turns slowly has to be there when a window moves away.
         let least = if self.pace() == Pace::Turning { 0. } else { LEAST };
         for one in self.screens.iter().filter(|one| one.seen >= least) {
@@ -385,8 +392,7 @@ impl Drawing<'_> {
             self.view.gpu().finish()?;
             took += drawing.elapsed();
         }
-        self.drawn = Some(begins);
-        self.rate.learn(took, begins);
+        self.rate.learn(took, Instant::now());
         Ok(())
     }
 
