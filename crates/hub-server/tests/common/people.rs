@@ -97,8 +97,9 @@ impl Person {
     /// Waits until it is possible to write to these.
     pub async fn can_reach(&self, others: &[Address]) {
         self.sees("them", |view| {
-            let is_there =
-                |other| view.contacts.iter().any(|contact| contact.address == *other && contact.identity.is_some());
+            let is_there = |other: &Address| {
+                view.contacts.iter().any(|contact| contact.address == *other && contact.identity.is_some())
+            };
             others.iter().all(is_there).then_some(())
         })
         .await;

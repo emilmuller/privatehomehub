@@ -97,8 +97,9 @@ impl Source for Posts {
         POSTS
     }
 
+    /// Notes on the wall are posts there too. What the AI keeps as a `note` is something else, and is found in the homes.
     fn kinds(&self) -> &'static [&'static str] {
-        &["post", "note"]
+        &["post"]
     }
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {

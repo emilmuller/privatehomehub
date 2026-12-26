@@ -74,7 +74,8 @@ fn ways_in(is_part: impl Fn(&str) -> bool) -> Vec<Way> {
                 continue;
             };
             let path = path.replace("{{", "{").replace("}}", "}");
-            if !path.starts_with(['/', '{']) {
+            // Code that reads code has some of these in it as well.
+            if !path.starts_with(['/', '{']) || path.contains(char::is_whitespace) {
                 continue;
             }
             let handlers = until_closed(rest);

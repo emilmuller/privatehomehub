@@ -501,7 +501,8 @@ impl Calendars {
             let (arrive, leave) = move_between(before, changes, calendar.id);
             // First where it goes, then where it was: an interruption leaves it twice, but never loses it.
             let arrived = self.save(target, arrive).await?;
-            let left = self.save(source, leave).await?;
+            self.know_people_in(source, &leave).await?;
+            let left = source.give_away(leave).await?;
             vec![(target.audience, arrived), (source.audience, left)]
         };
         if let Some(coming) = &coming {
@@ -523,6 +524,12 @@ impl Calendars {
 
     /// Returns what takes the changes back.
     async fn save(&self, store: &Store, changes: Vec<Change>) -> Result<Vec<Back>> {
+        self.know_people_in(store, &changes).await?;
+        store.change(changes).await
+    }
+
+    /// Makes sure that whoever comes to these can be linked to there.
+    async fn know_people_in(&self, store: &Store, changes: &[Change]) -> Result<()> {
         let people: Vec<Uuid> = changes
             .iter()
             .filter_map(|change| match change {
@@ -531,8 +538,7 @@ impl Calendars {
             })
             .flatten()
             .collect();
-        store.know_people(&self.family, &people).await?;
-        store.change(changes).await
+        store.know_people(&self.family, &people).await
     }
 
     /// Reads an event written in plain English. Nothing is saved. `household` is everyone who has calendars here.

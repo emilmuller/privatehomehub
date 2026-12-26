@@ -144,6 +144,14 @@ impl OtherHub {
         }
     }
 
+    /// The hub itself, if it is not a program of its own, to have it ask for something that no app would.
+    pub fn hub(&self) -> Option<&Hub> {
+        match self {
+            Self::Same { running, .. } => running.as_ref(),
+            Self::Other(..) => None,
+        }
+    }
+
     /// Where it keeps everything.
     pub fn folder(&self) -> &Path {
         match self {

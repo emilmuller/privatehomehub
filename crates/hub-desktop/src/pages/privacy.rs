@@ -140,7 +140,7 @@ impl Privacy {
             (
                 Icon::Person,
                 "A child's parents",
-                "Whoever looks after a child can see where the child is signed in and reset the child's password.",
+                "Whoever manages a child's account can see where the child is signed in and reset the password.",
             ),
             (
                 Icon::Named("plug"),

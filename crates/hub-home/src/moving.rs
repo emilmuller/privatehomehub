@@ -11,12 +11,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use futures::TryStreamExt;
-use hub_protocol::Audience;
+use hub_protocol::{Audience, activity::ACTIVITY};
 use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::{
     Home, HomeError, Result, announce,
+    changes::CHANGES,
     reads::{Named, named_in},
 };
 
@@ -583,16 +584,36 @@ async fn forget(here: &mut PgConnection, what: &Moving<'_>, tables: &[String]) -
         ids.extend(sqlx::query_scalar::<_, String>(AssertSqlSafe(query)).bind(table).fetch_all(&mut *here).await?);
     }
     // Also what belonged to it once and is gone. Only an id that nothing else can have says so.
-    ids.retain(|id| id.parse::<Uuid>().is_ok());
+    let ids: Vec<Uuid> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+    sqlx::query("delete from hub.changes where tab = any($1)")
+        .bind(what.tables.iter().cloned().collect::<Vec<_>>())
+        .execute(&mut *here)
+        .await?;
+    forget_about(here, &ids).await
+}
+
+/// Leaves nothing about these among the last changes or in Activity, for whoever takes something away in their own way.
+/// This belongs into the transaction that does so, at the end of it. Otherwise it would be a change itself.
+pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
+    let ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
     sqlx::query(
-        "delete from hub.changes c where c.tab = any($1)
-             or exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($2))",
+        "delete from hub.changes c
+         where exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($1))",
     )
-    .bind(what.tables.iter().cloned().collect::<Vec<_>>())
-    .bind(ids)
+    .bind(&ids)
     .execute(&mut *here)
     .await?;
-    run(here, "select pg_notify('hub', 'changes')".into()).await?;
+    // An entry says in its key what it is about.
+    sqlx::query(
+        "delete from hub.activity a
+         where exists (select from regexp_matches(a.key, '[0-9a-f-]{36}', 'g') found where found[1] = any($1))",
+    )
+    .bind(&ids)
+    .execute(&mut *here)
+    .await?;
+    for topic in [CHANGES, ACTIVITY] {
+        sqlx::query("select pg_notify('hub', $1)").bind(topic).execute(&mut *here).await?;
+    }
     Ok(())
 }
 

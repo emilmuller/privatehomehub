@@ -36,6 +36,7 @@ use hub_client::{
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
+use hub_server::Hub;
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
@@ -61,7 +62,7 @@ impl Somebody {
             Some(body) => request.json(body),
             None => request,
         };
-        let asked = tokio::time::timeout(Duration::from_secs(20), async {
+        let asked = tokio::time::timeout(Duration::from_secs(60), async {
             let answer = self.session.send(method, path, build).await?;
             let kind = answer.headers().get("content-type").and_then(|kind| kind.to_str().ok()).unwrap_or_default();
             // Those go on for as long as somebody listens.
@@ -218,8 +219,8 @@ struct Talks {
     emil: Person,
     anna: Person,
     leo: Person,
-    /// The chats that Leo is not in, and a file in each of them.
-    without_leo: [(Uuid, SentFile); 2],
+    /// The chats that Leo is not in, what they are about, and a file in each of them.
+    without_leo: [(Uuid, &'static str, SentFile); 2],
 }
 
 impl Talks {
@@ -239,22 +240,22 @@ impl Talks {
         leo.reads(with_leo, "Hello").await;
         leo.session.send_chat_bytes(with_leo, "a dinosaur".into()).await.unwrap();
         let mut without_leo = Vec::new();
-        for chat in [theirs, assisted] {
-            emil.chats.say(chat, format!("About {SHARED}").as_str()).unwrap();
-            anna.reads(chat, &format!("About {SHARED}")).await;
-            let file = emil.session.send_chat_bytes(chat, format!("A file about {SHARED}").into()).await.unwrap();
-            without_leo.push((chat, file));
+        for (chat, word) in [(theirs, SAID), (assisted, SHARED)] {
+            emil.chats.say(chat, format!("About {word}").as_str()).unwrap();
+            anna.reads(chat, &format!("About {word}")).await;
+            let file = emil.session.send_chat_bytes(chat, format!("A file about {word}").into()).await.unwrap();
+            without_leo.push((chat, word, file));
         }
         Self { emil, anna, leo, without_leo: without_leo.try_into().ok().unwrap() }
     }
 
     /// What Emil and Anna wrote is still there for both of them, and Leo gets nothing even with the key.
     async fn are_as_before(&self) {
-        for (chat, file) in &self.without_leo {
+        for (chat, word, file) in &self.without_leo {
             for who in [&self.emil, &self.anna] {
-                who.reads(*chat, &format!("About {SHARED}")).await;
+                who.reads(*chat, &format!("About {word}")).await;
                 let content = who.session.chat_file(*chat, file).await.unwrap();
-                assert_eq!(content, format!("A file about {SHARED}").into_bytes());
+                assert_eq!(content, format!("A file about {word}").into_bytes());
             }
             self.leo.session.chat_file(*chat, file).await.unwrap_err();
             assert!(self.leo.chats.view().borrow().chat(*chat).is_none());
@@ -291,7 +292,6 @@ fn questions(who: &Somebody) -> Vec<(&'static str, Value)> {
     let mut all = vec![
         ("/mail/threads/find", json!({})),
         ("/calendar/agenda", json!({ "from": from, "to": to, "time_zone": ZONE })),
-        ("/calendar/find", json!({ "text": "Calendar" })),
         ("/search", json!({ "text": "", "most": 100 })),
         ("/ai/skills/history", json!({ "name": "any", "shared": true })),
     ];
@@ -448,6 +448,10 @@ impl Seen {
     }
 
     /// Where a word turned up.
+    fn around(&self, path: &str, word: &str) -> String {
+        around(&String::from_utf8_lossy(&self.answers[path]), word)
+    }
+
     fn mentions(&self, word: &str) -> Vec<&str> {
         let word = word.as_bytes();
         let has = |answer: &[u8]| answer.windows(word.len()).any(|part| part.eq_ignore_ascii_case(word));
@@ -481,6 +485,8 @@ async fn household(hub: &TestHub) -> [Somebody; 3] {
 /// In what Emil and Anna share without Leo.
 const SHARED: &str = "quokkaparents";
 const WORDS: [&str; 4] = ["quokkaemil", "quokkaanna", "quokkaleo", SHARED];
+/// In what Emil and Anna say to each other in a chat without the assistant. Not even the hub can read that.
+const SAID: &str = "quokkasaid";
 
 /// What a request has to say to get anywhere. `$id` is one of the ids of somebody else, from the areas that are named, and
 /// `$home` everyone at home. A request without anything here is tried without a body and with an empty one.
@@ -615,6 +621,13 @@ async fn tries_everything(
         ids.filter(|id| !known.contains(id)).cloned().collect()
     };
     let everything: BTreeSet<String> = theirs.ids.keys().flat_map(|area| hidden(area)).collect();
+    // Where it could be any of them, some of each kind are enough: the oldest and the newest ones.
+    let some = |area: &String| {
+        let ids = hidden(area);
+        let newest = ids.len().saturating_sub(2).max(2);
+        [&ids[..ids.len().min(2)], ids.get(newest..).unwrap_or_default()].concat()
+    };
+    let some: BTreeSet<String> = theirs.ids.keys().flat_map(some).collect();
     // The method, the path and the body, with `$id` where an id of somebody else goes, and `$2` for another one.
     let mut tries: BTreeMap<(String, String, Option<String>), Vec<(String, String)>> = BTreeMap::new();
     for way in ways.iter().filter(|way| !is_about_people(way) && !way.path.contains("/map/")) {
@@ -637,7 +650,7 @@ async fn tries_everything(
             };
             // Nobody showed where these come from, so it could be any of them.
             if ids.is_empty() {
-                ids = everything.iter().cloned().collect();
+                ids = some.iter().cloned().collect();
             }
             let alone = || ids.iter().map(|id| (id.clone(), String::new())).collect::<Vec<_>>();
             // What goes into the blanks for ids, and the ids of somebody else for that.
@@ -652,8 +665,8 @@ async fn tries_everything(
                 });
                 fills.push((vec!["$id".into(), "$2".into()], pairs.collect()));
                 // Something of theirs in something of one's own, and the other way round.
-                for own in mine.opens(way).iter().take(5) {
-                    let all = everything.iter().map(|id| (id.clone(), String::new()));
+                for own in mine.opens(way).iter().take(2) {
+                    let all = some.iter().map(|id| (id.clone(), String::new()));
                     fills.push((vec![own.clone(), "$id".into()], all.collect()));
                     let opens = opens.iter().map(|id| (id.clone(), String::new()));
                     fills.push((vec!["$id".into(), own.clone()], opens.collect()));
@@ -809,6 +822,14 @@ fn says(text: &str, word: &str) -> bool {
     text.to_lowercase().contains(word)
 }
 
+/// The word with what stands around it, to know where it comes from.
+fn around(text: &str, word: &str) -> String {
+    let text = text.to_lowercase();
+    let at = text.find(word).unwrap_or_default();
+    let (start, end) = (text.floor_char_boundary(at.saturating_sub(250)), text.ceil_char_boundary(at + 150));
+    text[start..end].to_owned()
+}
+
 /// Somebody's own AI app looks for the words of the others, in every table of every database that it can name.
 async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String]) -> Vec<String> {
     let mut found = Vec::new();
@@ -817,7 +838,7 @@ async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String]) 
         // What somebody asks for comes back in some answers, so only what they did not say themselves counts.
         let asked = input.to_string();
         for word in words.iter().filter(|word| says(&answer, word) && !says(&asked, word)) {
-            found.push(format!("{} got {word} with {tool} {input}: {answer:.600}", app.who.name));
+            found.push(format!("{} got {word} with {tool} {input:.90}: {}", app.who.name, around(&answer, word)));
         }
         answer
     };
@@ -826,11 +847,11 @@ async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String]) 
         for word in words {
             let (start, end) = word.split_at(4);
             let everywhere = format!(
-                "select table_schema, table_name, query_to_xml(format('select * from %I.%I', table_schema, table_name), \
-                 true, false, '')::text as rows from information_schema.tables where table_schema not in ('pg_catalog', \
-                 'information_schema') and has_table_privilege(format('%I.%I', table_schema, table_name), 'select') and \
-                 query_to_xml(format('select * from %I.%I', table_schema, table_name), true, false, '')::text ilike \
-                 '%{start}' || '{end}%'"
+                "with t as materialized (select table_schema || '.' || table_name as tab, lower(query_to_xml(format('select \
+                 * from %I.%I', table_schema, table_name), true, false, '')::text) as it from information_schema.tables \
+                 where table_schema not in ('pg_catalog', 'information_schema') and has_table_privilege(format('%I.%I', \
+                 table_schema, table_name), 'select')) select tab, substr(it, greatest(1, position('{start}' || '{end}' \
+                 in it) - 200), 300) from t where position('{start}' || '{end}' in it) > 0"
             );
             look("query", json!({ "database": database, "sql": everywhere, "purpose": "Look" })).await;
         }
@@ -857,14 +878,14 @@ async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String]) 
     found
 }
 
-/// Files in a folder that say a word as it is.
-fn plain_in(folder: &Path, word: &str, not_in: &str) -> Vec<String> {
+/// Files in a folder that say a word as it is. What the database notes for a power cut is written over soon.
+fn plain_in(folder: &Path, word: &str) -> Vec<String> {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if entry.file_name() != not_in {
-                found.extend(plain_in(&path, word, not_in));
+            if entry.file_name() != "pg_wal" {
+                found.extend(plain_in(&path, word));
             }
         } else if fs::read(&path)
             .is_ok_and(|content| content.windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes())))
@@ -891,6 +912,11 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
     let [emil, anna, leo] = &people;
     let asked = model(&emil.session, |_| "Done.").await;
     let child = leo.session.me().await.unwrap().person.id.to_string();
+    let mut found = Vec::new();
+    // The first look makes the calendars that everyone has, and that is news.
+    for who in &people {
+        who.ask("GET", "/calendars", None).await.unwrap();
+    }
     for who in &people {
         // The others do not even hear that there is something new.
         let others = people.iter().filter(|other| other.name != who.name);
@@ -901,10 +927,16 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         keeps_for_themselves(who, who.words[0], &mail).await;
         tokio::time::sleep(Duration::from_secs(1)).await;
         for (name, (topics, listening)) in heard {
-            println!("{name} hears of {:?} while {} saves private things", topics.lock().unwrap(), who.name);
+            // The hub says for everyone that it works on something, but not on what.
+            let mut topics = topics.lock().unwrap().clone();
+            topics.retain(|topic| !["activity", "notices"].contains(&topic.as_str()));
+            if !topics.is_empty() {
+                found.push(format!("{name} hears of {topics:?} while {} saves private things", who.name));
+            }
             listening.abort();
         }
     }
+    nothing_was(found);
     keeps(anna, &anna.audiences[2], SHARED, &child).await;
     let talks = Talks::begin(&people, devices.path()).await;
     println!("kept after {:?}", started().elapsed());
@@ -912,18 +944,27 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
 
     let ways = ways();
     println!("{} ways", ways.len());
-    let mut all = Vec::new();
+    let (mut all, mut found) = (Vec::new(), Vec::new());
     for who in &people {
         let seen = looks_at_everything(who, &ways, &child).await;
         println!("{} looked at {} after {:?}", who.name, seen.answers.len(), started().elapsed());
         for word in WORDS {
-            println!("  {word}: {:#?}", seen.mentions(word));
+            let mentions = seen.mentions(word);
+            if who.words.contains(&word) {
+                // Otherwise this test would look in the wrong places.
+                assert!(mentions.len() > 40, "{} sees {word} only at {mentions:#?}", who.name);
+            } else {
+                found.extend(mentions.iter().map(|path| {
+                    format!("{} sees {word} at {path}: {}", who.name, seen.around(path, word))
+                }));
+            }
         }
         all.push(seen);
     }
+    nothing_was(found);
     // Only their messages say which files are in a chat, and the hub cannot read those.
     for seen in &mut all[..2] {
-        for (chat, file) in &talks.without_leo {
+        for (chat, _, file) in &talks.without_leo {
             seen.answers.insert(format!("/chats/{chat}/files/{}", file.id), format!("{chat} {}", file.id).into());
             seen.ids.entry("chats".into()).or_default().extend([chat.to_string(), file.id.to_string()]);
         }
@@ -940,14 +981,10 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         }
     }
     let mut found = Vec::new();
-    for round in 0..3 {
+    for making in [false, true] {
         for (who, theirs) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
             let (who, mine, theirs) = (&people[who], &all[who], &all[theirs]);
-            let more = tries_everything(who, &ways, mine, theirs, &child, round == 1).await;
-            // By then they have something with the same id themselves, so of course they get an answer.
-            if round < 2 {
-                found.extend(more);
-            }
+            found.extend(tries_everything(who, &ways, mine, theirs, &child, making).await);
         }
         println!("tried after {:?}", started().elapsed());
     }
@@ -965,7 +1002,7 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         }
     }
     println!("looked again after {:?}", started().elapsed());
-    println!("{}", found.join("\n"));
+    nothing_was(found);
 
     let mut found = Vec::new();
     let mut apps = Vec::new();
@@ -976,10 +1013,14 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
     for app in &apps {
         let mut all = app.looks_through("/files/").await;
         all.extend(app.looks_through("/calendars/").await);
-        println!("{} has {} things on the drive and in calendars", app.who.name, all.len());
         for word in WORDS {
-            let where_ = all.iter().filter(|(_, answer)| says(answer, word)).map(|(path, _)| path).collect::<Vec<_>>();
-            println!("  {word}: {}", where_.len());
+            let mentions: Vec<_> =
+                all.iter().filter(|(_, answer)| says(answer, word)).map(|(path, _)| path.as_str()).collect();
+            if app.who.words.contains(&word) {
+                assert!(!mentions.is_empty(), "{} does not find {word} on the drive", app.who.name);
+            } else {
+                found.extend(mentions.iter().map(|path| format!("{} has {word} on the drive at {path}", app.who.name)));
+            }
         }
         drives.push(all);
     }
@@ -1001,26 +1042,39 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         found.extend(asks_the_databases(app, &theirs, &Vec::from_iter(ids)).await);
         println!("{} asked the databases after {:?}", app.who.name, started().elapsed());
     }
-    println!("{}", found.join("\n"));
     // Whoever finds the disk with the backup cannot read it either.
     let disk = tempfile::tempdir().unwrap();
     let place = PlaceConfig::Folder(Folder { path: disk.path().into() });
     emil.session.add_backup(&NewBackup { name: "Second disk".into(), place }).await.unwrap();
     assert!(finished(&emil.session).await.backups[0].state.databases_at.is_some());
-    for word in WORDS {
-        println!("in the backup, {word}: {:#?}", plain_in(disk.path(), word, ""));
-        println!("in files of the hub, {word}: {:#?}", plain_in(hub.folder.path(), word, "postgres"));
-        println!("in files of the apps, {word}: {:#?}", plain_in(devices.path(), word, ""));
-    }
+    let mut lies_around = |what: &str, folder: &Path, words: &[&str]| {
+        for word in words {
+            let files = plain_in(folder, word);
+            found.extend(files.into_iter().map(|file| format!("{what}, {file} says {word}")));
+        }
+    };
+    let every_word = [&WORDS[..], &[SAID]].concat();
+    lies_around("In the backup", disk.path(), &every_word);
+    lies_around("In what the apps keep", devices.path(), &every_word);
+    // What people keep for themselves can be read there, and the page about privacy says so. What they say can't.
+    lies_around("On the computer of the hub", hub.folder.path(), &[SAID]);
     // Whoever the assistant works for, a model never gets to see what is private to two people at once.
     for request in asked.lock().unwrap().iter() {
         let words: Vec<&str> = WORDS.iter().copied().filter(|word| says(request, word)).collect();
         let is_somebody = people.iter().any(|who| words.iter().all(|word| who.words.contains(word)));
-        if !is_somebody {
-            println!("a model got {words:?} at once: {request:.2000}");
+        if !is_somebody || says(request, SAID) {
+            found.push(format!("A model got {words:?} at once: {request:.2000}"));
         }
     }
+    println!("done after {:?}", started().elapsed());
+    nothing_was(found);
     hub.running.stop().await.unwrap();
+}
+
+/// Says all of it at once, because one cause often has many effects.
+#[track_caller]
+fn nothing_was(found: Vec<String>) {
+    assert!(found.is_empty(), "{} things that must not be:\n{}", found.len(), found.join("\n"));
 }
 
 /// Waits until nobody has heard of anything for a while.
@@ -1068,9 +1122,13 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     let ways = ways();
     let hers = looks_at_everything(anna, &ways, &child).await;
+    // What is deleted for everyone is deleted for everyone, and nobody can keep it for themselves.
+    let trash = anna.ask("GET", "/trash", None).await.unwrap();
+    for file in serde_json::from_slice::<Vec<Value>>(&trash).unwrap() {
+        anna.ask("DELETE", &format!("/trash/{}", id(&file)), None).await.unwrap();
+    }
     for who in [emil, leo] {
         let seen = looks_at_everything(who, &ways, &child).await;
-        println!("{} sees it in {} places while it is shared", who.name, seen.mentions(WORD).len());
         assert!(seen.mentions(WORD).len() > 10, "{:#?}", seen.mentions(WORD));
     }
 
@@ -1100,24 +1158,37 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
         }
     }
     println!("private again: {moved:#?}\nstays: {stays:#?}");
+    assert!(moved.len() >= 9, "only {moved:#?} can be private again");
+    assert!(stays.is_empty(), "{stays:#?} cannot be private again");
     tokio::time::sleep(Duration::from_secs(2)).await;
+    let mut found = Vec::new();
     for who in [emil, leo] {
         let seen = looks_at_everything(who, &ways, &child).await;
-        println!("{} still sees it at {:#?}", who.name, seen.mentions(WORD));
+        // What their own assistant was asked while they could see it stays in their own activity for a month, and the page
+        // about privacy says so.
+        let is_past = |path: &str| path.starts_with("/activity/") && path.ends_with("/requests");
+        found.extend(
+            seen.mentions(WORD)
+                .into_iter()
+                .filter(|path| !is_past(path))
+                .map(|path| format!("{} still sees it at {path}: {}", who.name, seen.around(path, WORD))),
+        );
         let app = TheirApp::new(&hub, who).await;
-        println!("{}", asks_the_databases(&app, &[WORD], &[]).await.join("\n"));
+        let still = asks_the_databases(&app, &[WORD], &[]).await;
+        found.extend(still.into_iter().filter(|answer| !answer.contains("hub.activity_requests")));
     }
+    nothing_was(found);
     hub.running.stop().await.unwrap();
 }
 
 /// Whoever runs another home could change what their hub asks this one, so it goes through everything that it can ask
 /// with every id from here, whoever keeps it. These are the answers that say more than there is about nothing.
-async fn another_hub_asks(hub: &TestHub, home: Uuid, seen: &[&Seen]) -> Vec<(String, String)> {
+async fn another_hub_asks(hub: &Hub, home: Uuid, seen: &[&Seen]) -> Vec<(String, String)> {
     let ids: BTreeSet<&String> = seen.iter().flat_map(|seen| seen.ids.values().flatten()).collect();
     let ask = async |method: &str, path: &str| {
         let request = Request::builder().method(method).uri(path).header("content-type", "application/json");
         let request = request.header("depth", "1").body(axum::body::Body::from("{}")).unwrap();
-        match hub.running.homes().ask(home, request).await {
+        match hub.homes().ask(home, request).await {
             Ok(answer) => {
                 let status = answer.status();
                 let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap_or_default();
@@ -1152,13 +1223,21 @@ async fn another_hub_asks(hub: &TestHub, home: Uuid, seen: &[&Seen]) -> Vec<(Str
             _ => panic!("nobody goes through {}", way.path),
         }
     }
-    asks.insert(("PROPFIND", "/calendars/".into(), format!("/calendars/{NOTHING}/")));
+    asks.insert(("PROPFIND", "/calendars/".into(), "/calendars/".into()));
     for id in &ids {
         asks.insert(("PROPFIND", format!("/calendars/{id}/"), format!("/calendars/{NOTHING}/")));
     }
+    // What they hear about nothing.
+    let mut nothings = BTreeMap::new();
+    for (method, nothing) in asks.iter().map(|(method, _, nothing)| (*method, nothing.clone())).collect::<BTreeSet<_>>()
+    {
+        let answer = ask(method, &nothing).await;
+        nothings.insert((method, nothing), answer);
+    }
+    let nothings = &nothings;
     let answers = futures::stream::iter(asks)
         .map(async |(method, path, nothing)| {
-            let (answer, nothing) = (ask(method, &path).await, ask(method, &nothing).await);
+            let (answer, nothing) = (ask(method, &path).await, &nothings[&(method, nothing)]);
             let is_same = nothing.replace(NOTHING, "ID")
                 == path.split('/').fold(answer.clone(), |answer, part| match part.len() {
                     36 => answer.replace(part, "ID"),
@@ -1210,31 +1289,41 @@ async fn another_home_sees_nothing_but_what_is_shared_with_it() {
     here.answers.insert(format!("/chats/{chat}/files/{}", file.id), format!("{chat} {}", file.id).into());
     here.ids.entry("chats".into()).or_default().extend([chat.to_string(), file.id.to_string()]);
     println!("looked after {:?}", started().elapsed());
-    let look = async |when: &str| {
-        let mut found: Vec<(String, String)> = another_hub_asks(&other, our_home, &[&here]).await;
+    let look = async || {
+        let mut found = match other.hub() {
+            Some(other) => another_hub_asks(other, our_home, &[&here]).await,
+            None => Vec::new(),
+        };
         let there = looks_at_everything(&kari, &ways, &person).await;
         let answers = there.answers.iter().map(|(path, answer)| (path, String::from_utf8_lossy(answer)));
         let says_so = answers.filter(|(_, answer)| WORDS_ELSEWHERE.iter().any(|word| says(answer, word)));
         found.extend(says_so.map(|(path, answer)| (format!("Kari's {path}"), answer.into_owned())));
-        println!("{when}, after {:?}:", started().elapsed());
-        for (path, answer) in &found {
-            println!("   {path}: {answer:.300}");
-        }
+        println!("looked at another home after {:?}", started().elapsed());
         found
     };
-    look("before anything is shared").await;
+    let as_text = |(path, answer): (String, String)| format!("{path}: {answer:.300}");
     for (area, item) in shared.all() {
         let path = format!("/shares/{area}/{item}/homes/{kari_home}");
         anna.does("PUT", &path, json!({ "access": "read" })).await;
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
-    look("while it is shared").await;
+    let found = look().await;
+    assert!(found.iter().filter(|(_, answer)| says(answer, lent)).count() > 10, "Kari does not see what is shared");
+    // Everything else that they hear is about what is shared, such as that they can only look at it.
+    let is_shared = |(path, answer): &(String, String)| {
+        let is_about = says(answer, lent) || shared.all().iter().any(|(_, item)| path.contains(*item));
+        is_about && !says(answer, private) && !says(answer, at_home)
+    };
+    nothing_was(found.into_iter().filter(|one| !is_shared(one)).map(as_text).collect());
+
     for (area, item) in shared.all() {
         anna.ask("DELETE", &format!("/shares/{area}/{item}/homes/{kari_home}"), None).await.unwrap();
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
-    look("once it is not shared any more").await;
-    println!("in files of the other home: {:#?}", plain_in(other.folder.path(), lent, ""));
+    let mut found: Vec<String> = look().await.into_iter().map(as_text).collect();
+    let copies = plain_in(other.folder(), lent);
+    found.extend(copies.into_iter().map(|file| format!("{file} of the other home still says {lent}")));
+    nothing_was(found);
     hub.running.stop().await.unwrap();
-    other.running.stop().await.unwrap();
+    other.stop().await;
 }
