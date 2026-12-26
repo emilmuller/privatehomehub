@@ -22,7 +22,7 @@ const FOR_EVERYONE: &[&str] = &[
 
 /// Folders that tools have made for themselves in the home of somebody. Those with settings or keys are missing here, such
 /// as all of `.cargo` and `.dotnet`.
-const OF_TOOLS: &[&str] = &[
+pub const OF_TOOLS: &[&str] = &[
     ".asdf",
     ".bun/bin",
     ".bun/install/global",
@@ -80,7 +80,7 @@ const OF_TOOLS: &[&str] = &[
 ];
 
 /// Variables that say where a tool is.
-const NAMED: &[&str] = &[
+pub const NAMED: &[&str] = &[
     "ANDROID_HOME",
     "ANDROID_NDK_HOME",
     "ANDROID_NDK_ROOT",

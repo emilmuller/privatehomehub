@@ -18,7 +18,7 @@ use super::{
     Failure, Job, Output, Request, Work,
     commands::{Judged, Reach, judge},
 };
-use crate::{books::Talk, workspace};
+use crate::{books::Talk, secrecy::Secrecy, workspace};
 
 const ONLY_LOOKING: &str = "This folder is read-only: look and plan, but change nothing. Tell the person what you \
                             would do. They can allow changes with the menu below the conversation";
@@ -173,9 +173,36 @@ struct Plan {
     is_free: bool,
 }
 
+/// What there is to keep a command from everything that it has nothing to do with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sandbox {
+    /// That system has none, so the person decides about each command.
+    None,
+    There,
+    /// The computer belongs to somebody else, who has not allowed anything outside of the sandbox.
+    Only,
+    /// The same, but that system has none. So nothing runs there.
+    Missing,
+}
+
+const ONLY_IN_SANDBOX: &str = "This computer belongs to somebody else, so commands only run in the sandbox there. Find a way \
+                               that works inside, or do this part on a computer of the person";
+
+const NO_SANDBOX: &str = "This computer belongs to somebody else and can't run commands in a sandbox, so it runs none for \
+                          others. You can only read and write files there. Use a computer of the person for the rest";
+
 /// A sandbox keeps a command from everything that somebody would have to be asked about. What can't work in there runs
 /// without one, but only once somebody has allowed it.
-fn plan(freedom: Freedom, has_sandbox: bool, judged: &Judged, outside: bool) -> Plan {
+fn plan(freedom: Freedom, sandbox: Sandbox, judged: &Judged, outside: bool) -> Plan {
+    if matches!(sandbox, Sandbox::Only | Sandbox::Missing) {
+        let is_free = match freedom {
+            _ if judged.reach == Reach::Looks => true,
+            Freedom::Look | Freedom::Ask => false,
+            Freedom::Files | Freedom::Everything => judged.reach < Reach::Ruins,
+        };
+        return Plan { in_sandbox: true, is_free };
+    }
+    let has_sandbox = sandbox == Sandbox::There;
     let outside = outside && has_sandbox;
     let fits = has_sandbox && !outside && !judged.needs_more && judged.reach < Reach::Leaves;
     let only_looks = judged.reach == Reach::Looks;
@@ -194,12 +221,58 @@ fn plan(freedom: Freedom, has_sandbox: bool, judged: &Judged, outside: bool) -> 
     Plan { in_sandbox, is_free }
 }
 
-/// Whether what the AI runs on the computer can run in a sandbox there.
-async fn has_sandbox(work: &Work, place: &Computer, only_a_script: bool) -> Result<bool, Failure> {
+/// In which sandbox something can run there that the AI wants to run.
+async fn sandbox(work: &Work, place: &Computer, only_a_script: bool) -> Result<Sandbox, Failure> {
     let about = work.account.about_computer(place.device_id).await?;
     // On an older system, a script can only run in one when nothing else lies in the folder.
-    Ok(about.has_sandbox_for_commands || only_a_script && place.is_own && about.has_sandbox)
+    let is_there = about.has_sandbox_for_commands || only_a_script && place.is_own && about.has_sandbox;
+    Ok(match (about.is_lent, is_there) {
+        (false, false) => Sandbox::None,
+        (false, true) => Sandbox::There,
+        (true, true) => Sandbox::Only,
+        (true, false) => Sandbox::Missing,
+    })
 }
+
+/// Asks before something gets to a computer of somebody else, because its owner can open the files there: once whether to use
+/// it at all, and in every conversation that knows something they may not know. `also` is what gets there besides that.
+pub(super) async fn on_lent(work: &Work, place: &Computer, asked: Option<Request>, also: Secrecy) -> Asked {
+    let Some(lent) = work.account.lender(place.device_id) else { return Ok(asked) };
+    let (books, talk) = (&work.account.books, work.talk.shown.id);
+    let [to_use, to_tell] = ["use", "tell"].map(|what| format!("{LENT}{}:{what}:{}", place.device_id, place.name));
+    let is_new = !books.is_allowed(talk, &to_use, true).await?;
+    let is_secret = !work.secrecy().and(also).is_known_to(Some(&[lent.person]), &work.account.groups);
+    let tells = is_secret && !books.is_allowed(talk, &to_tell, false).await?;
+    if !is_new && !tells {
+        return Ok(asked);
+    }
+    let owner = work.account.name_of(lent.person).await?;
+    let can_read = format!("{owner} shares this computer with you and can open the files that are saved there.");
+    let why = match tells {
+        true => format!("{can_read} This chat contains private information, and some of it may end up there."),
+        false => can_read,
+    };
+    let keys = is_new.then_some(to_use).into_iter().chain(tells.then_some(to_tell));
+    Ok(Some(match asked {
+        Some(asked) => Request {
+            keys: keys.chain(asked.keys).collect(),
+            details: format!("{why}\n\n{}", asked.details),
+            can_always: asked.can_always && !tells,
+            ..asked
+        },
+        None => Request {
+            keys: keys.collect(),
+            question: format!("Work on “{}”, which belongs to {owner}?", place.name),
+            details: why,
+            can_always: !tells,
+            always: Some(format!("work on “{}”", place.name)),
+            ..Request::default()
+        },
+    }))
+}
+
+/// How the permissions begin that are about computers of others.
+pub const LENT: &str = "lent-computer:";
 
 /// Something that the AI wants to run.
 struct Wish<'a> {
@@ -212,9 +285,16 @@ struct Wish<'a> {
     hosts: Vec<String>,
 }
 
-fn may_run(place: &Computer, wish: Wish<'_>, has_sandbox: bool) -> Asked {
+fn may_run(place: &Computer, wish: Wish<'_>, sandbox: Sandbox) -> Asked {
     let Wish { judged, purpose, text, outside, hosts } = wish;
-    let Plan { in_sandbox, is_free } = plan(place.freedom, has_sandbox, &judged, outside);
+    if sandbox == Sandbox::Missing {
+        return Err(Failure(NO_SANDBOX.into()));
+    }
+    if sandbox == Sandbox::Only && outside {
+        return Err(Failure(ONLY_IN_SANDBOX.into()));
+    }
+    let Plan { in_sandbox, is_free } = plan(place.freedom, sandbox, &judged, outside);
+    let has_sandbox = sandbox != Sandbox::None;
     let hosts = if in_sandbox { hosts } else { vec![] };
     if is_free && hosts.is_empty() {
         return Ok(None);
@@ -283,7 +363,9 @@ macro_rules! on_the_computer {
 
             async fn permission(work: &Work, input: &Self::Input) -> Asked {
                 let permission: fn(&Work, &Computer, &$input) -> Asked = $permission;
-                permission(work, input.place(work)?, &input.what)
+                let place = input.place(work)?;
+                let asked = permission(work, place, &input.what)?;
+                if Self::CHANGES { on_lent(work, place, asked, Secrecy::Open).await } else { Ok(asked) }
             }
 
             async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
@@ -393,13 +475,14 @@ impl Job for RunCommand {
         let Program { command, purpose, outside, .. } = input;
         let hosts = input.reaches();
         let wish = Wish { judged: judge(command), purpose, text: command, outside: *outside, hosts };
-        may_run(place, wish, has_sandbox(work, place, false).await?)
+        let asked = may_run(place, wish, sandbox(work, place, false).await?)?;
+        on_lent(work, place, asked, Secrecy::Open).await
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
         let (place, input) = (input.place(work)?, &input.what);
-        let has_sandbox = has_sandbox(work, place, false).await?;
-        let plan = plan(place.freedom, has_sandbox, &judge(&input.command), input.outside);
+        let sandbox = sandbox(work, place, false).await?;
+        let plan = plan(place.freedom, sandbox, &judge(&input.command), input.outside);
         Ok(device(place, plan.in_sandbox))
     }
 
@@ -440,12 +523,13 @@ impl Job for RunPython {
         let place = input.place(work)?;
         let PythonScript { purpose, code, .. } = &input.what;
         let wish = Wish { judged: a_script(), purpose, text: code, outside: false, hosts: vec![] };
-        may_run(place, wish, has_sandbox(work, place, true).await?)
+        let asked = may_run(place, wish, sandbox(work, place, true).await?)?;
+        on_lent(work, place, asked, Secrecy::Open).await
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
         let place = input.place(work)?;
-        let plan = plan(place.freedom, has_sandbox(work, place, true).await?, &a_script(), false);
+        let plan = plan(place.freedom, sandbox(work, place, true).await?, &a_script(), false);
         Ok(device(place, plan.in_sandbox))
     }
 
@@ -589,12 +673,13 @@ on_the_computer!(
 mod tests {
     use hub_protocol::ai::Freedom;
 
-    use super::{Plan, is_this_computer, judge, named_kinds, plan, runs_by_itself};
+    use super::{Plan, Sandbox, is_this_computer, judge, named_kinds, plan, runs_by_itself};
 
     #[test]
     fn what_a_sandbox_can_hold_needs_no_question() {
         let planned = |freedom, has_sandbox, command: &str, outside| {
-            let Plan { in_sandbox, is_free } = plan(freedom, has_sandbox, &judge(command), outside);
+            let sandbox = if has_sandbox { Sandbox::There } else { Sandbox::None };
+            let Plan { in_sandbox, is_free } = plan(freedom, sandbox, &judge(command), outside);
             (in_sandbox, is_free)
         };
         const FREE: bool = true;
@@ -630,6 +715,21 @@ mod tests {
         assert_eq!(planned(Freedom::Files, false, "git status", true), (OUTSIDE, FREE));
         assert_eq!(planned(Freedom::Everything, false, "cargo test", false), (OUTSIDE, FREE));
         assert_eq!(planned(Freedom::Everything, false, "curl https://example.com", false), (OUTSIDE, ASKED));
+    }
+
+    #[test]
+    fn nothing_leaves_the_sandbox_on_a_computer_of_somebody_else() {
+        for freedom in [Freedom::Look, Freedom::Ask, Freedom::Files, Freedom::Everything] {
+            for command in
+                ["git status", "ps aux", "cargo test", "docker compose up", "cat ~/.ssh/config", "rm -rf .git"]
+            {
+                for (sandbox, outside) in [(Sandbox::Only, false), (Sandbox::Only, true), (Sandbox::Missing, false)] {
+                    assert!(plan(freedom, sandbox, &judge(command), outside).in_sandbox, "{command}");
+                }
+            }
+        }
+        let is_free = |command: &str| plan(Freedom::Everything, Sandbox::Only, &judge(command), false).is_free;
+        assert!(is_free("cargo test") && !is_free("rm -rf .git") && !is_free("git push"));
     }
 
     #[test]

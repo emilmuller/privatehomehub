@@ -360,6 +360,7 @@ impl Agents {
             account.stop().await;
         }
         self.0.shared.own.forget(memory)?;
+        self.0.shared.lending.forget(memory)?;
         self.0.books.remove(memory).await?;
         self.0.private_homes.remove(memory).await?;
         self.0.shared.wikis.remove(memory).await?;

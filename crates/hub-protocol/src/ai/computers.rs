@@ -3,6 +3,9 @@
 //! On each of them runs the app, or the helper where there is no app. It listens to the hub on a line of its own and does
 //! what comes: the calls of the AI, and what the person asks for in an app on another device. The hub only passes things
 //! on. Nothing of the work depends on the app that asked for it, so that one can close at any time.
+//!
+//! The owner of a computer can let others at home use it too. It has a line for each of them then, and everything that
+//! comes on it is about what belongs to them. See [`ComputerEvent::OpenTo`].
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -13,7 +16,7 @@ use super::{
     Freedom,
     computer::{FileChange, Picture, Rules},
 };
-use crate::Bytes;
+use crate::{Audience, Bytes};
 
 /// What one computer has to do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +42,11 @@ pub enum ComputerEvent {
     },
     ConversationDeleted {
         conversation: Uuid,
+    },
+    /// These people at home may use this computer as well, and nobody else may any more. For each of them it opens another
+    /// line to the hub with `?for=` and their id. What it does on that line happens in a space that belongs to them.
+    OpenTo {
+        people: Vec<Uuid>,
     },
     #[serde(other)]
     Unknown,
@@ -125,6 +133,11 @@ pub struct AboutComputer {
     /// Whether the person has allowed on this computer that their other devices use it: choose folders there, and say how
     /// much the AI may do in them.
     pub is_shared: bool,
+    /// Whether it can also work for others at home, see [`ComputerEvent::OpenTo`]. Older versions of the app can't.
+    pub takes_others: bool,
+    /// It works for somebody whom its owner lets use it. Then programs only run in a sandbox there, and nothing outside of
+    /// the space for this person can be reached. The hub says so, and not the computer.
+    pub is_lent: bool,
 }
 
 impl AboutComputer {
@@ -158,6 +171,36 @@ pub struct KnownComputer {
     pub is_on: bool,
     pub last_seen_at: Timestamp,
     pub about: AboutComputer,
+    /// Whoever lets this person use it. Nobody if it is their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lent_by: Option<Uuid>,
+    /// Who may use it besides its owner. Only its owner gets to know that.
+    #[serde(default = "nobody_else")]
+    pub open_to: Audience,
+    /// What it is used for right now. Only its owner gets to know that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_now: Vec<UsedNow>,
+}
+
+/// Something that the AI does on a computer right now.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UsedNow {
+    /// Somebody else at home for whom it does that. Nobody gets to know more about it.
+    pub person: Option<Uuid>,
+    /// Which conversation of the owner it is, with its title.
+    pub conversation: Option<Uuid>,
+    pub title: String,
+}
+
+fn nobody_else() -> Audience {
+    Audience::Private
+}
+
+/// Who may use a computer from now on besides its owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenComputer {
+    pub to: Audience,
 }
 
 /// What an app can ask one of the person's computers for. The AI cannot, it has its [calls](ComputerCall).

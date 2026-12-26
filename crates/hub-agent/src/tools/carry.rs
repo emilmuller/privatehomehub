@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use super::{
     Failure, Job, Output, Request, Work,
-    computer::{There, to_change, works_with_files},
+    computer::{There, on_lent, to_change, works_with_files},
     loose::{self, FileId, Found},
     reading::viewer,
 };
@@ -60,12 +60,14 @@ impl Job for BringFiles {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let (place, mut names) = (input.place(work)?, vec![]);
+        let (place, mut names, mut secrecy) = (input.place(work)?, vec![], Secrecy::Open);
         for file in files(work, &input.what.ids).await? {
             names.push(file.name().to_owned());
+            secrecy = secrecy.and(file.secrecy());
         }
         let question = format!("Copy {} to this folder on {}?", how_many(names.len().max(1)), place.name);
-        to_change(place, "", question, names.join("\n"))
+        let asked = to_change(place, "", question, names.join("\n"))?;
+        on_lent(work, place, asked, secrecy).await
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

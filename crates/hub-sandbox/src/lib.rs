@@ -46,6 +46,9 @@ pub struct Program {
     pub has_localhost: bool,
     /// Whether somebody writes something to it.
     pub has_stdin: bool,
+    /// Whether it can make no links to somewhere else. Whoever reads its files later without a sandbox would follow them.
+    /// On Windows it never can.
+    pub makes_no_links: bool,
 }
 
 pub type Input = Box<dyn AsyncWrite + Send + Unpin>;

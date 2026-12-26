@@ -49,6 +49,7 @@ impl Hands {
         let (python, runner) = (Python::new(tools.join("python")), Runner::new(tools, place.join("commands")));
         let history = history.map(Arc::new);
         let works = hub_local::Hands::new(session.worker(), folders.clone(), history, calls, pages, python, runner);
+        works.take_others(place.join("people"));
         keep_awake(&works, cx);
         let (work, end) = oneshot::channel();
         let working = works.clone().work();
@@ -59,10 +60,10 @@ impl Hands {
             }
         })
         .detach();
-        // The browser would go on without the app.
+        // Browsers would go on without the app.
         cx.on_app_quit(|this: &mut Self, cx| {
             let works = this.works.clone();
-            online_at_quit(cx, async move { works.pages().stop().await })
+            online_at_quit(cx, async move { works.stop().await })
         })
         .detach();
         Self { folders, works, _work: work }

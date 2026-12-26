@@ -56,6 +56,11 @@ impl Tools {
         if !self.folders.is_all_own(folder) {
             return self.perform_in(folder, call).await;
         }
+        if self.folders.space().is_some() {
+            // Somebody else's computer has nothing private of theirs besides what they brought there.
+            let result = self.perform_in(folder, call).await?;
+            return Ok(ComputerResult { is_all_own: true, ..result });
+        }
         // These can reach everything on this computer, and so can what comes of them.
         if matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
             || !self.is_untouched(folder).await
@@ -75,6 +80,9 @@ impl Tools {
         let Some(freedom) = self.folders.freedom(folder) else {
             return Err("The person hasn't selected this folder on this computer. They can do that in the app".into());
         };
+        if self.folders.space().is_some() && !call.in_sandbox && matches!(&*call.name, "run_command" | "run_python") {
+            return Err("This computer belongs to somebody else, so programs only run in the sandbox there".into());
+        }
         let desk = self.desk(call.conversation);
         let (step, answer) = (Step { conversation: call.conversation, call: call.call }, call.answer);
         let (input, in_sandbox) = (call.input, call.in_sandbox);
@@ -167,7 +175,7 @@ impl Tools {
         let PythonScript { purpose, code, packages, seconds } = input;
         let command = "python script.py".into();
         let shown = computer::Program { command, purpose, seconds, ..computer::Program::default() };
-        let (python, folder) = (self.python.clone(), folder.to_owned());
+        let (python, folder, is_lent) = (self.python.clone(), folder.to_owned(), self.folders.space().is_some());
         let begin = async move |tell: Tell| {
             let ready = python.prepare(&packages, |text| tell.tell(text)).await.map_err(|error| error.to_string())?;
             let name = blake3::hash(folder.as_os_str().as_encoded_bytes()).to_hex();
@@ -179,6 +187,7 @@ impl Tools {
             if hub_shell::has_sandbox() {
                 program.keeps = hub_shell::kept_in(&folder);
             }
+            program.makes_no_links = is_lent;
             let mut process = Process::start_in_sandbox(&program, Some(Box::new(home))).map_err(cannot_start)?;
             if cfg!(windows) {
                 process.stderr = process.stderr.map(without_warning);

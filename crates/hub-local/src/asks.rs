@@ -81,7 +81,8 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             let folder = chosen(folders, &folder)?;
             let mut around = look_around(&folder)?;
             if folders.is_own(&folder) {
-                if !history.is_some_and(|history| history.look(&folder)) {
+                // Where somebody only borrows this computer, nothing that others put there is private to them.
+                if !history.is_some_and(|history| history.look(&folder)) && folders.space().is_none() {
                     folders.has_others(&folder);
                 }
                 // A repository around it has nothing to do with it.
@@ -95,11 +96,12 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
         }
         Ask::Folders { folder } => {
             may_choose()?;
-            told(folders_in(folder.as_deref())?)
+            told(folders_in(folder.as_deref(), folders)?)
         }
         Ask::NewFolder { name, within } => {
             may_choose()?;
             let within = within.map_or_else(|| folders.documents().join(PROJECTS), PathBuf::from);
+            in_reach(folders, &within)?;
             let folder = new_folder(&name, &within).map_err(|error| in_words(&error))?;
             told(folder.to_string_lossy())
         }
@@ -119,6 +121,7 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             told(folder.map_err(|error| in_words(&error))?.to_string_lossy())
         }
         Ask::UseFolder { folder, freedom } => {
+            in_reach(folders, Path::new(&folder))?;
             let folder = folders.enter(PathBuf::from(folder)).map_err(|error| in_words(&error))?;
             let known = folders.freedom(&folder);
             if known.is_none() || freedom.is_some_and(|freedom| Some(freedom) != known) {
@@ -174,6 +177,14 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
         Ask::Undo { .. } | Ask::StopCommand { .. } | Ask::Fetch { .. } | Ask::Send { .. } => {
             Err("This can't be done here".into())
         }
+    }
+}
+
+/// Whoever borrows this computer only gets to their own folders.
+fn in_reach(folders: &Folders, folder: &Path) -> Result<(), String> {
+    match folders.is_in_reach(folder) {
+        true => Ok(()),
+        false => Err("This computer belongs to someone else, so you can only use your own folders there".into()),
     }
 }
 
@@ -259,8 +270,10 @@ pub fn tame(name: &str) -> String {
 }
 
 /// An empty path is the place around all others: the drives of Windows, or `/`.
-fn folders_in(folder: Option<&str>) -> Result<FoldersThere, String> {
+fn folders_in(folder: Option<&str>, all: &Folders) -> Result<FoldersThere, String> {
     let folder = match folder {
+        // For somebody who borrows this computer, their space is all there is.
+        None | Some("") if all.space().is_some() => all.documents().to_owned(),
         Some("") if cfg!(windows) => {
             let drives = (b'A'..=b'Z').map(|letter| format!("{}:\\", letter as char));
             let there = drives.filter(|drive| Path::new(drive).is_dir());
@@ -271,6 +284,7 @@ fn folders_in(folder: Option<&str>) -> Result<FoldersThere, String> {
         Some(folder) => PathBuf::from(folder),
         None => dirs::home_dir().unwrap_or_else(|| "/".into()),
     };
+    in_reach(all, &folder)?;
     let there = fs::read_dir(&folder).map_err(|error| in_words(&error))?.flatten();
     let folders = there.filter(|entry| entry.path().is_dir() && !is_hidden(entry)).map(|entry| {
         let path = entry.path();
@@ -280,6 +294,7 @@ fn folders_in(folder: Option<&str>) -> Result<FoldersThere, String> {
     let mut folders: Vec<_> = folders.collect();
     folders.sort_by_cached_key(|folder| folder.name.to_lowercase());
     let around = match folder.parent() {
+        _ if all.space().is_some_and(|space| folder == space) => None,
         Some(around) => Some(around.to_string_lossy().into_owned()),
         None if cfg!(windows) => Some(String::new()),
         None => None,
@@ -327,6 +342,34 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+
+    #[test]
+    fn somebody_else_only_finds_their_own_folders() {
+        let place = tempfile::tempdir().unwrap();
+        let space = place.path().join("space");
+        fs::create_dir_all(space.join("Shop")).unwrap();
+        fs::write(place.path().join("secret.txt"), "secret").unwrap();
+        let folders = Folders::of_somebody_else(place.path().join("folders.json"), Uuid::now_v7(), space.clone());
+        let ask = |ask: Ask| answer(&folders, None, ask, false);
+        let path = |folder: &Path| folder.to_str().unwrap().to_owned();
+        for start in [None, Some(String::new()), Some(path(&space))] {
+            let there: FoldersThere = serde_json::from_value(ask(Ask::Folders { folder: start }).unwrap()).unwrap();
+            assert!(there.around.is_none() && there.folders.len() == 1 && there.folders[0].name == "Shop", "{there:?}");
+        }
+        let around = path(place.path());
+        assert!(ask(Ask::Folders { folder: Some(around.clone()) }).is_err());
+        assert!(ask(Ask::NewFolder { name: "x".into(), within: Some(around.clone()) }).is_err());
+        assert!(ask(Ask::UseFolder { folder: around, freedom: None }).is_err());
+        let new = ask(Ask::NewFolder { name: "Garden".into(), within: None }).unwrap();
+        assert_eq!(new, json!(path(&space.join(PROJECTS).join("Garden"))));
+        let own = Ask::OwnFolder { conversation: Uuid::now_v7(), name: String::new(), is_from_here: false };
+        let own = ask(own).unwrap();
+        assert!(Path::new(own.as_str().unwrap()).starts_with(&space));
+        let read = |file: &str| Ask::ReadFile { folder: own.as_str().unwrap().into(), path: file.into() };
+        assert!(
+            ask(read("../../../secret.txt")).is_err() && ask(read(&path(&place.path().join("secret.txt")))).is_err()
+        );
+    }
 
     #[test]
     fn other_devices_can_only_do_what_was_allowed_here() {

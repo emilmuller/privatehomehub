@@ -95,6 +95,10 @@ fn files(program: &Program) -> Result<RulesetCreated, RulesetError> {
     let system = OF_THE_SYSTEM.iter().map(Path::new);
     let reads = system.chain(program.reads.iter().map(AsRef::as_ref));
     let writes = TO_WRITE.iter().map(Path::new).chain(program.writes.iter().map(AsRef::as_ref));
+    let mut changes = AccessFs::from_all(NEWEST);
+    if program.makes_no_links {
+        changes.remove(AccessFs::MakeSym);
+    }
     Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(AccessFs::from_all(ABI::V1))?
@@ -104,7 +108,7 @@ fn files(program: &Program) -> Result<RulesetCreated, RulesetError> {
         .scope(Scope::from_all(NEWEST))?
         .create()?
         .add_rules(path_beneath_rules(reads, AccessFs::from_read(NEWEST)))?
-        .add_rules(path_beneath_rules(writes, AccessFs::from_all(NEWEST)))
+        .add_rules(path_beneath_rules(writes, changes))
 }
 
 fn without_network() -> io::Result<BpfProgram> {

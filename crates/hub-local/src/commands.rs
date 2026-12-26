@@ -329,6 +329,14 @@ impl Commands {
         let _ = self.tell.send(what);
     }
 
+    /// Nobody hears of them any more.
+    pub fn stop_all(&self) {
+        for job in lock(&self.all).drain(..) {
+            job.end_is_known.store(true, Relaxed);
+            job.stop.notify_one();
+        }
+    }
+
     pub fn forget(&self, conversation: Uuid) {
         lock(&self.all).retain(|job| {
             let is_other = job.step.conversation != conversation;

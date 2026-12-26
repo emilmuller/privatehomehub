@@ -10,10 +10,13 @@ use hub_crypto::{
     device::{DeviceKey, DevicePublicKey},
 };
 use hub_protocol::{
-    Bytes, File, HubInfo, HubKey, Place,
+    Audience, Bytes, File, HubInfo, HubKey, Place,
     ai::{
         computer::{ComputerNews, RunningCommand},
-        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
+        computers::{
+            Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, OpenComputer,
+            Told,
+        },
     },
     arrival::{Arrival, Arrive, Arrived, ArrivingComputer, ChooseComputer, ChosenComputer, ShowNumber, WaitToArrive},
 };
@@ -27,20 +30,40 @@ use crate::{Ai, Error, Hub, Session, hub::this_device, line::Line, road::Whereab
 /// A computer that does what the AI wants there. The app has one, and it is all that the helper has: the hub lets that one
 /// do nothing else.
 #[derive(Clone)]
-pub struct Worker(Line);
+pub struct Worker {
+    line: Line,
+    /// Whom it works for, if that is somebody whom its owner lets use it.
+    on_behalf_of: Option<Uuid>,
+}
 
 impl Session {
     /// Lets the AI work on the computer that this runs on.
     pub fn worker(&self) -> Worker {
-        Worker(self.line().clone())
+        Worker::on(self.line().clone())
     }
 }
 
 impl Worker {
+    fn on(line: Line) -> Self {
+        Self { line, on_behalf_of: None }
+    }
+
+    /// The same computer when it works for somebody else at home, see [`ComputerEvent::OpenTo`].
+    pub fn on_behalf_of(&self, person: Uuid) -> Self {
+        Self { on_behalf_of: Some(person), ..self.clone() }
+    }
+
+    fn path(&self, path: &str) -> String {
+        match self.on_behalf_of {
+            Some(person) => format!("/ai/computer{path}?for={person}"),
+            None => format!("/ai/computer{path}"),
+        }
+    }
+
     /// Everything this computer has to do, for as long as the stream is read. It connects again by itself and then says
     /// [`ComputerEvent::Connected`]. It ends when this computer is signed out.
     pub fn events(&self) -> impl Stream<Item = ComputerEvent> + Send + use<> {
-        self.0.events("/ai/computer/events")
+        self.line.events(&self.path("/events"))
     }
 
     /// Says that this computer can work, and returns what is waiting for it.
@@ -69,8 +92,8 @@ impl Worker {
 
     /// Writes down a file that the hub has for this computer.
     pub async fn fetch(&self, parcel: Uuid, into: &mut (impl AsyncWrite + Unpin)) -> Result<(), Error> {
-        let path = format!("/ai/computer/parcels/{parcel}");
-        let mut response = self.0.send(true, Method::GET, &path, |request| request).await?;
+        let path = self.path(&format!("/parcels/{parcel}"));
+        let mut response = self.line.send(true, Method::GET, &path, |request| request).await?;
         while let Some(bytes) = response.chunk().await? {
             into.write_all(&bytes).await?;
         }
@@ -79,7 +102,7 @@ impl Worker {
 
     /// Sends the file that the hub has asked for.
     pub async fn send(&self, parcel: Uuid, file: &Path) -> Result<(), Error> {
-        let path = format!("/ai/computer/parcels/{parcel}");
+        let path = self.path(&format!("/parcels/{parcel}"));
         // It may have to be sent a second time, from the beginning.
         let open = || std::fs::File::open(file).map(tokio::fs::File::from_std);
         open()?;
@@ -87,25 +110,25 @@ impl Worker {
             Ok(file) => request.body(file),
             Err(_) => request,
         };
-        self.0.send(true, Method::PUT, &path, build).await.map(drop)
+        self.line.send(true, Method::PUT, &path, build).await.map(drop)
     }
 
     async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
-        self.0.post(&format!("/ai/computer{path}"), body).await
+        self.line.post(&self.path(path), body).await
     }
 
     pub fn hub(&self) -> &Hub {
-        self.0.hub()
+        self.line.hub()
     }
 
     /// This computer is nobody's any more.
     pub async fn sign_out(&self) -> Result<(), Error> {
-        self.0.send(false, Method::POST, "/auth/sign-out", |request| request).await.map(drop)
+        self.line.send(false, Method::POST, "/auth/sign-out", |request| request).await.map(drop)
     }
 
     /// Hears from the hub how to find it when this computer is not at home.
     pub async fn learn_way(&self) -> Result<(), Error> {
-        self.0.learn_way().await
+        self.line.learn_way().await
     }
 
     pub fn save(&self) -> SavedWorker {
@@ -115,8 +138,8 @@ impl Worker {
             addresses: road.addresses(),
             place: road.place(),
             hub_key: road.key(),
-            device_key: self.0.device_key().as_bytes().to_vec().into(),
-            token: self.0.token().into(),
+            device_key: self.line.device_key().as_bytes().to_vec().into(),
+            token: self.line.token().into(),
         }
     }
 
@@ -127,7 +150,7 @@ impl Worker {
         let whereabouts = Whereabouts { addresses: saved.addresses, place: saved.place, name };
         let hub = Hub::remembered(whereabouts, saved.hub_key, saved.hub)?;
         hub.road.follow();
-        Ok(Self(Line::new(hub, saved.token, device_key)))
+        Ok(Self::on(Line::new(hub, saved.token, device_key)))
     }
 }
 
@@ -186,7 +209,7 @@ impl Arriving {
         let hub = self.hub.known_as(AwayKey::of_device(&self.device_key)).await?;
         let line = Line::new(Hub { info, ..hub }, token, self.device_key);
         line.hub().road.follow();
-        Ok(Some(Worker(line)))
+        Ok(Some(Worker::on(line)))
     }
 
     async fn next(&self, is_chosen: bool) -> Result<Arrival, Error> {
@@ -256,7 +279,7 @@ impl Session {
 }
 
 impl Ai {
-    /// All computers of this person that the AI can work on. Those that are on come first.
+    /// All computers that the AI can work on for this person. Those that are on come first.
     pub async fn computers(&self) -> Result<Vec<KnownComputer>, Error> {
         self.get("/computers").await
     }
@@ -265,6 +288,11 @@ impl Ai {
     /// words for people why it could not be done.
     pub async fn ask_computer<T: DeserializeOwned>(&self, computer: Uuid, ask: &Ask) -> Result<T, Error> {
         self.post(&format!("/computers/{computer}/ask"), ask).await
+    }
+
+    /// Chooses who else at home may use a computer of this person.
+    pub async fn open_computer(&self, computer: Uuid, to: Audience) -> Result<(), Error> {
+        self.with(Method::PUT, &format!("/computers/{computer}/open-to"), &OpenComputer { to }).await
     }
 
     /// Puts a file that the AI has made on a computer of this person among their own files on the hub.

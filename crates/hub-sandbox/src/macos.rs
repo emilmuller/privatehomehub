@@ -104,6 +104,9 @@ pub fn start(program: &Program) -> io::Result<Running> {
         named.push(place.canonicalize()?);
         command.arg("-D").arg(named);
     }
+    if program.makes_no_links {
+        rules.push_str("(deny file-write-create (vnode-type SYMLINK))\n");
+    }
     command.arg("-p").arg(rules).arg(&program.file).args(&program.args);
     unix::started(unix::prepared(command, program))
 }
