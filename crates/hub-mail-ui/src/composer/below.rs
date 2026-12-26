@@ -32,7 +32,7 @@ impl Composer {
     pub(super) fn signature(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mailbox = self.post.read(cx).mailbox(self.draft.content.mailbox)?;
         let signature = hub_format::to_plain(mailbox.details.signature.trim());
-        if signature.is_empty() || !self.draft.content.signs || self.draft.content.answer.is_some() {
+        if signature.is_empty() || !self.draft.content.signs || self.draft.content.is_for_calendars() {
             return None;
         }
         let style = cx.style();
@@ -54,7 +54,7 @@ impl Composer {
 
     pub(super) fn original(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let content = &self.draft.content;
-        let original = self.draft.original.as_ref().filter(|_| content.quotes && content.answer.is_none())?;
+        let original = self.draft.original.as_ref().filter(|_| content.quotes && !content.is_for_calendars())?;
         let style = cx.style();
         let c = &style.colors;
         let is_open = self.shows_original;
@@ -108,6 +108,13 @@ impl Composer {
         let has_signature = mailbox.is_some_and(|mailbox| !mailbox.details.signature.trim().is_empty());
         if content.answer.is_some() {
             return None;
+        }
+        if content.tells.is_some() {
+            let words = "The hub adds the event's title, time, location, notes and guests when it sends this email.";
+            let style = cx.style();
+            let icon = Icon::Calendar.size(px(16.)).flex_none().text_color(style.colors.text_secondary);
+            let line = div().flex().items_center().gap(px(8.)).child(icon);
+            return Some(line.child(div().text_caption(&style).child(words)).into_any_element());
         }
         let sign = (has_signature && !content.signs).then(|| {
             Button::new("sign", "Add signature").kind(Kind::Subtle).icon(Icon::Add).on_click(cx.listener(

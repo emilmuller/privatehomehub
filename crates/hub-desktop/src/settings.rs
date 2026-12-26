@@ -7,8 +7,8 @@ use gpui_kit::{
 };
 use hub_app::{ASSISTANT_MAY, Account, BRING, InTab, Part, Section, show};
 use hub_ui::{
-    ActiveStyle, Avatar, Field, Icon, LIGHTS, ListKey, ListKeys, Reachable, Scrolls, StyledText, icon_tile, main_row,
-    page_bounds, scroll_to_place, search_key, side_heading, turns, wide, window_buttons, window_menu_button,
+    ActiveStyle, Avatar, Field, Icon, ListKey, ListKeys, Reachable, Scrolls, StyledText, icon_tile, left_of_window,
+    main_row, scroll_to_place, search_key, side_heading, turns, wide, window_menu_button,
 };
 
 use crate::{
@@ -241,8 +241,6 @@ impl Render for Settings {
             std::iter::once(self.account(cx).into_any_element()).chain(groups).collect()
         };
         let menu = window_menu_button(window, cx);
-        let has_corner = page_bounds(window, cx).top() == px(0.);
-        let buttons = has_corner.then(|| window_buttons(style.metrics.title_bar_height, window, cx)).flatten();
         div()
             .key_context("Settings")
             .on_action(cx.listener(|this, _: &FindSetting, window, cx| {
@@ -263,10 +261,13 @@ impl Render for Settings {
                                 .flex_none()
                                 .items_center()
                                 .h(style.metrics.title_bar_height)
-                                .pl(if has_corner { LIGHTS - px(4.) } else { px(8.) })
+                                .pl(left_of_window(cx).max(px(17.)) - px(4.))
                                 .child(hub_ui::drag_area())
-                                .children(buttons)
-                                .children(menu.filter(|_| has_corner)),
+                                .children(menu)
+                                // Windows has the name of a program there, and a Mac has the buttons of the window.
+                                .when(left_of_window(cx) <= px(0.), |this| {
+                                    this.child(div().text_strong(&style).child("Settings"))
+                                }),
                         )
                         .child(div().flex_none().px(px(8.)).pb(px(6.)).child(field))
                         .child(

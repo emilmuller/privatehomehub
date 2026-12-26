@@ -918,7 +918,8 @@ impl MapPage {
 impl Render for MapPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let bar = Toolbar::new("").inner().places("Map").right(self.share.clone());
-        let page = screen_behind(bar, div().relative().size_full().overflow_hidden().child(self.map.clone()), cx);
+        let page =
+            screen_behind(bar, div().relative().size_full().overflow_hidden().child(self.map.clone()), window, cx);
         let page = with_list(self.list(window, cx), page, AfterClick::Stays, window, cx);
         let rows = self.rows(cx);
         let at = self.row.and_then(|row| rows.iter().position(|other| *other == row));

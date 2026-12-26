@@ -11,7 +11,10 @@ use hub_client::{
     Session,
     protocol::{
         calendar::When,
-        mail::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, ReplyIdea, Told},
+        mail::{
+            Answer, AnswerInvitation, DayPlan, Guest, GuestAnswer, Heard, Invitation, InvitationState, Party,
+            ReplyIdea, Told,
+        },
     },
 };
 use hub_ui::{ActiveStyle, Button, Field, Icon, Kind, StyledText, region, smooth};
@@ -177,7 +180,7 @@ fn small(shown: &Shown, on: &OnDeed, cx: &App) -> AnyElement {
 }
 
 fn is_open(one: &Invitation) -> bool {
-    matches!(one.state, InvitationState::Asks | InvitationState::Offers)
+    matches!(one.state, InvitationState::Asks | InvitationState::Offers | InvitationState::Hosts)
 }
 
 /// The day, as on a leaf of a calendar.
@@ -246,6 +249,7 @@ fn from_said(one: &Invitation) -> Option<String> {
         InvitationState::Asks | InvitationState::Outdated | InvitationState::Over => format!("Invitation from {from}"),
         InvitationState::Offers => format!("From {from}"),
         InvitationState::Cancelled => format!("From {from}"),
+        InvitationState::Hosts => return None,
     })
 }
 
@@ -280,6 +284,7 @@ fn what_happens(one: &Invitation) -> String {
             "This event was cancelled and automatically removed from your calendar.".into()
         }
         InvitationState::Cancelled => "This event was cancelled.".into(),
+        InvitationState::Hosts => "Replies are added to this event automatically when your guests answer.".into(),
         InvitationState::Outdated => "There's a newer email about this event.".into(),
         InvitationState::Over => "This event is over.".into(),
     }
@@ -325,36 +330,11 @@ fn facts(shown: &Shown, on: &OnDeed, cx: &App) -> Div {
 /// The others, each with what they said.
 fn guests(all: &[Guest], cx: &App) -> AnyElement {
     let style = cx.style();
-    let c = &style.colors;
-    let mark = |answer: Answer| -> (Icon, Hsla) {
-        match answer {
-            Answer::Yes => (Icon::Check, c.added),
-            Answer::Maybe => (Icon::Named("minus"), c.waiting_text),
-            Answer::No => (Icon::Close, c.critical),
-        }
-    };
     let faces = all.iter().take(FACES).enumerate().map(|(index, guest)| {
         let name = guest.party.called().to_owned();
         let said = guest.answer.map_or_else(|| name.clone(), |answer| format!("{name}: {}", answer.name()));
-        let mark = guest.answer.map(mark).map(|(icon, color)| {
-            div()
-                .absolute()
-                .right(px(-4.))
-                .bottom(px(-3.))
-                .size(px(14.))
-                .rounded_full()
-                .bg(c.on_pane(c.card))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon.size(px(11.)).text_color(color))
-        });
-        div()
+        face(&guest.party, guest.answer, 26., cx)
             .id(index)
-            .relative()
-            .flex_none()
-            .child(crate::who::avatar(&guest.party, px(26.)))
-            .children(mark)
             .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
     });
     div()
@@ -508,7 +488,108 @@ fn buttons(shown: &Shown, on: &OnDeed) -> Option<Div> {
             let add = Button::new(id("add"), words).icon(Icon::Calendar);
             Some(row().child(add.on_click(click(|| Deed::Say(Answer::Yes)))))
         }
+        InvitationState::Hosts => kept.map(|kept| row().ml(px(-10.)).child(kept)),
         InvitationState::Cancelled | InvitationState::Outdated | InvitationState::Over => None,
+    }
+}
+
+/// How an answer looks beside the face of whoever gave it.
+fn mark_of(answer: Answer, cx: &App) -> (Icon, Hsla) {
+    let c = &cx.style().colors;
+    match answer {
+        Answer::Yes => (Icon::Check, c.added),
+        Answer::Maybe => (Icon::Named("minus"), c.waiting_text),
+        Answer::No => (Icon::Close, c.critical),
+    }
+}
+
+/// The face of a guest, with what they said.
+fn face(party: &Party, answer: Option<Answer>, size: f32, cx: &App) -> Div {
+    let c = &cx.style().colors;
+    let mark = answer.map(|answer| mark_of(answer, cx)).map(|(icon, color)| {
+        div()
+            .absolute()
+            .right(px(-4.))
+            .bottom(px(-3.))
+            .size(px(size * 0.54))
+            .rounded_full()
+            .bg(c.on_pane(c.card))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon.size(px(size * 0.42)).text_color(color))
+    });
+    div().relative().flex_none().child(crate::who::avatar(party, px(size))).children(mark)
+}
+
+/// What a guest says to an invitation of the person.
+pub fn guest_answer(mail: Uuid, one: &GuestAnswer, cx: &App) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let today = ZonedDateTime::now().date();
+    let who = one.guest.called();
+    let said = match one.answer {
+        _ if one.suggests => format!("{who} suggested another time"),
+        Some(Answer::Yes) => format!("{who} is coming"),
+        Some(Answer::Maybe) => format!("{who} might come"),
+        Some(Answer::No) | None => format!("{who} can't come"),
+    };
+    let about = format!("{} · {}", one.title, said_when(&one.when, today));
+    let words = (!one.words.trim().is_empty())
+        .then(|| div().text_body(&style).text_color(c.text_secondary).child(format!("“{}”", one.words.trim())));
+    let open = one.event.map(|event| {
+        let day = here(&one.when).start().date();
+        Button::new(SharedString::from(format!("answered-{mail}")), "Open in calendar")
+            .kind(Kind::Subtle)
+            .icon(Icon::Calendar)
+            .on_click(move |_, window, cx| open_event_of(event, day, window, cx))
+    });
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .child(face(&one.guest, one.answer.filter(|_| !one.suggests), 40., cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_strong(&style).child(said))
+                .child(div().text_body(&style).text_color(c.text_secondary).child(about))
+                .children(words),
+        )
+        .children(open);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(18.))
+        .rounded(px(14.))
+        .bg(c.card)
+        .border_1()
+        .border_color(c.card_border)
+        .child(head)
+        .child(div().text_caption(&style).text_color(c.text_tertiary).child(what_it_did(one)))
+        .into_any_element()
+}
+
+/// What the hub has made of an answer.
+fn what_it_did(one: &GuestAnswer) -> &'static str {
+    match one.heard {
+        Heard::Yes if one.suggests => {
+            "The event stays as it is. If you move it, your guests can get an update with the new time."
+        }
+        Heard::Yes => "The guest list in your calendar was updated automatically.",
+        Heard::Once => "This reply is only about this one day, so the reply to the whole series stays as it is.",
+        Heard::Earlier => {
+            "This reply is about the time before you moved the event, so it doesn't count for the new one."
+        }
+        Heard::Unknown => {
+            "It's not certain that this comes from someone you invited, so the guest list in your calendar stays as it is."
+        }
+        Heard::Elsewhere => "You sent the invitation from another app, so this isn't added to your calendar here.",
     }
 }
 

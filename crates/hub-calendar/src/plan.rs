@@ -40,7 +40,7 @@ pub struct Planned {
     pub details: EventDetails,
     pub statements: Vec<String>,
     /// New events, after the one that they were a part of. Whoever came to that one still does.
-    apart: Vec<(Uuid, Uuid)>,
+    apart: Vec<(Uuid, Uuid, bool)>,
 }
 
 impl Planned {
@@ -102,7 +102,7 @@ impl Planner {
         let whole = series.event.id;
         let (event, changes) = series.edit(Edit { scope, original, details: details.clone() }, zone)?;
         let apart = changes.iter().filter_map(|change| match change {
-            Change::Add(row) => Some((whole, row.id)),
+            Change::Add(row) => Some((whole, row.id, row.series_id.is_some())),
             _ => None,
         });
         let apart = apart.collect();
@@ -121,8 +121,8 @@ impl Planner {
     /// statements run.
     pub async fn prepare(&self, planned: &Planned, by: Option<Uuid>) -> Result<()> {
         let by = by.unwrap_or_default();
-        for (from, to) in &planned.apart {
-            self.0.bring_guests(by, *from, *to).await?;
+        for (from, to, is_part) in &planned.apart {
+            self.0.bring_guests(by, *from, *to, *is_part).await?;
         }
         let guests: Vec<Uuid> = planned.details.guests.iter().flatten().map(|guest: &Guest| guest.contact).collect();
         self.0.ties.change(planned.event, &guests, &[], by).await?;

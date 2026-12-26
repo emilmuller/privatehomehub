@@ -286,8 +286,7 @@ async fn a_contact_at_an_event_is_for_those_who_see_both() {
     let kari = contact("Kari Lund", Audience::Home, Ways::default());
     emil.save_contact(&maja).await.unwrap();
     emil.save_contact(&kari).await.unwrap();
-    let guest =
-        |contact: &Contact| Guest { contact: contact.id, name: contact.name.clone(), audience: contact.audience };
+    let guest = |contact: &Contact| Guest::new(contact.id, contact.name.clone(), contact.audience);
     let first = date(2027, 5, 4);
     let details = EventDetails {
         repeat: Some(Repeat::Rule { rule: "FREQ=WEEKLY".into() }),

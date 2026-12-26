@@ -376,5 +376,5 @@ fn tell(mail: NewMail, cx: &mut App) {
 fn says_something(draft: &Draft) -> bool {
     let content = &draft.content;
     let is_begun = draft.thread.is_none() && !(content.to.is_empty() && content.subject.trim().is_empty());
-    is_begun || !content.text.trim().is_empty() || !draft.files.is_empty() || content.answer.is_some()
+    is_begun || !content.text.trim().is_empty() || !draft.files.is_empty() || content.is_for_calendars()
 }

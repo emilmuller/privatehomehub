@@ -10,7 +10,7 @@ use gpui_kit::{
     ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, canvas, div, px,
 };
 use hub_client::protocol::weather::{Forecast, More, Warning, WeatherHour};
-use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps};
+use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps, tools_height};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
@@ -543,13 +543,14 @@ impl Render for Stage {
             window.request_animation_frame();
         }
         let bounds = self.bounds.get();
-        let (width, high) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+        let tabs = tools_height(window, cx) - style.metrics.title_bar_height;
+        let (width, high) = (bounds.size.width.as_f32(), (bounds.size.height - tabs).as_f32());
         let has_days = has_room_for_days(high, cx);
         let has_forecast = !self.track.steps.is_empty();
         let page = self.page();
         let has_table = page != Page::Sky;
         // The table and the chart stand under the title bar and takes the rest.
-        let below_title = style.metrics.title_bar_height + px(4.);
+        let below_title = tools_height(window, cx) + px(4.);
         let table_height = bounds.size.height - below_title - ASIDE_GLASS;
         let glass = if has_table { table_height } else { px(glass_height(has_days)) };
         let is_resting = self.time.is_now() && !self.time.moves();
@@ -612,7 +613,7 @@ impl Render for Stage {
             }
             let front = is_laid_out.then(|| self.front(width, high, cx).unwrap_or_else(|| self.without(cx)));
             let glass = is_laid_out.then(|| self.glass(width, has_days, cx)).flatten();
-            let top = style.metrics.title_bar_height + px(AROUND.0);
+            let top = tools_height(window, cx) + px(AROUND.0);
             div().size_full().flex().flex_col().pt(top).children(front).children(glass)
         });
         div()

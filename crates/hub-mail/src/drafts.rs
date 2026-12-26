@@ -357,7 +357,7 @@ impl Store {
                  (extract(epoch from d.changed_at - now()) + 5 + least(300, coalesce(
                      (select sum(octet_length(content)) from draft_files where draft = d.id), 0) / 100000))::float8 as due
              from drafts d join mailboxes b on b.id = d.mailbox
-             where d.mailbox = $1 and {SYNCS} and d.gone_at is null and d.state in ('writing', 'failed') and d.answer is null
+             where d.mailbox = $1 and {SYNCS} and d.gone_at is null and d.state in ('writing', 'failed') and d.answer is null and d.tells is null
                  and ({IS_BEGUN} or exists (select from draft_copies where draft = d.id))
                  and not exists (select from draft_copies c
                      where c.draft = d.id and c.mailbox = d.mailbox and c.version = d.changed_at)

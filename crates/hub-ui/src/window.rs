@@ -1,13 +1,17 @@
-use std::{collections::HashSet, rc::Rc, sync::OnceLock};
+use std::{
+    collections::HashSet,
+    rc::Rc,
+    sync::{Arc, OnceLock},
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Role, SharedString, Size,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowId,
-    WindowOptions, div, point, px, rgb,
+    AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Role, SharedString,
+    Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations,
+    WindowId, WindowOptions, div, point, px, rgb, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::is_at_top};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, style::lend};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -353,10 +357,10 @@ impl ParentElement for TitleBar {
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut style = Style::clone(&cx.style());
-        let at_top = is_at_top(window, cx);
         if self.in_the_dark {
             style.colors = style.colors.on_photo();
         }
+        let buttons = lend(&Arc::new(style.clone()), cx, |cx| window_buttons(window, cx));
         div()
             .id("title-bar")
             .relative()
@@ -372,7 +376,7 @@ impl RenderOnce for TitleBar {
                     .min_w_0()
                     .items_center()
                     .gap(px(12.))
-                    .pl(if at_top { LIGHTS } else { px(20.) })
+                    .pl(left_of_window(cx).max(px(16.)))
                     .window_control_area(WindowControlArea::Drag)
                     // Windows moves the window by itself. The others want to be asked.
                     .when(!cfg!(target_os = "windows"), |this| {
@@ -388,7 +392,8 @@ impl RenderOnce for TitleBar {
                     .when(!window.is_window_active(), |this| this.text_color(style.colors.text_tertiary))
                     .children(self.children),
             )
-            .children(at_top.then(|| window_buttons(style.metrics.title_bar_height, window, cx)).flatten())
+            // They have to be read on what is dark as well.
+            .children(buttons)
     }
 }
 
@@ -410,6 +415,25 @@ impl Control {
         }
     }
 
+    /// What it is in the font that Windows has for this.
+    fn letter(self) -> &'static str {
+        match self {
+            Self::Minimize => "\u{e921}",
+            Self::Maximize => "\u{e922}",
+            Self::Restore => "\u{e923}",
+            Self::Close => "\u{e8bb}",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Minimize => "minus",
+            Self::Maximize => "maximize",
+            Self::Restore => "window-restore",
+            Self::Close => "close",
+        }
+    }
+
     fn area(self) -> WindowControlArea {
         match self {
             Self::Minimize => WindowControlArea::Min,
@@ -427,51 +451,36 @@ impl Control {
     }
 }
 
-/// What the buttons of a window take in its upper left corner, before anything else begins.
-pub const LIGHTS: Pixels = px(92.);
+/// What the buttons of a window take in its upper left corner, before anything else begins. Only a Mac has them there.
+pub fn left_of_window(cx: &App) -> Pixels {
+    if cx.style().platform == Platform::MacOs { px(92.) } else { px(0.) }
+}
 
-/// What closes, hides and resizes a window, in its upper left corner. Put it in something that is `relative`, reaches into
-/// that corner and is as high as `height`. A Mac brings its own.
-pub fn window_buttons(height: Pixels, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+/// What closes, hides and resizes a window, for the upper right corner. Put it last into the row at the top of the window.
+/// A Mac brings its own, at the left.
+pub fn window_buttons(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let middle = if window.is_maximized() { Control::Restore } else { Control::Maximize };
-    lights(&[Control::Close, Control::Minimize, middle], height, window, cx)
+    controls(&[Control::Minimize, middle, Control::Close], window, cx)
 }
 
 /// The only button that a dialog has.
-pub(crate) fn close_button(height: Pixels, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
-    lights(&[Control::Close], height, window, cx)
+pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+    controls(&[Control::Close], window, cx)
 }
 
-/// How large such a button is, and how far one is from the next.
-const LIGHT: f32 = 14.;
-const STEP: f32 = 23.;
-
-fn lights(controls: &[Control], height: Pixels, window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+/// As Windows draws them, and as high as the row that they are in.
+fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let style = cx.style();
     if style.platform == Platform::MacOs {
         return None;
     }
-    let group = SharedString::from("window-buttons");
-    let is_active = window.is_window_active();
-    // As in a corner: as far from the left as from the top. What answers is larger than what is seen.
-    let edge = (height - px(STEP)) / 2.;
-    let lights = controls.iter().map(|&control| {
-        let color: Hsla = match control {
-            Control::Close => rgb(0xfd5c5f).into(),
-            Control::Minimize => rgb(0xffce06).into(),
-            Control::Maximize | Control::Restore => rgb(0x34c85b).into(),
+    let c = &style.colors;
+    let color = if window.is_window_active() { c.text } else { c.text_tertiary };
+    let buttons = controls.iter().map(|&control| {
+        let (hover, pressed, over) = match control {
+            Control::Close => (rgb(0xc42b1c).into(), Hsla { a: 0.9, ..rgb(0xc42b1c).into() }, white()),
+            _ => (c.subtle_hover, c.subtle_pressed, color),
         };
-        let quiet = style.colors.text.opacity(0.16);
-        let light = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(LIGHT))
-            .rounded_full()
-            .bg(if is_active { color } else { quiet })
-            // They get their colors back under the pointer, also in a window behind others.
-            .group_hover(group.clone(), |this| this.bg(color))
-            .child(div().invisible().group_hover(group.clone(), |this| this.visible()).child(glyph_of(control)));
         div()
             .id(control.name())
             .role(Role::Button)
@@ -479,28 +488,28 @@ fn lights(controls: &[Control], height: Pixels, window: &Window, cx: &App) -> Op
             .flex()
             .items_center()
             .justify_center()
-            .size(px(STEP))
+            .w(px(46.))
+            .h_full()
+            .text_color(color)
+            .hover(|this| this.bg(hover).text_color(over))
+            .active(|this| this.bg(pressed))
             .window_control_area(control.area())
             // On Windows the system acts on the area above, and shows its snap layouts for it.
             .when(!cfg!(target_os = "windows"), |this| {
                 this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, window, _| control.act(window))
             })
-            .child(light)
+            .map(|this| match &style.window_font {
+                Some(font) => this
+                    .font_family(font.clone())
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::NORMAL)
+                    .child(control.letter()),
+                None => this.child(Icon::Named(control.icon()).size(px(12.)).plain()),
+            })
     });
-    let lights: Vec<_> = lights.collect();
+    let buttons: Vec<_> = buttons.collect();
+    let mark = mark(&style).map(|mark| mark.mx(px(8.)));
     // Above the area that moves the window, which would answer for them otherwise.
-    let row = div().group(group).occlude().flex().children(lights);
-    let mark = mark(&style).map(|mark| mark.ml(px(8.)));
-    Some(div().absolute().left(edge).top(edge).flex().items_center().child(row).children(mark))
-}
-
-fn glyph_of(control: Control) -> impl IntoElement {
-    let name = match control {
-        Control::Minimize => "minus",
-        Control::Maximize => "maximize",
-        Control::Restore => "window-restore",
-        Control::Close => "close",
-    };
-    Icon::Named(name).size(px(10.)).plain().text_color(gpui_kit::black().opacity(0.55))
+    Some(div().relative().occlude().flex().flex_none().items_center().h_full().children(mark).children(buttons))
 }

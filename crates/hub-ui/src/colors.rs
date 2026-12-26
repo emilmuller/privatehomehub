@@ -41,6 +41,8 @@ pub struct Colors {
     /// A breath of it, behind what is selected.
     pub selected: Hsla,
     pub selected_border: Hsla,
+    /// Behind selected words, such as in a text field.
+    pub selected_text: Hsla,
     /// Behind what you said yourself. There may be a lot of it, so in the dark it is a little calmer than the accent.
     pub said: Hsla,
     pub on_said: Hsla,
@@ -227,6 +229,7 @@ impl Colors {
             accent_text: legible(text, ground, 4.5),
             selected: fill.opacity(either_f(dark, 0.1, 0.18)),
             selected_border: fill.opacity(either_f(dark, 0.32, 0.42)),
+            selected_text: fill.opacity(either_f(dark, 0.3, 0.45)),
             said,
             on_said: if dark { rgb(WHITE) } else { on_accent },
             waiting: rgb(0xffb02e),

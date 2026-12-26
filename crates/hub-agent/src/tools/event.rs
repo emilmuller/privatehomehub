@@ -288,7 +288,7 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
             match (place::person(account, name).await, contact(&contacts, name)) {
                 (Ok(id), _) => ids.push(id),
                 (Err(_), Some(Contact { id, name, audience, .. })) => {
-                    guests.push(Guest { contact: *id, name: name.clone(), audience: *audience });
+                    guests.push(Guest::new(*id, name.clone(), *audience));
                 }
                 (Err(failure), None) => return Err(failure),
             }
@@ -314,7 +314,8 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
             let planned = planned?;
             // This can be undone together with everything else about the event, and who comes is not a part of it.
             let there = planned.details.guests.as_deref().unwrap_or_default();
-            for Guest { contact, name, .. } in guests.iter().filter(|guest| !there.contains(guest)) {
+            let is_there = |guest: &&Guest| there.iter().any(|other| other.contact == guest.contact);
+            for Guest { contact, name, .. } in guests.iter().filter(|guest| !is_there(guest)) {
                 later.push_str(&format!(
                     "\n{name} is a contact and not in it yet. Add them with guests.add in use_calendars: {{ id: {}, contact: \
                      {contact} }}",

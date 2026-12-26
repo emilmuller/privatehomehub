@@ -18,7 +18,7 @@ impl Grid {
     pub fn new(view: View, room: f32) -> Self {
         let (least, height, gap, edge) = match view {
             View::Huge => (232., 284., 8., 16.),
-            View::Large => (140., 178., 8., 16.),
+            View::Large => (140., 168., 8., 16.),
             View::Small => (230., 52., 4., 12.),
             View::Details => return Self { columns: 1, width: (room - 16.).max(0.), height: 30., gap: 0., edge: 8. },
         };
