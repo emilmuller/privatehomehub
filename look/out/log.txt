@@ -1,3 +1,5 @@
 21:04:20 began on 10.0.26100.0
 21:04:26 the desktop
 21:37:05 built hub-desktop: 101
+22:07:25 built hub-test-home: 0
+22:08:37 did 1-start.ps1: 0
