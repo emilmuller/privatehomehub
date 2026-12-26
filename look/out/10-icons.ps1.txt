@@ -27,3 +27,6 @@ No internet access (SystemTrayIcon)
 ‎12/‎26/‎2026 (SystemTrayIcon)
 1880-1908 Notifications No new notifications (Do not disturb on) (SystemTrayIcon)
 1908-1920 Show Desktop (SystemTrayIcon)
+nothing called All apps
+nothing called Show all
+closed: 
