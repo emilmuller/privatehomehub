@@ -26,6 +26,7 @@ fn shared(home: &OtherHome, new: &[&Received]) -> Nudge {
         says: Says { nothing: line("Another home shared something", ""), ..Says::openly(title, words) },
         open: Rc::new(move |cx| go_to(page, cx)),
         or: None,
+        thing: None,
     }
 }
 
@@ -92,6 +93,7 @@ impl Tell {
                 says: Says { nothing: line(nothing, ""), ..Says::openly(title, words) },
                 open: Rc::new(|cx| go_to(OTHER_HOMES.id, cx)),
                 or: None,
+                thing: None,
             })
         });
         for news in news.collect::<Vec<_>>() {
