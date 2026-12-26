@@ -57,6 +57,7 @@ mod secrecy;
 mod settings;
 mod show;
 mod spending;
+mod standing;
 mod standins;
 mod taken_back;
 mod tasks;

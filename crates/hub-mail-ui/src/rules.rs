@@ -6,12 +6,15 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, SharedString, Task, Window, div, px};
 use hub_app::{
-    Account, AskHub, HomeAssistant, Loaded, did_not_work, failure, gone, on_change, online,
+    Account, AskHub, HomeAssistant, Loaded, Standing, StandingKind, StandingState, ThereFor, did_not_work, failure,
+    gone, on_change, online,
     words::{ago, capital, many},
 };
 use hub_client::{
     Session,
-    protocol::mail::{Change, Fits, FolderRole, Kind, MAIL, NewRule, Party, Rule, RuleDetails, TriedRule},
+    protocol::mail::{
+        Change, Fits, FolderRole, Kind, Label, MAIL, Mailbox, NewRule, Party, Rule, RuleDetails, TriedRule,
+    },
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Choice, Field, FormGroup, Icon, Link, Notice, Picked, StyledText, Tone,
@@ -23,8 +26,42 @@ use uuid::Uuid;
 
 use crate::{labels, post::Post, settings, signs::one_of_a_few};
 
+const FILTER: Icon = Icon::Named("filter");
+
 /// How long somebody has to stop typing until the hub looks for what fits.
 const PAUSE: Duration = Duration::from_millis(350);
+
+/// The rules for the page of the wiki with everything that somebody told their assistant.
+pub const STANDING: StandingKind = StandingKind {
+    name: "Mail rules",
+    about: "Rules that you or your assistant created for new emails.",
+    none: "No mail rules",
+    topics: &[MAIL],
+    fetch: |session| {
+        Box::pin(async move {
+            let known = (session.mail_rules(), session.mailboxes(), session.mail_labels());
+            let (rules, mailboxes, labels) = futures::try_join!(known.0, known.1, known.2)?;
+            let standing = |rule: &Rule| Standing {
+                id: rule.id,
+                icon: FILTER,
+                title: capital(&rule.details.fits.in_words()),
+                about: does(rule, &mailboxes, &labels),
+                state: if rule.details.is_on && !rule.is_paused { StandingState::On } else { StandingState::Paused },
+                there_for: rule.task.map(ThereFor::Standing),
+            };
+            // Whom somebody has blocked is no rule to them.
+            Ok(rules.iter().filter(|rule| rule.details.blocks().is_none()).map(standing).collect())
+        })
+    },
+    open: |_, cx| settings::Topic::Rules.open(cx),
+    open_all: |cx| settings::Topic::Rules.open(cx),
+};
+
+/// What it does with an email, such as `Archive, label “Receipts”`.
+fn does(rule: &Rule, mailboxes: &[Mailbox], labels: &[Label]) -> String {
+    let each: Vec<String> = rule.details.changes.iter().map(|change| mail::does(*change, mailboxes, labels)).collect();
+    capital(&each.join(", "))
+}
 
 pub struct Rules {
     post: Entity<Post>,
@@ -104,10 +141,9 @@ impl Rules {
             about += &format!(". Only {}", mailbox.address);
         }
         let mailboxes = post.mailboxes.ready().map(Vec::as_slice).unwrap_or_default();
-        let does: Vec<String> =
-            rule.details.changes.iter().map(|change| mail::does(*change, mailboxes, &post.labels)).collect();
+        let does = does(rule, mailboxes, &post.labels);
         let title = capital(&rule.details.fits.in_words());
-        let icon = if rule.details.fits.about.is_empty() { Icon::Named("filter") } else { Icon::Assistant };
+        let icon = if rule.details.fits.about.is_empty() { FILTER } else { Icon::Assistant };
         let c = cx.style().colors.clone();
         let front = icon.size(px(20.)).text_color(if rule.details.is_on { c.accent_text } else { c.text_disabled });
         let (this, id) = (cx.weak_entity(), rule.id);
@@ -122,7 +158,7 @@ impl Rules {
                 0 => RuleForm::change(&known, window, cx),
                 _ => drop(this.update(cx, |this, cx| this.remove(known.clone(), cx))),
             });
-        let words = format!("{}. {about}", capital(&does.join(", ")));
+        let words = format!("{does}. {about}");
         row(front, title, words, vec![on.into_any_element(), more.into_any_element()], index == 0, cx)
             .into_any_element()
     }
@@ -157,7 +193,7 @@ impl Render for Rules {
         let page = div().flex().flex_col().gap(px(16.));
         let page = match rules.is_empty() {
             true => {
-                let empty = empty_page(Icon::Named("filter"), "No rules", words, cx);
+                let empty = empty_page(FILTER, "No rules", words, cx);
                 page.child(empty.child(div().mt(px(16.)).child(new)))
             }
             false => {
