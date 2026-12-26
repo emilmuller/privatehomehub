@@ -63,11 +63,20 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
+- `--friends --fork` lets this second home run a changed version, with features that the first one doesn't have. Use it to see how the app shows them.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
 - `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
 - With `HOMEHUB_SIGN_IN=bob:123` the app signs in to the test home automatically and leaves the accounts of the real app unchanged.
 
 To add sample data for a feature, add a module to `crates/hub-test-home`.
+
+## Your own version
+
+You can change the hub and stay connected with homes that run another version. [The protocol between homes](docs/between-homes.md) says how to add something so that nothing breaks on either side. To check a running hub, create an invitation in the app under *People > All homes* and run:
+
+```
+cargo run -p hub-conformance -- 'homehub://home/…'
+```
 
 ## Features
 
