@@ -15,6 +15,7 @@ mod rim;
 
 use std::{
     cell::{OnceCell, RefCell},
+    cmp::Ordering,
     rc::{Rc, Weak},
 };
 
@@ -29,7 +30,7 @@ use windows::{
         },
     },
     Win32::{
-        Foundation::{HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Direct2D::D2D1CreateDevice,
             Direct3D::D3D_DRIVER_TYPE_HARDWARE,
@@ -38,6 +39,7 @@ use windows::{
             Dxgi::IDXGIDevice,
             Gdi::ClientToScreen,
         },
+        System::Threading::GetCurrentProcessId,
         System::WinRT::{
             Composition::ICompositorDesktopInterop, CreateDispatcherQueueController, DQTAT_COM_NONE,
             DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
@@ -47,14 +49,15 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, GetClientRect, GetDesktopWindow,
-                GetSystemMetrics, GetWindow, GetWindowRect, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOMOVE, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_DISPLAYCHANGE,
-                WM_NCDESTROY, WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
+                EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GW_HWNDNEXT, GetClientRect, GetDesktopWindow, GetPropW,
+                GetSystemMetrics, GetTopWindow, GetWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+                RemovePropW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOMOVE,
+                SWP_NOZORDER, SetPropW, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WM_DISPLAYCHANGE, WM_NCDESTROY,
+                WM_WINDOWPOSCHANGED, WM_WINDOWPOSCHANGING,
             },
         },
     },
-    core::{Error, HSTRING, Interface, Result},
+    core::{Error, HSTRING, Interface, PCWSTR, Result, w},
 };
 use windows_numerics::{Vector2, Vector3};
 
@@ -87,6 +90,10 @@ pub struct ScreenGlass(Rc<RefCell<Pane>>);
 impl ScreenGlass {
     /// Has to be called on the thread of the window, and nothing else may put visuals below what the window draws.
     pub fn new(window: HWND, look: Look) -> Result<Self> {
+        // SAFETY: a window can hold a number under any name.
+        unsafe { SetPropW(window, IS_GLASS, Some(HANDLE(std::ptr::dangling_mut())))? };
+        // Whoever is behind it has to know before it can look at them.
+        look_again();
         let pane = Rc::new(RefCell::new(Pane::new(window, look)?));
         // SAFETY: the pane lives until the window forgets about it, which happens in `drop`.
         unsafe { SetWindowSubclass(window, Some(listen), SUBCLASS, Rc::as_ptr(&pane) as usize).ok()? };
@@ -106,6 +113,8 @@ impl Drop for ScreenGlass {
         crate::set_radius(window.0 as isize, 0.);
         // SAFETY: takes away what `new` has added. It may have gone with the window already.
         let _ = unsafe { RemoveWindowSubclass(window, Some(listen), SUBCLASS) };
+        // SAFETY: the same.
+        let _ = unsafe { RemovePropW(window, IS_GLASS) };
         PANES.with_borrow_mut(|panes| {
             panes.retain(|pane| pane.upgrade().is_some_and(|pane| !Rc::ptr_eq(&pane, &self.0)))
         });
@@ -189,7 +198,7 @@ impl Pane {
         let root = shared.compositor.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
         target.SetRoot(&root)?;
-        let others = Others::new(window, &shared.device, screens(), in_front_of(window))?;
+        let others = Others::new(&shared.device, screens(), hidden_from(window, &in_order()))?;
         let mut pane = Self { window, look, shared, others, layers: None, root, _target: target };
         pane.build(look)?;
         Ok(pane)
@@ -223,8 +232,9 @@ impl Pane {
         unsafe { self.shared.device.Commit() }
     }
 
-    fn look_again(&mut self) -> Result<()> {
-        if self.others.show(screens(), in_front_of(self.window))? {
+    /// Shows everything without these windows.
+    fn leave_out(&mut self, windows: Vec<HWND>) -> Result<()> {
+        if self.others.show(screens(), windows)? {
             // SAFETY: there is nothing to it.
             unsafe { self.shared.device.Commit()? };
         }
@@ -473,15 +483,72 @@ fn place_of(window: HWND) -> POINT {
     at
 }
 
-/// The window itself and all that are in front of it. Nobody sees those through it, and next to them they would shine
-/// through as if they were behind it.
-fn in_front_of(window: HWND) -> Vec<HWND> {
-    const MOST: usize = 256;
+/// A window on the desktop.
+#[derive(Clone, Copy)]
+struct Other {
+    window: HWND,
+    is_visible: bool,
+    /// Whether it is glass, too, and whether another program has made it.
+    is_glass: bool,
+    is_foreign: bool,
+}
+
+/// What a window made of glass says about itself, so that other programs of ours know as well.
+const IS_GLASS: PCWSTR = w!("hub-glass");
+
+/// All windows on the desktop from the front to the back.
+fn in_order() -> Vec<Other> {
+    const MOST: usize = 4096;
     // SAFETY: only asks. The order can change in between, so this ends after a while in any case.
-    let next = |window: &HWND| unsafe { GetWindow(*window, GW_HWNDPREV) }.ok();
-    let in_front = std::iter::successors(next(&window), next).take(MOST);
-    // SAFETY: only asks.
-    std::iter::once(window).chain(in_front.filter(|window| unsafe { IsWindowVisible(*window) }.as_bool())).collect()
+    let first = unsafe { GetTopWindow(None) }.ok();
+    let next = |window: &HWND| unsafe { GetWindow(*window, GW_HWNDNEXT) }.ok();
+    let windows = std::iter::successors(first, next).take(MOST);
+    // SAFETY: all of these only ask, and say no if the window is gone.
+    let look = |window| unsafe {
+        let mut process = 0;
+        GetWindowThreadProcessId(window, Some(&mut process));
+        Other {
+            window,
+            is_visible: IsWindowVisible(window).as_bool(),
+            is_glass: !GetPropW(window, IS_GLASS).is_invalid(),
+            is_foreign: process != GetCurrentProcessId(),
+        }
+    };
+    windows.map(look).collect()
+}
+
+/// What the glass of a window doesn't show: itself and all that are in front of it. Nobody sees those through it, and next
+/// to them they would shine through as if they were behind it.
+///
+/// Two panes must never show each other, because that would have no end. In this program all of them hear about a new order
+/// at the same time, see [`look_again`], but another program can be a moment late. So its glass is left out everywhere.
+fn hidden_from(window: HWND, all: &[Other]) -> Vec<HWND> {
+    let place = all.iter().position(|other| other.window == window).unwrap_or(0);
+    let is_hidden = |(at, other): &(usize, &Other)| match at.cmp(&place) {
+        Ordering::Less => other.is_visible || other.is_glass,
+        Ordering::Equal => false,
+        Ordering::Greater => other.is_glass && other.is_foreign,
+    };
+    let hidden = all.iter().enumerate().filter(is_hidden).map(|(_, other)| other.window);
+    std::iter::once(window).chain(hidden).collect()
+}
+
+/// Has to happen when windows have changed their order, or there are others. First each pane leaves out more, and only then
+/// less, so that never two of them show each other.
+fn look_again() {
+    let panes: Vec<_> = PANES.with_borrow(|panes| panes.iter().filter_map(Weak::upgrade).collect());
+    let all = in_order();
+    for is_first in [true, false] {
+        for pane in &panes {
+            let Ok(mut pane) = pane.try_borrow_mut() else { continue };
+            let mut hidden = hidden_from(pane.window, &all);
+            if is_first {
+                let before = pane.others.without.iter().filter(|window| !hidden.contains(window));
+                hidden.extend(before.copied().collect::<Vec<_>>());
+            }
+            let _ = pane.leave_out(hidden);
+        }
+    }
 }
 
 const SUBCLASS: usize = 0x676c_6173;
@@ -503,14 +570,17 @@ unsafe extern "system" fn listen(window: HWND, message: u32, a: WPARAM, b: LPARA
             let at = place_of(window);
             pane.fit(POINT { x: at.x + wanted.x - now.left, y: at.y + wanted.y - now.top })
         }),
-        WM_WINDOWPOSCHANGED => pane.try_borrow_mut().map_or(Ok(()), |mut pane| {
-            pane.fit(place_of(window))?;
-            pane.look_again()
-        }),
-        WM_DISPLAYCHANGE => pane.try_borrow_mut().map_or(Ok(()), |mut pane| {
-            pane.look_again()?;
-            pane.fit(place_of(window))
-        }),
+        WM_WINDOWPOSCHANGED => {
+            // SAFETY: that is what comes with this message.
+            if !unsafe { &*(b.0 as *const WINDOWPOS) }.flags.contains(SWP_NOZORDER) {
+                look_again();
+            }
+            pane.try_borrow().map_or(Ok(()), |pane| pane.fit(place_of(window)))
+        }
+        WM_DISPLAYCHANGE => {
+            look_again();
+            pane.try_borrow().map_or(Ok(()), |pane| pane.fit(place_of(window)))
+        }
         // SAFETY: takes away what `ScreenGlass::new` has added.
         WM_NCDESTROY => unsafe { RemoveWindowSubclass(window, Some(listen), SUBCLASS) }.ok(),
         _ => Ok(()),
@@ -530,10 +600,5 @@ unsafe extern "system" fn on_other_order(_: HWINEVENTHOOK, event: u32, of: HWND,
     if event == EVENT_OBJECT_REORDER && of != unsafe { GetDesktopWindow() } {
         return;
     }
-    let panes: Vec<_> = PANES.with_borrow(|panes| panes.iter().filter_map(Weak::upgrade).collect());
-    for pane in panes {
-        if let Ok(mut pane) = pane.try_borrow_mut() {
-            let _ = pane.look_again();
-        }
-    }
+    look_again();
 }

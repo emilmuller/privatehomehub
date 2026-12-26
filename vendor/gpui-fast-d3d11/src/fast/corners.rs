@@ -22,6 +22,9 @@ impl Corners {
         // SAFETY: all of these belong to the window that is drawn, and nobody else uses them now.
         unsafe {
             let clip = composition.comp_device.CreateRectangleClip()?;
+            // Without a side it would begin far outside of the window, and its corners would be there, too.
+            clip.SetLeft2(0.0)?;
+            clip.SetTop2(0.0)?;
             clip.SetRight2(width as f32)?;
             clip.SetBottom2(height as f32)?;
             clip.SetTopLeftRadiusX2(radius)?;

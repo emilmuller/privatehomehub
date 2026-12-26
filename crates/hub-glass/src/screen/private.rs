@@ -17,6 +17,7 @@ use windows::{
             Dwm::DwmUnregisterThumbnail,
         },
         System::LibraryLoader::{GetProcAddress, LoadLibraryW},
+        UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP},
     },
     core::{BOOL, Error, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCSTR, Result, interface, s, w},
 };
@@ -56,15 +57,17 @@ type Update =
 /// Everything on the screen without some windows, as something that can be put into a window.
 pub struct Others {
     pub visual: Visual,
+    /// Who has asked Windows for it.
+    _asking: Asking,
     thumbnail: isize,
     update: Update,
     area: RECT,
-    without: Vec<HWND>,
+    pub without: Vec<HWND>,
 }
 
 impl Others {
     /// `area` is what is seen of the screen.
-    pub fn new(window: HWND, device: &IDCompositionDesktopDevice, area: RECT, without: Vec<HWND>) -> Result<Self> {
+    pub fn new(device: &IDCompositionDesktopDevice, area: RECT, without: Vec<HWND>) -> Result<Self> {
         // DwmpCreateSharedMultiWindowVisual and DwmpUpdateSharedMultiWindowVisual, which have only numbers.
         // SAFETY: this is how both look since the first Windows 11, and nobody comes here on anything older.
         let (create, update) = unsafe {
@@ -72,18 +75,18 @@ impl Others {
             let create = std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(numbered(library, 163)?);
             (create, std::mem::transmute::<unsafe extern "system" fn() -> isize, Update>(numbered(library, 164)?))
         };
-        allow(window)?;
+        let asking = Asking::new()?;
         let (mut seen, mut thumbnail) = (std::ptr::null_mut(), 0);
         // SAFETY: both the window and the device live during the calls, and the visual that comes is ours.
         let visual = unsafe {
-            create(window, device.as_raw(), &mut seen, &mut thumbnail).ok()?;
+            create(asking.0, device.as_raw(), &mut seen, &mut thumbnail).ok()?;
             let seen = IDCompositionVisual2::from_raw(seen);
             // Only a visual that this device has made can be asked for its size.
             let around = device.CreateVisual()?;
             around.AddVisual(&seen, true, None)?;
             around.cast::<Visual>()?
         };
-        let others = Self { visual, thumbnail, update, area, without };
+        let others = Self { visual, _asking: asking, thumbnail, update, area, without };
         others.tell()?;
         Ok(others)
     }
@@ -120,8 +123,30 @@ unsafe fn numbered(library: HMODULE, number: usize) -> Result<unsafe extern "sys
     unsafe { GetProcAddress(library, PCSTR(number as *const u8)) }.ok_or_else(|| Error::from(E_NOTIMPL))
 }
 
-/// Windows shows others only to a window that says it wants that.
-fn allow(window: HWND) -> Result<()> {
+/// A window that nobody ever sees. Windows shows others only to a window that is left out of such pictures itself. If that
+/// was the glass window, no other glass could show it.
+struct Asking(HWND);
+
+impl Asking {
+    fn new() -> Result<Self> {
+        let (class, name) = (w!("Static"), w!("Glass"));
+        let extra = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        // SAFETY: makes a window of a class that Windows brings along. It goes when this is dropped.
+        let window = unsafe { CreateWindowExW(extra, class, name, WS_POPUP, 0, 0, 1, 1, None, None, None, None)? };
+        let asking = Self(window);
+        leave_out(window)?;
+        Ok(asking)
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        // SAFETY: it belongs to this thread, where its glass lives as well.
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+fn leave_out(window: HWND) -> Result<()> {
     #[repr(C)]
     struct Data {
         what: u32,
