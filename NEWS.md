@@ -15,7 +15,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Set a mailbox to “Works freely” for that, in Mail under Autonomy.
 - The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time your hub repeats the steps, so you only enter a password or code, approve in your app or use a passkey. Choose in Settings what it can do on each website, and which AI model reads it.
 - The assistant notes how a website works after it has used it, so it finds its way faster next time. Your hub checks that these notes contain nothing about you.
-- Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost.
+- Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost. Helpers use the model of the chat unless you name another one. To let a strong model plan and check while cheaper ones do the reading, add the skill “Orchestrator”.
 - Connectors: let your assistant use other services, such as Notion or Todoist. Add a service by its name or a link in Settings > Connections, sign in to it, and choose what the assistant can do there without asking. Every service with an MCP server works.
 - Add skills from others: choose “Add skill” in Wiki > Instructions, then paste a link or choose a file. You see every word and every file before you add it. Skills are pages in your wiki, where you can change them. Instructions such as CLAUDE.md work too.
 - In a code project, the assistant follows the instructions that are in the folder for other AI apps too, such as CLAUDE.md, AGENTS.md, Copilot instructions and skills.
@@ -23,8 +23,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Choose how hard the assistant thinks, from Low to Max, in the menu with the models.
 - See which AI model the assistant uses and switch it right there: for a group chat, a task, your suggestions, mail, photos and the wiki. In a group chat, everyone sees who switched and where messages are sent.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
+- Share with any groups and people together, such as “Football, Parents and Emma”. The app shows by name who can see it in the end, and people who join one of the groups later can see it too.
 - Everything shows who can see it. The assistant asks before you share something with more people than it seems meant for, and Settings > Privacy shows what the owner of the hub can and can't see.
 - One place for everything you have to do: what the assistant finds in your email, letters and messages goes on your list in To-do, you can add tasks from photos, files, events and messages, and a checkmark counts everywhere.
+- Photos, videos, email attachments and pictures from chats open in a window of their own, with all the others from the same place next to them. Close it, and you're back where you were.
 - Photos organized into albums automatically. AI only looks at your photos if you allow it, or if it runs at home.
 - Add-ons: send a copy of a page you built to another home, without your data. Whoever gets it sees what it can access and can try it before adding it.
 - Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it or send it to a friend's home.

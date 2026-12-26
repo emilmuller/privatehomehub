@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Plan a big job, give the reading and the routine parts to helpers on a cheaper model, and check their work. Use it when someone asks for helpers or cheaper models, or when hundreds of texts or files have to be read completely.
+description: Cheaper helpers read, the main model plans and checks. Use it when someone asks for helpers or cheaper models, or when hundreds of texts or files have to be read completely.
 metadata:
   version: "1"
 ---

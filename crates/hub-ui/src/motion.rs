@@ -263,17 +263,6 @@ pub trait Appears: IntoElement + 'static {
         posed(id, self).goes(Pose::AWAY, MENU_GOES)
     }
 
-    /// For something as large as the window, such as a photo: comes out of the small picture that was clicked, and goes
-    /// back into it. Without one it fades.
-    fn zooms_out_of(self, picture: Opener, id: impl Into<ElementId>, window: &Window) -> Posed {
-        let posed = posed(id, self);
-        let Some(picture) = picture.bounds else {
-            return posed.comes(Pose::AWAY, PHOTO_OPENS).goes(Pose::AWAY, PHOTO_CLOSES);
-        };
-        let small = Pose::AWAY.scaled((picture.size.width / window.viewport_size().width).min(1.));
-        posed.comes(small, PHOTO_OPENS).goes(small, PHOTO_CLOSES).out_of(picture)
-    }
-
     /// Gets a little larger while somebody presses it, as everything does that floats on glass of its own.
     fn swells(self, id: impl Into<ElementId>) -> Posed {
         posed(id, self).swells_when_pressed(SWELLS, PRESSED)

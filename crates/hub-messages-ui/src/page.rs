@@ -28,7 +28,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    MESSAGES,
+    MESSAGES, album,
     assistants::ai_face,
     chats::Chats,
     composer::Composer,
@@ -935,8 +935,8 @@ pub fn thing(chat: &str, cx: &mut App) -> Option<Thing> {
         let page = move |window: &mut Window, cx: &mut App| Messages::back_to(Some(spot), window, cx);
         return Some(MESSAGES.thing_at(whole(Some(spot)), page));
     }
-    if let Some(old) = old::thing(chat, cx) {
-        return Some(old);
+    if let Some(thing) = album::thing(chat, cx).or_else(|| old::thing(chat, cx)) {
+        return Some(thing);
     }
     Some(thing_of(chat.parse().ok()?, cx))
 }

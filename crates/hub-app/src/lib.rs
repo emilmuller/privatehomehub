@@ -72,6 +72,7 @@ mod online;
 pub mod open;
 mod own;
 pub mod passkeys;
+mod people_and_groups;
 mod place_search;
 mod reference;
 mod relation;
@@ -91,13 +92,13 @@ mod who;
 mod windows;
 pub mod words;
 
-pub use access::{AccessChip, Fact, stands, you_and};
+pub use access::{AccessChip, Fact, stands};
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
-    Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
-    seen_by_whom, things_for, who_can_see,
+    Circles, audiences, faces, name_of_chosen, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members,
+    seen_by_picture, seen_by_whom, things_for, who_can_see,
 };
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
@@ -140,6 +141,7 @@ pub use online::{
     AskHub, Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
 };
 pub use own::{copies_of, folder_of, forget_account, own_folder};
+pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation};
@@ -158,17 +160,19 @@ pub use to_dos::{
     TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
 };
 pub use told::Told;
-pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, say_here, undo, went_wrong};
-pub use visible::{ForOthers, ask_for_whom, choose_people, for_whom, seen_by_option, visible_to, visible_to_others};
+pub use undo::{
+    can_restore, can_undo, did_not_work, gone, gone_and, is_anything_done, keep_clear, say_here, undo, went_wrong,
+};
+pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
-    InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
-    count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame, frame_on, gather,
-    had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy, keep_windows_for_later, known_place,
-    new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame,
-    remember_window, reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in,
-    stay_on_top, tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets,
-    window_used_last,
+    Asks, InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, close_window,
+    connection_line, count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame,
+    frame_on, gather, had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy,
+    keep_windows_for_later, known_place, new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set,
+    own_section, own_window, plain_frame, remember_window, reopen_windows, save_window_set, save_windows, show,
+    show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place,
+    when_none_is_left, window_count, window_sets, window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};

@@ -18,6 +18,7 @@ hub-player.workspace = true
 hub-soundtrack.workspace = true
 hub-talk-ui.workspace = true
 hub-ui.workspace = true
+hub-viewer-ui.workspace = true
 hub-views.workspace = true
 image.workspace = true
 jiff.workspace = true

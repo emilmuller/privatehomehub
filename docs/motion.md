@@ -48,7 +48,7 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 | Sheet | Fades in and moves down a little, 250 ms | Fades out, 260 ms, evenly | |
 | Alert on a window | Fades in and grows from 0.9 of its size, 250 ms | Fades out, 200 ms | `alerts` |
 | The window behind a sheet or an alert | Gets darker by a fifth, 250 ms, evenly | The same back | `DIMS` |
-| Photo | Grows out of its small picture, 250 ms, slower at the end | Goes back into it, 230 ms, curve 0.42 0 0.58 1 | `zooms_out_of` |
+| Preview with the space key | Grows out of its small picture, 250 ms, slower at the end | Goes back into it, 230 ms, curve 0.42 0 0.58 1 | `PHOTO_OPENS`, `PHOTO_CLOSES` |
 | Tooltip | At once, after 1.5 s | After 0.6 s, fades for 400 ms. With a press at once | `TOOLTIPS` |
 | Tooltip of the next button, while the last one is there | At once, after 350 ms, and the last one is there until then | | `TOOLTIPS` |
 
