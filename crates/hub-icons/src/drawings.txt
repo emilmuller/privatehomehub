@@ -4,33 +4,56 @@
 #   marks paint sizes form places
 #
 # Shapes in ink and accent are the icon in lines, which every icon has. Shapes in one of the colors below are the same icon
-# painted, for things that are also shown large.
+# painted, for things that are also shown large. "on green" is the tile that a thing has as the icon of an app. What comes
+# after it lies on that tile, whose edges are those of the grid. Without anything there, the painted version turns to glass.
 #
 # marks:  ^ in front, with a shadow or a gap   ! filled   * holds the rest and gets a breath of the accent color
-# paint:  ink and accent for lines, or one of the colors below
+# paint:  ink and accent for lines, or one of the colors below. On a tile also glass, mist and pane, which let more and
+#         more of what is behind them through, and hole, where the tile shows
 # sizes:  @20 only from 20 pixels on, @-20 only below, w1.32 the width of a colored line
 # forms:  line and shape x,y~round ...   rect x,y x,y round   circle x,y radius   arc x,y radius from to
 #         curve and blob x,y and then three points for each curve   spark x,y radius   gear x,y radius teeth
 #         rays x,y from to count
 #
-# To see them: cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 home calendar
+# To see them: cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 home calendar --app default
 
 # Colors go from the top left to the bottom right. The thing itself is blue, what is behind or beside it is sky, and small
 # parts are deep. Frames and metal are grey. Amber is light, warmth and a warning, red is love and danger, and green is
-# done and growing. Nothing else gets a color.
-= blue #439cf0 #1162c6
-= deep #216cc2 #133f84
-= sky #b5dcfd #70b6f3
-= ice #eef6fe #c2dcf6
+# done and growing. Nothing else gets a color. Pink and land are only for tiles.
+= blue #3fa9ff #0a6ff2
+= deep #1a78e0 #0b479f
+= sky #b4dfff #6dbcff
+= ice #f1f7ff #cfe3fb
 = white #ffffff #f1f7fd
-= slate #93a1b5 #56657d
-= steel #e6ebf2 #b4c0d0
-= coal #5f6f88 #35435a
-= amber #ffcf5c #f2a01f
-= red #f0635f #c22a35
-= green #3fb984 #13805a
-# Only in the icon of the app, where the light from the door has to stand out from it.
-= gate #86c8f9 #4a9eed
+= slate #a3a5ad #6b6d76
+= steel #eeeef2 #bfc1c9
+= coal #63656d #37393f
+= amber #ffd54a #ff9f0a
+= red #ff6961 #ed2939
+= green #5de36c #1fbf4a
+= pink #ff7d9b #fb2f5d
+= land #d5f2c4 #b3e29b
+
+# The tiles of apps, from the top to the bottom: the colors of macOS by the names that Apple has for them, as light as its
+# icons are above and as deep as they are below.
+~ red #ff6961 #ed2939
+~ orange #ffa552 #f77a0c
+~ yellow #ffd83d #f9b400
+~ green #5de36c #1fbf4a
+~ mint #3fe0ca #00b09f
+~ teal #35d3dd #00a5b5
+~ cyan #45d5fa #00a7dc
+~ blue #3fa9ff #0a6ff2
+~ indigo #8a80ff #5144e0
+~ purple #dc68ee #ab22c8
+~ pink #ff6d8d #f4214f
+~ brown #c69c7c #93684a
+~ gray #a6a7ab #76777d
+~ black #46474c #17181b
+~ white #ffffff #ebebef
+# For the sky by day, and for the light in the dark.
+~ day #64bfff #2482f2
+~ night #6a55f5 #1f1a72
 
 # ---------------------------------------------------------------- places of the app
 
@@ -40,6 +63,10 @@ home: house warehouse
   blue shape 4,10.5 12,3.5 20,10.5 20,21~1.6 4,21~1.6
   white shape 9.5,21 9.5,14~0.7 14.5,14~0.7 14.5,21
   ^deep w2 line 2.6,11.4 12,3~0.8 21.4,11.4
+  on blue
+  mist shape 6.2,10 12,5 17.8,10 17.8,19~1.8 6.2,19~1.8
+  ^glass w2 line 4.2,11.3 12,4.8~0.9 19.8,11.3
+  hole shape 10.2,19.4 10.2,14~0.8 13.8,14~0.8 13.8,19.4
 homes: neighbors neighbours village neighborhood
   ink line 12.5,6.5 16.5,3.3~1 22,8 22,17~2 19,17
   *ink shape 2,12.8 8.75,7.3~1 15.5,12.8 15.5,21~2 2,21~2
@@ -49,6 +76,11 @@ homes: neighbors neighbours village neighborhood
   ^blue shape 2.5,13 9,7.4 15.5,13 15.5,21.5~1.4 2.5,21.5~1.4
   white shape 7,21.5 7,16.4~0.6 11,16.4~0.6 11,21.5
   ^deep w1.9 line 1.4,13.8 9,7~0.7 16.6,13.8
+  on teal
+  pane shape 11.4,9 15.6,5.4~0.6 20.4,9.6 20.4,16.4~1.4 11.4,16.4~1.4
+  ^mist shape 4.8,12.4 9.6,8.2 14.4,12.4 14.4,19~1.5 4.8,19~1.5
+  ^glass w1.8 line 3.4,13.2 9.6,7.8~0.8 15.8,13.2
+  hole shape 8.2,19.4 8.2,15.4~0.7 11,15.4~0.7 11,19.4
 messages: messages-square chat chats
   ink line 8,5 8,3~2.2 21.5,3~2.2 21.5,13.5~2.2 19,13.5
   *ink shape 2.5,8~2.2 16,8~2.2 16,17.5~2.2 9.5,17.5 5.5,21.3~0.5 5.5,17.5 2.5,17.5~2.2
@@ -57,6 +89,11 @@ messages: messages-square chat chats
   ^blue shape 2,7~3 17,7~3 17,18~3 10,18 5.5,22~0.7 5.5,18 2,18~3
   white w1.4 line 6,11 13,11
   white w1.4 line 6,14.5 10,14.5
+  on green
+  pane shape 9.5,4.6~3 20,4.6~3 20,13~3 19,13 19,16.4~0.5 15.6,13 9.5,13~3
+  ^mist shape 4,8.2~3.3 15.8,8.2~3.3 15.8,16.6~3.3 10,16.6 6.4,20~0.6 6.4,16.6 4,16.6~3.3
+  hole @40 w1.1 line 7.2,11.2 12.6,11.2
+  hole @40 w1.1 line 7.2,13.7 10.6,13.7
 live-photo: moving-photo
   ink arc 12,12 9.3 0 180
   ink arc 12,12 9.3 180 360
@@ -68,6 +105,7 @@ live-photo: moving-photo
   blue w1.9 arc 12,12 6 0 180
   blue w1.9 arc 12,12 6 180 360
   deep circle 12,12 2.6
+  on pink
 comment: message message-circle message-square speech
   *ink shape 3,4~2.8 21,4~2.8 21,17~2.8 12,17 7.5,21~0.5 7.5,17 3,17~2.8
   accent line 7.5,8.5 16.5,8.5
@@ -75,6 +113,7 @@ comment: message message-circle message-square speech
   blue shape 2,3~4 22,3~4 22,17~4 11.5,17 6.5,21.5~0.8 6.5,17 2,17~4
   white w1.5 line 7,8 17,8
   white w1.5 line 7,12 13,12
+  on green
 assistant: ai bot brain
   *ink spark 14.4,12.4 8.6
   !accent spark 5,5 3.8
@@ -82,6 +121,10 @@ assistant: ai bot brain
   blue spark 14.3,12.4 9.6
   amber spark 4.7,4.8 4.5
   sky spark 4.9,19.8 3.8
+  on night
+  glass spark 13.6,12.4 7.4
+  amber spark 6.4,6.8 3.3
+  sky spark 6.5,17.9 2.8
 calendar: calendar-days calendar-check calendar-clock event date
   *ink rect 3.5,4.5 20.5,20.5 2.5
   ink line 8,2.5 8,6
@@ -94,6 +137,16 @@ calendar: calendar-days calendar-check calendar-clock event date
   blue circle 16.5,13 1.2
   blue circle 7.5,17 1.2
   blue circle 12,17 1.2
+  on red
+  pane shape 4.8,10 4.8,5.6~2.8 19.2,5.6~2.8 19.2,10
+  glass shape 4.8,9.4 19.2,9.4 19.2,19.2~2.8 4.8,19.2~2.8
+  glass w1.3 line 8.6,4.2 8.6,7
+  glass w1.3 line 15.4,4.2 15.4,7
+  hole circle 8.4,12.6 0.95
+  hole circle 12,12.6 0.95
+  hole circle 15.6,12.6 0.95
+  hole circle 8.4,16 0.95
+  hole circle 12,16 0.95
 posts: feed timeline wall
   *ink rect 3.5,3 20.5,21 2.5
   !ink circle 8,8 1.6
@@ -106,6 +159,16 @@ posts: feed timeline wall
   white w1.5 line 5.4,12 15.6,12
   white w1.5 line 5.4,15.6 9.6,15.6
   ^sky blob 17,22.5 13.6,20 11,17.8 11,15.1 11,13.2 12.4,12 14,12 15.3,12 16.4,12.6 17,13.7 17.6,12.6 18.7,12 20,12 21.6,12 23,13.2 23,15.1 23,17.8 20.4,20 17,22.5
+  on orange
+  pane rect 8,4.4 19.6,15.4 2.6
+  ^mist rect 4.4,7.4 16.4,19.6 2.6
+  hole @24 circle 7.9,11 1.5
+  hole @24 w1.2 line 10.8,11 13.4,11
+  hole @24 w1.2 line 7.2,14.2 13.6,14.2
+  hole @24 w1.2 line 7.2,16.8 11.2,16.8
+  hole @-24 w1.8 line 7.6,11.2 13.2,11.2
+  hole @-24 w1.2 line 7.4,14.4 13.4,14.4
+  hole @-24 w1.2 line 7.4,16.8 10.6,16.8
 photos: images gallery
   ink line 7,3 21,3~2.5 21,17
   *ink rect 3,7 17,21 2.5
@@ -115,6 +178,13 @@ photos: images gallery
   ^blue rect 2,6 18,22 2.4
   white circle 7,11 1.6
   sky shape 2,19 7,14.5~0.8 11,18 13,16~0.6 18,20.5 18,22~2.4 2,22~2.4
+  on pink
+  pane rect 7.6,4.4 19.8,16.4 2.6
+  ^mist rect 4.2,7.4 16.6,19.6 2.6
+  amber @24 circle 7.9,11.1 1.5
+  hole @24 shape 4.2,17.6 8.2,13.8~0.8 11,16.6 12.8,14.8~0.6 16.6,18.4 16.6,19.6~2.6 4.2,19.6~2.6
+  amber @-24 circle 8.2,11.4 2.2
+  hole @-24 shape 6.4,20 11.8,13.6~0.4 17.2,20
 picture: image photo file-image
   *ink rect 3,4 21,20 2.5
   !accent circle 8.3,9 1.6
@@ -122,6 +192,7 @@ picture: image photo file-image
   blue rect 2,3 22,21 2.4
   white circle 8,8.5 1.9
   sky shape 2,17.5 8,11.5~0.9 13,16.5 15.5,14~0.8 22,20 22,21~2.4 2,21~2.4
+  on pink
 album: library-big library photo-album
   *ink rect 4,3 20,21 2.5
   ink line 8,3 8,21
@@ -131,6 +202,7 @@ album: library-big library photo-album
   ^blue shape 7,2 21,2~1.8 21,22~1.8 7,22
   white w1.5 line 11,8 17,8
   white w1.5 line 11,12 15,12
+  on pink
 files: folders
   accent line 6.5,9 6.5,3~1.5 17.5,3~1.5 17.5,9
   *ink rect 3,9 21,20.5 2.5
@@ -138,16 +210,21 @@ files: folders
   ice rect 6,2 18,12 1.08
   deep shape 2,5~1.44 8.5,5~0.86 11,7.5~0.86 22,7.5~1.44 22,20~1.8 2,20~1.8
   ^blue shape 2,10~1.44 22,10~1.44 22,20~1.8 2,20~1.8
+  on blue
 file: document
   *ink shape 5,3~2.5 14,3 19,8 19,21~2.5 5,21~2.5
   accent line 13.5,3 13.5,8.5~1 19,8.5
   steel shape 4,1~1.58 14.5,1~0.4 20,6.5~0.4 20,23~1.58 4,23~1.58
   ^blue shape 14.5,1 20,6.5 14.5,6.5~1.01
+  on blue
 folder: folder-closed
   *ink shape 3,4.5~2.5 9,4.5~1 11.5,7.5~1 21,7.5~2.5 21,19.5~2.5 3,19.5~2.5
   accent line 3,11.5 21,11.5
   deep shape 2,4~1.44 8.5,4~0.86 11,6.5~0.86 22,6.5~1.44 22,20~1.8 2,20~1.8
   ^blue shape 2,9~1.44 22,9~1.44 22,20~1.8 2,20~1.8
+  on blue
+  pane shape 4,6.8~1.8 9,6.8~1 10.9,8.4~1 20,8.4~1.8 20,18.4~2 4,18.4~2
+  ^mist shape 4,10.8~1.6 20,10.8~1.6 20,18.4~2 4,18.4~2
 people: users family contacts users-round
   ink circle 9,7.5 3.8
   *ink shape 2.5,20.5~1 2.5,14.5~5 15.5,14.5~5 15.5,20.5~1
@@ -157,6 +234,11 @@ people: users family contacts users-round
   sky shape 11,20~1 11,12.5~6 23,12.5~6 23,20~1
   ^blue circle 8.5,7 4
   ^blue shape 1,21~1 1,12.5~7.5 16,12.5~7.5 16,21~1
+  on indigo
+  pane circle 15.9,8.6 2.7
+  pane shape 11,18.2~0.8 11,12.6~5 20.6,12.6~5 20.6,18.2~0.8
+  ^mist circle 9.2,8.2 3.4
+  ^mist shape 3.2,19~0.9 3.2,12.8~6 15.2,12.8~6 15.2,19~0.9
 group: friends chosen-people users-three
   accent circle 4.6,10.2 2.2
   accent circle 19.4,10.2 2.2
@@ -170,11 +252,13 @@ group: friends chosen-people users-three
   sky shape 15,20~1 15,13.6~4 23.5,13.6~4 23.5,20~1
   ^blue circle 12,6.6 3.9
   ^blue shape 5.2,21.5~1 5.2,12.2~6.8 18.8,12.2~6.8 18.8,21.5~1
+  on indigo
 person: user user-round circle-user contact
   *accent circle 12,7.5 4.3
   *ink shape 4,21~1.2 4,15~5.5 20,15~5.5 20,21~1.2
   blue circle 12,7 4.6
   ^blue shape 3,22~1 3,13.5~8 21,13.5~8 21,22~1
+  on indigo
 money: wallet purse
   ink line 5.5,6.5 16.5,3~1 16.5,6.5
   *ink rect 3,6.5 21,20 2.5
@@ -183,6 +267,7 @@ money: wallet purse
   ^blue rect 2,6 22,21 2.4
   ^deep shape 15,11~2 22,11 22,16 15,16~2
   white @20 circle 17.5,13.5 0.9
+  on green
 chores: list-checks list-todo checklist todo tasks clipboard-list clipboard-check
   *ink rect 4.5,4.5 19.5,21 2.5
   ^ink rect 9,2.5 15,6.5 1
@@ -193,6 +278,13 @@ chores: list-checks list-todo checklist todo tasks clipboard-list clipboard-chec
   white w1.5 line 13.5,10.8 17,10.8
   white w1.5 line 7,16.8 8.5,18.3~0.2 11,15.3
   white w1.5 line 13.5,16.8 17,16.8
+  on mint
+  glass @24 circle 7,7.4 2.3
+  hole @24 w1 line 6,7.5 6.8,8.3 8.1,6.6
+  glass @-24 w1.6 line 4.6,7.8 6.2,9.4 9,6
+  glass circle 7,16.6 2.3
+  glass w1.7 line 11.8,7.4 19,7.4
+  pane w1.7 line 11.8,16.6 19,16.6
 basket: shopping-basket shopping groceries
   ink line 8,9.5 11,3.5
   ink line 16,9.5 13,3.5
@@ -205,6 +297,7 @@ basket: shopping-basket shopping groceries
   white w1.4 line 8,13 8,17
   white w1.4 line 12,13 12,17
   white w1.4 line 16,13 16,17
+  on orange
 cart: shopping-cart trolley
   *ink line 6.4,7.5 21,7.5~1 19,15~1.3 8,15
   ink line 2.5,4 5.5,4~1 8,15
@@ -214,11 +307,16 @@ cart: shopping-cart trolley
   ^blue shape 5,6 22,6~1 19.7,14~1.4 6.7,14~1.4
   slate circle 9,20.3 1.7
   slate circle 17,20.3 1.7
+  on orange
 settings: cog gear settings-2
   *ink gear 12,12 9.8 8
   accent circle 12,12 3
   slate gear 12,12 11 8
   white circle 12,12 4
+  on gray
+  mist gear 12,12 8.2 8
+  hole circle 12,12 4.1
+  glass circle 12,12 2.2
 search-place: scan-search telescope
   *ink circle 10.5,10.5 7
   !accent circle 10.5,10.5 2.2
@@ -226,6 +324,7 @@ search-place: scan-search telescope
   sky circle 10,10 8
   ^white circle 10,10 5.2
   ^deep w2.82 line 16.5,16.5 20.7,20.7
+  on teal
 
 live-activities: activity-pill
   *ink rect 2.5,7.5 21.5,16.5 4.5
@@ -234,6 +333,7 @@ live-activities: activity-pill
   blue rect 1.5,6.5 22.5,17.5 5.5
   amber circle 7.2,12 2.7
   white w1.7 line 12.4,12 17.8,12
+  on black
 screen: layout-grid layout-dashboard dashboard panels
   *ink rect 3.5,3.5 10.5,12.5 1.5
   accent rect 14,3.5 20.5,8.5 1.5
@@ -243,17 +343,19 @@ screen: layout-grid layout-dashboard dashboard panels
   sky rect 13,2 22,8 1.6
   blue rect 13,10 22,22 1.6
   sky rect 2,15 11,22 1.6
+  on black
 
 # The app itself.
 homehub:
-  *ink shape 3,21~1.5 3,3~9 21,3~9 21,21~1.5
-  accent line 8.5,21 8.5,8.5~3.5 15.5,8.5~3.5 15.5,21
-  blue @-20 shape 1,23~1.5 1,1~11 23,1~11 23,23~1.5
-  ^gate @-20 shape 5,23 5,6~7 19,6~7 19,23
-  white @-20 shape 9,23 9,11~3 15,11~3 15,23
-  blue @20 shape 2,22~1.7 2,2~10 22,2~10 22,22~1.7
-  ^gate @20 shape 5.5,22 5.5,6~6.5 18.5,6~6.5 18.5,22
-  white @20 shape 9,22 9,11~3 15,11~3 15,22
+  *ink shape 4,10.6~1 12,3.8~1.4 20,10.6~1 20,20.5~2.5 4,20.5~2.5
+  !accent @20 blob 11.1,14.7 10.3,14.35 9.8,13.6 9.8,12.7 9.8,11.5 10.8,10.5 12,10.5 13.2,10.5 14.2,11.5 14.2,12.7 14.2,13.6 13.7,14.35 12.9,14.7 13.1,15.6 13.4,16.6 13.6,17.4 13.75,18 13.4,18.3 12.9,18.3 12.4,18.3 11.6,18.3 11.1,18.3 10.6,18.3 10.25,18 10.4,17.4 10.6,16.6 10.9,15.6 11.1,14.7
+  accent @-20 w2 line 12,12 12,16.5
+  blue shape 2.6,10.4~1.2 12,2.4~1.8 21.4,10.4~1.2 21.4,21.5~3 2.6,21.5~3
+  amber blob 11.1,14.7 10.3,14.35 9.8,13.6 9.8,12.7 9.8,11.5 10.8,10.5 12,10.5 13.2,10.5 14.2,11.5 14.2,12.7 14.2,13.6 13.7,14.35 12.9,14.7 13.1,15.6 13.4,16.6 13.6,17.4 13.75,18 13.4,18.3 12.9,18.3 12.4,18.3 11.6,18.3 11.1,18.3 10.6,18.3 10.25,18 10.4,17.4 10.6,16.6 10.9,15.6 11.1,14.7
+  on blue
+  pane shape 3.4,11.6~1 12,3.6~1.6 20.6,11.6~1 20.6,19.8~2.6 3.4,19.8~2.6
+  ^mist shape 6,12.6~0.8 12,7~1.2 18,12.6~0.8 18,19.8~1.6 6,19.8~1.6
+  amber blob 11.1,14.7 10.3,14.35 9.8,13.6 9.8,12.7 9.8,11.5 10.8,10.5 12,10.5 13.2,10.5 14.2,11.5 14.2,12.7 14.2,13.6 13.7,14.35 12.9,14.7 13.1,15.6 13.4,16.6 13.6,17.4 13.75,18 13.4,18.3 12.9,18.3 12.4,18.3 11.6,18.3 11.1,18.3 10.6,18.3 10.25,18 10.4,17.4 10.6,16.6 10.9,15.6 11.1,14.7
 
 # ---------------------------------------------------------------- state
 
@@ -264,11 +366,13 @@ info: circle-info badge-info
   blue circle 12,12 10
   white circle 12,7.5 1.4
   white w1.94 line 12,11.5 12,16.5
+  on blue
 success: circle-check circle-check-big badge-check
   *ink circle 12,12 9.3
   accent line 8,12.3 11,15.2~0.4 16.2,9.2
   green circle 12,12 10
   white w1.94 line 7.5,12.2 10.7,15.4~0.4 16.5,9
+  on green
 warning: triangle-alert alert-triangle
   *ink shape 12,3.5~2 21.7,20~2 2.3,20~2
   accent line 12,9.5 12,13.3
@@ -276,6 +380,7 @@ warning: triangle-alert alert-triangle
   amber shape 12,1~1.87 23.5,21.5~1.87 0.5,21.5~1.87
   coal w1.94 line 12,9 12,13.5
   coal circle 12,17.3 1.4
+  on orange
 error: circle-x circle-alert octagon-alert
   *ink circle 12,12 9.3
   accent line 9,9 15,15
@@ -283,11 +388,13 @@ error: circle-x circle-alert octagon-alert
   red circle 12,12 10
   white w1.94 line 8.5,8.5 15.5,15.5
   white w1.94 line 15.5,8.5 8.5,15.5
+  on red
 bell: bell-ring notification alarm-bell
   *ink shape 3.8,17~1 6,13.5 6,3.5~6 18,3.5~6 18,13.5 20.2,17~1
   accent line 10,20.7 14,20.7
   deep circle 12,20 2.1
   ^blue blob 12,2 16,2 18.5,5 18.5,9 18.5,13 20,14.5 21,16.5 21.6,17.8 21,18.5 20,18.5 14,18.5 10,18.5 4,18.5 3,18.5 2.4,17.8 3,16.5 4,14.5 5.5,13 5.5,9 5.5,5 8,2 12,2
+  on red
 lock: lock-keyhole password
   *ink rect 4.5,10.5 19.5,21 2.5
   ink line 7.5,10.5 7.5,3~4.5 16.5,3~4.5 16.5,10.5
@@ -295,6 +402,7 @@ lock: lock-keyhole password
   slate w1.9 line 7.5,11 7.5,3~4.5 16.5,3~4.5 16.5,11
   ^blue rect 3.5,10 20.5,22 2.2
   white circle 12,16 1.6
+  on gray
 unlock: lock-open lock-keyhole-open
   *ink rect 4.5,10.5 19.5,21 2.5
   ink line 7.5,10.5 7.5,3~4.5 16.5,3~4.5 16.5,6
@@ -302,6 +410,7 @@ unlock: lock-open lock-keyhole-open
   slate w1.9 line 7.5,11 7.5,3~4.5 16.5,3~4.5 16.5,6
   ^blue rect 3.5,10 20.5,22 2.2
   white circle 12,16 1.6
+  on gray
 key: key-round key-square
   *ink circle 8,16 5
   ink line 11.7,12.3 20.5,3.5
@@ -310,32 +419,39 @@ key: key-round key-square
   deep w2.29 line 17,7 20,10
   ^blue circle 8,16 6
   white circle 7,17 1.8
+  on yellow
 shield: shield-check security shield-user
   *ink blob 12,2.8 14.5,4.8 17,5.3 20,5.3 20,5.3 20,11.5 20,11.5 20,16.5 16.5,19.7 12,21.2 7.5,19.7 4,16.5 4,11.5 4,11.5 4,5.3 4,5.3 7,5.3 9.5,4.8 12,2.8
   accent line 8.7,11.8 11.2,14.2~0.4 15.5,9.7
   blue blob 12,1.5 14.5,3.5 17.5,4.5 21,4.5 21,4.5 21,11 21,11 21,16.5 17.5,20.5 12,22.5 6.5,20.5 3,16.5 3,11 3,11 3,4.5 3,4.5 6.5,4.5 9.5,3.5 12,1.5
   white w1.94 line 7.8,11.7 10.8,14.7~0.4 16.2,9
+  on green
 star: favorite starred rating
   *ink shape 12,2.8~0.7 14.8,8.9~0.4 21.3,9.6~0.7 16.5,14~0.4 17.8,20.5~0.7 12,17.2~0.4 6.2,20.5~0.7 7.5,14~0.4 2.7,9.6~0.7 9.2,8.9~0.4
   amber shape 12,1~0.72 15.2,8.2~0.36 23,9~0.72 17.1,14.2~0.36 18.8,22~0.72 12,18~0.36 5.2,22~0.72 6.9,14.2~0.36 1,9~0.72 8.8,8.2~0.36
+  on yellow
 pin: pushpin map-pinned
   *ink shape 14,3.3~0.8 20.7,10~0.8 18.8,10.9~0.5 15.5,14~0.7 15,18~0.8 6,9~0.8 10,8.5~0.7 13.1,5.2~0.5
   accent line 10.3,13.7 4,20
   slate w1.58 line 9,15 3.5,20.5
   ^blue shape 14,2~0.86 22,10~0.86 19.5,11~0.58 16,14.5~0.72 15.5,19~0.86 5,8.5~0.86 9.5,8~0.72 13,4.5~0.58
+  on red
 heart: loved love
   *ink blob 12,20.5 6.5,16.5 3,13 3,8.8 3,5.8 5.2,3.8 7.7,3.8 9.5,3.8 11.2,4.8 12,6.5 12.8,4.8 14.5,3.8 16.3,3.8 18.8,3.8 21,5.8 21,8.8 21,13 17.5,16.5 12,20.5
   red blob 12,21 6.5,17 2,13.3 2,8.6 2,5.3 4.4,3.2 7.2,3.2 9.2,3.2 11,4.2 12,6 13,4.2 14.8,3.2 16.8,3.2 19.6,3.2 22,5.3 22,8.6 22,13.3 17.5,17 12,21
+  on pink
 idea: lightbulb light lamp-ceiling bulb
   *ink blob 9,17 9,15.2 8.4,14.3 7.4,13.2 6.2,12 5.5,10.6 5.5,8.9 5.5,5.4 8.4,2.7 12,2.7 15.6,2.7 18.5,5.4 18.5,8.9 18.5,10.6 17.8,12 16.6,13.2 15.6,14.3 15,15.2 15,17 13,17 11,17 9,17
   accent line 9.5,20.8 14.5,20.8
   slate rect 9,17 15,22 1.4
   ^amber blob 12,1.5 16.3,1.5 19.5,4.8 19.5,8.8 19.5,11.5 18.2,13.4 16.5,15 15.9,15.7 15.8,16.5 15.8,17.5 13,17.5 11,17.5 8.2,17.5 8.2,16.5 8.1,15.7 7.5,15 5.8,13.4 4.5,11.5 4.5,8.8 4.5,4.8 7.7,1.5 12,1.5
+  on yellow
 recent: clock clock-4 time history-clock
   *ink circle 12,12 9.3
   accent line 12,6.5 12,12~0.3 15.5,14
   blue circle 12,12 10
   white w1.7 line 12,6.5 12,12.5~0.2 15.8,14.8
+  on blue
 bin: trash-can
   *ink line 6,7 7,20~2.2 17,20~2.2 18,7
   accent line 4,7 20,7
@@ -347,6 +463,7 @@ bin: trash-can
   white w1.3 line 14.3,11 14,17.5
   slate w1.6 line 9,5 9,2.5~1 15,2.5~1 15,5
   ^slate rect 2.5,4.5 21.5,7.3 1
+  on gray
 archive: archive-box
   *ink line 4.5,9 4.5,20~2 19.5,20~2 19.5,9
   ink rect 3,4 21,9 1.2
@@ -354,6 +471,7 @@ archive: archive-box
   deep shape 3,7 21,7 21,21~1.8 3,21~1.8
   ^blue rect 1.5,3 22.5,8.5 1.15
   white w1.67 line 9.5,12.5 14.5,12.5
+  on brown
 
 # ---------------------------------------------------------------- devices
 
@@ -363,12 +481,14 @@ phone: smartphone mobile
   coal rect 5.5,1 18.5,23 2.16
   sky rect 7,3 17,21 0.94
   white w1.23 @20 line 10.5,18.5 13.5,18.5
+  on gray
 laptop: notebook-computer
   *ink rect 5,4.5 19,16 2
   accent line 2.5,19.5 21.5,19.5
   coal rect 4,3.5 20,17 1.58
   sky rect 5.5,5 18.5,15.5 0.58
   ^slate shape 1,17 23,17 21.5,20.5~1.44 2.5,20.5~1.44
+  on gray
 computer: monitor desktop pc
   *ink rect 3,4 21,16.5 2.2
   ink line 12,16.5 12,20.5
@@ -377,6 +497,7 @@ computer: monitor desktop pc
   slate rect 6,19.5 18,22 0.86
   ^coal rect 1.5,2.5 22.5,17.5 1.73
   sky rect 3,4 21,16 0.72
+  on gray
 devices: monitor-smartphone
   ink line 10.5,16.5 2.5,16.5~2 2.5,4.5~2 19.5,4.5~2 19.5,6.5
   ink line 6.5,20.5 10.5,20.5
@@ -386,11 +507,13 @@ devices: monitor-smartphone
   sky rect 2.5,4.5 18.5,15.5 0.72
   ^coal rect 14,8 23,22 1.44
   sky rect 15.3,10 21.7,20 0.5
+  on blue
 tablet:
   *ink rect 4.5,2.5 19.5,21.5 2.5
   accent line 10,18 14,18
   coal rect 3.5,1 20.5,23 1.87
   sky rect 5,3 19,21 0.72
+  on gray
 disk: hard-drive storage usb
   ink line 3,13 6,5~1.8 18,5~1.8 21,13
   *ink rect 3,13 21,20 2
@@ -400,6 +523,7 @@ disk: hard-drive storage usb
   ^coal rect 2,12 22,21 1.87
   white circle 18,16.5 1.3
   steel w1.41 line 6,16.5 12,16.5
+  on gray
 server: database hub
   *ink rect 3.5,3.5 20.5,10.5 2
   *ink rect 3.5,13.5 20.5,20.5 2
@@ -412,6 +536,7 @@ server: database hub
   steel w1.32 line 6.5,12 11.5,12
   white @20 circle 17.7,5.5 1
   white @20 circle 17.7,18.8 1
+  on indigo
 chip: cpu processor memory-stick
   *ink rect 5.5,5.5 18.5,18.5 2
   accent rect 9.5,9.5 14.5,14.5 0.8
@@ -431,12 +556,14 @@ chip: cpu processor memory-stick
   slate w1.5 line 1.5,16 22.5,16
   ^blue rect 4,4 20,20 1.87
   sky rect 8.5,8.5 15.5,15.5 0.86
+  on black
 video: film movie clapperboard cinema
   *ink rect 3,6 15,18 2.5
   accent line 15,11 21,7~0.8 21,17~0.8 15,13
   blue rect 1.5,4.5 16.5,19.5 2.3
   ^deep shape 15,11 22.5,6~1.08 22.5,18~1.08 15,13
   white shape 7,8.5~0.58 12.5,12~0.58 7,15.5~0.58
+  on green
 camera:
   *ink shape 3,7~2.5 7.5,7 9.2,4~1 14.8,4~1 16.5,7 21,7~2.5 21,20~2.5 3,20~2.5
   accent circle 12,13 3.7
@@ -444,12 +571,14 @@ camera:
   ^slate rect 1.5,5.5 22.5,20.5 2.2
   white circle 12,13 4.6
   blue circle 12,13 3
+  on gray
 tv: television tv-minimal
   *ink rect 3,4.5 21,17 2.2
   accent line 8,20.5 16,20.5
   slate w1.67 line 7.5,21 16.5,21
   coal rect 1,3 23,18.5 1.73
   blue rect 2.5,4.5 21.5,17 0.72
+  on black
 printer:
   ink line 7,8 7,3~1 17,3~1 17,8
   *ink line 7,17.5 3,17.5~2 3,8~2 21,8~2 21,17.5~2 17,17.5
@@ -458,6 +587,7 @@ printer:
   ^slate rect 2,7 22,18 1.87
   ^ice rect 6,13 18,22 0.72
   slate @20 w1.32 line 9,17.5 15,17.5
+  on gray
 router: wifi network
   ink arc 12,18.5 13 225 315
   ink arc 12,18.5 7.8 225 315
@@ -465,6 +595,7 @@ router: wifi network
   sky w2.02 arc 12,18 13.5 225 315
   blue w2.02 arc 12,18 8.3 225 315
   deep circle 12,18 2.3
+  on gray
 headphones: headset
   ink line 4,15 4,3.5~8 20,3.5~8 20,15
   *accent rect 4,13.5 8,20.5 1.5
@@ -472,6 +603,7 @@ headphones: headset
   slate w2.02 line 3.5,15 3.5,3~8.5 20.5,3~8.5 20.5,15
   ^blue rect 1.5,12.5 7.5,21.5 1.58
   ^blue rect 16.5,12.5 22.5,21.5 1.58
+  on gray
 microphone: mic
   *accent rect 9,3 15,14 3
   ink line 5,11 5,18~6.5 19,18~6.5 19,11
@@ -479,6 +611,7 @@ microphone: mic
   slate w1.67 line 5,11 5,18~7 19,18~7 19,11
   slate w1.67 line 12,18 12,22
   ^blue rect 8,1 16,15 2.88
+  on purple
 battery: battery-full battery-charging
   *ink rect 2.5,7 19,17 2.5
   ink line 22,10.5 22,13.5
@@ -487,6 +620,7 @@ battery: battery-full battery-charging
   slate rect 20,9 23,15 0.72
   coal rect 1,6 21,18 2.16
   green rect 3,8 15,16 0.94
+  on green
 globe: earth world internet web
   *ink circle 12,12 9.3
   accent line 3,12 21,12
@@ -497,6 +631,7 @@ globe: earth world internet web
   white w1.1 line 2.5,15 21.5,15
   white w1.1 curve 12,2.2 6.4,7 6.4,17 12,21.8
   white w1.1 curve 12,2.2 17.6,7 17.6,17 12,21.8
+  on blue
 link-place: share-network
   ink line 8.6,10.5 15.4,6.8
   ink line 8.6,13.5 15.4,17.2
@@ -508,6 +643,7 @@ link-place: share-network
   ^blue circle 5.5,12 3.5
   ^sky circle 18,5 3.5
   ^sky circle 18,19 3.5
+  on blue
 
 # ---------------------------------------------------------------- weather and nature
 
@@ -516,19 +652,25 @@ sun: summer sunny day
   accent rays 12,12 7.8 9.8 8
   amber w1.94 rays 12,12 8.8 10.8 8
   amber circle 12,12 5.8
+  on day
 moon: night moon-star
   *ink blob 11.2,3 6.6,3.4 3,7.3 3,12 3,17 7,21 12,21 16.7,21 20.6,17.4 21,12.8 19.2,14.4 16.9,15 14.8,14.4 12,13.6 10,11.4 9.6,8.6 9.3,6.5 9.9,4.5 11.2,3
   !accent spark 18,6 3.2
   sky blob 14,2 8,2 3,6.5 3,12.5 3,18 7.5,22 12.5,22 16.8,22 20.3,19.5 21.5,15.8 15,18 9.5,12.5 14,2
   ^blue spark 18.5,7 4
+  on night
 weather: cloud-sun partly-cloudy
   accent circle 16.2,7.7 4.2
   ^*ink blob 7,19.5 4.5,19.5 2.5,17.6 2.5,15.2 2.5,12.9 4.3,11 6.5,10.9 7.3,8.6 9.2,7.3 11.4,7.3 14.3,7.3 16.7,9.5 17,12.3 19.2,12.3 21,14 21,16 21,18 19.3,19.5 17.3,19.5 14,19.5 10,19.5 7,19.5
   amber circle 16,8 5.5
   ^sky blob 7,20 3.8,20 1.5,17.8 1.5,15 1.5,12.3 3.5,10.3 6,10.1 7,7.7 9,6.5 11.3,6.5 14.5,6.5 17,8.8 17.3,11.7 19.8,11.7 21.5,13.5 21.5,15.8 21.5,18.2 19.7,20 17.3,20 14,20 10,20 7,20
+  on day
+  amber circle 15.6,8.8 3.9
+  ^mist blob 7.8,18.4 5.2,18.4 3.4,16.7 3.4,14.5 3.4,12.4 5,10.8 7,10.7 7.8,8.8 9.4,7.8 11.3,7.8 13.8,7.8 15.8,9.5 16.1,11.9 18.2,11.9 19.9,13.2 19.9,15.1 19.9,17 18.3,18.4 16.4,18.4 13.5,18.4 10.5,18.4 7.8,18.4
 cloud: cloudy
   *ink blob 7,19 4.2,19 2.5,17 2.5,14.5 2.5,12 4.4,10.1 6.8,10 7.6,7.1 9.9,5.3 12.6,5.3 15.9,5.3 18.4,7.8 18.7,11 20.5,11.3 21.5,13 21.5,15 21.5,17.3 19.7,19 17.5,19 14,19 10,19 7,19
   steel blob 7,20 3.5,20 1,17.6 1,14.5 1,11.5 3.2,9.3 6,9.1 7,5.8 9.5,4 12.5,4 16.3,4 19,6.7 19.3,10.2 21.6,10.6 23,12.7 23,15 23,17.8 20.8,20 18,20 14,20 10,20 7,20
+  on day
 rain: cloud-rain cloud-drizzle rainy
   *ink blob 7,14.5 4.5,14.5 2.5,12.7 2.5,10.4 2.5,8.2 4.3,6.4 6.5,6.3 7.3,4.2 9.3,2.8 11.7,2.8 14.9,2.8 17.3,5.1 17.6,8 19.7,8 21.5,9.3 21.5,11.2 21.5,13.1 19.9,14.5 18,14.5 14,14.5 10,14.5 7,14.5
   accent line 8,18 6.8,21.2
@@ -538,11 +680,13 @@ rain: cloud-rain cloud-drizzle rainy
   blue w1.9 line 12.5,17 11,21.5
   blue w1.9 line 17.5,17 16,21.5
   ^steel blob 6.5,15.5 3.5,15.5 1.5,13.3 1.5,10.8 1.5,8.2 3.5,6.3 6,6.1 7,3.3 9.3,1.8 12,1.8 15.5,1.8 18,4.2 18.3,7.2 20.7,7.2 22.5,9 22.5,11.3 22.5,13.7 20.7,15.5 18.3,15.5 14,15.5 10,15.5 6.5,15.5
+  on blue
 storm: cloud-lightning thunder
   *ink blob 7,14.5 4.5,14.5 2.5,12.7 2.5,10.4 2.5,8.2 4.3,6.4 6.5,6.3 7.3,4.2 9.3,2.8 11.7,2.8 14.9,2.8 17.3,5.1 17.6,8 19.7,8 21.5,9.3 21.5,11.2 21.5,13.1 19.9,14.5 18,14.5 14,14.5 10,14.5 7,14.5
   ^accent line 13.5,11.5 9.8,16.7~0.3 14,16.7~0.3 10.7,21.7
   steel blob 6.5,16 3.5,16 1.5,13.8 1.5,11.3 1.5,8.7 3.5,6.8 6,6.6 7,3.8 9.3,2.3 12,2.3 15.5,2.3 18,4.7 18.3,7.7 20.7,7.7 22.5,9.5 22.5,11.8 22.5,14.2 20.7,16 18.3,16 14,16 10,16 6.5,16
   ^amber shape 13.5,9~0.4 8,16.5~0.43 11.5,16.5 10,23~0.4 16.5,14.5~0.43 12.7,14.5
+  on night
 snow: snowflake winter frost
   ink line 12,3 12,21
   ink line 4.2,7.5 19.8,16.5
@@ -555,6 +699,7 @@ snow: snowflake winter frost
   blue w1.58 @20 line 9,3.2 12,6~0.3 15,3.2
   blue w1.58 @20 line 9,20.8 12,18~0.3 15,20.8
   blue circle 12,12 2.3
+  on cyan
 wind: air breeze
   ink curve 3,8 7,8 10,8 13,8 17,8 17,3 13.8,3 12.5,3 11.7,3.7 11.4,4.7
   accent curve 3,12.3 8,12.3 13,12.3 17.5,12.3 22,12.3 22,6.7 18.5,6.7 17.3,6.7 16.6,7.3 16.3,8.2
@@ -562,11 +707,13 @@ wind: air breeze
   sky w1.94 curve 2,8 7,8 10,8 13,8 17.5,8 17.5,2.5 13.8,2.5 12.3,2.5 11.5,3.3 11.2,4.3
   blue w1.94 curve 2,12.5 8,12.5 13,12.5 18.5,12.5 23,12.5 23,6.5 19,6.5 17.8,6.5 17,7.1 16.7,8
   sky w1.94 curve 4,17 8,17 11,17 14,17 18,17 18,22 14.5,22 13.3,22 12.5,21.3 12.3,20.4
+  on teal
 weather-night: cloud-moon
   accent blob 16.5,2.7 13.8,3 11.7,5.2 11.7,8 11.7,11 14.1,13.4 17.1,13.4 19.3,13.4 21,12.1 21.7,10.3 18,10.6 15.5,6.5 16.5,2.7
   ^*ink blob 7,19.5 4.5,19.5 2.5,17.6 2.5,15.2 2.5,12.9 4.3,11 6.5,10.9 7.3,8.6 9.2,7.3 11.4,7.3 14.3,7.3 16.7,9.5 17,12.3 19.2,12.3 21,14 21,16 21,18 19.3,19.5 17.3,19.5 14,19.5 10,19.5 7,19.5
   sky blob 17.5,1.5 14,1.5 11.2,4.2 11.2,7.7 11.2,11.2 14,13.8 17.5,13.8 20,13.8 21.8,12.5 22.8,10.3 19,11.3 15.6,7.2 17.5,1.5
   ^steel blob 7,20 3.8,20 1.5,17.8 1.5,15 1.5,12.3 3.5,10.3 6,10.1 7,7.7 9,6.5 11.3,6.5 14.5,6.5 17,8.8 17.3,11.7 19.8,11.7 21.5,13.5 21.5,15.8 21.5,18.2 19.7,20 17.3,20 14,20 10,20 7,20
+  on night
 showers: cloud-sun-rain
   accent circle 16.8,6.3 3.6
   ^*ink blob 7,15.5 4.5,15.5 2.5,13.9 2.5,11.9 2.5,10 4.1,8.5 6.2,8.4 7,6.6 8.7,5.5 10.7,5.5 13.4,5.5 15.4,7.2 15.7,9.5 17.7,9.5 19.3,10.8 19.3,12.5 19.3,14.2 17.8,15.5 16,15.5 13,15.5 10,15.5 7,15.5
@@ -576,6 +723,7 @@ showers: cloud-sun-rain
   blue w1.67 line 7.5,18 6.3,22
   blue w1.67 line 14.5,18 13.3,22
   ^sky blob 7,17 4.2,17 2,15.1 2,12.7 2,10.4 3.8,8.6 6,8.4 7,6.3 8.8,5.3 10.8,5.3 13.7,5.3 15.9,7.2 16.2,9.8 18.4,9.8 20,11.3 20,13.4 20,15.5 18.4,17 16.2,17 13,17 10,17 7,17
+  on blue
 snowfall: cloud-snow
   *ink blob 7,14.5 4.5,14.5 2.5,12.7 2.5,10.4 2.5,8.2 4.3,6.4 6.5,6.3 7.3,4.2 9.3,2.8 11.7,2.8 14.9,2.8 17.3,5.1 17.6,8 19.7,8 21.5,9.3 21.5,11.2 21.5,13.1 19.9,14.5 18,14.5 14,14.5 10,14.5 7,14.5
   accent line 7.5,16.4 7.5,21.6
@@ -591,6 +739,7 @@ snowfall: cloud-snow
   sky w1.6 line 14.4,17.8 19.6,20.8
   sky w1.6 line 14.4,20.8 19.6,17.8
   ^steel blob 6.5,15.5 3.5,15.5 1.5,13.3 1.5,10.8 1.5,8.2 3.5,6.3 6,6.1 7,3.3 9.3,1.8 12,1.8 15.5,1.8 18,4.2 18.3,7.2 20.7,7.2 22.5,9 22.5,11.3 22.5,13.7 20.7,15.5 18.3,15.5 14,15.5 10,15.5 6.5,15.5
+  on cyan
 sleet:
   *ink blob 7,14.5 4.5,14.5 2.5,12.7 2.5,10.4 2.5,8.2 4.3,6.4 6.5,6.3 7.3,4.2 9.3,2.8 11.7,2.8 14.9,2.8 17.3,5.1 17.6,8 19.7,8 21.5,9.3 21.5,11.2 21.5,13.1 19.9,14.5 18,14.5 14,14.5 10,14.5 7,14.5
   accent line 8.3,17.5 6.8,21.2
@@ -602,6 +751,7 @@ sleet:
   sky w1.6 line 13.9,17.8 19.1,20.8
   sky w1.6 line 13.9,20.8 19.1,17.8
   ^steel blob 6.5,15.5 3.5,15.5 1.5,13.3 1.5,10.8 1.5,8.2 3.5,6.3 6,6.1 7,3.3 9.3,1.8 12,1.8 15.5,1.8 18,4.2 18.3,7.2 20.7,7.2 22.5,9 22.5,11.3 22.5,13.7 20.7,15.5 18.3,15.5 14,15.5 10,15.5 6.5,15.5
+  on cyan
 fog: cloud-fog mist haze
   *ink blob 7,14 4.5,14 2.5,12.2 2.5,9.9 2.5,7.7 4.3,5.9 6.5,5.8 7.3,3.7 9.3,2.5 11.7,2.5 14.9,2.5 17.3,4.6 17.6,7.5 19.7,7.5 21.5,8.8 21.5,10.7 21.5,12.6 19.9,14 18,14 14,14 10,14 7,14
   accent line 5,17.7 19,17.7
@@ -609,6 +759,7 @@ fog: cloud-fog mist haze
   sky w1.76 line 4,18.2 20,18.2
   sky w1.76 line 7,22 17,22
   ^steel blob 6.5,15.5 3.5,15.5 1.5,13.3 1.5,10.8 1.5,8.2 3.5,6.3 6,6.1 7,3.3 9.3,1.8 12,1.8 15.5,1.8 18,4.2 18.3,7.2 20.7,7.2 22.5,9 22.5,11.3 22.5,13.7 20.7,15.5 18.3,15.5 14,15.5 10,15.5 6.5,15.5
+  on gray
 sunrise: sun-up dawn
   *ink arc 12,18.5 5 180 360
   ink line 2.5,18.5 21.5,18.5
@@ -622,6 +773,7 @@ sunrise: sun-up dawn
   ^blue w1.76 line 2,18.5 22,18.5
   blue w1.76 line 12,9.5 12,2.5
   blue w1.76 line 8.8,5.5 12,2.3 15.2,5.5
+  on orange
 sunset: sun-down dusk
   *ink arc 12,18.5 5 180 360
   ink line 2.5,18.5 21.5,18.5
@@ -635,12 +787,14 @@ sunset: sun-down dusk
   ^blue w1.76 line 2,18.5 22,18.5
   blue w1.76 line 12,2.3 12,9.3
   blue w1.76 line 8.8,6.3 12,9.5 15.2,6.3
+  on pink
 umbrella:
   *ink blob 3,13 3,8 7,4 12,4 17,4 21,8 21,13 15,13 9,13 3,13
   ink line 12,2.5 12,4
   accent line 12,13 12,21~2 8,21~2 8,18.5
   slate w1.76 line 12,11 12,21.5~2.02 7.5,21.5~1.58 7.5,18.5
   ^blue blob 1.5,13 1.5,6.7 6.2,2 12,2 17.8,2 22.5,6.7 22.5,13 20.5,11.3 17.8,11.3 15.8,13 13.8,11.3 10.2,11.3 8.2,13 6.2,11.3 3.5,11.3 1.5,13
+  on purple
 temperature: thermometer heating heater
   *ink line 9,14 9,3~3 15,3~3 15,14
   *ink arc 12,17 4.3 -45 225
@@ -650,19 +804,23 @@ temperature: thermometer heating heater
   steel circle 12,17.5 5.5
   red w2.29 line 12,7 12,16
   red circle 12,17.5 3.5
+  on red
 fire: flame fireplace barbecue
   *ink blob 12,2.5 12.5,6 18.8,9 18.8,14.6 18.8,18.4 15.8,21.3 12,21.3 8.2,21.3 5.2,18.4 5.2,14.7 5.2,12 6.6,10.2 7.8,8.7 8.4,9.7 8.9,10.4 9.6,10.9 11.3,9 12.2,6 12,2.5
   accent curve 9.3,17 9.3,15.2 11.4,14.6 12,12.8 13.3,14.2 14.7,15.4 14.7,17.2
   amber blob 12.5,1 13,5 19.8,8.5 19.8,14.5 19.8,19.5 16.3,23 12,23 7.7,23 4.2,19.5 4.2,14.8 4.2,11.5 6,9.5 7,7.5 7.8,8.5 8.3,9.3 8.7,10.3 11,8.5 12.7,5 12.5,1
   ^white blob 12.3,12 13,14 15.7,15.3 15.7,18.2 15.7,20.5 14,22 12,22 10,22 8.3,20.5 8.3,18.3 8.3,16 11.5,15 12.3,12
+  on orange
 water: droplet droplets drop humidity
   *ink blob 12,2.8 14.5,6.5 19,11 19,14.8 19,18.4 15.9,21.2 12,21.2 8.1,21.2 5,18.4 5,14.8 5,11 9.5,6.5 12,2.8
   accent curve 8.7,15 8.7,16.7 10,18 11.7,18.2
   blue blob 12,1.5 15,5.5 19.5,10.5 19.5,15 19.5,19.3 16.2,22.5 12,22.5 7.8,22.5 4.5,19.3 4.5,15 4.5,10.5 9,5.5 12,1.5
   white w1.58 curve 8.2,15 8.2,17 9.5,18.6 11.3,19
+  on cyan
 energy: zap bolt power-meter electricity lightning
   *ink shape 13.5,2.5~0.6 4.5,13.5~0.7 11,13.5~0.3 10,21.5~0.6 19.5,10.5~0.7 13,10.5~0.3
   amber shape 14.5,1~0.58 3.5,13.5~0.72 11,13.5 9,23~0.58 20.5,10~0.72 13,10
+  on yellow
 plug: socket outlet plug-zap
   accent line 9,3 9,8
   accent line 15,3 15,8
@@ -672,11 +830,13 @@ plug: socket outlet plug-zap
   slate w1.9 line 15.5,2 15.5,8
   slate w1.9 line 12,16 12,22.5
   ^blue shape 4.5,7~0.7 19.5,7~0.7 19.5,18~7 4.5,18~7
+  on teal
 leaf: eco vegan nature
   *ink blob 20,4 21,11.5 19,18.5 11.5,18.5 7.5,18.5 4.8,16 4.8,12.5 4.8,6.5 12.5,6.8 20,4
   accent curve 3.5,21 5.5,16.5 9.5,13 14,11
   blue blob 21.5,2.5 22.5,11 20.5,19.5 11.5,19.5 6.5,19.5 3.5,16.5 3.5,12.5 3.5,5 13,6 21.5,2.5
   white w1.41 curve 2.5,22 5,17 9.5,13 15,10.5
+  on green
 plant: sprout seedling garden
   ink line 12,15 12,9
   *accent blob 12,11 12,7 9,4.5 4,4.5 4,8.5 7,11 12,11
@@ -686,6 +846,7 @@ plant: sprout seedling garden
   blue blob 12,11 12,6 8.5,3.5 2.5,3.5 2.5,8.5 6,11.5 12,11
   sky blob 12,9 12,4.5 15.5,1.8 21.5,1.8 21.5,7 18,10 12,9
   ^slate shape 5,15~0.58 19,15~0.58 17.2,22.5~1.3 6.8,22.5~1.3
+  on green
 flower: flower-2 tulip rose
   *ink blob 6.5,4.5 8,4.7 9,5.3 9.7,6.2 10.2,5 11,4 12,3 13,4 13.8,5 14.3,6.2 15,5.3 16,4.7 17.5,4.5 18.2,10 16.5,13.5 12,13.5 7.5,13.5 5.8,10 6.5,4.5
   accent line 12,13.5 12,21
@@ -698,6 +859,7 @@ flower: flower-2 tulip rose
   blue circle 9.4,12 3.3
   blue circle 14.6,12 3.3
   ^white circle 12,8.5 2.6
+  on pink
 tree: trees tree-deciduous park
   *ink circle 12,9 6.5
   accent line 12,11 12,21
@@ -707,6 +869,7 @@ tree: trees tree-deciduous park
   sky circle 7,11.5 5
   sky circle 17,11.5 5
   ^blue circle 12,7 6
+  on green
 christmas-tree: tree-pine christmas pine forest
   *ink shape 12,2.5~0.6 17,9.5~0.6 14.8,9.5 19.5,17~0.8 4.5,17~0.8 9.2,9.5 7,9.5~0.6
   accent line 12,17 12,21.3
@@ -716,12 +879,14 @@ christmas-tree: tree-pine christmas pine forest
   white circle 10,16.5 1.2
   white circle 14.7,16.5 1.2
   white circle 11.5,9.5 1.1
+  on green
 mountain: mountain-snow hiking mountains
   *ink shape 2.3,19.5~1.2 8.5,9~0.9 11,12.5 14.7,5~0.9 21.7,19.5~1.2
   accent line 12.6,9.2 14.5,11 16.7,9.2
   slate shape 8.5,6~0.86 17,21~1.08 0.500,21~1.08
   ^blue shape 15,3~0.94 23.7,21~1.08 6.3,21~1.08
   white shape 15,3~0.94 18,9.2 16,8.5 14.7,10 13.5,8.5 12,9.2
+  on mint
 beach: tree-palm vacation island palmtree holiday
   *ink blob 3.5,12 3.3,7 7,3.7 11.2,3 15.5,2.4 19.5,5 20.5,9.3 14.8,10 9.2,11 3.5,12
   ink line 12.4,10.5 14,20.5
@@ -729,11 +894,13 @@ beach: tree-palm vacation island palmtree holiday
   slate w1.5 line 12,6 14.5,21
   ^blue blob 2.5,12.5 2,6.5 6.5,2.5 11,2 16,1.5 20.5,5 21.5,10.5 15,11 8,11.8 2.5,12.5
   slate shape 1.5,20~1 22.5,20~1 22.5,22.5~1 1.5,22.5~1
+  on cyan
 tent: camping
   *ink shape 12,4~0.8 21.5,20~1.2 2.5,20~1.2
   accent line 8.5,20 12,13~0.3 15.5,20
   blue shape 12,3~0.72 23.5,21~1.08 0.500,21~1.08
   ^deep shape 12,10~0.43 17.5,21 6.5,21
+  on orange
 paw: paw-print dog pet pets cat rabbit
   !accent circle 5,11.5 1.9
   !accent circle 9.3,6.5 1.9
@@ -745,6 +912,7 @@ paw: paw-print dog pet pets cat rabbit
   blue circle 15,5.3 2.4
   blue circle 19.3,10.8 2.2
   blue blob 12,11 15,11 16.3,13.8 17.8,15.7 19.5,18 17.7,21 15,20.6 13,20.3 11,20.3 9,20.6 6.3,21 4.5,18 6.2,15.7 7.7,13.8 9,11 12,11
+  on brown
 bone: treat
   *ink blob 16.5,10.5 17.3,9.8 18.2,10.3 19,10.3 20.6,10.3 21.5,9.1 21.5,7.8 21.5,6.3 20.4,5.3 18.7,5.3 18.7,3.6 17.7,2.5 16.2,2.5 14.9,2.5 13.7,3.4 13.7,5 13.7,5.8 14.2,6.7 13.5,7.5 11.5,9.5 9.5,11.5 7.5,13.5 6.7,14.2 5.8,13.7 5,13.7 3.4,13.7 2.5,14.9 2.5,16.2 2.5,17.7 3.6,18.7 5.3,18.7 5.3,20.4 6.3,21.5 7.8,21.5 9.1,21.5 10.3,20.6 10.3,19 10.3,18.2 9.8,17.3 10.5,16.5 12.5,14.5 14.5,12.5 16.5,10.5
   steel w5 line 7.5,16.5 16.5,7.5
@@ -752,6 +920,7 @@ bone: treat
   steel circle 8.5,19.5 3
   steel circle 15.5,4.5 3
   steel circle 19.5,8.5 3
+  on brown
 fish: seafood fishing
   *ink blob 2.5,12 5,7.8 8.5,6 12,6 14.8,6 17,8.5 18.3,12 17,15.5 14.8,18 12,18 8.5,18 5,16.2 2.5,12
   accent line 18.3,12 21.5,7.5~0.6 21.5,16.5~0.6 18.3,12
@@ -759,6 +928,7 @@ fish: seafood fishing
   sky shape 16.5,12 23,6~0.86 21.5,12~0.72 23,18~0.86
   ^blue blob 1,12 4,7 8,5 12,5 15.5,5 18,8.5 19.5,12 18,15.5 15.5,19 12,19 8,19 4,17 1,12
   white circle 7,10.5 1.3
+  on cyan
 bird: turtle hen chicken
   *ink blob 3,18.5 7,17.5 6,4.5 13,4.5 16.2,4.5 17.7,6.5 17.7,9 17.7,14.5 13.5,18.5 8.5,18.5 6.5,18.5 4.5,18.7 3,18.5
   accent line 17.6,7 21.3,9~0.4 17.6,10.7
@@ -767,6 +937,7 @@ bird: turtle hen chicken
   blue blob 2,19 7,18 5,3 13.5,3 17,3 19,5.7 19,9 19,16.5 14,20.5 8,20.5 5.5,20.5 3.5,20 2,19
   ^sky blob 7,15 8,11.5 11,10.5 15,10.5 15,14.5 12,17.5 7,15
   white circle 14.7,7.5 1.2
+  on blue
 
 # ---------------------------------------------------------------- food
 
@@ -781,6 +952,7 @@ food: utensils restaurant dinner meal lunch cutlery utensils-crossed
   slate w1.5 line 7.5,2 7.5,8
   slate w1.76 line 17,14 17,22
   slate blob 17,2 20,4 20.5,8 20.5,14.5 19,14.5 17.5,14.5 16,14.5 16,10 16,6 17,2
+  on orange
 cooking: kitchen cooking-pot soup pot recipe chef-hat chef
   *ink line 5,10.5 5,20~2.5 19,20~2.5 19,10.5
   ink line 2.5,10.5 21.5,10.5
@@ -791,6 +963,7 @@ cooking: kitchen cooking-pot soup pot recipe chef-hat chef
   slate rect 1,11 23,14 1.01
   blue shape 3.5,10 20.5,10 20.5,21.5~2.88 3.5,21.5~2.88
   ^slate rect 2.5,7.5 21.5,11 1.08
+  on orange
 coffee: cup-soda tea mug-hot mug cup breakfast
   *ink shape 4,9 17,9 17,20~4 4,20~4
   ink line 17,10.5 21,10.5~2 21,16~2 17,16
@@ -801,6 +974,7 @@ coffee: cup-soda tea mug-hot mug cup breakfast
   deep rect 2.5,7.5 18,10 0.2
   sky w1.5 line 7.5,2 7.5,4.5
   sky w1.5 line 13,2 13,4.5
+  on brown
 wine: glass wine-glass martini drink
   *ink shape 7,3 17,3 17.5,14.5~6 6.5,14.5~6
   ink line 12,14.5 12,21
@@ -810,6 +984,7 @@ wine: glass wine-glass martini drink
   slate w1.67 line 7.5,21.7 16.5,21.7
   ^ice shape 6,1.5 18,1.5 18.5,14.5~6.5 5.5,14.5~6.5
   blue shape 5.8,7 18.2,7 18.5,14.5~6.5 5.5,14.5~6.5
+  on purple
 beer: pub
   *ink shape 4.5,7 16,7 16,21~2 4.5,21~2
   ink line 4.5,7 4.5,3.5~1.8 16,3.5~1.8 16,7
@@ -821,6 +996,7 @@ beer: pub
   white rect 2.5,2.5 18,8.5 2.16
   deep w1.5 line 8,12 8,18
   deep w1.5 line 12.5,12 12.5,18
+  on yellow
 pizza: fast-food sandwich
   *ink shape 3,6.5~1.5 21,6.5~1.5 12,21.5~1.2
   !accent circle 9.5,10.7 1.3
@@ -831,12 +1007,14 @@ pizza: fast-food sandwich
   white circle 9,11.5 1.7
   white circle 14.5,12.5 1.7
   white circle 11.7,17 1.5
+  on orange
 apple: fruit banana cherry grape snack
   *ink blob 12,8 9.5,6.3 3.8,6.5 3.8,13 3.8,17.5 7,21.2 9.3,21.2 10.5,21.2 11,20.6 12,20.6 13,20.6 13.5,21.2 14.7,21.2 17,21.2 20.2,17.5 20.2,13 20.2,6.5 14.5,6.3 12,8
   accent curve 12,7.5 12,5 13,3.2 15.5,2.5
   slate w1.58 curve 12,7 12,4.5 12.5,3 13.5,1.5
   sky blob 13.5,4.5 14.5,2 17,1 19.5,1.5 19,4.5 16.5,5.5 13.5,4.5
   blue blob 12,7.5 9,5.5 2.5,5.5 2.5,13 2.5,18 6,22.5 9,22.5 10.3,22.5 11,21.8 12,21.8 13,21.8 13.7,22.5 15,22.5 18,22.5 21.5,18 21.5,13 21.5,5.5 15,5.5 12,7.5
+  on red
 carrot: vegetables vegetable salad
   *ink blob 11.5,8.5 14.5,6.5 17.5,9.5 15.5,12.5 12,17 8,19.5 3,21 4.5,16 7,12 11.5,8.5
   accent line 15.8,8.2 15.8,3
@@ -846,11 +1024,13 @@ carrot: vegetables vegetable salad
   sky w1.94 line 16,8 22,8
   sky w1.94 line 16,8 21,3
   ^blue blob 12,7.5 16,5.5 18.5,8 16.5,12 13,17.5 8,20.5 2,22 3.5,16 6.5,11 12,7.5
+  on orange
 egg: egg-fried
   *ink blob 12,2.8 15.5,2.8 19,9 19,13.8 19,18.2 16,21.2 12,21.2 8,21.2 5,18.2 5,13.8 5,9 8.5,2.8 12,2.8
   accent circle 12,14 3
   steel blob 12,1.5 16,1.5 20,8.5 20,14 20,19 16.5,22.5 12,22.5 7.5,22.5 4,19 4,14 4,8.5 8,1.5 12,1.5
   blue circle 12,14 4
+  on yellow
 milk: dairy
   *ink shape 8,7 16,7 19,11~0.5 19,21~1.8 5,21~1.8 5,11~0.5
   ink line 8,7 8,3~0.8 16,3~0.8 16,7
@@ -858,18 +1038,21 @@ milk: dairy
   slate shape 7,2~0.72 17,2~0.72 17,5 7,5
   ^ice shape 7,5 17,5 20,10~0.43 20,22.5~1.08 4,22.5~1.08 4,10~0.43
   blue rect 4,12.5 20,18.5 0.1
+  on cyan
 bread: croissant toast bakery
   *ink blob 7,20.5 6.3,20.5 5.8,20 5.8,19.3 5.8,17 5.8,14.5 5.8,12 3.8,11.5 2.8,10 2.8,8.2 2.8,5.3 6.5,3.5 12,3.5 17.5,3.5 21.2,5.3 21.2,8.2 21.2,10 20.2,11.5 18.2,12 18.2,14.5 18.2,17 18.2,19.3 18.2,20 17.7,20.5 17,20.5 14,20.5 10,20.5 7,20.5
   accent line 9.5,8 9.5,11
   accent line 14.5,8 14.5,11
   deep blob 6,21.5 4,21.5 4,21 4,19 4,16 4,14 4,11.5 1.5,11 0.800,8 2.5,5.5 4.5,3 8,2.5 12,2.5 16,2.5 19.5,3 21.5,5.5 23.2,8 22.5,11 20,11.5 20,14 20,16 20,19 20,21 20,21.5 18,21.5 14,21.5 10,21.5 6,21.5
   sky blob 7,19.5 6,19.5 6,19 6,18 6,15.5 6,13 6,10 3.5,9.5 3.2,8 4.2,7 6,5 9,4.5 12,4.5 15,4.5 18,5 19.8,7 20.8,8 20.5,9.5 18,10 18,13 18,15.5 18,18 18,19 18,19.5 17,19.5 14,19.5 10,19.5 7,19.5
+  on brown
 ice-cream: ice-cream-cone ice-cream-bowl dessert candy
   *accent line 6.5,11 6.5,3~5.5 17.5,3~5.5 17.5,11
   *ink shape 5,11~0.8 19,11~0.8 12,21.7~1
   slate shape 6,11 18,11 12,23~0.86
   ^blue circle 12,7.5 6
   white @20 w1.32 curve 8.7,7 9,5.5 10,4.6 11.5,4.5
+  on pink
 cookie: biscuit
   *ink circle 12,12 9.3
   !accent circle 9,8.7 1.5
@@ -881,6 +1064,7 @@ cookie: biscuit
   deep circle 15,8 1.3
   deep circle 15.5,14.5 1.8
   deep circle 9,15.5 1.5
+  on brown
 
 # ---------------------------------------------------------------- family and home
 
@@ -895,6 +1079,7 @@ baby: nursery child kids children
   sky shape 9,10 2,10 2,3~7 9,3
   slate circle 6,20.5 2
   slate circle 15,20.5 2
+  on cyan
 school: graduation-cap education study homework
   ink line 6,11.5 6,18.5~3.5 18,18.5~3.5 18,11.5
   *ink shape 12,4~0.8 22,9~0.6 12,14~0.8 2,9~0.6
@@ -903,6 +1088,7 @@ school: graduation-cap education study homework
   deep shape 5.5,10 18.5,10 18.5,19~2.52 5.5,19~2.52
   ^blue shape 12,2.5~0.72 23.5,8.5~0.72 12,14.5~0.72 0.500,8.5~0.72
   sky circle 21.5,17 1.5
+  on indigo
 backpack: school-bag
   *ink shape 4.5,6~5 19.5,6~5 19.5,21~2 4.5,21~2
   ink line 9,6 9,2.5~1.2 15,2.5~1.2 15,6
@@ -911,6 +1097,7 @@ backpack: school-bag
   blue shape 4,4~6.5 20,4~6.5 20,22~1.8 4,22~1.8
   ^blue rect 6.5,13 17.5,22 1.3
   white w1.41 line 9,16.5 15,16.5
+  on orange
 bed: bed-double bed-single sleep bedroom
   ink line 3,5 3,20
   ink line 3,16.5 21,16.5
@@ -921,6 +1108,7 @@ bed: bed-double bed-single sleep bedroom
   ^blue shape 4,12.5 19,12.5~2.16 22.5,12.5~1.8 22.5,18 4,18
   slate rect 20.5,17 22.5,21 0.43
   slate rect 1.5,17 22.5,19 0.29
+  on indigo
 sofa: couch living-room armchair lounge
   ink line 5,10.5 5,4.5~2.5 19,4.5~2.5 19,10.5
   accent line 12,4.5 12,15
@@ -931,6 +1119,7 @@ sofa: couch living-room armchair lounge
   slate w1.94 line 18,19 18,21.5
   blue rect 4,3.5 20,16 2.52
   ^blue shape 1,9.5~1.58 6,9.5~1.58 6,14 18,14 18,9.5~1.58 23,9.5~1.58 23,20~1.8 1,20~1.8
+  on indigo
 bath: shower-head shower bathroom toilet
   accent line 6,12 6,4~1.8 11,4~1.8 11,6.5
   *ink shape 3,12 21,12 21,19~4.5 3,19~4.5
@@ -941,6 +1130,7 @@ bath: shower-head shower bathroom toilet
   slate w1.94 line 17.5,19 18.5,22
   ^ice shape 2.5,12 21.5,12 21.5,20.5~5.5 2.5,20.5~5.5
   ^blue rect 1,11 23,14 1.08
+  on cyan
 laundry: washing-machine washing dishwasher
   *ink rect 4,2.5 20,21.5 2.5
   accent circle 12,14 4.3
@@ -952,6 +1142,7 @@ laundry: washing-machine washing dishwasher
   ^coal circle 12,14 6.2
   sky circle 12,14 4.5
   blue blob 7.5,14 9,12.5 10.5,12.5 12,14 13.5,15.5 15,15.5 16.5,14 16.5,16.5 14.5,18.5 12,18.5 9.5,18.5 7.5,16.5 7.5,14
+  on mint
 fridge: refrigerator freezer
   *ink rect 5.5,2.5 18.5,21.5 2.5
   ink line 5.5,9 18.5,9
@@ -961,6 +1152,7 @@ fridge: refrigerator freezer
   slate rect 5,8.5 19,9.5 0.1
   slate w1.58 line 8.5,4 8.5,6
   slate w1.58 line 8.5,12.5 8.5,16
+  on gray
 door: hall hallway door-open door-closed entrance
   *ink line 5.5,21 5.5,3~1.5 18.5,3~1.5 18.5,21
   ink line 3,21 21,21
@@ -968,6 +1160,7 @@ door: hall hallway door-open door-closed entrance
   deep rect 4,1.5 20,22.5 1.08
   blue rect 6,3.5 18,22.5 0.36
   white circle 15,13 1.3
+  on blue
 cleaning: broom spray-can brush-cleaning vacuum brush
   ink line 20.5,3.5 13.5,10.5
   *ink shape 11.5,8.5~0.7 15.5,12.5~0.7 12,21~0.8 3,12~0.8
@@ -975,17 +1168,20 @@ cleaning: broom spray-can brush-cleaning vacuum brush
   slate w1.94 line 20.5,2.5 13.5,10
   ^blue shape 11.5,8.5~0.72 16,13~0.72 12.5,22~0.72 2,12.5~0.72
   white w1.32 line 7,14.5 10.5,17
+  on mint
 clothes: shirt t-shirt wardrobe laundry-shirt fashion
   *ink line 8.5,3.5 3,6.8~0.8 4.5,11.5~0.8 7,10.8 7,20.5~1.5 17,20.5~1.5 17,10.8 19.5,11.5~0.8 21,6.8~0.8 15.5,3.5
   accent curve 8.5,3.5 9,7.3 15,7.3 15.5,3.5
   blue shape 8,2.5~0.43 1,6~0.86 3,11.5~0.72 6,10.7 6,21.5~1.3 18,21.5~1.3 18,10.7 21,11.5~0.72 23,6~0.86 16,2.5~0.43
   white blob 8.5,2.5 9,6 15,6 15.5,2.5 13,2.5 11,2.5 8.5,2.5
+  on indigo
 shoes: footprints shoe sneakers running
   *ink blob 3,8 4.5,9 6.5,9 8.5,7 11,10.5 15,12.5 19,13 20.8,13.2 21.5,14.2 21.5,16.3 15.5,16.3 9,16.3 2.5,16.3 2.5,13.5 2.5,10.5 3,8
   accent line 2.5,20 21.5,20
   blue blob 2,8 4,9.5 7,9.5 9,6 12,10.5 16,12.5 20,13 22,13.3 22.5,15 22.5,18 16,18 8,18 1.5,18 1.5,14 1.5,11 2,8
   ^steel rect 1,16.5 23,20 1.22
   white w1.32 line 11,11.5 13,9.7
+  on brown
 gift: present birthday-present
   *ink line 4.5,12 4.5,21~2 19.5,21~2 19.5,12
   ink rect 3,7.5 21,12 1.2
@@ -997,6 +1193,7 @@ gift: present birthday-present
   sky w1.6 curve 12,7 15,1 19.5,2 18.5,5 18,6.7 15,7 12,7
   ^blue rect 2,7 22,12 1.2
   white rect 11,7 13,22 0
+  on purple
 cake: birthday cake-slice
   *ink line 4,20.5 4,11~2 20,11~2 20,20.5
   ink line 2.5,20.5 21.5,20.5
@@ -1007,6 +1204,7 @@ cake: birthday cake-slice
   sky w1.94 line 12,5.5 12,10
   deep shape 3,15 21,15 21,21.5~1.3 3,21.5~1.3
   ^blue shape 3,9~1.8 21,9~1.8 21,15.5~1.44 18,15.5~1.44 16.5,17~0.72 13.5,17~0.72 12,15.5~0.72 9,15.5~0.72 7.5,17~0.72 4.5,17~0.72 3,15.5~0.72
+  on pink
 party: party-popper celebration confetti
   *ink shape 8,9~0.8 15,16~0.8 3,21~1
   accent curve 12,9 14,7.5 14.5,5.5 13,3
@@ -1022,6 +1220,7 @@ party: party-popper celebration confetti
   blue circle 20,18 1.4
   blue circle 16.5,2.5 1.2
   blue circle 22,7.5 1.2
+  on pink
 balloon: balloons
   *ink blob 12,2.5 16,2.5 18.8,5.3 18.8,9 18.8,13 15,16.5 12,16.5 9,16.5 5.2,13 5.2,9 5.2,5.3 8,2.5 12,2.5
   ink curve 12,16.5 13.5,18.3 10.5,19.5 12,21.5
@@ -1029,6 +1228,7 @@ balloon: balloons
   slate w1.41 curve 12,17 14,19 10,21 12,23
   blue blob 12,1 17,1 20,4.5 20,9 20,13.5 15.5,17.5 12,17.5 8.5,17.5 4,13.5 4,9 4,4.5 7,1 12,1
   white w1.5 curve 7.5,8.5 7.5,6.5 9,4.8 11,4.5
+  on purple
 candle: candles advent
   *accent blob 12,2.5 13.5,4.5 14.7,5.7 14.7,7.2 14.7,8.7 13.5,9.7 12,9.7 10.5,9.7 9.3,8.7 9.3,7.2 9.3,5.7 10.5,4.5 12,2.5
   *ink line 8,21 8,13~1.2 16,13~1.2 16,21
@@ -1037,6 +1237,7 @@ candle: candles advent
   slate w1.32 line 12,9 12,12
   ^steel rect 8,11 16,21 0.86
   slate rect 5,19.5 19,22.5 1.01
+  on yellow
 smile: face-slightly-smiling mood happy laugh
   *ink circle 12,12 9.3
   !accent circle 9,10 1.3
@@ -1046,6 +1247,7 @@ smile: face-slightly-smiling mood happy laugh
   white circle 8.6,9.8 1.2
   white circle 15.4,9.8 1.2
   white w1.4 curve 8,14.5 9.8,17 14.2,17 16,14.5
+  on yellow
 hand: hand-heart helping-hand volunteer handshake
   *accent blob 13,10.5 10.8,8.8 8.7,7.2 8.7,5.1 8.7,3.6 9.8,2.5 11.1,2.5 12,2.5 12.6,3 13,3.8 13.4,3 14,2.5 14.9,2.5 16.2,2.5 17.3,3.6 17.3,5.1 17.3,7.2 15.2,8.8 13,10.5
   *ink line 7,14 11,14~1.5 13,16.7~0.8 16,16.7 20,13.7~1 21.5,15.7~1 15.5,20.5~1.5 7,20.5
@@ -1053,6 +1255,7 @@ hand: hand-heart helping-hand volunteer handshake
   red blob 12,11.5 9.5,9.5 7,7.5 7,4.8 7,2.8 8.5,1.5 9.8,1.5 10.9,1.5 11.7,2 12,3 12.3,2 13.1,1.5 14.2,1.5 15.5,1.5 17,2.8 17,4.8 17,7.5 14.5,9.5 12,11.5
   sky shape 5,14~1.08 11,14~1.44 13,16~0.43 16,16 20.5,12.7~0.94 23,14.5~0.94 16,21.5~1.44 5,21.5~0.72
   ^blue rect 1,12.5 6,22.5 0.94
+  on pink
 
 # ---------------------------------------------------------------- health, sport and play
 
@@ -1061,11 +1264,13 @@ health: heart-pulse activity heartbeat fitness
   accent line 6.7,11.7 9.3,11.7 11,9~0.3 13.2,14.5~0.3 14.6,11.7 17.3,11.7
   red blob 12,21.5 6,17.5 1.5,13.5 1.5,8.5 1.5,5 4,2.7 7,2.7 9.2,2.7 11,3.8 12,5.7 13,3.8 14.8,2.7 17,2.7 20,2.7 22.5,5 22.5,8.5 22.5,13.5 18,17.5 12,21.5
   white w1.58 line 4,11.5 8,11.5 10,8~0.3 13,14.5~0.3 14.8,11.5 20,11.5
+  on red
 medicine: pill pills tablets medication
   *ink shape 12,4~4.4 20,4~4.7 20,12~4.4 12,20~4.4 4,20~4.7 4,12~4.4
   accent line 8,8 16,16
   blue shape 13,3.5~4.5 20.5,3.5~4.7 20.5,11~4.5 14.5,17 7,9.5
   ^steel shape 7.3,9.2 14.8,16.7 11,20.5~4.5 3.5,20.5~4.7 3.5,13~4.5
+  on mint
 doctor: stethoscope hospital first-aid cross briefcase-medical ambulance
   *ink rect 3,7 21,20.5 2.5
   ink line 8.5,7 8.5,3.5~1.2 15.5,3.5~1.2 15.5,7
@@ -1075,6 +1280,7 @@ doctor: stethoscope hospital first-aid cross briefcase-medical ambulance
   ^blue rect 1.5,6 22.5,21.5 2.16
   white w2.29 line 12,10 12,17.5
   white w2.29 line 8.2,13.8 15.8,13.8
+  on red
 vaccine: syringe
   *ink shape 13.5,6 18,10.5 10,18.5~0.8 5.5,14~0.8
   ink line 3,21 7.7,16.3
@@ -1086,11 +1292,13 @@ vaccine: syringe
   slate w1.94 line 19.5,4.5 15,9
   ^sky shape 13,6.5~0.43 17.5,11~0.43 10,18.5~1.08 5.5,14~1.08
   white w1.32 line 10.5,11.5 12.5,13.5
+  on cyan
 tooth: dentist
   *ink blob 12,5.5 9.5,3.5 4,2 4,8.5 4,12 5.5,13.5 6,16.5 6.5,19.5 6.8,21 8.2,21 10.2,21 9.8,15 12,15 14.2,15 13.8,21 15.8,21 17.2,21 17.5,19.5 18,16.5 18.5,13.5 20,12 20,8.5 20,2 14.5,3.5 12,5.5
   accent curve 7.5,9 7.4,7.7 8,6.8 9,6.7
   steel blob 12,4.5 9,2 3,1 3,8 3,12 5,13 5.5,16.5 6,20 6.5,22.5 8.3,22.5 10.5,22.5 9.5,15.5 12,15.5 14.5,15.5 13.5,22.5 15.7,22.5 17.5,22.5 18,20 18.5,16.5 19,13 21,12 21,8 21,1 15,2 12,4.5
   sky w1.58 curve 6,8 6,6 7,5 8.5,5
+  on mint
 glasses: eyeglasses reading-glasses
   *ink circle 7,14.5 4
   *ink circle 17,14.5 4
@@ -1104,6 +1312,7 @@ glasses: eyeglasses reading-glasses
   sky circle 18,14 4.5
   coal w1.76 circle 6,14 4.5
   coal w1.76 circle 18,14 4.5
+  on teal
 training: dumbbell gym workout weight exercise biceps-flexed
   accent line 8,12 16,12
   *ink rect 4.5,6.5 8,17.5 1
@@ -1115,6 +1324,7 @@ training: dumbbell gym workout weight exercise biceps-flexed
   coal rect 20,8.5 23.5,15.5 0.94
   ^blue rect 3.5,5 8,19 1.3
   ^blue rect 16,5 20.5,19 1.3
+  on orange
 ball: football soccer volleyball basketball sport sports
   *ink circle 12,12 9.3
   accent line 12,3 12,21
@@ -1126,6 +1336,7 @@ ball: football soccer volleyball basketball sport sports
   white w1.41 line 2,12 22,12
   white w1.41 curve 5,5 9.5,9 9.5,15 5,19
   white w1.41 curve 19,5 14.5,9 14.5,15 19,19
+  on orange
 trophy: cup-winner award medal winner
   *ink shape 7,3.5~0.6 17,3.5~0.6 17,14.5~5 7,14.5~5
   ink line 7,5.5 3.5,5.5~0.8 3.5,10.5~3 7.3,11
@@ -1137,6 +1348,7 @@ trophy: cup-winner award medal winner
   deep w2.2 line 12,14 12,20
   ^blue shape 6,2~0.6 18,2~0.6 18,15.5~6 6,15.5~6
   deep rect 7,19.5 17,22 0.8
+  on yellow
 game: gamepad gamepad-2 dices joystick play-place
   *ink blob 7.5,6 10.5,6 13.5,6 16.5,6 19.5,6 20.8,9 21.3,14.5 21.7,18.3 18.7,19 17,17 16,15.8 15.5,15.3 14.3,15.3 12.8,15.3 11.2,15.3 9.7,15.3 8.5,15.3 8,15.8 7,17 5.3,19 2.3,18.3 2.7,14.5 3.2,9 4.5,6 7.5,6
   accent line 6,10.5 10,10.5
@@ -1147,6 +1359,7 @@ game: gamepad gamepad-2 dices joystick play-place
   white w1.67 line 7.5,8.5 7.5,12.5
   white circle 15.5,12 1.3
   white circle 18,9 1.3
+  on green
 puzzle: jigsaw hobby toy-brick
   *ink blob 3.5,8 5,8 6.5,8 8,8 6.8,2.5 13.7,2.5 12.5,8 14,8 15.5,8 17,8 17,9.3 17,10.7 17,12 22.5,10.8 22.5,18.2 17,17 17,18.3 17,19.7 17,21 12.5,21 8,21 3.5,21 3.5,16.7 3.5,12.3 3.5,8
   accent line 7.5,17 12,17
@@ -1154,6 +1367,8 @@ puzzle: jigsaw hobby toy-brick
   ^blue circle 10,5 3
   ^blue circle 19,14 3
   blue rect 4,8 16,20 0.2
+  on purple
+  mist blob 5.81,8.69 6.89,8.69 7.97,8.69 9.05,8.69 8.18,4.73 13.15,4.73 12.29,8.69 13.37,8.69 14.45,8.69 15.53,8.69 15.53,9.62 15.53,10.63 15.53,11.57 19.49,10.7 19.49,16.03 15.53,15.17 15.53,16.1 15.53,17.11 15.53,18.05 12.29,18.05 9.05,18.05 5.81,18.05 5.81,14.95 5.81,11.78 5.81,8.69
 art: palette painting paint craft paintbrush
   *ink blob 12,3 7,3 3,7 3,12 3,17 7,21 11.5,21 13.5,21 14,19.5 13.2,18.2 12.3,16.7 13.2,15 15,15 16.2,15 17.2,15 18,15 19.8,15 21,13.5 21,11.2 21,6.5 17,3 12,3
   !accent circle 7.3,12.3 1.5
@@ -1164,6 +1379,7 @@ art: palette painting paint craft paintbrush
   white circle 8.5,7.5 1.8
   white circle 14,6.2 1.8
   white circle 18.2,10 1.8
+  on pink
 music: music-2 music-4 song playlist
   ink line 9,17.5 9,5 20,3 20,15.5
   *accent circle 6.2,17.5 2.8
@@ -1171,6 +1387,7 @@ music: music-2 music-4 song playlist
   blue w2.2 line 9,18 9,4 20,2 20,16
   ^blue circle 6,18.5 4
   ^blue circle 17,16.5 4
+  on purple
 guitar: piano drum instrument band
   ink line 13.5,10.5 20.5,3.5
   ink line 19,2.5 21.5,5
@@ -1180,6 +1397,7 @@ guitar: piano drum instrument band
   slate w2.64 line 19.5,2.5 22,5
   ^blue blob 14.5,9.5 17,12 15.5,14 15,15 14,17.5 14.5,18.5 12,21 9,24 4,22 2.5,20.5 1,19 0.500,15 3,12.5 5.5,10 7,10.5 9,9.5 10,9 12,7 14.5,9.5
   slate circle 8.7,15.3 2.2
+  on purple
 ticket: tickets theater concert
   *ink shape 3,6~1.8 21,6~1.8 21,10 19.3,12~1.8 21,14 21,18~1.8 3,18~1.8 3,14 4.7,12~1.8 3,10
   accent line 14.5,9.5 14.5,14.5
@@ -1187,6 +1405,7 @@ ticket: tickets theater concert
   white w1.5 line 15,8 15,9.5
   white w1.5 line 15,11.5 15,12.5
   white w1.5 line 15,14.5 15,16
+  on yellow
 target: goal crosshair focus
   *ink circle 12,12 9.3
   ink circle 12,12 5.3
@@ -1195,6 +1414,7 @@ target: goal crosshair focus
   white circle 12,12 7
   blue circle 12,12 4.2
   white circle 12,12 1.5
+  on red
 rocket: launch startup
   *ink blob 21,3 21.5,9 18.5,13 11,17.5 9.3,15.8 8.2,14.7 6.5,13 11,5.5 15,2.5 21,3
   ink line 9,9.5 5,10.5~1 3.5,13.5 6.7,13
@@ -1206,6 +1426,7 @@ rocket: launch startup
   deep shape 14.5,15 12.5,20.5~0.72 8.5,21.5~0.58 9.5,16
   ^ice blob 22.5,1.5 23,8.5 19.5,13.5 11.5,18.5 9.5,16.5 7.5,14.5 5.5,12.5 10.5,4.5 15.5,1 22.5,1.5
   blue circle 15.5,8.5 2.3
+  on night
 
 # ---------------------------------------------------------------- travel
 
@@ -1214,6 +1435,7 @@ place: map-pin location address navigation
   accent circle 12,9.7 2.6
   blue blob 12,23 7.5,18.5 3.5,14.5 3.5,9.5 3.5,4.8 7.3,1 12,1 16.7,1 20.5,4.8 20.5,9.5 20.5,14.5 16.5,18.5 12,23
   white circle 12,9.5 3.5
+  on red
 map: atlas
   *ink shape 3,6~0.8 9,3.5 15,6 21,3.5~0.8 21,18~0.8 15,20.5 9,18 3,20.5~0.8
   accent line 9,3.5 9,18
@@ -1223,6 +1445,14 @@ map: atlas
   sky shape 15.5,5 22.5,2.5~0.72 22.5,19.5~0.72 15.5,22
   ^deep circle 15.5,9.5 3
   white circle 15.5,9.5 1.1
+  on white
+  land rect -4,-4 28,28 0
+  sky blob 13,-4 13.4,4 16,8 28,9 28,9 28,-4 28,-4 28,-4 13,-4 13,-4
+  white w2.6 line -4,16.1 8,12.5 14,20 14,28
+  white w2.6 line 8,12.5 5,-4
+  white w2.6 line 14,20 28,13.6
+  ^red blob 12,19.6 10.5,16.6 7.2,14.2 7.2,10.1 7.2,7.4 9.3,5.3 12,5.3 14.7,5.3 16.8,7.4 16.8,10.1 16.8,14.2 13.5,16.6 12,19.6
+  hole circle 12,10 1.9
 compass: explore orienteering
   *ink circle 12,12 9.3
   accent shape 16,8~0.3 13.5,13.5 8,16~0.3 10.5,10.5
@@ -1230,6 +1460,7 @@ compass: explore orienteering
   white circle 12,12 8
   ^deep shape 17,7~0.36 13.8,13.8 10.2,10.2
   slate shape 7,17~0.36 13.8,13.8 10.2,10.2
+  on teal
 car: car-front taxi drive caravan
   ink line 5,11 7,5~1.5 17,5~1.5 19,11
   *ink rect 3,11 21,18 2
@@ -1243,6 +1474,7 @@ car: car-front taxi drive caravan
   ^blue shape 4.5,9.5~1.8 19.5,9.5~1.8 22.5,13~1.44 22.5,18.5~1.08 1.5,18.5~1.08 1.5,13~1.44
   white circle 5.7,14 1.5
   white circle 18.3,14 1.5
+  on blue
 bus: bus-front transit
   *ink rect 4,3 20,18.5 2.5
   accent line 4,11.5 20,11.5
@@ -1256,6 +1488,7 @@ bus: bus-front transit
   sky rect 4.5,5 19.5,13 0.86
   white circle 7,16.5 1.3
   white circle 17,16.5 1.3
+  on blue
 train: train-front tram metro subway
   *ink rect 5,3 19,17.5 3
   accent line 5,10.5 19,10.5
@@ -1269,15 +1502,18 @@ train: train-front tram metro subway
   white rect 6.5,5 17.5,11.5 1.08
   white circle 8,15.3 1.4
   white circle 16,15.3 1.4
+  on blue
 walk: walking pedestrian on-foot
   !accent circle 13.5,4 1.9
   ink line 13,8.5 11.5,14 15,17.5 16,21.5
   ink line 11.5,14 10,18 7.5,21.5
   ink line 8,12.5 9.5,9 13,8.5 15.5,11.5 18.5,12
+  on teal
 directions: route waypoints
   !accent circle 5.5,18.5 2.4
   ink line 9,18.5 18,18.5~3 18,12~3 6,12~3 6,5.5~3 14.5,5.5
   ink circle 18.5,5.5 2.4
+  on green
 bike: bicycle cycling motorbike
   ink circle 6,16 3.7
   ink circle 18,16 3.7
@@ -1289,6 +1525,7 @@ bike: bicycle cycling motorbike
   blue w1.76 line 5.5,16 9,8.5 16,8.5 12,16 5.5,16
   blue w1.76 line 18.5,16 15,5 18,5
   slate w1.76 line 7,6 10.5,6
+  on orange
 plane: plane-takeoff flight airplane travel
   accent line 10.5,9.5 7,3.5~0.5 9.3,3.5 15.5,9.5
   accent line 10.5,14.5 7,20.5~0.5 9.3,20.5 15.5,14.5
@@ -1297,6 +1534,7 @@ plane: plane-takeoff flight airplane travel
   deep shape 10.5,14 5.5,22~0.58 8.5,22~0.58 16.5,14
   deep shape 3.5,10.5 1,6.5~0.43 3.5,6.5~0.43 6,10.5
   ^blue shape 1.5,9~0.72 19.5,9~2.16 23.5,12~1.08 19.5,14.5~2.16 5,14.5~2.16
+  on cyan
 boat: ship sailboat sailing ferry anchor
   ink line 12,3 12,15.5
   *accent shape 12,4 19,13~0.6 12,13
@@ -1305,6 +1543,7 @@ boat: ship sailboat sailing ferry anchor
   ^ice shape 13.5,3~0.4 21,14~0.72 13.5,14
   sky shape 10.5,5~0.4 10.5,14 4,14~0.72
   ^blue shape 1.5,15.5~0.72 22.5,15.5~0.72 19,22~1.58 5,22~1.58
+  on cyan
 fuel: gas-station ev-charger petrol
   *ink rect 4,3 14,21 2
   accent line 4,10 14,10
@@ -1312,6 +1551,7 @@ fuel: gas-station ev-charger petrol
   slate w1.76 line 15,11 18.5,11~1.08 18.5,18~1.08 22,18~1.08 22,7~0.72 19,4
   blue rect 2.5,2 15.5,22 1.8
   white rect 5,4.5 13,10 0.72
+  on gray
 suitcase: luggage baggage packing
   *ink rect 3.5,7 20.5,20.5 2.5
   ink line 8.5,7 8.5,3~1.2 15.5,3~1.2 15.5,7
@@ -1321,6 +1561,7 @@ suitcase: luggage baggage packing
   blue rect 2.5,6 21.5,21.5 2
   deep rect 6,6 8,21.5 0.1
   deep rect 16,6 18,21.5 0.1
+  on brown
 truck: delivery moving van
   *ink shape 2.5,5.5~1.5 14.5,5.5~1.5 14.5,17.5 2.5,17.5~1.5
   ink line 14.5,9.5 18.5,9.5~1 21.5,13~0.6 21.5,17.5~1 14.5,17.5
@@ -1331,6 +1572,7 @@ truck: delivery moving van
   sky shape 16,10 18.5,10 20.7,13 16,13
   ^coal circle 6.5,18 2.7
   ^coal circle 18,18 2.7
+  on gray
 road: traffic-cone construction signpost milestone
   *ink line 6,20.5 10.3,3~0.8 13.7,3~0.8 18,20.5
   ink line 3,20.5 21,20.5
@@ -1340,18 +1582,22 @@ road: traffic-cone construction signpost milestone
   white shape 9,7.5 15,7.5 16,11 8,11
   white shape 6.8,14.5 17.2,14.5 18,17.5 6,17.5
   ^slate rect 1.5,18.5 22.5,22.5 1.08
+  on indigo
 flag: country language languages
   *ink blob 5,4 9.5,2.2 13.5,6.5 20,4.5 20,7.5 20,10.5 20,13.5 13.5,15.5 9.5,11.2 5,13 5,10 5,7 5,4
   accent line 5,3 5,21
   slate w1.94 line 4.5,2.5 4.5,22
   ^blue blob 5.5,3 10,1 14,6 21.5,3.5 21.5,7 21.5,11 21.5,14 14,17 10,11.5 5.5,14 5.5,11 5.5,7 5.5,3
+  on green
 parking: car-park
   *ink rect 3.5,3.5 20.5,20.5 4
   accent line 9.5,17 9.5,7.5 12.5,7.5~2.7 15.5,7.5~2.7 15.5,13~2.7 9.5,13
+  on blue
 worship: church temple mosque synagogue shrine
   *ink shape 5,12 12,6.5~1 19,12 19,21~1 5,21~1
   accent line 12,2.5 12,6.5
   ink line 10,21 10,16.5~2 14,16.5~2 14,21
+  on indigo
 toilets: restroom wc lavatory
   *ink circle 7,5 2.2
   *ink circle 17,5 2.2
@@ -1359,15 +1605,18 @@ toilets: restroom wc lavatory
   ink line 4,11 10,11
   accent line 17,10 17,21
   accent line 13.8,16 17,10 20.2,16
+  on teal
 monument: memorial obelisk ruins grave
   *ink shape 9.5,17 10.5,5 12,2.5 13.5,5 14.5,17
   accent line 7,17 17,17
   ink line 5,21 19,21
+  on purple
 bench: seat
   *ink rect 4,5 20,10 1.2
   accent line 3,14.5 21,14.5
   ink line 6,14.5 6,20
   ink line 18,14.5 18,20
+  on brown
 
 # ---------------------------------------------------------------- money and work
 
@@ -1377,6 +1626,7 @@ coins: coin piggy-bank savings banknote-coins hand-coins allowance
   deep circle 15,8.5 6.5
   ^blue circle 8.5,15 7
   white w1.4 line 8.5,12 8.5,18
+  on green
 bank: landmark museum
   *ink shape 12,3~0.8 21,8.5~0.6 3,8.5~0.6
   accent line 6,12 6,17
@@ -1388,6 +1638,7 @@ bank: landmark museum
   steel rect 10.5,9.5 13.5,19 0.1
   steel rect 17,9.5 20,19 0.1
   slate rect 1.5,18.5 22.5,22 0.72
+  on blue
 banknote: cash dollar-sign euro bank-notes circle-dollar-sign price
   *ink rect 2.5,6 21.5,18 2.2
   accent circle 12,12 2.7
@@ -1398,6 +1649,7 @@ banknote: cash dollar-sign euro bank-notes circle-dollar-sign price
   blue circle 12,12 1.8
   white circle 5,12 1.2
   white circle 19,12 1.2
+  on green
 card: credit-card payment membership id-card
   *ink rect 3,5 21,19 2.5
   accent line 3,10 21,10
@@ -1406,6 +1658,7 @@ card: credit-card payment membership id-card
   deep rect 1.5,7.5 22.5,11 0.1
   white w1.58 line 5.5,15.5 10.5,15.5
   sky circle 18,15.5 1.6
+  on gray
 receipt: bill invoice receipt-text bills
   *ink shape 5,3~1.2 19,3~1.2 19,21 16.7,19.3 14.3,21 12,19.3 9.7,21 7.3,19.3 5,21
   accent line 9,8 15,8
@@ -1414,11 +1667,13 @@ receipt: bill invoice receipt-text bills
   blue w1.5 line 8,7 16,7
   blue w1.5 line 8,11 16,11
   blue w1.5 line 8,15 12,15
+  on gray
 tag: tags label category
   *ink shape 3.5,3.5~1.5 11.5,3.5~1 20.5,12.5~1.5 12.5,20.5~1.5 3.5,11.5~1
   !accent circle 8,8 1.6
   blue shape 2.5,2.5~1.44 11.5,2.5~1.08 22,13~1.44 13,22~1.44 2.5,11.5~1.08
   white circle 7.3,7.3 1.7
+  on orange
 percent: discount sale badge-percent
   accent line 18,6 6,18
   *ink circle 7.5,7.5 2.8
@@ -1427,6 +1682,7 @@ percent: discount sale badge-percent
   white w1.67 line 15.5,8.5 8.5,15.5
   white circle 8.7,8.7 1.5
   white circle 15.3,15.3 1.5
+  on orange
 chart: chart-column chart-bar bar-chart chart-no-axes-column statistics
   *ink rect 3.5,13 7.5,20.5 0.8
   *ink rect 10,8.5 14,20.5 0.8
@@ -1434,6 +1690,7 @@ chart: chart-column chart-bar bar-chart chart-no-axes-column statistics
   sky rect 2.5,13 7,21.5 0.8
   blue rect 9.8,8 14.2,21.5 0.8
   deep rect 17,3 21.5,21.5 0.8
+  on blue
 growth: chart-line trending-up investment stocks line-chart
   ink line 3,3.5 3,20.5~2 21,20.5
   accent line 7,15.5 11,11.5~0.4 14,14~0.4 20.5,7
@@ -1441,6 +1698,7 @@ growth: chart-line trending-up investment stocks line-chart
   green rect 1.5,3 22.5,21 2.4
   white w1.7 line 5.5,16 10,11.5~0.3 13,14~0.3 18.2,8.2
   white w1.7 line 14.5,8 18.4,8 18.4,11.9
+  on green
 loss: trending-down
   ink line 3,3.5 3,20.5~2 21,20.5
   accent line 7,6.5 11,10.5~0.4 14,8~0.4 20.5,15
@@ -1448,12 +1706,14 @@ loss: trending-down
   red rect 1.5,3 22.5,21 2.4
   white w1.7 line 5.5,8 10,12.5~0.3 13,10~0.3 18.2,15.8
   white w1.7 line 14.5,16 18.4,16 18.4,12.1
+  on red
 pie: chart-pie pie-chart share-of
   ink arc 11.5,12.5 8.5 0 270
   ink line 11.5,4 11.5,12.5 20,12.5
   *accent blob 15.3,3.3 18.2,4.2 19.9,6 20.7,8.7 18.9,8.7 17.1,8.7 15.3,8.7 15.3,6.9 15.3,5.1 15.3,3.3
   blue circle 11,13 9.5
   ^sky blob 13.5,1.5 18.5,2 22,5.5 22.5,10.5 19.5,10.5 16.5,10.5 13.5,10.5 13.5,7.5 13.5,4.5 13.5,1.5
+  on indigo
 calculator: budget math
   *ink rect 4.5,2.5 19.5,21.5 2.5
   accent line 8.5,7 15.5,7
@@ -1471,6 +1731,7 @@ calculator: budget math
   white circle 8,17.5 1.3
   white circle 12,17.5 1.3
   sky circle 16,17.5 1.3
+  on mint
 work: briefcase briefcase-business job office
   *ink rect 3,7.5 21,20 2.5
   ink line 8.5,7.5 8.5,3.5~1.2 15.5,3.5~1.2 15.5,7.5
@@ -1479,6 +1740,7 @@ work: briefcase briefcase-business job office
   deep rect 2,9 22,21 2
   ^blue shape 1.5,6~1.6 22.5,6~1.6 22.5,13.5~1.8 1.5,13.5~1.8
   white rect 10.7,12 13.3,15.5 0.4
+  on indigo
 building: building-2 apartment city hotel house-plus
   *ink line 4,21 4,3~1.5 14,3~1.5 14,21
   ink line 14,9.5 20,9.5~1.5 20,21
@@ -1495,6 +1757,7 @@ building: building-2 apartment city hotel house-plus
   white rect 7,17 9.5,22 0
   white @20 rect 17,12 18.7,14 0
   white @20 rect 17,16.5 18.7,18.5 0
+  on orange
 store: shop market
   ink line 5,10.5 5,20.5~1.5 19,20.5~1.5 19,10.5
   *ink shape 5,3.5~0.8 19,3.5~0.8 21.5,10.5~1 2.5,10.5~1
@@ -1505,21 +1768,27 @@ store: shop market
   ^blue shape 4,2~0.6 20,2~0.6 23,9~1.4 1,9~1.4
   white shape 8,2 12,2 12,9.5 7,9.5
   white @20 shape 16,2 18,2 20,9.5 17,9.5
+  on orange
 mail: mails email envelope letter
   *ink rect 3,5 21,19 2.5
   accent line 3.5,7.5 12,13.5~1 20.5,7.5
   blue rect 1.5,4 22.5,20.5 2
   ^sky shape 2,4~1.4 22,4~1.4 22,6.5~0.7 12,14~1 2,6.5~0.7
+  on cyan
+  mist rect 3.8,6.4 20.2,17.8 2.4
+  ^glass shape 3.8,6.4~2.2 20.2,6.4~2.2 20.2,8.2~0.6 12,13.6~1.4 3.8,8.2~0.6
 mail-open: newsletter
   *ink shape 12,3~1 21,9~1.5 21,20.5~2.5 3,20.5~2.5 3,9~1.5
   accent line 3.5,10.5 12,15.5~1 20.5,10.5
   deep shape 12,1.5~0.72 22.5,8~1.44 22.5,21.5~2 1.5,21.5~2 1.5,8~1.44
   ice rect 4.5,5.5 19.5,18 0.72
   ^blue shape 1.5,9.5 12,16~0.94 22.5,9.5 22.5,21.5~2 1.5,21.5~2
+  on cyan
 call-place: phone-call contact-phone
   *ink blob 5.5,3.5 8,2.5 8.5,4 9.5,7 10,9 8,9.5 8,11 8,12.5 11.5,16 13,16 14.5,16 15,14 17,14.5 20,15.5 21.5,16 20.5,18.5 19.5,20.5 18.5,21 16.5,21 10,21 3,14 3,7.5 3,5.5 3.5,4.5 5.5,3.5
   accent arc 13,11 4 -80 0
   blue blob 5.5,2 7,1.5 8,2 8.5,3.5 9,5 9.5,6.5 9.5,7.5 9.5,8.5 8,9.5 8,10.5 8,12 12,16 13.5,16 14.5,16 15.5,14.5 16.5,14.5 17.5,14.5 19,15 20.5,15.5 22,16 22.5,17 22,18.5 21,21 19.5,22.5 17,22.5 9.5,22.5 1.5,14.5 1.5,7 1.5,4.5 3,3 5.5,2
+  on green
 package: box parcel boxes container
   *ink shape 12,3~0.7 20,7.3~0.8 20,16.7~0.8 12,21~0.7 4,16.7~0.8 4,7.3~0.8
   accent line 4.3,7.5 12,11.8 19.7,7.5
@@ -1528,11 +1797,13 @@ package: box parcel boxes container
   sky shape 12,1.5~0.58 22,6.5~0.72 12,11.7 2,6.5~0.72
   white w1.32 line 12,12 12,22
   white w1.41 line 7,4 17,9.2 17,12.5
+  on orange
 tools: wrench hammer repair toolbox drill pickaxe screwdriver maintenance
   *ink shape 8.5,7.5~0.8 12.5,3.5~1.2 16.5,4~0.6 21,9.5~0.8 18.5,12~0.8 16.7,10.5 14.5,12.8~0.8
   accent line 11.3,10.7 4,19
   coal w2.8 line 10.5,13.5 4,20
   ^slate shape 7.5,6.5~1 12,2~1.4 17,3~0.7 22.5,9~0.8 19.5,12~0.8 17.5,10.5~0.4 14.5,13.5~0.8
+  on gray
 paint-roller: renovation decorate
   *ink rect 3,3.5 18,9 1.5
   ink line 18,6.3 21,6.3~1 21,12~1 11.5,12~1 11.5,15
@@ -1540,6 +1811,7 @@ paint-roller: renovation decorate
   slate w1.76 line 19,6 22,6~0.72 22,12~0.72 12,12~0.72 12,15
   ^blue rect 2,2.5 19,9.5 1.44
   ^slate rect 10,14.5 14,22.5 1.01
+  on purple
 alarm: alarm-clock wake-up timer stopwatch
   *ink circle 12,13 7.7
   ink line 2.5,6 5.5,3.3
@@ -1552,6 +1824,7 @@ alarm: alarm-clock wake-up timer stopwatch
   blue circle 12,12.5 9
   ^white circle 12,12.5 6.5
   slate w1.58 line 12,8.5 12,12.5~0.2 14.8,14
+  on red
 hourglass: deadline countdown
   *ink shape 6.5,3 17.5,3 17.5,8~2.5 13.3,12~0.5 17.5,16~2.5 17.5,21 6.5,21 6.5,16~2.5 10.7,12~0.5 6.5,8~2.5
   ink line 4.5,3 19.5,3
@@ -1562,6 +1835,7 @@ hourglass: deadline countdown
   blue shape 6.5,20.5 12,15~0.72 17.5,20.5
   ^deep rect 3.5,1 20.5,4 0.86
   deep rect 3.5,20 20.5,23 0.86
+  on yellow
 notes: text-align-start notebook-pen sticky-note notebook memo note journal diary notepad-text
   *ink shape 4,4~2.5 20,4~2.5 20,14.5 14.5,20 4,20~2.5
   ink line 8,9 16,9
@@ -1570,6 +1844,7 @@ notes: text-align-start notebook-pen sticky-note notebook memo note journal diar
   sky shape 21,14.5 14.5,21 14.5,14.5~1.08
   white w1.41 line 7,8 17,8
   white w1.41 line 7,12 12,12
+  on yellow
 book: book-open books reading library-book story
   *ink shape 3,5~1 12,6.7 12,20.3 3,18.5~0.8
   *ink shape 21,5~1 12,6.7 12,20.3 21,18.5~0.8
@@ -1577,6 +1852,9 @@ book: book-open books reading library-book story
   deep rect 1.5,5 22.5,21 1.4
   ^ice shape 2.5,3.5~1 12,5 12,20 2.5,18.5~0.4
   ^ice shape 21.5,3.5~1 12,5 12,20 21.5,18.5~0.4
+  on purple
+  glass blob 11.6,18.8 9.8,17.5 7,17.2 4.4,17.5 4.1,17.5 3.8,17.3 3.8,17 3.8,16 3.8,8 3.8,6.8 3.8,6.4 4,6.2 4.4,6.1 7,5.8 9.8,6.1 11.6,7.4 11.6,11 11.6,15 11.6,18.8
+  mist blob 12.4,18.8 14.2,17.5 17,17.2 19.6,17.5 19.9,17.5 20.2,17.3 20.2,17 20.2,16 20.2,8 20.2,6.8 20.2,6.4 20,6.2 19.6,6.1 17,5.8 14.2,6.1 12.4,7.4 12.4,11 12.4,15 12.4,18.8
 newspaper: news article articles
   *ink rect 3,4.5 17.5,20 2
   ink line 17.5,9 21,9~1 21,20~2 15,20
@@ -1590,6 +1868,7 @@ newspaper: news article articles
   slate w1.32 line 13,11 16,11
   slate w1.32 line 5,15 16,15
   slate w1.32 @20 line 5,18 13,18
+  on orange
 wish: gem diamond ring jewelry wedding crown
   *ink shape 7,4~0.7 17,4~0.7 21.5,9.5~0.7 12,20.5~0.7 2.5,9.5~0.7
   accent line 2.8,9.5 21.2,9.5
@@ -1597,6 +1876,7 @@ wish: gem diamond ring jewelry wedding crown
   sky shape 6,3~0.72 18,3~0.72 23,9~0.72 12,22~0.72 1,9~0.72
   blue shape 8,9 16,9 12,22
   white shape 9,3 15,3 16,9 8,9
+  on purple
 robot: automation
   *ink rect 4,8 20,20 2.5
   ink line 12,4.5 12,8
@@ -1613,6 +1893,7 @@ robot: automation
   white circle 8.5,12.5 1.9
   white circle 15.5,12.5 1.9
   white w1.58 line 9.5,17.3 14.5,17.3
+  on night
 smart-home: lit-home house-wifi home-assistant home-automation
   *ink shape 4.5,10.5 12,4~1.2 19.5,10.5 19.5,20.5~2 4.5,20.5~2
   accent circle 12,13.5 2.7
@@ -1620,6 +1901,10 @@ smart-home: lit-home house-wifi home-assistant home-automation
   ^deep w2 line 2.6,11.4 12,3~0.8 21.4,11.4
   amber circle 12,13.6 3.4
   white w1.5 line 10.8,19 13.2,19
+  on yellow
+  mist shape 6.2,10 12,5 17.8,10 17.8,19~1.8 6.2,19~1.8
+  ^glass w2 line 4.2,11.3 12,4.8~0.9 19.8,11.3
+  ^amber circle 12,13.6 2.6
 window-pane: house-window window-open window-closed casement
   *ink rect 4.5,3 19.5,18.5 1.2
   accent line 12,3 12,18.5
@@ -1631,6 +1916,7 @@ window-pane: house-window window-open window-closed casement
   ice rect 5.5,11.4 11.1,18 0.4
   sky rect 12.9,11.4 18.5,18 0.4
   ^deep w2.4 line 2.6,21 21.4,21
+  on cyan
 blinds: curtains shutters roller-blind shades
   ink line 3,3.5 21,3.5
   *ink line 5,3.5 5,16~0.8 19,16~0.8 19,3.5
@@ -1642,6 +1928,7 @@ blinds: curtains shutters roller-blind shades
   slate w1.3 line 5.5,8.2 18.5,8.2
   slate w1.3 line 5.5,11.4 18.5,11.4
   ^slate rect 1.5,2 22.5,5.5 1.2
+  on cyan
 garage: garage-door carport gate
   *ink line 3.5,20.5 3.5,9 12,4~1 20.5,9 20.5,20.5
   accent line 7.5,20.5 7.5,13~0.6 16.5,13~0.6 16.5,20.5
@@ -1650,6 +1937,7 @@ garage: garage-door carport gate
   steel shape 5,12 19,12 19,21.5 5,21.5
   slate w1.3 line 6.5,15 17.5,15
   slate w1.3 line 6.5,18.2 17.5,18.2
+  on gray
 speaker: loudspeaker sound-system stereo
   *ink rect 5.5,2.5 18.5,21.5 2.5
   accent circle 12,14.5 3.5
@@ -1658,6 +1946,7 @@ speaker: loudspeaker sound-system stereo
   sky circle 12,14.8 4.8
   coal circle 12,14.8 1.9
   sky circle 12,6 1.9
+  on indigo
 motion: motion-sensor presence occupancy
   !ink circle 5.5,12 2.4
   accent arc 5.5,12 7 -45 45
@@ -1667,6 +1956,7 @@ motion: motion-sensor presence occupancy
   blue w2 arc 5.5,12 8 -45 45
   sky w2 arc 5.5,12 12.6 -42 42
   sky w2 arc 5.5,12 17 -38 38
+  on teal
 fan: ventilator ventilation
   *ink blob 12,12 8.3,9.9 8,3.6 12.2,3.6 16.4,3.6 15.8,9 12,12
   *ink blob 12,12 15.7,9.8 21.3,12.7 19.2,16.3 17.1,20 12.7,16.8 12,12
@@ -1676,6 +1966,7 @@ fan: ventilator ventilation
   blue blob 12,12 16.5,9.5 23.4,13 20.8,17.5 18.2,22 12.7,18 12,12
   sky blob 12,12 11.9,17.1 5.4,21.4 2.8,16.9 0.2,12.4 6.5,9.6 12,12
   ^slate circle 12,12 2.6
+  on teal
 thermostat: climate dial radiator
   *ink circle 12,12 9.3
   accent arc 12,12 5.5 150 300
@@ -1684,6 +1975,7 @@ thermostat: climate dial radiator
   white circle 12,12 7
   ^blue w2.2 arc 12,12 8.8 150 300
   coal w1.8 line 12,12 15,8.4
+  on teal
 security-camera: cctv webcam
   *ink shape 4,4~1 19.5,7.5~1 17.3,14.5~1 2.5,10~1
   ink line 4.5,20.5 4.5,15.5~1 9,15.5 9,12.3
@@ -1691,6 +1983,7 @@ security-camera: cctv webcam
   slate w1.94 line 4,20 4,14~1.08 9,14 9,11
   ^steel shape 3,3~1.08 20,7~1.08 17.5,15~1.08 1,10~1.08
   ^coal circle 18.5,11 3
+  on gray
 vote: poll survey ballot
   ink line 7.5,14.5 7.5,3~1.2 16.5,3~1.2 16.5,14.5
   *ink rect 3,14.5 21,21 2
@@ -1699,12 +1992,14 @@ vote: poll survey ballot
   slate w1.67 line 9.5,6 11.5,8~0.3 15,4.5
   ^blue rect 2,10 22,22 1.8
   white rect 5.5,11.5 18.5,13.5 0.65
+  on red
 
 # ---------------------------------------------------------------- actions
 
 add: plus new create
   ink line 12,5 12,19
   ink line 5,12 19,12
+  on blue
 minus: minimize window-minimize remove subtract
   ink line 5,12 19,12
 close: x cancel window-close
@@ -1712,6 +2007,7 @@ close: x cancel window-close
   ink line 18,6 6,18
 check: done tick confirm check-check
   ink line 4.5,12.5 9.5,17.5~0.4 19.5,7
+  on green
 back: arrow-left previous
   accent line 4,12 20,12
   ink line 11,5 4,12~0.4 11,19
@@ -1758,6 +2054,7 @@ apps: all-apps app-launcher
   sky rect 13,2.5 21.5,11 2.6
   sky rect 2.5,13 11,21.5 2.6
   deep rect 13,13 21.5,21.5 2.6
+  on gray
 menu:
   ink line 4,6 20,6
   accent line 4,12 20,12
@@ -1772,6 +2069,7 @@ move: grip grip-vertical drag
 search: find magnifier
   *ink circle 10.5,10.5 7
   accent line 15.5,15.5 20.5,20.5
+  on blue
 zoom-in: enlarge
   *ink circle 10.5,10.5 7
   ink line 15.5,15.5 20.5,20.5
@@ -1786,17 +2084,21 @@ refresh: refresh-cw refresh-ccw rotate-cw sync reload
   accent line 19,3.5 19,8~0.4 14.5,8
   ink arc 12,12 8 10 145
   ink line 5,20.5 5,16~0.4 9.5,16
+  on gray
 repeat: repeat-2 recurring
   accent line 4,11 4,6~3 20,6
   accent line 17,3 20,6~0.4 17,9
   ink line 20,13 20,18~3 4,18
   ink line 7,15 4,18~0.4 7,21
+  on blue
 undo: undo-2 rotate-ccw
   accent line 9,4 4,9~0.4 9,14
   ink line 4,9 20,9~5.5 20,20~5.5 11,20
+  on blue
 redo: redo-2
   accent line 15,4 20,9~0.4 15,14
   ink line 20,9 4,9~5.5 4,20~5.5 13,20
+  on blue
 reply: message-reply answer
   accent line 9,5 4,10~0.4 9,15
   ink line 4,10 20,10~5 20,19
@@ -1804,13 +2106,16 @@ history: rotate-ccw-clock earlier-versions
   ink arc 12,12 8.5 -150 150
   ink line 4,3.5 4,8~0.4 8.5,8
   accent line 12,7.5 12,12~0.3 15,14
+  on indigo
 send: send-horizontal
   *ink shape 4,4~1 21,12~0.8 4,20~1 6.5,12~0.5
   accent line 6.5,12 13,12
+  on blue
 share: share-2 forward-message
   ink line 9,8 4,8~2 4,20~2 18,20~2 18,16
   accent line 9,14 9,10~4 20,8
   accent line 16,4 20,8~0.4 16,12
+  on blue
 apart: square-arrow-out-up-right external-link open-external open-apart
   *ink line 11,4 4,4~2.5 4,20~2.5 20,20~2.5 20,13
   accent line 12,12 20,4
@@ -1827,6 +2132,7 @@ window-set: panels-top-left windows
   ink line 7,4 20,4~2.5 20,14~2.5
   *accent rect 3,8 16,20 2.5
   ink line 3,12 16,12
+  on indigo
 window-restore: restore-window
   ink line 8,4 20,4~2.5 20,16
   *accent rect 4,8 16,20 2.5
@@ -1842,6 +2148,7 @@ tab-add: new-tab
 panel: panel-left sidebar
   *ink rect 3,4 21,20 2.5
   accent line 9,4 9,20
+  on indigo
 preview-pane: panel-right
   *ink rect 3,4 21,20 2.5
   accent line 15,4 15,20
@@ -1863,6 +2170,11 @@ large-icons: grid grid-2x2
   ink rect 14,4 20,10 1.5
   ink rect 4,14 10,20 1.5
   ink rect 14,14 20,20 1.5
+  on black
+  blue rect 4.5,4.5 11,11 2
+  amber rect 13,4.5 19.5,11 2
+  green rect 4.5,13 11,19.5 2
+  pink rect 13,13 19.5,19.5 2
 small-icons: grid-3x3 tiles
   !accent rect 3.5,3.5 7.5,7.5 1
   !ink rect 10,3.5 14,7.5 1
@@ -1894,6 +2206,7 @@ format: type font formatting
   ink line 6,16 12,3.5~0.6 18,16
   ink line 8.2,11.8 15.8,11.8
   accent line 5,20.5 19,20.5
+  on indigo
 bold:
   ink line 7.5,12 7.5,4.5~0.8 15.5,4.5~3.7 15.5,12~3.7 7.5,12~0.4 7.5,19.5~0.8 17,19.5~3.7 17,12~3.7 13,12
 italic:
@@ -1915,16 +2228,19 @@ columns: columns-3 kanban board square-kanban
   *ink rect 3,4 21,20 2.5
   accent line 9,4 9,20
   accent line 15,4 15,20
+  on indigo
 table: table-2 spreadsheet-view
   *ink rect 3,4 21,20 2.5
   accent line 3,9 21,9
   ink line 9,9 9,20
   ink @20 line 3,14.5 21,14.5
+  on indigo
 sort: arrow-up-down
   ink line 7.5,4 7.5,20
   ink line 3.5,8 7.5,4~0.4 11.5,8
   accent line 16.5,4 16.5,20
   accent line 12.5,16 16.5,20~0.4 20.5,16
+  on indigo
 sort-up: arrow-up-narrow-wide ascending
   accent line 7,4 7,20
   accent line 3,8 7,4~0.4 11,8
@@ -1941,6 +2257,7 @@ filter: list-filter funnel
   ink line 3,7 21,7
   accent line 7,12 17,12
   ink line 10,17 14,17
+  on indigo
 adjust: sliders-horizontal options
   ink line 4,8 20,8
   ink line 4,16 20,16
@@ -1966,14 +2283,17 @@ duplicate: copy-plus
 edit: pencil pen pencil-line write
   *ink shape 16,4~2 20,8~2 8.5,19.5 4,20~0.8 4.5,15.5
   accent line 13,7 17,11
+  on mint
 compose: square-pen new-message
   ink line 11,4 4,4~2.5 4,20~2.5 20,20~2.5 20,13
   *accent shape 18.5,2.5~1.5 21.5,5.5~1.5 13,14 9.5,14.5~0.5 10,11
+  on blue
 text-size: a-large-small font-size
   ink line 2.5,18.5 7.75,5 13,18.5
   ink line 4.45,13.6 11.05,13.6
   *accent line 14.5,18.5 18,9.5 21.5,18.5
   *accent line 15.7,15.5 20.3,15.5
+  on blue
 rename: text-cursor-input text-cursor
   *ink line 13,7 3,7~2 3,17~2 13,17
   ink line 20,7 21,7~1.5 21,17~1.5 20,17
@@ -1995,6 +2315,7 @@ delete-forever: trash-x
   ink line 9,7 9,4~1.2 15,4~1.2 15,7
   accent line 10,11.5 14,15.5
   accent line 14,11.5 10,15.5
+  on red
 restore: archive-restore put-back
   *ink line 6,7 7,20~2.2 17,20~2.2 18,7
   ink line 4,7 20,7
@@ -2005,10 +2326,12 @@ download: cloud-download import save-as
   accent line 12,4 12,15
   accent line 7,10 12,15~0.4 17,10
   ink line 4,16 4,20~2.5 20,20~2.5 20,16
+  on green
 upload: cloud-upload export
   accent line 12,15 12,4
   accent line 7,9 12,4~0.4 17,9
   ink line 4,16 4,20~2.5 20,20~2.5 20,16
+  on blue
 save: floppy-disk
   *ink shape 4,4~2.2 16,4~0.8 20,8~0.8 20,20~2.2 4,20~2.2
   accent line 8,20 8,14~0.8 16,14~0.8 16,20
@@ -2017,6 +2340,7 @@ folder-add: folder-plus new-folder
   *ink line 21,11 21,7.5~2 11.5,7.5~0.8 9,5~1 3,5~2 3,19~2 11,19
   accent line 18,14 18,20
   accent line 15,17 21,17
+  on blue
 properties: file-info circle-ellipsis about
   *ink circle 12,12 9
   !accent circle 12,8 1.5
@@ -2024,10 +2348,12 @@ properties: file-info circle-ellipsis about
 attach: paperclip attachment
   ink line 17,8 17,21~5 7,21~5 7,3~3.2 13.5,3~3.2 13.5,9
   accent line 13.5,9 13.5,16.5~1.6 10.3,16.5~1.6 10.3,8
+  on blue
 link: link-2 chain
   ink line 11,7 7,7~5 3,7~5 3,17~5 7,17~5 11,17
   ink line 13,7 17,7~5 21,7~5 21,17~5 17,17~5 13,17
   accent line 8,12 16,12
+  on gray
 unlink: link-2-off
   ink line 9,7 7,7~5 3,7~5 3,17~5 7,17~5 9,17
   ink line 15,7 17,7~5 21,7~5 21,17~5 17,17~5 15,17
@@ -2044,12 +2370,14 @@ person-add: user-round-plus user-plus invite
   *ink line 13,20 3,20~0.8 3,14~5 11,14
   accent line 18,13 18,20
   accent line 14.5,16.5 21.5,16.5
+  on green
 people-add: users-plus
   *ink circle 9.5,8 4
   *ink line 13,20 3,20~0.8 3,14~5 11,14
   ink arc 15,8 4 -70 60
   accent line 18,13 18,20
   accent line 14.5,16.5 21.5,16.5
+  on green
 sign-out: log-out leave logout
   *ink line 13,4 4,4~2.5 4,20~2.5 13,20
   accent line 9,12 20,12
@@ -2061,6 +2389,7 @@ sign-in: log-in login
 power: turn-off shut-down
   ink arc 12,13 8 -50 230
   accent line 12,3 12,11
+  on red
 play: start triangle-right
   !accent shape 7,3.5~1.8 20.5,12~1.5 7,20.5~1.8
 pause:
@@ -2068,9 +2397,11 @@ pause:
   !accent rect 14,4 18,20 1.2
 stop: circle-stop
   !accent rect 5,5 19,19 2.5
+  on red
 record: circle-dot radio-button
   ink circle 12,12 9
   !accent circle 12,12 4.5
+  on red
 skip-next: skip-forward
   !accent shape 5,4~1.2 15.5,12~1.2 5,20~1.2
   ink line 19,5 19,19
@@ -2107,9 +2438,11 @@ mic-off:
 call: phone-outgoing telephone
   *ink blob 5.5,3.5 8,2.5 8.5,4 9.5,7 10,9 8,9.5 8,11 8,12.5 11.5,16 13,16 14.5,16 15,14 17,14.5 20,15.5 21.5,16 20.5,18.5 19.5,20.5 18.5,21 16.5,21 10,21 3,14 3,7.5 3,5.5 3.5,4.5 5.5,3.5
   accent arc 13,11 4 -80 0
+  on green
 video-call: camera-on
   *ink rect 3,6 15,18 2.5
   accent line 15,11 21,7~0.8 21,17~0.8 15,13
+  on green
 screen-small: picture-in-picture
   *ink rect 3,4 21,20 2.5
   !accent rect 12,12 18.5,17.5 1.2
@@ -2123,6 +2456,7 @@ video-off: camera-off
   ^accent line 4,4 20,20
 hang-up: decline
   *ink blob 2.5,14 2.5,11.5 6.5,8 12,8 17.5,8 21.5,11.5 21.5,14 21.5,15.5 20.8,16.5 19.5,16.3 18,16 16.8,15.6 16,15.2 15.2,14.8 15.4,13.5 15.2,12.3 13.2,11.8 10.8,11.8 8.8,12.3 8.6,13.5 8.8,14.8 8,15.2 7.2,15.6 6,16 4.5,16.3 3.2,16.5 2.5,15.5 2.5,14
+  on red
 effects: virtual-background background-blur
   ink circle 10.5,11 3.3
   ink line 4,20.5 4,16.6~4 17,16.6~4 17,20.5
@@ -2131,11 +2465,13 @@ effects: virtual-background background-blur
   !accent circle 8,3.8 1.2
   !accent circle 20.8,14 1.2
   !accent circle 3.8,7.6 1
+  on indigo
 screen-share: cast
   *ink rect 3,4 21,17 2.5
   ink line 8,21 16,21
   accent line 12,14 12,7.5
   accent line 9,10 12,7.5~0.3 15,10
+  on green
 print:
   ink line 7,8 7,3~0.6 17,3~0.6 17,8
   *ink line 7,17 5,17~2 3,17~2 3,8~2.5 21,8~2.5 21,17~2 17,17
@@ -2143,6 +2479,7 @@ print:
 crop:
   ink line 7,2.5 7,17~0.6 21.5,17
   accent line 2.5,7 17,7~0.6 17,21.5
+  on indigo
 rotate: rotate-cw-square turn
   *ink rect 4,10 15,21 2
   accent line 9,5 14,5~5 20,5~5 20,14
@@ -2151,6 +2488,7 @@ code: terminal-code brackets
   ink line 8,6 2.5,12~0.5 8,18
   ink line 16,6 21.5,12~0.5 16,18
   accent line 13.5,5 10.5,19
+  on black
 keyboard: shortcuts keys
   *ink rect 2,5 22,19 2.5
   ink line 6,9 6.6,9
@@ -2158,10 +2496,12 @@ keyboard: shortcuts keys
   ink line 14,9 14.6,9
   ink line 18,9 18.6,9
   accent line 7,15 17,15
+  on gray
 terminal: square-terminal console command-line
   *ink rect 3,4 21,20 2.5
   accent line 7,9 10,12~0.4 7,15
   ink line 12.5,15 17,15
+  on black
 hash: number
   ink line 5,9 20,9
   ink line 4,15 19,15
@@ -2171,16 +2511,20 @@ at: at-sign mention
   accent circle 12,12 4
   ink line 16,8 16,13.5~2 20.5,15~2.5 20.5,12
   ink arc 12,12 8.5 60 360
+  on blue
 bookmark: read-later
   *ink shape 6,3~2 18,3~2 18,21~0.8 12,16.5~0.6 6,21~0.8
+  on yellow
 flag-it: report
   accent line 5,3 5,21
   *ink line 5,4 19,4~0.8 16,9~0.6 19,14~0.8 5,14
+  on yellow
 magic-edit: ai-edit sparkle sparkles magic wand wand-2 wand-sparkles
   ink line 4,20 14,10
   !accent spark 17,6.5 4.5
   !accent spark 7,6 2.8
   !accent spark 19,16 2.8
+  on purple
 wait: loader loader-circle progress spinner
   ink arc 12,12 8.5 -90 180
 sparse: minus-circle circle-minus
@@ -2195,10 +2539,13 @@ help: circle-question-mark circle-help question
   *ink circle 12,12 9
   accent curve 9.5,9.5 9.5,6.5 14.5,6.5 14.5,9.5 14.5,11.5 12,11.5 12,13.5
   !accent circle 12,16.5 1.4
+  on blue
 heart-line: like
   *ink curve 12,20.5 7,17 3,13.5 3,9 3,6 5.2,4 7.6,4 9.5,4 11,5 12,6.8 13,5 14.5,4 16.4,4 18.8,4 21,6 21,9 21,13.5 17,17 12,20.5
+  on pink
 react: emoji
   *ink circle 12,12 9
   !accent circle 9,10 1.4
   !accent circle 15,10 1.4
   accent curve 8,14 9.7,17 14.3,17 16,14
+  on pink

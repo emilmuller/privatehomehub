@@ -8,7 +8,7 @@ use gpui_kit::{App, Global, Task};
 use hub_app::{Account, app_id_of, icon_path, is_arranged, keep_icons, when_arranged};
 use hub_screens_ui::Screens;
 use hub_setup::{Part, keep_parts};
-use hub_ui::Icon;
+use hub_ui::{Icon, IconPainter};
 
 use crate::{
     NAME, remember,
@@ -58,7 +58,7 @@ fn look(cx: &mut App) {
         Ok(parts) => parts,
         Err(error) => return tracing::warn!(%error, "the pages cannot be apps of their own"),
     };
-    let painter = cx.svg_renderer();
+    let painter = IconPainter::of(cx);
     let listed = cx.global_mut::<Listed>();
     if listed.parts == parts {
         return;

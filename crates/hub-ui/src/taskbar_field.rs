@@ -9,7 +9,7 @@
 
 use gpui_kit::{Bounds, Pixels, SvgRenderer};
 
-use crate::{Icon, window_icon::drawing};
+use crate::Icon;
 
 /// What the field shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -113,7 +113,7 @@ fn picture(look: &FieldLook, (width, height): (u32, u32), scale: f32, is_dark: b
     let side = (18. * scale).round();
     let has_words = wide > high * 2.;
     let left = if has_words { 9. * scale } else { (wide - side) / 2. };
-    let icon = drawing(look.icon.name(), side as u32)?;
+    let icon = hub_icons::svg(look.icon.name(), side as u32, hub_icons::Layer::Colors)?;
     let icon = icon.replacen("<svg ", &format!(r#"<svg x="{left}" y="{}" "#, (high - side) / 2.), 1);
     let size = 13. * scale;
     let text = has_words.then(|| {

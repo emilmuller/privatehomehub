@@ -13,7 +13,11 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Work, sharing, web};
+use super::{
+    Failure, Job, Output, Request, Work,
+    open::{As, Asked, Opened},
+    reading, sharing, web,
+};
 use crate::{
     account::{Account, WorksFor},
     clock,
@@ -22,96 +26,96 @@ use crate::{
     skills,
 };
 
-/// Characters of a page at once.
-const AT_ONCE: usize = 20_000;
-
 /// Earlier versions in one answer.
 const MOST_EDITS: u32 = 30;
 
-#[derive(Deserialize, JsonSchema)]
-pub struct ReadInput {
-    /// The name of a page of the wiki, with or without its folder, or of a skill.
-    name: String,
-    /// Also shows what comes from private conversations and from groups, which makes this conversation private.
-    #[serde(default)]
-    private: bool,
-    /// True to see what was changed when and why, instead of the page.
-    #[serde(default)]
-    history: bool,
-    /// Long pages come in parts. 1 when left out.
-    #[serde(default)]
-    part: Option<usize>,
+/// How somebody names a page.
+#[derive(Clone, Copy)]
+enum Which<'a> {
+    Id(Uuid),
+    /// With or without its folder. Skills have one too.
+    Name(&'a str),
 }
 
-pub struct ReadPage;
-
-impl Job for ReadPage {
-    type Input = ReadInput;
-    const NAME: &'static str = "read_page";
-    const ABOUT: &'static str = "Reads a page of the wiki or one of your skills. Every line of the wiki has a number and \
-        says where it is known from. Look at the source itself, by its id, before someone relies on a line for \
-        something that matters. Read a skill before work that it is about.";
-
-    fn title(input: &Self::Input) -> String {
-        format!("Reading the page “{}”", input.name)
+impl Which<'_> {
+    async fn on(self, shelf: &Shelf) -> hub_wiki::Result<Option<WikiPage>> {
+        let page = match self {
+            Self::Id(id) => shelf.wiki.page(id, None, shelf.sight).await,
+            Self::Name(name) => shelf.wiki.page_called(name, shelf.sight).await,
+        };
+        match page {
+            Err(WikiError::NotFound) => Ok(None),
+            page => page.map(Some),
+        }
     }
+}
 
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let account = &work.account;
-        let zone = account.zone().await?;
-        let sees = sees(work, &input);
-        let mut secrecy = Secrecy::Open;
-        let mut texts = Vec::new();
-        for shelf in account.shelves(&sees).await? {
-            let page = match shelf.wiki.page_called(&input.name, shelf.sight).await {
-                Ok(page) => page,
-                Err(WikiError::NotFound) => continue,
-                Err(other) => return Err(other.into()),
-            };
-            let text = match input.history {
-                true => history(&shelf, &page, &zone).await?,
-                false => shown(account, &shelf, &page, &zone).await,
-            };
-            texts.push(text);
-            secrecy = secrecy.and(match shelf.audience {
-                // Of the person's own, there is what everyone may hear of.
-                Audience::Private => (shelf.sight == Sight::All).into(),
-                audience => audience.into(),
-            });
-        }
-        if let Some(text) = skill(work, &input, &sees, &zone).await? {
-            texts.push(text);
-            secrecy = secrecy.and((sees == Secrecy::Own).into());
-        }
-        if texts.is_empty() {
-            let mut hidden = false;
-            for shelf in account.shelves(&Secrecy::Own).await? {
-                hidden |= shelf.wiki.page_called(&input.name, shelf.sight).await.is_ok();
+/// A page of the wiki or a skill, by its name. Several people can have one with the same.
+pub(super) async fn read(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Opened, Failure> {
+    let opened = find(work, Which::Name(name), asked).await?;
+    opened.ok_or_else(|| Failure(format!("There is no page called “{name}”. search finds all of them")))
+}
+
+pub(super) async fn read_by_id(work: &Work, id: Uuid, asked: &Asked<'_>) -> Result<Option<Opened>, Failure> {
+    find(work, Which::Id(id), asked).await
+}
+
+async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option<Opened>, Failure> {
+    let account = &work.account;
+    let zone = account.zone().await?;
+    // What was said openly is put in order apart from the rest.
+    let sees = if asked.private && !work.is_tidying() { Secrecy::Own } else { work.secrecy() };
+    let mut secrecy = Secrecy::Open;
+    let (mut texts, mut called) = (Vec::new(), None);
+    for shelf in account.shelves(&sees).await? {
+        let Some(page) = which.on(&shelf).await? else { continue };
+        texts.push(match asked.r#as {
+            As::History => history(&shelf, &page, &zone).await?,
+            _ => shown(account, &shelf, &page, &zone).await,
+        });
+        called.get_or_insert(("Reading a wiki page", page.card.name));
+        secrecy = secrecy.and(match shelf.audience {
+            // Of the person's own, there is what everyone may hear of.
+            Audience::Private => (shelf.sight == Sight::All).into(),
+            audience => audience.into(),
+        });
+    }
+    if let Which::Name(name) = which
+        && let Some(text) = skill(work, name, asked, &sees, &zone).await?
+    {
+        texts.push(text);
+        called.get_or_insert(("Reading a skill", name.to_owned()));
+        secrecy = secrecy.and((sees == Secrecy::Own).into());
+    }
+    let Some((doing, name)) = called else {
+        for shelf in account.shelves(&Secrecy::Own).await? {
+            if which.on(&shelf).await?.is_some() {
+                return Err(Failure("This page isn't for everyone at home. Set private to read it".into()));
             }
-            return Err(Failure(match hidden {
-                true => "This page isn't for everyone at home. Set private to read it".into(),
-                false => format!("There is no page called “{}”. search finds all of them", input.name),
-            }));
         }
-        let text = texts.join("\n\n");
-        let number = input.part.unwrap_or(1).max(1);
-        let parts = parts(&text);
-        let part = parts.get(number - 1).ok_or_else(|| Failure(format!("There are only {} parts", parts.len())))?;
-        let note = if parts.len() > 1 { format!("[Part {number} of {}]\n", parts.len()) } else { String::new() };
-        Ok(Output::new(format!("{note}{part}"), secrecy))
-    }
+        return Ok(None);
+    };
+    let text = texts.join("\n\n");
+    let text = match asked.find {
+        Some(_) => reading::shown(&reading::one_page(text), asked, 0),
+        None => part(&text, asked)?,
+    };
+    Ok(Some(Opened::new(text, secrecy).titled(doing, name)))
 }
 
-/// What it may look at. What was said openly is put in order apart from the rest.
-fn sees(work: &Work, input: &ReadInput) -> Secrecy {
-    if input.private && !work.is_tidying() { Secrecy::Own } else { work.secrecy() }
+/// Long pages come in parts.
+fn part(text: &str, asked: &Asked<'_>) -> Result<String, Failure> {
+    let parts = parts(text, asked.room());
+    let (number, count) = (asked.page.unwrap_or(1).max(1) as usize, parts.len());
+    let part = parts.get(number - 1).ok_or_else(|| Failure(format!("There are only {count} pages")))?;
+    Ok(if count > 1 { format!("[Page {number} of {count}]\n{part}") } else { part.clone() })
 }
 
 /// Cut between two lines.
-fn parts(text: &str) -> Vec<String> {
+fn parts(text: &str, room: usize) -> Vec<String> {
     let mut parts = vec![String::new()];
     for line in text.lines() {
-        if parts.last().is_some_and(|part| !part.is_empty() && part.len() + line.len() > AT_ONCE) {
+        if parts.last().is_some_and(|part| !part.is_empty() && part.len() + line.len() > room) {
             parts.push(String::new());
         }
         if let Some(part) = parts.last_mut() {
@@ -206,19 +210,25 @@ async fn history(shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> hub_wiki::R
 }
 
 /// One of the skills.
-async fn skill(work: &Work, input: &ReadInput, sees: &Secrecy, zone: &TimeZone) -> Result<Option<String>, Failure> {
+async fn skill(
+    work: &Work,
+    name: &str,
+    asked: &Asked<'_>,
+    sees: &Secrecy,
+    zone: &TimeZone,
+) -> Result<Option<String>, Failure> {
     let account = &work.account;
     let is_private = *sees == Secrecy::Own;
     let known = skills::list(account).await?;
-    let is_meant = |name: &str| name.to_lowercase() == input.name.trim().to_lowercase();
+    let is_meant = |skill: &str| skill.to_lowercase() == name.to_lowercase();
     let seen = skills::seen(&known, is_private, is_private);
     let skill = seen.into_iter().find(|skill| is_meant(&skill.name));
-    if !input.history {
+    if asked.r#as != As::History {
         return Ok(skill.map(|skill| format!("Your skill “{}”: {}\n\n{}", skill.name, skill.about, skill.text)));
     }
     let mut text = String::new();
     for (shared, private) in [(false, false), (false, true), (true, false)] {
-        let name = SkillName { name: input.name.trim().to_owned(), shared, private };
+        let name = SkillName { name: name.to_owned(), shared, private };
         for version in skills::versions(account, &name).await?.into_iter().filter(|_| is_private || !private) {
             let owner = if shared { "shared" } else { "personal" };
             let removed = if version.removed { ", removed" } else { "" };
@@ -286,7 +296,7 @@ pub struct StepInput {
     /// headings need no step of their own.
     #[serde(default)]
     under: Option<String>,
-    /// The number of a line, as read_page shows it. "add" without under puts the new line behind it, at the top with 0, and
+    /// The number of a line, as open shows it. "add" without under puts the new line behind it, at the top with 0, and
     /// at the end when left out.
     #[serde(default)]
     line: Option<u32>,
@@ -318,7 +328,7 @@ enum Do {
 
 #[derive(Clone, Deserialize, JsonSchema)]
 pub struct SourceInput {
-    /// The id of a memo, a document, a mail or anything else that search or read_page show, or the address of a web page
+    /// The id of a memo, a document, a mail or anything else that search or open show, or the address of a web page
     /// that you opened in this conversation.
     id: String,
     /// The words there that say so, copied exactly.
@@ -621,9 +631,9 @@ mod tests {
     #[test]
     fn long_pages_come_in_parts() {
         let text = (0..900).map(|n| format!("{n}: {}\n", "word ".repeat(8))).collect::<String>();
-        let all = parts(&text);
-        assert!(all.len() > 1 && all.iter().all(|part| part.len() <= AT_ONCE + 1));
+        let all = parts(&text, 4_000);
+        assert!(all.len() > 1 && all.iter().all(|part| part.len() <= 4_001));
         assert_eq!(all.concat(), text);
-        assert_eq!(parts("one\ntwo"), ["one\ntwo\n"]);
+        assert_eq!(parts("one\ntwo", 4_000), ["one\ntwo\n"]);
     }
 }

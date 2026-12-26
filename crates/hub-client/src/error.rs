@@ -90,6 +90,12 @@ impl From<std::io::Error> for Error {
     }
 }
 
+impl From<hub_messenger::pieces::Damaged> for Error {
+    fn from(_: hub_messenger::pieces::Damaged) -> Self {
+        Self::Protocol
+    }
+}
+
 impl From<hub_release::Error> for Error {
     fn from(error: hub_release::Error) -> Self {
         match error {

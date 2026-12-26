@@ -21,9 +21,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, ListKey, ListKeys, Notice, Picked, Rows, Scrolls, Segmented,
-    Side, StyledText, Tone, Toolbar, close_list, high, menu, open_menu, over_photo, progress_ring, region, screen,
-    side, side_heading, with_list,
+    ActiveStyle, AfterClick, AppIcon, Button, Edge, Icon, Kind, ListKey, ListKeys, Notice, Picked, Rows, Scrolls,
+    Segmented, Side, StyledText, Tone, Toolbar, close_list, high, menu, open_menu, over_photo, progress_ring, region,
+    screen, side, side_heading, with_list,
 };
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
@@ -585,7 +585,7 @@ fn empty(title: &'static str, words: &'static str, button: Option<Button>, cx: &
         .items_center()
         .gap(px(10.))
         .py(px(48.))
-        .child(Icon::Named("weather").size(px(72.)))
+        .child(AppIcon::new(Icon::Named("weather"), px(72.)))
         .child(div().text_title(&style).text_center().child(title))
         .child(
             div().max_w(px(440.)).text_body(&style).text_color(style.colors.text_secondary).text_center().child(words),

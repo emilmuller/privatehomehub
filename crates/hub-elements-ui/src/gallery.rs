@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::seen_by;
 use hub_client::protocol::screens::Screen;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, menu, motion::Rise};
+use hub_ui::{ActiveStyle, AppIcon, Button, Card, Icon, Picked, StyledText, menu, motion::Rise};
 use uuid::Uuid;
 
 use crate::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon, own};
@@ -90,7 +90,7 @@ impl Gallery {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(icon(&screen.icon).size(px(24.)).painted().flex_none())
+                    .child(AppIcon::new(icon(&screen.icon), px(24.)))
                     .child(words)
                     .child(self.options(screen, cx)),
             )

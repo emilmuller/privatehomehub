@@ -10,10 +10,10 @@ use futures::{
 };
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
-    AllowWeather, Bytes, Carers, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces, FromAnywhere,
-    HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson, NewRestorePoint, Outside,
-    Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint, Role, SavePlace, SavedPlace,
-    SignedIn, StartByItself, WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
+    AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces,
+    FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson,
+    NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint,
+    Role, SavePlace, SavedPlace, SignedIn, StartByItself, WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -442,9 +442,8 @@ impl Session {
         read(self.send(Method::POST, "/places", |request| request.json(place)).await?).await
     }
 
-    pub async fn rename_place(&self, id: Uuid, name: &str) -> Result<(), Error> {
-        let new = NewPerson { name: name.into() };
-        self.send(Method::PUT, &format!("/places/{id}"), |request| request.json(&new)).await.map(drop)
+    pub async fn change_place(&self, id: Uuid, change: &ChangePlace) -> Result<(), Error> {
+        self.send(Method::PUT, &format!("/places/{id}"), |request| request.json(change)).await.map(drop)
     }
 
     pub async fn remove_place(&self, id: Uuid) -> Result<(), Error> {

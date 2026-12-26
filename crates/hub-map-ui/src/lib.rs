@@ -15,7 +15,7 @@ mod wish;
 
 pub use camera::LABEL;
 pub use hub_map::{Group, Palette, SURE, Sight, Spot, symbol};
-pub use marker::{Looks, Marker};
+pub use marker::{Looks, Marker, Symbol};
 pub use pieces::Pieces;
 pub use view::{MapEvent, MapView};
 pub use wish::{MAP, Wish, on_wish, show_on_map, take_wish};

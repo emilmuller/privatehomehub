@@ -16,7 +16,7 @@ const PLACES: [(Audience, &str, &str, f64, f64); 6] = [
 
 pub async fn save(session: &Session) -> anyhow::Result<()> {
     for (audience, name, address, latitude, longitude) in PLACES {
-        let place = NewPlace { name: name.into(), address: address.into(), latitude, longitude };
+        let place = NewPlace { name: name.into(), address: address.into(), latitude, longitude, icon: None };
         session.save_place(&SavePlace { audience, place }).await?;
     }
     Ok(())
