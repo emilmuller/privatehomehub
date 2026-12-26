@@ -19,6 +19,8 @@ const TOP: usize = 12;
 const LONGEST: usize = 120;
 /// How many lines around a place are shown with it.
 const AROUND: usize = 2;
+/// Characters without a heading that need no further places in an outline.
+const STRETCH: usize = 10_000;
 /// Bytes of a line.
 const LONGEST_LINE: usize = 1_000;
 
@@ -82,7 +84,8 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// What is where, in about so many characters. Pages without a name or a heading are left out if there are others. If none
-/// has one, such as in papers that somebody has put together, the pages are called by how they begin.
+/// has one, such as in papers that somebody has put together, the pages are called by how they begin. So is every stretch
+/// of what goes on for long without a heading.
 pub fn outline(pages: &[TextPage], room: usize) -> Vec<Section> {
     let mut sections = headings(pages);
     if pages.len() > 1 && sections.iter().all(|section| section.title.is_empty()) {
@@ -91,6 +94,9 @@ pub fn outline(pages: &[TextPage], room: usize) -> Vec<Section> {
             sections = tops;
         }
     }
+    let written: usize = pages.iter().map(|page| page.text.chars().count()).sum();
+    let most = (room / (LONGEST + A_PLACE)).max(1);
+    sections = with_stretches(pages, sections, STRETCH.max(written / most));
     let size = |all: &[Section]| all.iter().map(|one| one.title.chars().count() + A_PLACE).sum::<usize>();
     while size(&sections) > room && sections.len() > 1 {
         let deepest = sections.iter().map(|section| section.level).max().unwrap_or_default();
@@ -143,6 +149,43 @@ fn tops(pages: &[TextPage]) -> Vec<Section> {
         }
     }
     sections
+}
+
+/// Divides what goes on without a heading for more than so many characters.
+fn with_stretches(pages: &[TextPage], sections: Vec<Section>, long: usize) -> Vec<Section> {
+    let mut all = Vec::with_capacity(sections.len());
+    let mut sections = sections.into_iter().peekable();
+    for page in pages {
+        let lines: Vec<&str> = lines(&page.text).collect();
+        while let Some(section) = sections.next_if(|section| section.page == page.page) {
+            let end = section.line - 1 + section.lines;
+            let end = sections.peek().filter(|next| next.page == page.page).map_or(end, |next| end.min(next.line - 1));
+            let own = lines.get(section.line - 1..end).unwrap_or_default();
+            let mut stretches: Vec<Section> = Vec::new();
+            for (line, text) in (section.line..).zip(own) {
+                let is_full = stretches.last().is_none_or(|stretch| stretch.characters >= long);
+                if is_full && !text.trim().is_empty() {
+                    let title = text.trim().chars().take(LONGEST).collect();
+                    let level = section.level + 1;
+                    stretches.push(Section { page: page.page, line, level, title, lines: 0, characters: 0 });
+                }
+                if let Some(stretch) = stretches.last_mut() {
+                    stretch.lines += 1;
+                    stretch.characters += text.chars().count() + 1;
+                }
+            }
+            // The first one begins where the section does.
+            let is_named = !section.title.is_empty();
+            let is_long = stretches.len() > 1;
+            if is_named || !is_long {
+                all.push(section);
+            }
+            if is_long {
+                all.extend(stretches.into_iter().skip(usize::from(is_named)));
+            }
+        }
+    }
+    all
 }
 
 /// The names of pages and the headings on them.
@@ -305,6 +348,26 @@ mod tests {
         assert_eq!(shown(&plain), [(1, 1, 0, String::new(), 1), (2, 1, 0, String::new(), 2)]);
         let book = text(&[(Some("The sea"), "# The sea\nblue"), (None, "")]);
         assert_eq!(shown(&book), [(1, 1, 1, "The sea".into(), 2)]);
+    }
+
+    #[test]
+    fn long_texts_without_headings() {
+        let day = |nr: usize| format!("Day {nr}\n{}\n", "It rained. ".repeat(80).trim_end());
+        let diary: String = (1..=100).map(day).collect();
+        let place = |it: &Section| (it.line, it.level, it.title.clone(), it.lines);
+        let of = |line, level, title: &str, lines| (line, level, title.to_owned(), lines);
+        let sections = outline(&text(&[(None, &diary)]), 100_000);
+        assert_eq!(place(&sections[0]), of(1, 1, "Day 1", 24));
+        assert_eq!(place(&sections[1]), of(25, 1, "Day 13", 24));
+        assert_eq!(sections.iter().map(|section| section.lines).sum::<usize>(), 200);
+        // One heading doesn't say more about all that follows.
+        let named = outline(&text(&[(None, &format!("# Diary\n{diary}"))]), 100_000);
+        assert_eq!(place(&named[0]), of(1, 1, "Diary", 201));
+        assert_eq!(place(&named[1]), of(26, 2, "Day 13", 24));
+        // The less room there is, the longer they are, but they still lead to everything.
+        let short = outline(&text(&[(None, &diary)]), 500);
+        assert_eq!(short.len(), 3);
+        assert_eq!(short.iter().map(|section| section.lines).sum::<usize>(), 200);
     }
 
     #[test]

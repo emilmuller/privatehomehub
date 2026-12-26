@@ -281,6 +281,7 @@ POST /ai/websites/{id}/done
 POST /apps
 POST /apps/request
 POST /apps/request/answer
+POST /auth/browser
 DELETE /auth/code
 POST /auth/code/finish
 POST /auth/code/start
@@ -293,6 +294,7 @@ POST /auth/passkey/start
 POST /auth/register/finish
 POST /auth/register/start
 POST /auth/sign-out
+POST /browser/passkey
 POST /backups
 GET /backups/disks
 PUT,DELETE /backups/home
