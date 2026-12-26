@@ -1098,8 +1098,6 @@ impl Render for Reading {
                 .pb(px(20.))
                 .rounded(style.metrics.card_radius)
                 .bg(c.card)
-                .border_1()
-                .border_color(c.card_border)
                 .child(body),
         )
     }

@@ -53,6 +53,11 @@ pub struct Piece {
     pub text: String,
 }
 
+/// How many lines a page has.
+pub fn length(text: &str) -> usize {
+    lines(text).count()
+}
+
 /// The lines of a page as they are counted here.
 fn lines(text: &str) -> impl Iterator<Item = &str> {
     text.lines().flat_map(|line| {

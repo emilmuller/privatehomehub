@@ -95,7 +95,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Extras, Origin, Talk},
-    deeds, hidden,
+    context, deeds, hidden,
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
@@ -145,6 +145,14 @@ impl Work {
 
     pub fn secrecy(&self) -> Secrecy {
         lock(&self.secrecy).clone()
+    }
+
+    /// How many characters of a result there is room for, if it may have `longest`. Whoever steps in for the model has to be
+    /// able to read it as well.
+    pub async fn room(&self, longest: usize) -> sqlx::Result<usize> {
+        let line = self.account.line(&self.talk.shown).await?;
+        let room = line.iter().map(|one| context::room(&one.model) * 3 / 4).min();
+        Ok(room.map_or(longest, |room| longest.min(room)))
     }
 
     /// Whether it contains something that not everyone at home may know.
@@ -281,6 +289,9 @@ trait Job: Send + Sync + 'static {
     const CHANGES: bool = false;
     /// The app on the person's computer does it, one after another when something changes there.
     const IS_ON_THE_COMPUTER: bool = false;
+    /// So many characters of the result reach the AI. The rest is cut off, so a tool that can say more says itself what is
+    /// missing, see [`Work::room`].
+    const LONGEST: usize = 30_000;
 
     /// What the AI reads about it.
     fn about() -> String {
@@ -337,6 +348,7 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> &'static str;
     fn changes(&self) -> bool;
     fn is_on_the_computer(&self) -> bool;
+    fn longest(&self) -> usize;
     fn is_offered(&self, talk: &Talk) -> bool;
     fn definition(&self) -> ToolDefinition;
     /// Empty when the input makes no sense.
@@ -456,6 +468,10 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn is_on_the_computer(&self) -> bool {
         J::IS_ON_THE_COMPUTER
+    }
+
+    fn longest(&self) -> usize {
+        J::LONGEST
     }
 
     fn is_offered(&self, talk: &Talk) -> bool {
