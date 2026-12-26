@@ -50,6 +50,7 @@ hub-http.workspace = true
 tokio = { version = "1.55.0", features = ["io-util", "macros", "sync"] }
 
 [dev-dependencies]
+data-encoding.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber.workspace = true
 

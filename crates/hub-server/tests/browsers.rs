@@ -4,14 +4,16 @@ mod common;
 
 use std::{io, sync::Arc, time::Duration};
 
-use common::{TestHub, family};
+use common::{TestHub, connect, family, refusal, role};
 use futures::{FutureExt, future::BoxFuture};
 use hub_away::Way;
 use hub_client::{
-    Session,
+    Reach, Session,
+    approval::Request,
+    browser::Approval,
     passkey::{Ask, Authenticator, pretend::Pretend},
     protocol::{
-        Device, DeviceKind, FromAnywhere, NewDevice, Place, Problem, SignedIn,
+        Device, DeviceKind, FromAnywhere, NewDevice, Place, Problem, ProblemCode, SignedIn,
         passkeys::{BrowserLogin, PAGE_ORIGIN, PasskeyAnswer, RP_ID, SECRET_FOR, Whose},
     },
 };
@@ -165,14 +167,83 @@ async fn a_browser_gets_in_with_a_passkey_and_learns_nothing_before() {
     assert!(page.sign_in(&good).await.status().is_client_error());
 
     // Now it is one of the devices that the hub knows.
-    let way = Way::open(AwayKey::of_device(&key).as_bytes(), place.clone()).await.unwrap();
+    let away = AwayKey::of_device(&key);
+    let way = Way::open(away.as_bytes(), place.clone()).await.unwrap();
     way.check().await.unwrap();
     // That ends when the owner does not want browsers any more.
     emil.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await.unwrap();
     assert!(browsers(&anna).await.is_empty());
-    let again =
-        tokio::time::timeout(Duration::from_secs(5), Way::open(AwayKey::of_device(&key).as_bytes(), place.clone()));
-    assert!(!matches!(again.await, Ok(Ok(_))), "it does not get to the door any more");
+    let turned_away = async {
+        let Ok(way) = Way::open(away.as_bytes(), place.clone()).await else { return };
+        while way.check().await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), turned_away).await.expect("it does not get to the door any more");
     assert!(anna.me().await.is_ok(), "everything else stays as it was");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_gets_in_with_approval_on_another_device_and_not_for_long() {
+    let hub = TestHub::start_with(|config| config.unlisted = true).await;
+    let (emil, anna) = family(&hub).await;
+    // The two look for each other on this computer instead of the internet.
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let here = Reach::ThisComputer { port: socket.local_addr().unwrap().port() };
+    drop(socket);
+    let asks = async |allows: bool| {
+        let approval = Approval::start(&here).await.unwrap();
+        let code = approval.code().to_owned();
+        let page = tokio::spawn(async move {
+            let deciding = approval.asked().await?;
+            let digits = deciding.digits().to_owned();
+            deciding.answer().await.map(|session| (digits, session))
+        });
+        let request = Request::find(&code, &here).await.unwrap();
+        let digits = request.digits().to_owned();
+        let answer = match allows {
+            true => anna.allow_browser(request).await,
+            false => request.deny().await.map_err(Into::into),
+        };
+        let page = page.await.unwrap();
+        answer.map(|()| {
+            let (shown, session) = page.unwrap();
+            assert_eq!(shown, digits);
+            session
+        })
+    };
+
+    let refused = asks(true).await.err().unwrap();
+    assert_eq!(refusal(refused), ProblemCode::NotAllowed, "nobody wants browsers here");
+    emil.set_from_anywhere(FromAnywhere { on: true, browsers: true }).await.unwrap();
+    place(&anna).await;
+    assert!(asks(false).await.unwrap().is_none());
+    assert!(browsers(&anna).await.is_empty());
+
+    let page = asks(true).await.unwrap().unwrap();
+    assert_eq!(page.me().await.unwrap().username, "anna");
+    assert_eq!(page.account_key().as_bytes(), anna.account_key().as_bytes());
+    assert_eq!(browsers(&anna).await.len(), 1);
+
+    // Nothing that is done there outlives it.
+    let passkey = page.add_passkey(Arc::new(Pretend::default())).await;
+    assert_eq!(refusal(passkey.unwrap_err()), ProblemCode::NotAllowed);
+    let code = page.choose_code("1234").await;
+    assert_eq!(refusal(code.unwrap_err()), ProblemCode::NotAllowed);
+
+    page.sign_out().await.unwrap();
+    assert!(page.me().await.is_err());
+    assert!(browsers(&anna).await.is_empty());
+
+    // The hub ends it by itself when the page says nothing any more, and after some hours in any case.
+    let mut vault = connect(&role(hub.folder.path(), "vault", "hub_vault")).await;
+    for passed in ["last_seen_at = now() - interval '11 minutes'", "signed_in_at = now() - interval '13 hours'"] {
+        let page = asks(true).await.unwrap().unwrap();
+        assert!(page.me().await.is_ok());
+        let change = format!("update devices set {passed} where kind = 'browser'");
+        sqlx::query(sqlx::AssertSqlSafe(change)).execute(&mut vault).await.unwrap();
+        assert!(page.me().await.unwrap_err().is_signed_out(), "{passed}");
+    }
     hub.running.stop().await.unwrap();
 }

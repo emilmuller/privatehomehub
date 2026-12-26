@@ -6,7 +6,7 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_protocol::Place;
-use hub_reach::{Flows, FlowsWith};
+use hub_reach::{Flows, FlowsWith, close};
 use iroh::{
     Endpoint, Watcher,
     endpoint::{Connection, Incoming, VarInt},
@@ -14,7 +14,7 @@ use iroh::{
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::{
-    AwayError, DeviceName, GOODBYE, NOT_KNOWN, PATIENCE, PROTOCOL, Reach, Result, SIGN_IN, Stream, close, transport,
+    AwayError, DeviceName, GOODBYE, NOT_KNOWN, PATIENCE, PROTOCOL, Reach, Result, SIGN_IN, Stream, transport,
 };
 
 /// Strangers at the door at the same time. Finding out who they are costs something.

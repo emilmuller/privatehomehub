@@ -17,7 +17,7 @@ fn device() -> NewDevice {
 fn allowed() -> Allowed {
     let me = json!({
         "user_id": uuid(1), "username": "bob", "role": Role::Member, "device_id": uuid(2),
-        "person": { "id": uuid(3), "name": "Bob" },
+        "person": { "id": uuid(3), "name": "Bob" }, "hub": { "name": "Home", "claimed": true, "version": "1.0.0" },
     });
     let signed_in = json!({ "token": "secret", "wrapped_account_key": "AAAA", "me": me });
     let signed_in: SignedIn = serde_json::from_value(signed_in).unwrap();
@@ -74,7 +74,8 @@ async fn another_code_finds_nobody() {
     let new = tokio::spawn(async move { waiting.asked(&device()).await.map(drop) });
     let wrong = if code.starts_with('a') { "bbbb-bbbb" } else { "aaaa-aaaa" };
     assert!(matches!(Request::find(wrong, &here).await, Err(ApprovalError::WrongCode)));
-    // That does not disturb the right one, which goes away in the middle of it here.
-    drop(Request::find(&code, &here).await.unwrap());
+    // That does not disturb the right one.
+    let request = Request::find(&code, &here).await.unwrap();
     new.await.unwrap().unwrap();
+    drop(request);
 }

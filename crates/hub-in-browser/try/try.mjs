@@ -1,0 +1,105 @@
+// Signs in to a test home with a page, the way somebody would do it, and looks at what is left afterwards.
+//
+// node try.mjs <folder with the page> <address of the hub> <relay> <the example "browser" of hub-client> <folder for pictures>
+import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { createInterface } from "node:readline";
+
+const { chromium } = createRequire(process.env.PLAYWRIGHT ?? import.meta.url)("playwright");
+const [folder, hub, relay, program, out] = process.argv.slice(2);
+// Passkeys belong to this name, so the page has to seem to come from there.
+const HOME = "https://emilmuller.github.io/hub/";
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+
+/// The other device, see the example.
+const device = spawn(program, [hub, process.env.WHO ?? "bob", "123"], { stdio: ["pipe", "pipe", "inherit"] });
+const heard = createInterface({ input: device.stdout })[Symbol.asyncIterator]();
+const hears = async () => JSON.parse((await heard.next()).value);
+const tells = (line) => device.stdin.write(`${line}\n`);
+const asks = (line) => (tells(line), hears());
+
+const browser = await chromium.launch({
+  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
+    "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets"],
+});
+const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, userAgent: process.env.AGENT });
+await context.route(`${HOME}**`, async (route) => {
+  const name = new URL(route.request().url()).pathname.slice(new URL(HOME).pathname.length) || "index.html";
+  const body = await readFile(path.join(folder, name)).catch(() => null);
+  const headers = { "content-type": TYPES[path.extname(name)] ?? "application/octet-stream", date: new Date().toUTCString() };
+  await route.fulfill(body ? { status: 200, headers, body } : { status: 404 });
+});
+const page = await context.newPage();
+page.on("console", (said) => console.log(`page ${said.type()}: ${said.text().slice(0, 600)}`));
+page.on("pageerror", (error) => console.log(`page fails: ${String(error.stack ?? error).slice(0, 900)}`));
+if (process.env.GL) await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
+
+const steers = await context.newCDPSession(page);
+await steers.send("WebAuthn.enable");
+await steers.send("WebAuthn.addVirtualAuthenticator", {
+  options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true,
+    isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true },
+});
+
+/// What a browser does with a question of the example.
+const answers = (asked) => page.evaluate(async (asked) => {
+  const bytes = (text) => Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (one) => one.charCodeAt(0));
+  const text = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  const { rp, user, only, rpId, secretFor } = asked.create ?? asked.ask;
+  const extensions = { prf: { eval: { first: bytes(secretFor) } } }, challenge = new Uint8Array(32), userVerification = "required";
+  const made = asked.create
+    ? await navigator.credentials.create({ publicKey: { rp, user: { ...user, id: bytes(user.id) }, challenge, extensions,
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }], attestation: "none", authenticatorSelection: { residentKey: "required", userVerification } } })
+    : await navigator.credentials.get({ publicKey: { rpId, challenge, extensions, userVerification, allowCredentials: only.map((id) => ({ type: "public-key", id: bytes(id) })) } });
+  const secret = made.getClientExtensionResults().prf?.results?.first;
+  return { id: text(made.rawId), attestation: made.response.attestationObject && text(made.response.attestationObject), secret: secret && text(secret) };
+}, asked);
+
+const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`) });
+const pause = (seconds) => page.waitForTimeout(seconds * 1000);
+const open = async () => {
+  await page.goto("about:blank");
+  await page.goto(`${HOME}#relay=${relay}`);
+  await page.waitForFunction(() => !document.getElementById("loading"), null, { timeout: 60000 });
+  await pause(2);
+};
+
+const steps = {
+  async open() {
+    await open();
+    await shot("1-sign-in");
+  },
+  async passkey() {
+    console.log(await asks("browsers"));
+    let said = await asks("passkey");
+    while (said.create || said.ask) {
+      tells(JSON.stringify(await answers(said)));
+      said = await hears();
+    }
+    console.log(said);
+    await page.mouse.click(500, Number(process.env.PASSKEY_Y ?? 390));
+    await pause(1);
+    await shot("2-passkey");
+    await pause(5);
+    await shot("3-inside");
+    console.log(await asks("devices"));
+  },
+  async left() {
+    // Whatever a page can keep.
+    console.log("kept:", await page.evaluate(async () => ({
+      local: localStorage.length, session: sessionStorage.length, cookies: document.cookie,
+      databases: await indexedDB.databases(), caches: await caches.keys(), history: history.state,
+    })));
+  },
+};
+try {
+  for (const step of (process.env.STEPS ?? "open,passkey,left").split(",")) {
+    console.log(`-- ${step}`);
+    await steps[step]();
+  }
+} finally {
+  device.stdin.end();
+  await browser.close();
+}

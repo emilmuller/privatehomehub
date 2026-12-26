@@ -4,13 +4,12 @@ use hub_crypto::secret::random_bytes;
 use hub_protocol::{Bytes, NewDevice};
 use hub_reach::Reach;
 use hub_tasks::timeout;
-use iroh::{Endpoint, endpoint::Connection};
+use iroh::endpoint::Connection;
 
 use crate::{
-    Allowed, ApprovalError, PATIENCE, PROTOCOL, Result,
+    Allowed, ApprovalError, End, PATIENCE, PROTOCOL, Result,
     code::{Key, digits, promise},
     says::{Hello, Line},
-    transport,
 };
 
 /// A device that wants to be let in.
@@ -19,21 +18,20 @@ pub struct Request {
     digits: String,
     line: Line,
     connection: Connection,
-    _endpoint: Endpoint,
+    _end: End,
 }
 
 impl Request {
     /// Finds the device that shows this code. `reach` has to lead to where it waits.
     pub async fn find(code: &str, reach: &Reach) -> Result<Self> {
         let key = Key::of(code);
-        let endpoint =
-            hub_reach::bind(&random_bytes(), reach, PROTOCOL, transport()).await.map_err(ApprovalError::setup)?;
+        let end = End::open(&random_bytes(), reach).await?;
         let there = hub_reach::address(&reach.place_of(key.name())).ok_or(ApprovalError::WrongCode)?;
-        let connecting = timeout(PATIENCE, endpoint.connect(there, PROTOCOL));
+        let connecting = timeout(PATIENCE, end.0.connect(there, PROTOCOL));
         let Ok(Ok(connection)) = connecting.await else { return Err(ApprovalError::WrongCode) };
         let (device, digits, line) =
             timeout(PATIENCE, meet(&key, &connection)).await.map_err(|_| ApprovalError::Gone)??;
-        Ok(Self { device, digits, line, connection, _endpoint: endpoint })
+        Ok(Self { device, digits, line, connection, _end: end })
     }
 
     pub fn device(&self) -> &NewDevice {

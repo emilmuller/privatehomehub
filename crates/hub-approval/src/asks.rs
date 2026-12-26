@@ -4,23 +4,19 @@ use hub_crypto::secret::new_code;
 use hub_protocol::{Bytes, NewDevice};
 use hub_reach::Reach;
 use hub_tasks::timeout;
-use iroh::{
-    Endpoint,
-    endpoint::{Connection, VarInt},
-};
+use iroh::endpoint::{Connection, VarInt};
 
 use crate::{
-    Allowed, ApprovalError, PATIENCE, PROTOCOL, Result,
+    Allowed, ApprovalError, End, PATIENCE, Result,
     code::{Key, digits, promise},
     says::{Hello, Line},
-    transport,
 };
 
 /// A device that shows a code.
 pub struct Waiting {
     code: String,
     key: Key,
-    endpoint: Endpoint,
+    end: End,
 }
 
 impl Waiting {
@@ -28,12 +24,11 @@ impl Waiting {
     pub async fn start(reach: &Reach) -> Result<Self> {
         let code = new_code();
         let key = Key::of(&code);
-        let endpoint =
-            hub_reach::bind(&key.endpoint, reach, PROTOCOL, transport()).await.map_err(ApprovalError::setup)?;
+        let end = End::open(&key.endpoint, reach).await?;
         if let Reach::Internet { .. } = reach {
-            timeout(PATIENCE, endpoint.online()).await.map_err(|_| ApprovalError::Offline)?;
+            timeout(PATIENCE, end.0.online()).await.map_err(|_| ApprovalError::Offline)?;
         }
-        Ok(Self { code, key, endpoint })
+        Ok(Self { code, key, end })
     }
 
     pub fn code(&self) -> &str {
@@ -43,7 +38,7 @@ impl Waiting {
     /// Waits for whoever types the code, and says which device this is.
     pub async fn asked(self, device: &NewDevice) -> Result<Asked> {
         let (connection, line, promised) = loop {
-            let incoming = self.endpoint.accept().await.ok_or(ApprovalError::Gone)?;
+            let incoming = self.end.0.accept().await.ok_or(ApprovalError::Gone)?;
             match timeout(PATIENCE, async { self.greet(incoming.await.ok()?).await }).await {
                 Ok(Some(met)) => break met,
                 _ => tracing::debug!("somebody came who does not know the code"),
@@ -53,7 +48,7 @@ impl Waiting {
         // another promise, one that leads to the digits they want.
         let met = timeout(PATIENCE, meet(line, device, &promised)).await.map_err(|_| ApprovalError::Gone)?;
         let (line, digits) = met?;
-        Ok(Asked { digits, line, connection, _endpoint: self.endpoint })
+        Ok(Asked { digits, line, connection, _end: self.end })
     }
 
     /// Lets in somebody who knows the code, with what they promise.
@@ -85,7 +80,7 @@ pub struct Asked {
     digits: String,
     line: Line,
     connection: Connection,
-    _endpoint: Endpoint,
+    _end: End,
 }
 
 impl Asked {

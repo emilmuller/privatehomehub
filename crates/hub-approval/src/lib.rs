@@ -25,7 +25,11 @@ use std::{fmt, time::Duration};
 pub use asks::{Asked, Waiting};
 pub use finds::Request;
 use hub_protocol::{Bytes, HubKey, Place, SignedIn};
-use iroh::endpoint::{QuicTransportConfig, VarInt};
+use hub_reach::Reach;
+use iroh::{
+    Endpoint,
+    endpoint::{QuicTransportConfig, VarInt},
+};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
@@ -75,6 +79,21 @@ impl ApprovalError {
 }
 
 pub type Result<T, E = ApprovalError> = std::result::Result<T, E>;
+
+/// Ends with a goodbye, so that the other end doesn't wait for this one.
+struct End(Endpoint);
+
+impl End {
+    async fn open(secret: &[u8; 32], reach: &Reach) -> Result<Self> {
+        hub_reach::bind(secret, reach, PROTOCOL, transport()).await.map(Self).map_err(ApprovalError::setup)
+    }
+}
+
+impl Drop for End {
+    fn drop(&mut self) {
+        hub_reach::close(&self.0);
+    }
+}
 
 fn transport() -> QuicTransportConfig {
     // Somebody looks at two screens and thinks about it meanwhile.

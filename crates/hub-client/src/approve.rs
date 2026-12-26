@@ -17,14 +17,20 @@ impl Session {
 
     /// Signs this person in there. The hub ends that by itself soon after the page is closed.
     pub async fn allow_browser(&self, browser: Request) -> Result<(), Error> {
-        let place = self.hub().road.place().ok_or(Error::Unreachable)?;
         let signed_in: SignedIn = self.post("/auth/browser", browser.device()).await?;
         let device = signed_in.me.device_id;
         let account_key = self.account_key().as_bytes().to_vec().into();
-        let told = browser.allow(&Allowed { hub: self.hub().key(), place, signed_in, account_key }).await;
+        let hub = self.hub();
+        let told = match hub.road.place() {
+            Some(place) => {
+                let allowed = Allowed { hub: hub.key(), place, signed_in, account_key };
+                browser.allow(&allowed).await.map_err(Error::from)
+            }
+            None => Err(Error::Unreachable),
+        };
         if told.is_err() {
             self.sign_out_device(device).await?;
         }
-        Ok(told?)
+        told
     }
 }

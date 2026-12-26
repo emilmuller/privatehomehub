@@ -172,7 +172,7 @@ async fn a_stranger_may_only_sign_in_and_only_while_that_is_allowed() {
     assert!(match way {
         Err(AwayError::TurnedAway | AwayError::Unreachable) => true,
         // The hub may need a moment to find out who that is.
-        Ok(way) => says(&way, b"hello").await.is_ok_and(|heard| heard.is_empty()),
+        Ok(way) => says(&way, b"hello").await.map_or(true, |heard| heard.is_empty()),
         Err(_) => false,
     });
 

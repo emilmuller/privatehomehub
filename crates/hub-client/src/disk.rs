@@ -163,7 +163,7 @@ impl Session {
             }
             target.sync_all().await?;
             drop(target);
-            tokio::fs::rename(&partial, path).await
+            Ok::<_, Error>(tokio::fs::rename(&partial, path).await?)
         }
         .await;
         if saved.is_err() {

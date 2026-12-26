@@ -71,18 +71,6 @@ impl AwayError {
 
 pub type Result<T, E = AwayError> = std::result::Result<T, E>;
 
-/// Says goodbye to everybody.
-fn close(endpoint: &Endpoint) {
-    let endpoint = endpoint.clone();
-    let closed = async move { endpoint.close().await };
-    #[cfg(target_family = "wasm")]
-    n0_future::task::spawn(closed);
-    #[cfg(not(target_family = "wasm"))]
-    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        runtime.spawn(closed);
-    }
-}
-
 /// Why a connection was ended.
 const GOODBYE: u32 = 0;
 const NOT_KNOWN: u32 = 1;

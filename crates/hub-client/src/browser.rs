@@ -122,6 +122,8 @@ mod passkey {
         let key = learned.get().ok_or(Error::Protocol)?;
         let account_key = AccountKey::unwrap(&signed_in.wrapped_account_key.0, &export_key(&secret, &key))
             .map_err(|_| Error::NotTheHub)?;
+        // It has the same name as the way that follows, and a relay knows only one with a name.
+        drop(http);
         let whereabouts = Whereabouts { addresses: vec![], place: Some(place), name: Some(page.away_key) };
         let hub = Hub::reach(whereabouts, key).await?;
         Ok(Session::new(hub, signed_in, page.device_key, account_key, None))

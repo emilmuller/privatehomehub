@@ -146,6 +146,18 @@ pub fn address(place: &Place) -> Option<EndpointAddr> {
     Some(EndpointAddr::from_parts(id, relays.take(MOST).chain(addresses.take(MOST))))
 }
 
+/// Says goodbye to everybody, also when nobody can wait for it.
+pub fn close(endpoint: &Endpoint) {
+    let endpoint = endpoint.clone();
+    let closed = async move { endpoint.close().await };
+    #[cfg(target_family = "wasm")]
+    n0_future::task::spawn(closed);
+    #[cfg(not(target_family = "wasm"))]
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(closed);
+    }
+}
+
 /// An address that stands for an endpoint, wherever it is, for what wants to tell callers apart by their address.
 pub fn stand_in(endpoint: &[u8; 32]) -> SocketAddr {
     let mut ip = [0xfd; 16];

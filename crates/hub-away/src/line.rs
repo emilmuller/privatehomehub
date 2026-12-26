@@ -1,7 +1,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use hub_protocol::Place;
-use hub_reach::{Flow, Flows};
+use hub_reach::{Flow, Flows, close};
 use iroh::{
     Endpoint,
     endpoint::{Connection, ConnectionError, VarInt},
@@ -9,7 +9,7 @@ use iroh::{
 use n0_future::{task, time::timeout};
 use tokio::sync::Notify;
 
-use crate::{AwayError, GOODBYE, NOT_KNOWN, PATIENCE, Reach, Result, Stream, close, transport};
+use crate::{AwayError, GOODBYE, NOT_KNOWN, PATIENCE, Reach, Result, Stream, transport};
 
 /// There is only one other end here, wherever it is.
 const HUB: [u8; 32] = [0; 32];
