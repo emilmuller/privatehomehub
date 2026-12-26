@@ -27,7 +27,9 @@ use hub_protocol::{
         Queued, Schedule, ScheduleChange, Undone, Viewers, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
-        computers::{Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, THE_HUB, Told},
+        computers::{
+            Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, OpenComputer, THE_HUB, Told,
+        },
         handling::{Handled, Handling},
     },
     changes::DeletedBy,
@@ -127,6 +129,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/computer/news/{conversation}", post(computer_news))
         .route("/computer/parcels/{id}", get(open_parcel).put(fill_parcel))
         .route("/computers/{id}/keep", post(keep_file))
+        .route("/computers/{id}/open-to", put(open_computer))
         .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
@@ -192,6 +195,40 @@ where
         let agents = Agents::from_ref(state);
         let account = agents.account(who.user_id, who.person_id).await?;
         Ok(Self { account, who, agents })
+    }
+}
+
+/// A computer at work. The account is that of whoever it works for on this line, which can be somebody whom its owner lets
+/// use it. Then `who` is still the owner, and this is only for what a computer has to say.
+struct AtWork(Mine);
+
+/// For whom a computer works on a line, see [`ComputerEvent::OpenTo`](hub_protocol::ai::computers::ComputerEvent::OpenTo).
+#[derive(Deserialize)]
+struct WorksForWhom {
+    #[serde(rename = "for")]
+    person: Option<Uuid>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for AtWork
+where
+    Agents: FromRef<S>,
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let mine = Mine::from_request_parts(parts, state).await?;
+        let Query(WorksForWhom { person }) = Query::try_from_uri(&parts.uri).map_err(|_| ApiError::not_found())?;
+        let Some(person) = person.filter(|person| *person != mine.who.person_id) else { return Ok(Self(mine)) };
+        let user = mine.agents.user_of_computer(mine.who.user_id, mine.who.device_id, person).await;
+        let account = user.map_err(ApiError::internal)?.ok_or_else(ApiError::not_found)?;
+        Ok(Self(Mine { account, ..mine }))
+    }
+}
+
+impl AtWork {
+    fn is_lent(&self) -> bool {
+        !matches!(self.0.account.works_for, WorksFor::Person { user, .. } if user == self.0.who.user_id)
     }
 }
 
@@ -967,26 +1004,34 @@ async fn save_answer(mine: &Mine, call: Uuid, answer: &serde_json::Value) -> Rep
     Ok(Json(()))
 }
 
-async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {
+async fn computer_result(AtWork(mine): AtWork, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {
     mine.account.computer_result(mine.who.device_id, id, result?.0).await.map(Json)
 }
 
-async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()> {
+async fn computer_command(AtWork(mine): AtWork, command: Sent<RunningCommand>) -> Reply<()> {
     mine.account.computer_command(mine.who.device_id, command?.0).await.map(Json)
 }
 
-async fn computer_news(mine: Mine, Path(id): Path<Uuid>, news: Sent<ComputerNews>) -> Reply<()> {
+async fn computer_news(AtWork(mine): AtWork, Path(id): Path<Uuid>, news: Sent<ComputerNews>) -> Reply<()> {
     mine.account.computer_news(mine.who.device_id, id, news?.0).await.map(Json)
 }
 
 /// Gives a computer the work that waits for it.
-async fn computer_ready(mine: Mine, ready: Sent<ComputerReady>) -> Reply<Vec<ComputerCall>> {
-    let calls = mine.account.computer_ready(mine.who.device_id, ready?.0).await;
-    calls.map(Json).map_err(ApiError::internal)
+async fn computer_ready(at_work: AtWork, ready: Sent<ComputerReady>) -> Reply<Vec<ComputerCall>> {
+    let is_lent = at_work.is_lent();
+    let mine = at_work.0;
+    let calls = mine.account.computer_ready(mine.who.device_id, ready?.0, is_lent).await.map_err(ApiError::internal)?;
+    if !is_lent {
+        // Now that it is known which one it is, it hears who else may use it.
+        mine.agents.lending_changed().await;
+    }
+    Ok(Json(calls))
 }
 
-async fn computer_events(State(gate): State<Gate>, mine: Mine) -> Events {
-    let (events, connected) = mine.account.connect_computer(mine.who.device_id);
+async fn computer_events(State(gate): State<Gate>, at_work: AtWork) -> Events {
+    let is_lent = at_work.is_lent();
+    let mine = at_work.0;
+    let (events, connected) = mine.account.connect_computer(mine.who.device_id, is_lent);
     let events = UnboundedReceiverStream::new(events).inspect(move |_| {
         // Lasts as long as the stream.
         let _connected = &connected;
@@ -994,17 +1039,17 @@ async fn computer_events(State(gate): State<Gate>, mine: Mine) -> Events {
     tell_all(&gate, &mine, events)
 }
 
-async fn computer_told(mine: Mine, Path(id): Path<Uuid>, told: Sent<Told>) -> Reply<()> {
+async fn computer_told(AtWork(mine): AtWork, Path(id): Path<Uuid>, told: Sent<Told>) -> Reply<()> {
     if mine.account.computer_told(mine.who.device_id, id, told?.0) { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 
 /// A file that this computer was told to fetch.
-async fn open_parcel(mine: Mine, Path(id): Path<Uuid>) -> Result<body::Body, ApiError> {
+async fn open_parcel(AtWork(mine): AtWork, Path(id): Path<Uuid>) -> Result<body::Body, ApiError> {
     mine.account.unpack(mine.who.device_id, id).await.ok_or_else(ApiError::not_found)?.map_err(ApiError::from)
 }
 
 /// A file that this computer was told to send. It can be as large as the hub said before.
-async fn fill_parcel(mine: Mine, Path(id): Path<Uuid>, body: body::Body) -> Reply<()> {
+async fn fill_parcel(AtWork(mine): AtWork, Path(id): Path<Uuid>, body: body::Body) -> Reply<()> {
     mine.account.fill(mine.who.device_id, id, body).await.ok_or_else(ApiError::not_found)??;
     Ok(Json(()))
 }
@@ -1023,9 +1068,25 @@ impl From<NotDone> for ApiError {
 
 /// Those that people take care of themselves. The hub is always there, and they have nothing to choose on it.
 async fn computers(mine: Mine) -> Reply<Vec<KnownComputer>> {
-    let mut known = mine.account.known_computers().await.map_err(ApiError::internal)?;
-    known.retain(|computer| computer.id != THE_HUB);
-    Ok(Json(known))
+    let mut all = mine.account.known_computers().await.map_err(ApiError::internal)?;
+    all.retain(|computer| computer.id != THE_HUB);
+    let mut used = mine.agents.who_uses(&mine.account).await.map_err(ApiError::internal)?;
+    for computer in all.iter_mut().filter(|computer| computer.lent_by.is_none()) {
+        computer.open_to = mine.account.hub.lending.open_to(mine.who.user_id, computer.id);
+        computer.used_now = used.remove(&computer.id).unwrap_or_default();
+    }
+    Ok(Json(all))
+}
+
+/// Says who else may use a computer. The assistant can do that as well, because it always has to ask for this first.
+async fn open_computer(mine: Mine, Path(id): Path<Uuid>, open: Sent<OpenComputer>) -> Reply<()> {
+    let OpenComputer { audience: to } = open?.0;
+    if let Audience::Circle(id) = to {
+        let circles = mine.agents.0.private_homes.circles();
+        circles.for_person(id, mine.who.person_id).ok_or_else(ApiError::not_found)?;
+    }
+    mine.agents.lend(&mine.account, id, mine.who.device_id, to).await?;
+    Ok(Json(()))
 }
 
 async fn ask_computer(mine: Mine, Path(id): Path<Uuid>, ask: Sent<Ask>) -> Reply<serde_json::Value> {

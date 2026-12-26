@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
-use hub_app::{Account, AskHub, Loaded, failure, rename_device_button, words::ago};
+use hub_app::{Account, AskHub, Loaded, ask_to_sign_out, failure, rename_device_button, words::ago};
 use hub_client::protocol::{AWAY, Device, RemoteAccess};
 use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section_with, smooth};
 use uuid::Uuid;
@@ -79,12 +79,6 @@ impl Devices {
             ))
             .child(Details::new("details", hub_details(session.hub())))
     }
-}
-
-/// Asks before a device is signed out, because somebody has to go there to sign in again.
-pub fn ask_to_sign_out(name: &str, then: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
-    let words = "To use the hub there again, someone has to sign in on that device.";
-    Sure::lose(format!("Sign out “{name}”?"), words, "Sign out", then, window, cx);
 }
 
 /// A device that somebody is signed in on, with what can be done about it.

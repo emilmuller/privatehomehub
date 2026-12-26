@@ -441,11 +441,12 @@ pub async fn news(
     let mut left = vec![];
     if talk.shown.computer.is_some() {
         let computers = account.known_computers().await?;
+        let lenders = account.lenders(&computers).await?;
         for (at, (place, around)) in talk.shown.places().zip(&scene.around).enumerate() {
             if at == 0 && talk.is_in_a_folder {
                 continue;
             }
-            let mut place_topics = workspace::topics(place, around.as_ref(), &computers);
+            let mut place_topics = workspace::topics(place, around.as_ref(), &computers, &lenders);
             if at > 0 {
                 let is_known =
                     |name: &str| name == folder::THE_SANDBOX && topics.iter().any(|(topic, _)| topic == name);
@@ -458,7 +459,7 @@ pub async fn news(
             place_topics.retain(|(name, _)| is_new || !name.ends_with(folder::FILES));
             topics.extend(place_topics);
         }
-        topics.extend(workspace::all_computers(talk, &computers));
+        topics.extend(workspace::all_computers(talk, &computers, &lenders));
         let is_there = |name: &String| topics.iter().any(|(topic, _)| topic == name);
         left = told().filter(|name| name.starts_with("On “") && name.ends_with(workspace::PLACE)).collect();
         left.retain(|name| !is_there(name));

@@ -682,6 +682,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
+    ("PUT", "/contacts/{id}/picture/found", &[], r#"{"page":"https://quokka.example/team"}"#),
     ("PUT", "/facts/{id}", &[], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
@@ -763,6 +764,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/ai/computer/news/{conversation}", &["ai/conversations"], r#"{"text":"mine","now":true}"#),
     ("POST", "/ai/computers/{id}/ask", &[], r#"{"for":"names","folder":"/"}"#),
     ("POST", "/ai/computers/{id}/keep", &[], r#"{"folder":"/","path":"mine.txt"}"#),
+    ("PUT", "/ai/computers/{id}/open-to", &[], r#"{"audience":"home"}"#),
     (
         "POST",
         "/ai/sharing/check",
@@ -1423,6 +1425,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/apps",
     "/apps/request",
     "/apps/request/answer",
+    "/browser/passkey",
     "/connectors/finish",
     "/oauth/revoke",
     "/oauth/token",

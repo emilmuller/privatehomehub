@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::places::{NAMED, OF_TOOLS};
+
 #[derive(Debug, Clone, Default)]
 pub struct Person {
     pub home: PathBuf,
@@ -23,6 +25,45 @@ impl Person {
         // Windows keeps a few of its own among them, such as `=C:`.
         let is_real = |(name, _): &(OsString, _)| !name.as_encoded_bytes().starts_with(b"=");
         Self { home, variables: std::env::vars_os().filter(is_real).collect() }
+    }
+
+    /// What somebody else may know of it who only borrows this computer: which programs are installed and where they are,
+    /// and nothing that is about the person.
+    pub fn unnamed(self) -> Self {
+        const OF_THE_SYSTEM: &[&str] = &[
+            "ALLUSERSPROFILE",
+            "COMMONPROGRAMFILES",
+            "COMMONPROGRAMFILES(X86)",
+            "COMMONPROGRAMW6432",
+            "COMSPEC",
+            "DRIVERDATA",
+            "LANG",
+            "LANGUAGE",
+            "LOCALAPPDATA",
+            "NUMBER_OF_PROCESSORS",
+            "OS",
+            "PATHEXT",
+            "PROCESSOR_ARCHITECTURE",
+            "PROCESSOR_IDENTIFIER",
+            "PROGRAMDATA",
+            "SYSTEMDRIVE",
+            "TZ",
+            "WINDIR",
+        ];
+        let is_program = |place: &Path| {
+            !place.starts_with(&self.home) || OF_TOOLS.iter().any(|tool| place.starts_with(self.home.join(tool)))
+        };
+        let keep = |(name, value): &(OsString, OsString)| {
+            let known = name.to_string_lossy().to_uppercase();
+            if NAMED.iter().any(|named| named.eq_ignore_ascii_case(&known)) {
+                return is_program(Path::new(value));
+            }
+            known.starts_with("LC_") || OF_THE_SYSTEM.contains(&known.as_str())
+        };
+        let mut variables: Vec<_> = self.variables.iter().filter(|one| keep(one)).cloned().collect();
+        let path = self.path().into_iter().filter(|place| is_program(place));
+        variables.push(("PATH".into(), std::env::join_paths(path).unwrap_or_default()));
+        Self { home: self.home, variables }
     }
 
     pub fn variable(&self, name: &str) -> Option<&OsStr> {
@@ -98,3 +139,31 @@ pub static OF_THE_PERSON: LazyLock<HashMap<OsString, OsString>> = LazyLock::new(
     });
     all.filter(|(name, _)| NOT_THEIRS.iter().all(|not| name != not)).collect()
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn somebody_else_learns_nothing_about_the_person() {
+        let home = std::env::temp_dir().join("kim");
+        let tools = std::env::temp_dir().join("tools");
+        let path = [home.join(".cargo/bin"), home.join("Documents/secret project/bin"), tools.clone()];
+        let variables = [
+            ("PATH", std::env::join_paths(&path).unwrap()),
+            ("LANG", "en_GB.UTF-8".into()),
+            ("USERNAME", "kim".into()),
+            ("COMPANY_PROJECT", "secret".into()),
+            ("JAVA_HOME", tools.clone().into()),
+            ("GOROOT", home.join("Documents/go").into()),
+        ];
+        let variables = variables.into_iter().map(|(name, value)| (name.into(), value)).collect();
+        let known = Person { home, variables }.unnamed();
+        assert_eq!(known.path(), [path[0].clone(), tools.clone()]);
+        assert_eq!(known.folder("JAVA_HOME"), Some(tools));
+        assert_eq!(known.variable("LANG"), Some("en_GB.UTF-8".as_ref()));
+        for gone in ["USERNAME", "COMPANY_PROJECT", "GOROOT"] {
+            assert_eq!(known.variable(gone), None);
+        }
+    }
+}
