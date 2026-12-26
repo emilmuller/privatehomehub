@@ -1,6 +1,7 @@
-//! Puts the icons of the page into one file: `cargo run -p hub-guests --example icons`. They are the ones of the apps.
+//! Puts the icons of the page into one file, and the one that a browser shows for it into another:
+//! `cargo run -p hub-guests --example icons`. They are the ones of the apps.
 
-use hub_icons::{Layer, svg};
+use hub_icons::{Layer, Look, app_svg, svg};
 
 const ICONS: [&str; 8] =
     ["mic-on", "mic-off", "video-call", "video-off", "screen-share", "screen-small", "hang-up", "lock"];
@@ -19,4 +20,6 @@ fn main() {
     }
     all.push_str("</svg>\n");
     std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/page/icons.svg"), all).expect("the page is there");
+    let icon = app_svg("video-call", 32, Look::Default, 0.).expect("it is one of ours");
+    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/page/favicon.svg"), icon + "\n").expect("the page is there");
 }

@@ -3,7 +3,7 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Pixels, Role, SharedString, Stateful, Window, div, px};
-use hub_ui::{ActiveStyle, Icon, Launcher, RightClickMenu, StyledText, high, icon_badge};
+use hub_ui::{ActiveStyle, AppIcon, Icon, RightClickMenu, StyledText, high, icon_badge};
 
 use super::{APPS, BESIDE, Finder, SEARCH, WIDTH};
 use crate::{
@@ -83,7 +83,7 @@ pub(super) fn tile(entry: &Entry, is_chosen: bool, cx: &mut Context<Finder>) -> 
                 })
             })
         })
-        .child(div().relative().child(Launcher::plate(entry.icon, PLATE, cx)).children(badge))
+        .child(div().relative().child(AppIcon::new(entry.icon, PLATE)).children(badge))
         .child(
             div().w_full().truncate().text_center().text_caption(&style).text_color(c.text).child(entry.name.clone()),
         )

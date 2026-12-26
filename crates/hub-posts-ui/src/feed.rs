@@ -16,8 +16,8 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
-    ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, high, motion::Rise, page_width, progress_ring, screen,
-    smooth, wide, with_bar,
+    ActiveStyle, AppIcon, Card, Icon, Notice, StyledText, Tone, Toolbar, high, motion::Rise, page_width, progress_ring,
+    screen, smooth, wide, with_bar,
 };
 use uuid::Uuid;
 
@@ -334,7 +334,7 @@ impl Feed {
             .gap(px(6.))
             .pt(px(64.))
             .pb(px(48.))
-            .child(SIGN.size(px(64.)).mb(px(10.)))
+            .child(div().mb(px(10.)).child(AppIcon::new(SIGN, px(64.))))
             .child(div().text_subtitle(&style).child("No posts yet"))
             .child(
                 div()
