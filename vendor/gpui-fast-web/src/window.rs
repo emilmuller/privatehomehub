@@ -902,9 +902,6 @@ impl PlatformWindow for WebWindow {
     }
 
     fn activate(&self) {
-        if let Some(frame) = &self.inner.frame {
-            frame.show();
-        }
         self.inner.stack.activate(self.inner.handle);
     }
 
@@ -946,7 +943,10 @@ impl PlatformWindow for WebWindow {
     }
 
     fn minimize(&self) {
-        log::warn!("WebWindow::minimize is not supported in the browser");
+        // The first window is the page itself.
+        if self.inner.frame.is_some() {
+            self.inner.stack.put_away(self.inner.handle);
+        }
     }
 
     fn zoom(&self) {
@@ -1090,7 +1090,7 @@ impl PlatformWindow for WebWindow {
         WindowControls {
             fullscreen: true,
             maximize: self.inner.frame.as_ref().is_some_and(Frame::has_room),
-            minimize: false,
+            minimize: self.inner.frame.as_ref().is_some_and(Frame::can_go),
             window_menu: false,
         }
     }

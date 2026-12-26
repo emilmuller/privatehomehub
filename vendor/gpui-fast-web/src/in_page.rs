@@ -67,6 +67,19 @@ impl Stack {
         self.put_in_order();
     }
 
+    /// Puts a window away until it is activated again.
+    pub(crate) fn put_away(self: &Rc<Self>, handle: AnyWindowHandle) {
+        if let Some(window) = self.open.borrow().iter().find(|open| open.handle == handle)
+            && let Some(frame) = window.window.upgrade().as_ref().and_then(|window| window.frame.as_ref())
+        {
+            frame.hide();
+        }
+        if self.active.get() == Some(handle) {
+            self.active.set(None);
+            self.activate_next(None);
+        }
+    }
+
     /// Takes a closed window away. The one that waited for it is next, or the one in front.
     pub(crate) fn remove(self: &Rc<Self>, handle: AnyWindowHandle) {
         let waited = {
@@ -78,6 +91,11 @@ impl Stack {
             return;
         }
         self.active.set(None);
+        self.activate_next(waited);
+    }
+
+    /// Activates the one that `waited`, or the one in front.
+    fn activate_next(self: &Rc<Self>, waited: Option<AnyWindowHandle>) {
         let next = waited.filter(|waited| self.is_open(*waited)).or_else(|| {
             let open = self.open.borrow();
             open.iter().rev().find(|open| !open.is_popup && open.is_shown()).map(|open| open.handle)
@@ -109,6 +127,11 @@ impl Stack {
         }
         {
             let mut open = self.open.borrow_mut();
+            for window in open.iter().filter(|open| comes.contains(&open.handle)) {
+                if let Some(frame) = window.window.upgrade().as_ref().and_then(|window| window.frame.as_ref()) {
+                    frame.show();
+                }
+            }
             let rank = |open: &Open| comes.iter().rev().position(|comes| *comes == open.handle).map_or(0, |at| at + 1);
             open.sort_by_key(rank);
         }
@@ -240,8 +263,20 @@ impl Frame {
         }
     }
 
+    fn hide(&self) {
+        if self.is_shown.replace(false) {
+            self.set("visibility", "hidden");
+            self.mark("data-shown", false);
+        }
+    }
+
     pub(crate) fn is_maximized(&self) -> bool {
         self.before.get().is_some() || self.without_room.get().is_some()
+    }
+
+    /// Whether somebody can put it away. A dialog waits for an answer.
+    pub(crate) fn can_go(&self) -> bool {
+        self.is_usual && self.has_room()
     }
 
     /// Whether somebody can choose if it fills the page.

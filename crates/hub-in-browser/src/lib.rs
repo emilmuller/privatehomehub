@@ -5,7 +5,7 @@
 #![cfg(target_family = "wasm")]
 
 mod back;
-mod desk;
+mod device;
 mod idle;
 mod inside;
 mod sign_in;
@@ -76,7 +76,7 @@ impl Render for Whole {
 fn open(here: Rc<Here>, cx: &mut App) {
     hub_ui::init(cx);
     hub_app::init(cx);
-    desk::init(cx);
+    device::init(cx);
     let opening =
         gpui_kit::open_window(hub_ui::window_options(), cx, |window, cx| cx.new(|cx| Whole::new(here, window, cx)));
     cx.spawn(async move |_| opening.await.map(drop)).detach_and_log_err(cx);
