@@ -8970,6 +8970,7 @@ name = "hub-release"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "axum",
  "bytes",
  "data-encoding",
  "futures",
