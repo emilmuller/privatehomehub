@@ -22,3 +22,5 @@
 15:04:14 did 18-back.ps1: 0
 15:08:00 did 20-build.sh: 0
 15:08:24 did 21-foryou.ps1: 0
+15:09:19 did 22-pin.ps1: 0
+15:09:34 did 23-lock.ps1: 0
