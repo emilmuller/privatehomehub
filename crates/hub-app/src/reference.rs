@@ -67,8 +67,15 @@ pub fn kind_in_words(kind: &str) -> String {
         "mail" => "Email".into(),
         "memo" => "Memory".into(),
         "wiki" => "Wiki page".into(),
+        "to_dos" => "To-do".into(),
         kind => capital(&kind.replace('_', " ")),
     }
+}
+
+/// What it is in, such as a calendar or a list. A row also says which table it is from, and that is its kind already.
+pub fn places_in_words<'a>(kind: &str, within: &'a str) -> impl Iterator<Item = &'a str> {
+    let kind = kind.replace('_', " ");
+    within.split(", ").filter(move |one| !one.is_empty() && !one.eq_ignore_ascii_case(&kind))
 }
 
 /// What stands for this kind of thing everywhere in the app.
@@ -87,6 +94,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "post" => Icon::Named("posts"),
         "message" | "chat" => Icon::Comment,
         "conversation" => Icon::Assistant,
+        "scheduled_task" => Icon::Clock,
         "wiki" => Icon::Book,
         "memo" => Icon::Notes,
         "web" => Icon::Globe,
@@ -94,6 +102,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "shared" => Icon::Named("share"),
         "skill" => Icon::Idea,
         "place" => Icon::Place,
+        "to_dos" => Icon::Named("chores"),
         // The AI may have made a table for it, and its icon may be called like that.
         kind => Icon::named(kind).unwrap_or(Icon::Table),
     }

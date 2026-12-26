@@ -8,6 +8,8 @@
 //! in line by the same work as calendars in accounts, see [`outside`](super::outside). The list of what homes share says
 //! which one there it belongs to. The row in the database only says what to show.
 
+use std::collections::HashMap;
+
 use axum::{
     Router,
     body::Bytes,
@@ -29,7 +31,7 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::{
-    CalendarError, Calendars, Result, Viewer, check_calendar, check_icon, dav,
+    CalendarError, Calendars, Result, Viewer, agenda, check_calendar, check_icon, dav,
     items::{Item, Shelf},
     store::{Row, Store},
 };
@@ -100,6 +102,23 @@ impl Shareable for Calendars {
                 CalendarError::Homes(error) => error,
                 other => HomesError::Thing(other.into()),
             })
+        })
+    }
+
+    /// The calendar of an event, and those that show what is in it.
+    fn around(&self, sharer: Sharer, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<(String, Uuid)>>> {
+        Box::pin(async move {
+            let stores = self.stores(sharer.into()).await?;
+            let calendar = match stores.event(id).await {
+                Err(CalendarError::NotFound) => return Ok(vec![]),
+                found => found?.1.calendar_id,
+            };
+            let all: HashMap<_, _> = stores.calendars().await?.into_iter().map(|one| (one.id, one)).collect();
+            let shows_it = |id: &Uuid| {
+                *id != calendar && agenda::real_calendars(&all, vec![*id]).iter().any(|part| part.id == calendar)
+            };
+            let shown_in = std::iter::once(calendar).chain(all.keys().copied().filter(shows_it));
+            Ok(shown_in.map(|id| (CALENDARS.to_owned(), id)).collect())
         })
     }
 }

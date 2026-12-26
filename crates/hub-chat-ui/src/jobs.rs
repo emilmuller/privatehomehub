@@ -4,6 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Pixels, Window, div, px};
 use hub_ui::{ActiveStyle, Card, Icon, Scrolls, Style, StyledText};
+use uuid::Uuid;
 
 use crate::{
     bubble::WIDTH,
@@ -36,6 +37,11 @@ impl Jobs {
     /// Somebody comes back to the page.
     pub fn come_back(&mut self, cx: &mut Context<Self>) {
         self.tasks.update(cx, |tasks, cx| tasks.come_back(cx));
+    }
+
+    /// Shows the details of this task.
+    pub fn open(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.tasks.update(cx, |tasks, cx| tasks.open(id, cx));
     }
 
     /// How many tasks are not paused.

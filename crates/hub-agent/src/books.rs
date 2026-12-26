@@ -7,6 +7,7 @@ use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
 use hub_protocol::{
     Era,
+    access::Saved,
     activity::Sent,
     ai::{
         AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
@@ -113,6 +114,9 @@ pub struct Extras {
     /// What it changed, see [`hub_home::changes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deed: Option<Uuid>,
+    /// What it saved, changed or deleted in the hub, and who could see that right afterwards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved: Vec<Saved>,
     /// What the person said yes to before it ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<String>,

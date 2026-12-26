@@ -5,8 +5,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, anchored, div, px, size, transparent_black,
 };
-use hub_app::{Account, HubIs, failure, online, seen_by, seen_by_icon};
-use hub_client::protocol::{Person, calendar::*};
+use hub_app::{AccessChip, Account, HubIs, failure, online};
+use hub_client::protocol::{Person, calendar::*, search::Named};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, StyledText, capsule, fitting_icon, glass, high, in_front,
     motion::Opens, progress_ring, region,
@@ -366,8 +366,7 @@ impl Quick {
                 .text_caption(&style)
                 .text_color(c.text_secondary)
                 .child(div().min_w_0().truncate().child(format!("Saves to {}", calendar.details.name)))
-                .child(seen_by_icon(calendar.audience).size(px(12.)).flex_none())
-                .child(div().min_w_0().truncate().child(seen_by(calendar.audience, cx)))
+                .child(AccessChip::new("quick-access", Named::thing(calendar.id), calendar.audience).plain())
         });
 
         div()

@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_ai::{Error, Model, Part, Piece, Reply, Request, Stop, Usage};
+use hub_ai::{Error, Message, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
     Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, WaitsFor,
@@ -35,11 +35,12 @@ use crate::{
     hidden, ideas, initiative, journal,
     previews::consequences,
     recorder::Recorder,
+    saved,
     secrecy::Secrecy,
     show, spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
-    tools::{self, AnswerFor, BrowserTakeOver, Failure, Work, consent::SAID_NO},
+    tools::{self, AnswerFor, AskWhoSees, BrowserTakeOver, Failure, Work, consent::SAID_NO},
     unasked::Back,
 };
 
@@ -944,6 +945,7 @@ impl Thread {
                 WaitsFor::Computer { .. } => {}
                 WaitsFor::Approval { question: text, .. }
                 | WaitsFor::Question { question: text, .. }
+                | WaitsFor::WhoSees { question: text, .. }
                 | WaitsFor::Folder { question: text, .. }
                 | WaitsFor::Preview { summary: text, .. }
                 | WaitsFor::TakeOver { what: text, .. } => {
@@ -1067,8 +1069,11 @@ impl Thread {
                         let place = self.account.workplace(&work.talk, &computer).await?;
                         Ok(format!("The person has chosen this:\n\n{}", tools::described_computer(place)))
                     }
-                    (WaitsFor::Question { .. }, Some(Answer::Text { text })) => {
+                    (WaitsFor::Question { .. } | WaitsFor::WhoSees { .. }, Some(Answer::Text { text })) => {
                         Ok(format!("The person answered: {text}"))
+                    }
+                    (WaitsFor::WhoSees { .. }, Some(Answer::SeenBy { viewers })) => {
+                        AskWhoSees::answered(work, viewers).await
                     }
                     (_, Some(Answer::Text { text })) => {
                         Err(Failure(format!("The person did not allow it and wrote: {text}")))
@@ -1202,7 +1207,10 @@ impl Thread {
         self.account.emit(AiEvent::Call { call: show::call(call, None, Record::default()) });
         let part = self.account.part(&work.talk.shown, tools::title(&call.call.name, &call.call.input));
         self.account.note(Happened { deeds: vec![work.doer.deed], ..part }).await;
-        let recorded = match work.doer.does(planned.apply(&self.account)).await {
+        let (applied, touched) = hub_index::watched(work.doer.does(planned.apply(&self.account))).await;
+        let saved = saved::by(work, touched).await;
+        work.show_with(&call.call.id, |extras| extras.saved = saved);
+        let recorded = match applied {
             Ok(Applied::Made(recorded)) => recorded,
             Ok(Applied::Outdated) => {
                 let why = "Nothing was changed, because someone has changed the same since you showed the preview. Look at \
@@ -1391,7 +1399,8 @@ fn is_about_the_computer(call: &StoredCall) -> bool {
 /// but it does not know of a change that still needs a yes.
 fn held(calls: &[StoredCall]) -> Vec<bool> {
     let is_ahead = |earlier: &StoredCall, call: &StoredCall| {
-        // An answer in words can take days, and changes nothing that others look at.
+        // An answer in words can take days, and changes nothing that others look at. Who can see something has to be clear
+        // before it is saved.
         let is_given = matches!(earlier.waits_for, Some(WaitsFor::Computer { .. } | WaitsFor::Question { .. }));
         let is_open = earlier.state != CallState::Done && !is_given;
         let is_same_place = is_about_the_computer(earlier) == is_about_the_computer(call);
@@ -1453,7 +1462,7 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     let Ok(line) = account.small_line(&talk.shown).await else { return };
     let question = format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title.");
     let occasion = account.part_of(&talk.shown, "Named a chat");
-    let title = match account.hub.few_words(&line, "title", &occasion, NAMES_IT, question).await {
+    let title = match account.hub.few_words(&line, "title", &occasion, NAMES_IT, Message::user(question)).await {
         Ok(title) => title,
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };

@@ -9,6 +9,7 @@
 use std::sync::{Arc, RwLock};
 
 use anyhow::Context;
+use hub_ai::Message;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
@@ -603,7 +604,7 @@ pub(crate) async fn ask(
     instructions: &str,
     question: String,
 ) -> anyhow::Result<String> {
-    Ok(account.hub.few_words(line, job, occasion, instructions, question).await?)
+    Ok(account.hub.few_words(line, job, occasion, instructions, Message::user(question)).await?)
 }
 
 /// The call that waits for a permission from the chat.
@@ -616,6 +617,7 @@ fn question(call: &StoredCall) -> Option<String> {
     match call.waits_for.as_ref()? {
         WaitsFor::Approval { question, .. }
         | WaitsFor::Question { question, .. }
+        | WaitsFor::WhoSees { question, .. }
         | WaitsFor::Folder { question, .. } => Some(question.clone()),
         WaitsFor::Preview { summary, .. } => Some(summary.clone()),
         WaitsFor::TakeOver { what, .. } => Some(what.clone()),

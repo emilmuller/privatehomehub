@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{OtherHomes, ToShare, hide_shared, seen_by, seen_by_icon, share};
+use hub_app::{AccessChip, ToShare, hide_shared, seen_by, seen_by_icon, share};
 use hub_client::protocol::{
-    Audience,
     homes::SCREENS,
     screens::{Screen, Twin},
+    search::Named,
 };
 use hub_elements_ui::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, Segmented, Tone, Toolbar, menu, screen};
@@ -156,19 +156,14 @@ impl ScreenPage {
         let more = Button::icon_only("more", Icon::More, "Screen options");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
         let mut toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
-        let seen = OtherHomes::who_see(SCREENS, self.seen, cx);
-        let mut about = Vec::new();
-        if let Some(home) = &self.screen.home {
-            about.push(format!("Shared by {}", home.name));
-        } else if self.screen.others.is_empty() && self.screen.audience != Audience::Home {
-            about.push(seen_by(self.screen.audience, cx).to_string());
-        }
-        if !seen.is_empty() {
-            about.push(format!("Shared with {}", seen.join(", ")));
-        }
-        if !about.is_empty() {
-            toolbar = toolbar.detail(about.join(". "));
-        }
+        toolbar = match &self.screen.home {
+            Some(home) => toolbar.detail(format!("Shared by {}", home.name)),
+            None => {
+                let audience = self.screen.all().find(|one| one.id == self.seen).map(|one| one.audience);
+                let audience = audience.unwrap_or(self.screen.audience);
+                toolbar.right(AccessChip::new("screen-access", Named::thing(self.seen), audience))
+            }
+        };
         self.whose(toolbar, cx).right(menu("screen-menu", more, Anchor::TopRight, options, pick))
     }
 }

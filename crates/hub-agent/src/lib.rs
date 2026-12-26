@@ -16,6 +16,7 @@ mod clock;
 mod computers;
 mod context;
 mod deeds;
+mod doubts;
 mod engines;
 mod finds;
 mod folder;
@@ -39,6 +40,7 @@ mod previews;
 mod projects;
 mod recorder;
 mod routes;
+mod saved;
 mod secrecy;
 mod settings;
 mod show;
@@ -334,11 +336,11 @@ impl Shared {
         job: &'static str,
         occasion: &Occasion,
         system: &str,
-        question: String,
+        question: Message,
     ) -> Result<String, AskError> {
         const MOST: u32 = 6000;
         const MOST_THINKING: u32 = 3000;
-        let messages = [Message::user(question)];
+        let messages = [question];
         let request = |max_thinking| Request {
             system,
             messages: &messages,
@@ -520,6 +522,19 @@ impl Agents {
         self.0.shared.settings.has_models()
     }
 
+    /// Who runs the models that may read something for this person, such as `Anthropic`. Those at home are left out, because
+    /// nothing leaves the home on the way to them.
+    pub async fn sends_to(&self, user: Uuid, person: Uuid) -> anyhow::Result<Vec<String>> {
+        let wishes = self.account(user, person).await?.wishes().await?;
+        let mut all: Vec<String> = Vec::new();
+        for one in AiUse::ALL.into_iter().flat_map(|what| self.0.shared.settings.line(what, &wishes)) {
+            if !one.choice.at_home && !all.contains(&one.choice.provider) {
+                all.push(one.choice.provider);
+            }
+        }
+        Ok(all)
+    }
+
     /// What all parts of the hub noticed for somebody, the AI among them.
     pub fn notices(&self) -> &Notices {
         &self.0.shared.notices
@@ -601,7 +616,7 @@ impl Agents {
         // Searching the web would tell others what is in the request.
         let alone = |one: Candidate| Candidate { model: Model { web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let answer = self.0.shared.few_words(&line, "few words", occasion, system, facts).await;
+        let answer = self.0.shared.few_words(&line, "few words", occasion, system, Message::user(facts)).await;
         answer.ok().filter(|text| !text.is_empty())
     }
 

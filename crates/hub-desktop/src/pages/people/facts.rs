@@ -5,14 +5,14 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{
-    Account, Circles, Loaded, can_undo, did_not_work, failure, gone, online, seen_by, seen_by_icon, seen_by_means,
-    visible_to,
+    AccessChip, Account, Circles, Loaded, can_undo, did_not_work, failure, gone, online, seen_by_means, visible_to,
 };
 use hub_client::{
     Session,
     protocol::{
         Audience, PersonSummary,
         about::{FACTS, Fact},
+        search::Named,
     },
 };
 use hub_ui::{
@@ -74,7 +74,7 @@ fn line(fact: &Fact, cx: &App) -> Div {
         .text_caption(&style)
         .text_color(c.text_secondary)
         .child(fact.name.clone())
-        .child(div().text_color(c.text_tertiary).child(format!("· {}", seen_by(fact.audience, cx))));
+        .child(AccessChip::new(("fact-access", id.as_u64_pair().1), Named::thing(id), fact.audience).plain());
     div()
         .flex()
         .items_center()
@@ -95,7 +95,6 @@ fn line(fact: &Fact, cx: &App) -> Div {
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
                 .on_click(move |_, window, cx| ask(edited.clone(), false, window, cx))
-                .child(seen_by_icon(fact.audience).size(px(18.)).text_color(c.accent_text))
                 .child(div().flex_1().min_w_0().child(name).child(div().text_body(&style).child(value))),
         )
         .child(copy)

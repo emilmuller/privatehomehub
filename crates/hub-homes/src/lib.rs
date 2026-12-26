@@ -75,7 +75,7 @@ pub use activity::{Content, Gave, Parcel};
 pub use door::{FromHome, between_homes};
 pub use hub_bridge::{Flow, FlowSender, Reach as HowFar, Relays};
 pub use routes::router;
-pub use sharing::{Given, Got, Shareable, Shared, Sharer, Thing, stays_here};
+pub use sharing::{Around, Extent, Given, Got, Shareable, Shared, Sharer, Thing, stays_here};
 
 use door::{Card, Meet, Resident};
 use sharing::SHARED;

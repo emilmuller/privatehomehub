@@ -12,7 +12,7 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, fold_arrow, in_order, 
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, autonomy::HowMuch, tasks::ShowChat};
+use crate::{assistant::Assistant, autonomy::HowMuch, saved::SavedList, tasks::ShowChat};
 
 /// Older ones only show on request.
 const AT_FIRST: usize = 4;
@@ -234,6 +234,8 @@ impl Noticed {
         }
         let text = if text.is_empty() && idea.is_shared { "No changes needed.".into() } else { text };
         let reason = (*title != idea.lead && !idea.lead.is_empty()).then(|| format!("Reason: {}", idea.lead));
+        let saved = (!idea.saved.is_empty())
+            .then(|| div().mx(px(-12.)).child(SavedList::new(("idea-saved", number), &idea.saved)));
         let details = div()
             .flex()
             .flex_col()
@@ -243,6 +245,7 @@ impl Noticed {
             .pb(px(16.))
             .children((!text.is_empty()).then(|| div().text_note(&style).child(text)))
             .children(idea.report.as_ref().and_then(|report| self.steps(report, cx)))
+            .children(saved)
             .children(reason.map(|reason| div().text_caption(&style).child(reason)))
             .children((!buttons.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(buttons)));
         let details = smooth(("idea-details", number)).folded(!shows_details).child(details);

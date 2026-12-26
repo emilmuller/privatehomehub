@@ -192,11 +192,11 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
             let rows: Vec<(Uuid, Uuid, SqlTimestamp, Json<Body>)> = sqlx::query_as(
                 "select e.id, e.conversation_id, e.created_at, e.body
                  from entries e join conversations c on c.id = e.conversation_id
-                 where (e.kind = 'person' or e.kind = 'result' and e.body->>'name' = $1)
+                 where (e.kind = 'person' or e.kind = 'result' and e.body->>'name' = any($1))
                      and ($2 or c.id = $3 or not c.private)
                  order by e.conversation_id = $3 desc, e.id desc limit $4",
             )
-            .bind(tools::ASK_PERSON)
+            .bind([tools::ASK_PERSON, tools::ASK_WHO_SEES].as_slice())
             .bind(is_private)
             .bind(talk)
             .bind(MESSAGES)

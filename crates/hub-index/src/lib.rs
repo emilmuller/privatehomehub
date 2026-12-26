@@ -20,6 +20,7 @@ mod reader;
 mod rerank;
 mod routes;
 mod source;
+mod touched;
 mod work;
 
 use std::{
@@ -48,6 +49,7 @@ pub use reader::Reader;
 pub use rerank::Reranker;
 pub use routes::router;
 pub use source::{Across, Audience, HIDDEN, OPEN, OUTSIDE, Only, Source, is_private, version_from, version_of};
+pub use touched::{Touch, Touched, gone, touched, watched};
 
 use source::PRIVATE;
 use work::Pending;
@@ -160,7 +162,8 @@ impl Index {
     /// Says that these are new, different or gone, for these people. If something moves from one audience to another, call
     /// it for both. It only takes a note, and thousands of ids are no problem.
     pub fn changed(&self, source: &'static str, audience: Audience, ids: impl IntoIterator<Item = Uuid>) {
-        self.note(audience, |pending| pending.soon.extend(ids.into_iter().map(|id| (source, id))));
+        let ids = ids.into_iter().inspect(|id| touched(source, *id, Touch::Changed, Some(audience)));
+        self.note(audience, |pending| pending.soon.extend(ids.map(|id| (source, id))));
     }
 
     /// Takes these in without telling anybody, because they are only new here, such as the old mail of a mailbox that
@@ -434,7 +437,11 @@ impl Index {
                 Ok(there) => {
                     let gone: Vec<Uuid> = ids.into_iter().filter(|id| !there.contains(id)).collect();
                     if !gone.is_empty() {
-                        self.changed(source.name(), audiences[shelf], gone);
+                        // Nobody touched them just now, so it only takes a note.
+                        let name = source.name();
+                        self.note(audiences[shelf], |pending| {
+                            pending.soon.extend(gone.into_iter().map(|id| (name, id)));
+                        });
                     }
                     Some(((shelf, name), read::shown(reader, &*source, audiences[shelf], there).await))
                 }
