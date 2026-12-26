@@ -22,6 +22,7 @@ use hub_client::{
         },
         notices::{Thing, ThingKind},
         papers::{Accept, Page, Paper, PaperState, ProposalState, Suggested},
+        to_dos::Listed,
     },
 };
 use serde_json::{Value, json};
@@ -175,8 +176,12 @@ fn thing(paper: &Paper, index: usize) -> Uuid {
     }
 }
 
+fn task(paper: &Paper, index: usize) -> Listed {
+    paper.proposals[index].task.clone().expect("it is on a list")
+}
+
 #[tokio::test]
-async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
+async fn a_letter_becomes_an_event_and_tasks() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let seen = reader(&emil, trip_and_bill()).await;
@@ -215,8 +220,20 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     let trip = anna.event(thing(&paper, 2)).await.unwrap();
     assert!(trip.details.about.is_empty(), "nobody else can open the letter yet");
     // What has to be paid is only for Emil until they decide otherwise.
-    assert!(anna.event(thing(&paper, 0)).await.is_err());
-    assert_eq!(emil.event(thing(&paper, 0)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
+    let pay = task(&paper, 0);
+    assert_eq!((pay.task.name.as_str(), pay.seen_by), ("Betal turen, 150\u{a0}kr", Audience::Private));
+    let from_the_letter = Thing::new(ThingKind::Paper, paper.id);
+    let names = |tasks: Vec<Listed>| -> Vec<String> { tasks.into_iter().map(|one| one.task.name).collect() };
+    let listed = names(emil.tasks_of(&from_the_letter).await.unwrap());
+    assert_eq!(listed, ["Betal turen, 150\u{a0}kr", "Merk matboksen"]);
+    assert!(anna.tasks_of(&from_the_letter).await.unwrap().is_empty(), "nobody else hears of the letter");
+    assert!(anna.tick_task(pay.id, true).await.is_err());
+
+    // Whoever checks it off in To-do or anywhere else sees that at the letter.
+    emil.tick_task(pay.id, true).await.unwrap();
+    assert!(task(&emil.paper(paper.id).await.unwrap(), 0).task.is_done);
+    emil.tick_task(pay.id, false).await.unwrap();
+    assert!(!task(&emil.paper(paper.id).await.unwrap(), 0).task.is_done);
 
     // The chore is on the list that everybody sees.
     let mut home = hub.home().await;
@@ -248,10 +265,21 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     let left: i64 = sqlx::query_scalar("select count(*) from to_dos").fetch_one(&mut home).await.unwrap();
     assert_eq!(left, 0);
 
+    // What somebody deletes in To-do can be put back from here.
+    emil.take_back_task(pay.id).await.unwrap();
+    let paper = emil.paper(paper.id).await.unwrap();
+    assert!(matches!(paper.proposals[0].state, ProposalState::Added { .. }) && paper.proposals[0].task.is_none());
+    let paper = emil.take_back_proposal(paper.id, paper.proposals[0].id).await.unwrap();
+    assert_eq!(paper.proposals[0].state, ProposalState::Waiting);
+    let again = [Accept { proposal: paper.proposals[0].id, changed: None }];
+    let paper = emil.accept_proposals(paper.id, &again).await.unwrap();
+    let pay = task(&paper, 0);
+
     // Forgetting the letter keeps what came out of it, and the shared original.
     emil.remove_paper(paper.id).await.unwrap();
     assert!(emil.papers().await.unwrap().is_empty());
-    assert_eq!(emil.event(thing(&paper, 0)).await.unwrap().details.title, "Betal turen, 150\u{a0}kr");
+    assert!(emil.tasks_of(&from_the_letter).await.unwrap().is_empty(), "there is no letter to lead to");
+    emil.tick_task(pay.id, true).await.unwrap();
     assert!(anna.file(letter).await.is_ok());
     hub.running.stop().await.unwrap();
 }
@@ -269,7 +297,8 @@ async fn both_parents_can_hand_in_the_same_letter() {
     let paper = hand_in(&anna, "tur.txt", b"Tur").await;
     let paper = once_read(&anna, paper.id).await;
     assert_eq!(paper.proposals[2].already.as_deref(), Some("Tur til museet"));
-    // The reminder is only in the private calendar of the other one, and nothing may say so.
+    assert_eq!(paper.proposals[1].already.as_deref(), Some("Merk matboksen"));
+    // What has to be paid is only on the private list of the other one, and nothing may say so.
     assert_eq!(paper.proposals[0].already, None);
 
     let dismissed = anna.dismiss_proposal(paper.id, paper.proposals[2].id).await.unwrap();

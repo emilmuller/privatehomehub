@@ -17,7 +17,7 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Window, anchored,
     deferred, div, point, px,
 };
-use hub_app::{Account, DraggedFiles, did_not_work, failure, gone, online};
+use hub_app::{Account, DraggedFiles, TasksOf, add_to_do, did_not_work, failure, gone, online};
 use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
@@ -28,7 +28,13 @@ use hub_chat_ui::{
 use hub_client::{
     Source,
     messenger::{Body, ChatKind, ChatView, Content, Delivery, Kept, Message, Quote},
-    protocol::{Audience, ai::ChatAnswer, wiki::NewWikiMemo},
+    protocol::{
+        Audience,
+        ai::ChatAnswer,
+        notices::{Thing, ThingKind},
+        to_dos::{self as tasks, Listed, Task},
+        wiki::NewWikiMemo,
+    },
 };
 use hub_map_ui::MapView;
 use hub_ui::{
@@ -82,6 +88,10 @@ pub struct Conversation {
     answers: HashMap<Uuid, (Entity<Transcript>, Subscription)>,
     /// What people wrote.
     writings: Writings,
+    /// What this person has to do because of a message. Nobody else in the chat sees these.
+    tasks: Entity<TasksOf>,
+    /// The same as it is drawn at each message.
+    noted: HashMap<Uuid, Vec<Task>>,
     /// The small maps with those who share where they are, by the id of the share.
     maps: HashMap<Uuid, Entity<MapView>>,
     /// The share that gets another end at the moment.
@@ -90,7 +100,7 @@ pub struct Conversation {
     new_after: Option<i64>,
     popup: Option<Popup>,
     shining: Option<(Uuid, Instant)>,
-    _changes: [Subscription; 4],
+    _changes: [Subscription; 5],
 }
 
 /// Stands for a row, wherever it moves.
@@ -129,7 +139,9 @@ impl Conversation {
         let composer = cx.new(|cx| Composer::new(id, chats.clone(), window, cx));
         let files = cx.new(|cx| Files::new(id, cx));
         let places = Places::of(cx);
+        let tasks = TasksOf::new(Thing::new(ThingKind::Conversation, id), cx);
         let changes = [
+            cx.observe(&tasks, |this, _, cx| this.note_tasks(cx)),
             cx.observe_in(&chats, window, |this, _, window, cx| {
                 this.mark_new(window, cx);
                 this.arrange(cx);
@@ -161,6 +173,8 @@ impl Conversation {
             held: Held::default(),
             answers: HashMap::new(),
             writings: Writings::default(),
+            tasks,
+            noted: HashMap::new(),
             maps: HashMap::new(),
             changing: None,
             new_after: None,
@@ -276,6 +290,20 @@ impl Conversation {
         });
         self.answers.insert(message.id, (transcript.clone(), changes));
         Some(transcript)
+    }
+
+    fn note_tasks(&mut self, cx: &mut Context<Self>) {
+        let mut now: HashMap<Uuid, Vec<Task>> = HashMap::new();
+        for one in self.tasks.read(cx).all() {
+            if let Some(message) = message_of(one) {
+                now.entry(message).or_default().push(one.task.clone());
+            }
+        }
+        let before = std::mem::replace(&mut self.noted, now);
+        let all: HashSet<Uuid> = before.keys().chain(self.noted.keys()).copied().collect();
+        for message in all.into_iter().filter(|message| before.get(message) != self.noted.get(message)) {
+            self.measure(message, cx);
+        }
     }
 
     /// The list measures a message once, so it has to hear when one has another height.
@@ -595,6 +623,20 @@ impl Conversation {
         let below = |it: AnyElement| div().w_full().flex().when(is_mine, |this| this.justify_end()).child(it);
         let reactions = smooth_room(("reactions", id)).children(reactions.map(below));
         let kept: Vec<_> = same_memos(kept).into_iter().map(|kept| self.kept(&kept, cx)).collect();
+        let tasks: Vec<_> = if self.noted.contains_key(&message.id) {
+            TasksOf::lines(&self.tasks, |one| message_of(one) == Some(message.id), cx)
+        } else {
+            Vec::new()
+        };
+        let tasks = tasks.into_iter().enumerate().map(|(index, task)| {
+            div()
+                .max_w(bubble::widest(&style))
+                .px(px(16.))
+                .pt(px(6.))
+                .child(task)
+                .rise(("task", id.wrapping_add(index as u64)), 0)
+        });
+        let tasks: Vec<_> = tasks.collect();
         let bubble = self.bubble(said, side, window, cx);
         let tools = self.tools(message, group.clone(), cx);
 
@@ -685,6 +727,7 @@ impl Conversation {
                     .map(|this| if is_mine { this.items_end() } else { this.items_start() })
                     .child(reactions)
                     .children(kept)
+                    .children(tasks)
                     .child(smooth_room(("note", id)).children(note.map(|note| below(note.into_any_element())))),
             )
             .into_any_element()
@@ -984,6 +1027,25 @@ impl Conversation {
             .into_any_element()
     }
 
+    /// Asks what somebody has to do because of a message.
+    fn add_to_do(&self, message: &Message, window: &mut Window, cx: &mut App) {
+        let Some(chat) = &self.chat else { return };
+        // They make a task of it, so only the beginning of a long one is of use.
+        const LONGEST: usize = 100;
+        let words = match &message.body {
+            Body::Text { text, .. } => text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim(),
+            _ => "",
+        };
+        let words = if words.chars().count() > LONGEST { "" } else { words };
+        let source = tasks::Source {
+            thing: Thing::new(ThingKind::Conversation, format!("{}@{}", self.id, message.id)),
+            title: chat.title.clone(),
+            // The chat has its own members, and none of the lists has exactly the same.
+            seen_by: Audience::Private,
+        };
+        add_to_do(source, words, window, cx);
+    }
+
     fn writing(&self, writers: &[Writer], cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let is_ai = writers.iter().all(|writer| writer.is_ai);
@@ -1084,6 +1146,10 @@ impl Conversation {
                     this.close_popup(cx);
                 }));
             }
+            acts.push((Icon::Named("chores"), "Add to To-do", false, |this, message, window, cx| {
+                this.close_popup(cx);
+                this.add_to_do(message, window, cx);
+            }));
             if !files.is_empty() {
                 acts.push((Icon::Download, "Save", false, |this, message, _, cx| {
                     if let Body::Text { files, .. } = &message.body {
@@ -1152,6 +1218,11 @@ fn answer_in(message: &Message) -> Option<Arc<ChatAnswer>> {
         Body::Text { text, .. } if message.is_ai => Some(Arc::new(ChatAnswer::from(text.clone()))),
         _ => None,
     }
+}
+
+/// The message that somebody has to do this because of.
+fn message_of(task: &Listed) -> Option<Uuid> {
+    task.about.as_ref()?.id_and_part().1?.parse().ok()
 }
 
 pub fn aside(words: SharedString, cx: &App) -> AnyElement {

@@ -2,14 +2,15 @@
 
 mod common;
 
-use common::{TestHub, family};
+use common::{TestHub, family, refusal};
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience,
+        Audience, ProblemCode,
         calendar::{EventDetails, EventStatus, When},
-        notices::{Does, Notice, PressNotice, TakeBack, Weight},
+        notices::{Does, Notice, PressNotice, TakeBack, Thing, ThingKind, Weight},
         screens::{Act, Doing, Item, Look, Part, Screen, Touch},
+        to_dos::{Listed, NewTask, Source},
     },
 };
 use jiff::{ToSpan, ZonedDateTime};
@@ -248,6 +249,65 @@ async fn one_page_has_everything_that_somebody_has_to_do() {
     let seen = emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap();
     assert!(seen.state["list"].is_string() && format!("{:?}", seen.parts).contains("Party"), "{seen:?}");
     assert_eq!(names(&below(&look(&anna, home).await, "Lists")), ["Chores", "Shopping", "Party"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_leads_back_to_what_it_is_about() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let own = to_do(&emil).await.mine().unwrap();
+    let today = ZonedDateTime::now().date();
+    let lists = emil.task_lists().await.unwrap();
+    let named: Vec<_> = lists.iter().map(|list| (list.name.as_str(), list.seen_by)).collect();
+    assert_eq!(named, [("Tasks", Audience::Private), ("Chores", Audience::Home), ("Shopping", Audience::Home)]);
+
+    // The photo is only Emil's, so the family sees what to do and not why.
+    let photo = Thing::new(ThingKind::File, Uuid::now_v7());
+    let source = |seen_by| Some(Source { thing: photo.clone(), title: "Broken gate.jpg".into(), seen_by });
+    let gate = NewTask {
+        name: " Fix the gate ".into(),
+        due: Some(today.checked_add(30.days()).unwrap()),
+        notes: "The hinge is 40 mm".into(),
+        list: Some(lists[1].id),
+        source: source(Audience::Private),
+        ..NewTask::default()
+    };
+    let id = emil.add_task(&gate).await.unwrap();
+    let [listed] = &emil.tasks_of(&photo).await.unwrap()[..] else { panic!("one") };
+    assert_eq!((listed.id, listed.task.name.as_str(), listed.list.as_str()), (id, "Fix the gate", "Chores"));
+    assert_eq!((listed.seen_by, listed.is_found), (Audience::Home, false));
+    assert_eq!(anna.tasks_of(&photo).await.unwrap(), []);
+    let count = "select count(*) from to_do_sources";
+    assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&mut hub.home().await).await.unwrap(), 0);
+
+    // What everyone can open, everyone sees at the task. Nobody else hears of what is on a private list.
+    let hinge = NewTask { name: "Buy a hinge".into(), source: source(Audience::Home), ..NewTask::default() };
+    let paint = NewTask { name: "Paint the gate".into(), list: Some(lists[1].id), ..hinge.clone() };
+    emil.add_task(&hinge).await.unwrap();
+    emil.add_task(&paint).await.unwrap();
+    let names_of = |tasks: Vec<Listed>| tasks.into_iter().map(|one| one.task.name).collect::<Vec<_>>();
+    assert_eq!(names_of(anna.tasks_of(&photo).await.unwrap()), ["Paint the gate"]);
+    assert_eq!(names_of(emil.tasks_of(&photo).await.unwrap()).len(), 3);
+
+    // On somebody's own page it is there although nothing of it is due soon, with the way back.
+    let seen = look(&emil, own).await;
+    let later = below(&seen, "Later");
+    assert!(names(&later).contains(&"Buy a hinge"), "{:?}", names(&later));
+    let tag = later.iter().find(|item| item.title == "Buy a hinge").unwrap().tags.first().unwrap();
+    assert_eq!((tag.text.as_str(), tag.press.is_some()), ("Broken gate.jpg", true));
+
+    // Only those who see a task can change it.
+    let secret = emil.tasks_of(&photo).await.unwrap().into_iter().find(|one| one.seen_by == Audience::Private);
+    let secret = secret.unwrap().id;
+    assert_eq!(refusal(anna.tick_task(secret, true).await.unwrap_err()), ProblemCode::NotFound);
+    anna.take_back_task(secret).await.unwrap();
+    anna.tick_task(id, true).await.unwrap();
+    let done: Vec<_> = emil.tasks_of(&photo).await.unwrap().into_iter().filter(|one| one.task.is_done).collect();
+    assert_eq!(names_of(done), ["Fix the gate"]);
+    assert_eq!(names_of(emil.tasks_of(&photo).await.unwrap()).len(), 3);
+    let stranger = NewTask { list: Some(Uuid::now_v7()), ..hinge };
+    assert_eq!(refusal(emil.add_task(&stranger).await.unwrap_err()), ProblemCode::NotFound);
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

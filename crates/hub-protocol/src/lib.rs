@@ -50,6 +50,7 @@ pub mod sky;
 pub mod sources;
 mod storage;
 mod talk;
+pub mod to_dos;
 pub mod updates;
 pub mod weather;
 pub mod wiki;

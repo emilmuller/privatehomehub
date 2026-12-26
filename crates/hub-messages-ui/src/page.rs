@@ -1003,7 +1003,7 @@ pub fn show_chat(chat: Uuid, cx: &mut App) {
 }
 
 /// The same, and leads to one message in it.
-fn show_message(chat: Uuid, message: Option<Uuid>, cx: &mut App) {
+pub fn show_message(chat: Uuid, message: Option<Uuid>, cx: &mut App) {
     let show = move |window: &mut Window, cx: &mut App| {
         Messages::of(window, cx).update(cx, |page, cx| page.show_message(chat, message, window, cx));
     };

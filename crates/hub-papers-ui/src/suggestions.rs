@@ -5,7 +5,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, can_undo, failure, on_change, online, online_aside, open};
+use hub_app::{Account, Loaded, can_undo, failure, on_change, online, online_aside, open, tick_task};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -13,6 +13,7 @@ use hub_client::{
         calendar::Calendar,
         notices::Thing,
         papers::{Accept, Paper, PaperState, Proposal, ProposalState},
+        to_dos::TaskList,
     },
 };
 use hub_ui::{
@@ -27,6 +28,7 @@ pub struct Suggestions {
     paper: Loaded<Paper>,
     pub calendars: Arc<Vec<Calendar>>,
     pub people: Vec<Person>,
+    pub lists: Vec<TaskList>,
     pub edit: Option<Edit>,
     /// Proposals and the paper itself, while the hub is busy with them.
     pub busy: HashSet<Uuid>,
@@ -43,12 +45,13 @@ impl Suggestions {
         cx.new(|cx| {
             let load = move |session: Session| async move { session.paper(paper).await };
             Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.paper, load);
-            on_change(cx, &["calendars", "people", "entities"], |this, cx| this.load_home(cx));
+            on_change(cx, &["calendars", "people", "entities", "to_do_lists"], |this, cx| this.load_home(cx));
             let mut this = Self {
                 id: paper,
                 paper: Loaded::Loading,
                 calendars: Arc::default(),
                 people: vec![],
+                lists: vec![],
                 edit: None,
                 busy: HashSet::new(),
                 trouble: None,
@@ -67,13 +70,15 @@ impl Suggestions {
 
     fn load_home(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { tokio::try_join!(session.calendars(), session.people()) });
+        let answer =
+            online(cx, async move { tokio::try_join!(session.calendars(), session.people(), session.task_lists()) });
         cx.spawn(async move |this, cx| {
             // Without an answer, what was there stays. The letter says what is wrong.
-            let Ok((calendars, people)) = answer.await else { return };
+            let Ok((calendars, people, lists)) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
                 this.calendars = Arc::new(calendars);
                 this.people = people.into_iter().map(|person| person.person).collect();
+                this.lists = lists;
                 cx.notify();
             });
         })
@@ -127,7 +132,12 @@ impl Suggestions {
     pub fn accept(&mut self, proposals: &[Uuid], cx: &mut Context<Self>) {
         let paper = self.id;
         let edit = self.edit.as_ref().filter(|edit| proposals.contains(&edit.proposal));
-        let changed = edit.map(|edit| (edit.proposal, edit.done(cx)));
+        let changed = match edit.map(|edit| (edit.proposal, edit.done(cx))) {
+            // It has no name.
+            Some((_, None)) => return,
+            Some((edited, Some(what))) => Some((edited, what)),
+            None => None,
+        };
         let accept = proposals.iter().map(|id| Accept {
             proposal: *id,
             changed: changed.as_ref().filter(|(edited, _)| edited == id).map(|(_, what)| what.clone()),
@@ -157,6 +167,27 @@ impl Suggestions {
         let paper = self.id;
         let call = async move |session: Session| session.take_back_proposal(paper, proposal).await;
         self.ask(vec![proposal], call, |_, _| {}, cx);
+    }
+
+    /// Marks a task as done that was added from here, or not any more.
+    pub fn tick(&mut self, proposal: Uuid, is_done: bool, cx: &mut Context<Self>) {
+        let mark = move |this: &mut Self, is_done, cx: &mut Context<Self>| {
+            let Loaded::Ready(paper) = &mut this.paper else { return None };
+            let proposal = paper.proposals.iter_mut().find(|one| one.id == proposal)?;
+            let task = proposal.task.as_mut()?;
+            task.task.is_done = is_done;
+            cx.notify();
+            Some(task.id)
+        };
+        // Shown right away. The hub has the last word.
+        let Some(task) = mark(self, is_done, cx) else { return };
+        let worked = tick_task(task, is_done, cx);
+        cx.spawn(async move |this, cx| {
+            if !worked.await {
+                _ = this.update(cx, |this, cx| mark(this, !is_done, cx));
+            }
+        })
+        .detach();
     }
 
     fn read_again(&mut self, cx: &mut Context<Self>) {

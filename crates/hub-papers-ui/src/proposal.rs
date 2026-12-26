@@ -1,11 +1,13 @@
 //! One thing to remember because of a letter: what it is, where it says so, and the buttons to decide.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px};
+use hub_app::{seen_by, task_line};
 use hub_calendar_ui::{Tint, day, when};
 use hub_client::protocol::{
     calendar::{Calendar, EventDetails, When},
     papers::{Proposal, ProposalState, Suggested},
+    to_dos::Listed,
 };
 use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Style, StyledText, high, pt, wide};
 use jiff::{ZonedDateTime, civil::Date};
@@ -17,16 +19,17 @@ impl Suggestions {
     pub fn proposal(&self, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
         match proposal.state {
             ProposalState::Waiting => self.waiting(proposal, is_only, cx),
-            ProposalState::Added { .. } => {
-                let words = match &proposal.what {
-                    Suggested::Event(details) | Suggested::Reminder(details) => {
-                        let calendar = self.calendar(details.calendar).map(|calendar| calendar.details.name.as_str());
-                        format!("In {}", calendar.unwrap_or("the calendar"))
-                    }
-                    Suggested::Chore(_) => "Added to To-do".into(),
-                };
-                self.decided(proposal, Icon::Success, words, "Undo", cx)
-            }
+            ProposalState::Added { .. } => match (&proposal.what, &proposal.task) {
+                (Suggested::Event(details), _) => {
+                    let calendar = self.calendar(details.calendar).map(|calendar| calendar.details.name.as_str());
+                    let words = format!("In {}", calendar.unwrap_or("the calendar"));
+                    self.decided(proposal, Icon::Success, words, "Undo", cx)
+                }
+                (Suggested::Task(_), Some(task)) => self.on_a_list(proposal.id, task, cx),
+                (Suggested::Task(_), None) => {
+                    self.decided(proposal, Icon::Delete, "Deleted from To-do".into(), "Restore", cx)
+                }
+            },
             ProposalState::Dismissed => self.decided(proposal, Icon::Close, "Skipped".into(), "Restore", cx),
         }
     }
@@ -44,7 +47,7 @@ impl Suggestions {
             .on_click(cx.listener(move |this, _, _, cx| this.accept(&[id], cx)));
 
         if let Some(edit) = edit {
-            let fields = edit.draw(&self.calendars, cx).into_any_element();
+            let fields = edit.draw(&self.calendars, cx);
             let cancel = Button::cancel(button("cancel")).on_click(cx.listener(|this, _, _, cx| this.stop_edit(cx)));
             let buttons = div().flex().justify_end().gap(px(8.)).pt(px(4.)).child(cancel).child(add);
             return Card::new().child(fields).child(buttons).into_any_element();
@@ -68,7 +71,11 @@ impl Suggestions {
         };
         let doubt = proposal.doubt.clone().map(|doubt| remark(Icon::Warning, c.waiting_text, doubt));
         let already = proposal.already.as_ref().map(|title| {
-            remark(Icon::Calendar, c.text_secondary, format!("“{title}” is already in the calendar on that day"))
+            let (icon, place) = match &proposal.what {
+                Suggested::Event(_) => (Icon::Calendar, "in the calendar on that day"),
+                Suggested::Task(_) => (Icon::Named("chores"), "in To-do"),
+            };
+            remark(icon, c.text_secondary, format!("“{title}” is already {place}"))
         });
         let quote =
             (!proposal.quote.is_empty()).then(|| {
@@ -86,12 +93,38 @@ impl Suggestions {
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .child(self.place(&proposal.what, &style))
+                    .child(self.place(&proposal.what, &style, cx))
                     .child(change)
                     .child(leave_out)
                     .child(div().pl(px(4.)).child(add)),
             )
             .into_any_element()
+    }
+
+    /// A task that was added, with its box. What somebody does with it here happens on the list.
+    fn on_a_list(&self, id: Uuid, task: &Listed, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.weak_entity();
+        let tick = move |is_done, _: &mut Window, cx: &mut App| {
+            _ = this.update(cx, |this, cx| this.tick(id, is_done, cx));
+        };
+        let line = div().flex_1().min_w_0().child(task_line(task, tick, cx));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(16.))
+            .py(px(4.))
+            .child(line)
+            .child(self.back(id, "Undo", cx))
+            .into_any_element()
+    }
+
+    /// Takes back what somebody has decided.
+    fn back(&self, id: Uuid, words: &'static str, cx: &mut Context<Self>) -> Button {
+        Button::new(SharedString::from(format!("back-{id}")), words)
+            .kind(Kind::Subtle)
+            .busy(self.busy.contains(&id))
+            .on_click(cx.listener(move |this, _, _, cx| this.take_back(id, cx)))
     }
 
     /// One line for what somebody has decided about.
@@ -105,7 +138,6 @@ impl Suggestions {
     ) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let id = proposal.id;
         div()
             .flex()
             .items_center()
@@ -120,12 +152,7 @@ impl Suggestions {
                     .child(div().text_body(&style).truncate().child(proposal.what.title().to_owned()))
                     .child(div().text_caption(&style).truncate().child(words)),
             )
-            .child(
-                Button::new(SharedString::from(format!("back-{id}")), back)
-                    .kind(Kind::Subtle)
-                    .busy(self.busy.contains(&id))
-                    .on_click(cx.listener(move |this, _, _, cx| this.take_back(id, cx))),
-            )
+            .child(self.back(proposal.id, back, cx))
             .into_any_element()
     }
 
@@ -139,22 +166,18 @@ impl Suggestions {
             Suggested::Event(details) => {
                 (Some(details.when.start().date()), about(details, proposal.repeats.as_deref(), today), &*details.notes)
             }
-            Suggested::Reminder(details) => {
-                let last = day(details.when.start().date(), today);
-                (Some(details.when.start().date()), vec![format!("Due {}", lower(&last))], &*details.notes)
-            }
-            Suggested::Chore(chore) => {
-                let due = chore.due.map(|due| format!("Due {}", lower(&day(due, today))));
-                (chore.due, vec![due.unwrap_or_else(|| "No due date".into())], "")
+            Suggested::Task(task) => {
+                let due = task.due.map(|due| format!("Due {}", lower(&day(due, today))));
+                (task.due, vec![due.unwrap_or_else(|| "No due date".into())], &*task.notes)
             }
         };
         let color = match what {
-            Suggested::Event(details) | Suggested::Reminder(details) => self.tint(details.calendar, &style),
-            Suggested::Chore(_) => None,
+            Suggested::Event(details) => self.tint(details.calendar, &style),
+            Suggested::Task(_) => None,
         };
         let icon = match what {
-            Suggested::Event(details) | Suggested::Reminder(details) => details.icon.clone(),
-            Suggested::Chore(_) => None,
+            Suggested::Event(details) => details.icon.clone(),
+            Suggested::Task(_) => None,
         };
         div().flex().gap(px(14.)).child(leaf(date, color.map_or(c.text_tertiary, |tint| tint.solid), &style)).child(
             div()
@@ -182,27 +205,37 @@ impl Suggestions {
     }
 
     /// Where it would go, and who it is about.
-    fn place(&self, what: &Suggested, style: &Style) -> Div {
-        let (color, name, people) = match what {
-            Suggested::Event(details) | Suggested::Reminder(details) => {
+    fn place(&self, what: &Suggested, style: &Style, cx: &App) -> Div {
+        let dot = |color| div().flex_none().size(px(8.)).rounded_full().bg(color).into_any_element();
+        let (sign, name, people) = match what {
+            Suggested::Event(details) => {
                 let name = self.calendar(details.calendar).map(|calendar| calendar.details.name.clone());
                 let people = details.people.iter().map(|person| person.person).collect();
-                (self.tint(details.calendar, style), name.unwrap_or_default(), people)
+                let tint = self.tint(details.calendar, style).map_or(style.colors.text_tertiary, |tint| tint.solid);
+                (dot(tint), name.unwrap_or_default(), people)
             }
-            Suggested::Chore(chore) => (None, "To-do".into(), chore.who.into_iter().collect::<Vec<_>>()),
+            Suggested::Task(task) => {
+                let list = self.lists.iter().find(|list| Some(list.id) == task.list);
+                let name = list.map(|list| format!("{} ({})", list.name, seen_by(list.seen_by, cx)));
+                let sign = Icon::Named("chores").size(px(14.)).text_color(style.colors.text_secondary);
+                (
+                    sign.into_any_element(),
+                    name.unwrap_or_else(|| "To-do".into()),
+                    task.who.into_iter().collect::<Vec<_>>(),
+                )
+            }
         };
         let faces = people.into_iter().filter_map(|id| {
             let person = self.people.iter().find(|person| person.id == id)?;
             Some(Avatar::new(person.name.clone()).of(id).size(px(22.)))
         });
-        let color = color.map_or(style.colors.text_tertiary, |tint| tint.solid);
         div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(px(7.))
-            .child(div().flex_none().size(px(8.)).rounded_full().bg(color))
+            .child(sign)
             .child(div().min_w_0().truncate().text_caption(style).child(name))
             .children(faces.collect::<Vec<_>>())
     }

@@ -93,7 +93,7 @@ pub enum ThingKind {
     Person,
     /// A conversation with the assistant.
     Chat,
-    /// A conversation between people.
+    /// A conversation between people. After an `@` it can have one of its messages.
     Conversation,
     Weather,
     /// The devices of the house. The id is the one of a device.
@@ -118,15 +118,15 @@ impl Thing {
         Self { kind, id: id.to_string() }
     }
 
-    /// The id and the day after the `@`, if there is one.
-    pub fn id_and_day(&self) -> (&str, Option<&str>) {
-        self.id.split_once('@').map_or((&self.id, None), |(id, day)| (id, Some(day)))
+    /// The id and what is after the `@`, if there is something: a day or a message.
+    pub fn id_and_part(&self) -> (&str, Option<&str>) {
+        self.id.split_once('@').map_or((&self.id, None), |(id, part)| (id, Some(part)))
     }
 
-    /// Whether both are about the same. One that does not say which day it means is about all of them.
+    /// Whether both are about the same. One that does not say which day or message it means is about all of them.
     pub fn is_same(&self, other: &Self) -> bool {
-        let ((id, day), (other_id, other_day)) = (self.id_and_day(), other.id_and_day());
-        self.kind == other.kind && id == other_id && (day.is_none() || other_day.is_none() || day == other_day)
+        let ((id, part), (other_id, other_part)) = (self.id_and_part(), other.id_and_part());
+        self.kind == other.kind && id == other_id && (part.is_none() || other_part.is_none() || part == other_part)
     }
 }
 

@@ -230,7 +230,7 @@ flowchart LR
 | `hub-written` | What people write: which signs mean what, such as stars around bold words, and the same in plain words for lists and notifications |
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
 | `hub-posts` | Posts of the family, and those that friends show them |
-| `hub-to-dos` | What the hub found for somebody to do, such as in an email: puts it on their list, remembers where it came from, and says when somebody has changed it |
+| `hub-to-dos` | What somebody has to do because of an email, a letter, a photo or anything else: puts it on a list of To-do, remembers where it came from, and says when somebody has changed it |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
 | `hub-front` | Chooses what is on each person's Home: asks all parts of the hub what they have for it, and the assistant what of it is worth a look now |
 | `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
@@ -915,7 +915,7 @@ A part of the hub can have trouble for a moment, or take too long, such as on a 
 
 ## What there is to do
 
-Whatever somebody has to do is a task in To-do, no matter who found it: they wrote it down themselves, or the hub read it in an email. A task is a row in `to_dos`, and every other place that shows it shows that row. So a tick counts everywhere at once.
+Whatever somebody has to do is a task in To-do, no matter who found it: they wrote it down themselves, added it to an event or a photo, or the hub read it in an email. A task is a row in `to_dos`, and every other place that shows it shows that row. So a tick counts everywhere at once.
 
 **`hub-to-dos`** is how a part of the hub gets something on a list. The part picks the id, calls `find` as often as it likes, and hears with `news` when somebody has changed something.
 
@@ -925,24 +925,30 @@ Whatever somebody has to do is a task in To-do, no matter who found it: they wro
 - Where a task came from is in a table of its own, `to_do_sources`, and To-do links back to it. Nothing refers from there to the task, so when somebody shows a list to others, the source stays behind in the private database, where nobody else can see that there was an email.
 - The lists belong to people and their AI, who can change or delete them. Then the part that found something shows it by itself.
 
+**Anything can lead to a task.** “Add to To-do” is in the menu of emails, messages, events, files and photos. It opens the same form everywhere (`add_to_do` in `hub-app/src/to_dos.rs`), which needs a `Source`: the `Thing`, what people call it and who can open it. The person picks the list, so the form always says who can see that one. Wherever the thing is shown, `TasksOf` shows its tasks with their boxes, as they are right now. For another kind of thing, those two are all it takes. A thing can have parts, such as one message in a chat (`…@…` in the id).
+
+- The source goes into the database of the list only if everyone who sees that list can open it. Otherwise it stays in the private one, and the others see a task without a source.
+- When a thing is gone for good, such as a letter that somebody has removed, `lose_source` keeps the tasks and forgets the way there.
+
 **Mail** has its own copy of each task (`hub-mail/src/to_dos.rs`), because it is in another database. `threads.told` is what both sides agreed on last, so whichever differs from it has something new to say. An archived email keeps its task. An email in the trash takes it away, and restoring the email brings it back. If a new email says that something is settled, the task is done, with a line in the history of the email.
 
 **My tasks** is the first tab of To-do. It is the private program, which says `const everything = "My tasks"` and so gets the lists of the family and of every group the person is in (`Reach::elsewhere`), only to read. What somebody presses there runs in the program that the task belongs to (`Doing::at`), so the shared list is only ever changed by its own program. What a press hands over has to come from there as well. If a program puts anything else into it, people are asked first (`ask_before_telling`), because it could be private.
 
 ## Letters
 
-Somebody gives the assistant a letter: photos, a file, an email or pasted text. `hub-papers` reads it and proposes events, reminders and tasks. Nothing is added before that person says yes, and everything that was added can be taken back.
+Somebody gives the assistant a letter: photos, a file, an email or pasted text. `hub-papers` reads it and proposes events and tasks. Nothing is added before that person says yes, and everything that was added can be taken back.
 
 - `letter` makes pictures and text out of files, because not every model reads PDFs: photos, PDFs page by page, Word files, saved emails with what is attached to them.
 - `form` is the only tool the model gets. A letter comes from a stranger and may try to give orders, and a form with mistakes in it is the worst that can come of it.
 - `settle` works out which day is meant. The model copies "Thursday 14 January" or "week 8", and code finds the year and notices a weekday that does not fit. `pay` does the same for account numbers and KIDs, which have a check digit. What does not add up is shown as a doubt next to the proposal.
-- `understand` puts this together, and an invoice becomes a reminder with its amount. Nothing is paid.
+- `understand` puts this together, and an invoice becomes a task with its amount, its last day, and the account number and KID in its notes. Nothing is paid.
+- What came of a proposal is on a list of [To-do](#what-there-is-to-do), and the card shows it with its box. What only the reader has to do is proposed for their private list, and what the family does together for a shared one.
 
 **Where people see it.** There is no page for letters. The assistant has the tool `read_letter`, which hands the files over and hears what came out, and the result of that call names the paper. The app shows it in that place with `hub_papers_ui::Suggestions`: a card for each proposal, to add, change or dismiss. A press goes to the hub and never to the model, and the AI has no action to accept a proposal. Mail shows the same view above a conversation. `Paper::place` says where that is, so that a notice about a letter leads there.
 
 **Files in a message** are `Content::File`: the app uploads them to the private folder “Paperwork” first, and the message only names them. Pictures are in the message itself, and `read_letter` keeps them, and pasted text, in the same folder. So there is always an original to find in Files and through the search.
 
-The originals are ordinary files, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars somebody can see, because both parents get the same letter.
+The originals are ordinary files, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars and lists somebody can see, because both parents get the same letter.
 
 `crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
 
@@ -1082,7 +1088,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - In the list, drafts and what is scheduled behave like conversations, with the same keys. What a key does counts for what the list shows, and never for a conversation behind it.
 - The assistant has a tool of its own for this (`delete_mail_permanently`). It asks its person every time, whatever the mailbox allows, and shows what would go.
 
-**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
+**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and tasks. What it finds in a mail goes only into calendars and lists of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
 **Signing in** is the same for mail and calendars, see [accounts elsewhere](#accounts-elsewhere). At a service that nobody knows, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 

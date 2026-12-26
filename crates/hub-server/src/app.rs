@@ -28,6 +28,7 @@ use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
+use hub_to_dos::ToDos;
 use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
@@ -73,6 +74,7 @@ pub struct App {
     pub messages: Messages,
     pub chat_ai: ChatAi,
     pub papers: Papers,
+    pub to_dos: ToDos,
     pub mail: Mail,
     pub posts: Posts,
     pub notices: Notices,
@@ -189,6 +191,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_updates::router(gate.clone(), app.updates.clone()))
         .merge(hub_updates::open_router(app.updates.clone()))
         .merge(hub_papers::router(gate.clone(), app.papers.clone()))
+        .merge(hub_to_dos::router(gate.clone(), app.to_dos.clone()))
         .merge(hub_notice::router(gate.clone(), app.notices.clone()))
         .merge(hub_accounts::router(gate.clone(), app.connections.clone()))
         .merge(hub_front::router(gate.clone(), app.fronts.clone()))

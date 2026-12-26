@@ -45,6 +45,7 @@ mod session;
 mod sign_in;
 mod sources;
 mod talk;
+mod to_dos;
 mod updates;
 mod wiki;
 

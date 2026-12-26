@@ -1,7 +1,12 @@
 //! What somebody does with conversations, from the buttons, the menus and the keys. It shows at once, and can be undone.
 
-use hub_app::did_not_work;
-use hub_client::protocol::mail::{Erase, Reminder, ToDo};
+use hub_app::{add_to_do, did_not_work};
+use hub_client::protocol::{
+    Audience,
+    mail::{Erase, Reminder, ToDo},
+    notices::{Thing, ThingKind},
+    to_dos::Source,
+};
 use hub_ui::Sure;
 use jiff::Timestamp;
 
@@ -23,6 +28,8 @@ pub(super) enum Deed {
     Block(Party),
     /// Deletes them permanently.
     Erase,
+    /// Asks what they have to do because of it.
+    AddToDo(ThreadLine),
     /// Makes a rule that begins with this sender.
     Rule(Party),
     /// Shows what happened to it.
@@ -379,6 +386,9 @@ impl MailPage {
             if has_reminder {
                 add(Picked::from("Remove reminder").icon(Icon::Close), Deed::Change(Change::Remind(None)));
             }
+            if let [line] = &known[..] {
+                add(Picked::from("Add to To-do").icon(Icon::Named("chores")), Deed::AddToDo(line.clone()));
+            }
             add(Picked::from("Label").icon(Icon::Named("tag")).keys("L"), Deed::Label);
         }
         if !self.folders(&known, cx).is_empty() {
@@ -479,6 +489,15 @@ impl MailPage {
             Deed::MoveTo => self.ask_folder(threads, spot, window, cx),
             Deed::Block(who) => self.block(threads, who, window, cx),
             Deed::Erase => self.ask_to_erase(threads, window, cx),
+            Deed::AddToDo(line) => {
+                let title = self.sender(&line, cx).map(|sender| sender.called().to_string());
+                let source = Source {
+                    thing: Thing::new(ThingKind::Mail, line.id),
+                    title: title.unwrap_or_else(|| line.subject.clone()),
+                    seen_by: Audience::Private,
+                };
+                add_to_do(source, line.subject, window, cx);
+            }
             Deed::Rule(who) => RuleForm::begin(&who, window, cx),
             Deed::Activity => self.show_activity(threads.first().copied(), window, cx),
         }

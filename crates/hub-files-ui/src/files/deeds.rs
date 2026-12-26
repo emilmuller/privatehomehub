@@ -8,7 +8,9 @@ use gpui_kit::{
     App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, WeakEntity, Window, div,
     px,
 };
-use hub_app::{Account, DraggedFiles, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open, share};
+use hub_app::{
+    Account, DraggedFiles, ToShare, add_to_do, ask_folder, can_undo, failure, gone, hide_shared, online, open, share,
+};
 use hub_client::{
     Error, Session,
     protocol::{ChangeFile, Destination, File, FileKind, NewFolder, homes::FILES},
@@ -16,7 +18,7 @@ use hub_client::{
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, is_text, open_dialog};
 use uuid::Uuid;
 
-use super::{Explorer, Renaming, keys::keys, open_document, places::Where, things};
+use super::{Explorer, Renaming, keys::keys, open_document, places::Where, source_of, things};
 use crate::{
     on_home::{self, show_on_home},
     pictures::open_elsewhere,
@@ -50,6 +52,8 @@ pub enum Deed {
     /// Takes what another home shares off the pages here.
     Dismiss,
     OnHome,
+    /// Asks what somebody has to do because of it.
+    AddToDo,
     /// Photos in a folder are not among the photos, or are again.
     OutOfPhotos,
     IntoPhotos,
@@ -82,6 +86,7 @@ impl Deed {
                 let (icon, name) = on_home::offer(cx);
                 (icon, name, "")
             }
+            Self::AddToDo => (Icon::Named("chores"), "Add to To-do", ""),
             Self::OutOfPhotos => (Icon::Named("eye-off"), "Hide from Photos", ""),
             Self::IntoPhotos => (Icon::Photos, "Show in Photos", ""),
             Self::About => (Icon::Named("properties"), "Details", "Alt+Enter"),
@@ -253,6 +258,9 @@ impl Explorer {
             FileKind::Folder => deeds.push(if file.keep_out_of_photos { Deed::IntoPhotos } else { Deed::OutOfPhotos }),
             _ => {}
         }
+        if file.kind != FileKind::Folder {
+            deeds.push(Deed::AddToDo);
+        }
         deeds.extend([Deed::Trash, Deed::About]);
         deeds
     }
@@ -337,6 +345,10 @@ impl Explorer {
                 cx.defer(move |cx| crate::viewer::reopen(&id, cx));
             }
             (Deed::Rename, [file, ..]) => self.rename(file, window, cx),
+            (Deed::AddToDo, [file, ..]) => {
+                let source = source_of(file.id, file.title(), file.space);
+                add_to_do(source, "", window, cx);
+            }
             (Deed::Pin | Deed::Unpin, [file, ..]) => {
                 let id = file.id;
                 self.folders.update(cx, |folders, _| folders.learn(file));

@@ -21,7 +21,8 @@ use gpui_kit::{
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{
-    Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open, words::ago,
+    Account, HomeAssistant, Loaded, TasksOf, failure, go_to_screen_called, on_change, online, online_aside, open,
+    words::ago,
 };
 use hub_chat_ui::{
     days::short_time,
@@ -33,8 +34,8 @@ use hub_client::{
     protocol::{
         contacts::{CONTACTS, KNOWN},
         mail::{
-            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail,
-            MailAccess, NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
+            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, MailAccess,
+            NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
         },
         notices::{Thing, ThingKind},
         papers::Paper,
@@ -111,6 +112,8 @@ pub struct Reading {
     /// What the hub does at the moment.
     busy: Option<Busy>,
     said: Option<(Tone, SharedString)>,
+    /// What they have to do because of it. The assistant's own is in the thread as well.
+    tasks: Option<Entity<TasksOf>>,
     /// What the hub would add because of it, once it has read it like a letter.
     letter: Option<(Uuid, Entity<Suggestions>)>,
     /// What came with the mails, in small.
@@ -201,6 +204,7 @@ impl Reading {
             scroll: ScrollHandle::new(),
             busy: None,
             said: None,
+            tasks: None,
             letter: None,
             looks: Looks::of(cx),
             viewer: None,
@@ -222,6 +226,7 @@ impl Reading {
     /// Somebody opens it.
     pub fn come(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_ahead = false;
+        TasksOf::turn_to(&mut self.tasks, Thing::new(ThingKind::Mail, self.id), cx);
         match &self.thread {
             Loaded::Ready(thread) if thread.line.unread => cx.emit(Wants::Seen),
             Loaded::Ready(_) => {}
@@ -747,7 +752,10 @@ impl Reading {
             deeds.extend([later.into_any_element(), done.into_any_element()]);
         }
         let to_do = line.to_do.as_ref().map(|to_do| self.to_do(to_do, cx));
-        if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && deeds.is_empty() {
+        let own = line.to_do.as_ref().and_then(|to_do| to_do.task);
+        let tasks = self.tasks.as_ref().map(|tasks| TasksOf::lines(tasks, |one| Some(one.id) != own, cx));
+        let tasks = tasks.unwrap_or_default();
+        if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && tasks.is_empty() && deeds.is_empty() {
             return None;
         }
         let large = || div().text_reading(&style).max_w(style.metrics.measure);
@@ -803,6 +811,7 @@ impl Reading {
                 .bg(c.subtle_hover)
                 .children(words)
                 .children(to_do.map(|to_do| below().child(to_do)))
+                .children(tasks.into_iter().map(|task| below().child(task)))
                 .child(smooth("ideas").in_gap(px(12.)).children(ideas))
                 .children(deeds)
                 .children(read_by.map(|read_by| below().child(read_by)))
@@ -840,7 +849,7 @@ impl Reading {
             let _ = this.update(cx, |_, cx| cx.emit(Wants::Change(Change::Done(on))));
         };
         let due = to_do.due.filter(|_| !is_done).map(|due| {
-            let (said, urgency) = words::due(due, ZonedDateTime::now().date());
+            let (said, urgency) = hub_app::due(due, ZonedDateTime::now().date());
             div().flex_none().text_caption(&style).text_color(urgency.color(c)).child(said)
         });
         // The day goes below the words where both don't fit beside each other.

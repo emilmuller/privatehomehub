@@ -28,8 +28,8 @@ use crate::{
 };
 
 /// What the AI does in a chat, in words everybody understands.
-pub const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
-     for the people in it. Everyone can see and delete what it remembers.";
+pub const WITH_AI: &str = "It can read this chat on your hub and replies when it can help. Everyone in the chat can see and \
+     delete what it remembers. If someone has something to do, it goes on their own list in To-do, where only they can see it.";
 pub const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
 
 const MEETING: &str = "Meeting";

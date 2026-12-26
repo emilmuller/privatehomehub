@@ -22,6 +22,7 @@ use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent, CalendarDetails, EventDetails, Repeat, When},
     papers::Suggested,
+    to_dos::{ListKind, TaskList},
 };
 use jiff::civil::Date;
 use serde::Deserialize;
@@ -255,7 +256,7 @@ async fn read(ask: &Ask, folder: &Path, name: &str, about: &About, known: &Known
         time_zone: known.time_zone.clone(),
         people: known.people.clone(),
         calendars: known.calendars.clone(),
-        has_chores: true,
+        lists: known.lists.clone(),
         is_email: about.shown_as == "mail",
     };
     Ok(understand(ask, letter, &known).await?.found)
@@ -287,7 +288,9 @@ fn known() -> Known {
             calendar("Kids", "School and hobbies", Audience::Home),
             calendar("Personal", "", Audience::Private),
         ],
-        has_chores: true,
+        lists: [("Tasks", Audience::Private), ("Chores", Audience::Home)]
+            .map(|(name, seen_by)| TaskList { id: Uuid::now_v7(), name: name.into(), kind: ListKind::Tasks, seen_by })
+            .into(),
         is_email: false,
     }
 }
@@ -295,22 +298,31 @@ fn known() -> Known {
 fn kind(found: &Found) -> &'static str {
     match found.what {
         Suggested::Event(_) => "event",
-        Suggested::Reminder(_) => "reminder",
-        Suggested::Chore(_) => "chore",
+        Suggested::Task(_) => "task",
     }
 }
 
 fn details(found: &Found) -> Option<&EventDetails> {
     match &found.what {
-        Suggested::Event(details) | Suggested::Reminder(details) => Some(details),
-        Suggested::Chore(_) => None,
+        Suggested::Event(details) => Some(details),
+        Suggested::Task(_) => None,
     }
 }
 
 fn day(found: &Found) -> Option<Date> {
     match &found.what {
-        Suggested::Event(details) | Suggested::Reminder(details) => Some(details.when.start().date()),
-        Suggested::Chore(chore) => chore.due,
+        Suggested::Event(details) => Some(details.when.start().date()),
+        Suggested::Task(task) => task.due,
+    }
+}
+
+/// Who gets to see it.
+fn seen_by(found: &Found, known: &Known) -> Option<Audience> {
+    match &found.what {
+        Suggested::Event(details) => {
+            known.calendars.iter().find(|one| one.id == details.calendar).map(|one| one.audience)
+        }
+        Suggested::Task(task) => known.lists.iter().find(|one| Some(one.id) == task.list).map(|one| one.seen_by),
     }
 }
 
@@ -376,7 +388,34 @@ fn facts(thing: &Expected, found: &Found, known: &Known, score: &mut Score) {
     if let Some(expected) = thing.day {
         score.count("day", day(found) == Some(expected), || format!("{expected} and not {}", was()));
     }
-    let Some(details) = details(found) else { return };
+    if let Some(details) = details(found) {
+        times(thing, details, score, &was);
+    }
+    if let Some(name) = &thing.calendar {
+        let calendar = known.calendars.iter().find(|calendar| calendar.details.name == *name);
+        let expected = calendar.map(|calendar| calendar.audience);
+        let seen_by = seen_by(found, known);
+        score.count("who sees it", seen_by == expected, || format!("{seen_by:?} and not {name} for {}", was()));
+    }
+    let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let notes = match &found.what {
+        Suggested::Event(details) => &details.notes,
+        Suggested::Task(task) => &task.notes,
+    };
+    for (fact, number, place) in [
+        ("amount", &thing.amount, found.what.title()),
+        ("account", &thing.account, notes),
+        ("reference", &thing.reference, notes),
+    ] {
+        if let Some(number) = number {
+            score.count(fact, plain(place).contains(&plain(number)), || format!("{number} is not in {place:?}"));
+        }
+    }
+    // All of these letters are right, so a doubt means that something was not read well.
+    score.count("no doubt", found.doubt.is_none(), || format!("{:?} about {}", found.doubt, was()));
+}
+
+fn times(thing: &Expected, details: &EventDetails, score: &mut Score, was: &dyn Fn() -> String) {
     let (start, end) = match &details.when {
         When::Days { last, .. } => (None, last.to_datetime(jiff::civil::Time::midnight())),
         When::Times { start, end, .. } => (Some(start.strftime("%H:%M").to_string()), *end),
@@ -399,21 +438,4 @@ fn facts(thing: &Expected, found: &Found, known: &Known, score: &mut Score) {
         let until = thing.until.map(|until| until.strftime(";UNTIL=%Y%m%dT235959").to_string()).unwrap_or_default();
         score.count("repeat", rule == format!("FREQ=WEEKLY{interval}{until}"), || rule.clone());
     }
-    if let Some(name) = &thing.calendar {
-        let calendar = known.calendars.iter().find(|calendar| calendar.id == details.calendar);
-        let calendar = calendar.map_or("none", |calendar| &calendar.details.name);
-        score.count("calendar", calendar == name, || format!("{calendar} and not {name} for {}", was()));
-    }
-    let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-    for (fact, number, place) in [
-        ("amount", &thing.amount, &details.title),
-        ("account", &thing.account, &details.notes),
-        ("reference", &thing.reference, &details.notes),
-    ] {
-        if let Some(number) = number {
-            score.count(fact, plain(place).contains(&plain(number)), || format!("{number} is not in {place:?}"));
-        }
-    }
-    // All of these letters are right, so a doubt means that something was not read well.
-    score.count("no doubt", found.doubt.is_none(), || format!("{:?} about {}", found.doubt, was()));
 }

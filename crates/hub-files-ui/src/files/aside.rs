@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
-use hub_app::{Account, OtherHomes, access_words, online, seen_by_whom, words};
+use hub_app::{Account, OtherHomes, TasksOf, access_words, online, seen_by_whom, words};
 use hub_client::protocol::{
     File, FileKind, PreviewSize,
     homes::{Access, FILES},
@@ -12,7 +12,7 @@ use hub_client::protocol::{
 use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, side, side_width};
 use jiff::{Timestamp, tz::TimeZone};
 
-use super::{ASIDE, Explorer, as_photo, order, places::Where, things};
+use super::{ASIDE, Explorer, about, as_photo, order, places::Where, things};
 use crate::cover::{photo, whole};
 
 /// How much of a text is fetched. Nobody reads more in a narrow column.
@@ -31,6 +31,7 @@ impl Explorer {
             return;
         }
         let Some(file) = self.all_chosen().pop() else { return };
+        TasksOf::turn_to(&mut self.tasks, about(file.id), cx);
         self.look_into(&file, cx);
         let version = (file.id, file.size, file.taken_at);
         if !order::is_text(&file) || self.lines.as_ref().is_some_and(|(known, _)| *known == version) {
@@ -278,6 +279,13 @@ impl Explorer {
         }
         let folders = self.folders.read(cx);
         facts.push(("Location", folders.written(&Where::around(file)).replace('/', " › ").into()));
+        let of = about(file.id);
+        let tasks = self.tasks.as_ref().filter(|tasks| tasks.read(cx).is_about(&of));
+        let tasks = tasks.map(|tasks| TasksOf::lines(tasks, |_| true, cx)).filter(|lines| !lines.is_empty());
+        let tasks = tasks.map(|lines| {
+            let title = div().text_caption(&style).text_color(c.text_tertiary).child("To-do");
+            div().w_full().flex().flex_col().gap(px(8.)).pt(px(16.)).child(title).children(lines)
+        });
         div()
             .flex()
             .flex_col()
@@ -285,6 +293,7 @@ impl Explorer {
             .child(div().flex().w_full().min_h(px(120.)).items_center().justify_center().child(shown))
             .child(div().w_full().pt(px(14.)).text_strong(&style).child(file.title().to_owned()))
             .child(facts_of(facts, cx))
+            .children(tasks)
             .children(enclosed)
     }
 }
