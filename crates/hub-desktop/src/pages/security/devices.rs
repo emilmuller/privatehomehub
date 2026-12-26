@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online, words::ago};
 use hub_client::protocol::{AWAY, Device};
-use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Tone, heading, in_order, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section, smooth};
 use uuid::Uuid;
 
 use super::browser::sign_in_on_browser;
@@ -52,12 +52,15 @@ impl Devices {
     }
 
     fn device(&self, device: &Device, first: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let id = device.id;
+        let (id, name) = (device.id, device.name.clone());
         let button = (!device.current).then(|| {
             Button::new(SharedString::from(id.to_string()), "Sign out")
                 .kind(Kind::Danger)
                 .busy(self.leaving == Some(id))
-                .on_click(cx.listener(move |this, _, _, cx| this.sign_out(id, cx)))
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    let then = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.sign_out(id, cx);
+                    ask_to_sign_out(&name, Sure::then(then, window, cx), window, cx);
+                }))
                 .into_any_element()
         });
         device_row(device, button.into_iter().collect(), first, cx)
@@ -79,6 +82,12 @@ impl Devices {
             ))
             .child(Details::new("details", hub_details(session.hub())))
     }
+}
+
+/// Asks before a device is signed out, because somebody has to go there to sign in again.
+pub fn ask_to_sign_out(name: &str, then: impl Fn(&mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let words = "To use the hub there again, someone has to sign in on that device.";
+    Sure::lose(format!("Sign out “{name}”?"), words, "Sign out", then, window, cx);
 }
 
 /// A device that somebody is signed in on, with what can be done about it.
@@ -117,11 +126,7 @@ impl Render for Devices {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let words = "Sign out devices you don't recognize or no longer use.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(heading("Your devices", words, cx))
+        section("Your devices", words, cx)
             .child(
                 smooth("trouble")
                     .in_gap(px(10.))

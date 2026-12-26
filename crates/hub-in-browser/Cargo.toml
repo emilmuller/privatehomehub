@@ -17,6 +17,7 @@ gpui-kit.workspace = true
 hub-client.workspace = true
 hub-tasks.workspace = true
 hub-ui.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["fmt"] }

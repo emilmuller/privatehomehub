@@ -8,7 +8,7 @@ use hub_app::{
     words::{ago, capital},
 };
 use hub_client::protocol::ai::{AiEvent, Website};
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Tone, heading, row};
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, Kind, LineAbove, Notice, Tone, row, section};
 use uuid::Uuid;
 
 use crate::{assistant::Assistant, take_over};
@@ -84,9 +84,8 @@ impl Websites {
             .flex()
             .items_center()
             .gap(px(12.))
-            .pl(px(20.))
-            .pr(px(12.))
-            .py(px(12.))
+            .px(CARD_EDGE)
+            .py(px(10.))
             .child(div().flex_1().min_w_0().child(Field::new(&self.new, "Website address").bare()))
             .child(
                 Button::new("add-website", "Sign in")
@@ -114,7 +113,7 @@ impl Websites {
             Card::new()
                 .flush()
                 .children(rows)
-                .child(div().when(has_some, |this| this.border_t_1().border_color(c.divider)).child(field))
+                .child(div().when(has_some, |this| this.line_above(&style)).child(field))
                 .into_any_element()
         })
     }
@@ -126,12 +125,6 @@ impl Render for Websites {
                      appointment. You sign in yourself, and your assistant never sees your password. Nobody else at \
                      home can use your sign-ins. It asks before it orders, pays, sends or deletes anything.";
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't sign out").text(words));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(heading("Signed-in websites", about, cx))
-            .children(trouble)
-            .child(self.list(cx))
+        section("Signed-in websites", about, cx).children(trouble).child(self.list(cx))
     }
 }

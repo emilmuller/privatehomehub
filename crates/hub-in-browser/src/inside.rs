@@ -10,7 +10,8 @@ use hub_client::{
     protocol::{Device, Me},
 };
 use hub_tasks::{Instant, sleep, timeout};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Notice, Tone, heading, progress_ring, row, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Notice, Tone, progress_ring, row, section, smooth};
+use hub_words::playback_time;
 
 use crate::idle::Idle;
 
@@ -135,8 +136,7 @@ impl Render for Inside {
             .busy(self.is_leaving)
             .on_click(cx.listener(|this, _, _, cx| this.sign_out(cx)));
         let soon = self.soon.map(|soon| {
-            let left = soon.as_secs();
-            let left = format!("{}:{:02}", left / 60, left % 60);
+            let left = playback_time(soon.as_secs_f32());
             let words = format!("You'll be signed out in {left} due to inactivity. To stay signed in, press any key.");
             Notice::new(Tone::Caution, words)
         });
@@ -153,13 +153,10 @@ impl Render for Inside {
                     let words = if device.current { "This browser" } else { "Signed in" };
                     row(icon.size(px(24.)).text_color(color), device.name.clone(), words, vec![], at == 0, cx)
                 });
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(Card::new().flush().child(me))
-                    .child(heading("Your devices", "Where you're signed in.", cx))
-                    .child(Card::new().flush().children(devices.collect::<Vec<_>>()))
+                div().flex().flex_col().gap(px(16.)).child(Card::new().flush().child(me)).child(
+                    section("Your devices", "Where you're signed in.", cx)
+                        .child(Card::new().flush().children(devices.collect::<Vec<_>>())),
+                )
             }
         };
         let column = div()

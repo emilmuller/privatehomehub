@@ -543,28 +543,17 @@ impl Surface {
         let glass = clear_glass(radius).thick(if cx.style().dark { 0. } else { LIGHT });
         let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
             for (at, picture) in behind {
-                // Only what is at a corner of the window is round there.
-                let round = |is_there: bool| if is_there { radius } else { px(0.) };
-                let (left, right) = (at.left() <= bounds.left(), at.right() >= bounds.right());
-                let (top, bottom) = (at.top() <= bounds.top(), at.bottom() >= bounds.bottom());
-                let corners = Corners {
-                    top_left: round(left && top),
-                    top_right: round(right && top),
-                    bottom_right: round(right && bottom),
-                    bottom_left: round(left && bottom),
-                };
-                if let Err(error) = window.paint_image(bounds.intersect(&at), at, corners, picture, 0, false) {
+                if let Err(error) = window.paint_image(bounds.intersect(&at), at, Corners::default(), picture, 0, false)
+                {
                     tracing::warn!(%error, "the wallpaper can't be drawn");
                 }
             }
         };
+        // All parts together are cut at the corners, because more than one of them can be at the same corner.
+        let behind = canvas(|_, _, _| {}, paint).size_full();
+        let behind = div().absolute().inset_0().rounded(radius).overflow_hidden().child(behind);
         let inside = div().relative().size_full().rounded(radius).overflow_hidden().child(self.inside.clone());
-        div()
-            .size_full()
-            .relative()
-            .opacity(light)
-            .child(canvas(|_, _, _| {}, paint).absolute().inset_0())
-            .child(div().size_full().on_glass(glass).child(inside))
+        div().size_full().relative().opacity(light).child(behind).child(div().size_full().on_glass(glass).child(inside))
     }
 }
 

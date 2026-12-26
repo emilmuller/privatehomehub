@@ -620,6 +620,9 @@ impl Hub {
                 databases.private_homes.clone(),
                 vec![
                     Arc::new(agents.clone()),
+                    Arc::new(mail.clone()),
+                    Arc::new(files.clone()),
+                    Arc::new(hub_wiki::Edited { wikis: wikis.clone(), family: databases.home.clone() }),
                     Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
                     Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
                     Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
@@ -873,7 +876,7 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
         Box::pin(async move {
             let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
             let owner = owner.context("there is no such account")?;
-            let occasion = Occasion::new(Some(user), purpose.title, purpose.title);
+            let occasion = Occasion::new(Some(user), purpose.key(), purpose.title);
             let occasion = match purpose.reason {
                 Some(reason) => occasion.because(reason),
                 None => occasion,
@@ -882,7 +885,7 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => {
                     let hub_agent::Answered { reply, by, request, .. } = other?;
-                    Ok(hub_mail::Answered { reply, by, request })
+                    Ok(hub_mail::Answered { reply, purpose: purpose.title, by, request })
                 }
             }
         })

@@ -15,8 +15,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, dialog_content, high,
-    motion::Appears,
+    ActiveStyle, Button, Field, FormGroup, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons,
+    dialog_content, high, motion::Appears,
 };
 
 use crate::{
@@ -83,7 +83,7 @@ impl Elsewhere {
             accounts: Loaded::Loading,
             typed,
             name,
-            audience: Audience::Private,
+            audience: Audience::OF_NEW,
             busy: false,
             trouble: None,
         }
@@ -243,8 +243,7 @@ impl Elsewhere {
             }))
         });
         let rows: Vec<_> = rows.collect();
-        let accounts = (!rows.is_empty())
-            .then(|| div().flex().flex_col().gap(px(4.)).child(heading("Your accounts", cx)).children(rows));
+        let accounts = (!rows.is_empty()).then(|| FormGroup::new().title("Your accounts").children(rows));
         div()
             .flex()
             .flex_col()
@@ -256,7 +255,14 @@ impl Elsewhere {
                     .icon(Icon::Link)
                     .hint("You can get links from schools, clubs and other shared calendars."),
             )
-            .child(div().flex().flex_col().gap(px(6.)).child(heading("Or choose a service", cx)).child(tiles))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.))
+                    .child(div().text_strong(&cx.style()).child("Or choose a service"))
+                    .child(tiles),
+            )
             .into_any_element()
     }
 
@@ -305,14 +311,12 @@ impl Elsewhere {
                     .children(rows),
             )
             .child(
-                div()
-                    .flex()
-                    .gap(px(12.))
-                    .child(div().flex_1().min_w_0().child(Field::new(&self.name, "Name")))
-                    .child(self.who(cx)),
+                FormGroup::new()
+                    .child(Field::new(&self.name, "Name"))
+                    .child(self.colors(cx))
+                    .child(self.who(cx))
+                    .note("Checked for updates every hour. This calendar is read-only."),
             )
-            .child(self.colors(cx))
-            .child(div().text_caption(&style).child("Checked for updates every hour. This calendar is read-only."))
             .into_any_element()
     }
 
@@ -330,7 +334,6 @@ impl Elsewhere {
             cx.notify();
         });
         visible_to("audience", self.audience, cx, move |audience, window, cx| pick(&audience, window, cx))
-            .width(px(190.))
             .into_any_element()
     }
 
@@ -390,8 +393,4 @@ impl Render for Elsewhere {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(self.buttons(cx))
     }
-}
-
-fn heading(words: &'static str, cx: &App) -> impl IntoElement + use<> {
-    div().text_caption(&cx.style()).child(words)
 }

@@ -15,8 +15,8 @@ use hub_client::protocol::{
 use hub_dates::read::read_event;
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, DateField, Icon, LongField, Notice, Picked, StyledText, Tone, close_dialog,
-    date_state, dialog_buttons, dialog_content, region, switch,
+    ActiveStyle, Button, Card, Choice, DateField, FormGroup, Icon, LongField, Notice, Picked, StyledText, Tone,
+    close_dialog, date_state, dialog_buttons, dialog_content, form_block, form_words, region, switch,
 };
 use jiff::{
     ZonedDateTime,
@@ -473,8 +473,12 @@ impl FormView {
                     cx.notify();
                 });
                 let people = names(label, options, move |at, window, cx| pick(&at, window, cx), cx);
-                let hint = field.placeholder.clone().map(|hint| div().text_caption(&style).child(hint));
-                div().flex().flex_col().gap(px(6.)).child(people).children(hint).into_any_element()
+                let Some(hint) = field.placeholder.clone() else { return people.into_any_element() };
+                if self.has_rows() {
+                    return div().w_full().child(people).child(form_words(hint, cx)).into_any_element();
+                }
+                let hint = div().text_caption(&style).child(hint);
+                div().flex().flex_col().gap(px(6.)).child(people).child(hint).into_any_element()
             }
             Entry::Repeat(repeat) => repeat.clone().into_any_element(),
             Entry::Choice(picked) => {
@@ -492,7 +496,11 @@ impl FormView {
                 let choice = Choice::new(("choice", index), options.collect(), picked)
                     .placeholder(hint)
                     .on_pick(move |index, window, cx| pick(&index, window, cx));
-                if label.is_empty() { choice.in_form() } else { choice.label(label.clone()) }.into_any_element()
+                match label.is_empty() {
+                    true if self.has_rows() => form_block().child(choice.in_form()).into_any_element(),
+                    true => choice.in_form().into_any_element(),
+                    false => choice.label(label.clone()).into_any_element(),
+                }
             }
             Entry::Switch(on) => {
                 let change = cx.listener(move |this, on: &bool, window, cx| {
@@ -500,15 +508,13 @@ impl FormView {
                     this.changed(window, cx);
                     cx.notify();
                 });
+                let change = move |on, window: &mut Window, cx: &mut App| change(&on, window, cx);
+                let shown = switch(("switch", index), label.clone(), *on, cx, change);
+                if self.has_rows() {
+                    return shown.into_any_element();
+                }
                 let height = style.metrics.control_height + px(8.);
-                div()
-                    .flex()
-                    .items_center()
-                    .h(height)
-                    .child(switch(("switch", index), label.clone(), *on, cx, move |on, window, cx| {
-                        change(&on, window, cx)
-                    }))
-                    .into_any_element()
+                div().flex().items_center().h(height).child(shown).into_any_element()
             }
         }
     }
@@ -519,6 +525,11 @@ impl FormView {
         let is_small = |entry: &Entry| matches!(entry, Entry::Choice(_) | Entry::Date(_) | Entry::Repeat(_));
         let kinds = matches!(self.fields.as_slice(), [Entry::Line(_), rest @ ..] if rest.iter().all(is_small));
         !self.in_dialog && self.form.title.is_none() && is_plain && kinds
+    }
+
+    /// Whether the fields are rows below each other, as in the settings. A few beside each other are for adding something.
+    fn has_rows(&self) -> bool {
+        !self.is_quick() && self.fields.len() > 1 && (self.in_dialog || self.form.live || self.fields.len() > 3)
     }
 
     /// Which field this is, if it reads what it says.
@@ -547,10 +558,17 @@ impl FormView {
 }
 
 fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entry {
-    let hint = field.placeholder.clone().unwrap_or_default();
+    let hint = field.placeholder.clone().unwrap_or_else(|| {
+        let words = match field.optional {
+            _ if field.label.is_empty() => "",
+            true => "Optional",
+            false => "Required",
+        };
+        words.into()
+    });
     match field.kind {
         FieldKind::Text | FieldKind::Number | FieldKind::Time => {
-            let hint = if hint.is_empty() && field.kind == FieldKind::Time { "18:30".into() } else { hint };
+            let hint = if field.placeholder.is_none() && field.kind == FieldKind::Time { "18:30".into() } else { hint };
             let mut value = text_of(&field.value);
             if field.kind == FieldKind::Time {
                 // The database adds seconds, which nobody wants to see.
@@ -680,7 +698,10 @@ impl Render for FormView {
         let trouble = self.trouble.clone().map(|trouble| Notice::new(Tone::Caution, trouble));
         let shares = self.shares(cx);
         if self.in_dialog {
-            let content = div().flex().flex_col().gap(px(16.)).py(px(4.)).children(fields);
+            let content = match self.has_rows() {
+                true => FormGroup::new().children(fields).into_any_element(),
+                false => div().py(px(4.)).children(fields).into_any_element(),
+            };
             return div()
                 .flex()
                 .flex_col()
@@ -733,6 +754,21 @@ impl Render for FormView {
                 .children(repeats)
                 .children(shares)
                 .children(trouble)
+                .into_any_element();
+        }
+        if self.has_rows() {
+            let title = self.form.title.clone();
+            let rows = FormGroup::new().children(fields).when_some(title, |this, title| this.title(title));
+            let button = (!self.form.live).then(|| div().flex().justify_end().child(self.button(cx)));
+            return div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(10.))
+                .child(rows)
+                .children(shares)
+                .children(trouble)
+                .children(button)
                 .into_any_element();
         }
         if self.form.live {

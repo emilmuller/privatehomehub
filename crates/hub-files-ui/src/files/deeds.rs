@@ -4,10 +4,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, WeakEntity, Window, div,
-    px,
-};
+use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
     Account, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, can_undo, failure, gone, hide_shared,
     online, open, share,
@@ -16,7 +13,7 @@ use hub_client::{
     Error, Session,
     protocol::{ChangeFile, Destination, File, FileKind, NewFolder, homes::FILES},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, is_text, open_dialog};
+use hub_ui::{Icon, Picked, Sure, is_text};
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, places::Where, source_of, things};
@@ -585,8 +582,10 @@ impl Explorer {
 
     fn ask_to_erase(&mut self, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
         let title = format!("Permanently delete {}?", named(files));
-        let (page, files) = (cx.entity().downgrade(), files.to_vec());
-        open_dialog(title, px(440.), |_, cx| cx.new(|_| Sure { page, files }), window, cx);
+        let words = "This can't be undone. The files are also deleted from your backups.";
+        let files = files.to_vec();
+        let then = Sure::then(move |this: &mut Self, _, cx| this.erase(files.clone(), cx), window, cx);
+        Sure::lose(title, words, "Delete", then, window, cx);
     }
 
     fn erase(&mut self, files: Vec<File>, cx: &mut Context<Self>) {
@@ -860,26 +859,4 @@ fn free_path(folder: &std::path::Path, name: &str) -> PathBuf {
     let numbered = (2..).map(|n| format!("{stem} ({n}){ending}"));
     let mut paths = std::iter::once(name.to_owned()).chain(numbered).map(|name| folder.join(name));
     paths.find(|path| !path.exists()).expect("there is always another number")
-}
-
-/// Asks before something is gone for good.
-struct Sure {
-    page: WeakEntity<Explorer>,
-    files: Vec<File>,
-}
-
-impl Render for Sure {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (page, files) = (self.page.clone(), self.files.clone());
-        let words = "This can't be undone. The files are also deleted from your backups.";
-        div().flex().flex_col().gap(px(18.)).child(div().text_body(&cx.style()).child(words)).child(dialog_buttons(
-            Button::new("erase", "Delete").kind(Kind::Primary).on_click(move |_, window, cx| {
-                close_dialog(window, cx);
-                let _ = page.update(cx, |page, cx| page.erase(files.clone(), cx));
-            }),
-            Button::cancel("keep").on_click(|_, window, cx| close_dialog(window, cx)),
-            None,
-            cx,
-        ))
-    }
 }

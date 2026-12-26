@@ -450,11 +450,11 @@ impl Assistant {
         if let Loaded::Ready(all) = &mut self.projects
             && let Some(known) = all.iter_mut().find(|project| project.id == id)
         {
-            let ProjectChange { name, icon, about, private, computer, archived } = change.clone();
+            let ProjectChange { name, icon, about, audience, computer, archived } = change.clone();
             known.name = name.unwrap_or(std::mem::take(&mut known.name));
             known.icon = icon.unwrap_or(std::mem::take(&mut known.icon));
             known.about = about.unwrap_or(std::mem::take(&mut known.about));
-            known.private = private.unwrap_or(known.private);
+            known.audience = audience.unwrap_or(known.audience);
             known.archived = archived.unwrap_or(known.archived);
             if let Some(computer) = computer {
                 known.computer = Some(computer).filter(|computer| !computer.folder.is_empty());
@@ -474,21 +474,5 @@ impl Assistant {
             Some(())
         })
         .detach();
-    }
-}
-
-/// The conversation that an event is about, if it is about what goes on in one.
-pub(crate) fn conversation_of(event: &AiEvent) -> Option<Uuid> {
-    match event {
-        AiEvent::Conversation { conversation } => Some(conversation.id),
-        AiEvent::Queued { conversation, .. }
-        | AiEvent::Entry { conversation, .. }
-        | AiEvent::Thinking { conversation, .. }
-        | AiEvent::Text { conversation, .. }
-        | AiEvent::DraftDropped { conversation }
-        | AiEvent::CallDone { conversation, .. } => Some(*conversation),
-        AiEvent::Call { call } => Some(call.conversation),
-        AiEvent::Command { command } => Some(command.conversation),
-        _ => None,
     }
 }

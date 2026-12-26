@@ -13,7 +13,7 @@ use hub_ui::{Icon, page};
 
 use self::{devices::Devices, emergency::Emergency, here::Here, passkeys::Passkeys};
 
-pub use devices::device_row;
+pub use devices::{ask_to_sign_out, device_row};
 
 pub const SECURITY: Section =
     Section::new("security", "Sign-in and security", Icon::Shield, |_, cx| cx.new(Security::new).into())

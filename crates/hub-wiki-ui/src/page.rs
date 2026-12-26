@@ -225,15 +225,7 @@ impl WikiPages {
         let leave = move |cx: &mut App| {
             let _ = there.update(cx, |_, window, cx| this.update(cx, |this, cx| then(this, window, cx)));
         };
-        Sure::ask(
-            "Discard changes?",
-            "Your changes to this page haven't been saved.",
-            "Discard",
-            "Keep editing",
-            leave,
-            window,
-            cx,
-        );
+        Sure::lose("Discard changes?", "Your changes to this page haven't been saved.", "Discard", leave, window, cx);
     }
 
     fn show(&mut self, here: Here, window: &mut Window, cx: &mut Context<Self>) {
@@ -333,7 +325,7 @@ impl WikiPages {
         let in_each = |of| folders(subjects.iter().filter(|subject| subject.parts().any(|card| card.of == of)));
         let of_each = audiences(cx).into_iter().map(|of| (of, in_each(of)));
         let folders: HashMap<Audience, Vec<String>> = of_each.collect();
-        let (of, folder) = beside.unwrap_or((Audience::Private, String::new()));
+        let (of, folder) = beside.unwrap_or((Audience::OF_NEW, String::new()));
         let editor = cx.new(|cx| match page {
             Some(page) => Editor::of(&page, folders, window, cx),
             None => Editor::blank(of, folder, name, folders, window, cx),

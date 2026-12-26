@@ -9,7 +9,7 @@ use hub_client::{
     Error, Session,
     protocol::{Audience, Person, calendar::*},
 };
-use hub_ui::{ActiveStyle, StyledText, high};
+use hub_ui::{ActiveStyle, FormGroup, StyledText, form_block, high};
 use hub_views::calendar::{
     ahead::{Known, details, shows_what_ai_made},
     plans::{Plan, is_same, plans_on},
@@ -82,6 +82,7 @@ fn ahead_for(whom: Whom, cx: &mut App) -> Entity<With> {
     })
 }
 
+/// What is next with somebody or a group, as a group of rows.
 pub struct With {
     whom: Whom,
     known: Loaded<Known>,
@@ -110,14 +111,12 @@ impl Render for With {
             let lines: Vec<_> = with(self.whom, known, now.timestamp(), cx).take(SHOWN).enumerate().map(line).collect();
             let style = cx.style();
             let nothing = lines.is_empty().then(|| {
-                // As far in as the lines.
-                div()
-                    .px(px(12.))
-                    .text_body(&style)
-                    .text_color(style.colors.text_secondary)
-                    .child("No events in the next few weeks")
+                let words = form_block().text_body(&style).text_color(style.colors.text_secondary);
+                words.child("No events in the next few weeks")
             });
-            div().flex().flex_col().children(lines).children(nothing).into_any_element()
+            // They light up by themselves, and what can be seen of them begins where all other rows do.
+            let lines = lines.into_iter().map(|line| div().w_full().px(px(2.)).py(px(2.)).child(line));
+            FormGroup::new().title("Upcoming").children(lines).children(nothing).into_any_element()
         })
     }
 }

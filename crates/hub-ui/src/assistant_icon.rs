@@ -53,8 +53,9 @@ impl AssistantLight {
     }
 
     /// Where it belongs now: in the [`AssistantIcon`] with this `id`, or nowhere. The others leave their place empty.
+    /// A page says so while it is drawn, and isn't drawn again for what the light does there.
     pub fn stand_at(&self, place: Option<ElementId>, cx: &mut App) {
-        self.0.update(cx, |light, _| light.stand_at(place));
+        self.0.aside(cx, |light, _| light.stand_at(place));
     }
 }
 
