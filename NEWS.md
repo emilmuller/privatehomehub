@@ -13,6 +13,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant notes how a website works after it has used it, so it finds its way faster next time. Your hub checks that these notes contain nothing about you.
 - Helpers for big jobs: the assistant can hand parts of a job to several helpers at the same time. The chat lists what each one is doing, with its model and cost.
 - Connectors: let your assistant use other services, such as Notion or Todoist. Add a service by its name or a link in Settings > Connections, sign in to it, and choose what the assistant can do there without asking. Every service with an MCP server works.
+- Add skills from others: choose “Add skill” in Wiki > Instructions, then paste a link or choose a file. You see every word and every file before you add it. Skills are pages in your wiki, where you can change them. Instructions such as CLAUDE.md work too.
 - In a code project, the assistant follows the instructions that are in the folder for other AI apps too, such as CLAUDE.md, AGENTS.md, Copilot instructions and skills.
 - One page for everything your hub is connected to: accounts, photo libraries, your smart home, services for the assistant, and the apps that use your hub. “Add connection” in Settings > Connections finds all of them by name, address or code.
 - Choose how hard the assistant thinks, from Low to Max, in the menu with the models.

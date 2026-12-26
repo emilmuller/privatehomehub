@@ -6,14 +6,12 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{
-        Mutex, PoisonError,
-        mpsc::{self, Receiver, RecvTimeoutError},
-    },
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
     thread,
     time::Duration,
 };
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::{Figure, Look, Words};
@@ -54,7 +52,7 @@ pub fn drawn_by(
     width: impl Fn(Words<'_>) -> Option<f32>,
 ) -> Result<Figure, String> {
     let order = Order { source: source.into(), look: Cow::Borrowed(look) };
-    let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut running = RUNNING.lock();
     // One that has had nothing to do for a while ends by itself.
     if let Some(mut drawer) = running.take()
         && let Ok(drawn) = drawer.draw(&order, &width)

@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
 use hub_accounts_ui::service_tile;
 use hub_app::moments;
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure};
 use hub_client::protocol::mail::{Away, Mailbox};
 use hub_ui::{
     ActiveStyle, Button, DateField, FormGroup, LongField, Notice, StyledText, Tone, date_state, form_block, intro,
@@ -155,24 +155,20 @@ impl Reply {
         }
     }
 
-    fn save(&mut self, away: Option<Away>, window: &mut Window, cx: &mut Context<Self>) {
+    fn save(&mut self, away: Option<Away>, cx: &mut Context<Self>) {
         (self.busy, self.trouble) = (true, None);
         let (session, id): (_, Uuid) = (Account::session(cx), self.mailbox.id);
-        let answer = online(cx, async move { session.set_mail_away(id, away.as_ref()).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(mailbox) => {
-                        this.is_changed = false;
-                        this.is_on = mailbox.away.is_some();
-                        this.mailbox = mailbox;
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(async move { session.set_mail_away(id, away.as_ref()).await }, |this, answer, cx| {
+            this.busy = false;
+            match answer {
+                Ok(mailbox) => {
+                    this.is_changed = false;
+                    this.is_on = mailbox.away.is_some();
+                    this.mailbox = mailbox;
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -187,7 +183,7 @@ impl Reply {
         } else {
             self.is_changed = false;
             if self.mailbox.away.is_some() {
-                self.save(None, window, cx);
+                self.save(None, cx);
             }
         }
         cx.notify();
@@ -245,9 +241,9 @@ impl Render for Reply {
                 .primary()
                 .busy(self.busy)
                 .needs(is_empty.then_some("Write a reply"))
-                .on_click(cx.listener(|this, _, window, cx| {
+                .on_click(cx.listener(|this, _, _, cx| {
                     let away = this.away(cx);
-                    this.save(away, window, cx);
+                    this.save(away, cx);
                 }));
             div().flex().justify_end().pt(px(12.)).child(save)
         });

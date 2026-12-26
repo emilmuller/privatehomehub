@@ -18,7 +18,7 @@ use std::{
     convert::Infallible,
     io,
     net::{Ipv4Addr, SocketAddr},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -32,6 +32,7 @@ use axum::{
     },
     routing::{get, post},
 };
+use parking_lot::{Mutex, MutexGuard};
 use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
@@ -101,7 +102,7 @@ impl Pretend {
     }
 
     fn lock(&self) -> MutexGuard<'_, Notebook> {
-        self.notebook.lock().unwrap_or_else(PoisonError::into_inner)
+        self.notebook.lock()
     }
 
     pub fn notes(&self) -> Vec<String> {

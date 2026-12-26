@@ -2,7 +2,7 @@
 
 use std::{
     sync::{
-        Arc, PoisonError,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -77,12 +77,12 @@ pub(crate) struct Shown {
     /// How far somebody is with signing in here.
     pub sign_in: watch::Sender<Progress>,
     /// The page that waits for a passkey, and whether anybody can be asked for one.
-    pub passkey: std::sync::Mutex<Option<Waiting>>,
+    pub passkey: parking_lot::Mutex<Option<Waiting>>,
     pub has_passkeys: AtomicBool,
     /// They have just opened a link themselves, such as one from an email.
     pub has_link: AtomicBool,
     /// When somebody has pressed or written something with their own hands.
-    pub used: std::sync::Mutex<Option<Instant>>,
+    pub used: parking_lot::Mutex<Option<Instant>>,
 }
 
 impl Shown {
@@ -97,19 +97,19 @@ impl Shown {
             filming: Mutex::default(),
             looks: watch::Sender::default(),
             sign_in: watch::Sender::default(),
-            passkey: std::sync::Mutex::default(),
+            passkey: parking_lot::Mutex::default(),
             has_passkeys: AtomicBool::new(false),
             has_link: AtomicBool::new(false),
-            used: std::sync::Mutex::default(),
+            used: parking_lot::Mutex::default(),
         }
     }
 
     fn is_used_now(&self) {
-        *self.used.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        *self.used.lock() = Some(Instant::now());
     }
 
-    pub fn waits_for_passkey(&self) -> std::sync::MutexGuard<'_, Option<Waiting>> {
-        self.passkey.lock().unwrap_or_else(PoisonError::into_inner)
+    pub fn waits_for_passkey(&self) -> parking_lot::MutexGuard<'_, Option<Waiting>> {
+        self.passkey.lock()
     }
 
     /// Whether they have opened a link since the last time that somebody has asked.
@@ -119,7 +119,7 @@ impl Shown {
 
     /// Whether somebody has used the page themselves not longer ago than this.
     pub fn is_used(&self, ago: Duration) -> bool {
-        self.used.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|used| used.elapsed() < ago)
+        self.used.lock().is_some_and(|used| used.elapsed() < ago)
     }
 
     /// Lets the page have the size that is wanted now, and returns it.

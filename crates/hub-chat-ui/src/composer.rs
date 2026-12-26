@@ -17,7 +17,8 @@ use gpui_kit::{
     ExternalPaths, Focusable, Pixels, Role, SharedString, Subscription, Task, Window, div, img, px, white,
 };
 use hub_app::{
-    Account, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online, seen_by_icon,
+    Account, AskHub, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online,
+    seen_by_icon,
 };
 use hub_client::protocol::{
     Audience, FileKind,
@@ -416,33 +417,29 @@ impl Composer {
         let (key, name) = (file.key, file.name.clone());
         self.attached.push(Attached::File(file));
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.attach_file(&path).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                match (answer, this.on_its_way(key)) {
-                    (Ok(id), Some((all, place))) => {
-                        if let Attached::File(file) = &mut all[place] {
-                            file.id = Some(id);
-                        }
-                        if this.sends_when_ready {
-                            this.send(window, cx);
-                        }
+        cx.ask_in(window, async move { session.attach_file(&path).await }, move |this, answer, window, cx| {
+            match (answer, this.on_its_way(key)) {
+                (Ok(id), Some((all, place))) => {
+                    if let Attached::File(file) = &mut all[place] {
+                        file.id = Some(id);
                     }
-                    // Taken out while it was on its way.
-                    (Ok(id), None) => throw_away(id, cx),
-                    (Err(error), place) => {
-                        if let Some((all, place)) = place {
-                            all.remove(place);
-                        }
-                        // Nothing goes out without what was meant to go along.
-                        this.sends_when_ready = false;
-                        let why = failure(&error, cx);
-                        this.trouble = Some(format!("Couldn't upload {name}. {why}").into());
+                    if this.sends_when_ready {
+                        this.send(window, cx);
                     }
                 }
-                cx.notify();
-            })
+                // Taken out while it was on its way.
+                (Ok(id), None) => throw_away(id, cx),
+                (Err(error), place) => {
+                    if let Some((all, place)) = place {
+                        all.remove(place);
+                    }
+                    // Nothing goes out without what was meant to go along.
+                    this.sends_when_ready = false;
+                    let why = failure(&error, cx);
+                    this.trouble = Some(format!("Couldn't upload {name}. {why}").into());
+                }
+            }
+            cx.notify();
         })
         .detach();
     }

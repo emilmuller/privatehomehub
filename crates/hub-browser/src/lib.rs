@@ -57,6 +57,8 @@ pub use way_in::{Does, Helps, Progress, Turn, WayIn};
 const IDLE: Duration = Duration::from_secs(10 * 60);
 /// Unless somebody is asked about it. People do not look at their phones all the time.
 const ASKED: Duration = Duration::from_secs(12 * 60 * 60);
+/// A page that takes longer to get ready for a sign-in never will.
+const LONGEST_START: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrowserError {
@@ -242,11 +244,13 @@ impl Browsers {
         self.open(conversation, Some(profile)).await
     }
 
-    /// Somebody signs in on the page of this conversation now. See [`View::sign_in`] for how far that is, and
-    /// [`Tab::way_in`] for the end of it.
+    /// Somebody signs in on the page of this conversation now, and can begin as soon as this returns. See
+    /// [`View::sign_in`] for how far that is, and [`Tab::way_in`] for the end of it.
     pub async fn lead_in(&self, conversation: Uuid, known: Option<WayIn>, helps: Helps) -> Result<()> {
         let tab = self.current(conversation).await.ok_or(BrowserError::Gone)?;
-        tab.lock().await.lead_in(Arc::downgrade(&tab), known, helps);
+        let is_listening = tab.lock().await.lead_in(Arc::downgrade(&tab), known, helps);
+        // A page that can't be listened to is still there to sign in.
+        let _ = tokio::time::timeout(LONGEST_START, is_listening).await;
         Ok(())
     }
 

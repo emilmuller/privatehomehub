@@ -4,7 +4,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -19,6 +19,7 @@ use hub_browser::{
     Browsers, Held, Helps, Internet, Keep, PasskeyAnswer, Press, Profile, Progress, Reach, Sight, Tab, View, WayIn,
 };
 use hub_passkey::{Ask, Authenticator, New, Verifies, pretend::Pretend};
+use parking_lot::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
@@ -51,7 +52,7 @@ pub struct World(Arc<Mutex<State_>>);
 
 impl World {
     fn now(&self) -> MutexGuard<'_, State_> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock()
     }
 
     pub fn approve(&self, is: bool) {
@@ -87,12 +88,12 @@ struct Shelf(Mutex<Option<Vec<u8>>>);
 
 impl Keep for Shelf {
     fn read(&self) -> BoxFuture<'_, io::Result<Option<Vec<u8>>>> {
-        Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
+        Box::pin(async { Ok(self.0.lock().clone()) })
     }
 
     fn write(&self, encrypted: Vec<u8>) -> BoxFuture<'_, io::Result<()>> {
         Box::pin(async {
-            *self.0.lock().unwrap() = Some(encrypted);
+            *self.0.lock() = Some(encrypted);
             Ok(())
         })
     }
@@ -222,6 +223,13 @@ impl Sites {
     /// They are in now. Returns how they did it.
     pub async fn done(&self, person: Person) -> WayIn {
         assert!(self.world.is_in(&self.site), "nobody is signed in to {}", self.site);
+        // Nobody says that before they see it.
+        let is_there = async {
+            while person.tab.lock().await.address().await.unwrap().as_str() != self.address("/") {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), is_there).await.expect("they don't get to their account");
         let way = person.tab.lock().await.way_in().await.unwrap();
         self.browsers.close(person.me).await;
         way

@@ -16,7 +16,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, broadcast},
+    sync::{Mutex, broadcast, oneshot},
     task::JoinHandle,
 };
 
@@ -511,13 +511,14 @@ impl Drop for Usher {
 }
 
 impl Usher {
+    /// Also returns what says when it hears what they do on the page. Nobody should get to the page before that.
     pub fn begin(
         connection: Connection,
         shown: Arc<Shown>,
         tab: Weak<Mutex<Tab>>,
         known: Option<WayIn>,
         helps: Helps,
-    ) -> Self {
+    ) -> (Self, oneshot::Receiver<()>) {
         let log = Arc::<Mutex<Log>>::default();
         let known = known.filter(|way| !way.steps.is_empty());
         let way = known.clone().filter(|_| helps != Helps::Not).map(|way| match helps {
@@ -525,22 +526,36 @@ impl Usher {
             _ => way,
         });
         let its = log.clone();
+        let (listens, is_listening) = oneshot::channel();
         let task = tokio::spawn(async move {
-            let mut walk =
-                Walk { events: connection.events(), connection, shown, tab, log: its, places: vec![], page: None };
+            let mut walk = Walk {
+                events: connection.events(),
+                connection,
+                shown,
+                tab,
+                log: its,
+                places: vec![],
+                page: None,
+                listens: Some(listens),
+            };
             if let Err(error) = walk.all(way).await {
                 tracing::info!("Nobody helps with this sign-in any more: {error}");
                 walk.say(Progress::ByHand);
             }
         });
-        Self { log, task, known }
+        (Self { log, task, known }, is_listening)
     }
 
-    /// What there is to know from now on, if somebody has signed in by now.
-    pub async fn end(self, sites: &[String]) -> Option<WayIn> {
+    /// What there is to know from now on, if somebody has signed in by now. `address` is the page that they see.
+    pub async fn end(self, address: Option<&str>, sites: &[String]) -> Option<WayIn> {
         // What was done last may still be on its way.
         tokio::time::sleep(Duration::from_millis(50)).await;
-        let way = std::mem::take(&mut *self.log.lock().await).way(sites);
+        let mut log = std::mem::take(&mut *self.log.lock().await);
+        // They can be faster than the last look at the page. Then nobody knows what the page before was waiting for.
+        if let Some(page) = address.map(page_of).filter(|page| *page != log.page) {
+            (log.page, log.needs_them) = (page, true);
+        }
+        let way = log.way(sites);
         let is_empty = way.steps.is_empty() && self.known.is_none();
         (!is_empty).then(|| way.learned(self.known.as_ref(), sites))
     }
@@ -563,6 +578,8 @@ struct Walk {
     places: Vec<Place>,
     /// The page in front, and since when nobody has done anything there.
     page: Option<(String, Instant)>,
+    /// For whoever waits until the page is listened to.
+    listens: Option<oneshot::Sender<()>>,
 }
 
 impl Walk {
@@ -669,6 +686,9 @@ impl Walk {
             tab.in_front().await?
         };
         self.listen_to(targets).await;
+        if let Some(listens) = self.listens.take_if(|_| !self.places.is_empty()) {
+            let _ = listens.send(());
+        }
         let steps = serde_json::to_string(course.as_ref().map_or(&[][..], |course| &course.way)).unwrap_or_default();
         let mut looks = Vec::new();
         for place in &self.places {
@@ -714,6 +734,7 @@ impl Walk {
     /// Notes which pages wait for something that they do elsewhere.
     async fn arrives(&mut self, now: String) {
         let Some((page, since)) = &mut self.page else {
+            self.log.lock().await.page.clone_from(&now);
             self.page = Some((now, Instant::now()));
             return;
         };

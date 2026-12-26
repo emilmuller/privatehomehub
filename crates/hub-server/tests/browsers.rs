@@ -11,7 +11,7 @@ use hub_client::{
     Reach, Session,
     approval::Request,
     browser::Approval,
-    passkey::{Ask, Authenticator, pretend::Pretend},
+    passkey::{Ask, Authenticator, Verifies, pretend::Pretend},
     protocol::{
         Device, DeviceKind, FromAnywhere, NewDevice, Place, Problem, ProblemCode, SignedIn,
         passkeys::{BrowserLogin, PAGE_ORIGIN, PasskeyAnswer, RP_ID, SECRET_FOR, Whose},
@@ -60,7 +60,14 @@ fn login(keeper: &Pretend, key: &DeviceKey, at: Timestamp, origin: &str) -> (Bro
     let challenge = data_encoding::BASE64URL_NOPAD.encode(&passkey::challenge(&key.public_key(), at));
     let client_data = json!({ "type": "webauthn.get", "challenge": challenge, "origin": origin, "crossOrigin": false });
     let client_data = client_data.to_string().into_bytes();
-    let ask = Ask { rp_id: RP_ID, client_data: &client_data, only: &[], is_elsewhere: false, secret_for: SECRET_FOR };
+    let ask = Ask {
+        rp_id: RP_ID,
+        client_data: &client_data,
+        only: &[],
+        is_elsewhere: false,
+        secret_for: Some(SECRET_FOR),
+        verifies: Verifies::Required,
+    };
     let answer = keeper.ask(&ask).unwrap();
     let answer_to_hub = PasskeyAnswer {
         credential_id: answer.credential_id.into(),
@@ -111,7 +118,7 @@ async fn a_browser_gets_in_with_a_passkey_and_learns_nothing_before() {
     // Not as long as the owner does not want it.
     emil.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await.unwrap();
     let place = place(&anna).await;
-    let user = keeper.passkeys.lock().unwrap()[0].user_handle.clone().unwrap();
+    let user = keeper.passkeys.lock()[0].user_handle.clone().unwrap();
     assert_eq!(Whose::read(&user).unwrap().hub, Some(place.endpoint), "a passkey says where its hub is");
     let key = DeviceKey::generate();
     assert!(Page::open(&place, &key).await.is_none());

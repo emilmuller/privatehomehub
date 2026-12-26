@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{
-    Account, Connected, IsFor, Loaded, Meant, ToConnect, every_minute, failure, icon_on_plate, online, words::ago,
+    Account, AskHub, Connected, IsFor, Loaded, Meant, ToConnect, every_minute, failure, icon_on_plate, words::ago,
 };
 use hub_client::protocol::apps::{AreaInfo, ConnectedApp, ConnectedApps};
 use hub_ui::{
@@ -45,15 +45,11 @@ impl AppList {
     fn disconnect(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.trouble = None;
         let session = Account::session(cx);
-        let call = online(cx, async move { session.disconnect_app(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    this.trouble = Some(failure(&error, cx));
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.disconnect_app(id).await }, |this, answer, cx| {
+            if let Err(error) = answer {
+                this.trouble = Some(failure(&error, cx));
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

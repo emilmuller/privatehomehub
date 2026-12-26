@@ -2,11 +2,12 @@
 //!
 //! They come from the passkeys of 1Password, so that not everything in a test is our own understanding of the standard.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use aws_lc_rs::digest::{SHA256, digest};
 use futures::executor::block_on;
+use parking_lot::{Mutex, MutexGuard};
 use passkey_authenticator::{
     Authenticator as Software, CredentialStore, DiscoverabilitySupport, StoreInfo, UiHint, UserCheck,
     UserValidationMethod, extensions::HmacSecretConfig,
@@ -39,7 +40,7 @@ pub struct Pretend {
 
 impl Pretend {
     fn passkeys(&self) -> MutexGuard<'_, Vec<Passkey>> {
-        self.passkeys.lock().unwrap_or_else(PoisonError::into_inner)
+        self.passkeys.lock()
     }
 
     fn software(&self) -> Software<Self, Agrees, AwsLcRsBackend> {

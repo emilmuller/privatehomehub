@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, Window, div, px};
 use hub_accounts_ui::service_tile;
-use hub_app::{Account, online, words::capital};
+use hub_app::{Account, AskHub, words::capital};
 use hub_client::protocol::ai::{Absence, AiProvider, AiSettings};
 use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, Sure, in_order, menu, row, section};
 use hub_views::models::{self, sources::runs_at_home, troubles::in_words};
@@ -127,12 +127,7 @@ impl Setup {
             return self.change(|_| (), cx);
         }
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.forget_troubles().await });
-        cx.spawn(async move |this, cx| {
-            let _ = answer.await;
-            let _ = this.update(cx, |this, cx| this.look_after(cx));
-        })
-        .detach();
+        cx.ask(async move { ai.forget_troubles().await }, |this, _, cx| this.look_after(cx)).detach();
         cx.notify();
     }
 }

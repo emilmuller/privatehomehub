@@ -63,9 +63,9 @@ impl Which<'_> {
 }
 
 /// A page of the wiki or a file that belongs to one, by its name. Several people can have one with the same.
-pub(super) async fn read(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Opened, Failure> {
+pub(super) async fn read(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Option<Opened>, Failure> {
     if let Some(opened) = find(work, Which::Name(name), asked).await? {
-        return Ok(opened);
+        return Ok(Some(opened));
     }
     if let Some((_, file, secrecy)) =
         files(work, name).await?.into_iter().find(|(_, file, _)| name.ends_with(&file.path))
@@ -77,9 +77,9 @@ pub(super) async fn read(work: &Work, name: &str, asked: &Asked<'_>) -> Result<O
             Some(_) => reading::shown(&reading::one_page(text), asked, 0),
             None => part(&text, asked)?,
         };
-        return Ok(Opened::new(text, secrecy).titled("Reading a file of the wiki", file.path));
+        return Ok(Some(Opened::new(text, secrecy).titled("Reading a file of the wiki", file.path)));
     }
-    Err(Failure(format!("There is no page called “{name}”. search finds all of them")))
+    Ok(None)
 }
 
 /// The files that belong to a page, with what the page is called and who may know them. `name` is the page, or one of them

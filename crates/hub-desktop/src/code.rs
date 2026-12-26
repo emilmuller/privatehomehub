@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window, div, px,
 };
-use hub_app::{online, words::explain};
+use hub_app::{AskHub, words::explain};
 use hub_client::Session;
 use hub_ui::{ActiveStyle, CodeField, StyledText};
 
@@ -77,16 +77,12 @@ impl ChooseCode {
     fn choose(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
         self.busy = true;
         let session = self.session.clone();
-        let call = online(cx, async move { session.choose_code(&code).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(()) => cx.emit(CodeChosen),
-                    Err(error) => this.complain(explain(&error), window, cx),
-                }
-            })
+        cx.ask_in(window, async move { session.choose_code(&code).await }, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(()) => cx.emit(CodeChosen),
+                Err(error) => this.complain(explain(&error), window, cx),
+            }
         })
         .detach();
         cx.notify();

@@ -11,7 +11,7 @@ use hub_protocol::ai::page::Step;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, broadcast},
+    sync::{Mutex, broadcast, oneshot},
     task::JoinHandle,
 };
 use url::Url;
@@ -227,15 +227,26 @@ impl Tab {
         &self.sites
     }
 
-    /// Somebody signs in here now. `me` is this tab, and `known` how they did it before.
-    pub(crate) fn lead_in(&mut self, me: Weak<Mutex<Self>>, known: Option<WayIn>, helps: Helps) {
+    /// Somebody signs in here now. `me` is this tab, and `known` how they did it before. What it returns says when they
+    /// can begin.
+    pub(crate) fn lead_in(
+        &mut self,
+        me: Weak<Mutex<Self>>,
+        known: Option<WayIn>,
+        helps: Helps,
+    ) -> oneshot::Receiver<()> {
         self.shown.sign_in.send_replace(Progress::ByHand);
-        self.usher = Some(Usher::begin(self.connection.clone(), self.shown.clone(), me, known, helps));
+        let (usher, is_listening) = Usher::begin(self.connection.clone(), self.shown.clone(), me, known, helps);
+        self.usher = Some(usher);
+        is_listening
     }
 
     /// Somebody is signed in now. Returns how they did it, to do the same the next time.
     pub async fn way_in(&mut self) -> Option<WayIn> {
-        self.usher.take()?.end(&self.sites).await
+        let usher = self.usher.take()?;
+        let _ = self.follow().await;
+        let address = self.address().await.ok();
+        usher.end(address.as_ref().map(Url::as_str), &self.sites).await
     }
 
     /// The page in front and the frames in it, as the browser calls them.
