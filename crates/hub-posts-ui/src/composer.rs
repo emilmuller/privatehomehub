@@ -20,14 +20,16 @@ use hub_client::{
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Picked, PickedEmoji, Segmented, StyledText,
-    close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, smooth, well,
-    wide,
+    close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, region, smooth,
+    well, wide,
 };
+use hub_views::{notes::Ends, who::homes_that_see};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    audience::{Friends, in_words},
-    ends::{self, Ends},
+    audience::Friends,
+    ends,
     notes::Notes,
     outbox::{Draft, Load, NewLook, bring_all, ids},
 };
@@ -556,7 +558,7 @@ impl Composer {
         let friends = self.friends.read(cx);
         let homes: Vec<_> = friends.connected().map(|home| (home.id, home.name.clone())).collect();
         let names = friends.names(&self.homes);
-        let words = if names.is_empty() { "My home".into() } else { in_words(&names) };
+        let words = if names.is_empty() { "My home".into() } else { homes_that_see(&names) };
         if homes.is_empty() {
             return div().text_caption(&cx.style()).child("Visible to everyone at home").into_any_element();
         }
@@ -594,7 +596,9 @@ impl Composer {
                 cx.notify();
             });
         };
-        let button = Button::new("ends", ends.in_words()).icon(ends.icon()).opens_menu();
+        let button = Button::new("ends", ends.in_words(&ZonedDateTime::now(), region()))
+            .icon(Icon::Named(ends.icon()))
+            .opens_menu();
         ends::menu(button, ends, has_assistant, pick).into_any_element()
     }
 
