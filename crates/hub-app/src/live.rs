@@ -8,10 +8,11 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::{App, Context, Global, RenderImage, SharedString};
+use hub_tasks::Instant;
 use hub_ui::Icon;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};

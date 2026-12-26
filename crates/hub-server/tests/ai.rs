@@ -6203,7 +6203,7 @@ async fn it_works_on_a_computer_that_somebody_chooses_from_another_one() {
 /// On a phone, while every computer of theirs is off. Needs the internet for Python and a package.
 #[tokio::test]
 async fn it_runs_python_on_the_hub_itself() {
-    use hub_agent::{Member, Room};
+    use hub_agent::{Member, Room, RoomWish};
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let place = tempfile::tempdir().unwrap();
@@ -6306,6 +6306,7 @@ async fn it_runs_python_on_the_hub_itself() {
         others: Vec::new(),
         is_whole_home: true,
         group: None,
+        wish: RoomWish::default(),
     };
     let hear = async |room: &Room| {
         let said = vec![said_by_emil("Hubert, please calculate this")];

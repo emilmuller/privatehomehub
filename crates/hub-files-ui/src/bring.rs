@@ -185,13 +185,13 @@ async fn bring(
         if path.is_dir() { all_in(session, path, target, &mut found).await? } else { found.push((path, target)) }
     }
     for (path, _) in &found {
-        total.fetch_add(tokio::fs::metadata(path).await.map_or(0, |about| about.len()), Ordering::Relaxed);
+        total.fetch_add(hub_disk::size(path).await.unwrap_or_default(), Ordering::Relaxed);
     }
     let (mut before, mut saved) = (0, Vec::new());
     for (path, target) in found {
         let progress = |progress: hub_client::Progress| sent.store(before + progress.sent, Ordering::Relaxed);
         saved.push(session.upload(&path, target.space, target.parent, progress).await?.id);
-        before += tokio::fs::metadata(&path).await.map_or(0, |about| about.len());
+        before += hub_disk::size(&path).await.unwrap_or_default();
     }
     Ok(if saved.len() == 1 { saved.pop() } else { within })
 }

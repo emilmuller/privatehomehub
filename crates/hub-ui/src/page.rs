@@ -61,6 +61,16 @@ pub fn note_width(style: &Style) -> Pixels {
 
 /// The heading of a part of a page, with quiet words under it that explain it. There are none for an empty text.
 pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
+    heading_with(title, None::<Div>, words, cx)
+}
+
+/// A [`heading`] with something small right after its title that holds for all of it, such as who can see it.
+pub fn heading_with(
+    title: impl Into<SharedString>,
+    sign: Option<impl IntoElement>,
+    words: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
     let (style, title, words) = (cx.style(), title.into(), words.into());
     let words = (!words.is_empty()).then(|| div().text_note(&style).max_w(note_width(&style)).child(words));
     div()
@@ -70,7 +80,14 @@ pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, c
         .gap(px(2.))
         .px(CARD_EDGE)
         .child(place(title.clone()))
-        .child(div().text_strong(&style).child(title))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().min_w_0().text_strong(&style).child(title))
+                .children(sign.map(|sign| div().flex_none().child(sign))),
+        )
         .children(words)
 }
 
@@ -78,6 +95,16 @@ pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, c
 /// to its own, so that people see what belongs together.
 pub fn section(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
     section_with(title, words, None::<Div>, cx)
+}
+
+/// A [`section`] with something small right after its title, see [`heading_with`].
+pub fn signed_section(
+    title: impl Into<SharedString>,
+    sign: impl IntoElement,
+    words: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(heading_with(title, Some(sign), words, cx))
 }
 
 /// A [`section`] with a button beside its heading, for what belongs to all of it, such as adding something or choosing the

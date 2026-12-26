@@ -1,11 +1,8 @@
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Bounds, Pixels, ScrollHandle, canvas, point, px};
+use web_time::Instant;
 
 /// Scrolls to something that has just appeared, or has grown, such as a field to write in below the edge of the window.
 /// After that people can scroll away from it.

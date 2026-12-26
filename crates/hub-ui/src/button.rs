@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText,
-    cancel::hears_escape,
+    cancel::{Out, leads_out},
     choose::floats,
     dialog::is_in_dialog,
     focus::KeyboardFocus,
@@ -59,7 +59,7 @@ pub struct Button {
     held: bool,
     leads_to_menu: bool,
     is_open: Option<bool>,
-    cancels: bool,
+    out: Option<Out>,
     hint: Option<SharedString>,
     explained: Option<SharedString>,
     count: Option<SharedString>,
@@ -73,12 +73,23 @@ impl Button {
 
     /// Leaves something as it was. Escape does the same for as long as this is shown.
     pub fn cancel(id: impl Into<ElementId>) -> Self {
-        Self { cancels: true, ..Self::new(id, "Cancel") }
+        Self { out: Some(Out::Cancel), ..Self::new(id, "Cancel") }
     }
 
     /// A button with only an icon. `name` is what a screen reader says.
     pub fn icon_only(id: impl Into<ElementId>, icon: Icon, name: impl Into<SharedString>) -> Self {
         Self { icon: Some(icon), name: Some(name.into()), kind: Kind::Subtle, ..Self::empty(id.into()) }
+    }
+
+    /// The arrow to where somebody came from.
+    pub fn back(id: impl Into<ElementId>) -> Self {
+        Self::icon_only(id, Icon::Back, "Back").leads_back()
+    }
+
+    /// Going back in a browser or on a phone does the same as a click on this, for as long as it is shown.
+    pub fn leads_back(mut self) -> Self {
+        self.out = Some(Out::Back);
+        self
     }
 
     /// Only the arrow that [`unfolds`](Self::unfolds) shows. `name` is what a screen reader says.
@@ -105,7 +116,7 @@ impl Button {
             held: false,
             leads_to_menu: false,
             is_open: None,
-            cancels: false,
+            out: None,
             hint: None,
             explained: None,
             count: None,
@@ -272,8 +283,8 @@ impl RenderOnce for Button {
         let only_icon = self.label.is_none();
         let is_round = only_icon && self.count.is_none();
         let quiet = self.disabled || self.busy;
-        if self.cancels {
-            hears_escape(&self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
+        if let Some(out) = self.out {
+            leads_out(out, &self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
         }
         let name = self.name.clone().or_else(|| self.label.clone()).unwrap_or_default();
         // An icon alone does not say to everybody what it does.

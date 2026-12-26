@@ -639,7 +639,7 @@ impl Steps {
                 .on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)))
         };
         let goes_back = if matches!(self.step, Step::Begin) { self.is_inside } else { self.goes_back() };
-        let back = if goes_back { Button::new("back", "Back") } else { Button::cancel("back") };
+        let back = if goes_back { Button::new("back", "Back").leads_back() } else { Button::cancel("back") };
         let back = back.on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)));
         match &self.step {
             Step::Begin | Step::Place { .. } => dialog_buttons(main("Continue", cx), back, None, cx).into_any_element(),

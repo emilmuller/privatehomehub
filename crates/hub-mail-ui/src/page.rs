@@ -445,6 +445,11 @@ impl MailPage {
         cx.notify();
     }
 
+    /// Whether nothing is open or chosen.
+    fn is_at_rest(&self) -> bool {
+        self.open.is_none() && self.writing.is_none() && self.waiting.is_none() && self.chosen.is_empty()
+    }
+
     /// Lets go of what is open, with what somebody was writing in it.
     fn leave(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = self.open.take() {
@@ -796,9 +801,7 @@ impl MailPage {
 
     /// The tools of what is open.
     fn toolbar(&self, is_alone: bool, cx: &mut Context<Self>) -> Toolbar {
-        let back = || {
-            Button::icon_only("back-to-list", Icon::Back, "Back").on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-        };
+        let back = || Button::back("back-to-list").on_click(cx.listener(|this, _, _, cx| this.close(cx)));
         let toolbar = match &self.writing {
             Some(_) if self.here == Here::Drafts => Toolbar::new("Draft").inner(),
             Some(_) => Toolbar::new("New email").inner(),
