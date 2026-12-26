@@ -78,6 +78,8 @@ pub enum Set {
     /// Emails that it writes for somebody.
     Letters,
     HeldOutLetters,
+    /// Big jobs, to compare models and see when helpers pay off. There are none to hold out.
+    Teams,
     All,
 }
 
@@ -110,6 +112,8 @@ pub enum Place {
     Keeper,
     /// Where somebody writes an email.
     Letters,
+    /// The assistant, with a job that is big enough for several.
+    Teams,
 }
 
 impl Set {
@@ -143,6 +147,7 @@ impl Set {
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::Letters => place == Place::Letters && !task.held_out,
             Self::HeldOutLetters => place == Place::Letters && task.held_out,
+            Self::Teams => place == Place::Teams,
             Self::All => true,
         }
     }
