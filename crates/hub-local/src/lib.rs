@@ -26,12 +26,14 @@ mod folder;
 mod folders;
 mod hands;
 mod history;
+mod line;
 mod others;
 mod pages;
 mod parcels;
 mod pictures;
 mod place;
 mod printed;
+mod room;
 mod site;
 mod tools;
 
@@ -40,15 +42,18 @@ use serde::de::DeserializeOwned;
 
 pub use hub_browser::{Held, Press, Sight, Size, View, in_browsers};
 pub use hub_python::Python;
+/// Whether a script can only reach what it is given here.
+pub use hub_sandbox::is_possible as has_sandbox;
 pub use hub_shell::Runner;
 
 pub use self::{
-    about::this_computer,
+    about::{system, this_computer},
     calls::Calls,
     editors::{CodeEditor, code_editor},
     folders::{Chosen, Folders},
     hands::Hands,
     history::History,
+    line::Line,
     pages::{Pages, size},
     place::names,
 };

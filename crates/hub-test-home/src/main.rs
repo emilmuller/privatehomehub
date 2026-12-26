@@ -11,6 +11,7 @@ mod calendar;
 mod chats;
 mod clinic;
 mod coding;
+mod companies;
 mod computers;
 mod connectors;
 mod contacts;
@@ -146,6 +147,7 @@ async fn start() -> anyhow::Result<()> {
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
+    config.logo_service = Some(companies::start().await?);
     let post = mail::open(practice_restore_from.as_deref().unwrap_or(&data)).await?;
     config.mail_service = Some(post.address().to_owned());
     if let Some(folder) = practice_restore_from {

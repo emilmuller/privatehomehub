@@ -167,5 +167,6 @@ fn prepared(order: &Order, line: Line, own: &Path, space: Option<&Path>, port: u
         has_localhost: true,
         has_stdin: order.has_stdin,
         makes_no_links: space.is_some(),
+        most_memory: None,
     })
 }

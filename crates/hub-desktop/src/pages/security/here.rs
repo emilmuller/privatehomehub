@@ -2,12 +2,12 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, failure};
+use hub_app::{Account, failure, passkeys};
 use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, row, smooth};
 
 use crate::{
     code::ChooseCode,
-    drives, passkeys,
+    drives,
     remember::{self, LocksAfter, WayIn, about_way_in, choose_way_in},
 };
 

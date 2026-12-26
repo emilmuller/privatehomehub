@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use hub_ai::{Message, Stop, ToolDefinition};
+use hub_ai::ToolDefinition;
 use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
     Audience,
@@ -300,10 +300,7 @@ impl Mail {
             None => "It seemed to ask you to do something",
         };
         let purpose = Purpose { title: "Summarized an email conversation", reason: Some(reason) };
-        let answered = (self.0.setup.sorter)(user, purpose, READER, &[tool()], &[Message::user(facts)]).await?;
-        let reply = &answered.reply;
-        let form = reply.calls().find(|call| call.name == "note_down").filter(|_| reply.stop != Stop::Refused);
-        let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok()).unwrap_or_default();
+        let (form, answered): (Form, _) = self.fill_in(user, purpose, (READER, tool()), facts, |_| None).await?;
         let by = wanted.unwrap_or_else(|| By::new(Author::Sorter).because(reason)).asked(&answered);
         store.digested(thread, &Digest::new(form, looked_at, &zone), looked_at, is_asked, &by).await?;
         Ok(())

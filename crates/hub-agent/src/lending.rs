@@ -210,12 +210,15 @@ pub struct Reachable {
     pub lent: Option<Lent>,
 }
 
+fn own(devices: impl IntoIterator<Item = Device>) -> impl Iterator<Item = Reachable> {
+    devices.into_iter().map(|device| Reachable { device, lent: None })
+}
+
 impl Account {
-    /// The computers of this person, and those of others that they may use. No two have the same name.
+    /// The hub itself, the computers of this person, and those of others that they may use. No two have the same name.
     pub async fn reachable(&self) -> anyhow::Result<Vec<Reachable>> {
-        let WorksFor::Person { user, person } = self.works_for else { return Ok(vec![]) };
-        let mut all: Vec<_> =
-            (self.hub.devices)(user).await?.into_iter().map(|device| Reachable { device, lent: None }).collect();
+        let WorksFor::Person { user, person } = self.works_for else { return Ok(own(self.the_hub()).collect()) };
+        let mut all: Vec<_> = own((self.hub.devices)(user).await?).chain(own(self.the_hub())).collect();
         let mut lent = BTreeMap::<Uuid, Vec<Lent>>::new();
         for one in self.hub.lending.lent_to(person) {
             lent.entry(one.user).or_default().push(one);

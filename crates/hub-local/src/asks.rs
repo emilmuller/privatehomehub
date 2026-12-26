@@ -22,7 +22,7 @@ use crate::{
     folders::{Folders, Inside},
     history::History,
     parcels::measure,
-    place::{bring_in, free_name, inside, is_of_a_hub, name, names},
+    place::{bring_in, free_name, inside, name, names},
     tools::Tools,
 };
 
@@ -73,6 +73,7 @@ async fn on_the_side<T: Send + 'static>(
 
 fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: bool) -> Told {
     let may_choose = || match is_here || folders.is_shared() {
+        _ if folders.is_the_hub() => Err("The hub only has folders for chats"),
         true => Ok(()),
         false => {
             Err("This computer can't be used from your other devices. Turn that on there, in Settings > Computers")
@@ -108,7 +109,8 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
             told(folder.to_string_lossy())
         }
         Ask::OwnFolder { conversation, name, is_from_here } => {
-            if !folders.is_for_every_chat() || !(is_here || is_from_here || folders.is_shared()) {
+            let may = is_here || is_from_here || folders.is_shared() || folders.is_the_hub();
+            if !folders.is_for_every_chat() || !may {
                 return Err(
                     "This computer isn't used in every chat. Turn that on there, in Settings > Computers".into()
                 );
@@ -133,9 +135,6 @@ fn answer(folders: &Folders, history: Option<Arc<History>>, ask: Ask, is_here: b
                 return Err("This isn't a complete path to a folder".into());
             }
             fs::read_dir(&*folder).map_err(|error| in_words(&error))?;
-            if folder.ancestors().any(is_of_a_hub) {
-                return Err("This folder belongs to the hub itself".into());
-            }
             let chosen = match freedom {
                 Some(freedom) => folders.set_freedom(&folder, freedom),
                 None => folders.choose(&folder),

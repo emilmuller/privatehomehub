@@ -67,7 +67,7 @@ async fn turn_on(
     let hands = Hands::new(session.worker(), Arc::new(folders), history, calls, pages, python, runner);
     // All of them are the same one, and people would only see one of those.
     hands.stand_for(name);
-    hands.take_others(place.join("people"));
+    hands.take_others(session.worker(), place.join("people"));
     tokio::spawn(hands.work());
 
     if is_new {

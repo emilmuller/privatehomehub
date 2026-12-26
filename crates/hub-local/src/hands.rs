@@ -33,6 +33,7 @@ use crate::{
     commands::{Commands, Happened},
     folders::Folders,
     history::{History, Trouble},
+    line::Line,
     others::Others,
     pages::Pages,
     parcels,
@@ -62,7 +63,7 @@ struct Taken {
 
 /// Does what the AI asks this computer for.
 pub struct Hands {
-    worker: Worker,
+    worker: Box<dyn Line>,
     tools: Tools,
     happened: Mutex<Option<mpsc::UnboundedReceiver<Happened>>>,
     /// None if nothing can be written down here. Then a call can begin a second time after a restart.
@@ -84,19 +85,19 @@ pub struct Hands {
 impl Hands {
     /// Without a history nothing can be undone, but everything else works.
     pub fn new(
-        worker: Worker,
+        worker: impl Line,
         folders: Arc<Folders>,
         history: Option<Arc<History>>,
         book: Option<Calls>,
         pages: Pages,
-        python: Python,
+        python: impl Into<Arc<Python>>,
         runner: Runner,
     ) -> Arc<Self> {
-        Self::with(worker, folders, history, book.map(Arc::new), pages, Arc::new(python), Arc::new(runner))
+        Self::with(worker, folders, history, book.map(Arc::new), pages, python.into(), Arc::new(runner))
     }
 
     pub(crate) fn with(
-        worker: Worker,
+        worker: impl Line,
         folders: Arc<Folders>,
         history: Option<Arc<History>>,
         book: Option<Arc<Calls>>,
@@ -108,7 +109,7 @@ impl Hands {
         let commands = Commands::new(tell, book.clone());
         let tools = Tools { folders, history, commands, pages, python, runner, desks: Mutex::default() };
         Arc::new(Self {
-            worker,
+            worker: Box::new(worker),
             tools,
             happened: Mutex::new(Some(happened)),
             book,
@@ -123,10 +124,10 @@ impl Hands {
     }
 
     /// Lets this computer work for others at home too, as soon as its owner says so on the hub. Each of them has a folder
-    /// in `place` for everything that is theirs. Has to be called before the work begins.
-    pub fn take_others(&self, place: PathBuf) {
+    /// in `place` for everything that is theirs. Has to be called before the work begins, with the line of its owner.
+    pub fn take_others(&self, worker: Worker, place: PathBuf) {
         let (machine, changes) = (self.stands_for.get().cloned(), self.changes.clone());
-        let _ = self.others.set(Others::new(self.worker.clone(), place, &self.tools, machine, changes));
+        let _ = self.others.set(Others::new(worker, place, &self.tools, machine, changes));
     }
 
     /// Lets these hands stand for another computer than the one they are on, so that a test can have several.
@@ -191,7 +192,7 @@ impl Hands {
     }
 
     async fn listen(self: &Arc<Self>) {
-        let mut events = std::pin::pin!(self.worker.events());
+        let mut events = self.worker.events();
         loop {
             let event = tokio::select! {
                 event = events.next() => event,
@@ -242,7 +243,7 @@ impl Hands {
 
     /// What somebody asks for from another device, and what the hub needs for the AI.
     async fn answer_from_afar(&self, ask: Ask) -> Result<Value, String> {
-        let (worker, folders) = (&self.worker, &self.tools.folders);
+        let (worker, folders) = (&*self.worker, &self.tools.folders);
         match ask {
             Ask::Fetch { folder, within, name, parcel } => {
                 parcels::fetch(worker, folders, &folder, &within, &name, parcel).await.map(Value::String)

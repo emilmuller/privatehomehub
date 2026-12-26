@@ -278,6 +278,7 @@ POST /ai/websites/{id}/done
 POST /apps
 POST /apps/request
 POST /apps/request/answer
+POST /auth/browser
 DELETE /auth/code
 POST /auth/code/finish
 POST /auth/code/start
@@ -296,6 +297,7 @@ PUT,DELETE /backups/home
 GET /backups/offers
 GET /backups/recovery-key
 POST /backups/{id}/bring-back
+POST /browser/passkey
 POST /computers/arrive
 POST /computers/arrive/{id}
 POST /computers/arrive/{id}/number
@@ -331,6 +333,8 @@ GET /people/{id}/devices
 DELETE /people/{id}/devices/{device}
 POST /people/{id}/password-link
 GET,PUT,DELETE /people/{id}/picture
+GET,PUT /contacts/{id}/picture
+PUT /contacts/{id}/picture/person/{person}
 PUT /people/{id}/role
 POST /photos/order/waiting/{space}
 PUT /search/models
@@ -434,6 +438,7 @@ GET /live
 GET /mail/counts
 GET /mail/drafts/{id}/original
 GET /mail/drafts/{id}/original/pictures/{number}
+GET /mail/logos/{id}
 GET /mail/mails/{id}/page
 GET /mail/mails/{id}/pictures/{number}
 POST /mail/news

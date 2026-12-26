@@ -49,6 +49,9 @@ pub struct Program {
     /// Whether it can make no links to somewhere else. Whoever reads its files later without a sandbox would follow them.
     /// On Windows it never can.
     pub makes_no_links: bool,
+    /// How much memory it gets, in bytes, where others need this computer more than it does. Then it also has to wait for
+    /// them. macOS only does the second one.
+    pub most_memory: Option<u64>,
 }
 
 pub type Input = Box<dyn AsyncWrite + Send + Unpin>;
