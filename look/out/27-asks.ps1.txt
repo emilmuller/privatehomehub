@@ -225,3 +225,74 @@ Button "Close" at 1866,8 46x52
 
 press Not now at 1730 252
 press New chat at 810 75
+press Message at 1430 409
+--- sign-in
+[What did the clinic write? - Assistant]
+TitleBar "What did the clinic write? - Assistant" at 672,16 1240x23
+MenuBar "System Menu Bar" at 672,16 22x22
+MenuItem "System" at 672,16 22x22
+Button "Menu" at 685,19 30x30
+Button "Hide sidebar" at 904,16 36x36
+Button "New chat" at 682,60 256x30
+Edit "Search chats" at 717,99 210x28
+Button "New project" at 916,138 24x24
+Image "Visible to: Private" at 844,171 13x13
+Button "New chat" at 885,166 24x24
+Button "More" at 911,166 24x24
+Image "Visible to: Everyone at home" at 839,204 13x13
+Button "New chat" at 885,199 24x24
+Button "More" at 911,199 24x24
+Image "Visible to: Everyone at home" at 848,237 13x13
+Button "New chat" at 885,232 24x24
+Button "More" at 911,232 24x24
+Button "More" at 911,300 24x24
+Button "More" at 911,331 24x24
+Button "More" at 911,362 24x24
+Button "More" at 911,393 24x24
+Button "More" at 911,424 24x24
+Button "More" at 911,455 24x24
+Button "More" at 911,486 24x24
+Button "More" at 911,517 24x24
+Button "More" at 911,548 24x24
+Button "More" at 911,579 24x24
+Button "More" at 911,610 24x24
+Button "More" at 911,641 24x24
+Button "More" at 911,672 24x24
+Button "More" at 911,703 24x24
+Button "More" at 911,734 24x24
+Button "More" at 911,765 24x24
+Button "More" at 911,796 24x24
+Button "More" at 911,827 24x24
+Button "More" at 911,858 24x24
+Button "More" at 911,889 24x24
+Button "More" at 911,920 24x24
+Button "More" at 911,951 24x24
+Button "More" at 911,982 24x24
+Button "More" at 911,1013 24x24
+TabItem "Scheduled" at 680,788 260x32
+Button "Sign in" at 1064,347 74x30
+Button "Not now" at 1688,347 84x30
+Button "Add photos, files or a folder" at 1046,776 36x36
+Edit "Message" at 1104,772 652x40
+Button "Send" at 1778,776 36x36
+Button "Visible to: Private" at 1514,23 75x22
+Button "Pretend" at 1597,19 123x30
+Button "More" at 1728,16 36x36
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+
+--- log
+[2m2026-12-26T22:49:10.309936Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(169v1)) has no accessibility node (it has no element id); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:49:10.391585Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:10.469850Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:10.611625Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:10.907098Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:10.912367Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(1v3)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:49:10.968260Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:10.988610Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(131v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:49:11.034208Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(115v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:49:11.040587Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:11.115032Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(103v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:49:42.495986Z[0m [32m INFO[0m [2mhub_ui::live[0m[2m:[0m the scene stands still for a while, because each picture takes too long [3mtook[0m[2m=[0m1.9758541584014893
+--- errors
