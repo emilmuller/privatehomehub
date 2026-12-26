@@ -30,7 +30,7 @@ impl Session {
     pub async fn wiki_data(&self, of: Audience, page: Uuid, line: u32, touch: &Touch) -> Result<Look, Error> {
         let touch = Touch { time_zone: Some(time_zone()), ..touch.clone() };
         let path = format!("/wiki/{of}/pages/{page}/lines/{line}");
-        if touch.act.is_none() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
+        if touch.only_looks() { self.ask(&path, &touch).await } else { self.post(&path, &touch).await }
     }
 
     /// A page as it was.
@@ -61,11 +61,6 @@ impl Session {
     /// Says which of two lines is right.
     pub async fn settle_in_wiki(&self, settle: &SettleWiki) -> Result<WikiPage, Error> {
         self.post(&here("/wiki/settle"), settle).await
-    }
-
-    /// What was done lately on all pages, the last first.
-    pub async fn wiki_history(&self) -> Result<Vec<WikiEdit>, Error> {
-        self.get("/wiki/history").await
     }
 
     pub async fn wiki_page_history(&self, of: Audience, id: Uuid) -> Result<Vec<WikiEdit>, Error> {

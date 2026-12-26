@@ -83,7 +83,7 @@ impl Elsewhere {
             accounts: Loaded::Loading,
             typed,
             name,
-            audience: Audience::Private,
+            audience: Audience::OF_NEW,
             busy: false,
             trouble: None,
         }

@@ -789,7 +789,8 @@ impl Runner {
         let open = Button::icon_only("large", Icon::Apart, "Open in new window").small().on_click(open_large(cx));
         let tools = div().flex().p(px(2.)).rounded_full().on_glass(glass(px(16.)).thick(0.7));
         let tools = tools.child(restart).child(open).appears("tools of a program");
-        div().absolute().top(-TOOLS).right(px(12.)).child(tools)
+        // On the other side are the tools of whatever it is a part of, such as a page of the wiki.
+        div().absolute().top(-TOOLS).left(px(12.)).child(tools)
     }
 }
 

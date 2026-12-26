@@ -20,6 +20,15 @@ pub fn capital(text: &str) -> String {
     letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }
 
+/// The beginning of a text on one line, such as `The dentist is on…`. It ends with a whole word unless that is a very long
+/// one. A text that has no more letters than `most` stays as it is.
+pub fn shortened(text: &str, most: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((end, next)) = text.char_indices().nth(most) else { return text };
+    let words = if next == ' ' { end } else { text[..end].rfind(' ').filter(|at| *at > end / 2).unwrap_or(end) };
+    format!("{}…", text[..words].trim_end_matches([' ', ',', ';', ':', '.']))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -35,5 +44,14 @@ mod tests {
     #[test]
     fn a_text_begins_with_a_capital() {
         assert_eq!(["", "æble", "Yes", "3 photos"].map(capital).join("|"), "|Æble|Yes|3 photos");
+    }
+
+    #[test]
+    fn a_short_text_ends_with_a_word() {
+        assert_eq!(shortened(" The dentist\n is on Tuesday. ", 40), "The dentist is on Tuesday.");
+        assert_eq!(shortened("The dentist is, on Tuesday", 18), "The dentist is…");
+        assert_eq!(shortened("The dentist is on Tuesday", 17), "The dentist is on…");
+        assert_eq!(shortened(&"å".repeat(61), 60), "å".repeat(60) + "…");
+        assert_eq!(shortened("", 3), "");
     }
 }

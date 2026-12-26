@@ -55,7 +55,7 @@ impl Line {
 }
 
 /// The pages and settings that all of the words are about, each page before what is on it.
-fn found(sections: &[&'static Section], words: &str) -> Vec<Line> {
+fn found(sections: &[&'static Section], words: &str, is_in_charge: bool) -> Vec<Line> {
     let words = search_key(words);
     let fits = |text: &str| {
         let text = search_key(text);
@@ -64,7 +64,7 @@ fn found(sections: &[&'static Section], words: &str) -> Vec<Line> {
     let lines = sections.iter().flat_map(|section| {
         let page = fits(section.name) || fits(section.about);
         let page = page.then_some(Line { section, part: None });
-        let parts = section.parts.iter().filter(|part| fits(part.name));
+        let parts = section.parts_for(is_in_charge).filter(|part| fits(part.name));
         page.into_iter().chain(parts.map(|part| Line { section, part: Some(part) }))
     });
     lines.collect()
@@ -189,7 +189,7 @@ impl Render for Settings {
         let words = self.search.read(cx).value().trim().to_owned();
         let lines = match words.is_empty() {
             true => mine.iter().map(|section| Line { section, part: None }).collect(),
-            false => found(&mine, &words),
+            false => found(&mine, &words, cx.global::<Account>().me.role.is_in_charge()),
         };
         let on_key = || {
             let on_key = cx.listener(|this, key: &ListKey<Line>, window, cx| match key {
@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn a_setting_is_found_by_its_name() {
         let all: Vec<_> = SETTINGS_FOR.iter().flat_map(|(_, all)| *all).collect();
-        let names = |words: &str| found(&all, words).iter().map(Line::name).collect::<Vec<_>>();
+        let names = |words: &str| found(&all, words, true).iter().map(Line::name).collect::<Vec<_>>();
         assert!(names("dark").contains(&"Dark mode"));
         assert!(names("text SIZE").contains(&"Text size"));
         assert_eq!(names("appearance")[0], "Appearance", "the page comes before what is on it");

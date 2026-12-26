@@ -9,10 +9,12 @@ mod amounts;
 mod lists;
 mod region;
 mod says;
+mod search;
 mod times;
 
-pub use amounts::{count, length, many, playback_time, size};
-pub use lists::{and, capital, listed};
+pub use amounts::{count, dollars, length, many, playback_time, size};
+pub use lists::{and, capital, listed, shortened};
 pub use region::{Region, clock};
 pub use says::{About, Line, Reveals, Says, line, together};
+pub use search::search_key;
 pub use times::{Moment, Urgency, day_name, due, planned_day};

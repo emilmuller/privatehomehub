@@ -2,17 +2,15 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, div, px};
-use hub_app::Loaded;
+use hub_app::{Loaded, words::dollars};
 use hub_client::protocol::ai::AiSettings;
 use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, heading, row};
+use hub_views::models::sources::Source;
 
-use super::{Setup, WHAT_A_PROVIDER_GETS, source::Source};
-use crate::made::price;
+use super::{Setup, WHAT_A_PROVIDER_GETS, icon_of};
 
 /// What it is called wherever something leads there.
 pub const OWN_MODELS: &str = "Your own models";
-/// The name of a provider that somebody added without a name, by its address at home.
-pub const OWN_COMPUTER: &str = "Your own computer";
 
 impl Setup {
     pub(super) fn as_own(&self, cx: &Context<Self>) -> AnyElement {
@@ -49,7 +47,7 @@ impl Setup {
         let rows = Source::ALL.into_iter().enumerate().map(|(index, source)| {
             let connect = Button::new(("own-source", index), "Connect")
                 .on_click(cx.listener(move |this, _, window, cx| this.add(source, window, cx)));
-            let icon = source.icon().size(px(20.)).text_color(c.accent_text);
+            let icon = icon_of(source).size(px(20.)).text_color(c.accent_text);
             row(icon, source.name(), source.about(), vec![connect.into_any_element()], before + index == 0, cx)
         });
         Card::new().flush().children(plans).children(rows)
@@ -58,7 +56,7 @@ impl Setup {
     /// People see what the owner sees about them.
     fn paid_by_the_home(&self, own: &AiSettings, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let mine = self.mine.ready().filter(|mine| mine.home >= 0.01 || mine.limit.is_some())?;
-        let spent = format!("About {} this month", price(mine.home));
+        let spent = format!("About {} this month", dollars(mine.home));
         let words = match mine.limit {
             Some(limit) if mine.home >= f64::from(limit) && own.models.is_empty() => {
                 format!("{spent}. You've reached your limit of ${limit}. Add your own model to keep using AI.")

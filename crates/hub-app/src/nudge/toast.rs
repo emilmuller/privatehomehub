@@ -227,12 +227,10 @@ fn clear(apps: &BTreeSet<String>, but: Option<&str>) -> Result<()> {
             list.ClearWithId(&app)?;
             continue;
         };
-        // An app that has never shown anything has no list.
-        for toast in list.GetHistoryWithId(&app).into_iter().flatten() {
-            let group = toast.Group()?;
-            if group != *but {
-                list.RemoveGroupedTagWithId(&toast.Tag()?, &group, &app)?;
-            }
+        // An app that has never shown anything has no list. All that is in one is for the same person.
+        let mut toasts = list.GetHistoryWithId(&app).into_iter().flatten();
+        if toasts.any(|toast| toast.Group().is_ok_and(|group| group != *but)) {
+            list.ClearWithId(&app)?;
         }
     }
     Ok(())

@@ -3,18 +3,17 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, MouseButton, MouseDownEvent, Window, div, px};
-use hub_app::icon_of;
+use hub_app::{app_settings, icon_of};
 use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Choice, DetailRows, Details, Edge, Field, Icon, Notice, Picture, Rows, Scrolls, Side, StyledText,
-    Tone, Tools, in_order, progress_ring, region, side, side_heading, side_icon, side_title, switch, wide,
+    ActiveStyle, Edge, Field, Icon, Notice, Picture, Rows, Scrolls, Side, StyledText, Tone, Tools, in_order,
+    progress_ring, region, side, side_heading, side_icon, side_title, switch, wide,
 };
 
 use crate::{
-    directions::MapApp,
     page::{AROUND, MapPage, Row, WIDTH, home_spot},
-    settings::Settings,
+    settings::{MAP_SETTINGS, Settings},
 };
 
 /// The list, for [`hub_ui::side_width`].
@@ -33,22 +32,27 @@ impl MapPage {
         let field = Field::new(&self.words, "Search the map").icon(Icon::Search).bare();
         let field = self.keys.field(div(), Rows::new(self.rows(cx).len(), None), on_key, clear).child(field);
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, words));
-        let content = div().size_full().flex().flex_col().child(side_title("Map", Tools::new(), window, cx)).child(
-            div()
-                .id("map-list")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .scrolls()
-                .track_scroll(self.keys.scroll())
-                .gap(px(10.))
-                .px(AROUND)
-                .pb(px(14.))
-                .child(field)
-                .children(trouble)
-                .child(below),
-        );
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(side_title("Map", Tools::new().tool(app_settings(MAP_SETTINGS)), window, cx))
+            .child(
+                div()
+                    .id("map-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .scrolls()
+                    .track_scroll(self.keys.scroll())
+                    .gap(px(10.))
+                    .px(AROUND)
+                    .pb(px(14.))
+                    .child(field)
+                    .children(trouble)
+                    .child(below),
+            );
         side(LIST, Edge::Left, WIDTH, content, cx)
     }
 
@@ -143,30 +147,11 @@ impl MapPage {
         let layer = |id: &'static str, name: &'static str, on: bool, set: fn(&mut Settings, bool)| {
             let this = cx.entity().downgrade();
             let change = move |on: bool, _: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    let mut settings = this.settings;
-                    set(&mut settings, on);
-                    this.set_settings(settings, cx);
-                });
+                let settings = Settings::change(|settings| set(settings, on), cx);
+                let _ = this.update(cx, |this, cx| this.set_settings(settings, cx));
             };
             div().px(px(10.)).py(px(4.)).child(switch(id, name, on, cx, change))
         };
-        let this = cx.entity().downgrade();
-        let chosen = MapApp::ALL.iter().position(|app| *app == settings.directions);
-        let names = MapApp::ALL.iter().map(|app| app.name().into()).collect();
-        let app = Choice::new("map-app", names, chosen).on_pick(move |index, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.set_settings(Settings { directions: MapApp::ALL[index], ..this.settings }, cx);
-            });
-        });
-        let details = DetailRows::new()
-            .lines("Map", ["Your hub downloads whole areas from OpenStreetMap and Overture Maps, and keeps them."])
-            .lines("Search", ["Your hub searches in what it has downloaded. No one outside sees what you search for."])
-            .lines(
-                "Directions",
-                [format!("{} opens and gets the destination, but nothing else.", settings.directions.name())],
-            )
-            .sent(["Source Cooperative, which hosts the map, and Overture Maps: which area to download"]);
         div()
             .flex()
             .flex_col()
@@ -182,9 +167,6 @@ impl MapPage {
             .child(layer("layer-saved", "Saved places", settings.saved, |settings, on| settings.saved = on))
             .child(layer("layer-events", "Upcoming events", settings.events, |settings, on| settings.events = on))
             .child(layer("layer-photos", "Photos", settings.photos, |settings, on| settings.photos = on))
-            .child(side_heading("Open directions in", cx))
-            .child(div().px(px(10.)).child(app))
-            .child(div().pt(px(12.)).child(Details::new("map-data", details).alone("Data and privacy").in_list()))
             .into_any_element()
     }
 }
