@@ -148,7 +148,9 @@ pub fn end_in_words(note: &Note) -> String {
             let day = until.date();
             let end_of = until.time() == Time::midnight();
             let day = match () {
-                () if end_of && day == now.date().saturating_add(1.day()) => return "Will be removed at midnight".into(),
+                () if end_of && day == now.date().saturating_add(1.day()) => {
+                    return "Will be removed at midnight".into();
+                }
                 () if day == now.date() => "today".to_owned(),
                 () if day == now.date().saturating_add(1.day()) => "tomorrow".to_owned(),
                 () if (day - now.date()).get_days() < 7 => until.strftime("on %A").to_string(),
@@ -290,9 +292,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds }: Foot, cx: &A
         .h(high(FOOT))
         .text_caption(&style)
         .text_color(ink.opacity(0.86))
-        .when(has_face, |this| {
-            this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(px(20.)))
-        })
+        .when(has_face, |this| this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(px(20.))))
         .child(div().flex_1().min_w_0().truncate().child(words))
         .children(sign(Icon::Loved, note.talk.hearts.len()))
         .children(sign(Icon::Comment, note.talk.comments.len()))
@@ -321,7 +321,8 @@ mod tests {
 
     #[test]
     fn times_are_short() {
-        let at = |moment: &str| moment.parse::<jiff::civil::DateTime>().unwrap().to_zoned_datetime(TimeZone::UTC).unwrap();
+        let at =
+            |moment: &str| moment.parse::<jiff::civil::DateTime>().unwrap().to_zoned_datetime(TimeZone::UTC).unwrap();
         let now = at("2026-12-26T14:20");
         let ahead = |moment| short(&at(moment), &now, true);
         assert_eq!(ahead("2026-12-26T16:30"), "16:30");
@@ -331,11 +332,10 @@ mod tests {
         assert_eq!(ahead("2026-12-30T18:00"), "Wednesday");
         assert_eq!(ahead("2027-01-14T18:00"), "14 Jan");
         let before = |moment| short(&at(moment), &now, false);
-        assert_eq!(["2026-12-26T09:05", "2026-12-25T09:05", "2026-12-21T09:05"].map(before), [
-            "09:05",
-            "yesterday",
-            "Monday"
-        ]);
+        assert_eq!(
+            ["2026-12-26T09:05", "2026-12-25T09:05", "2026-12-21T09:05"].map(before),
+            ["09:05", "yesterday", "Monday"]
+        );
     }
 
     #[test]

@@ -245,9 +245,7 @@ async fn a_wall_at_home() {
     until("it gone there", || async { kari.posts(20).await.unwrap().posts.is_empty().then_some(()) }).await;
     assert!(kari.notes().await.unwrap().notes.is_empty());
 
-    for hub in [hub, other] {
-        hub.running.stop().await.unwrap();
-    }
+    tokio::join!(async { hub.running.stop().await.unwrap() }, other.stop());
 }
 
 /// Says that a note about the store is over tomorrow evening, and that all others stay.
@@ -430,7 +428,8 @@ async fn posts_for_friends() {
     kari.end_home(our_home).await.unwrap();
     until("nothing left", || async { kari.posts(20).await.unwrap().posts.is_empty().then_some(()) }).await;
     until("nobody else", || async { emil.one_post(post.id).await.unwrap().homes.is_empty().then_some(()) }).await;
-    for hub in [hub, other, third] {
+    for hub in [hub, third] {
         hub.running.stop().await.unwrap();
     }
+    other.stop().await;
 }

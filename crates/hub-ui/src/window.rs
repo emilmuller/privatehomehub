@@ -509,6 +509,11 @@ pub fn window_buttons(window: &Window, cx: &App) -> Option<impl IntoElement + us
     controls(&[Control::Minimize, middle, Control::Close], window, cx)
 }
 
+/// The same for a window that always has the same size.
+pub fn buttons_without_maximize(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+    controls(&[Control::Minimize, Control::Close], window, cx)
+}
+
 /// The only button that a dialog has.
 pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     controls(&[Control::Close], window, cx)

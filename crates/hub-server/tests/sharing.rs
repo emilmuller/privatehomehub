@@ -28,6 +28,17 @@ use uuid::Uuid;
 const HOME: &str = "Europe/Copenhagen";
 const PHOTO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.jpg");
 
+/// What a page of another home shows here. In the tests, that home has a newer version with something new everywhere
+/// ([`hub_conformance::newer`]), so the last part says that something is missing.
+fn of_newer_home(mut look: Look) -> Look {
+    let note = look.parts.pop();
+    assert!(
+        matches!(&note, Some(Part::Text { text, .. }) if text.starts_with("Some of this can't be shown")),
+        "{note:?}"
+    );
+    look
+}
+
 async fn add_calendar(session: &Session, name: &str, audience: Audience) -> Calendar {
     fill_calendar(session, name, audience, CalendarContent::Events).await
 }
@@ -557,7 +568,7 @@ async fn a_page_the_assistant_built_is_live_in_both_homes() {
     let id = gets(kari, "Wishes").await.id;
     let page = kari.screens().await.unwrap().into_iter().find(|screen| screen.id == id).unwrap();
     assert!(page.page && page.home.as_ref().is_some_and(|home| !home.can_edit), "{page:?}");
-    let seen = kari.screen(id, &Touch::default()).await.unwrap();
+    let seen = of_newer_home(kari.screen(id, &Touch::default()).await.unwrap());
     assert_eq!((wishes(&seen), seen.parts.len()), (vec!["A kite"], 1), "{seen:?}");
     assert!(listed(&seen)[0].check.is_none());
     let tick = press(listed(&anna.screen(wish, &Touch::default()).await.unwrap())[0].check.as_ref().unwrap());
@@ -577,7 +588,7 @@ async fn a_page_the_assistant_built_is_live_in_both_homes() {
     assert_eq!(why(kari.screen(id, &add("")).await), "What is it?");
     let done = kari.screen(id, &add("A boat")).await.unwrap();
     assert_eq!(done.say.as_deref(), Some("Kari added A boat"));
-    assert_eq!(kari.screen(id, &tick).await.unwrap().parts.len(), 1);
+    assert_eq!(of_newer_home(kari.screen(id, &tick).await.unwrap()).parts.len(), 1);
     let here = anna.screen(wish, &Touch::default()).await.unwrap();
     assert_eq!((wishes(&here), listed(&here)[0].checked), (vec!["A kite", "A drum", "A boat"], Some(true)));
 
@@ -601,7 +612,7 @@ async fn a_page_that_shows_more_waits_for_a_new_yes() {
     emil.screen(wish, &add("A kite")).await.unwrap();
     emil.share_with_home(SCREENS, &wish.to_string(), *kari_home, Access::Edit).await.unwrap();
     let id = gets(kari, "Wishes").await.id;
-    let look = async || kari.screen(id, &Touch::default()).await.unwrap();
+    let look = async || of_newer_home(kari.screen(id, &Touch::default()).await.unwrap());
     let waits = |look: &Look| matches!(&look.parts[..], [Part::Empty { button: None, .. }]);
     assert_eq!(wishes(&look().await), ["A kite"]);
 
@@ -609,7 +620,7 @@ async fn a_page_that_shows_more_waits_for_a_new_yes() {
     build(hub, wish, &format!("{plain}, list(sql`select name from entities where kind = 'person'`.map(p => p.name))"))
         .await;
     assert!(waits(&look().await));
-    assert!(waits(&kari.screen(id, &add("A drum")).await.unwrap()), "nothing can be done there either");
+    assert!(waits(&of_newer_home(kari.screen(id, &add("A drum")).await.unwrap())), "nothing can be done there either");
     let sharing = emil.sharing(SCREENS, &wish.to_string()).await.unwrap();
     assert!(sharing.with[0].shows_more);
     emil.share_with_home(SCREENS, &wish.to_string(), *kari_home, Access::Edit).await.unwrap();
@@ -665,7 +676,7 @@ async fn details_about_people_never_leave_the_home() {
     build(hub, wish, plain).await;
     share().await.unwrap();
     let id = gets(kari, "Wishes").await.id;
-    let look = async || kari.screen(id, &Touch::default()).await;
+    let look = async || kari.screen(id, &Touch::default()).await.map(of_newer_home);
     assert_eq!(look().await.unwrap().parts.len(), 1);
     build(hub, wish, &format!("{plain}, list(sql(['select value from fac' + 'ts']).map(f => f.value))")).await;
     for _ in 0..2 {
@@ -727,7 +738,8 @@ async fn people_read_what_went_to_another_home() {
         (connected.by, connected.reason.as_deref()),
         (By::Hub, Some("Someone there accepted an invitation from Emil Müller"))
     );
-    assert_eq!(sent(&connected), [(name, "The name of this home and its address on the internet")]);
+    let introduction = "The name of this home, its address on the internet, and the version and features of its hub";
+    assert_eq!(sent(&connected), [(name, introduction)]);
     let connected = reads(kari, &format!("Connected with {ours}")).await;
     assert_eq!((connected.by, who(&connected)), (By::Person, Some("Kari")));
 
