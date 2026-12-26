@@ -1,6 +1,6 @@
 //! What the AI keeps doing for whoever is signed in: a field to write it down in their own words, and what came of it.
 
-mod words;
+pub(crate) mod words;
 
 use std::collections::HashMap;
 
@@ -556,11 +556,7 @@ impl Tasks {
         let (id, number) = (run.conversation, run.conversation.as_u64_pair().1);
         let is_working = run.state == ConversationState::Working;
         let summary = if is_working { "Working…" } else { run.summary.as_str() };
-        let changes = match run.did.len() {
-            0 => String::new(),
-            1 => " · 1 change".into(),
-            count => format!(" · {count} changes"),
-        };
+        let changes = words::changes(run).map(|changes| format!(" · {changes}")).unwrap_or_default();
         let undone = if run.undone { " · Undone" } else { "" };
         let undo = run.can_undo.then(|| {
             let undo = Button::new(("undo", number), "Undo").icon(Icon::Undo).small();

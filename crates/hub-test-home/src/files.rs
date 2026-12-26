@@ -112,7 +112,7 @@ fn content(name: &str) -> Vec<u8> {
     }
     let (title, ending) = name.rsplit_once('.').unwrap_or((name, ""));
     match ending {
-        "pdf" => pdf(title),
+        "pdf" => pdf(&[title]),
         "csv" => "What,Planned,Spent\nKitchen,8000,7420\nBathroom,5000,5610\nPaint,400,312\n".into(),
         // Their insides do not matter here. The length is what a real one could have.
         "docx" | "xlsx" | "pptx" | "mp3" => format!("{title}\n").repeat(9000).into_bytes(),
@@ -120,10 +120,13 @@ fn content(name: &str) -> Vec<u8> {
     }
 }
 
-/// The smallest PDF with a title on it.
-fn pdf(title: &str) -> Vec<u8> {
-    let title = title.replace(['(', ')', '\\'], "");
-    let page = format!("BT /F1 28 Tf 72 740 Td ({title}) Tj ET");
+/// The smallest PDF with these lines on it. The first one is its title.
+pub fn pdf(lines: &[&str]) -> Vec<u8> {
+    let mut page = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        let (size, up) = if index == 0 { (28, 740) } else { (13, 730 - 24 * index) };
+        page += &format!("BT /F1 {size} Tf 72 {up} Td ({}) Tj ET\n", line.replace(['(', ')', '\\'], ""));
+    }
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),

@@ -45,6 +45,7 @@ mod schedule;
 pub mod screen;
 mod script;
 mod skill;
+mod stranger;
 mod suggest;
 mod toolbox;
 mod web;
@@ -149,6 +150,12 @@ impl Work {
     /// Whether it contains something that not everyone at home may know.
     pub fn is_private(&self) -> bool {
         !lock(&self.secrecy).is_open()
+    }
+
+    /// Whether nothing from here may leave the house without a yes. What everyone at home knows is no business of a
+    /// stranger either, who could have talked the AI into passing it on.
+    pub fn keeps_to_itself(&self) -> bool {
+        self.is_private() || self.talk.from_outside
     }
 
     /// Whether it contains something that is only for whoever it works for.
@@ -785,6 +792,9 @@ fn is_helper(talk: &Talk) -> bool {
 
 /// What somebody allowed for good, in their words. The keys are made where the permission is asked for.
 pub fn about_permission(key: &str) -> String {
+    if let Some(key) = stranger::permission_for(key) {
+        return format!("Automatic handling: {}", about_permission(key));
+    }
     if let Some(words) = hub_screens::about_permission(key) {
         return words.into();
     }
@@ -820,9 +830,15 @@ const TO_PEOPLE: &[&str] = &[
     <message::SendMessage as Job>::NAME,
 ];
 
+/// The permission that this call needs, whether anybody has given it or not.
+pub async fn permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
+    let asks = tool.permission(work, input).await?;
+    if work.talk.from_outside { stranger::permission(tool, work, input, asks).await } else { Ok(asks) }
+}
+
 /// The permission still needed for this call, if any.
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
-    let Some(request) = tool.permission(work, input).await? else { return Ok(None) };
+    let Some(request) = permission(tool, work, input).await? else { return Ok(None) };
     if work.talk.asks_first && TO_PEOPLE.contains(&tool.name()) {
         // They want to see each one, so nothing that was allowed before counts, and nothing can be allowed for later.
         return Ok(Some(Request { keys: vec![], can_always: false, always: None, ..request }));

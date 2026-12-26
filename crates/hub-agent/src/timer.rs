@@ -115,6 +115,7 @@ impl Row {
             instructions: &self.instructions,
             model: self.model.as_deref(),
             secrecy: self.secrecy(),
+            thing: None,
         }
     }
 }
@@ -144,7 +145,8 @@ impl From<Row> for Schedule {
     }
 }
 
-/// All schedules, and who may know what is in their text.
+/// All schedules, and who may know what is in their text. What takes care of something that comes in is not one of them,
+/// see [`crate::handling`].
 pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, Secrecy)>> {
     let rows: Vec<Row> = sqlx::query_as(
         "select s.*, (
@@ -153,7 +155,7 @@ pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, Secrecy)>> {
                  on e.conversation_id = c.id and e.kind = 'ai' and e.created_at > now() - interval '30 days'
              where s.own and (c.schedule_id = s.id or c.id = s.conversation_id)
          ) as dollars
-         from schedules s order by s.next_at nulls last, s.id",
+         from schedules s where s.source is null order by s.next_at nulls last, s.id",
     )
     .fetch_all(&account.books.pool)
     .await?;
@@ -172,7 +174,7 @@ pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, Secrecy)>> {
 
 /// One of them, without what it did.
 pub async fn one(account: &Account, id: Uuid) -> sqlx::Result<Option<Schedule>> {
-    let row = sqlx::query_as::<_, Row>("select * from schedules where id = $1").bind(id);
+    let row = sqlx::query_as::<_, Row>("select * from schedules where id = $1 and source is null").bind(id);
     Ok(row.fetch_optional(&account.books.pool).await?.map(Schedule::from))
 }
 
@@ -181,11 +183,12 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     let pool = &account.books.pool;
     let time_zone = account.time_zone().await?;
     let next = first(&new.when, new.watches.is_some(), &time_zone)?;
-    let count: i64 = sqlx::query_scalar("select count(*) from schedules where enabled").fetch_one(pool).await?;
+    let count: i64 =
+        sqlx::query_scalar("select count(*) from schedules where enabled and source is null").fetch_one(pool).await?;
     ensure!(count < MOST_SCHEDULES, "There are already {count} tasks. Delete some first");
     // What was for once and is long over.
     sqlx::query(
-        "delete from schedules where not enabled and rule::jsonb ? 'once' and last_at < now() - interval '30 days'",
+        "delete from schedules where not enabled and source is null and rule::jsonb ? 'once' and last_at < now() - interval '30 days'",
     )
     .execute(pool)
     .await?;
@@ -206,8 +209,9 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     };
     let row: Row = sqlx::query_as(
         "insert into schedules (conversation_id, title, instructions, rule, watches, seen, time_zone, private, next_at,
-             about, model, own, asks_first, groups, asked_in)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning *",
+             about, model, own, asks_first, groups, asked_in, from_outside)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+             exists (select from conversations where id = $15 and from_outside)) returning *",
     )
     .bind(conversation)
     .bind(&new.title)
@@ -239,8 +243,10 @@ pub async fn change(
     rework: Option<Rework>,
 ) -> anyhow::Result<Schedule> {
     let pool = &account.books.pool;
-    let row: Option<Row> =
-        sqlx::query_as("select * from schedules where id = $1").bind(id).fetch_optional(pool).await?;
+    let row: Option<Row> = sqlx::query_as("select * from schedules where id = $1 and source is null")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     let row = row.context("There is no such schedule")?;
     let is_by_the_ai = rework.is_some();
     let rework = rework.unwrap_or_default();
@@ -322,10 +328,11 @@ pub async fn give_away(
 }
 
 pub async fn remove(account: &Account, id: Uuid) -> sqlx::Result<bool> {
-    let title: Option<String> = sqlx::query_scalar("delete from schedules where id = $1 returning title")
-        .bind(id)
-        .fetch_optional(&account.books.pool)
-        .await?;
+    let title: Option<String> =
+        sqlx::query_scalar("delete from schedules where id = $1 and source is null returning title")
+            .bind(id)
+            .fetch_optional(&account.books.pool)
+            .await?;
     account.schedules_changed();
     if let Some(title) = &title {
         gone(TASKS, id, ("scheduled_task", title), Some(account.audience()));
