@@ -41,3 +41,4 @@
 23:33:45 did 37-start.ps1: 0 after 208 s
 23:34:31 did 38-app.ps1: 0 after 43 s
 23:35:16 did 39-names.ps1: 0 after 33 s
+23:35:37 did 40-customize.ps1: 0 after 18 s
