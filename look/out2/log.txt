@@ -5,3 +5,4 @@
 20:45:00 did 1-start.ps1: 0
 20:45:39 did 2-app.ps1: 0
 20:45:47 did 3-flush.sh: 0
+20:46:27 did 4-list.ps1: 0

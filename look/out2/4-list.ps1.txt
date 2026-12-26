@@ -1,0 +1,80 @@
+begin 1548,746,180,172
+--- open
+5596 1920x48 at 0,1032 [Shell_TrayWnd] 
+11224 656x748 at 632,117 [GpuiFast::Window] Test copy: Private Home Hub
+5620 420x192 at 589,449 [#32770] System Properties
+5596 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1460 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+1460 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+11224 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11224 362x172 at 1548,200 [GpuiFast::Window] Weather
+11224 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11224 362x172 at 1548,564 [GpuiFast::Window] For you
+11224 180x172 at 1730,746 [GpuiFast::Window] Wall
+11224 180x172 at 1548,746 [GpuiFast::Window] Shopping   <- in front
+5596 1920x1080 at 0,0 [Progman] Program Manager
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\Oat drink' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do2\4-list.ps1:6 char:1
++ Type "Oat drink"; Shot 4-typed; Type "{ENTER}"; Wait 1.5; Type "Apple ...
++ ~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...mehub\Oat drink:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ENTER}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do2\4-list.ps1:6 char:33
++ Type "Oat drink"; Shot 4-typed; Type "{ENTER}"; Wait 1.5; Type "Apple ...
++                                 ~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...homehub\{ENTER}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\Apples{ENTER}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do2\4-list.ps1:6 char:59
++ ...  Shot 4-typed; Type "{ENTER}"; Wait 1.5; Type "Apples{ENTER}"; Wait 1 ...
++                                              ~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...b\Apples{ENTER}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\Bananas and pears' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do2\4-list.ps1:8 char:1
++ Type "Bananas and pears"; [Win]::Down($s[0] + 60, $s[1] + 137); [Win] ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...nanas and pears:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+after a selection 1548,746,180,172
+after Alt+F4 1548,746,180,172
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{DEL}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do2\4-list.ps1:10 char:26
++ [Win]::Keys(0x11, 0x41); Type "{DEL}"; Wait 0.3
++                          ~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\{DEL}:String) [Get-Content], ItemNot 
+   FoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+--- left
+5596 1920x48 at 0,1032 [Shell_TrayWnd] 
+11224 656x748 at 632,117 [GpuiFast::Window] Test copy: Private Home Hub   <- in front
+5620 420x192 at 589,449 [#32770] System Properties
+5596 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1460 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+1460 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+11224 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11224 362x172 at 1548,200 [GpuiFast::Window] Weather
+11224 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11224 362x172 at 1548,564 [GpuiFast::Window] For you
+11224 180x172 at 1730,746 [GpuiFast::Window] Wall
+11224 180x172 at 1548,746 [GpuiFast::Window] Shopping
+5596 1920x1080 at 0,0 [Progman] Program Manager
+after a drag 1148,850,180,172
+[2m2026-12-26T20:45:10.784766Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-26T20:45:10.985204Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-26T20:45:11.778884Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:11.835092Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
+[2m2026-12-26T20:45:12.368620Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:13.682917Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:32.563420Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T20:45:35.105309Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
