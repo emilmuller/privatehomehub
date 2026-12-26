@@ -1,8 +1,7 @@
 //! The look and feel of the desktop apps.
 //!
-//! The app is at home on the system it runs on: its font, its corners and its window buttons come from there. Its colours
-//! come from the theme that somebody chose, see [`wear`]. A plain one takes them from the system as well, together with the
-//! material behind its windows.
+//! The app is at home on the system it runs on: its font, its corners and its window buttons come from there. Whether
+//! it is light or dark, its accent color and the material behind its windows come from there as well.
 //!
 //! - What each colour means is written down in [`Colors`]. Pages never make up their own.
 //! - Colours, sizes and fonts come from `cx.style()`. Text gets them with [`StyledText`].
@@ -18,6 +17,7 @@
 //! `macos` or `gnome` shows how it looks on another system.
 
 mod ambience;
+mod apart;
 mod arranged;
 mod assistant_icon;
 mod busy;
@@ -77,7 +77,6 @@ mod people;
 mod picture;
 mod pull;
 mod region;
-mod scene;
 mod scroll;
 mod search;
 mod settle;
@@ -92,7 +91,6 @@ mod system;
 mod taskbar;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such a taskbar"))]
 mod taskbar_field;
-mod theme_preview;
 mod tick;
 mod travel;
 mod turn;
@@ -102,6 +100,7 @@ mod window_glass;
 mod window_icon;
 
 pub use ambience::screen_about;
+pub use apart::{Alone, Apart, Does, alone, apart};
 pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
@@ -165,7 +164,7 @@ pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, main_row, on_photo, over_photo};
 pub use order::{Branch, Order, branches, in_order};
-pub use outside::{Backdrop, Place, Scene, Sky, Weather};
+pub use outside::{Backdrop, Place, Scene, Sky, Weather, expect_earth};
 pub use page::{PAGE_WIDTH, heading, note_width, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
@@ -178,7 +177,6 @@ pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_s
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
-pub use scene::expect_scene;
 pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
 pub use settle::{Settles, Settling, settling};
@@ -190,8 +188,7 @@ pub use smooth::{JustClosed, Smooth, smooth};
 pub use spring::{Spring, Springs};
 pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
-    TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather,
-    small_letters, wear, wide, worn,
+    TextSize, font_for_pictures, high, home_place, outlook, pt, set_night, set_place, set_weather, small_letters, wide,
 };
 pub use system::lets_through;
 pub use taskbar::{
@@ -199,7 +196,6 @@ pub use taskbar::{
     set_taskbar_marks, set_taskbar_tasks,
 };
 pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
-pub use theme_preview::ThemePreview;
 pub use tick::Tick;
 pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
@@ -209,7 +205,7 @@ pub use window::{
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
     see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
 };
-pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in, window_line};
+pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
 pub use window_icon::{IconFile, icon_png, keep_icon_file, set_window_face, set_window_icon};
 
 use gpui_kit::App;

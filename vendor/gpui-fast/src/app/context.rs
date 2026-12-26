@@ -214,6 +214,7 @@ impl<'a, T: 'static> Context<'a, T> {
     }
 
     /// Tell GPUI that this entity has changed and observers of it should be notified.
+    #[track_caller]
     pub fn notify(&mut self) {
         self.app.notify(self.entity_state.entity_id);
     }
@@ -258,8 +259,9 @@ impl<'a, T: 'static> Context<'a, T> {
         f: impl Fn(&mut T, E, &mut Window, &mut Context<T>) -> R + 'static,
     ) -> impl Fn(E, &mut Window, &mut App) -> R + 'static {
         let view = self.entity();
+        // It is called to draw something, such as the rows of a list, and that isn't a change.
         move |e: E, window: &mut Window, cx: &mut App| {
-            view.update(cx, |view, cx| f(view, e, window, cx))
+            view.draw(cx, |view, cx| f(view, e, window, cx))
         }
     }
 

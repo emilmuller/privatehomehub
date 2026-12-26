@@ -1,10 +1,19 @@
 //! How long the pictures of each window take while something moves in it.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap},
+    time::Duration,
+};
 
 use gpui_kit::{
-    App,
-    profiler::{DrawPhases, FrameEvent, FrameTiming, FrameTimingCollector, PresentTiming, set_trace_enabled},
+    App, Built, SharedString,
+    profiler::{
+        DrawPhases, FrameTiming, PresentTiming, ViewTiming,
+        journal::{DrainedEntries, ForegroundEvent, ForegroundJournalEntry, IntervalBoundary},
+        set_trace_enabled,
+    },
+    take_built,
 };
 
 use super::mark;
@@ -13,17 +22,24 @@ use crate::effects::lately;
 const OFTEN: Duration = Duration::from_secs(1);
 /// With fewer in that time, nothing moves.
 const MOVES: usize = 12;
+/// So many of the views are named that a window spends its time on.
+const MOST: usize = 3;
+/// A view that is built fewer times than this in a second is not worth a line.
+const OFTEN_BUILT: usize = 6;
 
 /// What one window drew in a second.
 #[derive(Default)]
 struct Drawn {
     frames: Vec<FrameTiming>,
     presents: Vec<PresentTiming>,
+    /// How long it worked on each view, without those inside it, and in how many pictures. What takes less than half a
+    /// millisecond isn't in there.
+    views: BTreeMap<&'static str, (Duration, usize)>,
 }
 
 pub(super) fn watch(cx: &App) {
     set_trace_enabled(true);
-    let mut collector = FrameTimingCollector::new();
+    let mut collector = cx.foreground_journal().collector();
     #[cfg(windows)]
     let mut compositor = super::compositor::Compositor::find();
     cx.spawn(async move |cx| {
@@ -33,21 +49,17 @@ pub(super) fn watch(cx: &App) {
             let shown = compositor.as_mut().and_then(super::compositor::Compositor::shown);
             #[cfg(not(windows))]
             let shown = None::<(u32, u32)>;
-            let mut windows = BTreeMap::<u64, Drawn>::new();
-            for event in collector.collect_unseen() {
-                match event {
-                    FrameEvent::Draw(frame) => windows.entry(frame.window_id.as_u64()).or_default().frames.push(frame),
-                    FrameEvent::Present(present) => {
-                        windows.entry(present.window_id.as_u64()).or_default().presents.push(present);
-                    }
-                }
-            }
+            let mut windows = by_window(collector.collect_unseen());
+            let built = take_built();
             windows.retain(|_, drawn| drawn.frames.len() >= MOVES);
             if windows.is_empty() {
                 continue;
             }
             for (window, drawn) in &windows {
                 mark(&format!("window {window} moves: {}", drawn.in_words()));
+            }
+            for (built, times) in &most_built(built) {
+                mark(&format!("built {} {times} times: {}", built.0, built.1));
             }
             if let Some((took, budget)) = cx.update(|cx| lately(cx)) {
                 mark(&format!("the graphics card works {} ms on each, and may {} ms", in_ms(took), in_ms(budget)));
@@ -58,6 +70,48 @@ pub(super) fn watch(cx: &App) {
         }
     })
     .detach();
+}
+
+/// The views that were built most often instead of being taken from the last picture, each with the most frequent reason.
+fn most_built(all: Vec<Built>) -> Vec<((&'static str, SharedString), usize)> {
+    let mut times = HashMap::<_, usize>::new();
+    for Built { view, why } in all {
+        *times.entry((view, why)).or_default() += 1;
+    }
+    let mut most: Vec<_> = times.into_iter().filter(|(_, times)| *times >= OFTEN_BUILT).collect();
+    most.sort_by_key(|(_, times)| Reverse(*times));
+    most.truncate(2 * MOST);
+    most
+}
+
+fn by_window(entries: DrainedEntries) -> BTreeMap<u64, Drawn> {
+    let mut windows = BTreeMap::<u64, Drawn>::new();
+    // Views are written down before the picture that they are in.
+    let mut views = Vec::<ViewTiming>::new();
+    for entry in entries.entries {
+        match entry {
+            ForegroundJournalEntry::Event(ForegroundEvent::View(view)) => views.push(view),
+            ForegroundJournalEntry::Event(ForegroundEvent::Draw(frame)) => {
+                let drawn = windows.entry(frame.window_id.as_u64()).or_default();
+                drawn.frames.push(frame);
+                let mut in_this = BTreeMap::<_, Duration>::new();
+                for view in views.drain(..) {
+                    *in_this.entry(view.name).or_default() += view.self_duration;
+                }
+                for (name, took) in in_this {
+                    let (whole, pictures) = drawn.views.entry(name).or_default();
+                    *whole += took;
+                    *pictures += 1;
+                }
+            }
+            ForegroundJournalEntry::Boundary(IntervalBoundary::Presented(shown)) => {
+                let present = shown.presentation;
+                windows.entry(present.window_id.as_u64()).or_default().presents.push(present);
+            }
+            _ => {}
+        }
+    }
+    windows
 }
 
 impl Drawn {
@@ -71,14 +125,25 @@ impl Drawn {
         let late = self.frames.iter().filter(|frame| frame.draw_duration() > budget).count();
         format!(
             "{} pictures, {whole} ms each, {late} of them longer than {} ms (layout {}, prepaint {}, paint {}), {bringing} \
-             ms to the screen, {} ms from one to the next",
+             ms to the screen, {} ms from one to the next{}",
             self.frames.len(),
             in_ms(budget),
             part(|phases| phases.request_layout),
             part(|phases| phases.prepaint),
             part(|phases| phases.paint),
             spread(between),
+            self.most(),
         )
+    }
+
+    /// The views that took the longest in all.
+    fn most(&self) -> String {
+        let mut views: Vec<_> = self.views.iter().collect();
+        views.sort_by_key(|(_, (took, _))| Reverse(*took));
+        let in_words = |(name, (took, pictures)): &(&&str, &(Duration, usize))| {
+            format!("\n  {} ms for {name}, in {pictures} pictures", in_ms(*took / *pictures as u32))
+        };
+        views.iter().take(MOST).map(in_words).collect()
     }
 }
 

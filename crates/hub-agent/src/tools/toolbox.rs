@@ -138,7 +138,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "app",
-        about: "the app itself: pages, Home, themes, your name, notices, backups, signed-in devices",
+        about: "the app itself: pages, Home, your name, notices, backups, signed-in devices",
         tools: &[of(deeds::APP)],
         guides: &[],
         kinds: &[],

@@ -33,7 +33,7 @@ use hub_client::{
 use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
-    Notice, Picked, Scrolls, Side, StyledText, Tone, Toolbar, Tools, begin_lasso, chosen_bar, give_up_lasso, high,
+    Notice, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, give_up_lasso, high,
     is_searching, lasso, list_room, motion::Rise, on_scrolled, open_menu, page_width, progress_ring, pt, screen, side,
     side_icon, side_item, side_title, smooth, switch, with_list,
 };
@@ -42,7 +42,7 @@ use uuid::Uuid;
 
 use self::front::RING;
 use crate::{
-    cover::{follow, portrait},
+    cover::{portrait, with_missing},
     files::as_photo,
     library::Library,
     on_home::{self, show_on_home},
@@ -215,7 +215,7 @@ pub struct Photos {
 
 impl Photos {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let pictures = follow(cx);
+        let pictures = with_missing(cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Try “dog in the snow”"));
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.search_soon(cx),
@@ -929,7 +929,7 @@ impl Photos {
     }
 
     /// The places to go: everything over time, everybody, and the albums.
-    fn places(&self, window: &Window, cx: &mut Context<Self>) -> Side {
+    fn places(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let here = self.selected();
         let mut rows: Vec<(Showing, SharedString)> = Vec::new();
         let mut item =
@@ -1009,7 +1009,7 @@ impl Photos {
                 .pb(px(12.))
                 .children(items),
         );
-        side("photo-places-list", Edge::Left, 208., content, cx)
+        content.into_any_element()
     }
 
     /// Leads to the albums of a home that are not in the list, if there are any.
@@ -1127,14 +1127,14 @@ impl Photos {
         self.album(id).filter(|album| album.home.as_ref().is_some_and(|home| home.can_edit)).map(|album| album.id)
     }
 
-    /// The name of the place, and what is there.
     /// Why some photos of this album don't come.
-    fn unavailable(&self, cx: &App) -> Option<String> {
+    fn unavailable(&self, cx: &mut App) -> Option<String> {
         let Showing::Album(id) = self.showing else { return None };
         let home = self.album(id)?.home.as_ref()?;
         unavailable(self.shown.as_ref()?, &home.name, &self.pictures, cx)
     }
 
+    /// The name of the place, and what is there.
     fn heading(&self, cx: &App) -> (SharedString, SharedString) {
         let count = self.shown.as_ref().map_or_else(SharedString::default, |shown| photos(shown.len() as u64));
         match &self.showing {
@@ -1505,6 +1505,28 @@ impl Photos {
                 div().flex().justify_center().pt(px(120.)).child(ring).into_any_element()
             }
         }
+    }
+
+    /// The wall, and what lies over it.
+    fn photos(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let content = self.content(width, window, cx);
+        let wall = div()
+            .id("wall")
+            .size_full()
+            .scrolls()
+            .track_scroll(&self.scroll)
+            .bar(!self.has_years())
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                if event.modifiers.secondary(cx) {
+                    let up = event.delta.pixel_delta(px(20.)).y > px(0.);
+                    this.resize_rows(if up { 1 } else { -1 }, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
+            .child(content);
+        let over = div().relative().flex_1().min_h_0().child(wall);
+        over.children(lasso(self.lasso.as_ref(), cx)).children(self.rail(cx))
     }
 
     fn content(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1923,8 +1945,14 @@ impl Lassoed for Photos {
 impl Render for Photos {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let room = page_width(window, cx) - px(list_room("photo-places-list", 208., window, cx));
-        let width = room.as_f32();
-        let content = self.content(width, window, cx);
+        // The photos are drawn anew for each step of the wheel, and nothing around them has to be.
+        let photos = apart("photos", room.as_f32(), window, cx, |this, width, window, cx| {
+            this.photos(*width, window, cx).into_any_element()
+        });
+        let toolbar = apart("toolbar", room, window, cx, |this, room, window, cx| {
+            this.toolbar(*room, window, cx).into_any_element()
+        });
+        let places = apart("places", (), window, cx, |this, (), window, cx| this.places(window, cx));
         let page = div()
             .id("photos-page")
             .relative()
@@ -1963,37 +1991,12 @@ impl Render for Photos {
                     }),
                 ),
             )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("wall")
-                            .size_full()
-                            .scrolls()
-                            .track_scroll(&self.scroll)
-                            .bar(!self.has_years())
-                            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                                if event.modifiers.secondary(cx) {
-                                    let up = event.delta.pixel_delta(px(20.)).y > px(0.);
-                                    this.resize_rows(if up { 1 } else { -1 }, cx);
-                                    cx.stop_propagation();
-                                }
-                            }))
-                            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
-                            .child(content),
-                    )
-                    .children(lasso(self.lasso.as_ref(), cx))
-                    .children(self.rail(cx)),
-            )
+            .child(photos)
             .children(self.actions(window, cx));
         let page = page.child(self.uploads.clone()).children(self.viewer.clone());
         let page = drop_zone(page, self.uploads.clone(), None, true, cx);
-        let screen = screen(self.toolbar(room, window, cx), page, cx);
-        let places = self.places(window, cx);
-        with_list(places, screen, AfterClick::Goes, window, cx)
+        let places = side("photo-places-list", Edge::Left, 208., places, cx);
+        with_list(places, screen(toolbar, page, cx), AfterClick::Goes, window, cx)
     }
 }
 

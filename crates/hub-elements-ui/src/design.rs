@@ -195,8 +195,8 @@ impl Artist<'_, '_, '_, '_> {
             let stops = self.scheme.stops(fill, &around.on);
             this = this.child(self.measured(path));
             if let Some(room) = self.size_of(path) {
-                let image = self.picture(&format!("{path} back"), picture::filled(fill, &stops, room), room);
-                this = this.children(image.map(|image| picture::shown(image, self.corners(look.radius))));
+                let image = self.picture(&format!("{path} back"), picture::filled(fill, &stops, room), &[], room);
+                this = this.children(image.map(|(image, _)| picture::shown(image, self.corners(look.radius))));
             }
         }
         this = self.placed(this, node, &look, around, path);
@@ -650,10 +650,11 @@ impl Artist<'_, '_, '_, '_> {
         &mut self,
         path: &str,
         svg: String,
+        ids: &[&str],
         room: Size<Pixels>,
-    ) -> Option<std::sync::Arc<gpui_kit::RenderImage>> {
+    ) -> Option<(std::sync::Arc<gpui_kit::RenderImage>, picture::Places)> {
         let (round, scale) = (self.state.round, self.draw.window.scale_factor());
-        self.state.pictures.get((&self.design, path), svg, room, scale, round, self.draw.cx)
+        self.state.pictures.get((&self.design, path), svg, ids, room, scale, round, self.draw.cx)
     }
 
     /// How many columns fit, each at least this wide.

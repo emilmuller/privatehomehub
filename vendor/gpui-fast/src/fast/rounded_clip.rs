@@ -307,6 +307,7 @@ mod tests {
         Quad {
             bounds,
             content_mask: crate::ContentMask { bounds },
+            background: crate::black().into(),
             ..Default::default()
         }
     }

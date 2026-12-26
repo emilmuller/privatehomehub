@@ -33,7 +33,7 @@ fn usual() -> Table {
         offer(HomeKind::Weather, Worth::Useful, &[Small, Medium, Large]),
         offer(HomeKind::House, Worth::Little, &[Small]),
         offer(HomeKind::Photo, Worth::Usual, &[Background, Medium]),
-        offer(HomeKind::Theme, Worth::Little, &[Background]),
+        offer(HomeKind::Earth, Worth::Little, &[Background]),
     ])
 }
 
@@ -66,7 +66,7 @@ fn rules_show_what_is_worth_a_look() {
     // The house has nothing to say, and there is enough without it.
     let right = [("Day", Large), ("Weather", Small), ("Upcoming", Medium), ("Photo", Background)];
     assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
-    assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["House", "Theme"]);
+    assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["House", "Earth"]);
 }
 
 #[test]
@@ -78,14 +78,14 @@ fn there_is_always_something_in_the_background() {
     assert_eq!(behind(&table), ("Photo".into(), Background));
     // What was there before stays, if it is worth the same.
     table.offers[5].worth = Worth::Usual;
-    table.last.picks = vec![pick("theme", Background)];
-    assert_eq!(behind(&table), ("Theme".into(), Background));
+    table.last.picks = vec![pick("earth", Background)];
+    assert_eq!(behind(&table), ("Earth".into(), Background));
     // Somebody never wants to see the photo, or none of them.
     let never = Wish { show: Some(false) };
     table.last.picks.clear();
     table.wishes = HashMap::from([("photo".into(), never)]);
-    assert_eq!(behind(&table), ("Theme".into(), Background));
-    table.wishes = ["photo", "theme"].map(|name| (name.into(), never)).into();
+    assert_eq!(behind(&table), ("Earth".into(), Background));
+    table.wishes = ["photo", "earth"].map(|name| (name.into(), never)).into();
     assert_eq!(behind(&table), ("House".into(), Small));
 }
 
@@ -151,15 +151,15 @@ fn what_is_urgent_is_there_whatever_was_chosen() {
 #[test]
 fn what_somebody_always_or_never_wants_counts_more() {
     let mut table = usual();
-    let wishes = [("house", true), ("weather", false), ("theme", true)];
+    let wishes = [("house", true), ("weather", false), ("earth", true)];
     table.wishes = wishes.map(|(name, show)| (name.into(), Wish { show: Some(show) })).into();
     let chosen = [pick("day", Large), pick("weather", Small), pick("upcoming", Large), pick("photo", Background)];
     let (things, others) = table.settle(&chosen);
-    let right = [("Day", Large), ("Upcoming", Large), ("House", Small), ("Theme", Background)];
+    let right = [("Day", Large), ("Upcoming", Large), ("House", Small), ("Earth", Background)];
     assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
     assert_eq!(things[0].by, ChosenBy::Assistant);
     assert_eq!(things[2].by, ChosenBy::Person);
-    // The photo was chosen, but the theme is there already.
+    // The photo was chosen, but the earth is there already.
     assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["Weather", "Photo"]);
 }
 
@@ -218,9 +218,9 @@ fn nobody_reads_the_same_twice() {
 #[test]
 fn only_one_thing_is_in_the_background() {
     let table = usual();
-    let chosen = [pick("theme", Background), pick("photo", Background), pick("day", Large)];
+    let chosen = [pick("earth", Background), pick("photo", Background), pick("day", Large)];
     let (things, others) = table.settle(&chosen);
-    assert_eq!(names(&things), ["Day", "Theme"]);
+    assert_eq!(names(&things), ["Day", "Earth"]);
     assert!(others.iter().any(|other| other.name == "Photo"));
 }
 
@@ -228,9 +228,9 @@ fn only_one_thing_is_in_the_background() {
 fn what_somebody_chose_last_counts() {
     let at = |second: i64| Timestamp::from_second(second).unwrap();
     let mut table = usual();
-    let mut page = |photo: Option<i64>, theme: Option<i64>, wishes: &[(&str, Option<bool>, i64)]| {
+    let mut page = |photo: Option<i64>, earth: Option<i64>, wishes: &[(&str, Option<bool>, i64)]| {
         table.offers[4].chosen_at = photo.map(at);
-        table.offers[5].chosen_at = theme.map(at);
+        table.offers[5].chosen_at = earth.map(at);
         let wishes =
             wishes.iter().map(|(name, show, second)| ((*name).to_owned(), (Wish { show: *show }, at(*second))));
         table.wishes = decided(&table.offers, wishes.collect());
@@ -239,17 +239,17 @@ fn what_somebody_chose_last_counts() {
         (behind.name.clone(), behind.wish.show)
     };
     let photo = |show| ("Photo".to_owned(), show);
-    let theme = |show| ("Theme".to_owned(), show);
+    let earth = |show| ("Earth".to_owned(), show);
     assert_eq!(page(None, None, &[]), photo(None));
-    assert_eq!(page(None, Some(1), &[]), theme(Some(true)));
+    assert_eq!(page(None, Some(1), &[]), earth(Some(true)));
     assert_eq!(page(Some(2), Some(1), &[]), photo(Some(true)));
-    assert_eq!(page(None, Some(2), &[("photo", Some(true), 1)]), theme(Some(true)));
+    assert_eq!(page(None, Some(2), &[("photo", Some(true), 1)]), earth(Some(true)));
     assert_eq!(page(None, Some(2), &[("photo", Some(true), 3)]), photo(Some(true)));
     // They hid it before they chose another one.
-    assert_eq!(page(None, Some(2), &[("theme", Some(false), 1)]), theme(Some(true)));
-    assert_eq!(page(None, Some(2), &[("theme", Some(false), 3)]), photo(None));
+    assert_eq!(page(None, Some(2), &[("earth", Some(false), 1)]), earth(Some(true)));
+    assert_eq!(page(None, Some(2), &[("earth", Some(false), 3)]), photo(None));
     // They want it to be chosen for them again.
-    assert_eq!(page(None, Some(2), &[("theme", None, 3)]), photo(None));
+    assert_eq!(page(None, Some(2), &[("earth", None, 3)]), photo(None));
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn the_assistant_is_told_what_there_is() {
          2. Upcoming (medium or small or large; as usual).\n\
          3. Weather (small or medium or large; useful today). Says: 4 degrees. Snow from 14:00\n\
          4. House (only small; little to see).\n\
-         5. Theme (only background; little to see).\n\n\
+         5. Earth (only background; little to see).\n\n\
          For the background: 5.\n\n\
          Always there, because they want it: 1.\n\n\
          What they often open at this time of the day: House.\n\n\

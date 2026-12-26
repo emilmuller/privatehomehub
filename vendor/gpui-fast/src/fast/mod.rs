@@ -28,6 +28,7 @@ pub(crate) mod em_metrics;
 pub(crate) mod global_id;
 pub(crate) mod glyph_transform;
 pub(crate) mod glyphs;
+pub(crate) mod hover_look;
 pub(crate) mod input_modality;
 pub(crate) mod interactive_text;
 pub(crate) mod interactivity;
@@ -52,10 +53,13 @@ pub(crate) mod rounded_clip_scene;
 pub(crate) mod scene;
 pub(crate) mod splice;
 pub(crate) mod stats;
+pub(crate) mod surroundings;
 pub(crate) mod text;
 pub(crate) mod text_style;
 pub(crate) mod tracked_entities;
 pub(crate) mod truncation;
+#[cfg(feature = "profiler")]
+pub mod why;
 
 #[cfg(test)]
 mod tests;

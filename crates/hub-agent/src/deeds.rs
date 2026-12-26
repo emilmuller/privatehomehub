@@ -191,8 +191,8 @@ pub const PARTS: [Part; 11] = [
     Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
     Part {
         tool: "use_app",
-        about: "the app itself: its pages, Home, themes, notices, backups and where they are signed in",
-        names: &["app", "assistant", "home", "themes", "notices", "projects", "backups", "devices", "apps"],
+        about: "the app itself: its pages, Home, notices, backups and where they are signed in",
+        names: &["app", "assistant", "home", "notices", "projects", "backups", "devices", "apps"],
     },
 ];
 
@@ -539,24 +539,6 @@ pub static DEEDS: &[Deed] = &[
         "{ kind: string, wanted: boolean }",
         "Whether the person wants to hear of a sort of notice at all. Only when they say so.",
     ),
-    // How the apps look
-    deed(
-        "themes.list",
-        "GET",
-        "/themes?time_zone",
-        Looks,
-        "",
-        "The themes to choose from, what the person chose, and when the themes of holidays take its place.",
-    ),
-    deed(
-        "themes.choose",
-        "PUT",
-        "/themes/choice",
-        Mine,
-        "{ theme: id, seasons: boolean, holidays: boolean, without: id[] }",
-        "What the person's apps look like on all their devices. `seasons` and `holidays` let the themes of the season and of \
-         holidays take the place of `theme`, except those in `without`. Keep what they did not ask to change.",
-    ),
     // Letters
     deed(
         "letters.list",
@@ -685,9 +667,9 @@ pub static DEEDS: &[Deed] = &[
         "/photos/home",
         Mine,
         "{ photo: id | null }",
-        "Keeps one photo on the person's Home and in their photo widget. With null the hub chooses another one of the best every day, as usual. \
-         Whether there is a photo at all, or the scene of their theme, or neither, is decided with home.wish for the \
-         things `photo` and `theme`.",
+        "Keeps one photo on the person's Home and in their photo widget. With null the hub chooses another one of the \
+         best every day, as usual. Whether there is a photo at all on Home, or the earth, or neither, is decided with \
+         home.wish for the things `photo` and `earth`.",
     ),
     deed(
         "home.page",

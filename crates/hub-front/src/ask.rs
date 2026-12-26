@@ -30,7 +30,7 @@ Sizes: a thing only has the sizes in its brackets. Small is narrow, with a numbe
 has the details, such as the hours of the weather or a list. Large is as wide as two others, so apart from the summary \
 choose it for one thing at most.
 
-Background: a photo or the scene of a theme fills the screen behind everything else. It makes the page a nice place to \
+Background: a photo or the earth fills the screen behind everything else. It makes the page a nice place to \
 be, also on a day with a lot to do. So whenever there is something for the background, choose the one thing that fits the \
 day best.
 

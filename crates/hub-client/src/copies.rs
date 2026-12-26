@@ -70,7 +70,6 @@ const KEPT: &[(&str, Holds)] = &[
     ("/posts", Holds::Always),
     ("/screens", Holds::Always),
     ("/search/entry", Holds::Always),
-    ("/themes", Holds::Always),
     ("/weather", Holds::Hours(12)),
     ("/wiki", Holds::Always),
 ];

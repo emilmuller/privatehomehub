@@ -47,7 +47,7 @@ impl Desktop {
         let is_in = Account::is_in(cx);
         let backdrop = cx.new(|cx| Backdrop::new(window, cx));
         // It would only be there for a moment.
-        if !look::is_scene_on_home(cx) {
+        if !look::is_earth_on_home(cx) {
             backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx));
         }
         let stage = if is_in {
@@ -58,7 +58,7 @@ impl Desktop {
             // Whoever stays signed in is inside before they would see any of it.
             cx.observe_in(&welcome, window, |this, welcome, window, cx| {
                 if !welcome.read(cx).may_walk_in() && matches!(this.stage, Stage::Welcome(_)) {
-                    this.backdrop.update(cx, |backdrop, cx| backdrop.show_scene(window, cx));
+                    this.backdrop.update(cx, |backdrop, cx| backdrop.show_earth(window, cx));
                     if desk::is_hidden(cx) {
                         cx.defer(desk::show_door);
                     }
