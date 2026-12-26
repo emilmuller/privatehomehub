@@ -13,14 +13,14 @@ use hub_client::{
     protocol::ai::{AiEvent, ConversationState, NewTask, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, StyledText, Sure, badge, go_on_with, progress_ring, region, row,
-    smooth, switch,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, StyledText, Sure, badge, edges, go_on_with, progress_ring,
+    region, row, smooth, switch,
 };
 use hub_views::tasks as words;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::edges, saved::SavedList};
+use crate::{assistant::Assistant, saved::SavedList};
 
 /// More of what a task did only shows on request.
 const AT_FIRST: usize = 4;

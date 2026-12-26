@@ -2,8 +2,8 @@
 //! did and suggested without being asked.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Pixels, Window, div, px};
-use hub_ui::{ActiveStyle, Card, Icon, Scrolls, Style, StyledText, section};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Window, div, px};
+use hub_ui::{ActiveStyle, Card, Icon, Scrolls, StyledText, section};
 use uuid::Uuid;
 
 use crate::{
@@ -67,14 +67,6 @@ impl Render for Jobs {
             ),
         )
     }
-}
-
-/// The light under the pointer has the corners of the card, where the row touches them.
-pub fn edges<E: Styled>(row: E, is_first: bool, is_last: bool, style: &Style) -> E {
-    let round = |row: E, is_there: bool, with: fn(E, Pixels) -> E| {
-        if is_there { with(row, style.metrics.card_radius) } else { row }
-    };
-    round(round(row, is_first, |row, radius| row.rounded_t(radius)), is_last, |row, radius| row.rounded_b(radius))
 }
 
 pub fn nothing(icon: Icon, title: &'static str, text: &'static str, cx: &App) -> AnyElement {

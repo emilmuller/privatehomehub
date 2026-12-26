@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     Freedom,
-    computer::{FileChange, Picture},
+    computer::{FileChange, Picture, Rules},
 };
 use crate::Bytes;
 
@@ -85,6 +85,10 @@ pub struct ComputerResult {
     pub pictures: Vec<Picture>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// What the project wants for the file that this was about, besides the rules for everything. They come every time, and
+    /// the hub knows which of them the AI has got.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rules>,
     /// Everything it saw was made in this conversation, so nothing private of the person can be in it.
     #[serde(default)]
     pub is_all_own: bool,

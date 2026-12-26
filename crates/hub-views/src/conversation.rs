@@ -1091,6 +1091,8 @@ impl Talk {
             | WaitsFor::Folder { .. }
             | WaitsFor::Preview { .. }
             | WaitsFor::TakeOver { .. }
+            | WaitsFor::Form { .. }
+            | WaitsFor::Connect { .. }
             | WaitsFor::SignIn(_) => true,
             WaitsFor::Computer { .. } => false,
         };

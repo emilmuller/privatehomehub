@@ -7,8 +7,8 @@ use hub_client::{
     protocol::accounts::{NewAccount, OpenedAccount, Part, Places, Registration, Service, SignIn},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Field, FormGroup, Icon, Kind, LineAbove, Notice, StyledText, Tone, dialog_buttons,
-    dialog_content, motion::Appears, on_off, smooth,
+    ActiveStyle, Button, CARD_EDGE, Field, FormGroup, Icon, Kind, LineAbove, Notice, StyledText, Tone,
+    come_back_to_front, dialog_buttons, dialog_content, motion::Appears, on_off, smooth,
 };
 use uuid::Uuid;
 
@@ -223,7 +223,7 @@ impl SignInForm {
                     None => this.trouble = Some("The sign-in wasn't completed. Try again.".into()),
                 }
                 // They are still in the browser.
-                window.activate_window();
+                come_back_to_front(window);
             };
             this.run(call, done, window, cx);
         };

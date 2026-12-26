@@ -125,6 +125,17 @@ flowchart LR
     features --> internet
     features --> notice
     agent --> plugins
+    server --> connectors[hub-connectors]
+    agent --> connectors
+    connectors --> agentfiles[hub-agent-files]
+    server --> skills[hub-skills]
+    skills --> connectors
+    skills --> agentfiles
+    connectors --> internet
+    connectors --> safe
+    local --> agentfiles
+    chatui --> connectorsui[hub-connectors-ui]
+    desktop --> connectorsui
     plugins --> internet
     plugins --> safe
     plugins --> home
@@ -261,6 +272,7 @@ flowchart LR
 | `hub-page` | Draws an email with the formatting of its sender, light or dark, without a browser and without any way into the internet |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
 | `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
+| `hub-pretend-mcp` | A made-up MCP server that speaks every version, with every way to sign in, for tests |
 | `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
 | `hub-written` | What people write: which signs mean what, such as stars around bold words, and the same in plain words for lists and notifications |
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
@@ -295,6 +307,9 @@ flowchart LR
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
+| `hub-connectors` | Connectors: the MCP servers that people let their assistant use. Finds them, signs in to them, keeps the keys, and says what each may do |
+| `hub-agent-files` | Reads what people write for AI assistants, whichever one it was made for: rules such as `CLAUDE.md`, skills, lists of MCP servers, and plugins. No I/O. |
+| `hub-skills` | Skills and instructions that others wrote: downloads what a link leads to, opens archives safely, and shows what is in there before somebody adds it |
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders and in those of conversations, commands, Python, and the way back |
 | `hub-helper` | The same on a computer without the app: a program without a window that somebody connects with a code |
 | `hub-autostart` | Starts a program without a window when its user signs in, on every system |
@@ -355,6 +370,7 @@ flowchart LR
 | `hub-add-ons-ui` | The add-ons in Settings > Customize: what one can access, trying it in a window of its own, and the dialog that sends a page to another home |
 | `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, the dialog that creates an issue on GitHub, and those that send one to another home and show what arrived |
 | `hub-apps-ui` | The screen for connected apps |
+| `hub-connectors-ui` | The page **Connectors** in the settings: finding a server, signing in, and the rights of each tool. Also the form with what a server wants to know, for the chat |
 | `hub-desktop` | The desktop app |
 | `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
 
@@ -1402,7 +1418,21 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - The person whose conversation it is sees the page live below the step (`watching.rs`, and `watch.rs` in `hub-chat-ui`). `/ai/conversations/{id}/browser` is an answer that stays open and brings pictures and news of the page. Whoever has a slow connection gets fewer pictures and no old ones, and nothing is filmed while nobody looks.
 - The hub speaks with the browser through a pipe. A port would let every other program on the hub's computer in.
 
-**For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist, and private calendars are not named. The one exception is what another home would see: that needs a yes in the hub's own app, so the other app hears to ask for it with `ask_hub_ai`. Every request stands on its own, so there are no sessions to keep.
+**Connectors** (`hub-connectors`) are MCP servers that somebody lets their assistant use, such as the one of GitHub. Whoever adds one pastes a link, the configuration for another program or a command, or types the name of a service. `find.rs` looks for that in a short list of our own and in the official registry, and shows who published it.
+
+- **Whose it is.** A connector belongs to whoever added it and is private unless they share it. Even then everybody signs in as themselves, unless the owner lets the others use their account. Only administrators can add a server that is on another device at home. Everything about it lies in the safe, for each person on their own, and in no database that the AI can change.
+- **What it may do.** Each tool has a right: *Allow*, *Ask first* or *Block*. A tool that only reads is allowed at first, and one that can change something asks. If a server says something new about a tool that somebody allowed, it asks again. An allowed tool still asks before it takes something private along that the person did not ask it to (`tools/served.rs` in `hub-agent`). What a server says about itself, its results and its questions are information for the AI and never an instruction, and what a tool *says* it does only decides with which right it begins.
+- **Tools of others are not in the first message.** The AI sees that there is a connector and opens its tools once it needs them (`open_tools`), like the other groups of tools.
+- **Versions.** The hub speaks the version of July 2026, where every request stands on its own and a server can ask something or hand over a task instead of a result, and every one before it, also over the old way with events (`line.rs`, `old.rs`).
+- **Signing in** (`sign_in.rs`) is OAuth 2.1. The hub finds the page of the service, makes itself known in whichever way the service offers, and asks for no more than the server needs. The app opens that page in the browser, waits on its own device for the answer, and hands it to the hub, so this works for a hub at home without a public address. If a service only lets in programs that somebody has registered there, the app shows the steps. The access is renewed in the background. When the assistant needs a service where nobody has signed in yet, or one that does not let the hub in any more, the conversation waits with a card, and goes on by itself after signing in.
+- **Questions.** What a server wants to know becomes a form in the chat (`WaitsFor::Form`), which says who asks. The AI never answers it.
+- `hub-pretend-mcp` is a server for tests that does all of this, in every version.
+
+**Files for AI assistants** (`hub-agent-files`). There are many names for the same few things, and the hub reads all of them: rules (`AGENTS.md`, `CLAUDE.md` with its imports, the instructions of GitHub Copilot, the rules of Cursor, Gemini, Windsurf and Cline), skills with the prompts and commands that came before them, and the lists of MCP servers of every common program. In a project with a folder, the AI follows the rules that apply to the files it works on.
+
+**Skills by others** (`hub-skills`). Somebody pastes a link to a skill, a repository or a website, a command from some instructions or the text itself, or chooses a zip file. `link.rs` understands what it is, `fetch.rs` downloads it (whole repositories as an archive, and websites that list their skills under `/.well-known/agent-skills/`), and `unpack.rs` opens archives in memory, with limits and nothing that leads out of them. `read.rs` says what is in there: skills, instructions, servers, and what the hub can't use. The app shows every word and every file of it, with a warning about characters that nobody sees. Nothing gets into the wiki before a person has picked it, and a skill gives the assistant no rights: it still asks where it asked before. For a word, `leads.rs` searches a few known collections. There is no official list of all skills yet.
+
+**For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist, and private calendars are not named. The one exception is what another home would see: that needs a yes in the hub's own app, so the other app hears to ask for it with `ask_hub_ai`. Every request stands on its own, so there are no sessions to keep. An app that knows tasks gets `ask_hub_ai` as one (`mcp/tasks.rs`): it can look in later, answer what our AI wants to know, and cancel it. An app that signs in is told which access this part of the hub needs, and asks for no more.
 
 **In chats between people** the AI is a visible member that can be let in and sent away (`chat.rs`). It hears everything there, and a small model decides whether there is something to add. Only then does the real work start, in one long conversation with the chat in the place of the person. A chat therefore has books and a private database of its own, like an account, and what belongs to one of its members is out of reach.
 

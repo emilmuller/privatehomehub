@@ -18,7 +18,9 @@ pub async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mut
     let seen = Seen::default();
     let answer = async move |State(seen): State<Seen>, Json(request): Json<Value>| {
         let text = request.to_string();
-        let last = request["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+        // What the hub tells the model on the side can come after the message that needs an answer.
+        let mut said = request["messages"].as_array().unwrap().iter().map(|message| message["content"].to_string());
+        let last = said.rfind(|text| !text.contains("[For you to know")).unwrap();
         let say = script(&last);
         seen.lock().unwrap().push(text);
         let piece = json!({ "title": "The bikes", "place": "home", "last": true,
