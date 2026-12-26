@@ -119,6 +119,7 @@ impl Live {
             | Act::Link(_)
             | Act::LinkOf { .. }
             | Act::Open(_)
+            | Act::Copy(_)
             | Act::Share { .. } => true,
         }
     }

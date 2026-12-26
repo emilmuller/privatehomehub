@@ -28,8 +28,8 @@ pub use rules::{
 };
 pub use shapes::is_shape;
 
-/// Whether an address only opens something to read, or a call or a mail that somebody still has to send.
+/// Whether an address only opens something to read, or a call, a mail or a text message that somebody still has to send.
 pub fn is_safe_link(address: &str) -> bool {
     let start = address.split_once(':').map_or("", |(start, _)| start);
-    ["https", "http", "mailto", "tel"].iter().any(|safe| start.eq_ignore_ascii_case(safe))
+    ["https", "http", "mailto", "tel", "sms"].iter().any(|safe| start.eq_ignore_ascii_case(safe))
 }

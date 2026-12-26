@@ -507,7 +507,8 @@ impl Harmless<'_> {
             Act::Run { action, .. } if action == USE => None,
             // What others have here is not a part of what somebody shares.
             Act::Run { at, .. } => (self.can_edit && at.is_none()).then_some(act),
-            Act::Set { .. } => Some(act),
+            // It does nothing before they put it somewhere themselves, and they see what it is.
+            Act::Set { .. } | Act::Copy(_) => Some(act),
             Act::Link(address) if !hub_design::is_safe_link(&address) => None,
             // What is in an address goes to whoever it belongs to. So people see it first.
             Act::Link(address) => Some(match self.guest {

@@ -15,7 +15,7 @@ use hub_protocol::ai::ConversationKind;
 
 use super::{
     ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, data, delegate, element, event,
-    feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, piece, places,
+    feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, places,
     plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
@@ -183,19 +183,11 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        // Called like the tool in it.
-        name: piece::SHOW,
-        about: "an answer that people can use and not only read: to see, compare, change, fill in, choose or do something",
-        tools: &[<piece::Show as Job>::NAME],
-        guides: &[],
-        kinds: &[],
-    },
-    Group {
         name: DESIGN,
-        about: "with show: build whatever no ready-made part does, as a design of your own or as a program that runs right \
-            in the conversation and can do what any app can. Save it to use it again",
+        about: "for show: everything about its parts, and how to build what none of them does, as a drawing of your own or \
+            as a program that runs right in the conversation and can do what any app can. Save it to use it again",
         tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
-        guides: &[Guide::Designing, Guide::Programming],
+        guides: &[Guide::Parts, Guide::Designing, Guide::Programming],
         kinds: &[],
     },
     Group {
