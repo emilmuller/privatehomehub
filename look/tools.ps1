@@ -32,6 +32,10 @@ public static class Win {
       var t = new StringBuilder(200); GetWindowText(h, t, 200); if (t.ToString() != title) return true;
       R r; GetWindowRect(h, out r); found = new[] { r.l, r.t, r.r - r.l, r.b - r.t }; return true; }, IntPtr.Zero);
     return found; }
+  public static int[] Front() { R r; GetWindowRect(GetForegroundWindow(), out r); return new[] { r.l, r.t, r.r - r.l, r.b - r.t }; }
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool Set(uint a, int b, IntPtr c, uint f);
+  // How large everything is: so many steps from what Windows recommends.
+  public static bool Scale(int steps) { return Set(0x9F, steps, IntPtr.Zero, 1); }
   public static string List() {
     var all = new StringBuilder(); var front = GetForegroundWindow();
     EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true;
