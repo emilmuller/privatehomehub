@@ -130,8 +130,9 @@ impl Glass {
         let through = match self.is_clear {
             true => Through::vivid(1.05),
             false => Through {
-                light: 0.42 + 0.31 * clear,
-                color: [0.95 + 0.4 * clear; 3],
+                light: 0.42 + if style.dark { 0.2 } else { 0.31 } * clear,
+                // Dark glass has less light to hold a color, so the same color would look much stronger there.
+                color: [0.95 + if style.dark { -0.15 } else { 0.4 } * clear; 3],
                 toward: if style.dark { 0.1 + 0.2 * clear } else { 1. - 0.45 * clear },
             },
         };

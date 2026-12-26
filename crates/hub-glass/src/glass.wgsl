@@ -197,7 +197,9 @@ fn calm(color: vec3f, most: f32, least: f32) -> vec3f {
     var calmed = clamp(color, vec3f(0.0), vec3f(1.0));
     let light = dot(calmed, LUMINANCE);
     if (most < 1.0) {
-        calmed *= most * settle(light / most) / max(light, 0.0001);
+        let left = most * settle(light / most) / max(light, 0.0001);
+        // A color that is only darker looks stronger than it was, so it loses some of itself as well.
+        calmed = left * mix(vec3f(light), calmed, sqrt(left));
     }
     let now = dot(calmed, LUMINANCE);
     if (least > 0.0) {

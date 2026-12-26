@@ -210,21 +210,22 @@ float3 calm(float3 color_3, float most, float least)
     float3 _e9 = calmed;
     float light_2 = dot(_e9, LUMINANCE);
     if ((most < 1.0)) {
-        float3 _e14 = calmed;
-        const float _e16 = settle((light_2 / most));
-        calmed = (_e14 * ((most * _e16) / max(light_2, 0.0001)));
+        const float _e15 = settle((light_2 / most));
+        float left = ((most * _e15) / max(light_2, 0.0001));
+        float3 _e21 = calmed;
+        calmed = (left * lerp((light_2).xxx, _e21, sqrt(left)));
     }
-    float3 _e22 = calmed;
-    float now = dot(_e22, LUMINANCE);
+    float3 _e25 = calmed;
+    float now = dot(_e25, LUMINANCE);
     if ((least > 0.0)) {
         float room = (1.0 - least);
-        const float _e32 = settle(((1.0 - now) / room));
-        float dark_1 = (room * _e32);
-        float3 _e34 = calmed;
-        calmed = ((1.0).xxx - ((((1.0).xxx - _e34) * dark_1) / (max((1.0 - now), 0.0001)).xxx));
+        const float _e35 = settle(((1.0 - now) / room));
+        float dark_1 = (room * _e35);
+        float3 _e37 = calmed;
+        calmed = ((1.0).xxx - ((((1.0).xxx - _e37) * dark_1) / (max((1.0 - now), 0.0001)).xxx));
     }
-    float3 _e48 = calmed;
-    return _e48;
+    float3 _e51 = calmed;
+    return _e51;
 }
 
 float shade(float far, float soft_by)
@@ -242,8 +243,8 @@ float grain(float2 place_6)
 
 float steep(float x)
 {
-    float left = (1.0 - clamp(x, 0.06, 1.0));
-    return (left / sqrt((1.0 - (left * left))));
+    float left_1 = (1.0 - clamp(x, 0.06, 1.0));
+    return (left_1 / sqrt((1.0 - (left_1 * left_1))));
 }
 
 float4 whole(uint index : SV_VertexID) : SV_Position
