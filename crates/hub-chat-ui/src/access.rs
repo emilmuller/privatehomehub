@@ -2,7 +2,7 @@
 //! the card behind the sign gets its facts from here.
 
 use gpui_kit::App;
-use hub_app::{AccessChip, Fact};
+use hub_app::{AccessChip, Fact, who_can_see_and_change};
 use hub_client::protocol::{Audience, projects::Project, search::Named};
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -44,4 +44,13 @@ pub fn of_project(project: &Project, cx: &mut App) -> AccessChip {
         Fact::in_the_database(),
     ];
     AccessChip::of("project-access", project.audience, "Its name, instructions and files.", facts)
+}
+
+/// Of the instructions in a project that others have as well. Nothing in one that is private, where everything is: the sign
+/// beside its name says so.
+pub fn of_instructions(project: &Project, cx: &App) -> Option<AccessChip> {
+    let of = project.audience;
+    let who = || who_can_see_and_change(of, "these instructions", cx);
+    (of != Audience::Private)
+        .then(|| AccessChip::of("project-instructions-access", of, who(), [Fact::in_the_database()]).plain())
 }

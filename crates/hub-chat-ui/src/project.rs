@@ -320,6 +320,13 @@ impl Page {
             true => details.into_any_element(),
             false => self.chats_of_project(project, cx),
         };
+        // Others have the project, but nobody else has these chats.
+        let is_shared = project.audience != Audience::Private;
+        let whose = (is_shared && !shows_details).then(|| {
+            let name = div().text_strong(&cx.style()).child("Your chats");
+            let chip = access::of_chat(None, cx);
+            div().flex().items_center().gap(px(10.)).px(px(6.)).pb(px(8.)).child(name).child(chip)
+        });
         div()
             .id("project-chats")
             .size_full()
@@ -330,7 +337,7 @@ impl Page {
             .px(PAGE_EDGE)
             .pt(px(18.))
             .pb(px(20.))
-            .child(div().w_full().max_w(px(WIDEST)).flex().flex_col().children(choice).child(content))
+            .child(div().w_full().max_w(px(WIDEST)).flex().flex_col().children(choice).children(whose).child(content))
             .into_any_element()
     }
 
