@@ -151,6 +151,16 @@ fn open(title: SharedString, ask: impl FnOnce(Session) -> Asking + 'static, wind
     open_beside(title, px(860.), make, window, cx);
 }
 
+/// How an answer begins, because several requests can have the same model and minute.
+fn beginning(output: &str) -> Option<String> {
+    const MOST: usize = 60;
+    let line = output.lines().map(str::trim).find(|line| !line.is_empty())?;
+    match line.char_indices().nth(MOST) {
+        Some((end, _)) => Some(format!("{}…", line[..end].trim_end())),
+        None => Some(line.to_owned()),
+    }
+}
+
 impl ModelInput {
     fn look_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(request) = self.requests.ready().and_then(|requests| requests.get(at)) else { return cx.notify() };
@@ -183,7 +193,11 @@ impl Render for ModelInput {
         };
         let times = requests.iter().map(|request| {
             let time = region().time(zone.to_datetime(request.at).time());
-            Picked::from(format!("{time} · {}", request.made.by.name))
+            let picked = Picked::from(format!("{time} · {}", request.made.by.name));
+            match beginning(&request.output) {
+                Some(beginning) => picked.note(beginning),
+                None => picked,
+            }
         });
         let pick = cx.entity().downgrade();
         let which = (requests.len() > 1).then(|| {
@@ -221,5 +235,17 @@ impl Render for ModelInput {
                     .map(|(.., state)| draw(state, height(self.parts.iter().map(|(_, code, _)| code), cx), cx)),
             )
             .child(div().flex().items_center().gap(px(16.)).child(made).child(copy))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_are_told_apart_by_how_the_answer_begins() {
+        assert_eq!(beginning("\n  Ideas for the weekend\nmore"), Some("Ideas for the weekend".into()));
+        assert_eq!(beginning(&"å".repeat(61)), Some("å".repeat(60) + "…"));
+        assert_eq!(beginning(" \n"), None);
     }
 }
