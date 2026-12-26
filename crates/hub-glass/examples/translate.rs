@@ -1,4 +1,4 @@
-//! Makes `glass.hlsl` for Direct3D from `glass.wgsl`, so that there is only one shader. A test says when that has to be
+//! Makes the shaders for Direct3D from those in WGSL, so that there is only one of each. A test says when that has to be
 //! done again.
 //!
 //! ```sh
@@ -9,6 +9,7 @@
 mod translated;
 
 fn main() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/glass.hlsl");
-    std::fs::write(path, translated::hlsl()).expect("the file can be written");
+    for shader in translated::SHADERS {
+        std::fs::write(shader.hlsl_path(), translated::hlsl(&shader)).expect("the file can be written");
+    }
 }

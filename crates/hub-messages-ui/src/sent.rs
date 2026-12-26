@@ -1,16 +1,18 @@
 //! The files of a chat: how they look in it, and what happens when somebody clicks one. New and old chats share it.
 
-use std::{cell::Cell, collections::HashSet, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Point, Role, SharedString, Window,
-    anchored, canvas, deferred, div, fill, point, px, size,
+    AnyElement, Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Role, SharedString, Window, canvas, div,
+    fill, point, px, size,
 };
 use hub_app::{Account, failure, online, open, words::length};
 use hub_chat_ui::bubble::{self, Side};
 use hub_client::messenger::Attachment;
-use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText, high, motion::Rise, progress_ring, progress_ring_on};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Style, StyledText, high, motion::Opener, over_window, progress_ring, progress_ring_on,
+};
 use uuid::Uuid;
 
 use crate::{photo, pictures::Pictures, voices::Voices};
@@ -19,7 +21,8 @@ pub struct Files {
     chat: Uuid,
     pictures: Entity<Pictures>,
     voices: Entity<Voices>,
-    viewing: Option<Attachment>,
+    /// With where it came from.
+    viewing: Option<(Attachment, Opener)>,
     saving: HashSet<Uuid>,
     trouble: Option<SharedString>,
 }
@@ -115,7 +118,7 @@ impl Files {
         let voicing = self.voices.read(cx).voicing(file);
         let (ink, button, on_button) = match side {
             Side::Mine => (c.on_said, c.on_said.opacity(0.18), c.on_said),
-            _ => (c.text, c.accent, c.on_accent),
+            _ => (c.text, c.accent_ground, c.on_accent),
         };
         let (chat, id) = (self.chat, number(file.id));
         let icon = if voicing.is_loading {
@@ -252,12 +255,12 @@ impl Files {
                 .rounded(round)
                 .overflow_hidden()
                 .hover(|this| this.opacity(0.92))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     if file.is_video() {
                         this.open(&file, cx);
                     } else {
-                        this.viewing = Some(file.clone());
+                        this.viewing = Some((file.clone(), Opener::clicked(window)));
                     }
                     cx.notify();
                 }))
@@ -292,7 +295,7 @@ impl Files {
     /// Says that a tile is a video, how long it is, and that it is on its way to the player.
     fn play_mark(&self, file: &Attachment, height: f32, style: &Style) -> AnyElement {
         let size = if height > 200. { 64. } else { 48. };
-        let ink = gpui_kit::hsla(0.07, 0.2, 0.12, 1.);
+        let ink = gpui_kit::hsla(0., 0., 0.12, 1.);
         let face = if self.saving.contains(&file.id) {
             div().child(progress_ring_on(("coming", number(file.id)), px(size * 0.42), ink))
         } else {
@@ -409,7 +412,7 @@ impl Files {
 
     /// The picture that somebody looks at, over everything else.
     pub fn viewer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let file = self.viewing.clone()?;
+        let (file, opener) = self.viewing.clone()?;
         let size = window.viewport_size();
         let (width, height) = file.shape.unwrap_or((4, 3));
         let (width, height) = (width.max(1) as f32, height.max(1) as f32);
@@ -436,7 +439,6 @@ impl Files {
             .items_center()
             .justify_center()
             .gap(px(18.))
-            .bg(gpui_kit::black().opacity(0.86))
             .on_click(close)
             .child(
                 div()
@@ -464,8 +466,8 @@ impl Files {
                     )))
                     .child(Button::new("close-viewer", "Close").on_click(again)),
             );
-        let content = content.rise_for(Duration::from_millis(160), 0., ("viewer", number(file.id)), 0);
-        Some(deferred(anchored().position(Point::default()).child(content)).with_priority(3).into_any_element())
+        let ground = gpui_kit::black().opacity(0.86);
+        Some(over_window(("viewer", number(file.id)), opener, ground, content, window).into_any_element())
     }
 }
 

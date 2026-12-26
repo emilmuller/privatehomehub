@@ -36,8 +36,8 @@ use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, message_gr
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, ListKey, ListKeys, Notice, PAGE_EDGE,
     Picked, RightClickMenu, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, high, home_sign,
-    list_room, motion::Rise, open_menu, options, page_width, screen, side, side_heading, side_icon, side_title, smooth,
-    switch, with_list,
+    list_room, motion::Appears, open_menu, options, page_width, screen, side, side_heading, side_icon, side_title,
+    smooth, switch, with_list,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -724,9 +724,9 @@ impl People {
         let body = match &self.people {
             Loaded::Ready(people) => {
                 // Whoever is new comes into view, and the others only make room.
-                let cards = people.iter().enumerate().map(|(turn, person)| {
+                let cards = people.iter().map(|person| {
                     let id = ElementId::Uuid(person.person.id);
-                    div().id(id.clone()).min_w_0().child(self.card(person, cx)).rise(id, turn)
+                    div().id(id.clone()).min_w_0().child(self.card(person, cx)).appears(id)
                 });
                 let cards: Vec<_> = cards.collect();
                 let today = ZonedDateTime::now().date();

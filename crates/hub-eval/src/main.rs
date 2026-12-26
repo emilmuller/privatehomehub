@@ -22,6 +22,7 @@ mod library;
 mod opinion;
 mod papers;
 mod standing;
+mod teams;
 mod world;
 
 use std::{
@@ -96,6 +97,12 @@ struct Outcome {
     /// Why the task ended early.
     problem: Option<String>,
     seconds: f64,
+    /// How much of that people waited for the AI.
+    waited: f64,
+    /// How often it asked somebody something, or for permission.
+    asked: usize,
+    /// How many helpers it started.
+    helpers: usize,
     steps: usize,
     input_tokens: u64,
     cached_tokens: u64,
@@ -135,6 +142,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
         .chain(keeper::ALL.iter().map(|task| (Place::Keeper, task)))
         .chain(letters::ALL.iter().map(|task| (Place::Letters, task)))
+        .chain(teams::ALL.iter().map(|task| (Place::Teams, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),
@@ -222,6 +230,9 @@ async fn run(
         checks: Vec::new(),
         problem: None,
         seconds: 0.0,
+        waited: 0.0,
+        asked: 0,
+        helpers: 0,
         steps: 0,
         input_tokens: 0,
         cached_tokens: 0,
@@ -253,6 +264,9 @@ async fn run(
     };
     dollars += world.judging();
     purse.pay(&known, dollars);
+    outcome.waited = world.waited.as_secs_f64();
+    outcome.asked = world.asked.len() + world.questions.len() + world.previews.len();
+    outcome.helpers = steps.helpers;
     outcome.steps = steps.count;
     outcome.input_tokens = steps.usage.input;
     outcome.cached_tokens = steps.usage.cached;
@@ -269,11 +283,13 @@ async fn run(
 
 fn show(outcome: &Outcome) {
     println!(
-        "{:>4.0}%  {:<28} {:>4.0} s  {:>3} steps  {:>7} in ({:>2.0}% cached)  {:>6} out  ${:.4}",
+        "{:>4.0}%  {:<28} {:>4.0} s  {:>3} steps  {:>2} helpers  asked {:>2}x  {:>7} in ({:>2.0}% cached)  {:>6} out  ${:.4}",
         outcome.score * 100.0,
         outcome.task,
         outcome.seconds,
         outcome.steps,
+        outcome.helpers,
+        outcome.asked,
         outcome.input_tokens,
         100.0 * outcome.cached_tokens as f64 / outcome.input_tokens.max(1) as f64,
         outcome.output_tokens,

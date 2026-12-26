@@ -215,7 +215,7 @@ fn near(day: Date, today: Date) -> String {
 
 /// In the color of its calendar.
 fn edge(color: &str, cx: &App) -> Div {
-    div().flex_none().w(px(4.)).h(px(32.)).rounded_full().bg(Tint::of(color, &cx.style()).solid)
+    div().flex_none().w(px(4.)).h(px(32.)).rounded_full().bg(Tint::of(color, &cx.style()).plain)
 }
 
 fn faces(people: &[Person], most: usize) -> Option<Div> {

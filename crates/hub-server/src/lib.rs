@@ -459,7 +459,7 @@ impl Hub {
         let connections = Connections::new(outside_accounts, parts, live.clone());
         notices.add(connections.clone());
         notices.add(days.clone());
-        screens.keep_permissions_in(agents.permissions());
+        screens.keep_personal_in(agents.personal());
         notices.add(screens.clone());
         notices.add(papers.clone());
         notices.add(mail.clone());
@@ -569,7 +569,11 @@ impl Hub {
             contacts: contacts.clone(),
             facts,
             features: features.clone(),
-            history: History::new(databases.home.clone(), databases.private_homes.clone()),
+            history: History::new(
+                databases.home.clone(),
+                databases.private_homes.clone(),
+                vec![Arc::new(agents.clone())],
+            ),
             screens: screens.clone(),
             agents: agents.clone(),
             messages: messages.clone(),

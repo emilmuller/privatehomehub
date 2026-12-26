@@ -3,10 +3,10 @@
 use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, SharedString, Window, div, px};
+use gpui_kit::{Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, change_details, failure, online, turn_back};
 use hub_client::protocol::changes::{CHANGES, Change};
-use hub_ui::{Button, DetailRows, Icon, Kind, Notice, Tone, smooth};
+use hub_ui::{Button, DetailRows, Icon, Kind, Notice, Tone};
 use uuid::Uuid;
 
 use crate::{
@@ -41,6 +41,40 @@ impl How {
             );
         }
         Self { turn, of, changes: Loaded::Loading, busy: HashSet::new(), said: None }
+    }
+
+    /// Undoes all that the answer changed, or does it again. Nothing if there is nothing to undo.
+    pub fn way_back(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let changes = self.changes.ready()?.iter().filter(|change| change.can_undo);
+        let (undone, done): (Vec<_>, Vec<_>) = changes.partition(|change| change.undone.is_some());
+        let is_undone = done.is_empty();
+        let changes = if is_undone { undone } else { done };
+        let count: usize = changes.iter().map(|change| change.things.len() + change.more).sum();
+        let what = match count {
+            0 => return None,
+            1 => String::new(),
+            count => format!(" {count} changes"),
+        };
+        let (does, icon) = if is_undone { ("Redo", Icon::Refresh) } else { ("Undo", Icon::Undo) };
+        // The last one first, because an earlier one may be about the same things.
+        let ids: Vec<Uuid> = changes.iter().map(|change| change.id).collect();
+        let is_busy = ids.iter().any(|id| self.busy.contains(id));
+        let button = Button::new("way-back", format!("{does}{what}"))
+            .icon(icon)
+            .kind(Kind::Subtle)
+            .small()
+            .busy(is_busy)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                for id in &ids {
+                    this.turn_back(*id, is_undone, cx);
+                }
+            }));
+        Some(div().child(button))
+    }
+
+    /// What is to say about the last time that somebody undid something.
+    pub fn said(&self) -> Option<Notice> {
+        self.said.clone().map(|(tone, words)| Notice::new(tone, words))
     }
 
     fn turn_back(&mut self, id: Uuid, is_undone: bool, cx: &mut Context<Self>) {
@@ -94,13 +128,11 @@ impl Render for How {
                 .kind(Kind::Subtle)
                 .on_click(move |_, window, cx| model_input::open_answer(of, answer, window, cx))
         });
-        let said = self.said.clone().map(|(tone, words)| Notice::new(tone, words));
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(rows)
-            .child(smooth("said").children(said))
             .children(input.map(|input| div().flex().ml(px(-8.)).child(input)))
     }
 }

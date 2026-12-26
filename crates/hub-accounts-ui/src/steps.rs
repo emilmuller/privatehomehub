@@ -14,7 +14,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Rise, open_dialog, progress_ring,
+    dialog_content, motion::Appears, open_dialog, progress_ring,
 };
 use uuid::Uuid;
 
@@ -751,7 +751,7 @@ impl Render for Steps {
                 self.choices(&account, &parts, &problems, *is_new, cx)
             }
         };
-        let content = div().child(content).rise(("step", self.turn), 0);
+        let content = div().child(content).appears(("step", self.turn));
         let leaving = match &self.step {
             Step::Choose { parts, .. } if self.is_leaving => parts.first().map(|(part, _)| about(*part).leaving),
             _ => None,

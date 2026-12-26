@@ -27,7 +27,7 @@ use hub_client::{
     Ai, Arriving, Chats, Error, Hub as FoundHub, Session, Worker,
     messenger::{ChatKind, Position},
     protocol::{
-        Audience, Bytes, KeepsOrder, Location, ProblemCode,
+        Audience, Bytes, ChangeFile, Destination, KeepsOrder, Location, NewFolder, ProblemCode,
         about::Fact,
         accounts::NewAccount,
         activity::{By, Filter, ModelRequest, State as Happened},
@@ -1526,7 +1526,9 @@ async fn it_does_what_people_write_into_the_wiki() {
         ai.say(id, "Hello").await.unwrap();
         until_idle(&ai, id).await;
         let requests: Vec<Value> = std::mem::take(&mut *model.seen.lock().unwrap());
-        Seen::text(&Seen(requests[0].clone()).messages()[0])
+        // It also finds a title for the conversation.
+        let request = requests.into_iter().map(Seen).find(|request| !request.is_title()).unwrap();
+        Seen::text(&request.messages()[0])
     };
     let his = hello(&emil).await;
     assert!(his.contains("Call me Captain") && his.contains("Dinner is at six"), "{his}");
@@ -5018,11 +5020,11 @@ async fn it_finds_what_is_written_in_files() {
     let found = async |session: &Session, words: &str| -> Vec<Uuid> {
         session.search(None, words, None).await.unwrap().files.iter().map(|file| file.id).collect()
     };
-    for _ in 0..100 {
-        if found(&anna, "hemmelighet").await == [ids[2]] {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    for (session, words, id) in
+        [(&emil, "Northside", ids[0]), (&emil, "garanti", ids[1]), (&anna, "hemmelighet", ids[2])]
+    {
+        let is_read = || async { (found(session, words).await == [id]).then_some(()) };
+        friends::until("that the hub has read all of them", is_read).await;
     }
     assert_eq!(found(&anna, "skapet garanti").await.len(), 2);
     assert_eq!(found(&emil, "SKAPET garanti").await, [ids[1]]);
@@ -5355,20 +5357,20 @@ async fn it_puts_photos_and_files_in_order() {
     let (found, _) = ask(&anna, annas, "search", json!({ "query": "", "with": [album.id], "kinds": ["photo"] })).await;
     assert!(has(&found, &[0, 1]), "{found}");
 
-    let input = json!({ "change": "create_folder", "name": "Trips", "place": "home" });
+    let input = json!({ "changes": [{ "change": "create_folder", "path": "Trips", "place": "home" }] });
     ask(&anna, annas, "change_files", input).await;
     let trips = anna.folders().await.unwrap().remove(0);
-    let input = json!({ "change": "move", "ids": [ids[2]], "folder": trips.id });
+    let input = json!({ "changes": [{ "change": "move", "ids": [ids[2]], "folder": trips.id }] });
     let (moved, _) = ask(&anna, annas, "change_files", input).await;
-    assert!(moved.contains("was at the top of home"), "{moved}");
+    assert!(moved.contains("1 moved"), "{moved}");
     assert_eq!(anna.file(ids[2]).await.unwrap().parent, Some(trips.id));
     let (found, _) = ask(&anna, annas, "search", json!({ "query": "", "with": [trips.id] })).await;
     assert!(has(&found, &[2]), "{found}");
-    ask(&anna, annas, "change_files", json!({ "change": "trash", "ids": [ids[2]] })).await;
+    ask(&anna, annas, "change_files", json!({ "changes": [{ "change": "trash", "ids": [ids[2]] }] })).await;
     assert!(anna.file(ids[2]).await.unwrap().trashed_at.is_some());
     let (trash, _) = ask(&anna, annas, "open", json!({ "what": ["files/trash"] })).await;
     assert!(has(&trash, &[2]), "{trash}");
-    ask(&anna, annas, "change_files", json!({ "change": "bring_back", "ids": [ids[2]] })).await;
+    ask(&anna, annas, "change_files", json!({ "changes": [{ "change": "bring_back", "ids": [ids[2]] }] })).await;
     assert!(anna.file(ids[2]).await.unwrap().trashed_at.is_none());
 
     let input = json!({ "change": "taken_at", "photos": [ids[2]], "taken_at": "1994-07-12T15:00:00" });
@@ -5386,7 +5388,7 @@ async fn it_puts_photos_and_files_in_order() {
     // The family only sees something of Emil's when he says so.
     let ai = emil.ai();
     let emils = new_chat(&ai).await;
-    let input = json!({ "change": "move", "ids": [ids[3]], "place": "home" });
+    let input = json!({ "changes": [{ "change": "move", "ids": [ids[3]], "place": "home" }] });
     ai.say(emils, &format!("change_files {input}")).await.unwrap();
     let waiting =
         until(&ai, emils, "a question", |details| details.conversation.state == ConversationState::Waiting).await;
@@ -5399,6 +5401,125 @@ async fn it_puts_photos_and_files_in_order() {
     ai.answer(call.id, &Answer::AllowOnce).await.unwrap();
     until_idle(&ai, emils).await;
     assert_eq!(anna.file(ids[3]).await.unwrap().space, Audience::Home);
+}
+
+/// "Please organize all my files better."
+#[tokio::test(flavor = "multi_thread")]
+async fn it_organizes_all_files_at_once_and_all_of_it_can_be_undone() {
+    const MANY: usize = 150;
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let folder = tempfile::tempdir().unwrap();
+    let mut ids = Vec::new();
+    for number in 0..MANY {
+        let path = folder.path().join(match number % 3 {
+            0 => format!("policy {number}.txt"),
+            1 => format!("invoice {number}.txt"),
+            _ => format!("scan{number}.txt"),
+        });
+        std::fs::write(&path, format!("Paper {number}")).unwrap();
+        ids.push(emil.upload(&path, Audience::Private, None, |_| {}).await.unwrap().id);
+    }
+    let taxes = NewFolder { space: Audience::Private, parent: None, name: "Taxes".into(), keep_out_of_photos: false };
+    let taxes = emil.create_folder(&taxes).await.unwrap();
+
+    let of = |rest: usize| (0..MANY).filter(move |number| number % 3 == rest).map(|number| ids[number]);
+    let (policies, invoices, scans) = (of(0).collect::<Vec<_>>(), of(1).collect::<Vec<_>>(), of(2).collect::<Vec<_>>());
+    let model = model(&emil, 100_000, {
+        let (policies, invoices, scan) = (policies.clone(), invoices.clone(), scans[0]);
+        move |seen| match seen.last() {
+            last if last.contains("organize all my files") => call("open", json!({ "what": ["files/all"] })),
+            last if last.contains("[There are more. To go on, use after: \"") => {
+                let after = last.rsplit("use after: \"").next().unwrap().split('"').next().unwrap().to_owned();
+                call("open", json!({ "what": ["files/all"], "after": after }))
+            }
+            last if last.contains("The search finds them") => {
+                let changes = json!([
+                    { "change": "move", "ids": policies, "path": "House/Insurance" },
+                    { "change": "move", "ids": invoices, "path": "taxes/Invoices" },
+                    { "change": "move", "ids": [scan], "path": "House", "name": "Floor plan.txt" },
+                    { "change": "rename", "ids": [Uuid::now_v7()], "name": "Nothing.txt" },
+                ]);
+                call("change_files", json!({ "changes": changes }))
+            }
+            _ => say("Everything has its place now."),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let talk = new_chat(&ai).await;
+    ai.say(talk, "Please organize all my files better").await.unwrap();
+    let details = until_idle(&ai, talk).await;
+    let seen = model.seen.lock().unwrap().iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    assert!(ids.iter().all(|id| seen.contains(&id.to_string())), "it did not see all of them");
+    let (said, failed) = results(&details).pop().unwrap();
+    assert!(!failed && said.contains("101 moved, 1 renamed, 3 folders created"), "{said}");
+    assert!(said.contains("Not ") && said.contains("The person can undo it"), "{said}");
+
+    let is_in = async |id: Uuid| {
+        let folders = emil.folders().await.unwrap();
+        let mut path = Vec::new();
+        let mut parent = emil.file(id).await.unwrap().parent;
+        while let Some(folder) = parent.and_then(|id| folders.iter().find(|folder| folder.id == id)) {
+            path.insert(0, folder.name.clone());
+            parent = folder.parent;
+        }
+        path.join("/")
+    };
+    assert_eq!(is_in(policies[7]).await, "House/Insurance");
+    // The folder that was there already is the same one, however it is written.
+    assert_eq!(is_in(invoices[7]).await, "Taxes/Invoices");
+    assert_eq!(
+        (is_in(scans[0]).await.as_str(), &*emil.file(scans[0]).await.unwrap().name),
+        ("House", "Floor plan.txt")
+    );
+    assert_eq!(is_in(scans[1]).await, "");
+
+    // All of it is one change, in the answer and in the activity, and nobody else sees it.
+    let change = async || {
+        let changes = emil.recent_changes(None).await.unwrap().changes;
+        let mut changes = changes.into_iter().filter(|change| change.things.iter().any(|thing| thing.kind == "folder"));
+        let change = changes.next().unwrap();
+        assert!(changes.next().is_none());
+        change
+    };
+    let done = change().await;
+    assert!(done.by_assistant && done.can_undo && done.undone.is_none(), "{done:#?}");
+    assert_eq!(done.things.len() + done.more, 105, "{done:#?}");
+    assert_eq!(emil.change(done.id).await.unwrap().things.len(), 105);
+    assert!(anna.change(done.id).await.is_err());
+    assert!(done.things.iter().any(|thing| thing.name.starts_with("policy") && thing.fields[0].name == "Folder"));
+    let deeds: Vec<Uuid> = details
+        .entries
+        .iter()
+        .filter_map(|entry| match &entry.body {
+            EntryBody::Result { deed, .. } => *deed,
+            _ => None,
+        })
+        .collect();
+    assert!(deeds.contains(&done.id), "{deeds:?}");
+    let hers = anna.recent_changes(None).await.unwrap().changes;
+    assert!(hers.iter().all(|change| change.id != done.id), "{hers:#?}");
+    assert!(anna.undo_change(done.id).await.is_err());
+
+    // What somebody has moved since stays where it is now.
+    let to_taxes = Destination { space: Audience::Private, parent: Some(taxes.id) };
+    let moved = ChangeFile { move_to: Some(to_taxes), ..ChangeFile::default() };
+    emil.change_file(policies[0], &moved).await.unwrap();
+    assert_eq!(emil.undo_change(done.id).await.unwrap().stayed, 1);
+    assert_eq!((is_in(policies[0]).await.as_str(), is_in(policies[7]).await.as_str()), ("Taxes", ""));
+    assert_eq!(emil.file(scans[0]).await.unwrap().name, "scan2.txt");
+    let folders = emil.folders().await.unwrap();
+    assert_eq!(folders.iter().map(|folder| &*folder.name).collect::<Vec<_>>(), ["Taxes"]);
+    let undone = change().await;
+    let by = undone.undone.as_ref().and_then(|undone| undone.by.as_ref()).map(|by| &*by.name);
+    assert!(by.is_some_and(|by| by.starts_with("Emil")) && undone.can_undo, "{undone:#?}");
+    assert!(emil.undo_change(done.id).await.is_err());
+
+    emil.redo_change(done.id).await.unwrap();
+    assert_eq!((is_in(policies[0]).await.as_str(), is_in(policies[7]).await.as_str()), ("Taxes", "House/Insurance"));
+    assert_eq!(&*emil.file(scans[0]).await.unwrap().name, "Floor plan.txt");
+    assert!(change().await.undone.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

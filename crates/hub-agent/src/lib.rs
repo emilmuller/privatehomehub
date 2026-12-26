@@ -7,6 +7,7 @@
 mod account;
 mod allowed;
 mod answer;
+mod backs;
 mod begun;
 mod books;
 mod chat;
@@ -36,6 +37,7 @@ mod people;
 mod plans;
 mod post;
 mod previews;
+mod programs;
 mod projects;
 mod recorder;
 mod routes;
@@ -190,6 +192,7 @@ pub struct Shared {
     internet: Internet,
     engines: Engines,
     browsers: Browsers,
+    programs: programs::Programs,
     seal: Seal,
     home: Space,
     calendar_providers: hub_calendar::Providers,
@@ -210,6 +213,10 @@ pub struct Shared {
     whereabouts: Whereabouts,
     post: Post,
     hands: deeds::Held,
+    /// Tells the apps what is new.
+    live: Live,
+    /// Deeds that somebody has undone since the hub was started. What is done after that belongs to another one.
+    undone: Mutex<HashSet<Uuid>>,
     stopping: AtomicBool,
 }
 
@@ -389,7 +396,6 @@ struct Inner {
     shared: Arc<Shared>,
     books: PerAccount<Books>,
     private_homes: PrivateHomes,
-    live: Live,
     accounts: Mutex<HashMap<Uuid, Arc<OnceCell<Arc<Account>>>>>,
     /// What the AI says in chats without being asked right then.
     spoken: broadcast::Sender<Spoken>,
@@ -400,6 +406,9 @@ struct Inner {
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let folder = setup.settings_file.parent().unwrap_or(Path::new("."));
+        // Tests run their web server on the same computer.
+        let reach = Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC };
+        let browsers = Browsers::new(setup.browser_folder, reach);
         let shared = Shared {
             era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
@@ -409,11 +418,8 @@ impl Agents {
             standins: Standins::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
-            browsers: Browsers::new(
-                setup.browser_folder,
-                // Tests run their web server on the same computer.
-                Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC },
-            ),
+            programs: programs::Programs::new(browsers.clone()),
+            browsers,
             journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
@@ -432,13 +438,14 @@ impl Agents {
             whereabouts: Whereabouts::new(),
             post: Post::default(),
             hands: Default::default(),
+            live: setup.live,
+            undone: Mutex::default(),
             stopping: AtomicBool::new(false),
         };
         let agents = Self(Arc::new(Inner {
             shared: Arc::new(shared),
             books: setup.databases.each("chats"),
             private_homes: setup.private_homes,
-            live: setup.live,
             accounts: Mutex::default(),
             spoken: broadcast::channel(256).0,
             closing: broadcast::channel(1).0,
@@ -646,7 +653,7 @@ impl Agents {
             WorksFor::Person { person, .. } => Some(person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        let news = self.0.live.listen(id, person);
+        let news = self.0.shared.live.listen(id, person);
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
         let account = Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news);

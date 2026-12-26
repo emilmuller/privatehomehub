@@ -475,7 +475,7 @@ impl CalendarEditor {
                             this.toggle(id);
                             cx.notify();
                         }))
-                        .child(div().size(px(10.)).rounded_full().bg(tint.solid))
+                        .child(div().size(px(10.)).rounded_full().bg(tint.plain))
                         .child(div().flex_1().text_body(&style).child(name_in_list(calendar, cx)))
                         .when(picked, |this| this.child(Icon::Check.size(px(16.)).text_color(c.accent_text)))
                         .into_any_element()
