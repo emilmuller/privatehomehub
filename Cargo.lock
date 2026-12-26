@@ -8956,6 +8956,7 @@ dependencies = [
  "hub-notice",
  "hub-plugins",
  "hub-protocol",
+ "hub-snapshot",
  "hub-vault",
  "hub-web",
  "jiff 1.1.1",
@@ -9185,6 +9186,7 @@ dependencies = [
  "jiff 1.1.1",
  "resvg",
  "serde_json",
+ "ttf-parser",
 ]
 
 [[package]]

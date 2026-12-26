@@ -31,7 +31,8 @@ impl Job for PreviewDesign {
     const ABOUT: &'static str = "Shows you a picture of something you have designed with html, and nobody else sees it. \
         On the left is how it looks on a computer by day, on the right on a phone by night. Look at it the way a \
         designer would before you show a design that is new or not simple: does the eye land on what matters, is \
-        everything in line, does anything break, crowd or get cut off, is there something to leave out? Correct what \
+        everything in line, does anything break, crowd or get cut off, does what belongs together lie far apart, is \
+        there something to leave out? Correct what \
         you find and then show it. Dashed boxes are ready-made parts, and photos are gray.";
 
     fn title(_: &Self::Input) -> String {
@@ -51,6 +52,11 @@ impl Job for PreviewDesign {
         let reach = screen::reach(account, place, &home);
         let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), Task::Try(vec![])).await?;
         let look = ran.looks.into_iter().next().unwrap_or_default();
+        if look.parts.is_empty() {
+            return Err(Failure(
+                "It shows nothing. A program ends with what there is to see, such as [html`…`]".into(),
+            ));
+        }
         let has_picture = attach(work, &look).await;
         let mut text = String::from("Nobody has seen this. ");
         text.push_str(if has_picture { "The picture is below." } else { NO_PICTURE });

@@ -115,55 +115,81 @@ pub enum TimePart {
     Hours,
     Minutes,
     Seconds,
+    /// All of it in words and without the seconds, such as `4 min`, for a bus or a visit.
+    Rough,
 }
 
 impl LiveText {
     /// The words right now, and in how many milliseconds they can be different.
     pub fn now(&self, now: Timestamp) -> (String, u64) {
-        let millis = now.as_millisecond();
-        let next_second = 1000 - millis.rem_euclid(1000) as u64;
+        let (words, every) = self.say(now);
+        let (now, every) = (now.as_millisecond(), every * 1000);
+        let changes = match self {
+            Self::Until { at, .. } => {
+                // A second that has begun still counts.
+                let left = (at.as_millisecond() - now).max(0) + 999;
+                if left < every {
+                    return (words, u64::MAX);
+                }
+                left % every + 1
+            }
+            Self::Since(then) => every - (now - then.as_millisecond()).max(0) % every,
+            Self::Clock { .. } => every - now.rem_euclid(every),
+        };
+        (words, changes as u64)
+    }
+
+    /// Whether it changes with every second right now. Everything after it would tremble then if its digits were not all as
+    /// wide as each other.
+    pub fn ticks(&self, now: Timestamp) -> bool {
+        self.say(now).1 == 1
+    }
+
+    /// The words right now, and how many seconds there are from one change to the next.
+    fn say(&self, now: Timestamp) -> (String, i64) {
+        const MINUTE: i64 = 60;
+        const HOUR: i64 = 60 * MINUTE;
+        const DAY: i64 = 24 * HOUR;
         match self {
             Self::Until { at, part } => {
-                let left = (at.as_millisecond() - millis).max(0);
                 // Counts down to zero at the very moment, so a second that has begun still counts.
-                let seconds = (left + 999) / 1000;
-                let changes = if left == 0 { u64::MAX } else { ((left - 1) % 1000 + 1) as u64 };
-                let (days, hours, minutes) = (seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60);
-                let words = match part {
-                    Some(TimePart::Days) => days.to_string(),
-                    Some(TimePart::Hours) => format!("{hours:02}"),
-                    Some(TimePart::Minutes) => format!("{minutes:02}"),
-                    Some(TimePart::Seconds) => format!("{:02}", seconds % 60),
-                    None if days > 1 => format!("{days} days"),
-                    None if days == 1 && hours > 0 => format!("1 day {hours} h"),
-                    None if days == 1 => "1 day".into(),
-                    None if hours > 0 => format!("{hours}:{minutes:02}:{:02}", seconds % 60),
-                    None => format!("{minutes:02}:{:02}", seconds % 60),
-                };
-                (words, changes)
+                let seconds = ((at.as_millisecond() - now.as_millisecond()).max(0) + 999) / 1000;
+                let (days, hours, minutes) = (seconds / DAY, seconds / HOUR % 24, seconds / MINUTE % 60);
+                match part {
+                    Some(TimePart::Days) => (days.to_string(), DAY),
+                    Some(TimePart::Hours) => (format!("{hours:02}"), HOUR),
+                    Some(TimePart::Minutes) => (format!("{minutes:02}"), MINUTE),
+                    Some(TimePart::Seconds) => (format!("{:02}", seconds % 60), 1),
+                    _ if days > 1 => (format!("{days} days"), DAY),
+                    _ if days == 1 && hours > 0 => (format!("1 day {hours} h"), HOUR),
+                    _ if days == 1 => ("1 day".into(), HOUR),
+                    Some(TimePart::Rough) => match (hours, minutes) {
+                        (0, 0) => ("now".into(), MINUTE),
+                        (0, _) => (format!("{minutes} min"), MINUTE),
+                        (_, 0) => (format!("{hours} h"), MINUTE),
+                        _ => (format!("{hours} h {minutes} min"), MINUTE),
+                    },
+                    None if hours > 0 => (format!("{hours}:{minutes:02}:{:02}", seconds % 60), 1),
+                    None => (format!("{minutes:02}:{:02}", seconds % 60), 1),
+                }
             }
             Self::Since(then) => {
-                let seconds = ((millis - then.as_millisecond()) / 1000).max(0);
+                let seconds = ((now.as_millisecond() - then.as_millisecond()) / 1000).max(0);
                 let words = |count: i64, one: &str, many: &str| {
                     if count == 1 { format!("1 {one} ago") } else { format!("{count} {many} ago") }
                 };
-                let (words, every) = match seconds {
-                    0..60 => ("just now".to_owned(), 60),
-                    60..3600 => (words(seconds / 60, "minute", "minutes"), 60),
-                    3600..86400 => (words(seconds / 3600, "hour", "hours"), 3600),
-                    _ => (words(seconds / 86400, "day", "days"), 86400),
-                };
-                (words, (every - seconds % every) as u64 * 1000)
+                match seconds {
+                    0..MINUTE => ("just now".to_owned(), MINUTE),
+                    MINUTE..HOUR => (words(seconds / MINUTE, "minute", "minutes"), MINUTE),
+                    HOUR..DAY => (words(seconds / HOUR, "hour", "hours"), HOUR),
+                    _ => (words(seconds / DAY, "day", "days"), DAY),
+                }
             }
             Self::Clock { zone, seconds } => {
                 let zone = TimeZone::get(zone).unwrap_or(TimeZone::UTC);
                 let time = now.to_zoned_datetime(zone).time();
                 let words = format!("{:02}:{:02}", time.hour(), time.minute());
-                if *seconds {
-                    (format!("{words}:{:02}", time.second()), next_second)
-                } else {
-                    (words, next_second + (59 - time.second() as u64) * 1000)
-                }
+                if *seconds { (format!("{words}:{:02}", time.second()), 1) } else { (words, MINUTE) }
             }
         }
     }
@@ -777,9 +803,33 @@ mod tests {
         assert_eq!(until(2 * 3600 + 65, None), "2:01:05");
         assert_eq!((until(65, None), until(-5, None)), ("01:05".into(), "00:00".into()));
         assert_eq!(until(86400 + 65, Some(TimePart::Minutes)), "01");
+        let rough = |seconds: i64| until(seconds, Some(TimePart::Rough));
+        assert_eq!([rough(20), rough(298), rough(7500), rough(7200)], ["now", "4 min", "2 h 5 min", "2 h"]);
         assert_eq!(LiveText::Since(at(0)).now(at(3 * 3600 + 60)), ("3 hours ago".into(), 59 * 60 * 1000));
         let clock = LiveText::Clock { zone: "Asia/Tokyo".into(), seconds: false };
         assert_eq!(clock.now(at(0)), ("09:00".into(), 60_000));
+    }
+
+    #[test]
+    fn words_about_the_time_are_written_again_when_they_change() {
+        let half = |millis: i64| Timestamp::from_millisecond(millis).unwrap();
+        for part in [None, Some(TimePart::Rough), Some(TimePart::Days), Some(TimePart::Hours), Some(TimePart::Seconds)]
+        {
+            for left in [400, 1000, 59_500, 60_000, 61_200, 3_600_000, 86_400_000, 90_000_300, 172_800_000, 300_000_000]
+            {
+                let live = LiveText::Until { at: half(left), part };
+                let (words, changes) = live.now(half(0));
+                let later = |millis: i64| live.now(half(millis)).0;
+                if changes == u64::MAX {
+                    assert_eq!(later(left), words, "{part:?} {left}");
+                    continue;
+                }
+                assert_eq!(later(changes as i64 - 1), words, "{part:?} {left}");
+                assert_ne!(later(changes as i64), words, "{part:?} {left}");
+            }
+        }
+        let until = |seconds: i64| LiveText::Until { at: at(seconds), part: None };
+        assert!(until(4000).ticks(at(0)) && !until(100_000).ticks(at(0)));
     }
 
     #[test]
