@@ -30,6 +30,7 @@ use hub_internet::Internet;
 use hub_keeper::Update;
 use hub_libraries::Libraries;
 use hub_live::{Live, To};
+use hub_logos::Logos;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -68,6 +69,7 @@ use crate::{
     start_by_itself::StartByItself,
     wiki_data,
     with_ai::{self, MailHandler, has_ai},
+    workroom,
 };
 
 /// How far the UDP port for devices that are not at home is from the port for those that are. The one next to that
@@ -101,7 +103,22 @@ impl App {
         let _ = tokio::fs::remove_dir_all(data.join("index")).await;
         let index = Index::new();
         let ties = Ties::open(databases.contacts.clone()).await?;
-        let contacts = Contacts::new(databases.home.clone(), databases.private_homes.clone(), ties);
+        let only_public = !config.allow_local_web;
+        let internet = Internet::new(only_public)?;
+        let logos = match &config.logo_service {
+            Some(address) => Logos::pretend(Internet::new(false)?, address),
+            None => Logos::new(internet.clone()),
+        };
+        let contacts = Contacts::new(hub_contacts::Setup {
+            family: databases.home.clone(),
+            private: databases.private_homes.clone(),
+            ties,
+            homes: homes.clone(),
+            logos: logos.clone(),
+            internet: internet.clone(),
+            live: live.clone(),
+            journal: journal.clone(),
+        });
         let files = ground.files(&era, &homes, &contacts, &index).await?;
         let weather = WeatherService::open(
             data.join("weather"),
@@ -120,7 +137,6 @@ impl App {
             safe: safe.clone(),
             index: index.clone(),
         })?;
-        let only_public = !config.allow_local_web;
         let plugins =
             Plugins::open(databases.plugins.clone(), safe.clone(), databases.home.clone(), live.clone(), only_public)
                 .await?;
@@ -142,7 +158,6 @@ impl App {
             Arc::new(files.clone()),
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone(), Some(journal.clone()))?;
-        let internet = Internet::new(only_public)?;
         // Only one, because somebody may be signing in to one of them.
         let accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
         let wikis = Wikis::open(
@@ -210,6 +225,7 @@ impl App {
             homes: homes.clone(),
             screens: screens.clone(),
             libraries: libraries.clone(),
+            workroom: workroom::OnTheHub::open(data.join("workroom")),
             index: index.clone(),
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),
@@ -282,6 +298,7 @@ impl App {
             databases: databases.accounts.clone(),
             accounts: accounts.clone(),
             internet: internet.clone(),
+            logos: logos.clone(),
             home: databases.home.clone(),
             files: files.clone(),
             papers: papers.clone(),

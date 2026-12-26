@@ -3,7 +3,10 @@
 //! Between two requests things are only ever added at the end. Providers recognise the beginning and charge a tenth
 //! for it, and some models only understand their own earlier thoughts if nothing before them changed.
 
-use std::collections::{BTreeSet, HashSet};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 use hub_ai::{Message, Model, Part, Reply, Request, ToolDefinition};
 use hub_home::ASSISTANT_NAME;
@@ -251,7 +254,7 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub async fn of(account: &Account, talk: &Talk) -> anyhow::Result<Self> {
+    pub async fn of(account: &Arc<Account>, talk: &Talk) -> anyhow::Result<Self> {
         let around = talk.shown.places().map(|place| account.look_around(talk.shown.id, place));
         let (project, around) = tokio::join!(Here::of(account, &talk.shown), futures::future::join_all(around));
         Ok(Self { project: project?, around })

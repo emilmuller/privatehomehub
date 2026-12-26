@@ -43,8 +43,10 @@ actions!(
     ]
 );
 
-/// Around the list, and not around anything to type in: most of these are single letters.
+/// Around the list, with the field to search in it.
 pub const KEYS: &str = "MailList";
+/// The same without what somebody types in that field, where a letter is a letter.
+const NOT_TYPING: &str = "MailList && !Input";
 /// Around the text that somebody writes.
 pub const WRITING: &str = "MailText";
 
@@ -59,38 +61,38 @@ pub fn bind(cx: &mut App) {
 }
 
 fn all() -> Vec<KeyBinding> {
-    let here = Some(KEYS);
+    let (here, not_typing) = (Some(KEYS), Some(NOT_TYPING));
     vec![
         KeyBinding::new("down", Next, here),
-        KeyBinding::new("j", Next, here),
+        KeyBinding::new("j", Next, not_typing),
         KeyBinding::new("up", Before, here),
-        KeyBinding::new("k", Before, here),
-        KeyBinding::new("e", Archive, here),
-        KeyBinding::new("delete", Trash, here),
-        KeyBinding::new("backspace", Trash, here),
-        KeyBinding::new("shift-delete", Erase, here),
+        KeyBinding::new("k", Before, not_typing),
+        KeyBinding::new("e", Archive, not_typing),
+        KeyBinding::new("delete", Trash, not_typing),
+        KeyBinding::new("backspace", Trash, not_typing),
+        KeyBinding::new("shift-delete", Erase, not_typing),
         KeyBinding::new("enter", Begin, here),
-        KeyBinding::new("!", Spam, here),
-        KeyBinding::new("r", Answer, here),
-        KeyBinding::new("a", AnswerAll, here),
-        KeyBinding::new("f", PassOn, here),
-        KeyBinding::new("s", Flag, here),
-        KeyBinding::new("u", Unread, here),
-        KeyBinding::new("b", Snooze, here),
-        KeyBinding::new("m", Mute, here),
-        KeyBinding::new("l", PutLabel, here),
-        KeyBinding::new("v", MoveTo, here),
-        KeyBinding::new("x", Choose, here),
-        KeyBinding::new(main_key!("a"), ChooseAll, here),
-        KeyBinding::new("/", Seek, here),
-        KeyBinding::new("c", Write, here),
+        KeyBinding::new("!", Spam, not_typing),
+        KeyBinding::new("r", Answer, not_typing),
+        KeyBinding::new("a", AnswerAll, not_typing),
+        KeyBinding::new("f", PassOn, not_typing),
+        KeyBinding::new("s", Flag, not_typing),
+        KeyBinding::new("u", Unread, not_typing),
+        KeyBinding::new("b", Snooze, not_typing),
+        KeyBinding::new("m", Mute, not_typing),
+        KeyBinding::new("l", PutLabel, not_typing),
+        KeyBinding::new("v", MoveTo, not_typing),
+        KeyBinding::new("x", Choose, not_typing),
+        KeyBinding::new(main_key!("a"), ChooseAll, not_typing),
+        KeyBinding::new("/", Seek, not_typing),
+        KeyBinding::new("c", Write, not_typing),
         KeyBinding::new("escape", LetGo, here),
-        KeyBinding::new("g i", GoInbox, here),
-        KeyBinding::new("g s", GoFlagged, here),
-        KeyBinding::new("g b", GoSnoozed, here),
-        KeyBinding::new("g d", GoDrafts, here),
-        KeyBinding::new("g t", GoSent, here),
-        KeyBinding::new("?", ShowKeys, here),
+        KeyBinding::new("g i", GoInbox, not_typing),
+        KeyBinding::new("g s", GoFlagged, not_typing),
+        KeyBinding::new("g b", GoSnoozed, not_typing),
+        KeyBinding::new("g d", GoDrafts, not_typing),
+        KeyBinding::new("g t", GoSent, not_typing),
+        KeyBinding::new("?", ShowKeys, not_typing),
         KeyBinding::new(main_key!("b"), MakeBold, Some(WRITING)),
         KeyBinding::new(main_key!("i"), MakeItalic, Some(WRITING)),
         KeyBinding::new(main_key!("shift-x"), MakeStruck, Some(WRITING)),
@@ -163,9 +165,25 @@ pub fn show(window: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use std::slice::from_ref;
+
+    use gpui_kit::KeyContext;
+
     #[test]
     fn all_keys_are_ones_that_exist() {
         // One that does not would stop the app when somebody opens the page.
         assert!(super::all().len() > 30);
+    }
+
+    #[test]
+    fn letters_can_be_typed_in_the_search() {
+        let [list, field] = [super::KEYS, "Input"].map(|name| KeyContext::parse(name).unwrap());
+        for key in super::all() {
+            let is_written = matches!(key.keystrokes(), [first, ..] if first.inner().key.chars().count() == 1);
+            let applies = |at: &[KeyContext]| key.predicate().is_some_and(|around| around.eval(at));
+            if is_written && applies(from_ref(&list)) {
+                assert!(!applies(&[list.clone(), field.clone()]), "{key:?}");
+            }
+        }
     }
 }

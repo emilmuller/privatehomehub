@@ -13,11 +13,12 @@
 //! The mark is on the conversation ([`Talk::from_outside`](crate::books::Talk)), and its helpers and everything that it
 //! plans for later get it as well.
 
+use hub_protocol::ai::computers::THE_HUB;
 use serde_json::Value;
 
 use super::{
     Failure, Job, Request, Tool, Work, ask, browser, consent, data, delegate, event, given::in_words, house, hub,
-    library, loose, mail, memory, message, page, schedule, script, visit,
+    library, loose, mail, memory, message, page, place_of, schedule, script, visit,
 };
 use crate::{account::Account, chat, deeds, handling};
 
@@ -133,6 +134,10 @@ async fn goes_on(tool: &dyn Tool, work: &Work, input: &Value) -> Result<bool, Fa
     if deeds::is_part(name) {
         let about = handling::of(&work.account, work.talk.shown.id).await?;
         return hub::goes_on(work, input, about.as_ref().map(|about| &about.came.thing)).await;
+    }
+    // On the hub, nothing gets out of the folder of the conversation. What is saved from there is theirs alone.
+    if tool.is_on_the_computer() && place_of(&work.talk.shown, input).is_some_and(|place| place.device_id == THE_HUB) {
+        return Ok(true);
     }
     if !GO_ON.contains(&name) || tool.cannot_undo(work, input)?.is_some() {
         return Ok(false);

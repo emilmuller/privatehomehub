@@ -12,7 +12,7 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_home::{Home, PrivateHomes};
-use hub_protocol::{Circle, DeletedCircle, EditCircle, NewCircle};
+use hub_protocol::{Chosen, Circle, DeletedCircle, EditCircle, NewCircle};
 use hub_web::{ApiError, SignedIn};
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -40,8 +40,12 @@ async fn choose(
     live_here(&app.home, &new.people).await?;
     let circles = app.private_homes.circles();
     let circle = match &new.name {
+        Some(_) if !new.groups.is_empty() => return Err(ApiError::refused("A group can only have people in it")),
         Some(name) => circles.add(me.person_id, name, new.people, new.starts_chat).await?,
-        None => circles.with(me.person_id, new.people).await?,
+        None => {
+            let [groups, people] = [new.groups, new.people].map(|ids| ids.into_iter().collect());
+            circles.with(me.person_id, &Chosen { groups, people }).await?
+        }
     };
     make_ready(app.private_homes.clone(), circle.id);
     let others = circle.people.iter().copied().filter(|person| *person != me.person_id).collect();

@@ -256,10 +256,18 @@ pub struct NewInstruction {
 }
 
 /// The line that says so.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Instruction {
     pub page: Uuid,
     pub line: u32,
+}
+
+/// The same, with whose wiki it is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct InstructionIn {
+    pub of: Audience,
+    #[serde(flatten)]
+    pub at: Instruction,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

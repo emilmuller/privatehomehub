@@ -821,6 +821,25 @@ async fn what_is_private_stays_there() {
     kit.end().await;
 }
 
+#[tokio::test]
+async fn a_new_line_is_not_taken_for_one_that_was_there_before() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let id = wiki.save(&emil(), &by_hand("Plans", "- plan 1\n- plan 2")).await.unwrap().page.card.id;
+    let party = kit.remember(&[Audience::Home], "There is a party", "a party for her", false).await;
+    let party_line = add("There is a party", from(Evidence::Source(party), "a party"));
+    wiki.write(write(Some(id), vec![party_line])).await.unwrap();
+
+    // While somebody has the page open, its last line is taken out of the wiki and somebody else adds one.
+    let open = page(&wiki, "Plans").await;
+    kit.wikis.forget_memo(party).await.unwrap();
+    let change = changed(&page(&wiki, "Plans").await, |text| format!("Bring a cake\n{text}"));
+    wiki.save(&emil(), &change).await.unwrap();
+    wiki.save(&emil(), &changed(&open, |text| text.replace("plan 2", "plan 3"))).await.unwrap();
+    assert_eq!(texts(&page(&wiki, "Plans").await), ["Bring a cake", "- plan 1", "- plan 3"]);
+    kit.end().await;
+}
+
 /// Many people, several keepers and some who take things back, all on the same page.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_storm_of_changes() {

@@ -12,7 +12,7 @@ use hub_app::{
 };
 use hub_client::protocol::ai::{
     Computer, Freedom, RunsOn,
-    computers::{Ask, KeepFile, KnownComputer},
+    computers::{Ask, KeepFile, KnownComputer, THE_HUB},
 };
 use hub_local::{Calls, Folders, History, Pages, Python, Runner, this_computer};
 use hub_ui::{ActiveStyle, Icon, Picked, StyledText};
@@ -112,9 +112,9 @@ pub fn is_here(computer: &Computer, cx: &App) -> bool {
     here(cx) == computer.device_id
 }
 
-/// Whether it can be asked for something right now.
+/// Whether it can be asked for something right now. The hub always can, otherwise the app would show nothing.
 pub fn is_on(computer: Uuid, cx: &App) -> bool {
-    computer == here(cx) || known(computer, cx).is_some_and(|known| known.is_on)
+    [here(cx), THE_HUB].contains(&computer) || known(computer, cx).is_some_and(|known| known.is_on)
 }
 
 /// Whether commands run in a sandbox there.
@@ -140,6 +140,9 @@ pub fn name_by_id(computer: Uuid, cx: &App) -> SharedString {
     if computer == here(cx) {
         return "This computer".into();
     }
+    if computer == THE_HUB {
+        return "Hub".into();
+    }
     known(computer, cx).map_or("Another computer".into(), |known| known.name.clone().into())
 }
 
@@ -153,7 +156,11 @@ pub fn name_of_step(on: &RunsOn, cx: &App) -> SharedString {
 
 /// The same in the middle of a sentence.
 pub fn name_in_words(on: &RunsOn, cx: &App) -> SharedString {
-    if on.device_id == here(cx) { "this computer".into() } else { name_of_step(on, cx) }
+    match on.device_id {
+        id if id == here(cx) => "this computer".into(),
+        THE_HUB => "the hub".into(),
+        _ => name_of_step(on, cx),
+    }
 }
 
 /// Says on which computers something ran, for whoever wonders. Nothing if there is nothing to say.
@@ -171,9 +178,13 @@ pub fn own_name(computer: Uuid, cx: &App) -> String {
     known(computer, cx).map(|known| known.name.clone()).unwrap_or_default()
 }
 
-/// Such as `on this computer` or `on Emil's MacBook Air`.
+/// Such as `on this computer`, `on the hub` or `on Emil's MacBook Air`.
 pub fn on_which(computer: &Computer, cx: &App) -> SharedString {
-    if is_here(computer, cx) { "on this computer".into() } else { format!("on {}", name_of(computer, cx)).into() }
+    match computer.device_id {
+        id if id == here(cx) => "on this computer".into(),
+        THE_HUB => "on the hub".into(),
+        _ => format!("on {}", name_of(computer, cx)).into(),
+    }
 }
 
 /// In the middle of a sentence, such as `this computer` or `“Emil's MacBook Air”`.

@@ -4,17 +4,20 @@ mod common;
 
 use std::time::Duration;
 
-use common::{TestHub, family, family_with_leo, refusal};
+use common::{TestHub, companies, family, family_with_leo, refusal};
 use futures::StreamExt;
 use hub_client::{
     Session,
     protocol::{
-        Audience, Changed, NewTag, ProblemCode, Tagged,
+        Audience, Changed, Face, NewTag, ProblemCode, Tagged,
         calendar::{
             AgendaRequest, CalendarContent, CalendarDetails, DeleteEvent, EditEvent, Event, EventDetails, EventStatus,
             Guest, NewCalendar, ReadText, Repeat, Scope, When,
         },
-        contacts::{CONTACTS, Contact, ImportContacts, ImportedContacts, Introduce, KNOWN, Way, Ways, Whom},
+        contacts::{
+            CONTACTS, Contact, ImportContacts, ImportedContacts, Introduce, KNOWN, PICTURES, PictureFrom, Way, Ways,
+            Whom,
+        },
         homes,
         notices::{Does, Notice, PressNotice, TakeBack, ThingKind},
         search::Find,
@@ -599,4 +602,112 @@ async fn a_file_from_a_phone_can_come_twice() {
     let all = emil.contacts().await.unwrap().contacts;
     assert_eq!((all[1].name.as_str(), all[1].ways.phones.len(), all[1].ways.emails.len()), ("Per Holm", 1, 1));
     assert_eq!(refusal(import("Name;Phone".into()).await.unwrap_err()), ProblemCode::Refused);
+}
+
+/// Where the pictures of these contacts are from, once that is `wanted`.
+async fn look_like(session: &Session, contacts: &[&Contact], wanted: &[Option<PictureFrom>]) {
+    let from = async || {
+        let all = session.contact_pictures().await.unwrap();
+        let of = |contact: &&Contact| all.iter().find(|one| one.contact == contact.id).map(|one| one.from.clone());
+        contacts.iter().map(of).collect::<Vec<_>>()
+    };
+    for _ in 0..100 {
+        if from().await == wanted {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(from().await, wanted);
+}
+
+/// Takes as many bytes as real photos do, which is more than the hub reads of most requests.
+fn detailed_photo() -> Vec<u8> {
+    let photo = image::RgbImage::from_fn(700, 700, |x, y| {
+        let [_, red, green, blue] = (x * 7919 ^ y * 104_729).wrapping_mul(2_654_435_761).to_be_bytes();
+        image::Rgb([red, green, blue])
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    photo.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_business_has_its_logo_until_somebody_chooses_a_picture() {
+    let sites = companies::start(&[("fjellsushi.example", 1), ("vikdental.example", 2)]).await;
+    let hub = TestHub::start_with(|config| config.logo_service = Some(sites)).await;
+    let (emil, anna) = family(&hub).await;
+    let on_web = |site: &str| Ways { links: vec![way("", site)], ..Ways::default() };
+    let sushi = contact("Fjell Sushi", Audience::Home, on_web("www.fjellsushi.example/menu"));
+    let dental = contact("Vik Dental Clinic", Audience::Private, on_web("https://vikdental.example"));
+    let nora = contact("Nora Vik", Audience::Home, on_web("https://vikdental.example"));
+    for contact in [&sushi, &dental, &nora] {
+        emil.save_contact(contact).await.unwrap();
+    }
+    let logo = |site: &str| Some(PictureFrom::Logo { site: site.into() });
+    let sushi_logo = logo("fjellsushi.example");
+    look_like(&emil, &[&sushi, &dental, &nora], &[sushi_logo.clone(), logo("vikdental.example"), None]).await;
+    look_like(&anna, &[&sushi, &dental, &nora], &[sushi_logo.clone(), None, None]).await;
+    let refused = anna.contact_picture(dental.id).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotFound);
+
+    // Everybody who sees the contact sees what one of them chooses.
+    let mut news = std::pin::pin!(emil.changes());
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+    let found = emil.contact_picture(sushi.id).await.unwrap();
+    anna.choose_contact_picture(sushi.id, detailed_photo()).await.unwrap();
+    assert!(common::hears(&mut news, PICTURES).await);
+    look_like(&emil, &[&sushi], &[Some(PictureFrom::Chosen)]).await;
+    assert_ne!(emil.contact_picture(sushi.id).await.unwrap(), found);
+    let refused = anna.choose_contact_picture(dental.id, common::people::photo([1, 2, 3])).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotFound);
+    let refused = anna.choose_contact_picture(sushi.id, b"no picture".into()).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::Refused);
+
+    // Without it, the logo is back. Whoever does not want that either is not shown it again.
+    emil.remove_contact_picture(sushi.id).await.unwrap();
+    look_like(&anna, &[&sushi], &[sushi_logo]).await;
+    emil.remove_contact_picture(sushi.id).await.unwrap();
+    look_like(&anna, &[&sushi], &[None]).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    look_like(&anna, &[&sushi], &[None]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_looks_like_in_a_photo_that_all_of_them_see() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let upload = async |name: &str, color, audience| {
+        let path = device.path().join(name);
+        std::fs::write(&path, common::people::photo(color)).unwrap();
+        emil.upload(&path, audience, None, |_| ()).await.unwrap().id
+    };
+    let (party, desk) =
+        (upload("a.png", [200, 80, 40], Audience::Home).await, upload("b.png", [9, 80, 40], Audience::Private).await);
+    let nora = contact("Nora Vik", Audience::Home, Ways::default());
+    let maja = contact("Maja Strand", Audience::Private, Ways::default());
+    emil.save_contact(&nora).await.unwrap();
+    emil.save_contact(&maja).await.unwrap();
+    let face = Face { x: 0.4, y: 0.2, width: 0.2, height: 0.2 };
+    let tag = |contact: &Contact| NewTag { face: Some(face), ..NewTag::of(Tagged::Contact(contact.id)) };
+    // There is nothing to cut out until the hub has made its previews.
+    for photo in [party, desk] {
+        for _ in 0..100 {
+            if emil.preview(photo, hub_client::protocol::PreviewSize::Large).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    emil.add_tag(desk, &tag(&maja)).await.unwrap();
+    look_like(&emil, &[&maja], &[Some(PictureFrom::Photo { photo: desk })]).await;
+    // Anna would see a part of a photo that is only for Emil.
+    emil.add_tag(desk, &tag(&nora)).await.unwrap();
+    let there = emil.add_tag(party, &tag(&nora)).await.unwrap();
+    look_like(&anna, &[&nora, &maja], &[Some(PictureFrom::Photo { photo: party }), None]).await;
+    let cut = image::load_from_memory(&anna.contact_picture(nora.id).await.unwrap()).unwrap();
+    assert_eq!(cut.width(), cut.height());
+    // It was somebody else.
+    emil.remove_tag(party, there.id).await.unwrap();
+    look_like(&emil, &[&nora, &maja], &[None, Some(PictureFrom::Photo { photo: desk })]).await;
 }
