@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn the_edge_of_a_window_bends_as_the_shader_does() {
-        let edge = Edge { width: 27., height: 30., base: 18., ..Edge::default() };
+        let edge = Edge { width: 27., height: 27., base: 0., ..Edge::default() };
         let (width, height, radius) = (900., 600., 30.);
         let mesh = Mesh::of([width, height], radius, &edge, INDEX);
         assert_eq!(mesh.points.len(), mesh.shows.len());

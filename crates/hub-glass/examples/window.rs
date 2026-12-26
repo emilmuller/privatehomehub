@@ -295,7 +295,7 @@ mod shows {
 
     fn look() -> Look {
         // As on a screen with 1.5 pixels for each unit.
-        let edge = Edge { width: 18., height: 20., base: 12., apart: 0.05, shine: 0., sky: 0. }.times(1.5);
+        let edge = Edge { width: 18., height: 18., base: 0., apart: 0.05, shine: 0., sky: 0. }.times(1.5);
         Look {
             radius: 30.,
             edge,

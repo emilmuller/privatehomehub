@@ -78,12 +78,13 @@ impl Edge {
 
     /// How far light moves towards the middle that comes through `far` from where the edge begins, in glass that slows it
     /// down by `index`. The same as in `glass.wgsl`, for whoever has to bend something without that shader.
+    ///
+    /// The surface is a parabola. One that begins upright shows what is behind it upside down there, and people take that
+    /// for a reflection of something that is not where they see it.
     pub fn bend(&self, far: f32, index: f32) -> f32 {
-        let left = 1. - (far / self.width.max(0.001)).clamp(0.004, 1.);
-        let round = 1. - left.powi(4);
-        let steep = self.height / self.width.max(0.001) * left.powi(3) * round.powf(-0.75);
-        let falls = steep.atan();
-        (self.base + self.height * round.powf(0.25)) * (falls - (falls.sin() / index).asin()).tan()
+        let left = 1. - (far / self.width.max(0.001)).clamp(0., 1.);
+        let falls = (2. * self.height / self.width.max(0.001) * left).atan();
+        (self.base + self.height * (1. - left * left)) * (falls - (falls.sin() / index).asin()).tan()
     }
 }
 
@@ -254,6 +255,20 @@ pub(crate) struct Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The edge of a window in the app, with 1.5 pixels for each unit.
+    #[test]
+    fn a_thin_edge_goes_on_from_outside_and_turns_nothing_over() {
+        let edge = Edge { width: 27., height: 27., base: 0., ..Edge::default() };
+        for index in [INDEX - 0.025, INDEX, INDEX + 0.025] {
+            let shows = |far: f32| far + edge.bend(far, index);
+            assert!(shows(0.).abs() < 0.01 && (shows(27.) - 27.).abs() < 0.01);
+            for step in 0..270 {
+                let [from, to] = [step, step + 1].map(|step| shows(step as f32 / 10.));
+                assert!(to > from, "at {} it goes from {from} to {to}", step as f32 / 10.);
+            }
+        }
+    }
 
     #[test]
     fn the_numbers_of_what_comes_through_say_the_same() {

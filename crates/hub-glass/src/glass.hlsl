@@ -229,8 +229,8 @@ float3 calm(float3 color_3, float most_1, float least)
 
 float shade(float far, float soft_by)
 {
-    float x_1 = (abs(far) / (soft_by * 1.4142));
-    float a_1 = (1.0 + (x_1 * (0.278393 + (x_1 * (0.230389 + (x_1 * (0.000972 + (x_1 * 0.078108))))))));
+    float x_2 = (abs(far) / (soft_by * 1.4142));
+    float a_1 = (1.0 + (x_2 * (0.278393 + (x_2 * (0.230389 + (x_2 * (0.000972 + (x_2 * 0.078108))))))));
     float whole_1 = (1.0 - (1.0 / (((a_1 * a_1) * a_1) * a_1)));
     return (0.5 - (0.5 * ((far < 0.0) ? -(whole_1) : whole_1)));
 }
@@ -251,6 +251,16 @@ float2 surface(float x)
     float _e27 = pane.edge.z;
     float _e31 = pane.edge.y;
     return float2(steep, (_e27 + (_e31 * pow(round_, 0.25))));
+}
+
+float2 lens_of(float x_1)
+{
+    float left_1 = (1.0 - clamp(x_1, 0.0, 1.0));
+    float _e9 = pane.edge.y;
+    float _e15 = pane.edge.x;
+    float _e21 = pane.edge.z;
+    float _e25 = pane.edge.y;
+    return float2((((2.0 * _e9) / _e15) * left_1), (_e21 + (_e25 * (1.0 - (left_1 * left_1)))));
 }
 
 float bend(float2 shape, float index_2)
@@ -394,91 +404,92 @@ float4 glass(FragmentInput_glass fragmentinput_glass) : SV_Target0
     }
     float _e164 = pane.unit.y;
     if ((_e164 < 0.5)) {
-        const float _e168 = bend(_e130, INDEX);
-        float _e172 = pane.tone.w;
-        float halved_2 = (_e172 * frosted);
-        const float4 _e178 = behind((in_.place - (_e126.yz * _e168)), halved_2);
-        seen = _e178;
-        float _e183 = pane.unit.z;
-        if ((_e183 > 0.0)) {
-            local = (_e168 > (0.5 * u));
+        const float2 _e170 = lens_of((-(_e126.x) / width));
+        const float _e172 = bend(_e170, INDEX);
+        float _e176 = pane.tone.w;
+        float halved_2 = (_e176 * frosted);
+        const float4 _e182 = behind((in_.place - (_e126.yz * _e172)), halved_2);
+        seen = _e182;
+        float _e187 = pane.unit.z;
+        if ((_e187 > 0.0)) {
+            local = (_e172 > (0.5 * u));
         } else {
             local = false;
         }
-        bool _e192 = local;
-        if (_e192) {
-            float _e200 = pane.unit.z;
-            const float _e204 = bend(_e130, (INDEX - (0.5 * _e200)));
-            const float4 _e207 = behind((in_.place - (_e126.yz * _e204)), halved_2);
-            seen.x = _e207.x;
-            float _e216 = pane.unit.z;
-            const float _e220 = bend(_e130, (INDEX + (0.5 * _e216)));
-            const float4 _e223 = behind((in_.place - (_e126.yz * _e220)), halved_2);
-            seen.z = _e223.z;
+        bool _e196 = local;
+        if (_e196) {
+            float _e204 = pane.unit.z;
+            const float _e208 = bend(_e170, (INDEX - (0.5 * _e204)));
+            const float4 _e211 = behind((in_.place - (_e126.yz * _e208)), halved_2);
+            seen.x = _e211.x;
+            float _e220 = pane.unit.z;
+            const float _e224 = bend(_e170, (INDEX + (0.5 * _e220)));
+            const float4 _e227 = behind((in_.place - (_e126.yz * _e224)), halved_2);
+            seen.z = _e227.z;
         }
-        float _e228 = pane.ground.w;
-        float _e230 = seen.w;
-        float ground = (_e228 * (1.0 - _e230));
-        float _e235 = seen.w;
-        float there = (_e235 + ground);
-        float4 _e237 = seen;
-        float4 _e241 = pane.ground;
-        const float3 _e243 = to_light(_e241.xyz);
-        color = ((_e237.xyz + (_e243 * ground)) / (max(there, 0.0001)).xxx);
-        float3 _e250 = color;
-        const float3 _e251 = to_screen(_e250);
-        color = _e251;
-        float3 _e252 = color;
-        float grey = dot(_e252, LUMINANCE);
-        float _e258 = pane.through.w;
-        float _e262 = pane.tone.z;
-        float3 _e264 = color;
-        float4 _e269 = pane.through;
-        float3 through = ((lerp(_e258, grey, _e262)).xxx + ((_e264 - (grey).xxx) * _e269.xyz));
-        float3 _e274 = color;
-        color = lerp(_e274, clamp(through, (0.0).xxx, (1.0).xxx), frosted);
-        float3 _e281 = color;
-        float4 _e284 = pane.tint;
-        const float3 _e287 = to_light(lerp(_e281, _e284.xyz, toned));
-        color = _e287;
-        float3 _e288 = color;
-        float3 _e289 = color;
-        float _e293 = pane.tone.x;
-        float _e297 = pane.tone.y;
-        const float3 _e298 = calm(_e289, _e293, _e297);
-        const float3 _e303 = to_screen(lerp(_e288, _e298, lerp(0.35, 1.0, frosted)));
-        color = _e303;
+        float _e232 = pane.ground.w;
+        float _e234 = seen.w;
+        float ground = (_e232 * (1.0 - _e234));
+        float _e239 = seen.w;
+        float there = (_e239 + ground);
+        float4 _e241 = seen;
+        float4 _e245 = pane.ground;
+        const float3 _e247 = to_light(_e245.xyz);
+        color = ((_e241.xyz + (_e247 * ground)) / (max(there, 0.0001)).xxx);
+        float3 _e254 = color;
+        const float3 _e255 = to_screen(_e254);
+        color = _e255;
+        float3 _e256 = color;
+        float grey = dot(_e256, LUMINANCE);
+        float _e262 = pane.through.w;
+        float _e266 = pane.tone.z;
+        float3 _e268 = color;
+        float4 _e273 = pane.through;
+        float3 through = ((lerp(_e262, grey, _e266)).xxx + ((_e268 - (grey).xxx) * _e273.xyz));
+        float3 _e278 = color;
+        color = lerp(_e278, clamp(through, (0.0).xxx, (1.0).xxx), frosted);
+        float3 _e285 = color;
+        float4 _e288 = pane.tint;
+        const float3 _e291 = to_light(lerp(_e285, _e288.xyz, toned));
+        color = _e291;
+        float3 _e292 = color;
+        float3 _e293 = color;
+        float _e297 = pane.tone.x;
+        float _e301 = pane.tone.y;
+        const float3 _e302 = calm(_e293, _e297, _e301);
+        const float3 _e307 = to_screen(lerp(_e292, _e302, lerp(0.35, 1.0, frosted)));
+        color = _e307;
         covered = (there + (toned * (1.0 - there)));
     }
     float level_1 = rsqrt((1.0 + (_e130.x * _e130.x)));
-    const float2 _e320 = reflected(float3(((_e126.yz * _e130.x) * level_1), level_1), in_.place);
+    const float2 _e324 = reflected(float3(((_e126.yz * _e130.x) * level_1), level_1), in_.place);
     float rim = (1.0 - smoothstep((0.55 * u), (1.75 * u), -(_e29.x)));
     float cut = ((0.24 + (0.76 * pow(max(-(_e29.z), 0.0), 1.5))) + (0.34 * pow(max(_e29.z, 0.0), 2.0)));
-    float _e351 = pane.edge.w;
-    float _e358 = pane.unit.w;
-    float bright = clamp((_e351 * ((((0.9 * rim) * cut) + (_e358 * _e320.x)) + (0.34 * _e320.y))), 0.0, 1.0);
-    float4 _e373 = pane.place;
-    float4 _e378 = pane.light;
-    float _e385 = pane.light.z;
-    float far_3 = (length(((in_.place - _e373.xy) - _e378.xy)) / max(_e385, 0.001));
-    float _e397 = pane.light.w;
-    float spot = (exp(((-(far_3) * far_3) * 2.0)) * _e397);
+    float _e355 = pane.edge.w;
+    float _e362 = pane.unit.w;
+    float bright = clamp((_e355 * ((((0.9 * rim) * cut) + (_e362 * _e324.x)) + (0.34 * _e324.y))), 0.0, 1.0);
+    float4 _e377 = pane.place;
+    float4 _e382 = pane.light;
+    float _e389 = pane.light.z;
+    float far_3 = (length(((in_.place - _e377.xy) - _e382.xy)) / max(_e389, 0.001));
+    float _e401 = pane.light.w;
+    float spot = (exp(((-(far_3) * far_3) * 2.0)) * _e401);
     float glow = clamp((spot * (0.2 + (0.55 * rim))), 0.0, 1.0);
-    float3 _e407 = color;
-    const float _e409 = grain(in_.place);
-    float _e412 = covered;
-    float _e414 = covered;
-    over = float4(((_e407 + (_e409).xxx) * _e412), _e414);
-    float4 _e417 = over;
-    float4 _e423 = pane.glow;
-    over = ((_e417 * (1.0 - glow)) + (float4(_e423.xyz, 1.0) * glow));
-    float4 _e429 = over;
-    over = ((_e429 * (1.0 - bright)) + (bright).xxxx);
-    float _e436 = over.w;
-    float body = (_e436 * inside_1);
-    float4 _e438 = over;
-    float _e443 = over.w;
-    float _e447 = dark;
-    float _e456 = pane.glow.w;
-    return (float4((clamp(_e438.xyz, (0.0).xxx, (_e443).xxx) * inside_1), (body + (_e447 * (1.0 - body)))) * _e456);
+    float3 _e411 = color;
+    const float _e413 = grain(in_.place);
+    float _e416 = covered;
+    float _e418 = covered;
+    over = float4(((_e411 + (_e413).xxx) * _e416), _e418);
+    float4 _e421 = over;
+    float4 _e427 = pane.glow;
+    over = ((_e421 * (1.0 - glow)) + (float4(_e427.xyz, 1.0) * glow));
+    float4 _e433 = over;
+    over = ((_e433 * (1.0 - bright)) + (bright).xxxx);
+    float _e440 = over.w;
+    float body = (_e440 * inside_1);
+    float4 _e442 = over;
+    float _e447 = over.w;
+    float _e451 = dark;
+    float _e460 = pane.glow.w;
+    return (float4((clamp(_e442.xyz, (0.0).xxx, (_e447).xxx) * inside_1), (body + (_e451 * (1.0 - body)))) * _e460);
 }

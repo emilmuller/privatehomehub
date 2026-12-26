@@ -220,13 +220,21 @@ fn grain(place: vec2f) -> f32 {
 }
 
 // How steep the glass is this far from its edge, from 0 to 1 across the round part, and how high it is there. Its outline
-// is a superellipse, which is flat in the middle and gets round so softly that nobody sees where that begins.
+// is a superellipse, which is flat in the middle and gets round so softly that nobody sees where that begins. That is
+// what light shines on.
 fn surface(x: f32) -> vec2f {
     let left = 1.0 - clamp(x, 0.004, 1.0);
     let squared = left * left;
     let round = 1.0 - squared * squared;
     let steep = pane.edge.y / pane.edge.x * left * squared * pow(round, -0.75);
     return vec2f(steep, pane.edge.z + pane.edge.y * pow(round, 0.25));
+}
+
+// The same for the light that comes through, on a parabola. The other one begins upright and would show what is behind it
+// upside down there. The same as `Edge::bend`.
+fn lens_of(x: f32) -> vec2f {
+    let left = 1.0 - clamp(x, 0.0, 1.0);
+    return vec2f(2.0 * pane.edge.y / pane.edge.x * left, pane.edge.z + pane.edge.y * (1.0 - left * left));
 }
 
 // How far light that falls straight on glass of this shape is moved until it has come through, by the law of Snell. The
@@ -296,12 +304,13 @@ fn glass(in: Corner) -> @location(0) vec4f {
         covered = toned;
     }
     if (pane.unit.y < 0.5) {
-        let bent = bend(dome, INDEX);
+        let curve = lens_of(-lens.x / width);
+        let bent = bend(curve, INDEX);
         let halved = pane.tone.w * frosted;
         var seen = behind(in.place - lens.yz * bent, halved);
         if (pane.unit.z > 0.0 && bent > 0.5 * u) {
-            seen.r = behind(in.place - lens.yz * bend(dome, INDEX - 0.5 * pane.unit.z), halved).r;
-            seen.b = behind(in.place - lens.yz * bend(dome, INDEX + 0.5 * pane.unit.z), halved).b;
+            seen.r = behind(in.place - lens.yz * bend(curve, INDEX - 0.5 * pane.unit.z), halved).r;
+            seen.b = behind(in.place - lens.yz * bend(curve, INDEX + 0.5 * pane.unit.z), halved).b;
         }
 
         // Where the window has nothing, the ground is behind the glass.

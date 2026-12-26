@@ -62,7 +62,8 @@ impl Transparency {
 /// How round the corners of a window are, as in macOS 27.
 pub(crate) const RADIUS: f32 = 20.;
 /// The edge of a window: as wide as its corners are round, so that light goes around them without a break.
-const EDGE: Edge = Edge { width: 18., height: 20., base: 12., apart: 0.05, shine: 0.85, sky: 0.55 };
+/// It is thin where it begins, so that what is behind it goes on there from outside.
+const EDGE: Edge = Edge { width: 18., height: 18., base: 0., apart: 0.05, shine: 0.85, sky: 0.55 };
 
 /// How much comes through windows now, or `None` if nothing does.
 pub(crate) fn seen_through(cx: &App) -> Option<Transparency> {
