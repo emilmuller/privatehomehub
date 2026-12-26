@@ -9,8 +9,8 @@ use gpui_kit::{
     Pixels, Point, Role, SharedString, Stateful, StyledText, Window, div, px, size, uniform_list,
 };
 use hub_app::{
-    Circles, DraggedFiles, Loaded, OtherHomes, could_not_load, faces, is_anything_done, open_group, things_for, undo,
-    who_can_see, words,
+    DraggedFiles, Loaded, OtherHomes, could_not_load, faces, group_face, is_anything_done, named_group, open_group,
+    things_for, undo, who_can_see, words,
 };
 use hub_client::protocol::{Audience, File, FileKind, homes::FILES};
 use hub_ui::{
@@ -623,25 +623,27 @@ impl Explorer {
             Where::Top(space) => (things_for(*space, "Files", cx), who_can_see(*space, "files here", cx)),
             Where::Folder(_) => ("This folder is empty".into(), "Drag files or folders here, or paste them.".into()),
         };
-        let faces = match &self.here {
-            Where::Top(space) => faces(*space, 40., c.pane, cx).map(IntoElement::into_any_element),
+        let group = match &self.here {
+            Where::Top(space) => named_group(*space, cx).map(|group| (group.id, group_face(group, px(56.), cx))),
             _ => None,
         };
-        let sign =
-            faces.unwrap_or_else(|| self.here.icon().size(px(40.)).text_color(c.text_tertiary).into_any_element());
+        let faces = match &self.here {
+            Where::Top(space) if group.is_none() => faces(*space, 40., c.pane, cx).map(IntoElement::into_any_element),
+            _ => None,
+        };
+        let (group, picture) = group.unzip();
+        let sign = picture
+            .or(faces)
+            .unwrap_or_else(|| self.here.icon().size(px(40.)).text_color(c.text_tertiary).into_any_element());
         let upload = self.folders.read(cx).target(&self.here).map(|target| {
             let uploads = self.uploads.clone();
             Button::new("upload-first", "Upload files").icon(Icon::Upload).on_click(move |_, window, cx| {
                 pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx);
             })
         });
-        let group = match &self.here {
-            Where::Top(Audience::Circle(id)) => Circles::get(*id, cx).filter(|circle| circle.name.is_some()).cloned(),
-            _ => None,
-        };
         let open = group.map(|group| {
             let open = Button::new("open-group", "Open group").icon(Icon::Named("group"));
-            open.on_click(move |_, window, cx| open_group(group.id, window, cx))
+            open.on_click(move |_, window, cx| open_group(group, window, cx))
         });
         div()
             .size_full()

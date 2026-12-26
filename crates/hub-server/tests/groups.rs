@@ -291,7 +291,7 @@ async fn a_deleted_group_can_be_restored() {
     let (anna_id, leo_id) = (person(&anna).await, person(&leo).await);
     let Circle { id, .. } = emil.choose_people(Some("Boat".into()), vec![anna_id]).await.unwrap();
     let of = Audience::Circle(id);
-    is_told(&anna, "Emil added you to the group “Boat”").await;
+    is_told(&anna, "Emil Müller added you to the group “Boat”").await;
     let trips = anna.add_calendar(&calendar("Trips", of)).await.unwrap();
     let map = upload(&emil, of, "map.txt", b"Past the lighthouse, then left").await;
 

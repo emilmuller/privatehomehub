@@ -940,7 +940,8 @@ fn menu_row(
         .children(option.color.map(dot))
         .children(option.icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text)))
         .children(option.avatar.clone())
-        .children(option.sign.as_ref().map(Sign::small))
+        // A picture is a little larger than an icon, but the names stay in line.
+        .children(option.sign.as_ref().map(|sign| div().flex_none().mx(px(-1.)).child(sign.small())))
         .child(
             div()
                 .flex()
