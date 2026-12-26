@@ -556,6 +556,8 @@ impl Hub {
                 vec![
                     Arc::new(agents.clone()),
                     Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
                 ],
             ),
             screens: screens.clone(),

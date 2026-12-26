@@ -10,6 +10,7 @@
 //! - All of them can be found, also by what people say about them ([`find`]).
 
 mod between;
+mod deleted;
 mod entities;
 mod find;
 mod news;
@@ -379,32 +380,16 @@ impl Posts {
     }
 
     async fn share_with(&self, me: &Me, id: Uuid, text: &str, homes: &[Uuid]) -> Result<()> {
-        let (item, label) = (id.to_string(), title(text));
         for home in homes {
-            let share = Share {
-                area: POSTS,
-                item: &item,
-                label: &label,
-                by: me.user,
-                audience: Audience::Home,
-                access: Access::Read,
-                shows: &[],
-            };
-            self.0.homes.share(*home, share).await?;
+            self.share_as(me.user, id, &title(text), *home).await?;
         }
         Ok(())
     }
 
-    /// Deletes a post with everything that was said about it. The photos stay among the photos. The owner of the hub can
-    /// do that too, because somebody has to be able to.
-    pub async fn remove(&self, me: &Me, id: Uuid) -> Result<()> {
-        if self.author(id).await? != me.person && !me.is_owner {
-            return Err(PostsError::NotAllowed("Only the author of a post can delete it"));
-        }
-        self.0.homes.stop_sharing_everywhere(POSTS, &id.to_string()).await?;
-        sqlx::query("delete from posts where id = $1").bind(id).execute(&self.0.pool).await?;
-        self.0.files.take_apart(id).await?;
-        self.0.entities_behind.notify_one();
+    async fn share_as(&self, by: Uuid, id: Uuid, label: &str, home: Uuid) -> Result<()> {
+        let item = &id.to_string();
+        let (audience, access) = (Audience::Home, Access::Read);
+        self.0.homes.share(home, Share { area: POSTS, item, label, by, audience, access, shows: &[] }).await?;
         Ok(())
     }
 }

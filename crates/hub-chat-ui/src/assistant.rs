@@ -11,9 +11,9 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
-use hub_app::{Account, InTab, Loaded, failure, follow, gone, is_somebody_here, keep, online, run_with, set_badges};
+use hub_app::{Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, online, run_with, set_badges};
 use hub_client::{
-    Error, Session,
+    Error,
     protocol::{
         ai::{
             AiEvent, AiStatus, Conversation, ConversationChange, ConversationKind, ConversationState, Notification,
@@ -439,8 +439,7 @@ impl Assistant {
         let deleted = self.ask(async move { ai.delete(id).await }, cx);
         cx.spawn(async move |_, cx| {
             let DeletedBy { change } = deleted.await?;
-            let restore = move |session: Session| async move { session.undo_change(change).await.map(drop) };
-            cx.update(|cx| gone("Chat deleted. You can restore it in Activity for 30 days", restore, cx));
+            cx.update(|cx| can_restore("Chat deleted", change, cx));
             Some(())
         })
         .detach();

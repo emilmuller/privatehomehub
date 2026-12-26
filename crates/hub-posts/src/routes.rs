@@ -5,7 +5,7 @@ use axum::{
     routing::{get, put},
 };
 use hub_homes::{FromHome, Gave, Homes};
-use hub_protocol::{ChangePost, NewPost, POSTS, Post, Posts as Page};
+use hub_protocol::{ChangePost, NewPost, POSTS, Post, Posts as Page, changes::DeletedBy};
 use hub_talk::Me;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -77,9 +77,8 @@ async fn change(
     Ok(Json(posts.change(&Me::from(&me), id, change).await?))
 }
 
-async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    posts.remove(&Me::from(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: posts.remove(&Me::from(&me), id).await? }))
 }
 
 /// What hubs of other homes can ask for under `/v1`. They only see posts that somebody shared with them, and get the

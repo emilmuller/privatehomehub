@@ -9,8 +9,10 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 blake3.workspace = true
+hub-changes.workspace = true
 hub-homes.workspace = true
 hub-live.workspace = true
+hub-postgres.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
 jiff.workspace = true

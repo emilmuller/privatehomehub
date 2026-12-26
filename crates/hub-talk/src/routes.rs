@@ -5,7 +5,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_homes::{FromHome, Homes};
-use hub_protocol::{Comment, NewComment, SaidSince, Talk};
+use hub_protocol::{Comment, NewComment, SaidSince, Talk, changes::DeletedBy};
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -68,9 +68,8 @@ async fn remove<T: Subject>(
     State(subject): State<T>,
     me: SignedIn,
     Path((id, comment)): Path<(Uuid, Uuid)>,
-) -> Result<StatusCode, ApiError> {
-    unsay(&subject, &Me::from(&me), id, comment).await?;
-    Ok(StatusCode::NO_CONTENT)
+) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: unsay(&subject, &Me::from(&me), id, comment).await? }))
 }
 
 async fn love<T: Subject>(

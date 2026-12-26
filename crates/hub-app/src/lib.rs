@@ -124,7 +124,7 @@ pub use section::{
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;
 pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
-pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
+pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
 pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
 pub use who::{names, who};
 pub use windows::{

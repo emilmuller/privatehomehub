@@ -1,4 +1,4 @@
-use hub_protocol::{ChangePost, NewPost, Post, Posts};
+use hub_protocol::{ChangePost, NewPost, Post, Posts, changes::DeletedBy};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -38,8 +38,9 @@ impl Session {
         read(self.send(Method::PATCH, &format!("/posts/{id}"), |request| request.json(change)).await?).await
     }
 
-    pub async fn delete_post(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/posts/{id}"), |request| request).await.map(drop)
+    /// Undoing the change that comes back restores it.
+    pub async fn delete_post(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/posts/{id}"), |request| request).await?).await
     }
 
     /// This user has seen all posts there are.

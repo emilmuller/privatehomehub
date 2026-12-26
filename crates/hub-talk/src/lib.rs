@@ -29,14 +29,17 @@
 //! ```
 
 mod between;
+mod deleted;
 mod routes;
 mod said;
 mod show;
 
 use std::{collections::HashMap, sync::Arc};
 
+use hub_changes::Viewer;
 use hub_homes::{Homes, HomesError, Parcel};
 use hub_live::Live;
+use hub_postgres::trash;
 use hub_protocol::{Comment, HubKey, LONGEST_COMMENT, NewComment, ProblemCode, Who};
 use hub_web::ApiError;
 use jiff::Timestamp;
@@ -46,6 +49,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 pub use between::work;
+pub use deleted::{COMMENT, say_again, unsay, unsay_again};
 pub use routes::{between_homes, router};
 pub use show::{Faces, talk, talks};
 
@@ -85,6 +89,12 @@ pub struct Me {
     pub user: Uuid,
     pub person: Uuid,
     pub is_owner: bool,
+}
+
+impl From<Viewer> for Me {
+    fn from(viewer: Viewer) -> Self {
+        Self { user: viewer.user, person: viewer.person, is_owner: viewer.role.is_in_charge() }
+    }
 }
 
 /// Something that people can talk about, as one of them sees it.
@@ -130,6 +140,7 @@ impl Books {
     /// `area` is the one in which the subject shares things with other homes. The tables of the subject have to exist.
     pub async fn open(pool: PgPool, homes: Homes, live: Live, area: &'static str) -> sqlx::Result<Self> {
         sqlx::raw_sql(include_str!("elsewhere.sql")).execute(&pool).await?;
+        sqlx::raw_sql(trash::TABLES).execute(&pool).await?;
         Ok(Self(Arc::new(Inner { pool, homes, live, area, topic: format!("talk-{area}") })))
     }
 }
@@ -199,32 +210,6 @@ pub async fn say<S: Subject>(subject: &S, me: &Me, thing: Uuid, new: NewComment)
         }
     }
     Ok(comment)
-}
-
-/// Takes back what somebody said, or removes what others said about something that they shared.
-pub async fn unsay<S: Subject>(subject: &S, me: &Me, thing: Uuid, comment: Uuid) -> Result<()> {
-    let books = &subject.books().0;
-    match subject.thing(me, thing).await? {
-        Thing::Here { is_mine } => {
-            let homes: Option<Vec<Uuid>> = sqlx::query_scalar(
-                "delete from comments where id = $1 and item = $2 and ((home is null and person = $3) or $4)
-                 returning homes",
-            )
-            .bind(comment)
-            .bind(thing)
-            .bind(me.person)
-            .bind(is_mine)
-            .fetch_optional(&books.pool)
-            .await?;
-            subject.books().tell_homes(&homes.ok_or(TalkError::NotFound)?);
-        }
-        Thing::There { home, theirs } => {
-            let word =
-                Word { person: me.person, name: subject.name(me.person).await?, act: Act::Unsay { id: comment } };
-            between::send(subject, home, theirs, word).await?;
-        }
-    }
-    Ok(())
 }
 
 pub async fn set_heart<S: Subject>(subject: &S, me: &Me, thing: Uuid, on: bool) -> Result<()> {
