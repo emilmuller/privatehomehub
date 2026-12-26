@@ -13,12 +13,12 @@ use crate::{
     MEMOS, Result, Wiki, WikiError,
     check::{Doubt, Ground, doubt, proven},
     data::has_data,
-    edit::{Draft, NewLine, Why},
+    edit::{Draft, MOST_LINES, NewLine, Why},
     instructions,
     overtaken::Since,
     page::{Cited, Cover, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
     refused, sources,
-    text::{self, heading, is_code, without_values},
+    text::{self, Change, heading, is_code, without_values},
 };
 
 /// What a line rests on, and the words that say so.
@@ -98,6 +98,9 @@ pub struct Write {
     pub applies_to: Option<AppliesTo>,
     /// Without a source of its own, it rests on the lines of the page.
     pub about: Option<(String, Vec<Cite>)>,
+    /// Everything that the AI has to say on a page about how it does something, instead of what it said there before. What
+    /// people wrote or asked for stays.
+    pub text: Option<String>,
     pub steps: Vec<Step>,
     pub why: String,
     /// The AI knows private things while it does this. Nothing of it gets anywhere else.
@@ -182,6 +185,12 @@ impl Wiki {
             );
         }
         let applies_to = write.applies_to.clone().or(before.as_ref().and_then(Cover::applies_to));
+        let text = write.text.take().map(|text| text::read(&text));
+        if text.is_some() && applies_to.as_ref().is_none_or(AppliesTo::is_only_by_people) {
+            wrong.push(
+                "Only a page about how you do something is written as one text. Everything else needs steps".into(),
+            );
+        }
         if applies_to.is_some() {
             write.steps = line_by_line(write.steps);
             if write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
@@ -193,6 +202,7 @@ impl Wiki {
             Step::Add { text, .. } | Step::Replace { text, .. } => Some(text.as_str()),
             Step::Remove { .. } | Step::RemoveAll { .. } => None,
         });
+        let new = new.chain(text.iter().flatten().map(|line| line.text.as_str()));
         if let Err(WikiError::Refused(why)) = self.can_show(&new.collect::<Vec<_>>(), write.for_whom.is_some()).await {
             wrong.push(why);
         }
@@ -211,6 +221,10 @@ impl Wiki {
         if write.page.is_some() && visible.lines.is_empty() {
             return Err(WikiError::NotFound);
         }
+        let applied = before.as_ref().and_then(Cover::applies_to);
+        if applied.is_some() && applied != applies_to && visible.lines.iter().any(is_wanted) {
+            wrong.push("People wrote or asked for what is on this page, so only they decide when it applies".into());
+        }
         let mut pen = Pen {
             wiki: self,
             applies_to: applies_to.clone(),
@@ -224,6 +238,12 @@ impl Wiki {
         };
         pen.hold(&mut draft).await?;
 
+        if let Some(text) = text {
+            match pen.rewrite(&mut draft, text).await {
+                Err(WikiError::Refused(why)) => pen.wrong.push(why),
+                rewritten => rewritten?,
+            }
+        }
         let mut lines = Vec::new();
         for step in &write.steps {
             match pen.step(&mut draft, step).await {
@@ -591,6 +611,76 @@ impl Pen<'_> {
         }
     }
 
+    /// Makes the page say this, with the smallest change that does it.
+    async fn rewrite(&mut self, draft: &mut Draft, mut after: Vec<text::Written>) -> Result<()> {
+        if after.len() > MOST_LINES {
+            return Err(refused("The page is too long. Split it into several pages that link to each other"));
+        }
+        let lines: Vec<Line> = self.visible.iter().filter(|line| !line.about).cloned().collect();
+        let plain = |line: &Line| text::Written { text: line.text.clone(), gap: line.gap, notes: Vec::new() };
+        let mut before: Vec<text::Written> = lines.iter().map(plain).collect();
+        text::begin(&mut before);
+        text::begin(&mut after);
+        after.iter_mut().for_each(|line| line.notes.clear());
+        let private = self.write.private;
+        let new = |line: text::Written| NewLine { text: line.text, gap: line.gap, private, ..NewLine::default() };
+        // Whoever does not know what is private would see that something is different.
+        let is_for_more = |line: &Line| private && !line.private;
+        let (mut kept, mut open) = (Vec::new(), Vec::new());
+        for change in text::difference(&before, &after) {
+            match change {
+                Change::Remove(at) | Change::Replace(at, _) if is_wanted(&lines[at]) => {
+                    // The empty line before it is no reason to say anything.
+                    if !matches!(change, Change::Replace(at, new) if new.text == lines[at].text) {
+                        kept.push(lines[at].number.to_string());
+                    }
+                }
+                Change::Remove(at) if is_for_more(&lines[at]) => open.push(lines[at].number.to_string()),
+                Change::Replace(at, line) if is_for_more(&lines[at]) => {
+                    if line.text != lines[at].text {
+                        open.push(lines[at].number.to_string());
+                        let place = draft.place_after(Some(&lines[at].place));
+                        draft.add(place, new(line)).await?;
+                    }
+                }
+                Change::Remove(at) => {
+                    self.may_change(&lines[at], &format!("Line {}", lines[at].number), &[])?;
+                    draft.end(lines[at].id).await?;
+                }
+                Change::Replace(at, line) => {
+                    let earlier = &lines[at];
+                    self.may_change(earlier, &format!("Line {}", earlier.number), &[])?;
+                    draft.end(earlier.id).await?;
+                    let line = NewLine { instead_of: Some(earlier.id), ..new(line) };
+                    draft.add(earlier.place.clone(), line).await?;
+                }
+                Change::Add(behind, all) => {
+                    let mut place = behind.map(|at| lines[at].place.clone());
+                    for line in all {
+                        let next = draft.place_after(place.as_deref());
+                        draft.add(next.clone(), new(line)).await?;
+                        place = Some(next);
+                    }
+                }
+            }
+        }
+        if !kept.is_empty() {
+            self.notes.push(format!(
+                "People wrote or asked for these lines, so they stay as they are: {}. See how your text reads together \
+                 with them.",
+                kept.join(", ")
+            ));
+        }
+        if !open.is_empty() {
+            self.notes.push(format!(
+                "This conversation is private and these lines are not, so they stay as they are: {}. What you wrote \
+                 instead of them stands behind them and is private.",
+                open.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
     async fn place(&self, draft: &mut Draft, at: &Place) -> Result<String> {
         if let Some(before) = self.behind.get(at) {
             return Ok(draft.place_after(Some(before)));
@@ -787,8 +877,8 @@ impl Pen<'_> {
         }
         let is_statement = heading(text).is_none() && text.contains(char::is_alphanumeric);
         let is_note = match &self.applies_to {
-            Some(AppliesTo::Topic(_)) | None => false,
-            Some(_) => cites.is_empty(),
+            Some(applies_to) if !applies_to.is_only_by_people() => cites.is_empty(),
+            _ => false,
         };
         if is_note || (!is_statement && cites.is_empty()) {
             // It holds other lines together and says nothing, or it is what the AI found out about its own work.
@@ -916,6 +1006,11 @@ fn apart<'a>(path: &'a str, folder: Option<&'a str>, folders: &'a BTreeSet<Strin
         Some((there, name)) => (folder.or(Some(there)), name),
         None => (folder, path),
     }
+}
+
+/// Whether a line on a page with instructions is what people want, and not what the AI noted itself.
+fn is_wanted(line: &Line) -> bool {
+    line.by_person.is_some() || !line.cites.is_empty()
 }
 
 /// What stands on the outside of a page after this.

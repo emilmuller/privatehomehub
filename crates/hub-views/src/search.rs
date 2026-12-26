@@ -45,9 +45,9 @@ pub const FILTERS: [Filter; 9] = [
     EMAIL,
     EVENTS,
     PEOPLE,
-    Filter { name: "Wiki", kinds: &["wiki", "memo"] },
+    Filter { name: "Wiki", kinds: &["wiki", "skill", "memo"] },
     Filter { name: "Posts", kinds: &["post", "note"] },
-    Filter { name: "Assistant", kinds: &["conversation", "scheduled_task", "skill"] },
+    Filter { name: "Assistant", kinds: &["conversation", "scheduled_task"] },
 ];
 
 /// What a page of the wiki can be based on.

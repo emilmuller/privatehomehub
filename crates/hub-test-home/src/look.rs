@@ -33,7 +33,6 @@ const LISTS: &[&str] = &[
     "/wall/removed",
     "/notices/kinds",
     "/ai/settings",
-    "/ai/skills",
     "/ai/ideas",
 ];
 

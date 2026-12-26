@@ -1,22 +1,20 @@
-//! What people and the AI said to each other, what it has learned to do and what it does by itself, for the search.
+//! What people and the AI said to each other, and what it does by itself, for the search.
 //!
-//! All of it stands on the shelf of one account, or of one chat. Only shared skills are for the whole family.
+//! All of it stands on the shelf of one account, or of one chat.
 
 use std::sync::{Arc, Weak};
 
 use futures::future::BoxFuture;
-use hub_index::{Audience, Index, Key, OPEN, Part, Source, Thing, version_from, version_of};
+use hub_index::{Audience, Index, Key, Part, Source, Thing, version_from, version_of};
 use hub_protocol::ai::ConversationKind;
 use uuid::Uuid;
 
 use crate::{
     Agents, Inner,
     books::{Body, Books, said, text_of},
-    skills,
 };
 
 pub const CONVERSATIONS: &str = "conversations";
-pub const SKILLS: &str = "skills";
 /// Those that the AI does at some time or when something happens.
 pub const TASKS: &str = "tasks";
 
@@ -37,31 +35,6 @@ impl Library {
     async fn there(&self, audience: Audience, query: &'static str, ids: &[Uuid]) -> anyhow::Result<Vec<Uuid>> {
         let Some(books) = self.books(audience).await? else { return Ok(Vec::new()) };
         Ok(sqlx::query_scalar(query).bind(ids).fetch_all(&books.pool).await?)
-    }
-
-    /// The skills that count now.
-    async fn skills(&self, audience: Audience) -> anyhow::Result<Vec<Thing>> {
-        let Some(inner) = self.0.upgrade() else { return Ok(Vec::new()) };
-        let skills = match audience {
-            Audience::Home => skills::shared(&inner.shared.home.home).await?,
-            Audience::Own(_) => match self.books(audience).await? {
-                Some(books) => skills::own(&books).await?,
-                None => Vec::new(),
-            },
-        };
-        let things = skills.into_iter().map(|skill| Thing {
-            key: Key::new(SKILLS, skill_id(&skill.name, skill.private)),
-            version: 0,
-            kind: "skill".into(),
-            title: skill.name,
-            within: skill.about,
-            parts: vec![skill.text.into()],
-            // What it says holds now, whenever it was written.
-            at: None,
-            labels: if skill.private { Vec::new() } else { vec![OPEN.into()] },
-            with: Vec::new(),
-        });
-        Ok(things.collect())
     }
 
     async fn tasks(&self, audience: Audience) -> anyhow::Result<Vec<Thing>> {
@@ -89,12 +62,7 @@ impl Library {
 pub(crate) fn add_to(index: &Index, agents: &Agents) {
     let library = Library(Arc::downgrade(&agents.0));
     index.add(Arc::new(Conversations(library.clone())));
-    index.add(Arc::new(Few {
-        name: SKILLS,
-        library: library.clone(),
-        all: |library, audience| Box::pin(library.skills(audience)),
-    }));
-    index.add(Arc::new(Few { name: TASKS, library, all: |library, audience| Box::pin(library.tasks(audience)) }));
+    index.add(Arc::new(Tasks(library)));
 }
 
 /// Every conversation is one thing, and each message with what the AI answered is a part of it.
@@ -189,25 +157,12 @@ async fn exchanges(books: &Books, head: Option<Uuid>) -> sqlx::Result<Vec<Part>>
     Ok(parts)
 }
 
-/// Every version of a skill is another row, so the id comes from what does not change.
-pub fn skill_id(name: &str, private: bool) -> Uuid {
-    let hash = blake3::hash(format!("{private} {name}").as_bytes());
-    Uuid::new_v8(hash.as_bytes().first_chunk().copied().unwrap_or_default())
-}
+/// There are few enough of them to read all of them every time.
+struct Tasks(Library);
 
-type All = for<'a> fn(&'a Library, Audience) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>>;
-
-/// Things of which there are few enough to read all of them every time.
-struct Few {
-    name: &'static str,
-    library: Library,
-    /// Their versions come from what they say.
-    all: All,
-}
-
-impl Source for Few {
+impl Source for Tasks {
     fn name(&self) -> &'static str {
-        self.name
+        TASKS
     }
 
     fn is_evidence(&self) -> bool {
@@ -216,23 +171,19 @@ impl Source for Few {
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
         Box::pin(async move {
-            let all = (self.all)(&self.library, audience).await?;
-            Ok(all.iter().map(|thing| (thing.key.id, version_of(thing))).collect())
+            Ok(self.0.tasks(audience).await?.iter().map(|task| (task.key.id, version_of(task))).collect())
         })
     }
 
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
         Box::pin(async move {
-            let all = (self.all)(&self.library, audience).await?.into_iter();
-            let these = all.filter(|thing| ids.contains(&thing.key.id));
-            Ok(these.map(|thing| Thing { version: version_of(&thing), ..thing }).collect())
+            let all = self.0.tasks(audience).await?.into_iter();
+            let these = all.filter(|task| ids.contains(&task.key.id));
+            Ok(these.map(|task| Thing { version: version_of(&task), ..task }).collect())
         })
     }
 
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
-        Box::pin(async move {
-            let all = (self.all)(&self.library, audience).await?.into_iter().map(|thing| thing.key.id);
-            Ok(all.filter(|id| ids.contains(id)).collect())
-        })
+        Box::pin(self.0.there(audience, "select id from schedules where id = any($1) and source is null", ids))
     }
 }

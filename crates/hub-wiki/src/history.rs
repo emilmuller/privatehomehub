@@ -26,7 +26,9 @@ pub(crate) struct Edit {
     /// What it is called now.
     pub name: String,
     pub version: i32,
-    by_person: Option<Uuid>,
+    /// The account of whoever wrote it. Nobody if the assistant did.
+    pub by_person: Option<Uuid>,
+    /// What they were called then.
     by_name: String,
     pub why: String,
     pub at: SqlTimestamp,

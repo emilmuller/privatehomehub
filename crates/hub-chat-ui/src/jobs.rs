@@ -2,8 +2,8 @@
 //! did and suggested without being asked.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Window, div, px};
-use hub_ui::{ActiveStyle, Card, Icon, PAGE_EDGE, Scrolls, StyledText, section};
+use gpui_kit::{App, Context, Entity, EventEmitter, Window, div, px};
+use hub_ui::{PAGE_EDGE, Scrolls, section};
 use uuid::Uuid;
 
 use crate::{
@@ -67,14 +67,4 @@ impl Render for Jobs {
             ),
         )
     }
-}
-
-pub fn nothing(icon: Icon, title: &'static str, text: &'static str, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let words = div().flex().flex_col().items_center().gap(px(6.)).py(px(28.)).px(px(24.)).text_center();
-    let words = words
-        .child(icon.size(px(28.)).text_color(style.colors.text_tertiary).mb(px(6.)))
-        .child(div().text_strong(&style).child(title))
-        .child(div().max_w(px(460.)).text_body(&style).text_color(style.colors.text_secondary).child(text));
-    Card::new().child(words).into_any_element()
 }
