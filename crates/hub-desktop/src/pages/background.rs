@@ -11,10 +11,9 @@ use hub_client::{
 use hub_files_ui::{Pictures, choose_one_photo, photo_filling};
 use hub_ui::{
     ActiveStyle, Card, Icon, KeyboardFocus, PAGE_WIDTH, ScenePreview, StyledText, heading, live::Trouble, page,
-    page_width, row, smooth, switch,
+    page_width, row, switch,
 };
 
-use super::appearance::stands_still;
 use crate::wallpaper::{self, OnDesktop};
 
 pub const BACKGROUND: Section = Section::new("background", "Background", Icon::Named("wallpaper"), |window, cx| {
@@ -98,8 +97,8 @@ impl BackgroundPage {
         let of_the_day = Choice {
             name: OF_THE_DAY,
             about: match has_none {
-                true => "Shows the Earth until you add photos".into(),
-                false => "One of your best photos, a new one every day".into(),
+                true => "The Earth until you add photos".into(),
+                false => "A different photo every day".into(),
             },
             picture: self.photo(&self.today, window, cx),
             is_chosen: background == Background::PhotoOfTheDay,
@@ -229,7 +228,7 @@ impl Render for BackgroundPage {
         let grid = |tiles: Vec<AnyElement>| div().grid().grid_cols(columns).gap(px(GAP)).children(tiles);
         let photos = grid(self.photos(window, cx).into());
         let scenes = grid(self.scenes(window, cx));
-        let who = Self::who_sees_it(cx).map(|words| div().text_note(&cx.style()).child(words));
+        let who = div().text_note(&cx.style()).child(Self::who_sees_it(cx));
         page(
             "background",
             "Background",
@@ -238,15 +237,14 @@ impl Render for BackgroundPage {
                 .flex()
                 .flex_col()
                 .gap(px(26.))
-                .child(smooth("trouble").in_gap(px(26.)).children(stands_still(cx)))
                 .children(self.on_desktop(cx))
-                .child(div().flex().flex_col().gap(px(10.)).child(photos).children(who))
+                .child(div().flex().flex_col().gap(px(10.)).child(photos).child(who))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(10.))
-                        .child(heading(SCENES, "Point at one to see it move.", cx))
+                        .child(heading(SCENES, Self::how_they_move(cx), cx))
                         .child(scenes),
                 ),
             cx,

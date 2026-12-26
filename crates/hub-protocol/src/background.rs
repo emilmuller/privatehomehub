@@ -91,7 +91,7 @@ impl Scene {
     /// What there is to see, in a few words.
     pub fn about(self) -> &'static str {
         match self {
-            Self::Earth => "The earth from space, as it looks right now",
+            Self::Earth => "As it looks from space right now",
             Self::Moon => "Craters in low sunlight",
             Self::Mars => "Red dust and old volcanoes",
             Self::NorthernLights => "A winter night in Iceland",
