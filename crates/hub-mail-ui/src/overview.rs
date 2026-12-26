@@ -378,7 +378,14 @@ impl Overview {
             let id = SharedString::from(format!("closes-{}", one.line.id));
             lines.push(smooth(id).children(row));
         }
-        let to_do = (!lines.is_empty()).then(|| card().children(lines));
+        // Whoever ticks something should know what that does.
+        let to_do = (!lines.is_empty()).then(|| {
+            let about = "Found in the emails in your inbox. Marking one as done removes it from this list and leaves the \
+                         email where it is.";
+            let about = div().pl(px(4.)).text_caption(&style).max_w(style.metrics.measure).child(about);
+            let head = div().flex().flex_col().gap(px(2.)).child(part("To-dos")).child(about);
+            div().flex().flex_col().gap(px(8.)).child(head).child(card().children(lines))
+        });
         let mut rows: Vec<AnyElement> = found.news.iter().map(|line| self.new_mail(line, &now, cx)).collect();
         if !found.newsletters.is_empty() {
             rows.push(self.newsletters(&found.newsletters, cx));
