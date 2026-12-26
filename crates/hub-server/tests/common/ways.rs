@@ -3,7 +3,8 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 /// These answer in tests, or come from somewhere else.
-const NOT_THE_HUB: &[&str] = &["hub-eval", "hub-pretend-mail", "hub-pretend-storage", "hub-release", "hub-test-home"];
+const NOT_THE_HUB: &[&str] =
+    &["hub-eval", "hub-pretend-mail", "hub-pretend-mcp", "hub-pretend-storage", "hub-release", "hub-test-home"];
 
 /// Something that the hub answers, such as `GET /files/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
