@@ -294,13 +294,13 @@ POST /auth/passkey/start
 POST /auth/register/finish
 POST /auth/register/start
 POST /auth/sign-out
-POST /browser/passkey
 POST /backups
 GET /backups/disks
 PUT,DELETE /backups/home
 GET /backups/offers
 GET /backups/recovery-key
 POST /backups/{id}/bring-back
+POST /browser/passkey
 POST /computers/arrive
 POST /computers/arrive/{id}
 POST /computers/arrive/{id}/number
