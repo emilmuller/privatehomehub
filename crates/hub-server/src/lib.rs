@@ -33,6 +33,7 @@ mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
+mod wiki_data;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -418,6 +419,7 @@ impl Hub {
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
+        wikis.show_data(Arc::new(wiki_data::OnPages(screens.clone())));
         let posts = Posts::open(hub_posts::Setup {
             pool: databases.posts.clone(),
             home: databases.home.clone(),
@@ -917,6 +919,13 @@ impl hub_mail::Handler for MailHandler {
                 is_news: mail.is_news,
             });
             self.agents.arrived(user, person, &Topic::mail_account(mailbox), arrivals.collect()).await
+        })
+    }
+
+    fn marked(&self, user: Uuid, mails: Vec<Uuid>, is_read: bool) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            self.agents.marked(user, person, &mails, is_read).await
         })
     }
 

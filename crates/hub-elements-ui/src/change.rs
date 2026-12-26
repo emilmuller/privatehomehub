@@ -106,7 +106,8 @@ pub fn ask_to_remove(
 
 /// Where people say what should be different. The AI does it in a conversation.
 struct Wish {
-    half: Half,
+    /// What it is about, as the AI calls it.
+    what: String,
     text: Entity<InputState>,
 }
 
@@ -117,7 +118,7 @@ impl Wish {
             return;
         }
         close_dialog(window, cx);
-        own::ask(format!("Change the {}: {wish}", self.half.for_the_ai()), cx);
+        own::ask(format!("Change {}: {wish}", self.what), cx);
     }
 }
 
@@ -136,12 +137,22 @@ impl Render for Wish {
 }
 
 pub fn ask_for_change(half: Half, window: &mut Window, cx: &mut App) {
-    let title = format!("Change {}", half.name);
+    let hint = match half.tag {
+        Some(_) => "For example: make the time larger, or use calmer colors",
+        None => "For example: sort it by shop, or add a column for who buys it",
+    };
+    ask_to_change(format!("Change {}", half.name), format!("the {}", half.for_the_ai()), hint, window, cx);
+}
+
+/// The same for anything else. `what` is how the AI calls it inside of a sentence.
+pub fn ask_to_change(
+    title: impl Into<SharedString>,
+    what: String,
+    hint: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let make = move |window: &mut Window, cx: &mut Context<Wish>| {
-        let hint = match half.tag {
-            Some(_) => "For example: make the time larger, or use calmer colors",
-            None => "For example: sort it by shop, or add a column for who buys it",
-        };
         let text = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         cx.subscribe_in(&text, window, |this: &mut Wish, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -149,7 +160,7 @@ pub fn ask_for_change(half: Half, window: &mut Window, cx: &mut App) {
             }
         })
         .detach();
-        Wish { half: half.clone(), text }
+        Wish { what: what.clone(), text }
     };
     let make = move |window: &mut Window, cx: &mut App| {
         let view = cx.new(|cx| make(window, cx));
