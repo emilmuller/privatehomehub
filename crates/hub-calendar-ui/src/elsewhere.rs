@@ -1,10 +1,10 @@
 //! Adding calendars that live somewhere else: paste a link, or sign in to the account they are in.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, Window, div, px};
 use hub_accounts_ui::{Steps, Went, account_row, help, service_head, service_tiles};
-use hub_app::{Account, Loaded, failure, online, visible_to};
+use hub_app::{Account, Errand, HubForm, Loaded, visible_to};
 use hub_client::{
     Session,
     protocol::{
@@ -15,8 +15,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, FormGroup, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, high, motion::Appears,
+    ActiveStyle, Button, Field, FormGroup, Icon, StyledText, close_dialog, dialog_buttons, dialog_content, high,
+    motion::Appears,
 };
 
 use crate::{
@@ -48,28 +48,31 @@ pub struct Elsewhere {
     name: Entity<InputState>,
     audience: Audience,
     color: String,
-    busy: bool,
-    trouble: Option<SharedString>,
+    errand: Errand,
+}
+
+impl HubForm for Elsewhere {
+    fn errand(&mut self) -> &mut Errand {
+        &mut self.errand
+    }
+
+    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.errand.is_busy() {
+            return;
+        }
+        match &self.step {
+            Step::Begin | Step::GetLink { .. } => self.find(window, cx),
+            Step::Link { .. } => self.follow(window, cx),
+            // It has buttons of its own.
+            Step::Account(_) => {}
+        }
+    }
 }
 
 impl Elsewhere {
     pub fn new(known: &Known, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = |example: &str, window: &mut Window, cx: &mut Context<Self>| {
-            let example = example.to_owned();
-            let state = cx.new(|cx| InputState::new(window, cx).placeholder(example));
-            cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.go_on(window, cx),
-                InputEvent::Change => {
-                    this.trouble = None;
-                    cx.notify();
-                }
-                _ => {}
-            })
-            .detach();
-            state
-        };
-        let typed = field("https://school.example/calendar.ics or you@icloud.com", window, cx);
-        let name = field("Name", window, cx);
+        let typed = Self::field("https://school.example/calendar.ics or you@icloud.com", window, cx);
+        let name = Self::field("Name", window, cx);
         let services = |session: Session| async move { session.account_services_for(&[Part::Calendars]).await };
         Loaded::follow(cx, &[ACCOUNTS], |this: &mut Self| &mut this.services, services);
         let accounts = |session: Session| async move { session.accounts().await };
@@ -84,8 +87,7 @@ impl Elsewhere {
             typed,
             name,
             audience: Audience::OF_NEW,
-            busy: false,
-            trouble: None,
+            errand: Errand::default(),
         }
     }
 
@@ -94,39 +96,9 @@ impl Elsewhere {
         matches!(self.step, Step::Begin)
     }
 
-    fn run<T: Send + 'static>(
-        &mut self,
-        call: impl Future<Output = Result<T, hub_client::Error>> + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.busy = true;
-        self.trouble = None;
-        let (call, turn) = (online(cx, call), self.turn);
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                // Somebody who went back does not want the answer any more.
-                if this.turn != turn {
-                    return;
-                }
-                this.busy = false;
-                match answer {
-                    Ok(value) => done(this, value, window, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
-        })
-        .detach();
-        cx.notify();
-    }
-
     fn show(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.turn += 1;
-        self.busy = false;
-        self.trouble = None;
+        self.errand = Errand::default();
         let first = match &step {
             Step::Begin | Step::GetLink { .. } => Some(&self.typed),
             Step::Link { .. } | Step::Account(_) => None,
@@ -138,19 +110,6 @@ impl Elsewhere {
         cx.notify();
     }
 
-    /// What Enter and the main button do.
-    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        match &self.step {
-            Step::Begin | Step::GetLink { .. } => self.find(window, cx),
-            Step::Link { .. } => self.follow(window, cx),
-            // It has buttons of its own.
-            Step::Account(_) => {}
-        }
-    }
-
     /// Goes on with a link that somebody opened somewhere else.
     pub fn find_link(&mut self, link: String, window: &mut Window, cx: &mut Context<Self>) {
         self.typed.update(cx, |field, cx| field.set_value(link, window, cx));
@@ -160,7 +119,7 @@ impl Elsewhere {
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.typed.read(cx).value().trim().to_owned();
         if text.is_empty() {
-            self.trouble = Some("Paste a link or enter your email address.".into());
+            self.errand.trouble = Some("Paste a link or enter your email address.".into());
             cx.notify();
             return;
         }
@@ -356,7 +315,7 @@ impl Elsewhere {
                 .on_click(cx.listener(|this, _, window, cx| this.show(Step::Begin, window, cx)))
                 .into_any_element()
         };
-        let main = |label: &str| Button::new("go-on", label.to_owned()).primary().busy(self.busy);
+        let main = |label: &str| Button::new("go-on", label.to_owned()).primary().busy(self.errand.is_busy());
         let go_on = |button: Button| button.on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)));
         match &self.step {
             Step::Account(_) => div().into_any_element(),
@@ -390,7 +349,7 @@ impl Render for Elsewhere {
             .flex_col()
             .gap(px(12.))
             .child(dialog_content(content, window, cx))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .children(self.errand.notice())
             .child(self.buttons(cx))
     }
 }

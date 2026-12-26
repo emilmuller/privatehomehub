@@ -1,9 +1,10 @@
 use std::{
     collections::HashMap,
     hash::Hash,
-    sync::Mutex,
     time::{Duration, Instant},
 };
+
+use parking_lot::Mutex;
 
 /// Slows down guessing: the first attempts are free, then the wait doubles every time.
 ///
@@ -59,8 +60,8 @@ impl<K: Eq + Hash> Throttle<K> {
         self.lock().remove(key);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<K, Attempts>> {
-        self.attempts.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> parking_lot::MutexGuard<'_, HashMap<K, Attempts>> {
+        self.attempts.lock()
     }
 }
 

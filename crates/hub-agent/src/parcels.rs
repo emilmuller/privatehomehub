@@ -2,11 +2,7 @@
 //! or to send one, and names a parcel. Only that computer can open it, and only until the file has arrived. So a computer
 //! never gets to see more of the hub than what somebody has given it.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use axum::body::{Body, Bytes};
 use hub_files::{FilesError, Viewer};
@@ -17,11 +13,12 @@ use hub_protocol::{
         computers::{Ask, FileKnown},
     },
 };
+use parking_lot::Mutex;
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    account::{Account, lock},
+    account::Account,
     computers::{NotDone, understood},
 };
 
@@ -53,24 +50,24 @@ struct OnTheWay<'a>(&'a Parcels, Uuid);
 
 impl Drop for OnTheWay<'_> {
     fn drop(&mut self) {
-        lock(&self.0.0).remove(&self.1);
+        self.0.0.lock().remove(&self.1);
     }
 }
 
 impl Parcels {
     fn pack(&self, device: Uuid, size: u64, load: Load) -> OnTheWay<'_> {
         let id = Uuid::new_v4();
-        lock(&self.0).insert(id, Parcel { device, size, load });
+        self.0.lock().insert(id, Parcel { device, size, load });
         OnTheWay(self, id)
     }
 
     /// How long it may take at most.
     pub fn takes(&self, id: Uuid) -> Duration {
-        Duration::from_secs(lock(&self.0).get(&id).map_or(0, |parcel| parcel.size / SLOWEST))
+        Duration::from_secs(self.0.lock().get(&id).map_or(0, |parcel| parcel.size / SLOWEST))
     }
 
     fn open(&self, id: Uuid, device: Uuid) -> Option<Parcel> {
-        lock(&self.0).get(&id).filter(|parcel| parcel.device == device).cloned()
+        self.0.lock().get(&id).filter(|parcel| parcel.device == device).cloned()
     }
 }
 

@@ -84,7 +84,7 @@ impl Files {
                 .collect();
         let files = items.into_iter().filter_map(|item| Some((since.get(&item.id)?.to_jiff(), item)));
         let files = files.map(|(since, item)| (item.show(viewer), since)).collect();
-        let arriving: Vec<Uuid> = self.0.busy.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect();
+        let arriving: Vec<Uuid> = self.0.busy.lock().iter().copied().collect();
         let is_more_coming: bool = sqlx::query_scalar(
             "select exists (select from items where unsorted_by = $1 and unsorted_at > now() - make_interval(secs => $2))
                  or exists (select from uploads where user_id = $1 and id = any($3) and request->>'unsorted' = 'true')",

@@ -14,7 +14,7 @@ use std::{borrow::Cow, collections::HashMap, sync::Arc};
 use anyhow::{Context, ensure};
 use hub_protocol::{
     access::Saved,
-    ai::{AiEvent, ConversationKind, ConversationState, NewTask, Schedule, TaskRun, Undone, WaitsFor, When},
+    ai::{AiEvent, Approval, ConversationKind, ConversationState, NewTask, Schedule, TaskRun, Undone, WaitsFor, When},
     notices::Thing,
 };
 use hub_words::shortened;
@@ -370,14 +370,17 @@ struct RunRow {
     did: Vec<String>,
     undone: bool,
     can_undo: bool,
+    call: Option<Uuid>,
     waits_for: Option<Json<WaitsFor>>,
 }
 
 const RUN: &str = "select c.id, c.created_at, c.state, coalesce(c.summary, '') as summary, c.did, c.undone,
         not c.undone and exists (select from backs b where b.conversation_id = c.id and b.undone_at is null) as can_undo,
-        (select q.waits_for from calls q where q.conversation_id = c.id and q.state = 'waiting'
-            and q.answer is null and q.waits_for is not null order by q.position limit 1) as waits_for
-    from conversations c";
+        q.id as call, q.waits_for
+    from conversations c left join lateral (
+        select id, waits_for from calls where conversation_id = c.id and state = 'waiting' and answer is null
+            and waits_for is not null order by position limit 1
+    ) q on true";
 
 /// The latest times that each task did something or wants to know something, with the id of the task.
 pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
@@ -407,6 +410,12 @@ async fn all(books: &Books, rows: Vec<RunRow>) -> sqlx::Result<Vec<(Uuid, TaskRu
 }
 
 fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
+    let waits_for = row.waits_for.map(|waits_for| waits_for.0);
+    let question = waits_for.as_ref().and_then(|waits_for| waits_for.asks().map(Cow::into_owned));
+    let approval = match (waits_for, row.call) {
+        (Some(WaitsFor::Approval { details, .. }), Some(call)) => Some(Approval { call, details }),
+        _ => None,
+    };
     TaskRun {
         saved,
         conversation: row.id,
@@ -416,7 +425,8 @@ fn run(saved: Vec<Saved>, row: RunRow) -> TaskRun {
         did: row.did,
         can_undo: row.can_undo,
         undone: row.undone,
-        question: row.waits_for.and_then(|waits_for| waits_for.0.asks().map(Cow::into_owned)),
+        question,
+        approval,
     }
 }
 

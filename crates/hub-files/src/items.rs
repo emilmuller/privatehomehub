@@ -190,6 +190,17 @@ impl Files {
         }
     }
 
+    /// The same for several of them at once, also of those in the trash. Those that nobody may see or that are gone are
+    /// missing.
+    pub async fn some(&self, viewer: &Viewer, ids: &[Uuid]) -> Result<Vec<File>> {
+        let items: Vec<Item> = sqlx::query_as(items!("where i.id = any($1) and i.audience = any($2)"))
+            .bind(ids)
+            .bind(viewer.audiences())
+            .fetch_all(&self.0.pool)
+            .await?;
+        Ok(items.into_iter().map(|item| item.show(viewer)).collect())
+    }
+
     /// What is in a folder, folders first. Photos and videos that are in no folder are left out at the top: there can be
     /// a whole life of them, and [`wall`](Self::wall) is their place.
     /// What other homes share is at the top too, after everything of this home.

@@ -1631,6 +1631,18 @@ pub struct TaskRun {
     pub undone: bool,
     /// What it asks, while it waits for an answer.
     pub question: Option<String>,
+    /// Set if yes or no is an answer to that, so that apps can offer both right where they show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Approval>,
+}
+
+/// Something that the AI only does if somebody says so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    /// What [`Answer::AllowOnce`] and [`Answer::Deny`] are for.
+    pub call: Uuid,
+    /// What would happen, in words.
+    pub details: String,
 }
 
 /// A task in somebody's own words.

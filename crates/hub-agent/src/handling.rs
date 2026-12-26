@@ -967,7 +967,7 @@ async fn shown(account: &Account, rows: Vec<ShownRow>) -> sqlx::Result<Vec<Handl
 }
 
 /// How it is set for one place, and what came of it lately.
-pub async fn show(account: &Account, topic: &Topic) -> sqlx::Result<Handling> {
+pub async fn show(account: &Account, topic: &Topic) -> anyhow::Result<Handling> {
     let pool = &account.books.pool;
     let row: Option<(Uuid, bool, SqlTimestamp, Option<String>, f64)> = sqlx::query_as(
         "select id, enabled, on_since, problem,
@@ -991,7 +991,8 @@ pub async fn show(account: &Account, topic: &Topic) -> sqlx::Result<Handling> {
     let query = format!("{SHOWN_ROW} where a.schedule_id = $1 order by a.at desc, a.id limit $2");
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).bind(most).fetch_all(pool).await?;
     let handled = shown(account, rows).await?;
-    Ok(Handling { is_on, since: is_on.then(|| since.to_jiff()), problem, dollars, models, handled })
+    let files = if *topic == Topic::files() { filing::now(account, &handled).await? } else { Vec::new() };
+    Ok(Handling { is_on, since: is_on.then(|| since.to_jiff()), problem, dollars, models, handled, files })
 }
 
 /// What the AI did about one thing, such as a conversation by mail, the oldest first.

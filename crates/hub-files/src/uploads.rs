@@ -19,13 +19,13 @@ struct Busy<'a>(&'a Files, Uuid);
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
-        self.0.0.busy.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+        self.0.0.busy.lock().remove(&self.1);
     }
 }
 
 impl Files {
     fn reserve(&self, upload: Uuid) -> Result<Busy<'_>> {
-        if self.0.busy.lock().unwrap_or_else(|e| e.into_inner()).insert(upload) {
+        if self.0.busy.lock().insert(upload) {
             Ok(Busy(self, upload))
         } else {
             Err(FilesError::BadRequest("This file is already being uploaded".into()))

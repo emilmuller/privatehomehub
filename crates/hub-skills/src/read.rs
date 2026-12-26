@@ -1,7 +1,10 @@
 //! Finds out what is in a folder that somebody downloaded or chose: skills, instructions, servers, and what the hub can't
 //! use, which people should hear about too.
 
-use std::collections::BTreeMap;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use data_encoding::HEXLOWER;
 use hub_agent_files::{
@@ -216,6 +219,46 @@ fn contents(whole: &Listing, within: &str) -> Result<Contents, Error> {
     Ok(contents)
 }
 
+/// The rules in one file that came without what is around it, and every file that they refer to and that isn't in
+/// `files`.
+pub fn rules_in(files: &Folder, path: &str) -> Result<(Contents, Vec<String>), Error> {
+    let looked = Looked { files, missing: RefCell::default() };
+    let contents = Contents { instructions: rules(&looked, path).into_iter().collect(), ..Contents::default() };
+    if contents.instructions.is_empty() {
+        return Err(no_use());
+    }
+    Ok((contents, looked.missing.into_inner().into_iter().collect()))
+}
+
+/// The rules in a file. What they refer to can be in another folder, and their own path begins at the file.
+fn rules(files: &impl Files, path: &str) -> Option<InstructionsOffer> {
+    let written = rules::one(files, path)?;
+    Some(instructions(Written { path: name_of(path).to_owned(), ..written }))
+}
+
+/// Remembers what somebody looked for and isn't there.
+struct Looked<'a> {
+    files: &'a Folder,
+    missing: RefCell<BTreeSet<String>>,
+}
+
+impl Files for Looked<'_> {
+    fn read(&self, path: &str) -> Option<String> {
+        if !self.files.contains_key(path) {
+            self.missing.borrow_mut().insert(path.to_owned());
+        }
+        self.files.read(path)
+    }
+
+    fn all_in(&self, folder: &str) -> Vec<String> {
+        self.files.all_in(folder)
+    }
+}
+
+fn no_use() -> Error {
+    Error::Invalid("There's nothing in this file that an assistant could use".into())
+}
+
 /// Only what is in one file, which somebody has copied the link of.
 fn file(whole: &Listing, path: &str) -> Result<Contents, Error> {
     let folder = folder(path);
@@ -227,11 +270,7 @@ fn file(whole: &Listing, path: &str) -> Result<Contents, Error> {
         }
         return Ok(contents);
     }
-    let inside = Below(whole, folder);
-    match rules::one(&inside, name_of(path)) {
-        Some(written) => contents.instructions.push(instructions(written)),
-        None => return Err(Error::Invalid("There's nothing in this file that an assistant could use".into())),
-    }
+    contents.instructions.push(rules(whole, path).ok_or_else(no_use)?);
     Ok(contents)
 }
 
@@ -294,20 +333,24 @@ fn offer(whole: &Listing, within: &str, skill: Skill, license: Option<&str>) -> 
     }
 }
 
+/// What a file with instructions is called if nothing in it says so.
+pub fn name_for_people(path: &str) -> String {
+    hub_connectors::words(rules::title(path).trim_start_matches('.'))
+}
+
 fn instructions(written: Written) -> InstructionsOffer {
     let mut hidden = Hidden::default();
     hidden.look_in(&written.text);
-    let name = rules::title(&written.path).trim_start_matches('.');
     let when = match written.when {
         None => None,
         Some(When::About(about)) => Some(about),
         Some(When::Files(patterns)) => Some(format!("Files like {}", patterns.join(", "))),
     };
     InstructionsOffer {
-        name: hub_connectors::words(&match written.about {
-            Some(about) if about.chars().count() <= 60 => about,
-            _ => name.to_owned(),
-        }),
+        name: match written.about {
+            Some(about) if about.chars().count() <= 60 => hub_connectors::words(&about),
+            _ => name_for_people(&written.path),
+        },
         warnings: hidden.warnings(),
         path: written.path,
         text: written.text,

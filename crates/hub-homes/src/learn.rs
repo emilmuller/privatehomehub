@@ -4,10 +4,7 @@
 //! other, connections break and hubs restart, so both halves keep at it for as long as the other home is there. If it is
 //! not, everything is asked again when it comes back.
 
-use std::{
-    sync::{Arc, PoisonError},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use futures::FutureExt;
 use tokio::sync::Notify;
@@ -37,7 +34,7 @@ impl Homes {
         let key = (home, what.to_owned());
         let again = Arc::new(Notify::new());
         {
-            let mut learning = self.0.learning.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut learning = self.0.learning.lock();
             if let Some(again) = learning.get(&key) {
                 return again.notify_one();
             }
@@ -55,7 +52,7 @@ impl Homes {
                 let is_again = is_worth_it && homes.is_here(home);
                 {
                     // Whoever calls from now on finds nobody looking, and looks themselves.
-                    let mut learning = homes.0.learning.lock().unwrap_or_else(PoisonError::into_inner);
+                    let mut learning = homes.0.learning.lock();
                     if again.notified().now_or_never().is_some() {
                         continue;
                     }
@@ -73,7 +70,7 @@ impl Homes {
     /// Tells another home that something changed, if it is there. Costs next to nothing, however often it is called: what
     /// comes while the last one is on its way becomes one.
     pub fn tell(&self, home: Uuid, topic: &str) {
-        let mut telling = self.0.telling.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut telling = self.0.telling.lock();
         let is_busy = telling.contains_key(&home);
         telling.entry(home).or_default().insert(topic.into());
         if !is_busy {
@@ -86,7 +83,7 @@ impl Homes {
         loop {
             // What changes again while this is on its way is told again.
             let topics: Vec<String> = {
-                let mut telling = self.0.telling.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut telling = self.0.telling.lock();
                 let topics = telling.entry(home).or_default();
                 if topics.is_empty() {
                     telling.remove(&home);
@@ -101,13 +98,13 @@ impl Homes {
             };
             // Whoever is away asks again for everything when they are back.
             if !self.is_here(home) {
-                self.0.telling.lock().unwrap_or_else(PoisonError::into_inner).remove(&home);
+                self.0.telling.lock().remove(&home);
                 return;
             }
             // It may not have finished connecting, or have too much to do.
             tracing::debug!(%error, "another home did not hear of a change yet");
             {
-                let mut telling = self.0.telling.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut telling = self.0.telling.lock();
                 telling.entry(home).or_default().extend(changes.topics);
             }
             tokio::time::sleep(pause).await;

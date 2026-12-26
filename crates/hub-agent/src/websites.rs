@@ -9,10 +9,7 @@
 //! Many websites sign people out after a while. The hub remembers how they signed in, except for what only they know, and
 //! does those steps for them the next time, see [`WayIn`]. It begins when they say so and never by itself.
 
-use std::{
-    io,
-    sync::{Arc, Mutex},
-};
+use std::{io, sync::Arc};
 
 use anyhow::Context;
 use data_encoding::BASE64;
@@ -24,14 +21,12 @@ use hub_protocol::ai::{
 };
 use hub_safe::Safe;
 use jiff_sqlx::Timestamp as SqlTimestamp;
+use parking_lot::Mutex;
 use sqlx::PgPool;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{
-    account::{Account, lock},
-    tools,
-};
+use crate::{account::Account, tools};
 
 /// The name of the secret in the safe.
 const SECRET: &str = "browser";
@@ -79,7 +74,7 @@ impl Seal {
     }
 
     fn locker(&self) -> anyhow::Result<Locker> {
-        let _first = lock(&self.first);
+        let _first = self.first.lock();
         let secret = match self.safe.get(SECRET)? {
             Some(secret) => secret,
             None => {
@@ -396,7 +391,7 @@ impl Account {
         // The hub may find out in a moment that they are signed in already.
         match call {
             Some(call) => self.signs_in_for(call, &website, &address).await?,
-            None => drop(lock(&self.signing_in).remove(&known.id)),
+            None => drop(self.signing_in.lock().remove(&known.id)),
         }
         let browsers = &self.hub.browsers;
         let mut progress = {
@@ -454,7 +449,7 @@ impl Account {
         let done = sqlx::query_as(done).bind(id).bind(&sites).bind(way);
         let done: Option<Row> = done.fetch_optional(&self.books.pool).await?;
         self.emit(AiEvent::WebsitesChanged);
-        let asked = lock(&self.signing_in).remove(&id);
+        let asked = self.signing_in.lock().remove(&id);
         self.signed_in(&sites, asked).await?;
         Ok(done.ok_or(WebsiteError::NotFound)?.shown())
     }
@@ -496,7 +491,7 @@ impl Account {
 
     /// The person signs in for this call. If it did not know which website it is about, they have said it now.
     async fn signs_in_for(&self, call: Uuid, website: &Website, address: &str) -> Result<()> {
-        lock(&self.signing_in).insert(website.id, call);
+        self.signing_in.lock().insert(website.id, call);
         let waits_for = self.books.call(call).await?.and_then(|call| call.waits_for);
         if let Some(WaitsFor::SignIn(sign_in)) = waits_for
             && sign_in.site.is_empty()
@@ -510,7 +505,7 @@ impl Account {
 
     /// The person has closed the window without signing in. Whatever was there before stays.
     pub async fn cancel_sign_in(&self, id: Uuid) -> Result<()> {
-        lock(&self.signing_in).remove(&id);
+        self.signing_in.lock().remove(&id);
         if self.website(id).await?.signed_in_at.is_none() {
             return self.forget_website(id).await;
         }

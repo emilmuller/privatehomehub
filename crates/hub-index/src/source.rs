@@ -1,5 +1,3 @@
-use std::sync::PoisonError;
-
 use futures::future::BoxFuture;
 use hub_search::Thing;
 use jiff::Timestamp;
@@ -41,7 +39,7 @@ pub fn is_private(thing: &Thing) -> bool {
 impl Index {
     /// Says of a thing whether it is private.
     pub(crate) fn label(&self, audience: Audience, thing: &mut Thing) {
-        let circles = self.0.circles.read().unwrap_or_else(PoisonError::into_inner);
+        let circles = self.0.circles.read();
         if let (Audience::Own(id), Some(circles)) = (audience, circles.as_ref())
             && circles.is_there(id)
         {

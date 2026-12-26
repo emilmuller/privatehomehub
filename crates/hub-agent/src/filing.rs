@@ -17,6 +17,7 @@ use futures::{FutureExt, StreamExt, future::BoxFuture, stream};
 use hub_files::{FilesError, Shelf, Viewer};
 use hub_protocol::{
     Audience, Destination, File, FileKind,
+    ai::handling::Handled,
     notices::{Thing, ThingKind},
     wiki::{Topic, WikiTopic},
 };
@@ -285,6 +286,14 @@ pub async fn of(account: &Account, talk: Uuid) -> sqlx::Result<Vec<Uuid>> {
 /// It is done with them, or did not get anywhere. Whatever it has not moved stays where it is.
 pub async fn finished(account: &Account, talk: Uuid) -> anyhow::Result<()> {
     Ok(account.hub.files.are_sorted(&of(account, talk).await?).await?)
+}
+
+/// Where they are by now, for people.
+pub async fn now(account: &Account, handled: &[Handled]) -> anyhow::Result<Vec<File>> {
+    let Some((user, person)) = is_mine(account) else { return Ok(Vec::new()) };
+    let files = &account.hub.files;
+    let ids: Vec<Uuid> = handled.iter().map(|one| one.id).collect();
+    Ok(files.some(&files.viewer(user, person, false).await?, &ids).await?)
 }
 
 // What the AI gets to know

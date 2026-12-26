@@ -207,6 +207,7 @@ mod tests {
             known_as: name.to_lowercase(),
             former: former.iter().map(|name| (*name).into()).collect(),
             version: 1,
+            numbered: 0,
             added_by: None,
         }
     }

@@ -4,7 +4,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
-use hub_app::{Account, did_not_work, failure, online};
+use hub_app::{Account, AskHub, did_not_work, failure, online};
 use hub_client::protocol::{PersonSummary, Role, clean_name};
 use hub_ui::{ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, flyout, options, smooth, wide};
 use hub_views::{chat::first_name, people::Rights};
@@ -117,14 +117,10 @@ impl Care {
         }
         (self.busy, self.trouble) = (true, None);
         let (session, person) = (Account::session(cx), self.person);
-        let call = online(cx, async move { session.look_after(person, carers).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.look_after(person, carers).await }, |this, answer, cx| {
+            this.busy = false;
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();

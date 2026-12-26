@@ -6,7 +6,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
@@ -27,6 +27,7 @@ use jiff::{
     civil::{Date, Time},
     tz::TimeZone,
 };
+use parking_lot::Mutex;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -190,7 +191,7 @@ impl Import {
 
     /// The photos and videos that are here now, whether they came just now or before.
     pub fn photos(&self) -> HashSet<Uuid> {
-        self.photos.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.photos.lock().clone()
     }
 
     fn tell(&self, change: impl FnOnce(&mut Progress)) {
@@ -402,7 +403,7 @@ impl Import {
     /// One more photo is through: it is here, somebody has deleted it here, or it did not work.
     fn count(&self, brought: Option<Option<Uuid>>) {
         if let Some(Some(file)) = brought {
-            self.photos.lock().unwrap_or_else(PoisonError::into_inner).insert(file);
+            self.photos.lock().insert(file);
         }
         self.tell(|progress| {
             progress.photos.done += 1;
@@ -417,7 +418,7 @@ impl Import {
     /// Remembers what a file of another hub is called here.
     fn knows(&self, theirs: Option<Uuid>, ours: Option<Uuid>) {
         if let (Some(theirs), Some(ours)) = (theirs, ours) {
-            self.here.lock().unwrap_or_else(PoisonError::into_inner).insert(theirs, ours);
+            self.here.lock().insert(theirs, ours);
         }
     }
 
@@ -574,7 +575,7 @@ impl Import {
 
     /// The text of something that another hub wrote, with the ids that files have here.
     async fn of_a_hub(&self, file: Id) -> Result<String, Error> {
-        let (found, here) = (self.found.clone(), self.here.lock().unwrap_or_else(PoisonError::into_inner).clone());
+        let (found, here) = (self.found.clone(), self.here.lock().clone());
         blocking(move || Ok(with_ids(&found.bundle.whole_text(file)?, &here))).await
     }
 
@@ -638,7 +639,7 @@ impl Import {
     async fn posts(&self, posts: &Several) -> Result<(), Error> {
         self.tell(|progress| progress.now = "Posts".into());
         let posts: Vec<Post> = serde_json::from_str(&self.of_a_hub(posts.file).await?).map_err(|_| Error::Protocol)?;
-        let here: HashSet<Uuid> = self.here.lock().unwrap_or_else(PoisonError::into_inner).values().copied().collect();
+        let here: HashSet<Uuid> = self.here.lock().values().copied().collect();
         for post in posts.into_iter().rev().filter(comes_along) {
             let photos: Vec<Uuid> = post.photos.iter().map(|photo| photo.id).filter(|id| here.contains(id)).collect();
             if photos.is_empty() && post.text.trim().is_empty() {
