@@ -23,10 +23,7 @@ mod way;
 
 use std::{fmt, time::Duration};
 
-use iroh::{
-    Endpoint,
-    endpoint::{QuicTransportConfig, RecvStream, SendStream, VarInt},
-};
+use iroh::endpoint::{QuicTransportConfig, RecvStream, SendStream, VarInt};
 use tokio::io::Join;
 
 #[cfg(not(target_family = "wasm"))]

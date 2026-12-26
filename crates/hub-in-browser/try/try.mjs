@@ -24,6 +24,12 @@ const browser = await chromium.launch({
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
     "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets"],
 });
+// The page draws on a canvas, so whoever runs this reads from the pictures what a step has to know.
+const typed = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const reads = async (what) => {
+  console.log(`>> ${what}`);
+  return (await typed.next()).value.trim();
+};
 const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, userAgent: process.env.AGENT });
 await context.route(`${HOME}**`, async (route) => {
   const name = new URL(route.request().url()).pathname.slice(new URL(HOME).pathname.length) || "index.html";
@@ -57,6 +63,10 @@ const answers = (asked) => page.evaluate(async (asked) => {
   return { id: text(made.rawId), attestation: made.response.attestationObject && text(made.response.attestationObject), secret: secret && text(secret) };
 }, asked);
 
+/// Where things are in the pictures.
+const AT = { passkey: [500, 390], device: [500, 440], cancel: [500, 470], signOut: [730, 85],
+  ...JSON.parse(process.env.AT ?? "{}") };
+const clicks = (what) => page.mouse.click(...AT[what]);
 const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`) });
 const pause = (seconds) => page.waitForTimeout(seconds * 1000);
 const open = async () => {
@@ -68,6 +78,7 @@ const open = async () => {
 
 const steps = {
   async open() {
+    if (process.env.STEPS?.includes("idle")) await page.clock.install();
     await open();
     await shot("1-sign-in");
   },
@@ -79,11 +90,43 @@ const steps = {
       said = await hears();
     }
     console.log(said);
-    await page.mouse.click(500, Number(process.env.PASSKEY_Y ?? 390));
+    await clicks("passkey");
     await pause(1);
     await shot("2-passkey");
     await pause(5);
     await shot("3-inside");
+    console.log(await asks("devices"));
+  },
+  async approve() {
+    await clicks("device");
+    await pause(4);
+    await shot("4-code");
+    const code = await reads("The code in 4-code.png:");
+    console.log(await asks(`approve ${code}`));
+    await pause(1);
+    await shot("5-digits");
+    console.log(await asks(await reads("allow or deny, if 5-digits.png shows the same number:")));
+    await pause(4);
+    await shot("6-inside");
+    console.log(await asks("devices"));
+  },
+  async out() {
+    const loaded = page.waitForEvent("load");
+    await clicks("signOut");
+    await loaded;
+    await page.waitForFunction(() => !document.getElementById("loading"), null, { timeout: 60000 });
+    await pause(2);
+    await shot("7-signed-out");
+    console.log(await asks("devices"));
+  },
+  async idle() {
+    // Nobody does anything for as long as it takes, on a clock that goes faster.
+    await page.clock.fastForward("14:30");
+    await pause(3);
+    await shot("8-soon");
+    const loaded = page.waitForEvent("load");
+    await page.clock.fastForward("00:40");
+    await loaded;
     console.log(await asks("devices"));
   },
   async left() {

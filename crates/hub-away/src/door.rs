@@ -13,9 +13,7 @@ use iroh::{
 };
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 
-use crate::{
-    AwayError, DeviceName, GOODBYE, NOT_KNOWN, PATIENCE, PROTOCOL, Reach, Result, SIGN_IN, Stream, transport,
-};
+use crate::{AwayError, DeviceName, GOODBYE, NOT_KNOWN, PATIENCE, PROTOCOL, Reach, Result, SIGN_IN, Stream, transport};
 
 /// Strangers at the door at the same time. Finding out who they are costs something.
 const KNOCKING: usize = 32;

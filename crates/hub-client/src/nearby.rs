@@ -36,6 +36,7 @@ pub fn nearby() -> impl Stream<Item = Hub> + Send {
 }
 
 /// Where the hub with this key is on this network now.
+#[cfg_attr(target_family = "wasm", expect(dead_code, reason = "a page never gets to it that way"))]
 pub(crate) async fn whereabouts(key: HubKey, patience: Duration) -> Option<Vec<String>> {
     let mut sightings = std::pin::pin!(sightings().filter(|sighting| std::future::ready(sighting.key == key)));
     let sighting = hub_tasks::timeout(patience, sightings.next()).await.ok()??;

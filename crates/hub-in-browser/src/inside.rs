@@ -88,7 +88,7 @@ impl Inside {
                 sleep(LOOKS).await;
                 if said.elapsed() > STILL_HERE {
                     said = Instant::now();
-                    if session.learn_way().await.is_err_and(|error| error.is_signed_out()) {
+                    if session.me().await.is_err_and(|error| error.is_signed_out()) {
                         return start_again();
                     }
                 }
@@ -134,9 +134,12 @@ impl Render for Inside {
         let sign_out = Button::new("sign-out", "Sign out")
             .busy(self.is_leaving)
             .on_click(cx.listener(|this, _, _, cx| this.sign_out(cx)));
-        let soon = self
-            .soon
-            .map(|soon| Notice::new(Tone::Caution, format!("You'll be signed out in {} seconds.", soon.as_secs())));
+        let soon = self.soon.map(|soon| {
+            let left = soon.as_secs();
+            let left = format!("{}:{:02}", left / 60, left % 60);
+            let words = format!("You'll be signed out in {left} due to inactivity. To stay signed in, press any key.");
+            Notice::new(Tone::Caution, words)
+        });
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let known = match &self.shows {
             None => div().flex().justify_center().child(progress_ring("loading", px(28.), cx)),

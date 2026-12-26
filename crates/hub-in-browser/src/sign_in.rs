@@ -65,7 +65,7 @@ impl SignIn {
         (self.step, self.trouble) = (Step::Code(None), None);
         let here = self.here.clone();
         self._tries = Some(cx.spawn(async move |this, cx| {
-            let shows = |step: Step| {
+            let mut shows = |step: Step| {
                 _ = this.update(cx, |this, cx| {
                     this.step = step;
                     cx.notify();

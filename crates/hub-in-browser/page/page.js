@@ -62,6 +62,8 @@ async function app() {
 addEventListener("pageshow", (shown) => shown.persisted && location.reload());
 
 try {
+  // Another page could show this one and lead somebody to press something in it.
+  if (top !== self) throw new Error("The app doesn't open inside another page.");
   const [late] = await Promise.all([behind(), start({ module_or_path: app() })]);
   // Only for a home that has relays of its own.
   const relays = new URLSearchParams(location.hash.slice(1)).getAll("relay");
