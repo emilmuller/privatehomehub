@@ -1,5 +1,5 @@
 use crate::{
-    AssetSource, DevicePixels, IsZero, RenderImage, Result, SharedString, Size,
+    AssetSource, Bounds, DevicePixels, IsZero, RenderImage, Result, SharedString, Size, point,
     swap_rgba_pa_to_bgra,
 };
 use gpui_util::collections::FxHashMap;
@@ -92,6 +92,17 @@ pub struct SvgRenderer {
 /// to paths, so callers that need to rasterize the same SVG at multiple
 /// scales should retain this value to avoid re-paying the parse cost.
 pub struct ParsedSvg(usvg::Tree);
+
+impl ParsedSvg {
+    /// Where the element with this id is, with its lines, in the units of the width and height of the document.
+    pub fn bounds_of(&self, id: &str) -> Option<Bounds<f32>> {
+        let bounds = self.0.node_by_id(id)?.abs_stroke_bounding_box();
+        Some(Bounds {
+            origin: point(bounds.x(), bounds.y()),
+            size: Size::new(bounds.width(), bounds.height()),
+        })
+    }
+}
 
 /// The font of an SVG `<text>` element, as the values of its presentation attributes.
 #[derive(Clone, Copy, Debug)]
