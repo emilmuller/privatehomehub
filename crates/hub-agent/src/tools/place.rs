@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use hub_protocol::{Audience, Person};
+use hub_words::listed;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -10,7 +11,6 @@ use uuid::Uuid;
 use super::{Failure, WRITE_HOME};
 use crate::{
     account::{Account, WorksFor},
-    groups::listed,
     secrecy::Secrecy,
 };
 

@@ -27,6 +27,7 @@ hub-passkey.workspace = true
 hub-protocol.workspace = true
 hub-release.workspace = true
 hub-tls.workspace = true
+hub-words.workspace = true
 http.workspace = true
 image.workspace = true
 reqwest = { workspace = true, features = ["query", "rustls-no-provider", "stream"] }

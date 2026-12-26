@@ -181,7 +181,7 @@ pub const PARTS: [Part; 13] = [
         about: "whole calendars, and with contacts who come to an event",
         names: &["calendars", "guests"],
     },
-    Part { tool: "use_posts", about: "posts", names: &["posts"] },
+    Part { tool: "use_posts", about: "notes on the wall and posts", names: &["wall", "posts"] },
     Part {
         tool: "use_photos",
         about: "single photos, how photos are organized, and the trash",
@@ -199,8 +199,8 @@ pub const PARTS: [Part; 13] = [
     Part { tool: "use_house", about: "the devices in the house and plugins", names: &["house", "plugins"] },
     Part {
         tool: "use_app",
-        about: "the app itself: its pages, Home, notices, projects and muted chats",
-        names: &["app", "home", "notices", "projects", "chats"],
+        about: "the app itself: its pages, feature requests, Home, notices, projects and muted chats",
+        names: &["app", "features", "home", "notices", "projects", "chats"],
     },
     Part {
         tool: "use_hub",
@@ -634,6 +634,35 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Does an undone change again, or brings back this version of a screen.",
     ),
+    // Feature requests, which request_feature adds
+    deed(
+        "features.list",
+        "GET",
+        "/features",
+        Looks,
+        "",
+        "What is missing in the app and was requested, with what became of it. The person sees it in Settings > Customize and can take a request to GitHub there. Only they can do that, because it is public.",
+    ),
+    deed(
+        "features.change",
+        "PUT",
+        "/features/{id}",
+        Shared,
+        "{ id, title?: string, missing?: string, idea?: string }",
+        "Changes the text of a feature request. No private details in it. Undo it with changes.undo.",
+    )
+    .tells(Tells::WhoeverSeesIt("/features/{id}"))
+    .onto("/features/{id}"),
+    deed(
+        "features.settle",
+        "PUT",
+        "/features/{id}/state",
+        Shared,
+        "{ id, state: \"open\" | \"done\" | \"declined\" }",
+        "Marks a feature request as done, such as when you have built it, or opens it again.",
+    )
+    .tells(Tells::WhoeverSeesIt("/features/{id}")),
+    deed("features.delete", "DELETE", "/features/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     // Projects
     deed(
         "projects.remove",
@@ -998,7 +1027,65 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Hearts and comments on a photo, and what is known about it.",
     ),
-    // Posts
+    // The wall and posts
+    deed(
+        "wall.list",
+        "GET",
+        "/wall",
+        Looks,
+        "",
+        "The notes on the wall now, which everyone at home reads in passing: where someone is, what is in the oven, what \
+         someone has to do. Until is when a note is removed automatically, and why the reason for it.",
+    )
+    .open()
+    .shortened(wall),
+    deed(
+        "wall.removed",
+        "GET",
+        "/wall/removed",
+        Looks,
+        "",
+        "The notes that were on the wall in the last 30 days, and who removed them. Nobody if their time was over.",
+    )
+    .open()
+    .shortened(wall),
+    deed(
+        "wall.write",
+        "POST",
+        "/wall",
+        Shared,
+        "{ text: string, photos?: ids of photos, stays?: \"automatically\" | \"until_removed\" | { until: time with offset, \
+         such as 2027-03-14T18:30:00+01:00 } }",
+        "Puts a note on the wall in the name of the person. Only for people at home, who all see it at once, and never \
+         for other homes. Automatically is right unless they said how long. Undo it with wall.remove.",
+    )
+    .tells(Tells::Home),
+    deed(
+        "wall.change",
+        "PATCH",
+        "/wall/{id}",
+        Shared,
+        "{ id, text?: string, photos?: ids, stays?: as in wall.write }",
+        "Changes a note that the person wrote.",
+    )
+    .tells(Tells::Home),
+    deed(
+        "wall.remove",
+        "DELETE",
+        "/wall/{id}",
+        Shared,
+        "{ id }",
+        "Removes any note from the wall, such as when what it asks for is done. Undo it with wall.put_back.",
+    ),
+    deed(
+        "wall.put_back",
+        "PUT",
+        "/wall/{id}",
+        Shared,
+        "{ id }",
+        "Puts a note back on the wall. With the id of a post of the person, that post becomes a note, and other homes \
+         don't see it any more.",
+    ),
     deed(
         "files.erase",
         "DELETE",
@@ -1615,12 +1702,24 @@ fn weather(mut forecast: Value) -> Value {
 
 /// Without what only an app needs to draw the photos.
 fn posts(mut page: Value) -> Value {
-    for post in page["posts"].as_array_mut().into_iter().flatten() {
-        for photo in post["photos"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
-            photo.retain(|name, _| ["id", "taken_at", "video"].contains(&name.as_str()));
-        }
-    }
+    page["posts"].as_array_mut().into_iter().flatten().for_each(post);
     page
+}
+
+/// Just the notes.
+fn wall(mut answer: Value) -> Value {
+    let mut notes = if answer.is_array() { answer } else { answer["notes"].take() };
+    for note in notes.as_array_mut().into_iter().flatten() {
+        post(note);
+        note["note"].as_object_mut().and_then(|note| note.remove("color"));
+    }
+    notes
+}
+
+fn post(post: &mut Value) {
+    for photo in post["photos"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        photo.retain(|name, _| ["id", "taken_at", "video"].contains(&name.as_str()));
+    }
 }
 
 /// Set once the hub has started, and empty again when it stops.

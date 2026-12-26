@@ -4,15 +4,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, Role, SharedString, Window, div, px,
 };
-use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, online, words};
+use hub_app::{Account, AiSeesRows, Loaded, failure, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{
-        Audience, Deed, DeedKind, KeepsOrder, PhotosWaiting,
-        ai::{AiChoice, AiUse, AiUseNow, AiUses},
-    },
+    protocol::{Audience, Deed, DeedKind, KeepsOrder, PhotosWaiting, ai::AiSees},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, on_off, row, smooth, switch};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, heading, on_off, row, smooth, switch};
 use uuid::Uuid;
 
 use crate::{cover::photo, photos::out_of_the_trash, pictures::Pictures};
@@ -24,8 +21,8 @@ const WIDEST: f32 = 860.;
 pub struct Order {
     deeds: Loaded<Vec<Deed>>,
     keeps: Loaded<Vec<KeepsOrder>>,
-    /// Who looks at the photos.
-    uses: Loaded<AiUses>,
+    /// Whether the AI looks at the photos, and which one.
+    sees: Entity<AiSeesRows>,
     pictures: Entity<Pictures>,
     trouble: Option<SharedString>,
 }
@@ -43,14 +40,9 @@ impl Order {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, &["order", "files", "albums"], |this: &mut Self| &mut this.deeds, deeds);
         Loaded::follow(cx, &["order"], |this: &mut Self| &mut this.keeps, keeps);
-        Loaded::follow(cx, &["order"], |this: &mut Self| &mut this.uses, uses);
-        Self {
-            deeds: Loaded::Loading,
-            keeps: Loaded::Loading,
-            uses: Loaded::Loading,
-            pictures: Pictures::of(cx),
-            trouble: None,
-        }
+        let sees = cx.new(|cx| AiSeesRows::new(AiSees::Photos, cx));
+        cx.observe(&sees, |_, _, cx| cx.notify()).detach();
+        Self { deeds: Loaded::Loading, keeps: Loaded::Loading, sees, pictures: Pictures::of(cx), trouble: None }
     }
 
     fn call<F>(&mut self, call: impl FnOnce(Session) -> F, cx: &mut Context<Self>)
@@ -123,36 +115,18 @@ impl Order {
         cx.notify();
     }
 
-    /// Whether it does, and which AI looks at the photos.
+    /// Whether it does.
     fn state(&self, cx: &mut Context<Self>) -> Option<Card> {
-        let (keeps, uses) = (self.keeps.ready()?, self.uses.ready()?);
-        let kinds = [
-            (false, "Shared photos", Icon::People, &uses.home, ("ai-models", "Models by task")),
-            (true, "Private photos", Icon::Lock, &uses.own, (ASSISTANT_MAY, "Models by task")),
-        ];
+        let keeps = self.keeps.ready()?;
         let accent = cx.style().colors.accent_text;
         let mut rows = Vec::new();
-        for (private, title, icon, uses, (section, part)) in kinds {
+        for (private, title, icon) in [(false, "Shared photos", Icon::People), (true, "Private photos", Icon::Lock)] {
             let on = is_on(keeps, private);
-            let text = match looks(uses) {
-                _ if !on => "Off".into(),
-                None => "Analyzed on your hub, without an AI model".into(),
-                Some(model) if model.at_home => format!("Analyzed on your hub and by {} at home", model.name),
-                Some(model) => format!("Analyzed on your hub, and some are sent to {}", with_provider(model)),
-            };
-            // Only administrators choose for everyone.
-            let may_choose = private || cx.global::<Account>().me.role.is_in_charge();
-            let model = may_choose.then(|| {
-                Button::new(("model", usize::from(private)), "Change model")
-                    .kind(Kind::Subtle)
-                    .on_click(move |_, _, cx| go_to_part(section, part, cx))
-                    .into_any_element()
-            });
+            let text = if on { "Organized automatically" } else { "Off" };
             let turn = cx.listener(move |this, on: &bool, _, cx| this.choose(private, *on, cx));
             let id = if private { "organize-private" } else { "organize-shared" };
             let turn = on_off(id, title, on, cx, move |on, window, cx| turn(&on, window, cx)).into_any_element();
-            let icon = icon.size(px(20.)).text_color(accent);
-            rows.push(row(icon, title, text, model.into_iter().chain([turn]).collect(), !private, cx));
+            rows.push(row(icon.size(px(20.)).text_color(accent), title, text, vec![turn], !private, cx));
         }
         Some(Card::new().flush().children(rows))
     }
@@ -269,8 +243,9 @@ impl Order {
         let nothing = deeds.is_empty() && self.deeds.ready().is_some();
         let deeds: Vec<AnyElement> = deeds.iter().map(|deed| self.deed(deed, window, cx)).collect();
         let quiet = |words: &'static str| div().text_note(&style).child(words);
-        let is_sent = self.uses.ready().is_some_and(|uses| {
-            [&uses.home, &uses.own].into_iter().filter_map(|uses| looks(uses)).any(|model| !model.at_home)
+        let sees = self.sees.read(cx).about().map(|about| {
+            let title = heading("Let AI look at photos", about, cx);
+            div().pt(px(24.)).flex().flex_col().gap(px(10.)).child(title).child(self.sees.clone())
         });
         div()
             .max_w(px(WIDEST))
@@ -282,20 +257,10 @@ impl Order {
             .child(quiet(
                 "Your hub creates albums for trips and events, groups similar photos and duplicates, and moves \
                  screenshots and photos of documents out of the main view. It never deletes anything or changes what \
-                 you've organized yourself.",
+                 you've organized yourself. Faces are only recognized on your hub.",
             ))
-            .when(is_sent, |this| {
-                this.child(
-                    quiet(
-                        "AI looks at some of the photos to name albums, choose covers, pick the best of similar photos \
-                         and recognize screenshots and documents. It gets small copies with the date, the place, the \
-                         names of people you've tagged and the events in your calendar. Faces are only recognized on \
-                         your hub.",
-                    )
-                    .pt(px(8.)),
-                )
-            })
             .children(self.state(cx).map(|state| div().pt(px(16.)).child(state)))
+            .children(sees)
             .child(smooth("trouble").children(
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words)),
             ))
@@ -360,10 +325,6 @@ async fn keeps(session: Session) -> Result<Vec<KeepsOrder>, Error> {
     session.keeps_order().await
 }
 
-async fn uses(session: Session) -> Result<AiUses, Error> {
-    session.ai().uses().await
-}
-
 fn is_private(keeps: &KeepsOrder) -> bool {
     keeps.space == Audience::Private
 }
@@ -391,19 +352,6 @@ async fn set_all(session: Session, changed: Vec<KeepsOrder>) -> Result<(), Error
         session.set_keeps_order(keeps).await?;
     }
     Ok(())
-}
-
-/// Which model looks at photos.
-fn looks(uses: &[AiUseNow]) -> Option<&AiChoice> {
-    uses.iter().find(|now| now.what == AiUse::Photos)?.model.as_ref()
-}
-
-/// Who runs it, unless its name says so.
-fn with_provider(model: &AiChoice) -> String {
-    match model.name.contains(&model.provider) {
-        true => model.name.clone(),
-        false => format!("{} from {}", model.name, model.provider),
-    }
 }
 
 /// What the page about the assistant says about photos.

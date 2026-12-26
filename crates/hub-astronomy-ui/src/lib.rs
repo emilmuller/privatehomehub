@@ -295,7 +295,7 @@ impl SkyPicture {
                 .text_caption(&style)
                 .text_color(white().opacity(if is_main { 0.95 } else { 0.7 }))
                 .when(is_main, |this| this.font_weight(FontWeight::SEMIBOLD))
-                .child(hub_astronomy::sentence(name))
+                .child(hub_words::capital(name))
         });
         let ways: Vec<_> = ways.collect();
         let labels = labels.into_iter().map(|Label { words, x, y, is_main, gap, is_left }| {
@@ -432,7 +432,7 @@ impl Render for SkyPicture {
             Target::Radiant(point) => view.direction(point),
         };
         let way =
-            if main.height > -0.6 { hub_astronomy::sentence(&where_to_look(main)) } else { "Below the horizon".into() };
+            if main.height > -0.6 { hub_words::capital(&where_to_look(main)) } else { "Below the horizon".into() };
         let time = SharedString::from(region().time(self.place.zone.to_datetime(self.at).time()));
         let this = cx.weak_entity();
         let slider = Slider::new("night", way, self.share(), move |share, _, cx| {

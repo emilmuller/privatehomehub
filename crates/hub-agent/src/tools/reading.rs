@@ -311,12 +311,26 @@ fn part(pages: &[TextPage], from: (u32, usize), last: u32, room: usize) -> Strin
         text += &piece.text;
     }
     if pieces.is_empty() {
-        text += "\nNothing is written there.\n";
+        text += &format!("\n{}\n", nothing(pages, from));
     }
     if let Some((page, line)) = next {
         text += &format!("\n[It goes on with {}.]\n", place(pages, page, line));
     }
     text
+}
+
+/// Why there is nothing in a part, so that nobody takes the whole for empty.
+fn nothing(pages: &[TextPage], (page, line): (u32, usize)) -> String {
+    let last = pages.last().map_or(1, |page| page.page);
+    let lines = pages.iter().find(|there| there.page == page).map_or(0, |there| passages::length(&there.text));
+    match (page > last, last) {
+        (true, 1) => format!("There is no page {page}, because all of it is one page. Open it without a page."),
+        (true, _) => format!("There is no page {page}. The last one is page {last}."),
+        (false, _) if line > lines.max(1) => {
+            format!("There is no {}. The last one is line {lines}.", place(pages, page, line))
+        }
+        _ => "Nothing is written there.".into(),
+    }
 }
 
 fn outline(pages: &[TextPage]) -> String {

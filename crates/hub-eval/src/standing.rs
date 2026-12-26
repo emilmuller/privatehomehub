@@ -17,14 +17,14 @@ use crate::{
 };
 
 /// Longer than this, somebody would wonder.
-const PATIENCE: Duration = Duration::from_secs(300);
+pub const PATIENCE: Duration = Duration::from_secs(300);
 
 tasks! {
     practice answers_mail_but_asks_first 10,
 }
 
 /// The newest state of a task: whether it is set up, and each time that it did its work.
-async fn runs(world: &World, task: Uuid) -> anyhow::Result<(bool, Vec<TaskRun>)> {
+pub async fn runs(world: &World, task: Uuid) -> anyhow::Result<(bool, Vec<TaskRun>)> {
     let found = world.emil.ai().schedules().await?.into_iter().find(|one| one.id == task);
     Ok(found.map_or((false, vec![]), |one| {
         let own = one.conversation;
@@ -37,7 +37,7 @@ fn is_answer_to_kari(run: &TaskRun) -> bool {
     run.question.as_deref().is_some_and(|question| question.starts_with("Send this email") && says(question, "Kari"))
 }
 
-fn is_through(runs: &[TaskRun]) -> bool {
+pub fn is_through(runs: &[TaskRun]) -> bool {
     !runs.is_empty() && runs.iter().all(|run| run.state != ConversationState::Working)
 }
 
