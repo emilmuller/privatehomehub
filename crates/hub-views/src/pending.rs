@@ -1,10 +1,11 @@
 //! What somebody did here and the hub does not say yet. It counts until then, so nothing flickers, whatever arrives in
 //! between.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hub_protocol::{Comment, Talk, Who};
 use uuid::Uuid;
+use web_time::Instant;
 
 /// The hub knows it for this long and still says something else, so somebody has changed it again since, maybe on
 /// another device.

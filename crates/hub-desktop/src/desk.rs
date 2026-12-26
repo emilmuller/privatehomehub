@@ -11,33 +11,30 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, WindowBounds, WindowOptions, px, size};
 use hub_app::{
-    About, Account, Destination, Earlier, Goal, GoesOn, Nudge, Openers, Opens, Says, Section, SignedOut, Things, Ways,
-    app_id, begin_to_use, close_own_windows, count_window, follow_arrangement, go_to, had_start_window, is_opening,
-    keep_in, keep_windows_for_later, nudge, online, open::ShowText, open_thing_from_afar, own_section, reopen_windows,
-    show, show_and, show_window, shown_in, usual_place,
+    About, Account, Earlier, GoesOn, Nudge, Openers, Says, SignedOut, app_id, begin_to_use, close_own_windows,
+    count_window, had_start_window, is_opening, keep_windows_for_later, nudge, online, open_thing_from_afar,
+    reopen_windows, show_window, usual_place,
 };
 use hub_client::{
     here::{Again, Start, try_again},
     protocol::notices::ThingKind,
 };
-use hub_screens_ui::{Screens, section_thing};
-use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
-use hub_views::screens::Whereabouts;
+use hub_pages_ui::{
+    leads::{self, make_new, open},
+    look,
+};
+use hub_ui::{close_dialogs, on_desktop};
 
 use crate::{
     NAME, as_apps, assistant_panel, at_taskbar,
     desktop::{self, Desktop},
-    floating, handing, look, menus,
-    pages::CUSTOMIZE,
+    floating, handing, menus,
     remember::{self, Known, Person, WayIn},
     screenshots,
     search::{self, start},
-    sections,
-    sections::{creates, section, sections, thing},
     send_to,
-    settings::Settings,
     single::Ask,
     start_by_itself,
     welcome::Arrival,
@@ -45,8 +42,6 @@ use crate::{
 
 /// The name of the window with Home, under which its place is remembered.
 pub const HOME: &str = "home";
-
-type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 /// How Home, or the door in its place, opens.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,22 +80,8 @@ pub fn init(cx: &mut App) {
     let is_on_wall = look::is_on_wall(cx);
     cx.set_global(Desk { is_on_wall, ..Desk::default() });
     on_desktop::keep_free(is_on_wall, cx);
-    cx.set_global(Things(sections::thing));
-    cx.set_global(Ways(sections::way));
-    cx.set_global(Opens { here: hub_day_ui::open, from_afar: hub_day_ui::open_from_afar });
     cx.set_global(Openers(handing::opener));
     cx.set_global(GoesOn(go_on_with));
-    cx.set_global(ShowText(hub_files_ui::show_sent));
-    cx.observe_global::<Destination>(|cx| {
-        // Taking it is a change too, which leads here once more.
-        if cx.global::<Destination>().0.is_none() {
-            return;
-        }
-        if let Some((goal, then)) = cx.global_mut::<Destination>().0.take() {
-            go(goal, then, cx);
-        }
-    })
-    .detach();
     cx.observe_global::<SignedOut>(|cx| {
         if cx.global::<SignedOut>().0 {
             cx.global_mut::<SignedOut>().0 = false;
@@ -182,11 +163,6 @@ fn show_front(cx: &mut App) {
         cx.update(start::open).await;
     })
     .detach();
-}
-
-/// Shows what needs somebody.
-fn show_notices(cx: &mut App) {
-    if has_home(cx) { show_home(cx) } else { go_to(hub_day_ui::ATTENTION.id, cx) }
 }
 
 /// Makes a tablet on the wall of this computer, or a computer again: Home fills the screen, and nothing lies on the
@@ -383,111 +359,6 @@ fn when_in(act: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     .detach();
 }
 
-/// Makes something new in the section with this id.
-pub fn make_new(id: &str, cx: &mut App) {
-    if let Some(section) = section(id).filter(|section| section.is_for_me(cx))
-        && let Some(create) = creates(section, cx)
-    {
-        go(Goal::Section(section.id), Some(Box::new(create.make)), cx);
-    }
-}
-
-/// Opens whatever has this key: a feature, a part of one, one thing in it, or a screen that the AI made.
-pub fn open(key: &str, cx: &mut App) {
-    if let Some(section) = section(key).filter(|section| section.setting || section.within.is_some()) {
-        go(Goal::Section(section.id), None, cx);
-    } else if let Some(thing) = thing(key, cx) {
-        hub_day_ui::opened(key, cx);
-        show(thing, cx);
-    } else {
-        open_hub(cx);
-    }
-}
-
-/// Leads to something in the window that has it, or in a new one.
-fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
-    if !Account::is_in(cx) {
-        return;
-    }
-    let thing = match goal {
-        Goal::Section(id) => match section(id) {
-            Some(section) if section.setting => return open_setting(section, then, cx),
-            // What stands in for a part of a page is not in it.
-            Some(part)
-                if let Some(within) = part.within
-                    && Screens::all(cx).read(cx).instead_of(part.id).is_none() =>
-            {
-                let Some(whole) = section(within.section) else { return };
-                let enter: Then = Box::new(move |window, cx| {
-                    (within.enter)(window, cx);
-                    if let Some(then) = then {
-                        then(window, cx);
-                    }
-                });
-                return show_and(section_thing(whole, cx), Some(enter), cx);
-            }
-            Some(section) => Some(section_thing(section, cx)),
-            None => None,
-        },
-        Goal::Part(id, name) => {
-            let part = section(id).and_then(|section| section.parts.iter().find(|part| part.name == name));
-            let enter = part.and_then(|part| part.enter).map(|enter| Box::new(enter) as Then);
-            scroll_to_place(part.map_or(name, |part| part.title), cx);
-            return go(Goal::Section(id), enter, cx);
-        }
-        Goal::Screen(id) => return go_to_program(Screens::all(cx).read(cx).whereabouts(id), then, cx),
-        Goal::ScreenCalled(name) => {
-            let Some(found) = Screens::all(cx).read(cx).called(&name) else { return };
-            return go_to_program(found, then, cx);
-        }
-    };
-    if let Some(thing) = thing {
-        hub_day_ui::opened(&thing.key, cx);
-        show_and(thing, then, cx);
-    }
-}
-
-/// Leads to where a program of this home shows itself.
-fn go_to_program(whereabouts: Whereabouts, then: Option<Then>, cx: &mut App) {
-    match whereabouts {
-        Whereabouts::Own(id) => show_and(hub_screens_ui::thing(id, cx), then, cx),
-        Whereabouts::Page(page) => {
-            if let Some(section) = section(&page) {
-                go(Goal::Section(section.id), then, cx);
-            }
-        }
-        Whereabouts::Background => open_settings(Some(&CUSTOMIZE), cx),
-    }
-}
-
-/// Opens the settings at one of them.
-pub fn open_settings(section: Option<&'static Section>, cx: &mut App) {
-    match section {
-        Some(section) => open_setting(section, None, cx),
-        None => show(sections::settings(None), cx),
-    }
-}
-
-fn open_setting(section: &'static Section, then: Option<Then>, cx: &mut App) {
-    let turn: Then = Box::new(move |window, cx| {
-        keep_in(window, cx, |window, cx| Settings::new(Some(section), window, cx))
-            .update(cx, |settings, cx| settings.open(section, window, cx));
-        if let Some(then) = then {
-            then(window, cx);
-        }
-    });
-    // One window has all of them, so what is open in it already does not matter. If one is just opening, it turns to this
-    // as soon as it is there.
-    let open_now = Some(section).filter(|_| !own_section(sections::SETTINGS, cx));
-    show_and(sections::settings(open_now), Some(turn), cx);
-}
-
-/// Which section a window shows, for what depends on where somebody is.
-pub fn section_in(window: &Window, cx: &App) -> Option<&'static Section> {
-    let key = shown_in(window.window_handle().window_id(), cx)?;
-    section(key.split(':').next().unwrap_or_default())
-}
-
 /// Somebody came in: starts what every section does in the background, puts their windows back, and does what they came
 /// for. True if Home takes the place of the door. Otherwise the door goes as soon as there is something else to see.
 pub fn come_in(cx: &mut App) -> bool {
@@ -550,14 +421,7 @@ fn close(door: AnyWindowHandle, cx: &mut App) {
 
 fn start_sections(cx: &mut App) {
     remember::keep_up(cx);
-    for section in sections() {
-        if let Some(start) = section.start.filter(|_| section.is_for_me(cx)) {
-            start(cx);
-        }
-    }
-    hub_day_ui::tell_what_cannot_wait(show_notices, cx);
-    follow_arrangement(cx);
-    Screens::all(cx);
+    leads::start_sections(cx);
     menus::fill(cx);
     as_apps::start(cx);
     at_taskbar::start(cx);

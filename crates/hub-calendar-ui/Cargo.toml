@@ -10,19 +10,22 @@ publish.workspace = true
 gpui-kit.workspace = true
 hub-accounts-ui.workspace = true
 hub-app.workspace = true
-hub-calls-ui.workspace = true
+hub-astronomy-ui.workspace = true
 hub-client.workspace = true
+hub-disk.workspace = true
 hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
 hub-repeat-ui.workspace = true
-hub-astronomy-ui.workspace = true
 hub-ui.workspace = true
 hub-views.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "sync"] }
 tracing.workspace = true
 uuid.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+hub-calls-ui.workspace = true
 
 [lints]
 workspace = true

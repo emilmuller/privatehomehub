@@ -1,6 +1,7 @@
 //! Files on their way to the hub. They keep going whatever page is open.
 
 use std::{
+    fs::FileType,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -143,7 +144,7 @@ impl Uploads {
                 for path in paths {
                     let result = match goes {
                         _ if pictures => {
-                            let within = tokio::task::spawn_blocking(move || pictures_in(&path)).await;
+                            let within = hub_tasks::spawn_blocking(move || pictures_in(&path)).await;
                             let within = within.unwrap_or_else(|crashed| Err(crashed.into()));
                             within.map(|paths| found.extend(paths.into_iter().map(|path| (path, goes))))
                         }
@@ -160,7 +161,7 @@ impl Uploads {
                 }
                 let mut sized = Vec::new();
                 for (path, to) in found {
-                    let size = tokio::fs::metadata(&path).await.map_or(0, |meta| meta.len());
+                    let size = hub_disk::size(&path).await.unwrap_or_default();
                     sized.push(Found { path, goes: to, is_organized: goes == Goes::Organized, size });
                 }
                 (sized, folders)
@@ -420,6 +421,12 @@ pub(crate) async fn organized_in<T: From<Destination>>(
     fill(session, path, target, found).await
 }
 
+fn entries_of(folder: &Path) -> std::io::Result<Vec<(PathBuf, FileType)>> {
+    let entries =
+        std::fs::read_dir(folder)?.map(|entry| entry.and_then(|entry| Ok((entry.path(), entry.file_type()?))));
+    entries.collect()
+}
+
 /// Makes the same folders on the hub, and lists the files that go into them.
 pub(crate) async fn all_in<T: From<Destination>>(
     session: &Session,
@@ -444,17 +451,15 @@ async fn fill<T: From<Destination>>(
 ) -> std::io::Result<()> {
     let mut folders = vec![(path, target)];
     while let Some((path, target)) = folders.pop() {
-        let mut entries = tokio::fs::read_dir(&path).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            let kind = entry.file_type().await?;
-            if is_hidden(&entry.path()) {
+        for (path, kind) in hub_tasks::spawn_blocking(move || entries_of(&path)).await?? {
+            if is_hidden(&path) {
                 continue;
             }
             if kind.is_dir() {
-                let inner = make_folder(session, name_of(&entry.path()), target).await?;
-                folders.push((entry.path(), inner));
+                let inner = make_folder(session, name_of(&path), target).await?;
+                folders.push((path, inner));
             } else if kind.is_file() {
-                found.push((entry.path(), target.into()));
+                found.push((path, target.into()));
             }
         }
     }

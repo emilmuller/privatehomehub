@@ -220,7 +220,7 @@ async fn bring(
         }
     }
     for (path, _) in &found {
-        total.fetch_add(tokio::fs::metadata(path).await.map_or(0, |about| about.len()), Ordering::Relaxed);
+        total.fetch_add(hub_disk::size(path).await.unwrap_or_default(), Ordering::Relaxed);
     }
     let (mut before, mut saved) = (0, Vec::new());
     for (path, goes) in found {
@@ -230,7 +230,7 @@ async fn bring(
         if !is_organized || goes == Goes::Organized {
             saved.push(file);
         }
-        before += tokio::fs::metadata(&path).await.map_or(0, |about| about.len());
+        before += hub_disk::size(&path).await.unwrap_or_default();
     }
     if is_organized {
         return Ok(Saved::Unsorted { files: saved, folders });

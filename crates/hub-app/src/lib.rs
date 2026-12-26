@@ -34,6 +34,8 @@
 //!   is about.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
+//! - [`ModelPicker`] says which model the assistant uses at a place, and lets people choose another one. It belongs wherever
+//!   the assistant works.
 //! - [`changed_things`] shows what is different about something, such as what the assistant has changed.
 //! - [`words`] says things the way the whole app says them.
 
@@ -41,8 +43,11 @@ mod access;
 mod ai_news;
 mod ai_sees;
 mod arranged;
+#[cfg_attr(target_family = "wasm", path = "ask_files_in_browser.rs")]
 mod ask_files;
 mod audience;
+#[cfg_attr(target_family = "wasm", path = "awake_in_browser.rs")]
+mod awake;
 mod background;
 mod before_sharing;
 mod changed;
@@ -51,6 +56,7 @@ mod devices;
 mod doing;
 mod dragged;
 mod each;
+#[cfg_attr(target_family = "wasm", path = "extras_in_browser.rs")]
 mod extras;
 mod faces;
 mod facts;
@@ -63,6 +69,7 @@ mod in_use;
 mod kept;
 mod live;
 mod loaded;
+mod model_picker;
 pub mod moments;
 mod news;
 mod nudge;
@@ -95,7 +102,7 @@ pub use access::{AccessChip, Fact, seen_sign, stands};
 pub use ai_news::on_ai_news;
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
-pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
+pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders, ask_where_to};
 pub use audience::{
     Circles, audiences, faces, name_of_chosen, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members,
     seen_by_picture, seen_by_whom, things_for, who_can_see, who_can_see_and_change,
@@ -127,6 +134,7 @@ pub use live::{
     when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
+pub use model_picker::{ModelPicker, icon_of_model, model_of_home};
 pub use news::{
     HubIs, Turns, every_minute, fetch_again, last_heard, on_any_change, on_change, on_change_of, on_fetch_again,
 };
@@ -247,7 +255,14 @@ pub fn test_account() -> Option<TestAccount> {
     Some(TestAccount { username: username.into(), password: password.into(), hub: hub.into() })
 }
 
+/// Where the app keeps its own files. What belongs to somebody goes in [`own_folder`]. A page in a browser keeps nothing.
+#[cfg(target_family = "wasm")]
+pub fn folder() -> Option<std::path::PathBuf> {
+    None
+}
+
 /// Where the app keeps its own files. What belongs to somebody goes in [`own_folder`].
+#[cfg(not(target_family = "wasm"))]
 pub fn folder() -> Option<std::path::PathBuf> {
     match std::env::var_os("HOMEHUB_APP_DATA") {
         Some(folder) => Some(folder.into()),

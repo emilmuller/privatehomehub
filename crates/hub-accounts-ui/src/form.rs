@@ -390,8 +390,11 @@ impl SignInForm {
             SignIn::Page { .. } => Some(format!("Continue with {}", self.service().name)),
             _ => None,
         };
-        let back =
-            if self.asks.goes_back || self.sets_up { Button::new("back", "Back") } else { Button::cancel("back") };
+        let back = if self.asks.goes_back || self.sets_up {
+            Button::new("back", "Back").leads_back()
+        } else {
+            Button::cancel("back")
+        };
         let back = back.on_click(cx.listener(|this, _, window, cx| {
             this.errand.ends();
             let can_sign_in = matches!(this.service().sign_in, SignIn::Password { .. } | SignIn::Page { .. });

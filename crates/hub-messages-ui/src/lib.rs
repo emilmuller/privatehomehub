@@ -14,6 +14,8 @@
 
 mod album;
 mod assistants;
+#[cfg_attr(target_family = "wasm", path = "calls_in_browser.rs")]
+mod calls;
 mod chats;
 mod composer;
 mod conversation;

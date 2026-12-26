@@ -11,9 +11,11 @@ use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position, TabSize};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Div, Entity, Pixels, SharedString, Window, div, px};
-use hub_app::{Account, online};
+use hub_app::{
+    Account, failure, online,
+    open::{open_elsewhere, reveal},
+};
 use hub_client::protocol::ai::computers::{Ask, FileThere};
-use hub_local::{CodeEditor, code_editor};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, StyledText, open_beside};
 use hub_views::conversation::{
     Step,
@@ -22,7 +24,13 @@ use hub_views::conversation::{
 };
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, code, hands, json, model_input::Of, workplace::Workplace};
+use crate::{
+    assistant::Assistant,
+    code, hands, json,
+    model_input::Of,
+    this_computer::{CodeEditor, code_editor},
+    workplace::Workplace,
+};
 
 /// Longer files are for other programs.
 const LONGEST: u64 = 4 << 20;
@@ -152,27 +160,21 @@ fn open_from_another(
             let _ = window.update(cx, |_, window, cx| show_file(view, name, text, lines, window, cx));
             return;
         }
-        let copied = cx.background_spawn(async move { copy(&name, &data) }).await;
-        cx.update(|cx| match copied {
-            Ok(file) if opens => cx.open_with_system(&file),
-            Ok(file) => cx.reveal_path(&file),
-            Err(error) => say(error.to_string().into(), cx),
+        let id = Uuid::new_v4();
+        let write = async move |file| Ok(hub_disk::write(file, data).await?);
+        let copied = cx.update(|cx| match opens {
+            true => open_elsewhere(id, &name, write, cx),
+            false => reveal(id, &name, write, cx),
         });
+        if let Err(error) = copied.await {
+            cx.update(|cx| say(failure(&error, cx), cx));
+        }
     })
     .detach();
 }
 
 fn say(why: SharedString, cx: &mut App) {
     Assistant::listening(cx).update(cx, |assistant, cx| assistant.fails(why, cx));
-}
-
-/// Every copy has a folder of its own, so that it keeps its name.
-fn copy(name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
-    let folder = std::env::temp_dir().join("private-home-hub").join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&folder)?;
-    let file = folder.join(name);
-    std::fs::write(&file, data)?;
-    Ok(file)
 }
 
 fn text_of(data: Vec<u8>) -> Option<String> {
@@ -278,9 +280,9 @@ impl Render for Exactly {
             Button::new("folder", "Show in folder").icon(Icon::Folder).on_click(move |_, _, cx| cx.reveal_path(&file))
         });
         let program = self.program.zip(self.file.clone()).map(|(program, (file, line))| {
-            Button::new("program", format!("Open in {}", program.name)).icon(Icon::Apart).on_click(move |_, _, cx| {
+            Button::new("program", format!("Open in {}", program.name())).icon(Icon::Apart).on_click(move |_, _, cx| {
                 if let Err(error) = program.open(&file, line) {
-                    tracing::warn!("{} couldn't be started: {error}", program.name);
+                    tracing::warn!("{} couldn't be started: {error}", program.name());
                     cx.reveal_path(&file);
                 }
             })

@@ -2639,9 +2639,15 @@ async fn each_kind_of_work_has_a_model_and_people_can_choose_their_own() {
     assert_eq!(who(&uses.own, AiUse::Reading), ("Little".into(), ChosenBy::Hub));
     assert!(uses.hundred["Fake"] > 0., "it has a key, so it costs something");
 
-    // The home decides for everyone, and Anna for herself.
-    settings.uses = [(AiUse::Small, "Other".into())].into();
-    emil.ai().change_settings(&settings).await.unwrap();
+    assert_eq!(uses.models.iter().map(|model| model.name.as_str()).collect::<Vec<_>>(), ["Fake", "Little", "Other"]);
+
+    // An administrator decides for everyone, and Anna for herself.
+    let small = |model: &str| ChooseForUse { what: AiUse::Small, model: Some(model.into()) };
+    let refused = anna.ai().choose_for_home(&small("Other")).await;
+    assert_eq!(common::refusal(refused.map(drop).unwrap_err()), ProblemCode::NotAllowed);
+    assert!(emil.ai().choose_for_home(&small("Nobody")).await.is_err());
+    let uses = emil.ai().choose_for_home(&small("Other")).await.unwrap();
+    assert_eq!(who(&uses.home, AiUse::Small), ("Other".into(), ChosenBy::Home));
     let choice = ChooseForUse { what: AiUse::Assistant, model: Some("Other".into()) };
     let uses = anna.ai().choose_for_use(&choice).await.unwrap();
     assert_eq!(who(&uses.own, AiUse::Assistant), ("Other".into(), ChosenBy::Person));
@@ -2822,6 +2828,17 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
     let undone = ai.schedules().await.unwrap()[0].runs.iter().find(|run| run.undone).unwrap().clone();
     assert!(undone.conversation == swimming.conversation && !undone.can_undo);
     assert!(ai.undo_run(swimming.conversation).await.is_err());
+
+    // It can have a model of its own from the next time on, and its chats show that.
+    let choose = async |name: &str| {
+        ai.change_schedule(task.id, &ScheduleChange { model: Some(name.into()), ..ScheduleChange::default() }).await
+    };
+    assert!(choose("Nobody").await.is_err());
+    let changed = choose("Little").await.unwrap();
+    assert_eq!((changed.model.as_deref(), &*changed.instructions), (Some("Little"), &*task.instructions));
+    assert_eq!((changed.enabled, changed.is_ready), (true, true));
+    let details = ai.conversation(task.conversation).await.unwrap();
+    assert_eq!((details.conversation.model.as_deref(), details.conversation.task), (Some("Little"), Some(task.id)));
     as_if_later().await;
     let before = model.seen.lock().len();
     day(&anna, "Football").await;
@@ -2833,6 +2850,10 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(told("I made a note about swimming. (they have undone it"));
+    let football = model.seen.lock()[before..].iter().cloned().map(Seen).collect::<Vec<_>>();
+    let football = football.iter().find(|seen| seen.last().contains("is due")).unwrap();
+    assert_eq!(football.0["model"], "little");
+    assert_eq!(choose("").await.unwrap().model, None);
     // There was nothing to do, so there is nothing to see.
     let task = until_task(&ai, "nothing", has_worked(4)).await;
     assert!(task.runs.iter().all(|run| run.summary != "None."));
@@ -3511,7 +3532,7 @@ async fn the_wiki_of_a_group_has_a_keeper_of_its_own() {
 
 #[tokio::test]
 async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
-    use hub_agent::{Member, Room};
+    use hub_agent::{Member, Room, RoomWish};
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
     let has_room = Arc::new(AtomicBool::new(false));
@@ -3542,6 +3563,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
         others: Vec::new(),
         is_whole_home: true,
         group: None,
+        wish: RoomWish::default(),
     };
     let agents = hub.running.agents();
     let said = vec![said_by_emil("The key to the shed is under the flower pot")];
@@ -3572,7 +3594,7 @@ fn said_by_emil(text: &str) -> hub_agent::Said {
 
 #[tokio::test]
 async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
-    use hub_agent::{Member, Room};
+    use hub_agent::{Member, Room, RoomWish};
     let soon =
         || (jiff::ZonedDateTime::now() + jiff::SignedDuration::from_secs(3)).strftime("%Y-%m-%dT%H:%M:%S").to_string();
     let hub = TestHub::start().await;
@@ -3622,6 +3644,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         others: Vec::new(),
         is_whole_home: true,
         group: None,
+        wish: RoomWish::default(),
     };
     let grow = async |room: &Room, text: &str| {
         let said = vec![said_by_emil(text)];
@@ -6180,7 +6203,7 @@ async fn it_works_on_a_computer_that_somebody_chooses_from_another_one() {
 /// On a phone, while every computer of theirs is off. Needs the internet for Python and a package.
 #[tokio::test]
 async fn it_runs_python_on_the_hub_itself() {
-    use hub_agent::{Member, Room};
+    use hub_agent::{Member, Room, RoomWish};
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let place = tempfile::tempdir().unwrap();
@@ -6283,6 +6306,7 @@ async fn it_runs_python_on_the_hub_itself() {
         others: Vec::new(),
         is_whole_home: true,
         group: None,
+        wish: RoomWish::default(),
     };
     let hear = async |room: &Room| {
         let said = vec![said_by_emil("Hubert, please calculate this")];
@@ -8278,7 +8302,7 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     assert!(uses(&emil, "open", json!({ "what": [files[0].0] })).await.1);
 
     // Guests in a chat have the tools for what is sent there, and none for the files of the home.
-    use hub_agent::{Member, Room};
+    use hub_agent::{Member, Room, RoomWish};
     let member = |name: &str, is_guest| Member { name: name.into(), person: None, account: None, is_guest };
     let room = Room {
         chat: Uuid::now_v7(),
@@ -8289,6 +8313,7 @@ async fn it_opens_photos_and_files_wherever_they_are() {
         others: Vec::new(),
         is_whole_home: false,
         group: None,
+        wish: RoomWish::default(),
     };
     let text = format!("Hubert, USE {}", json!({ "tool": "open", "with": { "what": [ids[0]] } }));
     hub.running.agents().hear(room, vec![said_by_emil(&text)], |_| {}).await.unwrap();
@@ -10295,7 +10320,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     assert!(uses(&anna, "write_mail", json!({ "text": "x", "answers": mail })).await.1);
 
     // Neither does the AI in a chat, even if nobody but him is in it.
-    use hub_agent::{Member, Room};
+    use hub_agent::{Member, Room, RoomWish};
     let person =
         emil.people().await.unwrap().into_iter().find(|one| one.person.name.starts_with("Emil")).unwrap().person.id;
     let room = Room {
@@ -10307,6 +10332,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         others: Vec::new(),
         is_whole_home: true,
         group: None,
+        wish: RoomWish::default(),
     };
     for tool in ["change_mail", "write_mail", "use_mailboxes", "send_mail"] {
         let with = json!({ "id": dinner.id, "what": "x", "action": "mail.drafts" });

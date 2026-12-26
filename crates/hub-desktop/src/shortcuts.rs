@@ -2,13 +2,14 @@
 
 use gpui_kit::{App, Window};
 use hub_app::SEARCH_ADD_ASK;
+use hub_pages_ui::{dock, leads, sections::creates};
 use hub_ui::{Shortcuts, show_shortcuts};
 
-use crate::{anywhere, desk, dock, sections::creates};
+use crate::{anywhere, desk};
 
 pub fn show(window: &mut Window, cx: &mut App) {
     let mut left = Vec::new();
-    if let Some(create) = desk::section_in(window, cx).and_then(|section| creates(section, cx)) {
+    if let Some(create) = leads::section_in(window, cx).and_then(|section| creates(section, cx)) {
         left.push(Shortcuts { name: "This page", lines: vec![(create.name.into(), "Ctrl+N".to_owned())] });
     }
     let line = |what: &'static str, keys: &str| (what.into(), keys.to_owned());

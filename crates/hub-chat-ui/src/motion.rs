@@ -1,8 +1,9 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, Entity, ListOffset, Pixels, Window};
+use hub_tasks::Instant;
 use hub_ui::{
     height_below,
     motion::{Moves as _, USUAL},

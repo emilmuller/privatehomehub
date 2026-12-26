@@ -107,7 +107,8 @@ pub fn signed_section(
     div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(heading_with(title, Some(sign), words, cx))
 }
 
-/// A [`section`] with a button beside its heading, for what belongs to all of it, such as adding something.
+/// A [`section`] with a button beside its heading, for what belongs to all of it, such as adding something or choosing the
+/// model that does it.
 pub fn section_with(
     title: impl Into<SharedString>,
     words: impl Into<SharedString>,
@@ -115,7 +116,8 @@ pub fn section_with(
     cx: &App,
 ) -> Div {
     let heading = heading(title, words, cx).flex_1().min_w_0();
-    let row = div().flex().items_end().gap(px(16.)).child(heading).children(button);
+    let row = div().flex().items_end().gap(px(16.)).child(heading);
+    let row = row.children(button.map(|button| div().flex_none().child(button)));
     div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(row)
 }
 

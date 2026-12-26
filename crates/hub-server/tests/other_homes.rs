@@ -14,6 +14,7 @@ use hub_client::{
     Hub as FoundHub, Prepared, SentFile, Session, Source,
     messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, HomeAi, Post, Reach, Text, Wish},
     protocol::{
+        ai::ChosenBy,
         contacts::{Contact, PictureFrom},
         homes::{HomeState, Homes},
     },
@@ -337,6 +338,21 @@ async fn the_ais_of_two_homes_take_turns() {
     let looked_closely = heard_there.iter().find(|seen| seen.contains("You take turns")).unwrap();
     assert!(looked_closely.contains("any wine"), "it had nothing to do with the dentist: {looked_closely}");
     assert!(seen_here.lock().iter().any(|seen| seen.contains("Two bottles of red.")));
+
+    // Each home chooses for its own AI, and both see what either of them uses.
+    emil.session.ai().choose_model_in_chat(chat, Some("Fake".into())).await.unwrap();
+    let who = kari.sees("who chose a model", |view| {
+        let chosen = view.chat(chat)?.messages.iter().find_map(|message| match &message.body {
+            Body::AiModels { by, .. } => Some((message.home.clone(), by.clone())),
+            _ => None,
+        });
+        chosen
+    });
+    let (home, by) = who.await;
+    assert_eq!((home.as_deref(), by.as_deref()), (Some("The Müllers"), Some("Emil Müller")));
+    let models = kari.chats.view().borrow().chat(chat).unwrap().ai_models.clone();
+    assert!([ours, theirs].iter().all(|home| models.keys().any(|ai| ai.home == *home)), "{models:?}");
+    assert_eq!(kari.session.ai().in_chat(chat).await.unwrap().now.chosen_by, ChosenBy::Hub);
 
     // Emil sends hers away. What it said stays, and still says whose it was.
     asks_for(&emil, chat, theirs, false);

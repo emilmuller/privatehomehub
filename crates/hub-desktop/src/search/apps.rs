@@ -3,13 +3,11 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, Pixels, Role, SharedString, Stateful, Window, div, px};
+use hub_pages_ui::dock::{self, Entry, choices};
 use hub_ui::{ActiveStyle, AppIcon, Backdrop, Icon, RightClickMenu, StyledText, high, icon_badge, shade_behind};
 
 use super::{APPS, BESIDE, Finder, WIDTH};
-use crate::{
-    desk::{self, HOME},
-    dock::{self, Entry, choices},
-};
+use crate::desk::{self, HOME};
 
 const PLATE: Pixels = px(44.);
 /// Above the icon and below the name.

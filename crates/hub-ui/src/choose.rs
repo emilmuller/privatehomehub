@@ -1066,7 +1066,8 @@ fn until_let_go() -> impl IntoElement {
     canvas(|_, _, _| {}, paint).absolute()
 }
 
-pub(crate) fn is_menu_open(window: &Window, cx: &App) -> bool {
+/// Whether a menu is open in this window, which has a use for the next key.
+pub fn is_menu_open(window: &Window, cx: &App) -> bool {
     let id = window.window_handle().window_id();
     cx.try_global::<OpenMenus>().is_some_and(|menus| menus.open.contains_key(&id))
 }

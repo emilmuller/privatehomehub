@@ -1,6 +1,10 @@
 //! What people send each other. Only the devices in a chat ever see it in this form.
 
-use hub_protocol::{Bytes, Extra, HubKey, ai::ChatAnswer, known::all_known};
+use hub_protocol::{
+    Bytes, Extra, HubKey,
+    ai::{AiChoice, ChatAnswer},
+    known::all_known,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -79,6 +83,9 @@ pub enum Content {
         /// Empty if nobody says anything in it.
         text: String,
     },
+    /// Which models an AI uses in this chat from now on. It says so before others than so far read anything there. Only its
+    /// own word counts for that.
+    AiModels(AiModels),
     /// Asks the others to take this person out of the chat, because nobody can do that to themselves.
     Leave,
     /// From a newer app, or from somebody's own version. Whoever sends something that is not in the list above says in a
@@ -130,6 +137,20 @@ impl From<&str> for Content {
     fn from(text: &str) -> Self {
         Self::Text(Text { text: text.into(), ..Text::default() })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiModels {
+    /// The one that writes what the AI says.
+    pub model: AiChoice,
+    /// Who runs those that may read what is said in the chat, such as `Claude`. Empty if all of them run at the home of the AI.
+    #[serde(default)]
+    pub sends_to: Vec<String>,
+    /// Who has chosen it for this chat. None if the home of the AI has changed something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Address>,
+    /// The same in words, for apps that do not know this.
+    pub text: String,
 }
 
 /// A file that goes with a message. The hub keeps it sealed, and the key is only here.

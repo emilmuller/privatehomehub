@@ -39,7 +39,7 @@ use sqlx::PgPool;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use uuid::Uuid;
 
-pub use ai_rooms::AiRoom;
+pub use ai_rooms::{AiRoom, AiTold, AiWish};
 pub use between::between_homes;
 pub use error::{MessagesError, Result};
 pub use files::Files;

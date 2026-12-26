@@ -21,7 +21,7 @@ use hub_views::sources::how_it_is;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::guide::steps;
+use crate::steps::steps;
 
 const STEPS: [&str; 3] = [
     "In a browser, open Immich, click your picture, then \"Account settings\" and \"API keys\".",

@@ -9,7 +9,7 @@ use hub_ui::{ActiveStyle, Card, Icon, heading, row, section};
 use super::Setup;
 
 /// What it is called wherever something leads there.
-pub const OWN_MODELS: &str = "Your own models";
+pub const OWN_MODELS: &str = hub_views::models::picker::OWN;
 
 impl Setup {
     pub(super) fn as_own(&self, cx: &Context<Self>) -> AnyElement {

@@ -2,7 +2,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Window, div, px};
-use hub_ui::{PAGE_EDGE, Scrolls, section};
+use hub_app::ModelPicker;
+use hub_client::protocol::ai::AiUse;
+use hub_ui::{PAGE_EDGE, Scrolls, section_with};
+use hub_views::models::picker::Place;
 use uuid::Uuid;
 
 use crate::{
@@ -17,6 +20,8 @@ const EXAMPLES: [&str; 3] =
 
 pub struct Jobs {
     tasks: Entity<Tasks>,
+    /// Which one does all of them that have none of their own.
+    model: Entity<ModelPicker>,
 }
 
 impl EventEmitter<ShowChat> for Jobs {}
@@ -26,7 +31,8 @@ impl Jobs {
         let tasks = cx.new(|cx| Tasks::new(None, &EXAMPLES, cx));
         cx.subscribe(&tasks, |_, _, ShowChat(chat), cx| cx.emit(ShowChat(*chat))).detach();
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
-        Self { tasks }
+        let model = cx.new(|cx| ModelPicker::new(Place::Mine(AiUse::Tasks), cx).in_row());
+        Self { tasks, model }
     }
 
     /// Somebody comes back to the page.
@@ -50,10 +56,11 @@ impl Render for Jobs {
         let asked = "They run on your hub, even when your computer is off. You can also ask for one in a chat.";
         div().id("jobs").size_full().scrolls().child(
             div().flex().justify_center().px(PAGE_EDGE).pt(px(16.)).pb(px(48.)).child(
-                div()
-                    .w_full()
-                    .max_w(px(WIDTH))
-                    .child(section("Scheduled tasks", asked, cx).pt_0().child(self.tasks.clone())),
+                div().w_full().max_w(px(WIDTH)).child(
+                    section_with("Scheduled tasks", asked, Some(self.model.clone()), cx)
+                        .pt_0()
+                        .child(self.tasks.clone()),
+                ),
             ),
         )
     }

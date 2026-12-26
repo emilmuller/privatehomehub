@@ -77,7 +77,7 @@ impl Looks {
                 async move {
                     let bytes = session.mail_file_page(mail, file, page, is_large).await?;
                     let open = move || open_picture(&bytes).map(|picture| for_screen(picture.into_rgba8()));
-                    Ok::<_, Error>(tokio::task::spawn_blocking(open).await.unwrap_or(None))
+                    Ok::<_, Error>(hub_tasks::spawn_blocking(open).await.unwrap_or(None))
                 },
                 move |this, answer, cx| {
                     this.loading.remove(&sheet);

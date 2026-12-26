@@ -410,7 +410,7 @@ impl Review {
                 Some(path) => this.open(path, cx),
                 None => this.show(Shown::All, cx),
             });
-            Button::new("back", "Back").icon(Icon::Back).on_click(back).into_any_element()
+            Button::new("back", "Back").leads_back().icon(Icon::Back).on_click(back).into_any_element()
         });
         let words = match self.picked.len() {
             0 | 1 => "Add".to_owned(),

@@ -40,6 +40,7 @@ impl Explorer {
         let ways = Tools::new()
             .tool(
                 step("back", "back", &format!("Back ({})", keys("Alt+Left")), !self.back.is_empty())
+                    .leads_back()
                     .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
             )
             .tool(

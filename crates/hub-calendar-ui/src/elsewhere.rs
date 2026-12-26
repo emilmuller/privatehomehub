@@ -312,6 +312,7 @@ impl Elsewhere {
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
         let back = || {
             Button::new("back", "Back")
+                .leads_back()
                 .on_click(cx.listener(|this, _, window, cx| this.show(Step::Begin, window, cx)))
                 .into_any_element()
         };

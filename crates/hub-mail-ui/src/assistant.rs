@@ -3,10 +3,11 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::HomeAssistant;
+use hub_app::{HomeAssistant, ModelPicker};
 use hub_chat_ui::tasks::{ShowChat, Tasks};
-use hub_client::protocol::mail::MAIL;
+use hub_client::protocol::{ai::AiUse, mail::MAIL};
 use hub_ui::{PAGE_EDGE, PAGE_WIDTH, Scrolls, Segmented, Toolbar, intro, motion::Appears, screen};
+use hub_views::models::picker::Place;
 
 use crate::{access::AUTONOMY, automatic::Automatic, overview::Overview};
 
@@ -31,6 +32,9 @@ pub struct Assistant {
     overview: Entity<Overview>,
     automatic: Entity<Automatic>,
     tasks: Entity<Tasks>,
+    /// Which model reads new mail, and which one does the tasks.
+    reads: Entity<ModelPicker>,
+    does_tasks: Entity<ModelPicker>,
 }
 
 impl Assistant {
@@ -40,7 +44,9 @@ impl Assistant {
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
         let automatic = cx.new(Automatic::new);
         cx.observe(&automatic, |_, _, cx| cx.notify()).detach();
-        Self { part: Part::Overview, overview, automatic, tasks }
+        let mut model = |what| cx.new(|cx| ModelPicker::new(Place::Mine(what), cx));
+        let (reads, does_tasks) = (model(AiUse::Reading), model(AiUse::Tasks));
+        Self { part: Part::Overview, overview, automatic, tasks, reads, does_tasks }
     }
 
     /// How many answers it waits for.
@@ -110,6 +116,8 @@ impl Render for Assistant {
             .child(div().child(part).appears(("assistant-part", here)))
             .appears("mail-assistant");
         let page = div().id("mail-assistant").size_full().scrolls().px(PAGE_EDGE).pt(px(6.)).pb(px(36.));
-        screen(Toolbar::new(HomeAssistant::name(cx)).inner(), page.child(content), cx)
+        let model = if self.part == Part::Tasks { &self.does_tasks } else { &self.reads };
+        let toolbar = Toolbar::new(HomeAssistant::name(cx)).inner().right(model.clone());
+        screen(toolbar, page.child(content), cx)
     }
 }

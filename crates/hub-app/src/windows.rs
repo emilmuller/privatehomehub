@@ -10,7 +10,7 @@ use std::{
     fs, io,
     path::PathBuf,
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -21,6 +21,7 @@ use gpui_kit::{
     SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, WindowOptions, canvas, div, point, px,
     size,
 };
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Sign, Style, StyledText,
     app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top, mark_windows,

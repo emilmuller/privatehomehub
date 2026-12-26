@@ -50,12 +50,12 @@ pub fn when(schedule: &Schedule, now: &ZonedDateTime, region: &Region) -> String
     [watches, Some(looks), next].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
-/// Who works on it, since when, and what that costs, such as `Last worked on it an hour ago · Haiku · $0.12 in 30 days`.
+/// When it did its work last, and what it costs, such as `Last run an hour ago · $0.12 in the last 30 days`.
 pub fn worked(schedule: &Schedule, now: &ZonedDateTime, region: &Region) -> String {
     let last = schedule.last_at.map(|at| format!("Last run {}", region.ago(at, now)));
     let cost =
         schedule.dollars.filter(|dollars| *dollars > 0.).map(|spent| format!("{} in the last 30 days", dollars(spent)));
-    [last, schedule.model.clone(), cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    [last, cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// How many things a run has changed. None if it only looked.

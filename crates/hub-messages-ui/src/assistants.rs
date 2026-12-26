@@ -60,8 +60,24 @@ fn allow_and_deny(chat: Uuid, index: usize, home: HubKey) -> Div {
         .child(deny.on_click(move |_, _, cx| want(chat, home, false, cx)))
 }
 
+/// Which model the assistant of this home uses in a chat.
+#[derive(Default)]
+pub struct Model {
+    /// With the menu to choose another one, for below its assistant.
+    pub row: Option<AnyElement>,
+    /// Who gets to read the messages for that, who pays and who can change it.
+    pub about: Option<String>,
+}
+
+impl Model {
+    /// For a chat that is about to begin.
+    pub fn named(about: Option<String>) -> Self {
+        Self { row: None, about }
+    }
+}
+
 /// A line for the assistant of each home in a chat with several, with what it does there.
-pub fn list(chat: &ChatView, cx: &App) -> AnyElement {
+pub fn list(chat: &ChatView, mut model: Model, cx: &App) -> AnyElement {
     let id = chat.id;
     let rows = chat::assistants(chat, &HomeAssistant::name(cx)).into_iter().enumerate().map(|(index, assistant)| {
         let home = assistant.home;
@@ -73,9 +89,13 @@ pub fn list(chat: &ChatView, cx: &App) -> AnyElement {
                     .into_any_element()
             }
         };
-        row(index, &assistant, cx).child(control)
+        let is_ours = assistant.elsewhere.is_none();
+        let row = row(index, &assistant, cx).child(control).into_any_element();
+        [Some(row), if is_ours { model.row.take() } else { None }]
     });
-    card(rows.collect(), Some(LATER))
+    let rows = rows.flatten().flatten().collect();
+    let more = [Some(LATER.to_owned()), model.about].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+    card(rows, Some(&more))
 }
 
 /// The assistant of a home, for a list of them.
@@ -86,7 +106,7 @@ pub fn row(index: usize, assistant: &Assistant, cx: &App) -> Div {
 }
 
 /// `more` comes after what is the same everywhere.
-pub fn card(rows: Vec<Div>, more: Option<&str>) -> AnyElement {
+pub fn card(rows: Vec<AnyElement>, more: Option<&str>) -> AnyElement {
     let words = [BETWEEN_HOMES].into_iter().chain(more).collect::<Vec<_>>().join(" ");
     FormGroup::new().title("Assistants").children(rows).note(words).into_any_element()
 }

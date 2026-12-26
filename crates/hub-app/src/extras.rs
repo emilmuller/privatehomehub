@@ -1,7 +1,7 @@
 //! What the app downloads only when somebody needs it, such as the pictures of a background, see `hub-extras`. This says
 //! where it comes from, and what people read about it.
 
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{io, path::PathBuf, rc::Rc, sync::Arc};
 
 use futures::FutureExt;
 use gpui_kit::{App, Context, Global, SharedString};
@@ -60,7 +60,7 @@ async fn fetch(hub: Option<Hub>, download: Download, file: PathBuf, mut heard: H
             Err(error) => tracing::info!(%error, file = download.file, "the hub doesn't have it"),
         }
     }
-    let from: Source = RELEASES.parse().map_err(|error: hub_release::Error| error.to_string())?;
+    let from: Source = RELEASES.parse().map_err(|error: io::Error| error.to_string())?;
     from.fetch(&version(), &download, &file, heard).await.map_err(|error| error.to_string())
 }
 

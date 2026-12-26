@@ -1,13 +1,6 @@
 //! Pictures and pages that aren't among the photos, one after the other, in a window of their own.
 
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    pin::Pin,
-    rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, path::PathBuf, pin::Pin, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -15,8 +8,9 @@ use gpui_kit::{
     Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString, Task, Window, canvas, div, img, point, px,
     size, white,
 };
-use hub_app::{InTab, Thing, did_not_work, keep_clear, online_aside, open, say_here};
+use hub_app::{InTab, Thing, ask_where_to, did_not_work, keep_clear, online_aside, open, say_here};
 use hub_client::Error;
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Picked, Scrolls, Sign, StyledText,
     motion::{Appears, Moving, USUAL},
@@ -340,12 +334,10 @@ impl<S: Source> Looker<S> {
     /// Asks where on this computer it should go.
     fn download(&mut self, cx: &mut Context<Self>) {
         let Some(item) = self.shown().filter(|_| self.busy.is_none()).cloned() else { return };
-        let home = std::env::home_dir().unwrap_or_default();
-        let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
-        let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&item.file)));
+        let asked = ask_where_to(&item.file, cx);
         let fetch = self.source.fetch(&item, cx);
         let downloaded = cx.spawn(async move |_, cx| {
-            let path = asked.await.ok()?.ok()??;
+            let path = asked.await?;
             Some(cx.update(|cx| online_aside(cx, fetch(path))).await)
         });
         let done = format!("Downloaded “{}”.", item.file);
