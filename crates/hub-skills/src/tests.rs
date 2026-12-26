@@ -181,6 +181,7 @@ async fn what_somebody_picked_becomes_pages() {
     assert_eq!(origin.version, "2");
     assert_eq!((&brief.applies_to, &drawing.applies_to), (&AppliesTo::Everything, &AppliesTo::WhenItFits));
     assert_eq!((&*brief.text, brief.files.len()), ("Be brief.", 0));
+    assert_eq!(brief.name, "Things (AGENTS.md)", "many projects have a file with this name");
     // The link leads to it alone, in case somebody looks for a newer one.
     let Some(Place::Repository(again)) = link::read(&origin.from) else { panic!("{origin:?}") };
     assert_eq!((&*again.name, again.within.join("/")), ("someone/things", "main/all/skills/maps".into()));
