@@ -24,7 +24,7 @@ use hub_ui::{
     ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, OnGlass, Picked, Sign, Style, StyledText,
     app_window_options, drag_area, forget_window, glass, glides, ground, high, keep_on_top, mark_windows, menu_layer,
     open_menu, progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face,
-    set_window_icon, show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
+    set_window_icon, show_window_menu, smooth, turns, window_buttons, window_line, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1680,6 +1680,7 @@ pub fn frame_on(ground: impl IntoElement, content: impl IntoElement, window: &Wi
         .child(drags_go_on())
         .child(notice_use())
         .child(glides())
+        .child(window_line())
 }
 
 #[cfg(test)]

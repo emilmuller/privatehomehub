@@ -24,7 +24,6 @@ use crate::{
     scene::{Down, show},
     style::{Outside, Worn, has_scene, worn},
     watch::mark,
-    window_glass::edge_light,
 };
 use cover::{Cover, Lie, TITLE_BAR, shade};
 
@@ -397,7 +396,6 @@ impl Render for Backdrop {
             .children(before)
             .children(photo)
             .child(shade)
-            .child(edge_light())
             .into_any_element()
     }
 }

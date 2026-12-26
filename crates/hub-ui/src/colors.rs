@@ -158,10 +158,9 @@ struct Greys {
 impl Greys {
     fn of(platform: Platform, dark: bool) -> Self {
         let [window, flyout] = match (platform, dark) {
-            (Platform::Windows, true) => [0x202020, 0x2c2c2c],
-            (Platform::Windows, false) => [0xebeef2, 0xfcfcfc],
-            (Platform::MacOs, true) => [0x2a2a2c, 0x2e2e30],
-            (Platform::MacOs, false) => [0xececee, 0xfafafa],
+            // Measured on macOS 27.
+            (Platform::Windows | Platform::MacOs, true) => [0x252526, 0x2c2c2d],
+            (Platform::Windows | Platform::MacOs, false) => [0xededee, 0xfcfcfc],
             (Platform::Gnome, true) => [0x2e2e32, 0x36363a],
             (Platform::Gnome, false) => [0xebebed, WHITE],
         }
@@ -211,7 +210,7 @@ impl Colors {
             None => (Greys::of(platform, dark), accent),
         };
         // Darker than what is around it, as in the apps of macOS, and by day lighter.
-        let page = if dark { blend(greys.window, rgb(BLACK), 0.3) } else { rgb(WHITE) };
+        let page = if dark { blend(greys.window, rgb(BLACK), 0.2) } else { rgb(WHITE) };
         let page = page.opacity(through.unwrap_or(Transparency::Off).of_page());
         let pane = over(page, greys.window);
         let ground = words_stand_on(pane, hardest(greys.window, dark, through), dark);
