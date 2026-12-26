@@ -17,7 +17,7 @@ pub const QUESTION: &str = "You arrange the home screen of a family's home syste
 that could be on it right now, each with a number, the sizes it can have, and what it says. You choose what this person \
 sees, in which order, and how large.
 
-The page is one calm row that they take in at a glance. What needs somebody and what is left to set up shares the first \
+The page is one calm row that they take in at a glance. What needs someone and what is left to set up shares the first \
 place in it, as a list. Beside that there is room for three other things, and two are often better. The summary of the \
 day is the headline above the row, and takes no place in it.
 

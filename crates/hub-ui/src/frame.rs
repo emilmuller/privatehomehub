@@ -19,7 +19,7 @@ use crate::{
     ActiveStyle, Icon, OnGlass, Reachable, Sign, Style, StyledText,
     arranged::{self, WithBeside, called_here, width_beside},
     button::{Button, OnClick},
-    choose::{Menu, Segmented},
+    choose::{Menu, Segmented, asked_about},
     drawer::{self, WhereButton, list_folds},
     glass::capsule,
     high,
@@ -573,7 +573,7 @@ pub(crate) fn marked(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Di
     let c = &style.colors;
     row.relative().rounded(style.metrics.control_radius).map(|this| match is_here {
         true => this.bg(c.here),
-        false => this.active(|this| this.bg(c.subtle_hover)),
+        false => this.active(|this| this.bg(c.subtle_hover)).child(asked_about(style.metrics.control_radius)),
     })
 }
 

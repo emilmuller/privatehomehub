@@ -23,10 +23,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, Font,
-    FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    Anchor, AnimationExt, AnyElement, App, BorderStyle, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId,
+    Font, FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, ScrollHandle, SharedString, SpringAnimation,
-    TextRun, Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, point, px,
+    TextRun, Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, px,
 };
 use uuid::Uuid;
 
@@ -739,6 +739,19 @@ pub fn open_menu(
     cx: &mut App,
 ) {
     put_up(OpenMenu::new(Place::At(place), options, Rc::new(on_pick)), window, cx);
+}
+
+/// A line around the row that an open menu is about, for a child of the row. The menu lies beside it and doesn't say it.
+pub(crate) fn asked_about(radius: Pixels) -> impl IntoElement {
+    let line = move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+        let id = window.window_handle().window_id();
+        let Some(menu) = cx.try_global::<OpenMenus>().and_then(|menus| menus.open.get(&id)) else { return };
+        if matches!(menu.place, Place::At(place) if bounds.contains(&place)) {
+            let line = outline(bounds, cx.style().colors.accent, BorderStyle::Solid);
+            window.paint_quad(line.corner_radii(radius).border_widths(px(2.)));
+        }
+    };
+    canvas(|_, _, _| {}, line).absolute().inset_0()
 }
 
 /// For rows and cards. What a click with the right button offers is the same as under the three dots, so both ask one
