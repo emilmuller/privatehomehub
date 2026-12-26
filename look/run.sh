@@ -2,6 +2,8 @@
 # Builds, then does one script of look/do after the other as they come, until one of them is called "stop".
 branch=claude/project-thread-w9jdf2
 git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+# Building and trying the app changes files here, and nothing of that may keep the pictures from getting out.
+git config rebase.autoStash true
 git checkout -q -B look-here
 export LOOK_OUT=out
 mkdir -p look/out
@@ -23,7 +25,6 @@ powershell -ExecutionPolicy Bypass -File look/first.ps1 > look/out/first.txt 2>&
 say "the desktop"
 export CARGO_INCREMENTAL=1
 build homehub
-true
 touch /tmp/done
 while :; do
   git pull -q --rebase origin "$branch"
