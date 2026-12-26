@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AskName, Button, Icon, Kind, Picked, StyledText,
+    ActiveStyle, AskName, Button, Icon, Kind, Picked, StyledText, legible,
     motion::{self, Appears},
     open_menu, paper, region,
 };
@@ -133,7 +133,8 @@ impl RenderOnce for DeviceTile {
             .size(px(34.))
             .rounded_full()
             .map(|this| match is_on {
-                true if rests => this.bg(tint.opacity(0.18)).text_color(tint),
+                true if rests && style.dark => this.bg(tint.opacity(0.18)).text_color(tint),
+                true if rests => this.bg(tint.opacity(0.18)).text_color(legible(tint, gpui_kit::white(), 3.8)),
                 true => this.bg(tint).text_color(ink_on(tint)),
                 false => this.bg(c.subtle_hover).text_color(on_tint.text_secondary),
             })
@@ -159,12 +160,14 @@ impl RenderOnce for DeviceTile {
         let (clicked, menued) = (device.clone(), device.clone());
         let radius = px(ROUND);
         let is_lit = is_on && !rests;
+        // By night its words are light, and a warm white lamp would leave too little between them and the tile.
+        let shine = if style.dark { legible(tint, gpui_kit::white(), 4.) } else { tint };
         let ground = div().absolute().inset_0().rounded(radius).overflow_hidden().child(paper(radius)).child(
             div()
                 .absolute()
                 .inset_0()
                 .rounded(radius)
-                .bg(tint.opacity(0.15))
+                .bg(shine.opacity(0.15))
                 .shown(SharedString::from(format!("{key} lit")), is_lit),
         );
         let fill = div().absolute().top_0().bottom_0().left_0().rounded(radius).with_spring(
@@ -172,7 +175,7 @@ impl RenderOnce for DeviceTile {
             motion::level(cx).to(level),
             move |this, t| {
                 let share = t.clamp(0., 1.);
-                let (from, to) = (tint.opacity(0.2), tint.opacity(0.42));
+                let (from, to) = (shine.opacity(0.2), shine.opacity(0.42));
                 this.w(relative(share)).opacity((share * 12.).min(1.)).bg(linear_gradient(
                     90.,
                     linear_color_stop(from, 0.),

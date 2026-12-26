@@ -213,7 +213,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
         .gap(px(7.))
         .h(high(FOOT))
         .text_caption(&style)
-        .text_color(ink.opacity(0.86))
+        .text_color(ink)
         .when(has_face || !is_free, |this| {
             this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(px(20.)))
         })

@@ -36,6 +36,24 @@ impl Document {
         marks::headings(&self.0)
     }
 
+    /// What whoever made it wrote about it.
+    pub fn facts(&self) -> Vec<(&'static str, String)> {
+        let about = self.0.metadata();
+        let text = |text: &Option<Box<[u8]>>| {
+            text.as_ref().map(|text| marks::plain(text).trim().to_owned()).filter(|text| !text.is_empty())
+        };
+        let all = [
+            ("Title", text(&about.title)),
+            ("Subject", text(&about.subject)),
+            ("Keywords", text(&about.keywords)),
+            ("Written by", text(&about.author)),
+            ("Created", about.creation_date.map(|day| format!("{}-{:02}-{:02}", day.year, day.month, day.day))),
+            ("Made with", text(&about.creator).or_else(|| text(&about.producer))),
+            ("Pages", Some(self.0.pages().len().to_string())),
+        ];
+        all.into_iter().filter_map(|(name, value)| Some((name, value?))).collect()
+    }
+
     pub fn pages(&self) -> Pages<'_> {
         Pages { pdf: &self.0, next: 0, letters: InterpreterCache::new(), drawn: RenderCache::new() }
     }

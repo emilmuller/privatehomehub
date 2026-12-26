@@ -3,10 +3,7 @@ pub(crate) mod scene;
 mod sky;
 mod weather;
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -17,6 +14,7 @@ use gpui_kit::{
 use hub_protocol::background::Scene;
 use hub_scenes::Stage;
 use uuid::Uuid;
+use web_time::Instant;
 
 pub use scene::expect_scene;
 pub use sky::{Place, Sky};

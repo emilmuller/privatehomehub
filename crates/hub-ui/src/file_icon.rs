@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    fs,
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
     sync::{Arc, Mutex},
 };
@@ -8,7 +7,6 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Global, Pixels, RenderImage, SharedString, Window, div, img, px};
 use image::{Frame, RgbaImage};
-use uuid::Uuid;
 
 use crate::{ActiveStyle, Icon, file_kind};
 
@@ -147,8 +145,19 @@ fn is_empty_page(picture: &RgbaImage, pixels: u16) -> bool {
     mark(picture) == page
 }
 
+/// A browser has no icons for files.
+#[cfg(target_family = "wasm")]
+fn of_system(_: &Kind, _: u16) -> Option<RgbaImage> {
+    None
+}
+
 /// The system wants something real to look at, so there is an empty file for that.
+#[cfg(not(target_family = "wasm"))]
 fn of_system(kind: &Kind, pixels: u16) -> Option<RgbaImage> {
+    use std::fs;
+
+    use uuid::Uuid;
+
     let around = std::env::temp_dir().join(format!("homehub-icon-{}", Uuid::new_v4()));
     let path = match kind {
         Kind::Folder => around.join("folder"),

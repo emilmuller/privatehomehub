@@ -144,6 +144,10 @@ pub fn system_and_programs(system: &str, programs: &[String]) -> String {
     }
 }
 
+const OTHER_FOLDERS: &str = "\
+For a file in another folder of this computer, give the tools for files its complete path. The hub asks the person about \
+that folder when you make the call. Only go there when the work needs it.";
+
 /// What it may do on a computer without asking, and what a command reaches there.
 pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, String)> {
     let may = match freedom {
@@ -170,7 +174,7 @@ pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, Stri
              the call."
         }
     };
-    let mut topics = vec![("What you may do here".to_owned(), may.to_owned())];
+    let mut topics = vec![("What you may do here".to_owned(), format!("{may}\n{OTHER_FOLDERS}"))];
     if about.has_sandbox_for_commands && freedom != Freedom::Everything {
         topics.push((THE_SANDBOX.into(), SANDBOX.into()));
     }

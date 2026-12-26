@@ -8,13 +8,14 @@ use std::collections::HashMap;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Global, Pixels, Role, SharedString, Subscription, Window,
-    WindowId, anchored, canvas, deferred, div, point, px,
+    WindowId, anchored, canvas, div, point, px,
 };
 
 use crate::{
     ActiveStyle, Button, Icon, Side, StyledText,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
+    in_front::foremost,
     motion::{Appears, INSPECTOR, Moving, Opener, SIDEBAR, follow},
     page_bounds, page_width, side_width,
     style::wide,
@@ -268,7 +269,7 @@ pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, windo
         .pops_out_of(Opener::at(under), "list-opens");
     let list = at(beside, list.into_any_element()).snap_to_window_with_margin(px(AROUND));
     let both = div().child(at(rail, behind.into_any_element())).child(list);
-    whole.child(page).child(deferred(both).with_priority(1))
+    whole.child(page).child(foremost(both, 1))
 }
 
 /// Something that belongs to a page, on its right, such as what is being made in a conversation. Where both have no room

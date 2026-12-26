@@ -1,10 +1,4 @@
-use std::{
-    any::Any,
-    cmp::Ordering,
-    collections::HashMap,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{any::Any, cmp::Ordering, collections::HashMap, rc::Rc, time::Duration};
 
 use crate::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
@@ -16,7 +10,6 @@ use crate::{
     knob::{Holds as _, held, knob},
     motion::{Appears, TINT},
     on_desktop::is_on_desktop,
-    on_photo::as_made,
     page_width, region, search_key,
     style::{high, wide},
 };
@@ -32,6 +25,7 @@ use gpui_kit::{
     Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
 };
 use uuid::Uuid;
+use web_time::Instant;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -795,7 +789,7 @@ fn list_at(
         Stage::Picked => list,
     };
     // Each one leaves by itself, also when another one opens right after it.
-    let list = as_made(list.fades_out(("menu", turn)), cx);
+    let list = list.fades_out(("menu", turn));
     let at = match *place {
         Place::At(place) | Place::Over { at: place, .. } => anchored().position(place),
         Place::By { target, anchor, .. } => {
@@ -1476,7 +1470,7 @@ impl RenderOnce for Pictured {
             let focus = KeyboardFocus::of(&id, window, cx);
             let note = self.notes.get(index).cloned();
             let dot = div().flex_none().size(px(16.)).rounded_full().map(|this| match picked {
-                true => this.border(px(4.5)).border_color(c.accent).bg(c.on_accent),
+                true => this.border(px(4.5)).border_color(c.accent_ground).bg(c.on_accent),
                 false => this.border_1().border_color(c.text_tertiary),
             });
             let button = div()
