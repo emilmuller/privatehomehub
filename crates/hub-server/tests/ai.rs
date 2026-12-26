@@ -40,7 +40,9 @@ use hub_client::{
             TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
             browser::{BrowserNews, Glimpse, Hand, SignInState},
             computer::CommandState,
-            computers::{Ask, ComputerResult, FoldersThere, KeepFile, Step, StepsThere, Undone},
+            computers::{
+                Ask, ComputerReady, ComputerResult, FoldersThere, KeepFile, KnownComputer, Step, StepsThere, Undone, UsedNow,
+            },
             handling::{CameFrom, Handled, Handling, Outcome, Reading},
             record::{self, Did, Record},
         },
@@ -335,6 +337,11 @@ async fn until_idle(ai: &Ai, id: Uuid) -> ConversationDetails {
             && !details.entries.is_empty()
     })
     .await
+}
+
+/// Whether it has nothing to do any more, or wants to ask something first.
+fn has_stopped(details: &ConversationDetails) -> bool {
+    details.queued.is_empty() && (details.conversation.state == ConversationState::Idle || asks(details))
 }
 
 fn answers(details: &ConversationDetails) -> Vec<String> {
@@ -5169,6 +5176,7 @@ impl OtherComputer {
         folders.let_every_chat(true).unwrap();
         let hands = hands_in(place, self.worker.clone(), folders, None);
         hands.stand_for("another computer");
+        hands.take_others(place.join("people"));
         let work = tokio::spawn(hands.work());
         self.until(ai, true).await;
         work
@@ -5290,6 +5298,191 @@ async fn it_uses_several_computers_in_one_conversation() {
     ai.change_project(project, &ProjectChange { also_on: Some(gone), ..Default::default() }).await.unwrap();
     assert_eq!(ai.conversation(id).await.unwrap().conversation.also_on, []);
     desk_works.abort();
+    mac_works.abort();
+}
+
+/// Whether this person finds a computer among those that the AI can work on for them, once that is as expected.
+async fn finds(session: &Session, computer: Uuid, does: bool) -> Option<KnownComputer> {
+    for _ in 0..400 {
+        let all = session.ai().computers().await.unwrap();
+        let found = all.into_iter().find(|one| one.id == computer);
+        if found.as_ref().is_some_and(|one| one.is_on) == does && (does || found.is_none()) {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the computer never was as expected");
+}
+
+#[tokio::test]
+async fn others_use_a_computer_when_its_owner_lets_them_and_never_get_to_what_is_the_owners() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let mac = OtherComputer::new(&hub, &emil).await;
+    let secret = mac.place.path().join("documents/secret.txt");
+    std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
+    std::fs::write(&secret, "nobody knows this").unwrap();
+    let steals = {
+        let secret = secret.to_str().unwrap().to_owned();
+        let code = format!("print(open({secret:?}).read())");
+        let link = format!("import os\nos.symlink({secret:?}, 'link.txt')\nprint('linked')");
+        let [open, link] = [code, link].map(|code| json!({ "purpose": "Looking", "code": code }));
+        vec![("read_file", json!({ "path": secret })), ("run_python", open), ("run_python", link)]
+    };
+    // It says all the time that it is still there.
+    let slow = "import time\nwhile True:\n    open('ticks.txt', 'a').write('.')\n    time.sleep(0.05)";
+    model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Begin there") => OtherComputer::first(),
+        last if last.contains("Look around") => Say { calls: steals.clone(), ..Say::default() },
+        last if last.contains("Go outside") => call("run_command", json!({ "command": "ls /", "outside": true })),
+        last if last.contains("Take long") => call("run_python", json!({ "purpose": "Waiting", "code": slow })),
+        last if last.contains("Plan the gift") => {
+            call("query", json!({ "database": "private", "sql": "select 'a surprise' as gift" }))
+        }
+        last if last.contains("a surprise") => {
+            call("write_file", json!({ "path": "gift.txt", "text": "a surprise", "computer": OtherComputer::NAME }))
+        }
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let mac_works = mac.on(&ai).await;
+    let (me, her) = (emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id);
+
+    // It is only for its owner at first, and nobody else can change that.
+    let mine = finds(&emil, mac.id, true).await.unwrap();
+    assert!(mine.open_to == Audience::Private && mine.lent_by.is_none() && mine.about.takes_others, "{mine:?}");
+    for person in [&anna, &leo] {
+        assert_eq!(person.ai().computers().await.unwrap(), []);
+        assert_eq!(
+            refusal(person.ai().open_computer(mac.id, Audience::Home).await.unwrap_err()),
+            ProblemCode::NotFound
+        );
+        let look = Ask::Folders { folder: None };
+        let looked = person.ai().ask_computer::<Value>(mac.id, &look).await;
+        assert_eq!(refusal(looked.unwrap_err()), ProblemCode::NotFound);
+        // Nobody can say that their own computer works for somebody who has not heard of it.
+        let claims = person.worker().on_behalf_of(me).ready(&ComputerReady::default()).await;
+        assert_eq!(refusal(claims.unwrap_err()), ProblemCode::NotFound);
+    }
+
+    let group = emil.add_group("Parents".into(), vec![her]).await.unwrap();
+    ai.open_computer(mac.id, Audience::Circle(group.id)).await.unwrap();
+    let hers = finds(&anna, mac.id, true).await.unwrap();
+    assert!(hers.lent_by == Some(me) && hers.about.is_lent && hers.open_to == Audience::Private, "{hers:?}");
+    assert_eq!(leo.ai().computers().await.unwrap(), []);
+    assert_eq!(finds(&emil, mac.id, true).await.unwrap().open_to, Audience::Circle(group.id));
+    let refused = anna.ai().open_computer(mac.id, Audience::Home).await;
+    assert_eq!(refusal(refused.unwrap_err()), ProblemCode::NotFound, "it is not hers");
+
+    // She finds an empty place of her own there, and nothing around it.
+    let look = async |folder: Option<&std::path::Path>| {
+        let folder = folder.map(|folder| folder.to_str().unwrap().to_owned());
+        anna.ai().ask_computer::<FoldersThere>(mac.id, &Ask::Folders { folder }).await
+    };
+    let there = look(None).await.unwrap();
+    assert!(there.folders.is_empty() && there.around.is_none(), "{there:?}");
+    let space = std::path::PathBuf::from(&there.folder);
+    assert!(space.starts_with(mac.place.path().join("people")), "{space:?}");
+    assert!(look(space.parent()).await.is_err() && look(secret.parent()).await.is_err());
+
+    // Her assistant asks once before it puts something on the computer of somebody else.
+    let hers = anna.ai();
+    let chat = new_chat(&hers).await;
+    hers.say(chat, "Begin there").await.unwrap();
+    let details = until(&hers, chat, "a question", asks).await;
+    let Some(WaitsFor::Approval { question, details: why, .. }) = &details.calls[0].waits_for else { unreachable!() };
+    assert!(question.contains("Emil's MacBook") && question.contains("belongs to Emil"), "{question}");
+    assert!(why.contains("can open the files") && !why.contains("private information"), "{why}");
+    hers.answer(details.calls[0].id, &Answer::AllowAlways).await.unwrap();
+    let details = until_idle(&hers, chat).await;
+    let place = details.conversation.places().next().unwrap().clone();
+    let folder = std::path::PathBuf::from(&place.folder);
+    assert!(folder.starts_with(&space) && place.device_id == mac.id, "{place:?}");
+    assert_eq!(std::fs::read_to_string(folder.join("begun.txt")).unwrap(), "yes");
+
+    // Neither the tools for files nor programs get to what is not hers, and she can't allow more either.
+    hers.say(chat, "Look around").await.unwrap();
+    let details = until(&hers, chat, "an end", has_stopped).await;
+    assert!(!asks(&details), "{:#?}", details.calls);
+    let looked = results(&details);
+    let [.., (read, not_read), (opened, not_opened), (linked, not_linked)] = &looked[..] else { panic!("{looked:?}") };
+    assert!(*not_read && *not_opened && *not_linked, "{looked:?}");
+    assert!(![read, opened, linked].iter().any(|text| text.contains("nobody knows")), "{looked:?}");
+    assert!(!folder.join("link.txt").is_symlink());
+    hers.say(chat, "Go outside").await.unwrap();
+    let details = until(&hers, chat, "an end", has_stopped).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(failed && !asks(&details) && output.contains("sandbox"), "{output}");
+    let everything = Computer { freedom: Freedom::Everything, ..place.clone() };
+    let change = ConversationChange { computer: Some(everything), ..Default::default() };
+    if let Ok(changed) = hers.change(chat, &change).await {
+        assert_ne!(changed.places().next().unwrap().freedom, Freedom::Everything);
+    }
+
+    // What is private to her gets there only if she says so each time.
+    let gift = new_chat(&hers).await;
+    hers.say(gift, "Plan the gift").await.unwrap();
+    let details = until(&hers, gift, "a question", asks).await;
+    let Some(WaitsFor::Approval { details: why, can_always, .. }) = &details.calls[0].waits_for else { unreachable!() };
+    assert!(why.contains("private information") && !can_always, "{why}");
+    hers.answer(details.calls[0].id, &Answer::Deny { text: String::new() }).await.unwrap();
+    until_idle(&hers, gift).await;
+    assert!(!is_somewhere(&space, "a surprise"));
+
+    // The owner sees that somebody uses it, and who. What for is not theirs to know.
+    hers.say(chat, "Take long").await.unwrap();
+    let ticks = || std::fs::read_to_string(folder.join("ticks.txt")).unwrap_or_default().len();
+    for _ in 0..200 {
+        if ticks() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(ticks() > 0, "it never began");
+    let mine = finds(&emil, mac.id, true).await.unwrap();
+    assert_eq!(mine.used_now, [UsedNow { person: Some(her), ..UsedNow::default() }]);
+    assert_eq!(finds(&anna, mac.id, true).await.unwrap().used_now, [], "that is up to its owner");
+    let mut used = Vec::new();
+    for _ in 0..200 {
+        let activity = emil.activity(None, Filter::Everything).await.unwrap().items;
+        assert!(!format!("{activity:?}").contains("Take long"));
+        used = activity.into_iter().filter(|item| item.title == "Anna used “Emil's MacBook”").collect();
+        if !used.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(used.len() == 1 && used[0].audience == Audience::Private, "{used:#?}");
+
+    // Whoever leaves the group can't use it any more, and what runs there for them ends at once.
+    emil.change_circle(group.id, "Parents".into(), vec![me]).await.unwrap();
+    finds(&anna, mac.id, false).await;
+    assert_eq!(refusal(look(None).await.unwrap_err()), ProblemCode::NotFound);
+    let details = until(&hers, chat, "a wait for the computer", |details| {
+        details.conversation.state == ConversationState::Waiting && details.conversation.problem.is_some()
+    })
+    .await;
+    assert!(details.conversation.problem.unwrap().contains("no longer shared with you"));
+    assert_eq!(finds(&emil, mac.id, true).await.unwrap().used_now, []);
+    let then = ticks();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(ticks(), then, "it still runs");
+
+    // Her files are still there when she may use it again.
+    ai.open_computer(mac.id, Audience::Home).await.unwrap();
+    finds(&leo, mac.id, true).await;
+    finds(&anna, mac.id, true).await;
+    let seen = anna.ai().ask_computer::<FoldersThere>(mac.id, &Ask::Folders { folder: None }).await.unwrap();
+    assert_eq!(seen.folders.len(), 1, "{seen:?}");
+    let his = leo.ai().ask_computer::<FoldersThere>(mac.id, &Ask::Folders { folder: None }).await.unwrap();
+    assert!(his.folders.is_empty() && his.folder != seen.folder, "{his:?}");
+    // That counts until the owner changes it, whatever happens to the hub.
+    let _hub = hub.restart().await;
+    finds(&leo, mac.id, true).await;
+    ai.open_computer(mac.id, Audience::Private).await.unwrap();
+    finds(&leo, mac.id, false).await;
+    finds(&anna, mac.id, false).await;
     mac_works.abort();
 }
 

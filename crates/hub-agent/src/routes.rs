@@ -1081,7 +1081,7 @@ async fn computers(mine: Mine) -> Reply<Vec<KnownComputer>> {
     Ok(Json(all))
 }
 
-/// Says who else may use a computer. That is only possible there, or where it can be used from the owner's other devices.
+/// Says who else may use a computer.
 async fn open_computer(mine: Mine, Path(id): Path<Uuid>, open: Sent<OpenComputer>) -> Reply<()> {
     in_person(&mine)?;
     let OpenComputer { to } = open?.0;
@@ -1089,13 +1089,7 @@ async fn open_computer(mine: Mine, Path(id): Path<Uuid>, open: Sent<OpenComputer
         let circles = mine.agents.0.private_homes.circles();
         circles.for_person(id, mine.who.person_id).ok_or_else(ApiError::not_found)?;
     }
-    let about = mine.account.about_computer(id).await?;
-    if to != Audience::Private && id != mine.who.device_id && !about.is_shared {
-        return Err(ApiError::refused(
-            "This computer can't be used from your other devices. Turn that on there, in Settings > Computers",
-        ));
-    }
-    mine.agents.lend(&mine.account, id, to).await?;
+    mine.agents.lend(&mine.account, id, mine.who.device_id, to).await?;
     Ok(Json(()))
 }
 

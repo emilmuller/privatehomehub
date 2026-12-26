@@ -385,8 +385,9 @@ impl Agents {
         }
     }
 
-    /// Lets others use a computer of this account, or stops that.
-    pub(crate) async fn lend(&self, owner: &Account, device: Uuid, to: Audience) -> Result<(), NotDone> {
+    /// Lets others use a computer of this account, or stops that. Whoever wants that has to be `here`, on that computer, or
+    /// it has to be one that can be used from the owner's other devices.
+    pub(crate) async fn lend(&self, owner: &Account, device: Uuid, here: Uuid, to: Audience) -> Result<(), NotDone> {
         let WorksFor::Person { user, person } = owner.works_for else { return Err(NotDone::NoSuchComputer) };
         let known = owner.known_computers().await?;
         let is_theirs = |computer: &&KnownComputer| computer.lent_by.is_none();
@@ -395,6 +396,12 @@ impl Agents {
         if to != Audience::Private && !computer.about.takes_others {
             return Err(NotDone::Wrong(format!(
                 "“{}” can't be shared yet. Open the newest version of the app there, then try again",
+                computer.name
+            )));
+        }
+        if to != Audience::Private && device != here && !computer.about.is_shared {
+            return Err(NotDone::Wrong(format!(
+                "“{}” can't be used from your other devices. Turn that on there, in Settings > Computers",
                 computer.name
             )));
         }

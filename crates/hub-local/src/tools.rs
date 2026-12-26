@@ -56,9 +56,11 @@ impl Tools {
         if !self.folders.is_all_own(folder) {
             return self.perform_in(folder, call).await;
         }
+        // Why something didn't work says no more than what did.
+        let failed = |output| ComputerResult { output, failed: true, ..Default::default() };
         if self.folders.space().is_some() {
             // Somebody else's computer has nothing private of theirs besides what they brought there.
-            let result = self.perform_in(folder, call).await?;
+            let result = self.perform_in(folder, call).await.unwrap_or_else(failed);
             return Ok(ComputerResult { is_all_own: true, ..result });
         }
         // These can reach everything on this computer, and so can what comes of them.
@@ -67,7 +69,7 @@ impl Tools {
         {
             self.folders.has_others(folder);
         }
-        let result = self.perform_in(folder, call).await?;
+        let result = self.perform_in(folder, call).await.unwrap_or_else(failed);
         Ok(ComputerResult { is_all_own: self.folders.is_all_own(folder), ..result })
     }
 
