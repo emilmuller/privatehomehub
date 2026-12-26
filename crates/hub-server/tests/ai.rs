@@ -5367,7 +5367,8 @@ async fn it_finds_what_is_written_in_files() {
     assert!(many.contains(&format!("so open them next: {}", ids[1])) && !many.contains("cut off here"), "{many}");
     assert!(many.len() > 40_000, "{}", many.len());
     let one_too_many = ask(&emil, "open", json!({ "what": vec![boiler; 25] })).await;
-    assert_eq!(one_too_many.matches("INV-0917").count(), 24, "{one_too_many}");
+    let each = short.matches("INV-0917").count();
+    assert_eq!(one_too_many.matches("INV-0917").count(), 24 * each, "{one_too_many}");
     assert!(one_too_many.contains(&format!("so open them next: {boiler}]")), "{one_too_many}");
     let refused = ask(&emil, "open", json!({ "what": [ids[2]], "find": "garanti" })).await;
     assert!(!refused.contains("hemmelighet"), "{refused}");
