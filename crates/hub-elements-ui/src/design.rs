@@ -210,11 +210,14 @@ impl Artist<'_, '_, '_, '_> {
                     Length::Points(amount) => Some(amount.at(self.now)),
                     _ => None,
                 });
+                let size = size.unwrap_or(16.);
                 let ink = look.inks.first().copied().unwrap_or(self.scheme.text);
-                let icon = icon(name).size(px((size.unwrap_or(16.) * self.points).round()));
+                let spins = node.moves == Some(Moves::Spin);
+                let is_plain = hub_design::is_plain_icon(&inner.on, words.ink(None), size, look.turned != 0. || spins);
+                let icon = icon(name).size(px((size * self.points).round()));
                 let icon = icon.text_color(hsla(ink)).turned(look.turned);
-                let icon = if hub_design::is_plain_icon(&inner.on, words.ink(None)) { icon.plain() } else { icon };
-                let icon = if node.moves == Some(Moves::Spin) { icon.spins() } else { icon };
+                let icon = if is_plain { icon.plain() } else { icon.painted() };
+                let icon = if spins { icon.spins() } else { icon };
                 this.flex().items_center().justify_center().child(icon)
             }
             Node { photo: Some(photo), .. } => {

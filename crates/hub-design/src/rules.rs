@@ -26,10 +26,11 @@ pub fn has_even_digits(span: &Span, says_so: bool, size: f32, now: Timestamp) ->
     span.live.as_ref().map_or(says_so && size < 18., |live| live.ticks(now))
 }
 
-/// Whether an icon has one color, that of the words around it, instead of its own ones. It has where somebody chose a
-/// color, and on something colorful.
-pub fn is_plain_icon(on: &Surface, ink: Ink) -> bool {
-    on.own || ink != Ink::role(Role::Text)
+/// Whether an icon is lines in one color, that of the words around it, instead of painted in its own ones. It is where
+/// somebody chose a color, on something colorful, and where it is as small as the words next to it, like everywhere in the
+/// app. Only lines can be turned.
+pub fn is_plain_icon(on: &Surface, ink: Ink, size: f32, is_turned: bool) -> bool {
+    on.own || ink != Ink::role(Role::Text) || size < 24. || is_turned
 }
 
 /// Whoever draws a design knows how wide words are in its own fonts.
