@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Pixels, Role, SharedString,
     Size, Subscription, Window, black, div, px, relative, size, white,
 };
-use hub_app::{AccessChip, Fact, OnDesktop, can_have_widgets, is_on_desktop, show_on_desktop, tint::Tint};
+use hub_app::{AccessChip, Fact, OnDesktop, is_on_desktop, show_on_desktop, show_on_desktop_words, tint::Tint};
 use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
 use hub_day_ui::{Today, offered_about};
 use hub_files_ui::{Shelf, Shot};
@@ -278,10 +278,10 @@ impl WallView {
 
     /// Hangs it where everybody at this computer sees it, as long as it isn't there.
     fn to_desktop(&self, cx: &mut Context<Self>) -> Option<Button> {
-        if !can_have_widgets(cx) || is_on_desktop(&OnDesktop::Wall, cx) {
+        if is_on_desktop(&OnDesktop::Wall, cx) {
             return None;
         }
-        let button = Button::icon_only("wall-on-desktop", Icon::Named("computer"), "Show on desktop");
+        let button = Button::icon_only("wall-on-desktop", Icon::Named("computer"), show_on_desktop_words(cx));
         Some(button.kind(Kind::Subtle).on_click(cx.listener(|_, _, _, cx| {
             show_on_desktop(&OnDesktop::Wall, true, cx);
             cx.notify();

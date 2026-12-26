@@ -1,8 +1,13 @@
-//! Widgets as they will be on the desktop, for somebody who chooses one: each with a button that puts it there, or takes it
-//! away again. [`Offer`] is one that somebody may not know of yet, and stands wherever people look for things to open.
+//! Widgets as they will be on the desktop or on Home, for somebody who chooses one: each with a button that puts it there, or
+//! takes it away again. [`Offer`] is one that somebody may not know of yet, and stands wherever people look for things to
+//! open.
+
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Role, SharedString, Window, div, px};
+use hub_client::protocol::front::Wish;
+use hub_day_ui::Front;
 use hub_screens_ui::Brought;
 use hub_ui::{ActiveStyle, Button, Kind as Look, StyledText, TILE_RADIUS, on_desktop};
 
@@ -12,19 +17,49 @@ use crate::{
     widgets::Widgets,
 };
 
-/// One of them, with `name` below it.
-pub fn sample(face: &Entity<Face>, name: SharedString, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let (kind, extent) = face.read(cx).shows();
-    let is_there = Widgets::kept(cx).is_some_and(|widgets| widgets.read(cx).has(&kind, extent).is_some());
-    let room = extent.room();
-    let id = |part: &str| SharedString::from(format!("{part}-{kind:?}-{extent:?}"));
-    let press = {
+/// Whether a widget of this size is there, and what puts it there or takes it away again: on the desktop, or on Home where
+/// that is what a computer has. Home always shows what needs attention, so nobody can choose that.
+fn put(kind: &Kind, extent: Extent, cx: &mut App) -> Option<(bool, Rc<dyn Fn(&mut App)>)> {
+    if on_desktop::has_place(cx) {
+        let is_there = Widgets::of(cx).read(cx).has(kind, extent).is_some();
         let kind = kind.clone();
-        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        let turn_over = move |cx: &mut App| {
             Widgets::of(cx).update(cx, |widgets, cx| widgets.turn_over(kind.clone(), extent, cx));
-        }
+        };
+        return Some((is_there, Rc::new(turn_over)));
+    }
+    let (thing, front, size) = (kind.thing()?, Front::of(cx), extent.on_home());
+    let is_there = front.read(cx).things().iter().any(|placed| placed.thing == thing && placed.size == size);
+    let turn_over = move |cx: &mut App| {
+        front.update(cx, |front, cx| match is_there {
+            true => front.hide(thing.clone(), cx),
+            false => front.want(thing.clone(), Wish { show: Some(true), size: Some(size) }, cx),
+        });
     };
+    Some((is_there, Rc::new(turn_over)))
+}
+
+/// One of them, with `name` below it.
+pub fn sample(face: &Entity<Face>, kind: &Kind, extent: Extent, name: SharedString, cx: &mut App) -> AnyElement {
+    let style = cx.style();
+    let room = extent.room();
+    let put = put(kind, extent, cx);
+    let id = |part: &str| SharedString::from(format!("{part}-{kind:?}-{extent:?}"));
+    let sample =
+        div().relative().w(room.width).h(room.height).rounded(TILE_RADIUS).bg(style.colors.card).child(face.clone());
+    let below = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.))
+        .pl(px(4.))
+        .child(div().min_w_0().truncate().text_note(&style).child(name.clone()));
+    let whole = div().flex().flex_col().flex_none().w(room.width).gap(px(8.));
+    let Some((is_there, press)) = put else {
+        let cover = div().absolute().inset_0().block_mouse_except_scroll();
+        return whole.child(sample.child(cover)).child(below).into_any_element();
+    };
+    let press = move |_: &ClickEvent, _: &mut Window, cx: &mut App| press(cx);
     // It only shows how it will look, so all of it does the same as the button.
     let cover = div()
         .id(id("cover"))
@@ -36,27 +71,11 @@ pub fn sample(face: &Entity<Face>, name: SharedString, cx: &App) -> AnyElement {
         .rounded(TILE_RADIUS)
         .hover(|this| this.bg(style.colors.subtle_hover))
         .on_click(press.clone());
-    let sample = div()
-        .relative()
-        .w(room.width)
-        .h(room.height)
-        .rounded(TILE_RADIUS)
-        .bg(style.colors.card)
-        .child(face.clone())
-        .child(cover);
     let button = match is_there {
         true => Button::new(id("remove"), "Remove").kind(Look::Subtle),
         false => Button::new(id("add"), "Add"),
     };
-    let below = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(6.))
-        .pl(px(4.))
-        .child(div().min_w_0().truncate().text_note(&style).child(name))
-        .child(button.small().on_click(press));
-    div().flex().flex_col().flex_none().w(room.width).gap(px(8.)).child(sample).child(below).into_any_element()
+    whole.child(sample.child(cover)).child(below.child(button.small().on_click(press))).into_any_element()
 }
 
 /// One that is not on the desktop yet.
@@ -92,7 +111,7 @@ impl Offer {
             let (extent, Some(name)) = (kind.extents()[0], kind.name(cx)) else { continue };
             widths.push(extent.room().width);
             if fits(&widths) {
-                let face = cx.new(|cx| Face::new(kind.clone(), extent, cx));
+                let face = cx.new(|cx| Face::new(kind.clone(), extent.room(), cx));
                 offers.push(Self { name, kind, extent, face });
             } else {
                 widths.pop();
@@ -127,8 +146,8 @@ impl Offer {
         Widgets::of(cx).update(cx, |widgets, cx| widgets.turn_over(self.kind.clone(), self.extent, cx));
     }
 
-    pub fn draw(&self, cx: &App) -> AnyElement {
-        sample(&self.face, self.name.clone(), cx)
+    pub fn draw(&self, cx: &mut App) -> AnyElement {
+        sample(&self.face, &self.kind, self.extent, self.name.clone(), cx)
     }
 }
 

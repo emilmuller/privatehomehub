@@ -115,12 +115,8 @@ pub fn date(occurrence: &Occurrence, now: &ZonedDateTime) -> Date {
 }
 
 /// What is on now or comes, the first thing first. Things that take whole days are the last of their day.
-pub fn ahead<'a>(known: &'a Known, now: &ZonedDateTime, without_tasks: bool) -> Vec<&'a Occurrence> {
-    let is_left = |it: &Occurrence| match done(it) {
-        Some(is_done) => !is_done && !without_tasks,
-        None => true,
-    };
-    let counts = |it: &&Occurrence| is_ahead(it, now.timestamp()) && is_left(it);
+pub fn ahead<'a>(known: &'a Known, now: &ZonedDateTime) -> Vec<&'a Occurrence> {
+    let counts = |it: &&Occurrence| is_ahead(it, now.timestamp()) && done(it) != Some(true);
     let mut ahead: Vec<&Occurrence> = known.occurrences.iter().filter(counts).collect();
     ahead.sort_by_key(|it| (date(it, now), is_bar(it), it.starts_at));
     ahead
@@ -289,13 +285,12 @@ pub mod tests {
     #[test]
     fn what_is_far_away_waits() {
         let known = known();
-        let titles = |most, without_tasks| {
-            let found = coming(&known, &ahead(&known, &now(), without_tasks), &now(), most);
+        let titles = |most| {
+            let found = coming(&known, &ahead(&known, &now()), &now(), most);
             found.into_iter().map(|found| found.title).collect::<Vec<_>>()
         };
-        assert_eq!(titles(1, false), ["Dentist"]);
-        assert_eq!(titles(9, false), ["Dentist", "Chore", "Football"]);
-        assert_eq!(titles(9, true), ["Dentist", "Football"], "there is a list for the others");
+        assert_eq!(titles(1), ["Dentist"]);
+        assert_eq!(titles(9), ["Dentist", "Chore", "Football"]);
     }
 
     #[test]
@@ -316,8 +311,9 @@ pub mod tests {
     #[test]
     fn days_without_anything_are_left_out() {
         let known = known();
-        let days = by_day(&known, &ahead(&known, &now(), true), &now());
+        let days = by_day(&known, &ahead(&known, &now()), &now());
         let seen: Vec<(String, usize)> = days.iter().map(|day| (day.date.to_string(), day.found.len())).collect();
-        assert_eq!(seen, [("2026-12-22".into(), 1), ("2026-12-24".into(), 1), ("2027-01-22".into(), 1)]);
+        let expected = [("2026-12-22", 1), ("2026-12-23", 1), ("2026-12-24", 1), ("2027-01-22", 1)];
+        assert_eq!(seen, expected.map(|(date, count)| (date.to_owned(), count)));
     }
 }
