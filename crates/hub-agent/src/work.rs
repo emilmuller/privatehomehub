@@ -708,7 +708,7 @@ impl Thread {
             entry.title = format!("Read new messages in {}", chat.called());
         }
         account.note(entry).await;
-        self.report(talk, run, Ending::Finished, &answer).await?;
+        self.report(talk, run, Ending::Finished, &context::report(self.path())).await?;
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
