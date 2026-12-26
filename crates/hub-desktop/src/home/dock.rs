@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, DragMoveEvent, FocusHandle, KeyDownEvent, Pixels, Point, ScrollHandle,
     SharedString, SpringConfig, Window, WindowId, canvas, div, point, px, size,
 };
-use hub_app::{arrange, is_arranged, on_arrangement};
+use hub_app::{arrange, is_arranged};
 use hub_ui::{
     ActiveStyle, AppIcon, Launcher, Pose, Spring, Springs, StyledText, motion::USUAL_SPRING, open_menu, over_photo,
 };
@@ -20,7 +20,7 @@ use super::ground;
 use crate::{
     desk,
     dock::{Entry, all, choices, moved, open_apart},
-    sections::all_places,
+    sections::{all_places, on_places},
 };
 
 /// Around all of them, and between two.
@@ -113,7 +113,7 @@ impl Fit {
 
 impl Dock {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        on_arrangement(cx, |_, cx| cx.notify());
+        on_places(cx, |_, cx| cx.notify());
         Self {
             stands: Stands::default(),
             icons: HashMap::new(),
