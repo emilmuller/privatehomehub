@@ -5,6 +5,7 @@
 
 mod history;
 mod invitations;
+mod inviting;
 
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use crate::{accounts::Service, calendar::EventDetails, contacts::Known};
 
 pub use history::{Author, Deed, Did, MailActivity, MailDeed};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
+pub use inviting::{Changed, EventGuest, GuestAnswer, GuestList, Heard, News, TellGuests, Tells};
 
 /// What changes when mail comes, goes or is sorted. The hub says it only to the person whose mail it is.
 pub const MAIL: &str = "mail";
@@ -374,6 +376,14 @@ pub struct NewMail {
     pub code: Option<String>,
 }
 
+/// Whether something could be an email address.
+pub fn is_address(text: &str) -> bool {
+    let is_fine = |part: &str| {
+        !part.is_empty() && !part.contains(|c: char| c.is_whitespace() || c.is_control() || "<>,;\"()".contains(c))
+    };
+    text.split_once('@').is_some_and(|(name, domain)| is_fine(name) && is_fine(domain) && !domain.contains('@'))
+}
+
 /// Somebody with an email address.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Party {
@@ -474,6 +484,9 @@ pub struct Mail {
     /// What it asks them to come to, or has for their calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invitation: Option<Box<Invitation>>,
+    /// What somebody says in it to an invitation of the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_answer: Option<Box<GuestAnswer>>,
 }
 
 /// What speaks against a mail. None of it is certain, so the mail stays where it is.
@@ -858,6 +871,9 @@ pub struct DraftContent {
     /// What they say to the invitation in the mail that this answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Answer>,
+    /// The event that it tells its guests about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tells: Option<Tells>,
 }
 
 impl DraftContent {
@@ -874,7 +890,13 @@ impl DraftContent {
             quotes: true,
             event: None,
             answer: None,
+            tells: None,
         }
+    }
+
+    /// Whether the hub writes most of it: an answer to an invitation, or an invitation.
+    pub fn is_for_calendars(&self) -> bool {
+        self.answer.is_some() || self.tells.is_some()
     }
 }
 

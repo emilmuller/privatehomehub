@@ -542,7 +542,9 @@ impl Store {
     pub async fn linked_contacts(&self, events: &[Uuid]) -> Result<Vec<Tie>> {
         let links = "select l.from_id as contact, l.to_id as thing from links l join entities c on c.id = l.from_id
             where l.to_id = any($1) and l.relation = 'attends' and c.kind = 'contact' order by l.created_at, l.id";
-        Ok(sqlx::query_as(links).bind(events).fetch_all(&mut *self.connection().await?).await?)
+        let links: Vec<(Uuid, Uuid)> =
+            sqlx::query_as(links).bind(events).fetch_all(&mut *self.connection().await?).await?;
+        Ok(links.into_iter().map(|(contact, event)| Tie::new(contact, event)).collect())
     }
 
     pub async fn unlink_contacts(&self, event: Uuid, contacts: &[Uuid]) -> Result<()> {

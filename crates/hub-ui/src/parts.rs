@@ -2,9 +2,9 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point,
-    Role, SharedString, Size, SpringAnimation, TimedTransformation, Transformation, Window, black, div,
-    linear_color_stop, linear_gradient, percentage, px, rgb, svg, white,
+    AnimationExt, AnyElement, App, Bounds, BoxShadow, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels,
+    Point, Role, SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black,
+    canvas, div, fill, linear_color_stop, linear_gradient, percentage, point, px, rgb, svg, white,
 };
 
 use crate::{
@@ -568,4 +568,29 @@ pub fn details_row(label: impl Into<SharedString>, value: impl Into<SharedString
         .gap(px(16.))
         .child(div().flex_none().w(px(112.)).text_caption(style).child(label.into()))
         .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value.into()))
+}
+
+/// A ground of its own for words, as wide as the longest of their lines. The box around words that wrap would be as wide
+/// as the room there is. It goes into a `relative` box, before the words.
+pub fn behind_lines(words: &TextLayout, centered: bool, color: Hsla) -> impl IntoElement + use<> {
+    const BESIDE: Pixels = px(5.);
+    let words = words.clone();
+    let paint = move |_: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let Some(lines) = words.line_layout_for_index(0) else { return };
+        let whole = &lines.unwrapped_layout;
+        let wraps = lines.wrap_boundaries.iter().map(|wrap| whole.runs[wrap.run_ix].glyphs[wrap.glyph_ix].position.x);
+        let (mut from, mut widest) = (px(0.), px(0.));
+        for to in wraps.chain([whole.width]) {
+            widest = widest.max(to - from);
+            from = to;
+        }
+        let mut at = words.bounds();
+        if centered {
+            at.origin.x += (at.size.width - widest) / 2.;
+        }
+        at.size.width = widest;
+        let at = Bounds::from_corners(at.origin - point(BESIDE, px(0.)), at.bottom_right() + point(BESIDE, px(0.)));
+        window.paint_quad(fill(at, color).corner_radii(BESIDE));
+    };
+    canvas(|_, _, _| {}, paint).absolute().inset_0()
 }

@@ -41,6 +41,8 @@ pub struct Colors {
     /// A breath of it, behind what is selected.
     pub selected: Hsla,
     pub selected_border: Hsla,
+    /// Behind selected words, such as in a text field.
+    pub selected_text: Hsla,
     /// Behind what you said yourself. There may be a lot of it, so in the dark it is a little calmer than the accent.
     pub said: Hsla,
     pub on_said: Hsla,
@@ -227,6 +229,7 @@ impl Colors {
             accent_text: legible(text, ground, 4.5),
             selected: fill.opacity(either_f(dark, 0.1, 0.18)),
             selected_border: fill.opacity(either_f(dark, 0.32, 0.42)),
+            selected_text: fill.opacity(either_f(dark, 0.3, 0.45)),
             said,
             on_said: if dark { rgb(WHITE) } else { on_accent },
             waiting: rgb(0xffb02e),
@@ -272,6 +275,8 @@ impl Colors {
     /// For what lies on the accent color, such as the selected row of a list.
     pub fn on_selected(&self) -> Self {
         let ink = |opacity| self.on_accent.opacity(opacity);
+        // Away from the ink, so that words on it are easier to read than those beside it.
+        let shade = clear(if self.on_accent.l > 0.5 { BLACK } else { WHITE }, 0.2);
         Self {
             text: ink(1.),
             text_secondary: ink(0.86),
@@ -283,6 +288,9 @@ impl Colors {
             accent_pressed: ink(0.8),
             on_accent: self.accent,
             critical: ink(1.),
+            critical_background: shade,
+            waiting_text: ink(1.),
+            waiting_background: shade,
             control: ink(0.2),
             control_hover: ink(0.28),
             control_pressed: ink(0.34),
@@ -418,7 +426,13 @@ mod tests {
             (c.of_name("Kari"), ground, 4.95),
             (c.of_name("The Bergs"), ground, 4.95),
         ];
-        for (i, (front, back, least)) in pairs.into_iter().enumerate() {
+        let selected = c.on_selected();
+        let tags = [
+            (selected.text, c.accent, 4.4),
+            (selected.waiting_text, over(selected.waiting_background, c.accent), 4.4),
+            (selected.critical, over(selected.critical_background, c.accent), 4.4),
+        ];
+        for (i, (front, back, least)) in pairs.into_iter().chain(tags).enumerate() {
             let is = contrast(front, back);
             assert!(is >= least, "pair {i} {what}: {is}");
         }

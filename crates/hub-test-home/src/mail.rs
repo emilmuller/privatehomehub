@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::{
     family::{Family, PASSWORD},
-    photos,
+    guests, photos,
     pretend_ai::Say,
 };
 
@@ -95,6 +95,8 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
         false,
         false,
     ),
+    ("Accepted: Board game night", "for_you", "Erik comes to the board game night", false, false),
+    ("Tentative: Board game night", "for_you", "Maja might come to the board game night", false, false),
     ("Invitation: Snow and parking", "for_you", "A video call about the plan for the snow in week 3", false, false),
     ("Your parcel is on its way", "updates", "Arrives tomorrow between 16 and 20", false, false),
     ("Receipt for your order 48213", "updates", "Two pairs of ski gloves, 698 kr", false, false),
@@ -389,8 +391,11 @@ pub async fn fill(family: &Family, post: &PretendMail, samples: &Path) -> anyhow
         }
     }
     connect(&family.bob, BOB.1).await?;
+    // The invitations take a moment, in which somebody could still stop them.
+    let games = guests::invite(&family.bob).await?;
     connect(&family.alice, ALICE.1).await?;
     wait_for_sorting(&family.bob).await?;
+    guests::answer(&games, BOB, post).await?;
     arrange(&family.bob, post, &now).await
 }
 

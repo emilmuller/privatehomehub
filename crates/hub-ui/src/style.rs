@@ -282,6 +282,12 @@ impl Letters {
         let letters = grown(size, text);
         Self { size: letters, line: (letters * (line / size)).round() }
     }
+
+    /// The same for a font that needs letters so many times larger to look as large, see [`Style::matched`].
+    fn times(self, larger: f32) -> Self {
+        let size = px((self.size.as_f32() * larger * 2.).round() / 2.);
+        Self { size, line: (size * (self.line / self.size)).round() }
+    }
 }
 
 impl Metrics {
@@ -328,9 +334,13 @@ pub struct Style {
     pub text_font: SharedString,
     /// The one that the app starts with, also when somebody has chosen another one for all text.
     pub own_font: SharedString,
+    /// What Windows draws the buttons of a window with.
+    pub(crate) window_font: Option<SharedString>,
     pub display_font: SharedString,
     /// What people write is in this one, see [`ReadingFont`].
     pub reading_font: SharedString,
+    /// How many times larger its letters are than those of the app, so that they look as large, see [`Style::matched`].
+    reading_scale: f32,
     pub mono_font: SharedString,
 }
 
@@ -363,21 +373,21 @@ pub(crate) fn lend<C: Borrow<App>, T>(style: &Arc<Style>, cx: &mut C, draw: impl
     drawn
 }
 
-/// Inter, and how it is drawn for large sizes.
-const FONTS: [&[u8]; 9] = [
-    include_bytes!("../fonts/Inter-Regular.ttf"),
-    include_bytes!("../fonts/Inter-Medium.ttf"),
-    include_bytes!("../fonts/Inter-SemiBold.ttf"),
-    include_bytes!("../fonts/Inter-Bold.ttf"),
-    include_bytes!("../fonts/Inter-Italic.ttf"),
+/// Inter as it is drawn for large sizes.
+const DISPLAY_FONTS: [&[u8]; 4] = [
     include_bytes!("../fonts/InterDisplay-Light.ttf"),
     include_bytes!("../fonts/InterDisplay-Regular.ttf"),
     include_bytes!("../fonts/InterDisplay-SemiBold.ttf"),
     include_bytes!("../fonts/InterDisplay-Bold.ttf"),
 ];
 
-/// Those of [`ReadingFont::OWN`], also for whoever draws text without the framework.
-pub const READING_FONTS: [&[u8]; 8] = [
+/// Inter, and those of [`ReadingFont::OWN`]. Also for whoever draws text without the framework.
+pub const TEXT_FONTS: [&[u8]; 13] = [
+    include_bytes!("../fonts/Inter-Regular.ttf"),
+    include_bytes!("../fonts/Inter-Medium.ttf"),
+    include_bytes!("../fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../fonts/Inter-Bold.ttf"),
+    include_bytes!("../fonts/Inter-Italic.ttf"),
     include_bytes!("../fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
     include_bytes!("../fonts/AtkinsonHyperlegibleNext-Italic.ttf"),
     include_bytes!("../fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"),
@@ -390,17 +400,17 @@ pub const READING_FONTS: [&[u8]; 8] = [
 
 /// A regular and a strong font, for whoever draws letters into a picture.
 pub fn font_for_pictures() -> (&'static [u8], &'static [u8]) {
-    (FONTS[1], FONTS[2])
+    (TEXT_FONTS[1], TEXT_FONTS[2])
 }
 
 /// For words in drawings, which know neither the fonts above nor more than two of their own.
 pub(crate) fn drawn_font(is_strong: bool) -> &'static [u8] {
-    FONTS[if is_strong { 2 } else { 0 }]
+    TEXT_FONTS[if is_strong { 2 } else { 0 }]
 }
 
 pub(crate) fn init(cx: &mut App) {
-    if let Err(error) = cx.text_system().add_fonts(FONTS.into_iter().chain(READING_FONTS).map(Cow::Borrowed).collect())
-    {
+    let fonts = TEXT_FONTS.into_iter().chain(DISPLAY_FONTS).map(Cow::Borrowed).collect();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
         tracing::error!(%error, "the fonts of the app could not be loaded");
     }
     cx.set_global(Appearance::default());
@@ -492,12 +502,26 @@ impl Style {
             theme,
             metrics: Metrics::of(1.),
             reading_font: text_font.clone(),
+            reading_scale: 1.,
             own_font: text_font.clone(),
+            window_font: (platform == Platform::Windows)
+                .then(|| installed(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]))
+                .flatten()
+                .map(SharedString::from),
             text_font,
             display_font,
             mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
         }
     }
+}
+
+/// The most that letters are made larger to look as large as those of the app.
+const MOST_LARGER: f32 = 1.25;
+
+/// How high the small letters of a font are at this size.
+pub fn small_letters(name: &SharedString, size: Pixels, cx: &App) -> Pixels {
+    let system = cx.text_system();
+    system.x_height(system.resolve_font(&font(name.clone())), size)
 }
 
 /// Painted icons go with the theme. Without one of our own they stay blue, whatever color the system has.
@@ -520,6 +544,43 @@ impl Style {
             true => Self { reading_font: name.clone(), text_font: name.clone(), display_font: name.clone(), ..self },
             false => Self { reading_font: name.clone(), ..self },
         }
+    }
+
+    /// The same style with letters of the chosen font that look as large as those of the app do.
+    ///
+    /// At the same size, one font draws an x much higher than another, and that is what people read by. `docs/reading.md`
+    /// has more about it. `small` is how high the small letters of a font are.
+    fn matched(self, small: impl Fn(&SharedString) -> f32) -> Self {
+        let (own, chosen) = (small(&self.own_font), small(&self.reading_font));
+        // Some fonts don't say it, or something that can't be right.
+        let scale = if own > 0. && chosen > 0. { (own / chosen).clamp(1., MOST_LARGER) } else { 1. };
+        let Metrics { fine, caption, body, reading, subtitle, .. } = self.metrics;
+        let everywhere = if self.text_font == self.reading_font { scale } else { 1. };
+        let metrics = Metrics {
+            fine: fine.times(everywhere),
+            caption: caption.times(everywhere),
+            body: body.times(everywhere),
+            subtitle: subtitle.times(everywhere),
+            reading: reading.times(scale),
+            ..self.metrics
+        };
+        Self { reading_scale: scale / everywhere, metrics, ..self }
+    }
+
+    /// How text to read looks in this font, for whoever has not chosen it yet.
+    pub fn reading_in(&self, font: &SharedString, cx: &App) -> Letters {
+        let style = Self {
+            reading_font: font.clone(),
+            text_font: self.own_font.clone(),
+            metrics: Metrics::of(self.metrics.text),
+            ..self.clone()
+        };
+        style.matched(|name| small_letters(name, px(16.), cx).into()).metrics.reading
+    }
+
+    /// How large letters have to be in the reading font, to look as large as these do in the font of the app.
+    pub fn for_reading(&self, letters: Letters) -> Letters {
+        letters.times(self.reading_scale)
     }
 
     /// The same style when it is dark.
@@ -571,7 +632,8 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     let fonts = cx.text_system().all_font_names();
     let style = Style::new(Platform::current(), dark, accent, worn(cx), wants_through(cx), &fonts)
         .with_text(scale)
-        .with_reading(cx.global::<ReadingFont>(), &fonts);
+        .with_reading(cx.global::<ReadingFont>(), &fonts)
+        .matched(|name| small_letters(name, px(16.), cx).into());
     if cx.try_global::<ActiveStyleGlobal>().is_some_and(|current| *current.0 == style) {
         return;
     }
@@ -594,7 +656,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.muted_foreground = colors.text_tertiary;
         theme.colors.background = colors.window;
         theme.colors.caret = colors.accent_text;
-        theme.colors.selection = colors.selected;
+        theme.colors.selection = colors.selected_text;
         theme.colors.border = colors.flyout_border;
         theme.colors.popover = colors.flyout;
         theme.colors.popover_foreground = colors.text;
@@ -735,5 +797,26 @@ mod tests {
         let read = system().with_reading(&chosen("Literata", false), &fonts);
         assert_eq!((read.reading_font.as_ref(), &read.text_font), ("Literata", &system().text_font));
         assert_eq!(system().with_reading(&chosen("Literata", true), &fonts).text_font.as_ref(), "Literata");
+    }
+
+    #[test]
+    fn every_font_looks_as_large_as_the_one_of_the_app() {
+        let fonts = ["Literata".to_owned()];
+        let accent = Accent::from_one(gpui_kit::rgb(0x0067c0).into());
+        let system = Style::new(Platform::Windows, false, accent, &hub_themes::themes()[0], None, &fonts);
+        let small = |lower: f32| move |name: &SharedString| if name == "Literata" { lower } else { 8.8 };
+        let chosen = |everywhere| ReadingFont { name: Some("Literata".into()), everywhere };
+        let usual = system.metrics.clone();
+
+        let read = system.clone().with_reading(&chosen(false), &fonts).matched(small(8.));
+        assert_eq!((read.metrics.reading.size, read.metrics.body), (px(17.5), usual.body));
+        assert_eq!(read.for_reading(usual.body).size, px(15.5));
+        assert_eq!(read.metrics.measure, usual.measure);
+        // With the font everywhere, everything is larger and nothing twice.
+        let all = system.clone().with_reading(&chosen(true), &fonts).matched(small(8.));
+        assert_eq!((all.metrics.body.size, all.for_reading(all.metrics.body)), (px(15.5), all.metrics.body));
+        // Neither the font of the app nor one that says nothing changes the sizes.
+        assert_eq!(system.clone().matched(small(8.)).metrics, usual);
+        assert_eq!(system.with_reading(&chosen(false), &fonts).matched(small(0.)).metrics, usual);
     }
 }

@@ -24,7 +24,7 @@ fn main() {
     let page = Page::open(html, move |what| drop(say.send(what)));
     let picture = std::env::var("PICTURE").ok().map(|path| std::fs::read(path).expect("the picture is there"));
     (0..count).for_each(|number| page.picture(number, picture.clone()));
-    let reading = Reading { size: 17. * text, line: 578. * text, font: None };
+    let reading = Reading { size: 16. * text, small: 8.7 * text, line: 544. * text, font: None };
     page.look(Look { width, scale: 2., text, reading, paper, hides_earlier: false });
     page.show(0. ..100_000.);
     let mut whole = None;

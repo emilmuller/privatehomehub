@@ -62,13 +62,13 @@ static MEETS: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The one of these parts that says the most: the event itself, and not a single time of it.
-fn main_part(file: &ICalendar) -> Option<&ICalendarComponent> {
+pub(super) fn main_part(file: &ICalendar) -> Option<&ICalendarComponent> {
     let mut events = file.components.iter().filter(|part| part.component_type == ICalendarComponentType::VEvent);
     let first = events.clone().next();
     events.find(|event| !event.has_property(&Property::RecurrenceId)).or(first)
 }
 
-fn party(entry: &ICalendarEntry) -> Option<Party> {
+pub(super) fn party(entry: &ICalendarEntry) -> Option<Party> {
     let text = |name| entry.parameter(&name).and_then(ICalendarParameterValue::as_text).map(str::trim);
     // Some programs put something of their own where the address belongs, and the address next to it.
     let address = entry.calendar_address().filter(|address| address.contains('@'));
@@ -138,18 +138,13 @@ pub fn invited(text: &str, home_zone: &str) -> Result<Option<Invited>> {
         file.components.iter().filter(|part| part.component_type.is_event()).map(|e| e.uid()).collect();
     uids.sort_unstable();
     uids.dedup();
-    let moment = |name| {
-        let entry = event.property(&name)?;
-        let stamp = reader.stamps(entry).pop()?;
-        super::time_zone(stamp.zone.as_deref()?).ok()?.to_timestamp(stamp.at).ok()
-    };
-    let number = event.property(&Property::Sequence).and_then(|entry| entry.values.first()?.as_integer());
+    let (sequence, stamped_at) = age(&reader, event);
     Ok(Some(Invited {
         method,
         uid: uid.to_owned(),
         occurrence: occurrence(&reader, event),
-        sequence: number.and_then(|number| number.try_into().ok()).unwrap_or(0),
-        stamped_at: moment(Property::Dtstamp),
+        sequence,
+        stamped_at,
         guests: event.properties(&Property::Attendee).filter_map(guest).take(MOST_GUESTS).collect(),
         link: link(event, &details),
         organizer,
@@ -158,12 +153,22 @@ pub fn invited(text: &str, home_zone: &str) -> Result<Option<Invited>> {
     }))
 }
 
-fn reader<'a>(file: &'a ICalendar, home_zone: &'a str, person: Uuid) -> Reader<'a> {
+pub(super) fn reader<'a>(file: &'a ICalendar, home_zone: &'a str, person: Uuid) -> Reader<'a> {
     Reader { file, zones: zones(file), home_zone, calendar: Uuid::nil(), person, repeat: None }
 }
 
+/// Which of several files about the same thing it is: the higher one is the newer one, and after that the later one.
+pub(super) fn age(reader: &Reader, event: &ICalendarComponent) -> (i32, Option<Timestamp>) {
+    let stamped_at = event.property(&Property::Dtstamp).and_then(|entry| {
+        let stamp = reader.stamps(entry).pop()?;
+        super::time_zone(stamp.zone.as_deref()?).ok()?.to_timestamp(stamp.at).ok()
+    });
+    let number = event.property(&Property::Sequence).and_then(|entry| entry.values.first()?.as_integer());
+    (number.and_then(|number| number.try_into().ok()).unwrap_or(0), stamped_at)
+}
+
 /// The same for every file about it, in whatever time zone that says it.
-fn occurrence(reader: &Reader, event: &ICalendarComponent) -> Option<String> {
+pub(super) fn occurrence(reader: &Reader, event: &ICalendarComponent) -> Option<String> {
     let stamp = reader.stamps(event.property(&Property::RecurrenceId)?).pop()?;
     let moment = stamp.zone.and_then(|zone| super::time_zone(&zone).ok()?.to_timestamp(stamp.at).ok());
     Some(moment.map_or_else(|| stamp.at.date().to_string(), |moment| moment.to_string()))
@@ -191,21 +196,31 @@ impl Invited {
 
     /// The next time that it happens, or the last one if it is over, on the clocks of a time zone.
     pub fn next(&self, now: Timestamp, zone: &TimeZone) -> When {
-        let found = expand(&self.details.when, self.details.repeat.as_ref(), now, far(now), zone);
-        let next = found.ok().and_then(|found| found.into_iter().find(|one| one.ends_at > now));
-        let when = next.map_or_else(|| self.details.when.clone(), |next| next.when);
-        on_clocks_of(&when, zone)
+        next(&self.details, now, zone)
     }
 
     /// When nobody can come any more. `None` if it goes on for years.
     pub fn ends_at(&self, now: Timestamp, zone: &TimeZone) -> Option<Timestamp> {
-        let (when, repeat) = (&self.details.when, self.details.repeat.as_ref());
-        let begins = expand(when, None, Timestamp::MIN, Timestamp::MAX, zone).ok()?.first()?.starts_at;
-        let far = far(now);
-        let last = expand(when, repeat, begins, far, zone).ok()?.last()?.ends_at;
-        let goes_on = repeat.is_some() && last.duration_since(now).as_hours() > (FAR - 370) * 24;
-        (!goes_on).then_some(last)
+        ends_at(&self.details, now, zone)
     }
+}
+
+/// The next time of an event, or the last one if it is over, on the clocks of a time zone.
+pub(crate) fn next(details: &EventDetails, now: Timestamp, zone: &TimeZone) -> When {
+    let found = expand(&details.when, details.repeat.as_ref(), now, far(now), zone);
+    let next = found.ok().and_then(|found| found.into_iter().find(|one| one.ends_at > now));
+    let when = next.map_or_else(|| details.when.clone(), |next| next.when);
+    on_clocks_of(&when, zone)
+}
+
+/// When an event is over for good. `None` if it goes on for years.
+pub(crate) fn ends_at(details: &EventDetails, now: Timestamp, zone: &TimeZone) -> Option<Timestamp> {
+    let (when, repeat) = (&details.when, details.repeat.as_ref());
+    let begins = expand(when, None, Timestamp::MIN, Timestamp::MAX, zone).ok()?.first()?.starts_at;
+    let far = far(now);
+    let last = expand(when, repeat, begins, far, zone).ok()?.last()?.ends_at;
+    let goes_on = repeat.is_some() && last.duration_since(now).as_hours() > (FAR - 370) * 24;
+    (!goes_on).then_some(last)
 }
 
 fn far(now: Timestamp) -> Timestamp {

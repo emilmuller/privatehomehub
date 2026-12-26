@@ -35,7 +35,7 @@ use crate::{
     details::{self, Details},
     drag::Landing,
     editor::Editor,
-    layout,
+    inviting, layout,
     manage::CalendarEditor,
     next,
     pull::Pull,
@@ -198,6 +198,44 @@ enum Wanted {
 /// Lets people take a change back that they just made.
 pub fn undoable(undo: Uuid, cx: &mut App) {
     can_undo(move |session| async move { session.undo_event_change(undo).await }, cx);
+}
+
+/// Deletes an event, or some occurrences of one that repeats. That can be undone. `done` hears about it before somebody is
+/// asked whether its guests should.
+pub fn delete(
+    occurrence: &Occurrence,
+    scope: Scope,
+    done: impl FnOnce(Result<(), SharedString>, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let Some(id) = occurrence.event else { return };
+    let undo = Uuid::now_v7();
+    let delete = DeleteEvent { scope, original: occurrence.original, undo: Some(undo) };
+    let (title, guests, day) = (occurrence.title.clone(), occurrence.guests.clone(), occurrence.when.start().date());
+    let session = Account::session(cx);
+    let has_guests = !guests.is_empty();
+    let call = online(cx, async move {
+        // Once it is gone, nobody can tell what it was a part of.
+        let series = if has_guests { session.event(id).await?.series.map(|part| part.event) } else { None };
+        session.delete_event(id, &delete).await?;
+        Ok::<_, hub_client::Error>(series.into_iter().chain([id]).collect())
+    });
+    cx.spawn(async move |cx| {
+        let answer = call.await;
+        cx.update(|cx| match answer {
+            Ok(events) => {
+                let words = format!("Deleted {title}");
+                gone(words, move |session| async move { session.undo_event_change(undo).await }, cx);
+                done(Ok(()), cx);
+                inviting::ask(events, title, &guests, day, cx);
+            }
+            Err(error) => {
+                let why = failure(&error, cx);
+                done(Err(why), cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Shows an occurrence, from anywhere in the app.
@@ -681,22 +719,14 @@ impl CalendarPage {
     }
 
     fn delete(&mut self, occurrence: &Occurrence, cx: &mut Context<Self>) {
-        let Some(id) = occurrence.event else { return };
-        let (undo, words) = (Uuid::now_v7(), format!("Deleted {}", occurrence.title));
-        let delete = DeleteEvent { scope: Scope::All, original: None, undo: Some(undo) };
-        let session = Account::session(cx);
-        let call = online(cx, async move { session.delete_event(id, &delete).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(()) => gone(words, move |session| async move { session.undo_event_change(undo).await }, cx),
-                    Err(error) => this.not_moved = Some(failure(&error, cx)),
-                }
+        let this = cx.weak_entity();
+        let done = move |answer: Result<(), SharedString>, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.not_moved = answer.err();
                 cx.notify();
-            })
-        })
-        .detach();
+            });
+        };
+        delete(occurrence, Scope::All, done, cx);
     }
 
     /// Moves an event to another day or time, as if it had been edited.
@@ -730,18 +760,25 @@ impl CalendarPage {
         self.asked += 1;
 
         let undo = Uuid::now_v7();
+        let (day, original) = (when.start().date(), moved.original);
         let session = Account::session(cx);
         let call = online(cx, async move {
             let event = session.event(id).await?;
             let details = EventDetails { when, ..event.details };
-            let edit = EditEvent { version: event.version, scope, original: moved.original, undo: Some(undo), details };
+            let edit = EditEvent { version: event.version, scope, original, undo: Some(undo), details };
             session.change_event(id, &edit).await
         });
         cx.spawn(async move |this, cx| {
             let answer = call.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(_) => undoable(undo, cx),
+                    Ok(saved) => {
+                        undoable(undo, cx);
+                        // What became of a part of a series is an event of its own.
+                        let mut events = vec![id, saved.id];
+                        events.dedup();
+                        inviting::ask(events, moved.title, &moved.guests, day, cx);
+                    }
                     Err(error) => {
                         this.not_moved = Some(failure(&error, cx));
                         // Back to where it was.

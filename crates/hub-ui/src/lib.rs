@@ -64,6 +64,7 @@ pub mod motion;
 mod moving;
 mod name;
 mod nearby;
+pub mod on_desktop;
 mod on_photo;
 mod order;
 mod outside;
@@ -135,9 +136,9 @@ pub use file_kind::{is_markdown, is_text};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
-    page_width, screen, screen_behind, set_corner, set_rail, set_strip, show_window_menu, side, side_heading,
-    side_icon, side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, up_and_down,
-    window_menu_arrow, window_menu_button,
+    page_width, screen, screen_behind, set_corner, set_rail, set_tabs, show_window_menu, side, side_heading, side_icon,
+    side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, tools_height, up_and_down,
+    window_menu_button,
 };
 pub use glass::{
     FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, floating_sheet, glass, is_glass, pane, paper, raised,
@@ -168,8 +169,8 @@ pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, heading, note_width, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, details_row, fold_arrow, front, head, icon_badge,
-    name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, fold_arrow, front, head,
+    icon_badge, name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines, words_below,
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
@@ -188,9 +189,9 @@ pub use slider::Slider;
 pub use smooth::{JustClosed, Smooth, smooth};
 pub use spring::{Spring, Springs};
 pub use style::{
-    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
-    StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
-    set_weather, wear, wide, worn,
+    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
+    TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather,
+    small_letters, wear, wide, worn,
 };
 pub use system::lets_through;
 pub use taskbar::{
@@ -204,7 +205,7 @@ pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, LIGHTS, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top,
+    CAN_STAY_ON_TOP, TitleBar, app_window_options, hide_from_captures, is_screen_taken, keep_on_top, left_of_window,
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
     see_through, set_title, take_clicks_in, window_buttons, window_options,
 };

@@ -25,22 +25,26 @@ use crate::{
     high,
     icon::SizedIcon,
     logo,
+    motion::GLIDE,
     pull::pull_edge,
+    spring::{Spring, Springs},
     wide,
-    window::{LIGHTS, window_buttons},
+    window::{left_of_window, window_buttons},
     window_glass::{self, page_fill},
 };
 
 /// What a window has around its page.
 #[derive(Default, Clone, Copy)]
 struct Around {
-    /// How high the row of tabs is. It is the title bar then, with the buttons of the window.
-    strip: Pixels,
+    /// How high the row of tabs is right now, see [`set_tabs`].
+    tabs: Pixels,
     /// What a list on the left takes that stays while pages change, at the usual text size.
     rail: f32,
     has_menu: bool,
     /// Whether what is drawn right now belongs to a page that has its tools above it, see [`Beneath`].
     is_beneath: bool,
+    /// From where to where the list beside a page is that is drawn right now.
+    side: Option<(Pixels, Pixels)>,
     /// How much has scrolled away behind these tools.
     gone: Pixels,
 }
@@ -76,9 +80,69 @@ fn change_around(window: &Window, cx: &mut App, change: impl FnOnce(&mut Around)
     change(cx.default_global::<Windows>().0.entry(window.window_handle().window_id()).or_default());
 }
 
-/// Says that a window has a row of tabs at the top, or none with a height of 0.
-pub fn set_strip(height: Pixels, window: &Window, cx: &mut App) {
-    change_around(window, cx, |around| around.strip = height);
+type DrawTabs = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// The row of tabs of a window. As in Finder and Safari it's below the tools of the page, so whatever draws these draws
+/// it as well.
+struct TabRow {
+    draw: DrawTabs,
+    is_open: bool,
+    /// From 0 to 1, while it opens or closes.
+    height: Spring,
+    springs: Springs,
+}
+
+#[derive(Default)]
+struct TabRows(HashMap<WindowId, TabRow>);
+
+impl Global for TabRows {}
+
+/// How high the row is, with the room below the tabs.
+fn tabs_high() -> Pixels {
+    high(28.) + px(10.)
+}
+
+/// Says how a window draws its tabs, and whether it shows them. Call it again when something about them changes.
+pub fn set_tabs(
+    is_open: bool,
+    draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let draw: DrawTabs = Rc::new(draw);
+    let rows = &mut cx.default_global::<TabRows>().0;
+    match rows.get_mut(&window.window_handle().window_id()) {
+        Some(row) => (row.draw, row.is_open) = (draw, is_open),
+        None => {
+            let height = Spring::at(f32::from(is_open));
+            let row = TabRow { draw, is_open, height, springs: Springs::default() };
+            rows.insert(window.window_handle().window_id(), row);
+        }
+    }
+    // They are drawn by the page, which doesn't know that something changed.
+    window.refresh();
+}
+
+fn tab_row(window: &mut Window, cx: &mut App) -> Option<Div> {
+    let id = window.window_handle().window_id();
+    let mut row = cx.default_global::<TabRows>().0.remove(&id)?;
+    row.springs.begin(cx);
+    let open = row.springs.send(&mut row.height, f32::from(row.is_open), GLIDE, 0.004).clamp(0., 1.);
+    row.springs.end(window);
+    let draw = row.draw.clone();
+    cx.global_mut::<TabRows>().0.insert(id, row);
+    change_around(window, cx, |around| around.tabs = tabs_high() * open);
+    if open <= 0. {
+        return None;
+    }
+    let tabs = div().absolute().left_0().right_0().bottom_0().h(tabs_high()).child(draw(window, cx));
+    let row = div().relative().flex_none().w_full().h(tabs_high() * open).child(tabs);
+    Some(row.when(open < 1., |this| this.overflow_hidden().opacity(open)))
+}
+
+/// How high the tools at the top of a page are, with the row of tabs.
+pub fn tools_height(window: &Window, cx: &App) -> Pixels {
+    cx.style().metrics.title_bar_height + around(window, cx).tabs
 }
 
 /// Says that the page in a window has a list on its left that is not part of it. It gets wider with larger text, as
@@ -91,6 +155,7 @@ pub fn set_rail(usual: f32, window: &Window, cx: &mut App) {
 pub fn forget_window(window: WindowId, cx: &mut App) {
     cx.default_global::<Windows>().0.remove(&window);
     cx.default_global::<Corners>().0.remove(&window);
+    cx.default_global::<TabRows>().0.remove(&window);
     crate::window_icon::forget(window, cx);
     arranged::forget(window, cx);
     drawer::forget(window, cx);
@@ -114,13 +179,7 @@ fn open_window_menu(window: &Window, cx: &App) -> Option<impl Fn(&ClickEvent, &m
     })
 }
 
-/// The button with the menu of the app, for a window with tabs. Those have their icons at the left, where the one of the
-/// window would be, so the menu is behind an arrow after them.
-pub fn window_menu_arrow(window: &Window, cx: &App) -> Option<Button> {
-    Some(Button::icon_only("window-menu", Icon::ChevronDown, "Menu").on_click(open_window_menu(window, cx)?))
-}
-
-/// The button with the menu of the app, for the corner of a window without tabs.
+/// The button with the menu of the app, for the corner of a window.
 pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
     let open = open_window_menu(window, cx)?;
     let corner = cx.try_global::<Corners>().and_then(|corners| corners.0.get(&window.window_handle().window_id()));
@@ -152,11 +211,6 @@ fn has_sign(window: &Window, cx: &App) -> bool {
     cx.try_global::<Corners>().is_some_and(|corners| corners.0.contains_key(&window.window_handle().window_id()))
 }
 
-/// Whether the page is right under the edge of the window, and so has its buttons.
-pub(crate) fn is_at_top(window: &Window, cx: &App) -> bool {
-    around(window, cx).strip <= px(0.)
-}
-
 /// The room that a page has from left to right.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
     let whole = whole_page_width(window, cx);
@@ -170,10 +224,9 @@ pub(crate) fn whole_page_width(window: &Window, cx: &App) -> Pixels {
 
 /// Where the page is in its window, with its toolbar.
 pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
-    let around = around(window, cx);
-    let (strip, rail) = (around.strip, around.rail());
+    let rail = around(window, cx).rail();
     let whole = window.viewport_size();
-    Bounds { origin: point(rail, strip), size: size(whole.width - rail, whole.height - strip) }
+    Bounds { origin: point(rail, px(0.)), size: size(whole.width - rail, whole.height) }
 }
 
 /// A toolbar with less room than this leaves its quieter words out where its title opens the list.
@@ -439,11 +492,10 @@ impl RenderOnce for Toolbar {
         let has_title = name.is_some() || !self.title.is_empty() || self.detail.is_some() || self.sign.is_some();
         let inner = self.inner && !folds;
         let edge = if inner { px(16.) } else { edge(window, cx) };
-        let at_top = is_at_top(window, cx);
         let room = page_width(window, cx) - px(if inner { LIST } else { 0. });
         // As in macOS the quieter words are under the title.
         let is_stacked = self.detail.is_some() && name.is_none();
-        let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= 0.);
+        let menu = window_menu_button(window, cx).filter(|_| !inner && around(window, cx).rail <= 0.);
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
         // In a narrow window a name that opens the list needs all of the room.
         let is_told = name.is_none() || room >= px(ROOM_FOR_ONE_LINE);
@@ -511,8 +563,7 @@ impl RenderOnce for Toolbar {
                 .into_any_element(),
             None => div().flex().min_w_0().items_center().gap(px(6.)).children(sign).child(title).into_any_element(),
         };
-        let has_buttons = !inner && has_buttons(window, cx);
-        let buttons = has_buttons.then(|| window_buttons(style.metrics.title_bar_height, window, cx)).flatten();
+        let buttons = window_buttons(window, cx);
         let lead = div()
             .relative()
             .flex()
@@ -536,7 +587,7 @@ impl RenderOnce for Toolbar {
             .w_full()
             .h(style.metrics.title_bar_height)
             .child(drag_area());
-        match self.middle.map(|tool| tools(vec![tool], cx)) {
+        let bar = match self.middle.map(|tool| tools(vec![tool], cx)) {
             // What is at both ends takes the same room, as long as there is enough for it.
             Some(middle) => {
                 let side = |this: Div| {
@@ -552,12 +603,14 @@ impl RenderOnce for Toolbar {
                             .relative()
                             .flex()
                             .justify_end()
-                            .child(div().flex().items_center().gap(px(8.)).pl(px(12.)).pr(px(10.)).children(right)),
+                            .child(div().flex().items_center().gap(px(8.)).pl(px(12.)).pr(px(10.)).children(right))
+                            .children(buttons),
                     )
             }
-            None => bar.child(lead.pr(px(10.)).child(div().flex_1()).children(right)),
-        }
-        .children(buttons)
+            None => bar.child(lead.pr(px(10.)).child(div().flex_1()).children(right)).children(buttons),
+        };
+        let tabs = tab_row(window, cx);
+        div().flex().flex_col().flex_none().w_full().child(bar).children(tabs)
     }
 }
 
@@ -668,23 +721,19 @@ pub fn side_heading(words: impl Into<SharedString>, cx: &App) -> Div {
 
 /// How far from the left the title bar can begin to say something.
 fn edge(window: &Window, cx: &App) -> Pixels {
-    let has_buttons = has_buttons(window, cx);
-    match around(window, cx).has_menu {
+    let around = around(window, cx);
+    let taken = if around.rail > 0. { px(0.) } else { left_of_window(cx) };
+    match (around.has_menu, taken > px(0.)) {
         // The button with the menu has room of its own around it.
-        true if has_buttons => LIGHTS - px(4.),
-        _ if has_buttons => LIGHTS,
-        _ => px(16.),
+        (true, true) => taken - px(4.),
+        (true, false) => px(13.),
+        (false, _) => taken.max(px(16.)),
     }
 }
 
-/// Whether the buttons of the window are in the upper left corner of the page.
-fn has_buttons(window: &Window, cx: &App) -> bool {
-    is_at_top(window, cx) && around(window, cx).rail <= 0.
-}
-
 /// The top of a list that reaches up to the top of the window, with what people do there. It moves the window like the
-/// rest of the title bar. Its title is only told where the list hangs under it, because the page beside it says where
-/// somebody is.
+/// rest of the title bar. On a Mac its title is only told where the list hangs under it, because the page beside it says
+/// where somebody is.
 pub fn side_title(title: impl Into<SharedString>, tools: Tools, window: &Window, cx: &App) -> Div {
     let style = cx.style();
     // The list hangs under its name then, which is on the title bar.
@@ -694,8 +743,9 @@ pub fn side_title(title: impl Into<SharedString>, tools: Tools, window: &Window,
         let title = title.text_color(style.colors.text_tertiary);
         return div().flex().flex_none().items_center().h(high(40.)).pl(px(18.)).pr(px(8.)).child(title).child(tools);
     }
-    let menu = window_menu_button(window, cx).filter(|_| is_at_top(window, cx));
-    let buttons = has_buttons(window, cx).then(|| window_buttons(style.metrics.title_bar_height, window, cx)).flatten();
+    let menu = window_menu_button(window, cx);
+    // Windows has the name of a program there, and a Mac has the buttons of the window.
+    let title = (left_of_window(cx) <= px(0.)).then(|| called_here(title.into(), window, cx));
     div()
         .relative()
         .flex()
@@ -707,9 +757,8 @@ pub fn side_title(title: impl Into<SharedString>, tools: Tools, window: &Window,
         .pl(edge(window, cx))
         .pr(px(8.))
         .child(drag_area())
-        .children(buttons)
         .children(menu)
-        .child(div().flex_1())
+        .child(div().flex_1().min_w_0().truncate().text_strong(&style).children(title))
         .child(div().relative().flex_none().occlude().child(tools))
 }
 
@@ -824,11 +873,63 @@ impl Element for Beneath {
     }
 }
 
+/// What a list beside a page has in it. Rows that scroll get a line above them there, see [`scroll_edge`].
+struct InSide(AnyElement);
+
+impl Element for InSide {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        at: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        change_around(window, cx, |around| around.side = Some((at.left(), at.right())));
+        self.0.paint(window, cx);
+        change_around(window, cx, |around| around.side = None);
+    }
+}
+
 /// How far a box that scrolls goes on behind the tools of its page, if it begins right below them.
 pub(crate) fn goes_behind(at: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Pixels> {
-    let around = around(window, cx);
-    let height = cx.style().metrics.title_bar_height;
-    (around.is_beneath && (at.top() - around.strip - height).abs() < px(1.5)).then_some(height)
+    let height = tools_height(window, cx);
+    (around(window, cx).is_beneath && (at.top() - height).abs() < px(1.5)).then_some(height)
 }
 
 /// The part of a box where its bar can be: below the tools of the window, and not in its round corners.
@@ -838,8 +939,8 @@ pub(crate) fn clear_of_frame(at: Bounds<Pixels>, window: &Window, cx: &App) -> B
     let id = window.window_handle().window_id();
     let Some(around) = cx.try_global::<Windows>().and_then(|windows| windows.0.get(&id)) else { return at };
     let whole = window.viewport_size();
-    let (starts_at_top, is_at_side) = (at.top() < around.strip + px(1.5), at.right() > whole.width - CORNER);
-    let top = if starts_at_top { around.strip + cx.style().metrics.title_bar_height } else { at.top() };
+    let (starts_at_top, is_at_side) = (at.top() < px(1.5), at.right() > whole.width - CORNER);
+    let top = if starts_at_top { around.tabs + cx.style().metrics.title_bar_height } else { at.top() };
     let bottom = if is_at_side { at.bottom().min(whole.height - CORNER) } else { at.bottom() };
     let top = top.min(bottom);
     Bounds::from_corners(point(at.left(), top), point(at.right(), bottom))
@@ -859,10 +960,12 @@ fn tools_veil() -> impl IntoElement {
         }
         let style = cx.style();
         let (page, line) = (style.colors.pane, style.colors.divider);
+        // Words that shine through between tabs look like a part of their names.
+        let least = if around(window, cx).tabs > px(0.) { 0.97 } else { 0.84 };
         let veil = linear_gradient(
             180.,
             linear_color_stop(page.opacity(0.97 * shown), 0.),
-            linear_color_stop(page.opacity(0.84 * shown), 1.),
+            linear_color_stop(page.opacity(least * shown), 1.),
         );
         window.paint_quad(fill(bounds, veil));
         let edge = Bounds::new(point(bounds.left(), bounds.bottom() - px(1.)), size(bounds.size.width, px(1.)));
@@ -876,11 +979,16 @@ pub fn on_page(content: impl IntoElement) -> Div {
     div().relative().size_full().child(page_fill()).child(div().relative().size_full().child(content))
 }
 
-/// The line that is under the tools once something has scrolled there. Before that there is none, because nothing has to
-/// be told apart. `at` is what scrolls, and `gone` how much of it is out of view above.
+/// The line that is under the tools once something has scrolled there, or under what is above the rows of a list beside a
+/// page, such as a search field. Before that there is none, because nothing has to be told apart. `at` is what scrolls,
+/// and `gone` how much of it is out of view above.
 pub(crate) fn scroll_edge(at: Bounds<Pixels>, gone: Pixels, window: &mut Window, cx: &mut App) {
-    let tools_end = around(window, cx).strip + cx.style().metrics.title_bar_height;
-    if gone > px(0.) && (at.top() - tools_end).abs() < px(1.5) {
+    let around = around(window, cx);
+    let title_bar = cx.style().metrics.title_bar_height;
+    let is_same = |a: Pixels, b: Pixels| (a - b).abs() < px(1.5);
+    let is_side = around.side.is_some_and(|(left, right)| is_same(at.left(), left) && is_same(at.right(), right));
+    let is_below_tools = is_same(at.top(), title_bar) || is_same(at.top(), title_bar + around.tabs);
+    if gone > px(0.) && (is_side || is_below_tools) {
         let color = cx.style().colors.divider;
         let line = Bounds::new(at.origin, size(at.size.width, px(1.)));
         window.paint_quad(fill(line, color.opacity((gone / px(10.)).min(1.))));
@@ -889,9 +997,8 @@ pub(crate) fn scroll_edge(at: Bounds<Pixels>, gone: Pixels, window: &mut Window,
 
 /// The same for a page that goes on behind its tools, up to the top of the window, such as a map. It fades there, so that
 /// they are easy to read.
-pub fn screen_behind(toolbar: Toolbar, body: impl IntoElement, cx: &App) -> Div {
-    let style = cx.style();
-    let pane = style.colors.pane;
+pub fn screen_behind(toolbar: Toolbar, body: impl IntoElement, window: &Window, cx: &App) -> Div {
+    let pane = cx.style().colors.pane;
     let veil =
         linear_gradient(180., linear_color_stop(pane.opacity(0.88), 0.), linear_color_stop(pane.opacity(0.), 1.));
     let at_top = || div().absolute().top_0().left_0().right_0();
@@ -900,7 +1007,7 @@ pub fn screen_behind(toolbar: Toolbar, body: impl IntoElement, cx: &App) -> Div 
         .size_full()
         .child(page_fill())
         .child(div().flex().size_full().child(WithBeside(body.into_any_element())))
-        .child(at_top().h(style.metrics.title_bar_height * 1.6).bg(veil))
+        .child(at_top().h(tools_height(window, cx) * 1.6).bg(veil))
         .child(at_top().child(toolbar))
 }
 
@@ -1017,7 +1124,7 @@ impl RenderOnce for Side {
         let list = div().relative().flex_none().w(px(width)).h_full().overflow_hidden();
         // A side list and a page are told apart by their tone, and two pages by a line.
         if !is_page {
-            return list.child(content);
+            return list.child(InSide(content));
         }
         let list = list.border_color(cx.style().colors.divider);
         let list = if edge == Edge::Left { list.border_r_1() } else { list.border_l_1() };

@@ -16,6 +16,7 @@ mod file;
 mod guests;
 mod holidays;
 mod hours;
+mod inviting;
 pub mod layout;
 mod manage;
 mod marks;

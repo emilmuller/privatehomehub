@@ -177,11 +177,12 @@ impl Home {
                     .on_click(|_, _, cx| go_to(WEATHER, cx))
             });
         let brief = self.today.read(cx).brief();
-        let letters = if is_large { style.metrics.reading } else { style.metrics.body };
+        let letters = if is_large { style.metrics.reading } else { style.for_reading(style.metrics.body) };
         // Its line is there before it is, because it comes a moment later and nothing should move for it.
         let brief = div()
             .max_w(wide(680.))
             .min_h(letters.line)
+            .font_family(style.reading_font.clone())
             .letters(letters)
             .children((!brief.pieces.is_empty()).then(|| in_words(brief, style.colors.text)));
         div()

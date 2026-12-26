@@ -253,6 +253,7 @@ impl Composer {
             quotes: self.draft.content.quotes,
             event: self.draft.content.event.clone(),
             answer: self.draft.content.answer,
+            tells: self.draft.content.tells,
         }
     }
 
@@ -584,8 +585,8 @@ impl Composer {
     /// Who has it by now: in a few words, and in a sentence for whoever points at them.
     fn where_it_is(&self, cx: &App) -> (String, String) {
         let post = self.post.read(cx);
-        // An answer to an invitation is nothing that another program could go on with.
-        let mailbox = post.mailbox(self.draft.content.mailbox).filter(|_| self.draft.content.answer.is_none());
+        // An invitation or the answer to one is nothing that another program could go on with.
+        let mailbox = post.mailbox(self.draft.content.mailbox).filter(|_| !self.draft.content.is_for_calendars());
         let Some(mailbox) = mailbox else {
             return ("Saved on your hub".into(), "This draft is only on your hub.".into());
         };

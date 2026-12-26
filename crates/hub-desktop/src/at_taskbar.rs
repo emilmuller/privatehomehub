@@ -114,7 +114,9 @@ fn show(cx: &mut App) {
         None => {
             let tell = here.tell.clone();
             let menu = MENU.iter().map(|(name, _)| (*name).to_owned()).collect();
-            let does = move |deed| drop(tell.send(deed));
+            let does = move |deed| {
+                let _ = tell.send(deed);
+            };
             here.field = TaskbarField::show(look, menu, painter, does);
         }
     }

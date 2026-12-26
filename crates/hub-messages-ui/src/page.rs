@@ -767,16 +767,10 @@ impl Entry {
         let is_new = self.unread > 0;
         // A muted chat does not ask for anything.
         let calls = is_new && !self.is_muted;
-        let time = self.at.map(|at| {
-            div()
-                .letters(style.metrics.caption)
-                .text_color(if calls { c.accent_text } else { c.text_tertiary })
-                .child(short_time(at, now))
-        });
-        let title = div()
-            .text_body(&style)
-            .font_weight(if is_new { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .child(self.title.clone());
+        let time = self
+            .at
+            .map(|at| div().letters(style.metrics.caption).text_color(c.text_tertiary).child(short_time(at, now)));
+        let title = div().text_strong(&style).child(self.title.clone());
         let words = div()
             .flex_1()
             .min_w_0()

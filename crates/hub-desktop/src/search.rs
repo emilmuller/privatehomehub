@@ -642,7 +642,7 @@ impl Render for Finder {
                             .focus_bordered(false)
                             .aria_label("Search")
                             .px(px(0.))
-                            .letters(style.metrics.reading),
+                            .letters(style.metrics.subtitle),
                     ),
             )
             .child(smooth("filters").children(filters))
