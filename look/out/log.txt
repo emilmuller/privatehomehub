@@ -13,3 +13,4 @@
 16:56:21 did 9-quiet.ps1: 0 after 29 s
 16:56:54 did 10-icons.ps1: 0 after 30 s
 16:57:49 did 11-field-again.ps1: 0 after 37 s
+16:58:21 did 12-pin-window.ps1: 0 after 30 s

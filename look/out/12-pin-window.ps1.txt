@@ -124,3 +124,20 @@ File Explorer.lnk:   icon %windir%\explorer.exe,0
 Messages.lnk: C:\Users\runneradmin\AppData\Local\Programs\PrivateHomeHub\homehub.exe --open messages icon C:\Users\runneradmin\AppData\Local\PrivateHomeHub\test-app\icons\messages.ico,0
 Microsoft Edge.lnk: C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe --source-shortcut-location=start-menu icon C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe,0
 closed: Calendar; Messages; 
+running: 0
+--- cold, from the pin
+button: 1370-1414 Messages pinned (Appid: PrivateHomeHub.Test.messages)
+--- cold from the pin
+10348 1920x48 at 0,1032 [Shell_TrayWnd] 
+13296 996x728 at 924,8 [GpuiFast::Window] Messages   <- in front
+1188 346x267 at 104,73 [#32770] Performance Options
+10348 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+11216 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+13296 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+13296 362x172 at 1548,200 [GpuiFast::Window] Weather
+13296 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+13296 362x172 at 1548,564 [GpuiFast::Window] For you
+10348 1920x1080 at 0,0 [Progman] Program Manager
+running: 1
+closed: Messages; 
