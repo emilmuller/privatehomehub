@@ -271,7 +271,7 @@ async fn end(account: &Account, talk: Uuid, outcome: IdeaOutcome) -> sqlx::Resul
 }
 
 /// Lets the apps know of whoever can see the ideas of this account.
-fn changed(account: &Account) {
+pub fn changed(account: &Account) {
     account.emit(AiEvent::IdeasChanged);
     match account.works_for {
         WorksFor::Person { user, .. } => account.hub.notices.changed(To::User(user)),

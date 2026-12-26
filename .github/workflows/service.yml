@@ -104,9 +104,8 @@ jobs:
       # Nobody is signed in there, and it has no screen.
       - name: Use web pages from such an account
         run: |
-          test="$(cargo test --release --locked -p hub-browser --test browser --no-run 2>&1 | tee /dev/stderr |
-            sed -n 's/.*Executable .*(\(.*\))/\1/p')"
-          cp "$test" "$HOMEHUB_TRY_SERVICE/browser.exe"
+          cargo --color never test --release --locked -p hub-browser --test browser --no-run 2>&1 | tee built.txt
+          cp "$(sed -n 's/.*Executable .*(\(.*\))/\1/p' built.txt)" "$HOMEHUB_TRY_SERVICE/browser.exe"
           if [ "$RUNNER_OS" = Linux ]; then
             sudo systemd-run --uid=homehub --pipe --wait -p PrivateTmp=yes "$HOMEHUB_TRY_SERVICE/browser.exe" --nocapture
           else

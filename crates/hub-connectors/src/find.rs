@@ -47,6 +47,16 @@ struct Known {
     about: String,
     address: String,
     website: String,
+    /// Where somebody registers the hub, for a service that only lets in what somebody has registered.
+    #[serde(default)]
+    register: Option<Register>,
+}
+
+#[derive(Deserialize)]
+struct Register {
+    page: String,
+    /// What this page calls the address to go back to, to fill it in.
+    go_back_to: String,
 }
 
 static KNOWN: LazyLock<Vec<Known>> =
@@ -68,6 +78,15 @@ pub fn known(text: &str) -> Vec<Found> {
         })
     });
     found.collect()
+}
+
+/// The page where somebody registers the hub to use the server at this address.
+pub fn where_to_register(address: &str, go_back_to: &str) -> Option<String> {
+    let is_there = |known: &&Known| known.address.trim_end_matches('/') == address.trim_end_matches('/');
+    let register = KNOWN.iter().find(is_there)?.register.as_ref()?;
+    let mut page = Url::parse(&register.page).ok()?;
+    page.query_pairs_mut().append_pair(&register.go_back_to, go_back_to);
+    Some(page.into())
 }
 
 fn is_word_of(word: &str, text: &str) -> bool {
@@ -178,6 +197,15 @@ mod tests {
             "registryType": "npm", "identifier": "notion-mcp", "transport": { "type": "stdio" },
         }] });
         assert!(read_one(&program, "notion").is_none(), "it has no address");
+    }
+
+    #[test]
+    fn a_service_that_wants_a_registration_says_where() {
+        let back = "http://127.0.0.1:47653/callback";
+        let page = Url::parse(&where_to_register("https://api.githubcopilot.com/mcp", back).unwrap()).unwrap();
+        assert_eq!((page.host_str(), page.path()), (Some("github.com"), "/settings/applications/new"));
+        assert!(page.query_pairs().any(|(name, value)| name == "oauth_application[callback_url]" && value == back));
+        assert_eq!(where_to_register("https://mcp.notion.com/mcp", back), None);
     }
 
     #[test]

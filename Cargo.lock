@@ -5630,6 +5630,7 @@ dependencies = [
  "swash",
  "tiny-skia",
  "unicode-bidi",
+ "unicode-script",
  "unicode-segmentation",
  "web-sys",
  "wgpu",
@@ -7198,6 +7199,7 @@ dependencies = [
  "hub-app",
  "hub-calendar-ui",
  "hub-client",
+ "hub-colors",
  "hub-files-ui",
  "hub-map",
  "hub-map-ui",
@@ -8600,6 +8602,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "windows-registry 0.101.0",
  "zstd",
 ]
 
