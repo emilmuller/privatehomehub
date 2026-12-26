@@ -13,6 +13,8 @@ use axum::{
 use hub_web::Permission;
 use reqwest::Url;
 
+use crate::Apps;
+
 /// Where apps from elsewhere reach the hub.
 ///
 /// The door itself speaks plain HTTP and is only open to programs on the same computer. For everything else, something
@@ -58,13 +60,13 @@ impl Door {
 }
 
 /// Stands in front of everything apps from elsewhere can reach.
-pub(crate) async fn guard(State(door): State<Door>, mut request: Request, next: Next) -> Response {
+pub(crate) async fn guard(State(apps): State<Apps>, mut request: Request, next: Next) -> Response {
     let host = request.uri().authority().map(|host| host.as_str().to_owned()).or_else(|| {
         let host = request.headers().get(HOST)?;
         Some(host.to_str().ok()?.to_owned())
     });
     // A web page could make its own name lead to this computer and then talk to the hub as if it were its own server.
-    let Some(reached) = host.and_then(|host| door.reached(&host).cloned()) else {
+    let Some(reached) = host.and_then(|host| apps.0.door.reached(&host).cloned()) else {
         let text = "The hub doesn't recognize this address. Start it with --apps-address and the address you used.";
         return (StatusCode::MISDIRECTED_REQUEST, text).into_response();
     };
@@ -80,7 +82,11 @@ pub(crate) async fn guard(State(door): State<Door>, mut request: Request, next: 
     let headers = match response.status() {
         // Programs that know OAuth look at the first one.
         StatusCode::UNAUTHORIZED => {
-            vec![format!("Bearer {about}"), "Basic realm=\"Private Home Hub\", charset=\"UTF-8\"".into()]
+            let scope = apps.scopes(&path).join(" ");
+            vec![
+                format!("Bearer {about}, scope=\"{scope}\""),
+                "Basic realm=\"Private Home Hub\", charset=\"UTF-8\"".into(),
+            ]
         }
         StatusCode::FORBIDDEN => match response.extensions().get::<Permission>() {
             Some(missing) => vec![format!("Bearer error=\"insufficient_scope\", scope=\"{missing}\", {about}")],
