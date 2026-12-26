@@ -658,6 +658,7 @@ impl Hub {
         jobs.keep("Search", search_models, hub_search_models::Models::work);
         jobs.keep("Wiki", wikis.clone(), Wikis::work);
         jobs.keep("Sign-in and security", databases.vault.clone(), emergency::count_hours);
+        jobs.keep("People", app.clone(), circles::sweep);
         jobs.keep("Sign-in and security", app, erase::go_on);
 
         Ok(Self {

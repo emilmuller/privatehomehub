@@ -2,6 +2,7 @@
 //!
 //! The pages themselves, and the rules for them, are in [`hub_wiki`].
 
+use anyhow::Context;
 use hub_index::{Audience as Kept, Reader};
 use hub_protocol::{
     Audience,
@@ -89,12 +90,18 @@ impl Account {
         may_see.then(|| home_shelf(self.hub.wikis.home()))
     }
 
-    /// The one of a group that this person is in.
+    /// The one of a group within reach, see [`Groups`](crate::groups::Groups).
     pub async fn shelf_of_a_group(&self, group: Uuid) -> anyhow::Result<Shelf> {
-        let WorksFor::Person { user, person } = self.works_for else { anyhow::bail!("There are no groups here") };
         let audience = Audience::Circle(group);
+        let wiki = match self.works_for {
+            WorksFor::Person { user, person } => self.hub.wikis.of(audience, user, person).await?,
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => {
+                self.groups.get(group).context("There is no such group here")?;
+                self.hub.wikis.circle(group).await?
+            }
+        };
         Ok(Shelf {
-            wiki: self.hub.wikis.of(audience, user, person).await?,
+            wiki,
             // All of them know all of it.
             sight: Sight::All,
             is_private: false,
@@ -134,7 +141,10 @@ impl Account {
     pub fn reader(&self) -> Reader {
         match &self.works_for {
             WorksFor::Person { user, person } => Reader::who_lives_here(*user, *person),
-            WorksFor::Chat(chat) => Reader::chat(chat.memory(), !chat.has_guests()),
+            WorksFor::Chat(chat) => match self.groups.all().first() {
+                Some(group) => Reader::chat_of_a_circle(chat.memory(), group.id),
+                None => Reader::chat(chat.memory(), !chat.has_guests()),
+            },
             WorksFor::Home => Reader::home(),
             WorksFor::Group(group) => Reader::circle(group.id()),
         }

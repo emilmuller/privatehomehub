@@ -78,6 +78,7 @@ use futures::future::BoxFuture;
 use hub_ai::ToolDefinition;
 use hub_home::{Doer, Entry};
 use hub_protocol::{
+    Audience,
     activity::Sent,
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
     screens::Look,
@@ -906,10 +907,19 @@ async fn sharing(
 /// may not know than what was said and given to the AI here.
 fn news<'a>(work: &Work, to: &'a [Spot]) -> (bool, Vec<&'a Spot>) {
     let account = &work.account;
-    // What a chat knows is no secret at home when everybody who lives there is in it.
-    let is_whole_home = account.chat().is_some_and(|chat| chat.is_whole_home());
+    // What a chat knows is no secret at home when everybody who lives there is in it, and none in a group when everybody
+    // in the group is.
+    let is_everybody_here = |spot: &Spot| {
+        account.chat().is_some_and(|chat| match spot {
+            Spot::There(Audience::Home) => chat.is_whole_home(),
+            Spot::There(Audience::Circle(id)) => {
+                account.groups.get(*id).is_some_and(|group| chat.has_all(&group.people))
+            }
+            Spot::There(Audience::Private) | Spot::New(_) => false,
+        })
+    };
     let without = |secrecy: &Secrecy| {
-        let is_news = |spot: &&Spot| !(is_whole_home && **spot == Spot::HOME) && !spot.may_know(account, secrecy);
+        let is_news = |spot: &&Spot| !is_everybody_here(spot) && !spot.may_know(account, secrecy);
         to.iter().filter(is_news).collect::<Vec<_>>()
     };
     let known = without(&work.secrecy());

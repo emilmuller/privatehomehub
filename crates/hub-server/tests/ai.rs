@@ -2512,6 +2512,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
         people: vec![person("Emil"), person("Anna")],
         others: Vec::new(),
         is_whole_home: true,
+        group: None,
     };
     let agents = hub.running.agents();
     let said = vec![said_by_emil("The key to the shed is under the flower pot")];
@@ -2591,6 +2592,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         people: vec![member("Emil", false), member("Anna", false)],
         others: Vec::new(),
         is_whole_home: true,
+        group: None,
     };
     let grow = async |room: &Room, text: &str| {
         let said = vec![said_by_emil(text)];
@@ -5474,6 +5476,7 @@ async fn it_opens_photos_and_files_wherever_they_are() {
         people: vec![member("Emil", false), member("Kari", true)],
         others: Vec::new(),
         is_whole_home: false,
+        group: None,
     };
     let text = format!("Hubert, USE {}", json!({ "tool": "open", "with": { "what": [ids[0]] } }));
     hub.running.agents().hear(room, vec![said_by_emil(&text)], |_| {}).await.unwrap();
@@ -7426,6 +7429,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         people: vec![Member { name: "Emil".into(), person: Some(person), account: None, is_guest: false }],
         others: Vec::new(),
         is_whole_home: true,
+        group: None,
     };
     for tool in ["change_mail", "write_mail", "use_mailboxes", "send_mail"] {
         let with = json!({ "id": dinner.id, "what": "x", "action": "mail.drafts" });

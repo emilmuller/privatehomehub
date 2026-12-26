@@ -43,6 +43,7 @@ mod extras;
 mod faces;
 mod facts;
 mod find_who;
+mod groups;
 mod half_written;
 mod handed;
 mod in_use;
@@ -72,8 +73,8 @@ pub mod words;
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
-    Circles, audiences, faces, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_whom, things_for,
-    who_can_see,
+    Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
+    seen_by_whom, things_for, who_can_see,
 };
 pub use changed::{change_details, changed_things, told, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
@@ -83,6 +84,10 @@ pub use extras::{Awaited, For, awaited, on_awaited};
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, Known, WhoPicked};
+pub use groups::{
+    GroupPicture, GroupPictures, GroupWays, OnMade, add_group, add_group_with, delete_group, edit_group, group_deeds,
+    group_face, group_sign, leave_group, open_group, remove_from_group, several_faces,
+};
 pub use half_written::{half_written, keep_half_written};
 pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
 pub use hub_ui::Sign;
@@ -112,7 +117,7 @@ pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;
 pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
-pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, seen_by_option, visible_to};
+pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,

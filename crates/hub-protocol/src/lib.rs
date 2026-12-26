@@ -55,7 +55,7 @@ pub mod weather;
 pub mod wiki;
 pub mod wiki_data;
 
-pub use audience::{Audience, Circle, EditCircle, NewCircle, NoAudience};
+pub use audience::{Audience, Circle, DeletedCircle, EditCircle, KEEP_DELETED_CIRCLES, NewCircle, NoAudience};
 pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};
