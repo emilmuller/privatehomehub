@@ -193,6 +193,7 @@ impl Known {
     pub fn sign_in(&self, why: String) -> SignIn {
         let their_part = match &self.way {
             None => TheirPart::All,
+            Some(way) if way.asks_only_for_passkey() => TheirPart::Passkey,
             Some(way) if way.asks() => TheirPart::Secrets,
             Some(_) => TheirPart::Approval,
         };

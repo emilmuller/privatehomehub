@@ -149,7 +149,16 @@ impl WayIn {
 
     /// Whether they have to enter something themselves, such as a password.
     pub fn asks(&self) -> bool {
-        self.steps.iter().any(|turn| turn.does == Does::Theirs)
+        self.theirs().next().is_some()
+    }
+
+    /// Whether a passkey is all that they need.
+    pub fn asks_only_for_passkey(&self) -> bool {
+        self.asks() && self.theirs().all(|turn| turn.kind == PASSKEY)
+    }
+
+    fn theirs(&self) -> impl Iterator<Item = &Turn> {
+        self.steps.iter().filter(|turn| turn.does == Does::Theirs)
     }
 
     /// Whether the hub can try to get in without them. Never where a page has waited for them before, because many ask for

@@ -1404,8 +1404,10 @@ pub enum TheirPart {
     /// Nobody knows yet how they sign in there.
     #[default]
     All,
-    /// The hub does the steps from the last time. They enter what only they know, such as a password.
+    /// The hub does the steps from the last time. They do what only they can, such as entering a password.
     Secrets,
+    /// The hub does all of it, except for their passkey.
+    Passkey,
     /// The hub does all of it, except for what they approve somewhere else, such as on their phone.
     Approval,
 }

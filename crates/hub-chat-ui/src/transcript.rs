@@ -2323,8 +2323,13 @@ fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> 
             (Icon::Lock, words.into())
         }
         TheirPart::Secrets => {
-            let words = "Your hub repeats the steps from last time. You enter your password or code yourself.";
+            let words =
+                "Your hub repeats the steps from last time. You do the rest, such as entering a password or code.";
             (Icon::Lock, words.into())
+        }
+        TheirPart::Passkey => {
+            let words = "Your hub repeats the steps from last time. You confirm with your passkey.";
+            (Icon::Key, words.into())
         }
         TheirPart::Approval => {
             let words = "Your hub repeats the steps from last time. You may have to approve it, such as in an app on \

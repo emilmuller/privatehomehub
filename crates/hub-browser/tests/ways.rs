@@ -404,6 +404,7 @@ async fn a_passkey_from_the_device_in_front_of_them() {
     person.press(0).await;
     let way = all.done(person).await;
     assert_eq!(steps(&way), [("Use a passkey", &Press), ("", &Theirs)]);
+    assert!(way.asks_only_for_passkey());
 
     let person = all.again(&way).await;
     person.sees(Progress::Done).await;
