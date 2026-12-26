@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui_kit::{App, Context, Entity, SharedString, Task};
-use hub_app::{Account, failure, keep, online};
+use hub_app::{Account, AskHub, failure, keep};
 use hub_client::{Error, messenger::Attachment};
 use uuid::Uuid;
 
@@ -127,17 +127,16 @@ impl Voices {
             return;
         }
         let (session, sent) = (Account::session(cx), file.into());
-        let answer = online(cx, async move {
-            let bytes = session.chat_file(chat, &sent).await?;
-            let opened = hub_tasks::spawn_blocking(move || {
-                let file = VoiceFile::open(bytes)?;
-                Some(Voice { waves: file.waves().into(), file: Arc::new(file) })
-            });
-            Ok::<_, Error>(opened.await.unwrap_or(None))
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let bytes = session.chat_file(chat, &sent).await?;
+                let opened = hub_tasks::spawn_blocking(move || {
+                    let file = VoiceFile::open(bytes)?;
+                    Some(Voice { waves: file.waves().into(), file: Arc::new(file) })
+                });
+                Ok::<_, Error>(opened.await.unwrap_or(None))
+            },
+            move |this, answer, cx| {
                 this.loading.remove(&id);
                 let is_wanted = this.wanted.take_if(|wanted| *wanted == id).is_some();
                 match answer {
@@ -151,8 +150,8 @@ impl Voices {
                     Err(error) => this.trouble = Some((id, failure(&error, cx))),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
     }
 

@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point, Role,
     SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
-    WindowDecorations, WindowId, WindowOptions, div, point, px, rgb, white,
+    WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
 use crate::{ActiveStyle, Icon, Platform, Style, StyledText};
@@ -359,6 +359,23 @@ pub fn app_window_options(
 /// in use, and people see that beside the one that is.
 pub fn window_options() -> WindowOptions {
     WindowOptions { inactive_frame_interval: None, ..Default::default() }
+}
+
+/// For a window that floats above the others and has no frame, so that people see only what is drawn in it. It does not
+/// take the keys from the window that has them.
+pub fn floating_options(bounds: Bounds<Pixels>, display: Option<Rc<dyn PlatformDisplay>>) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: false,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        display_id: display.map(|display| display.id()),
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..window_options()
+    }
 }
 
 /// The strip at the top that moves the window. Windows and Linux get their window buttons here, macOS brings its own.

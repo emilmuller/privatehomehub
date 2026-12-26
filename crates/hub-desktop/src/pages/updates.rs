@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Part, Section, failure, online};
+use hub_app::{Account, AskHub, Loaded, Part, Section, failure};
 use hub_client::{
     Error, Session,
     protocol::updates::{Doing, UPDATES as TOPIC, Updates as Hub},
@@ -53,14 +53,10 @@ impl Updates {
             return;
         }
         self.trouble = None;
-        let call = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.asking = false;
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.asking = false;
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();

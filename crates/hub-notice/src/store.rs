@@ -1,28 +1,27 @@
 //! What somebody did with notices, in their private database.
 
-use hub_home::{Home, HomeConnection, Part};
+use hub_home::{Home, HomeConnection, Tables};
 use hub_protocol::notices::{Notice, NoticeKind, WantNotices};
-use sqlx::{AssertSqlSafe, migrate::Migrator};
 
 use crate::{
     Result,
     order::{Habit, Known},
 };
 
-const NEEDED: &[Part] = &[
-    ("notices", "id", "text"),
-    ("notices", "kind", "text"),
-    ("notices", "title", "text"),
-    ("notices", "waved_off_at", "timestamp with time zone"),
-    ("notices", "pressed_at", "timestamp with time zone"),
-    ("notice_kinds", "kind", "text"),
-    ("notice_kinds", "wanted", "boolean"),
-    ("notice_kinds", "example", "text"),
-];
-
-static MIGRATIONS: Migrator = sqlx::migrate!();
-/// Which of them this database has had.
-const DONE: &str = "_notice_migrations";
+static TABLES: Tables = Tables::new(
+    || sqlx::migrate!(),
+    "_notice_migrations",
+    &[
+        ("notices", "id", "text"),
+        ("notices", "kind", "text"),
+        ("notices", "title", "text"),
+        ("notices", "waved_off_at", "timestamp with time zone"),
+        ("notices", "pressed_at", "timestamp with time zone"),
+        ("notice_kinds", "kind", "text"),
+        ("notice_kinds", "wanted", "boolean"),
+        ("notice_kinds", "example", "text"),
+    ],
+);
 
 pub struct Store(Home);
 
@@ -30,29 +29,8 @@ impl Store {
     /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
     /// restore point can take the tables away while the hub runs.
     pub async fn open(home: Home) -> Result<Self> {
-        /// Only one at a time, so that nobody sees half of it.
-        static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        home.needs(NEEDED);
-        let store = Self(home);
-        if !store.is_ready().await? {
-            let _one = PREPARING.lock().await;
-            if !store.is_ready().await? {
-                store.0.update(sqlx::migrate!(), DONE).await?;
-            }
-        }
-        Ok(store)
-    }
-
-    async fn is_ready(&self) -> Result<bool> {
-        let mut connection = self.connection().await?;
-        let there: bool =
-            sqlx::query_scalar("select to_regclass($1) is not null").bind(DONE).fetch_one(&mut *connection).await?;
-        if !there {
-            return Ok(false);
-        }
-        let newest = format!("select max(version) from {DONE} where success");
-        let done: Option<i64> = sqlx::query_scalar(AssertSqlSafe(newest)).fetch_one(&mut *connection).await?;
-        Ok(done >= MIGRATIONS.iter().map(|migration| migration.version).max())
+        TABLES.furnish(&home).await?;
+        Ok(Self(home))
     }
 
     async fn connection(&self) -> Result<HomeConnection> {

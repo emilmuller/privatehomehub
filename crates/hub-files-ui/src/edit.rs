@@ -8,7 +8,7 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, Role, SharedString, Window,
     black, canvas, div, img, point, px, size, white,
 };
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure};
 use hub_client::{
     Error, Session,
     protocol::{Crop, Edit, Edited, File, MOST_TILT, PreviewSize},
@@ -74,17 +74,20 @@ impl Editor {
     pub fn new(photo: Uuid, edited: Option<Edited>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
         let from = edited.map_or(photo, |edited| edited.from);
-        let answer = online(cx, async move {
-            let jpeg = session.preview(from, PreviewSize::Large).await?;
-            let decoded = hub_tasks::spawn_blocking(move || {
-                let picture = image::load_from_memory(&jpeg).ok()?;
-                Some(if picture.width().max(picture.height()) > SIDE { picture.thumbnail(SIDE, SIDE) } else { picture })
-            });
-            Ok::<_, Error>(decoded.await.ok().flatten())
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let jpeg = session.preview(from, PreviewSize::Large).await?;
+                let decoded = hub_tasks::spawn_blocking(move || {
+                    let picture = image::load_from_memory(&jpeg).ok()?;
+                    Some(if picture.width().max(picture.height()) > SIDE {
+                        picture.thumbnail(SIDE, SIDE)
+                    } else {
+                        picture
+                    })
+                });
+                Ok::<_, Error>(decoded.await.ok().flatten())
+            },
+            |this, answer, cx| {
                 match answer {
                     Ok(Some(taken)) => this.taken = Some(Arc::new(taken)),
                     Ok(None) => this.trouble = Some("This photo can't be edited".into()),
@@ -92,8 +95,8 @@ impl Editor {
                 }
                 this.draw(cx);
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -214,23 +217,24 @@ impl Editor {
         self.saving = true;
         self.trouble = None;
         let (session, photo) = (Account::session(cx), self.photo);
-        let answer = online(cx, async move {
-            let file = session.edit_photo(photo, &edit).await?;
-            let (large, small) =
-                tokio::try_join!(now(&session, photo, PreviewSize::Large), now(&session, photo, PreviewSize::Small))?;
-            Ok::<_, Error>((file, [(PreviewSize::Large, large), (PreviewSize::Small, small)]))
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let file = session.edit_photo(photo, &edit).await?;
+                let (large, small) = tokio::try_join!(
+                    now(&session, photo, PreviewSize::Large),
+                    now(&session, photo, PreviewSize::Small)
+                )?;
+                Ok::<_, Error>((file, [(PreviewSize::Large, large), (PreviewSize::Small, small)]))
+            },
+            |this, answer, cx| {
                 this.saving = false;
                 match answer {
                     Ok((file, previews)) => cx.emit(EditorEvent::Saved(Box::new(file), previews)),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

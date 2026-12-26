@@ -6,12 +6,13 @@ use std::{
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
 };
 
 use axum::body::Bytes;
 use futures::{Stream, stream};
 use hub_release::{Download, Error, Release, Result, Saving, Source};
+use parking_lot::Mutex;
 use tokio::{fs::File, io::AsyncReadExt, sync::watch};
 use tokio_util::bytes::BytesMut;
 
@@ -41,7 +42,7 @@ impl Passing {
     ) -> Result<impl Stream<Item = io::Result<Bytes>> + use<>, Arc<Error>> {
         let file = folder.join(&download.fingerprint);
         let mut state = {
-            let mut coming = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut coming = self.0.lock();
             match coming.get(&download.fingerprint) {
                 Some(state) => state.clone(),
                 None if file.exists() => watch::channel(State::Here).1,
@@ -59,7 +60,7 @@ impl Passing {
                         };
                         let end = got.await.map_or_else(|error| State::Failed(Arc::new(error)), |()| State::Here);
                         tell.send_replace(end);
-                        this.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&download.fingerprint);
+                        this.0.lock().remove(&download.fingerprint);
                     });
                     state
                 }

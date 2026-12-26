@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, did_not_work, failure, gone, on_change, online};
+use hub_app::{Account, AskHub, Loaded, did_not_work, failure, gone, on_change, online};
 use hub_client::{
     Session,
     protocol::mail::{MAIL, Template, TemplateContent},
@@ -142,23 +142,23 @@ impl TemplateForm {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (session, id, content) = (Account::session(cx), self.id, self.content(cx));
         (self.busy, self.trouble) = (true, None);
-        let answer = online(cx, async move {
-            match id {
-                Some(id) => session.change_mail_template(id, &content).await,
-                None => session.add_mail_template(&content).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match id {
+                    Some(id) => session.change_mail_template(id, &content).await,
+                    None => session.add_mail_template(&content).await,
+                }
+            },
+            |this, answer, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(_) => close_dialog(window, cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

@@ -4,7 +4,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, Pixels, SharedString, Window, div, px};
-use hub_app::{Account, failure, online};
+use hub_app::{Account, AskHub, failure, online};
 use hub_client::protocol::ai::{
     Answer, Website,
     browser::{Hand, SignInState},
@@ -224,17 +224,17 @@ impl TakeOver {
         };
         (self.is_busy, self.trouble) = (true, None);
         let (ai, call) = (Account::session(cx).ai(), self.call);
-        let answer = online(cx, async move {
-            match (website, call) {
-                // The hub answers whatever waits for it.
-                (Some(website), _) => ai.end_sign_in(website).await.map(drop),
-                (None, Some(call)) => ai.answer(call, &Answer::AllowOnce).await,
-                (None, None) => Ok(()),
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match (website, call) {
+                    // The hub answers whatever waits for it.
+                    (Some(website), _) => ai.end_sign_in(website).await.map(drop),
+                    (None, Some(call)) => ai.answer(call, &Answer::AllowOnce).await,
+                    (None, None) => Ok(()),
+                }
+            },
+            |this, answer, window, cx| {
                 this.is_busy = false;
                 match answer {
                     Ok(()) => {
@@ -245,8 +245,8 @@ impl TakeOver {
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

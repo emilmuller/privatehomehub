@@ -1,8 +1,6 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
-};
+use std::{collections::HashMap, sync::Arc};
 
+use parking_lot::Mutex;
 use sqlx::{
     Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -194,12 +192,12 @@ impl<T: Clone> PerAccount<T> {
 
     /// The ones that were used since the hub started. The others cannot have changed.
     pub fn opened(&self) -> Vec<T> {
-        let places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+        let places = self.places.lock();
         places.values().filter_map(|place| place.try_read().ok()?.clone()).collect()
     }
 
     fn place(&self, user: Uuid) -> Place<T> {
-        self.places.lock().unwrap_or_else(PoisonError::into_inner).entry(user).or_default().clone()
+        self.places.lock().entry(user).or_default().clone()
     }
 }
 

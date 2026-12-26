@@ -3,13 +3,14 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 
 use http::{HeaderName, HeaderValue};
+use parking_lot::Mutex;
 use rmcp::{
     ClientHandler, ErrorData, RoleClient,
     model::{
@@ -93,7 +94,7 @@ struct Heard {
 impl Ear {
     /// Hears the questions from now on, until what this returns is dropped.
     pub fn listen(&self, to: UnboundedSender<Asked>) -> Listening {
-        let mut waiting = self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.0.waiting.lock();
         let number = waiting.last().map_or(0, |(number, _)| number + 1);
         waiting.push((number, to));
         Listening { ear: self.clone(), number }
@@ -107,7 +108,7 @@ pub struct Listening {
 
 impl Drop for Listening {
     fn drop(&mut self) {
-        let mut waiting = self.ear.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.ear.0.waiting.lock();
         waiting.retain(|(number, _)| *number != self.number);
     }
 }
@@ -130,7 +131,7 @@ impl ClientHandler for Ear {
     ) -> Result<ElicitResult, ErrorData> {
         let nobody = || ErrorData::invalid_request("nobody is there to answer", None);
         let to = {
-            let waiting = self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let waiting = self.0.waiting.lock();
             waiting.last().map(|(_, to)| to.clone())
         };
         let (answer, answered) = oneshot::channel();

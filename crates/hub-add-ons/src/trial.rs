@@ -2,11 +2,7 @@
 //!
 //! Only the person who tries it sees the copy, and only through the page. It is there until they are done with it.
 
-use std::{
-    collections::HashMap,
-    sync::{Mutex, PoisonError},
-    time::Duration,
-};
+use std::{collections::HashMap, time::Duration};
 
 use hub_home::{Asking, Home, PrivateHome};
 use hub_protocol::{
@@ -14,6 +10,7 @@ use hub_protocol::{
     add_ons::{Package, Trial},
 };
 use jiff_sqlx::Timestamp as SqlTimestamp;
+use parking_lot::Mutex;
 use sqlx::{AssertSqlSafe, FromRow, types::Json};
 use uuid::Uuid;
 
@@ -32,17 +29,17 @@ pub struct Trials(Mutex<HashMap<(Uuid, Uuid), (Audience, Home)>>);
 
 impl Trials {
     fn put(&self, user: Uuid, screen: Uuid, copy: (Audience, Home)) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert((user, screen), copy);
+        self.0.lock().insert((user, screen), copy);
     }
 
     fn take(&self, user: Uuid, screen: Uuid) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&(user, screen));
+        self.0.lock().remove(&(user, screen));
     }
 }
 
 impl hub_screens::Trials for Trials {
     fn copy(&self, asking: Asking, screen: Uuid) -> Option<(Audience, Home)> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&(asking.user, screen)).cloned()
+        self.0.lock().get(&(asking.user, screen)).cloned()
     }
 }
 

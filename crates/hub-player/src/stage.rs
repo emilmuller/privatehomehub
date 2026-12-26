@@ -3,14 +3,15 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     ops::Range,
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock},
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
 use hub_media::{Film, Shot};
 use hub_sound::Frame;
+use parking_lot::{Condvar, Mutex, MutexGuard};
 
-use crate::{Status, lines::Lines, player::lock};
+use crate::{Status, lines::Lines};
 
 /// How much memory pictures may take that wait to be shown.
 const ROOM: usize = 200 << 20;
@@ -183,7 +184,7 @@ fn key(at: f64) -> u64 {
 
 impl Stage {
     pub fn state(&self) -> MutexGuard<'_, State> {
-        lock(&self.state)
+        self.state.lock()
     }
 
     pub fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
@@ -193,8 +194,8 @@ impl Stage {
     }
 
     /// Waits until something changes, but not for long.
-    pub fn wait<'a>(&self, state: MutexGuard<'a, State>, most: Duration) -> MutexGuard<'a, State> {
-        self.changed.wait_timeout(state, most).unwrap_or_else(|broken| broken.into_inner()).0
+    pub fn wait(&self, state: &mut MutexGuard<'_, State>, most: Duration) {
+        self.changed.wait_for(state, most);
     }
 
     pub fn film(&self) -> Option<&Film> {
@@ -303,7 +304,7 @@ impl Stage {
                 state.parts.insert(part, Progress { until: f64::MIN, done: false });
                 return Some(Job { part, take: state.take, from: now });
             }
-            state = self.wait(state, Duration::from_millis(100));
+            self.wait(&mut state, Duration::from_millis(100));
         }
     }
 
@@ -338,7 +339,7 @@ impl Stage {
         }
         self.changed.notify_all();
         while last > state.now() + state.ahead(film) {
-            state = self.wait(state, Duration::from_millis(100));
+            self.wait(&mut state, Duration::from_millis(100));
             if !is_wanted(&state) {
                 return false;
             }
@@ -390,7 +391,7 @@ impl Stage {
             }
             let next = state.shots.range(key(now) + 1..).next().map(|(at, _)| Duration::from_micros(at - key(now)));
             let wait = next.filter(|_| state.runs()).unwrap_or(Duration::from_millis(50));
-            state = self.wait(state, wait.min(Duration::from_millis(50)));
+            self.wait(&mut state, wait.min(Duration::from_millis(50)));
         }
     }
 }

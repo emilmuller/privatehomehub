@@ -7,7 +7,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, Loaded, audiences, can_undo, failure, on_change, online, seen_by, seen_by_icon, visible_to};
+use hub_app::{Account, AskHub, Loaded, audiences, can_undo, failure, on_change, seen_by, seen_by_icon, visible_to};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -117,20 +117,16 @@ impl Instructions {
         cx: &mut Context<Self>,
     ) {
         (self.is_busy, self.trouble) = (true, None);
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_busy = false;
-                match answer {
-                    Ok(value) => {
-                        this.writing = None;
-                        then(value, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.is_busy = false;
+            match answer {
+                Ok(value) => {
+                    this.writing = None;
+                    then(value, cx);
                 }
-                cx.notify();
-            });
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

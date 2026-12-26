@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, WeakEntity, Window, div, px};
 use hub_app::{
-    Account, Loaded, failure, online,
+    Account, AskHub, Loaded, failure,
     words::{day, explain},
 };
 use hub_client::{
@@ -76,13 +76,9 @@ impl Emergency {
 
     fn tell(&mut self, call: impl Future<Output = Result<(), Error>> + Send + 'static, cx: &mut Context<Self>) {
         self.trouble = None;
-        let call = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(call, |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -275,10 +271,10 @@ impl Add {
         let Some((person, _)) = self.others.get(self.person) else { return };
         (self.busy, self.trouble) = (true, None);
         let (session, person, days) = (Account::session(cx), *person, WAITING_DAYS[self.days]);
-        let call = online(cx, async move { session.choose_emergency_contact(person, days).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move { session.choose_emergency_contact(person, days).await },
+            |this, answer, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(()) => {
@@ -288,8 +284,8 @@ impl Add {
                     Err(error) => this.trouble = Some(explain(&error)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }
