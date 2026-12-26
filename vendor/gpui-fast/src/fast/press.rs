@@ -19,13 +19,13 @@
 //!   and the retained subtrees around it ([`ActiveRedraw`]), as a hover style
 //!   does. Other elements redraw nothing.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use smallvec::SmallVec;
 
 use crate::{
-    App, DispatchPhase, EntityId, GlobalElementId, Hitbox, HoverListenerMode, Interactivity,
-    MouseDownEvent, MouseUpEvent, Window,
+    App, Bounds, DispatchPhase, EntityId, GlobalElementId, Hitbox, HoverListenerMode,
+    Interactivity, MouseDownEvent, MouseUpEvent, Pixels, Window,
 };
 
 /// What a change of an element's pressed state redraws: its view and the
@@ -37,8 +37,9 @@ pub(crate) struct ActiveRedraw(Option<Rc<(EntityId, SmallVec<[GlobalElementId; 2
 impl ActiveRedraw {
     /// What a change of the pressed state of the element being painted redraws.
     pub(crate) fn new(interactivity: &Interactivity, window: &Window) -> Self {
-        let styled =
-            interactivity.active_style.is_some() || interactivity.group_active_style.is_some();
+        // What has looks gets them without its view being built, see `hover_look`.
+        let styled = !interactivity.is_look
+            && (interactivity.active_style.is_some() || interactivity.group_active_style.is_some());
         Self(styled.then(|| {
             Rc::new((
                 window.current_view(),
@@ -82,4 +83,27 @@ pub(crate) fn resync_hover_on_release(
             update_hover(is_hovered, window, cx);
         }
     });
+}
+
+/// The element whose click listeners ran last, with the mouse or the keyboard.
+#[derive(Clone, Copy, Debug)]
+pub struct Clicked {
+    /// Where the element was in the window.
+    pub bounds: Bounds<Pixels>,
+    /// When it was clicked.
+    pub at: Instant,
+}
+
+impl Window {
+    /// What was clicked last. What opens because of a click can tell from it where it came from.
+    pub fn last_clicked(&self) -> Option<Clicked> {
+        self.fast_clicked
+    }
+
+    pub(crate) fn note_click(&mut self, bounds: Bounds<Pixels>) {
+        self.fast_clicked = Some(Clicked {
+            bounds,
+            at: Instant::now(),
+        });
+    }
 }
