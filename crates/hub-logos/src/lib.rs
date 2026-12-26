@@ -23,6 +23,7 @@ use hub_internet::{
 };
 use n0_dns_resolver::DnsResolver;
 
+use draw::Drawn;
 pub use draw::Print;
 pub use whose::is_company;
 
@@ -78,7 +79,7 @@ impl Logos {
             return Ok(None);
         }
         if let Some(address) = self.for_mail(site).await
-            && let Ok(Some(logo)) = self.picture(&address).await
+            && let Ok(Some((logo, _))) = self.picture(&address).await
         {
             return Ok(Some(logo));
         }
@@ -130,22 +131,27 @@ impl Logos {
             }
         }
         links.extend(page::usual(&end));
+        let mut small = None;
         for address in page::best_first(links).into_iter().take(TRIES) {
             match self.picture(&address).await {
-                Ok(Some(logo)) => return Ok(Some(logo)),
+                Ok(Some((logo, true))) => return Ok(Some(logo)),
+                Ok(Some((logo, false))) => {
+                    small.get_or_insert(logo);
+                }
                 Ok(None) => {}
                 Err(error) => tracing::debug!("A picture of a website did not arrive: {error}"),
             }
         }
-        Ok(None)
+        Ok(small)
     }
 
-    /// Nothing if it is no logo that anybody would recognize.
-    async fn picture(&self, address: &str) -> Result<Option<Logo>, Problem> {
+    /// With whether it is sharp. Nothing if it is no logo that anybody would recognize.
+    async fn picture(&self, address: &str) -> Result<Option<(Logo, bool)>, Problem> {
         let kinds = HeaderValue::from_static("image/svg+xml,image/webp,image/png,image/*;q=0.9,*/*;q=0.1");
         let (body, end) = self.get(address, kinds, MOST_PICTURE).await?;
         let drawn = tokio::task::spawn_blocking(move || draw::draw(&body)).await.ok().flatten();
-        Ok(drawn.map(|(picture, print)| Logo { picture, from: self.site_of(&end), print }))
+        Ok(drawn
+            .map(|Drawn { png, print, is_sharp }| (Logo { picture: png, from: self.site_of(&end), print }, is_sharp)))
     }
 
     fn site_of(&self, address: &Url) -> String {

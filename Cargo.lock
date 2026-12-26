@@ -10451,6 +10451,7 @@ dependencies = [
  "hub-postgres",
  "hub-protocol",
  "hub-search",
+ "hub-vault",
  "hub-web",
  "hub-words",
  "jiff 1.1.1",

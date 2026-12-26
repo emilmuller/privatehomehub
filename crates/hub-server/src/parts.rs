@@ -368,7 +368,11 @@ impl App {
                     Arc::new(agents.clone()),
                     Arc::new(mail.clone()),
                     Arc::new(files.clone()),
-                    Arc::new(hub_wiki::Edited { wikis: wikis.clone(), family: databases.home.clone() }),
+                    Arc::new(hub_wiki::Edited {
+                        wikis: wikis.clone(),
+                        family: databases.home.clone(),
+                        vault: databases.vault.clone(),
+                    }),
                     Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
                     Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
                     Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),

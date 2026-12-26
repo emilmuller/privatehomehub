@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 /// Pixels along each side of the largest one. Nobody sees a logo larger than that.
 const SIDE: u32 = 192;
 /// Anything smaller is a blur where people look at it.
-const SMALLEST: u32 = 48;
+const SMALLEST: u32 = 24;
+/// Sharp in a list from this size on. A smaller one is only for companies that have nothing better.
+const SHARP: u32 = 48;
 /// A drawing with more in it than this is no logo, in bytes.
 const MOST_DRAWING: usize = 1 << 20;
 /// How much of the square something without a background of its own takes.
@@ -75,9 +77,19 @@ impl Print {
     }
 }
 
-/// The logo as a PNG, or nothing if this is no picture, too small, too wide, or empty.
-pub fn draw(content: &[u8]) -> Option<(Vec<u8>, Print)> {
+/// A logo as it is shown.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Drawn {
+    pub png: Vec<u8>,
+    pub print: Print,
+    pub is_sharp: bool,
+}
+
+/// Nothing if this is no picture, too small, too wide, or empty.
+pub fn draw(content: &[u8]) -> Option<Drawn> {
     let picture = if is_drawing(content) { drawing(content)? } else { hub_media::open(content).ok()?.into_rgba8() };
+    let (_, _, width, height) = there(&picture)?;
+    let is_sharp = width.max(height) >= SHARP;
     let logo = square(picture)?;
     let print = Print::of(&logo);
     if print.is_empty() {
@@ -85,7 +97,7 @@ pub fn draw(content: &[u8]) -> Option<(Vec<u8>, Print)> {
     }
     let mut png = Vec::new();
     DynamicImage::from(logo).into_rgb8().write_to(&mut Cursor::new(&mut png), ImageFormat::Png).ok()?;
-    Some((png, print))
+    Some(Drawn { png, print, is_sharp })
 }
 
 fn is_drawing(content: &[u8]) -> bool {
@@ -181,7 +193,7 @@ mod tests {
     }
 
     fn drawn(inside: &str) -> RgbaImage {
-        image::load_from_memory(&draw(&svg(inside)).unwrap().0).unwrap().into_rgba8()
+        image::load_from_memory(&draw(&svg(inside)).unwrap().png).unwrap().into_rgba8()
     }
 
     #[test]
@@ -208,15 +220,18 @@ mod tests {
         ] {
             assert_eq!(draw(&nothing), None);
         }
-        let mut small = Vec::new();
-        let dot = RgbaImage::from_fn(16, 16, |x, _| Rgba([(x * 15) as u8, 0, 0, 255]));
-        dot.write_to(&mut Cursor::new(&mut small), ImageFormat::Png).unwrap();
-        assert_eq!(draw(&small), None);
+        let icon = |side: u32| {
+            let mut icon = Vec::new();
+            let picture = RgbaImage::from_fn(side, side, |x, _| Rgba([(x * 255 / side) as u8, 0, 0, 255]));
+            picture.write_to(&mut Cursor::new(&mut icon), ImageFormat::Png).unwrap();
+            draw(&icon).map(|drawn| drawn.is_sharp)
+        };
+        assert_eq!([16, 32, 64].map(icon), [None, Some(false), Some(true)]);
     }
 
     #[test]
     fn the_same_logo_is_found_again() {
-        let print = |inside: &str| draw(&svg(inside)).unwrap().1;
+        let print = |inside: &str| draw(&svg(inside)).unwrap().print;
         let one = print("<rect width='100' height='100' fill='#0a58ca'/><path d='M20 80 50 20 80 80z' fill='#fff'/>");
         let copy =
             print("<rect width='100' height='100' fill='#0b5acc'/><path d='M21 80 50 21 79 80z' fill='#fefefe'/>");
