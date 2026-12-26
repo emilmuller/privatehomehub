@@ -19,6 +19,7 @@ use hub_contacts::Contacts;
 use hub_crypto::password::PasswordServer;
 use hub_day::Days;
 use hub_facts::Facts;
+use hub_features::Features;
 use hub_files::Files;
 use hub_front::Fronts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
@@ -68,6 +69,7 @@ pub struct App {
     pub connections: Connections,
     pub contacts: Contacts,
     pub facts: Facts,
+    pub features: Features,
     pub history: History,
     pub screens: Screens,
     pub agents: Agents,
@@ -179,6 +181,7 @@ pub fn router(app: &App) -> Router {
         .with_state(app.clone());
     let small_requests = own
         .merge(hub_contacts::router(gate.clone(), app.contacts.clone()))
+        .merge(hub_features::router(gate.clone(), app.features.clone()))
         .merge(hub_facts::router(gate.clone(), app.facts.clone()))
         .merge(hub_changes::router(gate.clone(), app.history.clone()))
         .merge(hub_weather::router(

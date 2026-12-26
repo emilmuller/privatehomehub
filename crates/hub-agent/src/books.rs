@@ -12,9 +12,11 @@ use hub_protocol::{
     ai::{
         AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
         computer::{FileChange, Picture, Rules},
+        handling::CameFrom,
         record::{Kept, Record},
     },
     screens::Keep,
+    wiki::Topic,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -212,6 +214,11 @@ pub struct Talk {
     pub written_on: Option<Uuid>,
     /// The tools that its task needed the last times.
     pub used: Vec<String>,
+    /// Where something came in that it is about, see [`crate::handling`].
+    pub source: Option<Topic>,
+    /// Something from outside is the reason for it, such as a mail, also if it only goes on with what such a conversation
+    /// began. Then the AI may do less without a yes, see [`crate::tools`].
+    pub from_outside: bool,
 }
 
 impl Talk {
@@ -248,6 +255,8 @@ struct TalkRow {
     asks_first: bool,
     about: Vec<String>,
     used: Vec<String>,
+    source: Option<Json<Topic>>,
+    from_outside: bool,
 }
 
 impl From<TalkRow> for Talk {
@@ -278,6 +287,8 @@ impl From<TalkRow> for Talk {
             is_in_a_folder,
             written_on: row.written_on,
             used: row.used,
+            source: row.source.map(|source| source.0),
+            from_outside: row.from_outside,
         }
     }
 }
@@ -448,6 +459,7 @@ struct NotificationRow {
     text: String,
     urgent: bool,
     repeats: bool,
+    about: Option<Json<CameFrom>>,
     read: bool,
     created_at: SqlTimestamp,
 }
@@ -460,6 +472,7 @@ impl From<NotificationRow> for Notification {
             text: row.text,
             urgent: row.urgent,
             repeats: row.repeats,
+            about: row.about.map(|about| about.0),
             conversation: row.conversation_id,
             created_at: row.created_at.to_jiff(),
             read: row.read,
@@ -498,7 +511,7 @@ pub async fn mark(connection: &mut PgConnection, id: Uuid, secrecy: &Secrecy) ->
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
 const TALKS: &str = "select c.*, p.computer, s.id as task, coalesce(s.asks_first, false) as asks_first,
-        coalesce(s.about, '{}') as about,
+        coalesce(s.about, '{}') as about, s.source,
         case when c.state = 'waiting' then (
             select coalesce(a.waits_for->>'question', a.waits_for->>'summary', a.waits_for->>'what')
             from calls a where a.conversation_id = c.id and a.state = 'waiting' and a.answer is null
@@ -556,7 +569,7 @@ impl Books {
     /// The latest ones. Of all the times that a task did its work, only those that have something to say.
     pub async fn talks(&self) -> Result<Vec<Talk>> {
         let query = format!(
-            "{TALKS} where c.schedule_id is null or c.state <> 'idle'
+            "{TALKS} where c.schedule_id is null and s.source is null or c.state <> 'idle'
                  or exists (select from notifications n where n.conversation_id = c.id)
              order by c.updated_at desc limit 2000"
         );
@@ -596,8 +609,9 @@ impl Books {
         secrecy: &Secrecy,
     ) -> Result<Talk> {
         let id = sqlx::query_scalar(
-            "insert into conversations (kind, parent_id, title, model, project_id, private, groups)
-             values ($1, $2, $3, $4, $5, $6, $7) returning id",
+            "insert into conversations (kind, parent_id, title, model, project_id, private, groups, from_outside)
+             values ($1, $2, $3, $4, $5, $6, $7, exists (select from conversations where id = $2 and from_outside))
+             returning id",
         )
         .bind(word(kind))
         .bind(parent.map(|parent| parent.shown.id))
@@ -1072,13 +1086,14 @@ impl Books {
     pub async fn notify(
         &self,
         talk: Option<Uuid>,
+        about: Option<CameFrom>,
         title: &str,
         text: &str,
         urgent: bool,
         repeats: bool,
     ) -> Result<Notification> {
         let row: NotificationRow = sqlx::query_as(
-            "insert into notifications (conversation_id, title, text, urgent, repeats) values ($1, $2, $3, $4, $5)
+            "insert into notifications (conversation_id, title, text, urgent, repeats, about) values ($1, $2, $3, $4, $5, $6)
              returning *, false as read",
         )
         .bind(talk)
@@ -1086,6 +1101,7 @@ impl Books {
         .bind(text)
         .bind(urgent)
         .bind(repeats)
+        .bind(about.map(Json))
         .fetch_one(&self.pool)
         .await?;
         Ok(row.into())

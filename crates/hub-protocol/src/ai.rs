@@ -5,6 +5,7 @@
 pub mod browser;
 pub mod computer;
 pub mod computers;
+pub mod handling;
 pub mod page;
 pub mod record;
 
@@ -1387,6 +1388,9 @@ pub struct Notification {
     /// It only says that there is something in the conversation, such as an answer. Whoever sees that needs nothing else.
     #[serde(default)]
     pub repeats: bool,
+    /// What came in that it is about, such as an email. Whoever wants to know more opens that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<handling::CameFrom>,
     pub created_at: Timestamp,
     pub read: bool,
 }
@@ -1516,6 +1520,8 @@ pub enum AiEvent {
         model: Option<String>,
     },
     SchedulesChanged,
+    /// Something came in that the assistant handles, or it has done something about it, see [`handling`].
+    HandlingChanged,
     IdeasChanged,
     SkillsChanged,
     /// What this person has of a project is different, such as its folder. What everybody has of it is a topic of

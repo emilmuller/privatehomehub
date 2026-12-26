@@ -17,6 +17,7 @@ mod detail;
 mod element;
 mod elsewhere;
 mod event;
+mod feature;
 mod find;
 mod house;
 mod hub;
@@ -46,6 +47,7 @@ pub mod screen;
 mod script;
 pub mod served;
 mod skill;
+mod stranger;
 mod suggest;
 mod toolbox;
 mod web;
@@ -66,7 +68,7 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
+pub use toolbox::{BROWSER, DATA, DESIGN, FEATURES, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
 pub use words::Words;
 
 use served::Kit;
@@ -90,6 +92,7 @@ use hub_protocol::{
     connectors::Form,
     screens::Look,
 };
+use hub_words::{capital, listed};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -98,9 +101,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor, lock},
     books::{Extras, Origin, Talk},
-    deeds,
-    groups::listed,
-    hidden,
+    deeds, hidden,
     previews::Planned,
     saved::{self, Told},
     secrecy::Secrecy,
@@ -155,6 +156,12 @@ impl Work {
     /// Whether it contains something that not everyone at home may know.
     pub fn is_private(&self) -> bool {
         !lock(&self.secrecy).is_open()
+    }
+
+    /// Whether nothing from here may leave the house without a yes. What everyone at home knows is no business of a
+    /// stranger either, who could have talked the AI into passing it on.
+    pub fn keeps_to_itself(&self) -> bool {
+        self.is_private() || self.talk.from_outside
     }
 
     /// Whether it contains something that is only for whoever it works for.
@@ -579,6 +586,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<page::WritePage>(),
         hidden::<detail::SaveDetail>(),
         hidden::<left_out::LeaveOut>(),
+        hidden::<feature::RequestFeature>(),
         hidden::<skill::SaveSkill>(),
         hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
@@ -699,6 +707,7 @@ const IN_A_FOLDER: &[&str] = &[
     <page::WritePage as Job>::NAME,
     <project::SaveProject as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
+    <feature::RequestFeature as Job>::NAME,
     <ask::Notify as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
@@ -707,12 +716,14 @@ const IN_A_FOLDER: &[&str] = &[
 
 /// What the AI may always do for an idea of its own besides reading. Nobody has asked for it, so everything else is up to
 /// [`Job::UNASKED`], and to how much of that people want.
-const FOR_IDEAS: &[&str] = &[SUGGEST, REPORT, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
+const FOR_IDEAS: &[&str] =
+    &[SUGGEST, REPORT, REQUEST_FEATURE, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
 
 /// What is no change that people want to read about afterwards.
 const NO_DEEDS: &[&str] = &[
     SUGGEST,
     REPORT,
+    REQUEST_FEATURE,
     <memory::Remember as Job>::NAME,
     <script::RunScript as Job>::NAME,
     <ask::Notify as Job>::NAME,
@@ -755,6 +766,7 @@ pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
 pub const REPORT: &str = <suggest::Report as Job>::NAME;
+pub const REQUEST_FEATURE: &str = <feature::RequestFeature as Job>::NAME;
 
 /// The permission to write where everybody at home can read.
 pub const WRITE_HOME: &str = "home:write";
@@ -863,6 +875,9 @@ fn is_helper(talk: &Talk) -> bool {
 
 /// What somebody allowed for good, in their words. The keys are made where the permission is asked for.
 pub fn about_permission(key: &str) -> String {
+    if let Some(key) = stranger::permission_for(key) {
+        return format!("Automatic handling: {}", about_permission(key));
+    }
     if let Some(words) = hub_screens::about_permission(key) {
         return words.into();
     }
@@ -901,20 +916,20 @@ const TO_PEOPLE: &[&str] = &[
     <message::SendMessage as Job>::NAME,
 ];
 
+/// The permission that this call needs, whether anybody has given it or not.
+pub async fn permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
+    let asks = tool.permission(work, input).await?;
+    if work.talk.from_outside { stranger::permission(tool, work, input, asks).await } else { Ok(asks) }
+}
+
 /// The permission still needed for this call, if any.
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
-    let Some(request) = tool.permission(work, input).await? else { return Ok(None) };
+    let Some(request) = permission(tool, work, input).await? else { return Ok(None) };
     if work.talk.asks_first && TO_PEOPLE.contains(&tool.name()) {
         // They want to see each one, so nothing that was allowed before counts, and nothing can be allowed for later.
         return Ok(Some(Request { keys: vec![], can_always: false, always: None, ..request }));
     }
     still_asks(work, request).await
-}
-
-/// Starts a text with a capital, for where it stands on its own.
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }
 
 /// The same request, unless everything that it asks for was allowed before.
@@ -1101,6 +1116,7 @@ mod tests {
         "change_files",
         "arrange_photos",
         "remember",
+        "request_feature",
         "write_page",
         "save_skill",
         "show",

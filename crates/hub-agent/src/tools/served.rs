@@ -231,16 +231,20 @@ impl Served {
     async fn asks(&self, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
         let Offered { id, name, .. } = &*self.connector;
         let key = format!("connector:{id}:{}:{}", self.tool.mark, self.tool.name);
-        if self.tool.right != Right::Allow && !work.account.books.is_allowed(work.talk.shown.id, &key, false).await? {
-            return Ok(Some(Request {
-                keys: vec![key],
-                question: format!("{} in {name}?", self.tool.title),
-                details: self.details(work, input),
-                can_always: true,
-                always: Some(format!("“{}” in {name}. You can change this in Settings › Connectors", self.tool.title)),
-            }));
+        let tells = format!("connector:{id}:tells:{name}");
+        let from_outside = work.talk.from_outside;
+        let tells_more = (from_outside || self.knows_more(work)) && !self.is_theirs(work, input).await?;
+        if from_outside && self.changes() {
+            // What they allowed for their own wishes doesn't count for those of a stranger, see `stranger`.
+            let keys = std::iter::once(key).chain(tells_more.then_some(tells)).collect();
+            let always = Some(format!("“{}” in {name}", self.tool.title));
+            return Ok(Some(self.request(work, input, keys, always)));
         }
-        if !self.knows_more(work) || self.is_theirs(work, input).await? {
+        if self.tool.right != Right::Allow && !work.account.books.is_allowed(work.talk.shown.id, &key, false).await? {
+            let always = format!("“{}” in {name}. You can change this in Settings › Connectors", self.tool.title);
+            return Ok(Some(self.request(work, input, vec![key], Some(always))));
+        }
+        if !tells_more {
             return Ok(None);
         }
         let details = self.details(work, input);
@@ -258,12 +262,22 @@ impl Served {
             }
         };
         Ok((!is_wanted).then(|| Request {
-            keys: vec![format!("connector:{id}:tells:{name}")],
+            keys: vec![tells],
             question: format!("Send this to {name}?"),
             details,
             can_always: true,
             always: None,
         }))
+    }
+
+    fn request(&self, work: &Work, input: &Value, keys: Vec<String>, always: Option<String>) -> Request {
+        Request {
+            keys,
+            question: format!("{} in {}?", self.tool.title, self.connector.name),
+            details: self.details(work, input),
+            can_always: true,
+            always,
+        }
     }
 
     async fn call(&self, work: &Work, input: &Value) -> Result<Output, Failure> {
@@ -373,7 +387,9 @@ impl Tool for Served {
     }
 
     fn allow_always(&self, work: &Work) -> Result<bool, Failure> {
-        let Some(who) = who(&work.account).filter(|_| self.tool.right != Right::Allow) else { return Ok(false) };
+        // For what comes in by itself it is a permission of its own.
+        let is_new = self.tool.right != Right::Allow && !work.talk.from_outside;
+        let Some(who) = who(&work.account).filter(|_| is_new) else { return Ok(false) };
         work.account.hub.connectors.allow(who, self.connector.id, &self.tool.name)?;
         Ok(true)
     }

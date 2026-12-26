@@ -2,12 +2,13 @@
 
 use std::f64::consts::{PI, TAU};
 
+use hub_words::listed;
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date};
 
 use crate::{
     Body, Kind, Moment, Place, SkyEvent, Target, half_width,
     night::{Night, Step, noon},
-    words::{clock, hint, list},
+    words::{clock, hint},
 };
 
 pub fn between(from: Date, to: Date, place: &Place) -> Vec<SkyEvent> {
@@ -98,7 +99,7 @@ fn with_the_moon(nights: &[Night], place: &Place) -> Vec<SkyEvent> {
         let words =
             if planets.len() == 1 { gap(seen.apart).to_owned() } else { "All of them close together".to_owned() };
         let shows = [Body::Moon].into_iter().chain(planets.iter().copied()).map(Target::Body).collect();
-        event(format!("Moon near {}", list(&names)), planets.len() > 1, &seen, words, shows, place)
+        event(format!("Moon near {}", listed(&names)), planets.len() > 1, &seen, words, shows, place)
     });
     events.collect()
 }

@@ -11,6 +11,7 @@ gpui-kit.workspace = true
 hub-client.workspace = true
 hub-astronomy.workspace = true
 hub-ui.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 
 [lints]

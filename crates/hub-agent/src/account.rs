@@ -14,6 +14,7 @@ use hub_protocol::{
         AiEvent, AiUse, AutonomySettings, Conversation, ConversationKind, Draft, Queued,
         computer::{CommandState, RunningCommand},
         computers::Step,
+        handling::CameFrom,
     },
     changes::CHANGES,
 };
@@ -30,7 +31,7 @@ use crate::{
     clock,
     computers::Computers,
     groups::{Group, Groups},
-    happenings, initiative, minutes,
+    handling, happenings, initiative, minutes,
     own::Own,
     recorder::Running,
     settings::Wishes,
@@ -84,6 +85,8 @@ pub struct Account {
     pub schedules_changed: Notify,
     /// Something is written down that a conversation may wait for.
     pub something_happened: Notify,
+    /// Something came in that the AI handles, or it is done with something.
+    pub something_arrived: Notify,
     /// Held while it looks for something to do that nobody has asked for.
     pub looking_around: tokio::sync::Mutex<()>,
     /// What this person has chosen, as it is in the books.
@@ -148,6 +151,7 @@ impl Account {
             own,
             schedules_changed: Notify::new(),
             something_happened: Notify::new(),
+            something_arrived: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
             autonomy: RwLock::default(),
             events: broadcast::channel(1024).0,
@@ -164,6 +168,7 @@ impl Account {
         lock(&account.background).extend([
             tokio::spawn(timer::run(account.clone(), news)),
             tokio::spawn(happenings::run(account.clone())),
+            tokio::spawn(handling::run(account.clone())),
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
@@ -179,6 +184,16 @@ impl Account {
             protocol::Audience::Private => Ok(self.private.clone()),
             protocol::Audience::Circle(id) => self.groups.open(id).await,
         }
+    }
+
+    /// The name of the person it works for.
+    pub async fn whom(&self) -> Result<String, HomeError> {
+        let person = match &self.works_for {
+            WorksFor::Person { person, .. } => self.home.home.person(*person).await?,
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
+        };
+        let name = person.map(|person| person.name).filter(|name| !name.trim().is_empty());
+        Ok(name.unwrap_or_else(|| "the person".into()))
     }
 
     /// Lets the apps show again what was changed, for what is not in the databases of the home. Those say it themselves.
@@ -314,17 +329,30 @@ impl Account {
 
     /// Tells the person something that they find nowhere else.
     pub async fn notify(&self, conversation: Option<Uuid>, title: &str, text: &str, urgent: bool) -> sqlx::Result<()> {
-        self.tell(conversation, title, text, urgent, false).await
+        self.tell(conversation, None, title, text, urgent, false).await
+    }
+
+    /// Tells the person about something that came in.
+    pub async fn notify_about(
+        &self,
+        conversation: Option<Uuid>,
+        about: CameFrom,
+        title: &str,
+        text: &str,
+        urgent: bool,
+    ) -> sqlx::Result<()> {
+        self.tell(conversation, Some(about), title, text, urgent, false).await
     }
 
     /// Tells the person that there is something new in a conversation, such as an answer.
     pub async fn point_to(&self, conversation: Uuid, title: &str, text: &str, urgent: bool) -> sqlx::Result<()> {
-        self.tell(Some(conversation), title, text, urgent, true).await
+        self.tell(Some(conversation), None, title, text, urgent, true).await
     }
 
     async fn tell(
         &self,
         conversation: Option<Uuid>,
+        about: Option<CameFrom>,
         title: &str,
         text: &str,
         urgent: bool,
@@ -347,7 +375,7 @@ impl Account {
             }),
             None => None,
         };
-        let notification = self.books.notify(conversation, title, text, urgent, repeats).await?;
+        let notification = self.books.notify(conversation, about, title, text, urgent, repeats).await?;
         self.emit(AiEvent::Notification { notification });
         Ok(())
     }
@@ -369,7 +397,7 @@ impl Account {
             Vec::new()
         });
         for account in accounts {
-            let notification = account.books.notify(None, title, text, urgent, false).await?;
+            let notification = account.books.notify(None, None, title, text, urgent, false).await?;
             account.emit(AiEvent::Notification { notification });
         }
         Ok(())
