@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{AnyWindowHandle, App, Keystroke};
 use hub_app::say_here;
+use hub_ui::{go_back as step_back, is_menu_open};
 use wasm_bindgen::prelude::*;
 use web_sys::window;
 
@@ -47,13 +48,14 @@ fn step() {
     }
 }
 
-/// Closes a menu or a dialog, or else the window in front. Says whether there was anything.
+/// Closes a menu, goes one step back in the window in front, or closes that. Says whether there was anything.
 fn go_back(page: AnyWindowHandle, cx: &mut App) -> bool {
     let further = |cx: &App| cx.windows().into_iter().rfind(|window| *window != page);
     let front = cx.active_window().filter(|window| *window != page).or_else(|| further(cx)).unwrap_or(page);
     let escape = Keystroke { key: "escape".into(), ..Keystroke::default() };
     let closed = front.update(cx, |_, window, cx| {
-        let is_taken = window.dispatch_keystroke(escape, cx);
+        // A menu has a use for Escape, and what is below it stays until that is closed.
+        let is_taken = (!is_menu_open(window, cx) && step_back(window, cx)) || window.dispatch_keystroke(escape, cx);
         if !is_taken && front != page {
             window.remove_window();
         }

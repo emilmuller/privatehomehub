@@ -1,10 +1,6 @@
 //! One photo, as large as the window. It grows out of its place on the wall and goes back there.
 
-use std::{
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
@@ -1237,7 +1233,7 @@ impl Viewer {
         if !self.alone {
             sees.push(tool("apart", Icon::Apart, "Open in new window", |this, _, cx| this.go_apart(cx)));
         }
-        let back = (!self.alone).then(|| tool("close", Icon::Back, "Back", |this, _, cx| this.close(cx)));
+        let back = (!self.alone).then(|| tool("close", Icon::Back, "Back", |this, _, cx| this.close(cx)).leads_back());
         let group = |tools: Vec<Button>| {
             let tools = tools.into_iter().fold(Tools::new(), |all, tool| all.tool(tool));
             div().relative().flex_none().child(tools)

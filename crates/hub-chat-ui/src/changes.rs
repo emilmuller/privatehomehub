@@ -1,6 +1,6 @@
 //! What the AI did to files on one of the person's computers: which lines are new and which are gone, and the way back.
 
-use std::{collections::HashSet};
+use std::collections::HashSet;
 
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;

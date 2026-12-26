@@ -8,9 +8,7 @@ mod settings;
 use std::{path::Path, sync::Arc};
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
-use hub_app::{
-    Account, ask_folder, folder, is_test_copy, keep, online, online_at_quit, own_folder, stay_awake,
-};
+use hub_app::{Account, ask_folder, folder, is_test_copy, keep, online, online_at_quit, own_folder, stay_awake};
 use hub_client::protocol::ai::{Computer, Freedom, computers::Ask};
 use hub_local::{Calls, Folders, History, Pages, Python, Runner};
 pub use hub_local::{CodeEditor, code_editor, names};

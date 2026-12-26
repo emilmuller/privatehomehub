@@ -302,7 +302,8 @@ pub(crate) fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 fn entries_of(folder: &Path) -> std::io::Result<Vec<(PathBuf, FileType)>> {
-    let entries = std::fs::read_dir(folder)?.map(|entry| entry.and_then(|entry| Ok((entry.path(), entry.file_type()?))));
+    let entries =
+        std::fs::read_dir(folder)?.map(|entry| entry.and_then(|entry| Ok((entry.path(), entry.file_type()?))));
     entries.collect()
 }
 

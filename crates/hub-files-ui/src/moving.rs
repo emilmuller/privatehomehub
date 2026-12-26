@@ -1,9 +1,6 @@
 //! Photos that move. Only one of them does at a time.
 
-use std::{
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{Context, RenderImage, Task};
 use hub_app::{Account, online};

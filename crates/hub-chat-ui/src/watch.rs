@@ -19,7 +19,6 @@ use hub_ui::{
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-
 /// The browser needs a moment until it is open.
 const AGAIN: Duration = Duration::from_millis(400);
 /// How long people see where the assistant has pressed.

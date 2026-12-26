@@ -23,10 +23,7 @@ use hub_ui::{
 use hub_views::conversations::{programs_in_short, system_name};
 use uuid::Uuid;
 
-use crate::{
-    assistant::Assistant,
-    hands, this_computer,
-};
+use crate::{assistant::Assistant, hands, this_computer};
 
 pub const COMPUTERS: Section =
     Section::new("ai-computers", "Computers", Icon::Laptop, |window, cx| Computers::of(window, cx).into()).setting();

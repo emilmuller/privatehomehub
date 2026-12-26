@@ -1,10 +1,8 @@
 //! Photos that go into something new, such as a post.
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 use gpui_kit::{App, Entity, RenderImage, Task};

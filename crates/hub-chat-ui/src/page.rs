@@ -3,13 +3,7 @@
 
 mod panel;
 
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    path::PathBuf,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;

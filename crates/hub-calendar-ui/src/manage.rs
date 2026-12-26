@@ -2,7 +2,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, Role, SharedString, Toggled, Window, div, px};
 use hub_app::{
-    Account, AskHub, Loaded, Offer, OtherHomes, ToShare, ask_file, ask_where_to, can_restore, failure, share, visible_to, who, words,
+    Account, AskHub, Loaded, Offer, OtherHomes, ToShare, ask_file, ask_where_to, can_restore, failure, share,
+    visible_to, who, words,
 };
 use hub_client::{
     Session,

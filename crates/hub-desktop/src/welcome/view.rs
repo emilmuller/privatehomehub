@@ -44,7 +44,7 @@ impl Welcome {
         let can_go_back = !self.before.is_empty() && !matches!(self.step, Step::Making(_));
         let back = (can_go_back && !self.busy).then(|| {
             div().absolute().top(px(14.)).left(px(14.)).child(
-                Button::icon_only("back", Icon::Back, "Back")
+                Button::back("back")
                     .kind(Kind::Subtle)
                     .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
             )
