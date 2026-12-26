@@ -469,7 +469,7 @@ pub async fn run(account: Arc<Account>, mut news: Listening) {
 async fn go_on_after_sign_in(account: &Arc<Account>, who: Who) -> anyhow::Result<()> {
     let waiting: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
         "select id, conversation_id, waits_for->>'connector' from calls
-         where state = 'waiting' and answer is null and waits_for->>'type' = 'sign_in'",
+         where state = 'waiting' and answer is null and waits_for->>'type' = 'connect'",
     )
     .fetch_all(&account.books.pool)
     .await?;

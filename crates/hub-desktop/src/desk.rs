@@ -40,7 +40,7 @@ use crate::{
     send_to,
     settings::Settings,
     single::Ask,
-    start_by_itself, wallpaper,
+    start_by_itself,
     welcome::Arrival,
 };
 
@@ -563,7 +563,6 @@ fn start_sections(cx: &mut App) {
     menus::fill(cx);
     as_apps::start(cx);
     at_taskbar::start(cx);
-    wallpaper::start(cx);
     screenshots::start(cx);
     start_by_itself::begin(cx);
 }
@@ -607,7 +606,6 @@ fn go_out(arrival: Arrival, ready: Task<()>, cx: &mut App) {
     floating::close_all(cx);
     start::close(cx);
     at_taskbar::stop(cx);
-    wallpaper::stop(matches!(arrival, Arrival::Locked(_)), cx);
     close_dialogs(cx);
     Account::leave(cx);
     let desk = cx.global_mut::<Desk>();
