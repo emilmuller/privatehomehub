@@ -7939,6 +7939,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "hub-astronomy",
+ "hub-dates",
  "hub-gpu",
  "image",
  "jiff 1.1.1",

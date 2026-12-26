@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use hub_gpu::{COLOUR, Gpu, LIGHT, Painter, Paper, Scene, wgpu};
 use pictures::Pictures;
 
-pub use heaven::{Spot, sun_over};
+pub use heaven::{Spot, sun_over, turned};
 pub use hub_astronomy::STARS;
 pub use hub_gpu::Picture;
 pub use shot::{Camera, Shot};
