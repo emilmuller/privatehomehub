@@ -100,7 +100,11 @@ fn dot(picture: &mut RgbaImage, color: Rgba) {
 }
 
 #[cfg(not(target_os = "windows"))]
+pub(crate) use elsewhere::share_taskbar_group;
+#[cfg(not(target_os = "windows"))]
 pub use elsewhere::{icon_file_changed, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
+#[cfg(target_os = "windows")]
+pub(crate) use on_windows::share_taskbar_group;
 #[cfg(target_os = "windows")]
 pub use on_windows::{icon_file_changed, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
 
@@ -118,6 +122,8 @@ mod elsewhere {
     use super::{TaskbarGroup, TaskbarMarks, TaskbarTask};
 
     pub fn set_taskbar_group(_: &TaskbarGroup, _: &Window) {}
+
+    pub(crate) fn share_taskbar_group(_: Option<isize>, _: &Window) {}
 
     pub fn set_taskbar_tasks(_: Vec<(String, Vec<TaskbarTask>)>) {}
 
@@ -200,6 +206,35 @@ mod on_windows {
         };
         if let Err(error) = set() {
             tracing::warn!(%error, "a window stays with the others on the taskbar");
+        }
+    }
+
+    /// Puts a small window in the group of the one that it belongs to, which has this number.
+    pub(crate) fn share_taskbar_group(of: Option<isize>, window: &Window) {
+        let (Some(of), Some(handle)) = (of, crate::window::native(window)) else { return };
+        let share = || -> Result<()> {
+            // SAFETY: one of them is open for as long as it is borrowed. The other one was a moment ago, and Windows says
+            // so if it is not there any more.
+            #[allow(unsafe_code)]
+            let (from, to): (IPropertyStore, IPropertyStore) =
+                unsafe { (SHGetPropertyStoreForWindow(HWND(of as *mut _))?, SHGetPropertyStoreForWindow(handle)?) };
+            // Here, too, the id comes last.
+            for key in [
+                PKEY_AppUserModel_RelaunchCommand,
+                PKEY_AppUserModel_RelaunchDisplayNameResource,
+                PKEY_AppUserModel_RelaunchIconResource,
+                PKEY_AppUserModel_ID,
+            ] {
+                // SAFETY: Windows copies what it is given during each call.
+                #[allow(unsafe_code)]
+                unsafe {
+                    to.SetValue(&raw const key, &from.GetValue(&raw const key)?)?;
+                }
+            }
+            Ok(())
+        };
+        if let Err(error) = share() {
+            tracing::warn!(%error, "a window has a button of its own on the taskbar");
         }
     }
 

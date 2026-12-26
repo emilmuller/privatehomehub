@@ -12,8 +12,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, Role, ScrollStrategy, SharedString, Toggled, UniformListScrollHandle, Window, div, px,
-    size, uniform_list,
+    MouseButton, MouseDownEvent, Pixels, Role, ScrollStrategy, SharedString, Toggled, UniformListScrollHandle, Window,
+    div, px, size, uniform_list,
 };
 use hub_app::{
     AccessChip, Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone,
@@ -33,9 +33,10 @@ use hub_client::{
 use hub_day_ui::{Today, noticed_by};
 use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Order, Picked, Scrolls,
-    StyledText, Tone, Toolbar, Tools, chosen_bar, high, list_room, list_title, main_row, menu, motion::Appears,
-    on_page, open_menu, page_width, pt, screen, screen_about, shortcut, side, smooth, with_bar,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Chosen, Edge, Field, FormGroup, Icon, Kind, ListKey, ListKeys, Notice,
+    Order, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar, empty_page, form_row, high, list_room,
+    list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width, pt, screen, screen_about, shortcut,
+    side, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -546,69 +547,70 @@ impl ContactsPage {
                 .children(self.relation(contact.id).map(|words| div().text_note(&style).child(words)))
                 .children(about),
         );
-        let born = contact.birthday.map(|day| {
+        let known = |icon: Icon, name: &'static str, words: String| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .px(px(8.))
-                .py(px(5.))
-                .child(Icon::Named("birthday").size(px(18.)).text_color(c.accent_text))
+                .px(CARD_EDGE)
+                .py(px(8.))
+                .child(icon.size(px(18.)).text_color(c.accent_text))
                 .child(
                     div()
-                        .child(div().text_caption(&style).child("Birthday"))
-                        .child(div().text_body(&style).child(day.strftime("%-d %B %Y").to_string())),
+                        .child(div().text_caption(&style).text_color(c.text_secondary).child(name))
+                        .child(div().text_body(&style).child(words)),
                 )
-        });
-        // Most contacts are in neither, so these come only with something in them.
-        let part = |title: &'static str, content: AnyElement| {
-            div().px(px(8.)).pt(px(18.)).child(div().text_strong(&style).pb(px(6.)).child(title)).child(content)
         };
+        let born = contact.birthday;
+        let born = born.map(|day| known(Icon::Named("birthday"), "Birthday", day.strftime("%-d %B %Y").to_string()));
+        let all = self.all.ready();
+        let own = all.map(|all| ways::own_lines(contact.id, &contact.name, all, cx)).unwrap_or_default();
+        let ways = FormGroup::new()
+            .title("Contact details")
+            .children(ways::lines(&contact.name, &contact.ways, cx))
+            .children(own)
+            .children(born);
+        let relation = all.map(|all| ways::relation_link(contact.id, contact.name.clone().into(), all));
+        let ways = relation.into_iter().fold(ways, FormGroup::aside);
+        let added_by = contact.added_by.filter(|by| *by != cx.global::<Account>().me.person.id);
+        let added_by = added_by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!("Added by {name}."));
+        let sees = AccessChip::new("contact-access", Named::thing(contact.id), contact.audience).plain();
+        let sees = FormGroup::new().child(form_row("Visible to", sees, cx));
+        let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
+        // Most contacts are in neither, so these come only with something in them.
         let (events, photos) = match &self.with {
-            Some((_, events, photos)) => (
-                (!events.read(cx).is_empty(cx))
-                    .then(|| part("Upcoming", div().mx(px(-12.)).child(events.clone()).into_any_element())),
-                (!photos.read(cx).is_empty()).then(|| part("Photos", photos.clone().into_any_element())),
-            ),
+            Some((_, events, photos)) => {
+                let shown = photos.clone();
+                let photos = (!photos.read(cx).is_empty()).then(|| {
+                    let title = div().px(CARD_EDGE).text_strong(&style).child("Photos");
+                    div().flex().flex_col().gap(px(8.)).child(title).child(shown)
+                });
+                ((!events.read(cx).is_empty(cx)).then(|| smooth("next").child(events.clone())), photos)
+            }
             None => (None, None),
         };
+        const GAP: Pixels = px(20.);
         div()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(GAP)
             .child(head)
-            .child(ways::lines(&contact.name, &contact.ways, cx))
-            .children(self.all.ready().and_then(|all| ways::own_lines(contact.id, &contact.name, all, cx)))
-            .children(born)
+            .child(ways)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
-            .child(who_sees(contact, cx))
-            .children(self.all.ready().map(|all| {
-                let relation = ways::relation_button(contact.id, contact.name.clone().into(), all);
-                div().flex().px(px(8.)).pt(px(10.)).child(relation)
-            }))
-            .child(smooth("upcoming").children(events))
-            .child(smooth("photos").children(photos))
+            .child(sees)
+            .child(smooth("upcoming").in_gap(GAP).children(events))
+            .child(smooth("photos").in_gap(GAP).children(photos))
     }
 
     /// An empty page says what belongs there.
     fn none_yet(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
         let import = Button::new("import-first", "Import from a file")
             .busy(self.is_importing)
             .on_click(cx.listener(|this, _, window, cx| this.import(window, cx)));
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(12.))
-            .pt(px(70.))
-            .child(Icon::Phone.size(px(40.)).text_color(style.colors.accent_text))
-            .child(div().text_subtitle(&style).child("No contacts yet"))
-            .child(div().max_w(px(430.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(
-                "Add colleagues, friends, your doctor or the school. Only you can see them until you share them. \
-                     Your phone can export its contacts as a vCard file (.vcf) that you can import here.",
-            ))
-            .child(div().flex().gap(px(8.)).child(add_button()).child(import))
+        let words = "Add colleagues, friends, your doctor or the school. Only you can see them until you share them. Your \
+                     phone can export its contacts as a vCard file (.vcf) that you can import here.";
+        empty_page(Icon::Phone, "No contacts yet", words, cx)
+            .child(div().flex().gap(px(8.)).pt(px(8.)).child(add_button()).child(import))
     }
 }
 
@@ -629,24 +631,6 @@ fn add_button() -> Button {
 
 pub fn add(window: &mut Window, cx: &mut App) {
     ways::edit(Whose::Contact(Contact::new()), window, cx);
-}
-
-/// Who can see somebody, and who added them if that was somebody else.
-fn who_sees(contact: &Contact, cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    let c = &style.colors;
-    let added_by = contact.added_by.filter(|by| *by != cx.global::<Account>().me.person.id);
-    let added_by = added_by
-        .and_then(|by| HomePeople::name(by, cx))
-        .map(|name| div().text_caption(&style).text_color(c.text_secondary).child(format!("Added by {name}")));
-    div()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .px(px(8.))
-        .py(px(5.))
-        .child(AccessChip::new("contact-access", Named::thing(contact.id), contact.audience))
-        .children(added_by)
 }
 
 /// What they are called together, such as in the title of a dialog.
@@ -753,7 +737,8 @@ impl Render for ContactsPage {
             }
             Some(all) if all.contacts.is_empty() => {
                 let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-                let page = div().max_w(px(620.)).mx_auto().p(px(24.)).children(trouble).child(self.none_yet(cx));
+                let page =
+                    div().size_full().max_w(px(620.)).mx_auto().p(px(24.)).children(trouble).child(self.none_yet(cx));
                 screen(Toolbar::new("Contacts").inner(), page, cx).into_any_element()
             }
             Some(_) => {

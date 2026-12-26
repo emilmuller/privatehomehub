@@ -12,8 +12,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Copyable, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog,
-    dialog_buttons, on_off, open_dialog, smooth,
+    ActiveStyle, Asked, Button, CARD_EDGE, Copyable, Field, Icon, Kind, LineAbove, Notice, Segmented, StyledText, Tone,
+    close_dialog, dialog_buttons, on_off, open_dialog, smooth,
 };
 
 use crate::{
@@ -320,11 +320,7 @@ impl Decide {
         fields.push(("Username".into(), made.username.clone()));
         fields.push(("Password".into(), made.password.clone()));
         let rows = fields.into_iter().enumerate().map(|(index, (label, value))| {
-            div().when(index > 0, |this| this.border_t_1().border_color(style.colors.divider)).child(Copyable::new(
-                ("copy", index),
-                label,
-                value,
-            ))
+            div().when(index > 0, |this| this.line_above(&style)).child(Copyable::new(("copy", index), label, value))
         });
         let rows: Vec<_> = rows.collect();
         let only_here = hub.starts_with("http://");
@@ -387,9 +383,9 @@ fn choice(icon: Icon, name: &str, about: &str, control: AnyElement, first: bool,
         .flex()
         .items_center()
         .gap(px(14.))
-        .px(px(14.))
-        .py(px(12.))
-        .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
+        .px(CARD_EDGE)
+        .py(px(10.))
+        .when(!first, |this| this.line_above(&style))
         .child(icon.size(px(16.)).text_color(style.colors.accent_text))
         .child(
             div()

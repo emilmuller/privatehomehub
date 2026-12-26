@@ -22,8 +22,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Choice, DetailRows, Icon, Kind, Notice, Picked, Segmented, StyledText, Tone,
-    fold_arrow, home_sign, in_order, open_one_beside, page, region, smooth,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Choice, DetailRows, Icon, Kind, LineAbove, Notice, Picked, Segmented,
+    StyledText, Tone, fold_arrow, home_sign, in_order, open_one_beside, page, region, section, smooth,
 };
 use hub_views::{
     activity::{did, is_done, name_of, sent_somewhere, sentence, status},
@@ -174,12 +174,11 @@ impl Activity {
             let rows = items.iter().enumerate();
             let rows = rows.map(|(index, item)| (item.id, self.item(item, index == 0, &zone, cx)));
             let rows: Vec<_> = rows.collect();
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(div().text_strong(&style).child(day_name(day, today)))
-                .child(Card::new().flush().child(in_order(day.to_string(), px(0.), rows)))
+            section(day_name(day, today), "", cx).child(Card::new().flush().child(in_order(
+                day.to_string(),
+                px(0.),
+                rows,
+            )))
         });
         let days: Vec<_> = days.collect();
         let more = all.next.is_some().then(|| {
@@ -273,7 +272,7 @@ impl Activity {
             .items_center()
             .gap(px(12.))
             .min_h(px(52.))
-            .px(px(14.))
+            .px(CARD_EDGE)
             .py(px(7.))
             .role(gpui_kit::Role::Button)
             .aria_expanded(is_open)
@@ -290,7 +289,7 @@ impl Activity {
         let details = is_open.then(|| self.details(item, cx));
         div()
             .id(ElementId::Uuid(id))
-            .when(!first, |this| this.border_t_1().border_color(c.divider))
+            .when(!first, |this| this.line_above(&style))
             .child(row)
             .child(smooth("details").children(details))
             .into_any_element()
@@ -336,8 +335,8 @@ impl Activity {
         let buttons: Vec<_> = chat.into_iter().chain(input).collect();
         let buttons = (!buttons.is_empty()).then(|| div().flex().gap(px(4.)).ml(px(-8.)).children(buttons));
         div()
-            .pl(px(56.))
-            .pr(px(14.))
+            .pl(CARD_EDGE + px(42.))
+            .pr(CARD_EDGE)
             .pt(px(4.))
             .pb(px(12.))
             .flex()

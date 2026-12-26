@@ -8,7 +8,7 @@ use hub_files_ui::show_only;
 use hub_import::{GUIDES, Guide, Outcome, Progress, State};
 use hub_ui::{
     ActiveStyle, AppIcon, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Appears, page, paper,
-    progress_ring, row, smooth,
+    progress_ring, row, section, smooth,
 };
 use uuid::Uuid;
 
@@ -108,17 +108,11 @@ impl Bring {
         let immich = Button::new("immich", "Connect").on_click(|_, window, cx| connect::ask(window, cx));
         let immich = (Icon::Server, "Immich", "Import your library and keep new photos in sync", immich);
         let rows = guides.chain([immich]).enumerate().map(|(index, (icon, name, brings, open))| {
-            let front = icon.size(px(24.)).text_color(style.colors.accent_text);
+            let front = icon.size(px(20.)).text_color(style.colors.accent_text);
             row(front, name, brings, vec![open.into_any_element()], index == 0, cx)
         });
         let rows: Vec<_> = rows.collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(div().pt(px(8.)).text_subtitle(&style).child("Import from"))
-            .child(Card::new().flush().children(rows))
-            .into_any_element()
+        section("Import from", "", cx).child(Card::new().flush().children(rows)).into_any_element()
     }
 
     fn going(&self, progress: &Progress, cx: &Context<Self>) -> AnyElement {

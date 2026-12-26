@@ -21,7 +21,7 @@ impl Page {
     pub(crate) fn greeting(&self, calm: f32, below: f32, cx: &App) -> AnyElement {
         let style = cx.style();
         let greeting = hub_views::home::greeting(&cx.global::<Account>().me.person.name, ZonedDateTime::now().hour());
-        let (mood, letters) = mood(listening(self.doing(cx), self.written));
+        let (mood, letters) = mood(listening(self.doing(), self.written));
         div()
             .size_full()
             .flex()

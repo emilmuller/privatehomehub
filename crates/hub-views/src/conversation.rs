@@ -750,7 +750,12 @@ impl Talk {
     }
 
     pub fn is_working(&self) -> bool {
-        self.conversation.state == ConversationState::Working || !self.sending.is_empty()
+        self.conversation.state == ConversationState::Working || !self.sending.is_empty() || self.begins()
+    }
+
+    /// Whether the hub has a message that the AI starts with now, and has not said yet that it is at work.
+    fn begins(&self) -> bool {
+        self.queued.iter().any(|queued| self.next == Some(queued.id))
     }
 
     /// What it does right now, and how many letters of its answer there are.
@@ -759,6 +764,7 @@ impl Talk {
         // After its last word, the hub says in a moment that it is done.
         let has_spoken = self.draft == Draft::default()
             && self.sending.is_empty()
+            && !self.begins()
             && matches!(self.pieces.iter().rfind(|piece| !matches!(piece, Piece::Made(..))), Some(Piece::Text(_)));
         let doing = match self.is_working() {
             true if has_spoken || !self.draft.text.trim().is_empty() => Doing::Speaking,
@@ -1010,8 +1016,7 @@ impl Talk {
             rows.at = last;
         }
         // With a message that begins something new, what was before is done, even if the hub is already at work on it.
-        let begins = self.queued.iter().any(|queued| self.next == Some(queued.id));
-        if begins || !self.is_working() && self.conversation.state != ConversationState::Waiting {
+        if self.begins() || !self.is_working() && self.conversation.state != ConversationState::Waiting {
             rows.finish();
         }
         // Nobody should have to wait for the end to see what is saved already. A question or what they say next is below it.
@@ -1038,7 +1043,7 @@ impl Talk {
             rows.date();
         }
         // There is always a sign that something goes on, and always in the same line.
-        if (self.is_working() || begins) && self.draft.text.trim().is_empty() && !rows.shows_work() {
+        if self.is_working() && self.draft.text.trim().is_empty() && !rows.shows_work() {
             match rows.all.last() {
                 Some(Row::Work { .. }) => {
                     rows.step(Step { began: since, ..thought(Arc::default(), StepState::Running) });

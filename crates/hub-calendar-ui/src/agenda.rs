@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
-use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, page_column, pt, region, wide};
+use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, empty_page, page_column, pt, region, wide};
 use hub_views::calendar::ahead::done;
 use jiff::civil::Date;
 
@@ -16,7 +16,6 @@ use crate::{
 
 /// What is coming, day by day.
 pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
-    let style = cx.style();
     let (from, to) = page.range();
     let tints = page.tints(cx);
     let mut days: Vec<(Date, Vec<Occurrence>)> = Vec::new();
@@ -43,29 +42,14 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
             days.insert(place, (day, vec![]));
         }
     }
-    let empty = days.is_empty();
+    if days.is_empty() {
+        let words = "Nothing is planned in the next six weeks. Type at the top to add an event.";
+        return div().size_full().child(empty_page(Icon::Calendar, "No events", words, cx)).into_any_element();
+    }
     div()
         .id("agenda")
         .size_full()
         .scrolls()
-        .when(empty, |this| {
-            this.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.))
-                    .pt(px(96.))
-                    .child(Icon::Calendar.size(px(40.)).text_color(style.colors.text_tertiary))
-                    .child(div().text_subtitle(&style).child("No events"))
-                    .child(
-                        div()
-                            .text_body(&style)
-                            .text_color(style.colors.text_secondary)
-                            .child("No events in the next six weeks. Type at the top to add one."),
-                    ),
-            )
-        })
         .child(page_column().gap(px(10.)).px(px(20.)).py(px(16.)).children(
             days.into_iter().map(|(day, list)| draw_day(page, day, list, &tints, window, cx)).collect::<Vec<_>>(),
         ))

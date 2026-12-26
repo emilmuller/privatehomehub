@@ -142,10 +142,10 @@ fn stays(content: impl IntoElement) -> Stateful<Div> {
 }
 
 impl Page {
-    pub(crate) fn selected(&self, cx: &App) -> Option<Row> {
+    pub(crate) fn selected(&self) -> Option<Row> {
         match self.shown {
             Shown::Start(project) => project.map(Row::Project),
-            _ => self.open_id(cx).map(Row::Chat),
+            _ => self.open_id().map(Row::Chat),
         }
     }
 
@@ -198,7 +198,7 @@ impl Page {
         let is_here = matches!(self.shown, Shown::Tasks);
         let tasks = side_item("tasks", Icon::Clock, jobs::NAME, count, is_here, cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_tasks(cx)));
-        let (rows, here, keys) = (self.list.rows.borrow().clone(), self.selected(cx), &self.list.keys);
+        let (rows, here, keys) = (self.list.rows.borrow().clone(), self.selected(), &self.list.keys);
         let on_key = || {
             let on_key = cx.listener(Self::on_list_key);
             move |key: ListKey<Row>, window: &mut Window, cx: &mut App| on_key(&key, window, cx)
@@ -472,7 +472,7 @@ impl Page {
     }
 
     pub(crate) fn line(&self, chat: &Conversation, cx: &mut Context<Self>) -> AnyElement {
-        main_row(self.open_id(cx) == Some(chat.id), cx, |cx| self.draw_line(chat, cx))
+        main_row(self.open_id() == Some(chat.id), cx, |cx| self.draw_line(chat, cx))
     }
 
     fn draw_line(&self, chat: &Conversation, cx: &mut Context<Self>) -> AnyElement {
@@ -483,7 +483,7 @@ impl Page {
             return stays(Field::new(name, "Name").bare()).px(px(2.)).py(px(2.)).into_any_element();
         }
         self.list.rows.borrow_mut().push((Row::Chat(id), title(&chat.title)));
-        let is_here = self.open_id(cx) == Some(id);
+        let is_here = self.open_id() == Some(id);
         let is_new = !is_here && self.assistant.read(cx).is_new(chat);
         let number = id.as_u64_pair().1;
         let dot = |color| Some(div().flex_none().size(px(8.)).rounded_full().bg(color).into_any_element());
@@ -647,7 +647,7 @@ impl Page {
     /// Gives a chat a window of its own.
     fn open_apart(&mut self, id: Uuid, cx: &mut Context<Self>) {
         // The same twice, side by side, would be of no use.
-        if self.open_id(cx) == Some(id) {
+        if self.open_id() == Some(id) {
             self.start(None, cx);
         }
         let title = self.assistant.read(cx).title_of(id).unwrap_or_default();
@@ -657,7 +657,7 @@ impl Page {
     fn archive(&mut self, id: Uuid, archived: bool, cx: &mut Context<Self>) {
         let change = ConversationChange { archived: Some(archived), ..Default::default() };
         self.assistant.update(cx, |assistant, cx| assistant.change(id, change, cx));
-        if archived && self.open_id(cx) == Some(id) && self.place != Place::Alone(id) {
+        if archived && self.open_id() == Some(id) && self.place != Place::Alone(id) {
             self.start(None, cx);
         }
     }

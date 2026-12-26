@@ -161,7 +161,7 @@ pub fn leave(chat: Uuid, window: &mut Window, cx: &mut App) {
     let leave = move |cx: &mut App| Chats::of(cx).read(cx).say(chat, Content::Leave);
     let words = "The others will see that you left. You can still read old messages, and someone in the chat has to \
                  add you to join again.";
-    Sure::ask("Leave this chat?", words, "Leave", "Cancel", leave, window, cx);
+    Sure::lose("Leave this chat?", words, "Leave", leave, window, cx);
 }
 
 /// Whether somebody named the group, instead of it being called after those in it.
