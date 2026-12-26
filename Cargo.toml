@@ -158,6 +158,7 @@ hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-widgets-ui = { path = "crates/hub-widgets-ui" }
 hub-wiki-ui = { path = "crates/hub-wiki-ui" }
 hub-page = { path = "crates/hub-page" }
+hub-pages-ui = { path = "crates/hub-pages-ui" }
 hub-papers = { path = "crates/hub-papers" }
 hub-passkey = { path = "crates/hub-passkey" }
 hub-reader = { path = "crates/hub-reader" }

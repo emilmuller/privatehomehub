@@ -172,7 +172,7 @@ impl Emergency {
             EmergencyState::Off => {
                 let request = Button::new(SharedString::from(format!("request-{person}")), "Request access")
                     .on_click(cx.listener(move |this, _, window, cx| this.request(&contact, &asks, window, cx)));
-                (format!("You're their emergency contact. Waiting time: {}.", days(by.days)), request)
+                (format!("You're their emergency contact. Waiting time: {}.", days(by.days)), Some(request))
             }
             EmergencyState::Requested { opens_at } => {
                 let cancel = Button::new(SharedString::from(format!("cancel-{person}")), "Cancel request").on_click(
@@ -181,19 +181,26 @@ impl Emergency {
                         this.tell(async move { session.cancel_emergency_access(person).await }, cx);
                     }),
                 );
-                (format!("You get access on {} unless they deny it.", day(opens_at)), cancel)
+                (format!("You get access on {} unless they deny it.", day(opens_at)), Some(cancel))
             }
+            #[cfg(target_family = "wasm")]
+            EmergencyState::Open => (
+                "You can export their private files, photos, calendars, contacts and wiki in the app on a computer.".into(),
+                None,
+            ),
+            #[cfg(not(target_family = "wasm"))]
             EmergencyState::Open => {
                 let export = Button::new(SharedString::from(format!("export-{person}")), "Export")
                     .primary()
                     .icon(Icon::Download)
                     .on_click(move |_, window, cx| hub_export_ui::ask_for(person, asks.clone(), window, cx));
                 let words = "You can export their private files, photos, calendars, contacts and wiki. They're notified when you do.";
-                (words.into(), export)
+                (words.into(), Some(export))
             }
         };
         let front = Avatar::new(name.clone()).of(person).size(px(32.));
-        row(front, name, words, vec![action.into_any_element()], first, cx).into_any_element()
+        let actions = action.into_iter().map(IntoElement::into_any_element).collect();
+        row(front, name, words, actions, first, cx).into_any_element()
     }
 }
 

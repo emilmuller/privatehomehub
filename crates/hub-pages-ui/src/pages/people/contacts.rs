@@ -159,10 +159,15 @@ impl ContactsPage {
         if paths.is_empty() {
             return;
         }
-        let texts = cx.background_spawn(async move {
+        let texts = online(cx, async move {
             // Old phones do not always write UTF-8.
-            let read = |path: &PathBuf| std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-            paths.iter().filter_map(|path| read(path).ok()).collect::<Vec<_>>().join("\n")
+            let mut texts = Vec::new();
+            for path in paths {
+                if let Ok(bytes) = hub_disk::read(&path).await {
+                    texts.push(String::from_utf8_lossy(&bytes).into_owned());
+                }
+            }
+            texts.join("\n")
         });
         cx.spawn(async move |this, cx| {
             let text = texts.await;

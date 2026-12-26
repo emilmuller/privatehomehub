@@ -4,10 +4,11 @@ use gpui_kit::{Action, App, KeyBinding, Window, actions};
 use hub_app::{
     Account, bring_back, close_tab, new_tab, next_tab, save_windows, show_twice, stay_on_top, tab_to_window, undo,
 };
+use hub_pages_ui::{dock, leads, sections::creates};
 use hub_ui::{cancel, main_key, toggle_list};
 use serde::Deserialize;
 
-use crate::{desk, dock, search, sections::creates, shortcuts};
+use crate::{desk, search, shortcuts};
 
 actions!(
     app,
@@ -77,7 +78,7 @@ pub fn init(cx: &mut App) {
 
     cx.on_action(|_: &OpenHub, cx| desk::open_hub(cx));
     cx.on_action(|_: &Search, cx| search::open(cx));
-    cx.on_action(|_: &OpenSettings, cx| when_in(cx, |cx| desk::open_settings(None, cx)));
+    cx.on_action(|_: &OpenSettings, cx| when_in(cx, |cx| leads::open_settings(None, cx)));
     cx.on_action(|_: &BringBack, cx| when_in(cx, bring_back));
     cx.on_action(|_: &Undo, cx| when_in(cx, undo));
     cx.on_action(|_: &Quit, cx| quit(cx));
@@ -102,7 +103,7 @@ pub fn init(cx: &mut App) {
     .detach();
     cx.on_action(|_: &Create, cx| {
         in_front(cx, |window, cx| {
-            if let Some(create) = desk::section_in(window, cx).and_then(|section| creates(section, cx)) {
+            if let Some(create) = leads::section_in(window, cx).and_then(|section| creates(section, cx)) {
                 (create.make)(window, cx);
             }
         });
@@ -113,7 +114,7 @@ pub fn init(cx: &mut App) {
             None => desk::open_hub(cx),
             Some(place) => {
                 if let Some(entry) = dock::all(cx).get(place) {
-                    desk::open(&entry.key, cx);
+                    leads::open(&entry.key, cx);
                 }
             }
         });

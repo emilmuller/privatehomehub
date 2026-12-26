@@ -8,6 +8,8 @@ use hub_client::{
 };
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth, wide};
 
+use crate::device::device;
+
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
         .setting()
@@ -199,7 +201,7 @@ impl YourHome {
 
     /// Asks this computer whether it starts the hub, if it is the one that the hub runs on.
     fn look_here(hub: HubKey) -> Option<bool> {
-        hub_setup::starts_automatically().filter(|_| hub_client::local_hub() == Some(hub))
+        (device().hub_here.as_ref()?.starts)(hub)
     }
 
     fn starts_by_itself(&self, starts: StartByItself, cx: &mut Context<Self>) -> impl IntoElement {
@@ -230,19 +232,14 @@ impl YourHome {
 
     /// Only the computer itself can change this, and it asks for an administrator.
     fn start_here(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(here) = &device().hub_here else { return };
         let hub = Account::session(cx).hub().key();
-        let change = cx.background_spawn(async move { (hub_setup::set_automatic(on), Self::look_here(hub)) });
+        let change = cx.background_spawn(async move { ((here.start)(on), Self::look_here(hub)) });
         cx.spawn(async move |this, cx| {
-            let (answer, starts) = change.await;
+            let (works, starts) = change.await;
             this.update(cx, |this, cx| {
                 this.starts_here = starts;
-                this.trouble = match answer {
-                    Ok(()) | Err(hub_setup::Error::Refused) => None,
-                    Err(error) => {
-                        tracing::warn!(%error, "this computer doesn't change how the hub starts");
-                        Some("Couldn't change how the hub starts. Try again.".into())
-                    }
-                };
+                this.trouble = (!works).then(|| "Couldn't change how the hub starts. Try again.".into());
                 cx.notify();
             })
         })

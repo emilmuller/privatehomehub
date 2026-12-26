@@ -16,7 +16,7 @@ use hub_ui::{
     page, page_width,
 };
 
-use crate::desk;
+use crate::device::device;
 
 pub const BACKGROUND: Section = Section::new("background", "Background", Icon::Named("wallpaper"), |window, cx| {
     cx.new(|cx| BackgroundPage::new(window, cx)).into()
@@ -259,14 +259,14 @@ impl Render for BackgroundPage {
         let grid = |tiles: Vec<AnyElement>| div().mx(px(-RING)).grid().grid_cols(columns).gap(px(GAP)).children(tiles);
         let photos = grid(self.photos(window, cx).into());
         let scenes = grid(self.scenes(window, cx));
-        let words = match desk::has_home(cx) {
+        let words = match (device().has_home)(cx) {
             true => "What you see behind Home and when you sign in, on all your devices.",
             false => {
                 "What you see behind the start window, the one with your apps, and when you sign in, on all your devices."
             }
         };
-        let name = if desk::has_home(cx) { "Open Home" } else { "Open start window" };
-        let show = Button::new("show", name).on_click(|_, _, cx| desk::open_hub(cx));
+        let name = if (device().has_home)(cx) { "Open Home" } else { "Open start window" };
+        let show = Button::new("show", name).on_click(|_, _, cx| (device().open_hub)(cx));
         let who = div().flex_1().min_w_0().text_note(&cx.style()).child(self.who_sees_it(cx));
         let who = div().flex().items_center().gap(px(16.)).px(CARD_EDGE).child(who).child(show);
         page(

@@ -1,12 +1,12 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Window, div, px};
+use gpui_kit::{App, Context, Entity, Window, div, px};
 use hub_app::{Part, Section};
 use hub_client::protocol::front::{ChosenBy, HomeKind};
 use hub_day_ui::Front;
 use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, on_desktop, on_off, page, row};
 use hub_widgets_ui::{SHOW_WIDGETS, WIDGETS, Widgets, show_gallery, wanted};
 
-use crate::{desk, look};
+use crate::{device::device, look};
 
 /// Windows has a place for widgets, and everything else has Home.
 pub const HOME_SCREEN: Section =
@@ -57,10 +57,10 @@ impl HomeScreenPage {
         Card::new().flush().child(row(icon, SHOW_WIDGETS, words, vec![edit, turn.into_any_element()], true, cx))
     }
 
-    fn full_screen(is_on: bool, cx: &mut Context<Self>) -> Card {
-        let turn = on_off("full-screen", FULL_SCREEN, is_on, cx, |is_on, _, cx| {
+    fn full_screen(is_on: bool, stand_on_wall: fn(bool, &mut App), cx: &mut Context<Self>) -> Card {
+        let turn = on_off("full-screen", FULL_SCREEN, is_on, cx, move |is_on, _, cx| {
             look::set_on_wall(is_on, cx);
-            desk::stand_on_wall(is_on, cx);
+            stand_on_wall(is_on, cx);
         });
         let icon = Icon::Named("tablet").size(px(24.)).text_color(cx.style().colors.text_secondary);
         let words = "For a tablet on the wall. This computer then shows Home instead of widgets.";
@@ -93,7 +93,8 @@ impl HomeScreenPage {
 impl Render for HomeScreenPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let has_home = desk::has_home(cx);
+        let has_home = (device().has_home)(cx);
+        let stand_on_wall = device().stand_on_wall.filter(|_| on_desktop::is_possible());
         let words = match has_home {
             true => "What you see when you open the app.",
             false => "Your calendar, the weather and more on your desktop.",
@@ -109,7 +110,7 @@ impl Render for HomeScreenPage {
                 let icon = Icon::Named("wallpaper");
                 Card::new().flush().child(wanted(HomeKind::Background.into(), icon, "Background", cx))
             }))
-            .children(on_desktop::is_possible().then(|| Self::full_screen(has_home, cx)));
+            .children(stand_on_wall.map(|stand| Self::full_screen(has_home, stand, cx)));
         page("home-screen", NAME, words, content, cx)
     }
 }

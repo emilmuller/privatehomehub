@@ -12,8 +12,7 @@ use hub_ui::{
 use super::{Home, NARROW, ground};
 use crate::{
     account::account_menu,
-    search,
-    updates::{self, NewVersion},
+    device::{Update, UpdateIsHere, device},
 };
 
 /// How high what stands in it is.
@@ -26,9 +25,9 @@ impl Home {
         let photo = self.behind.read(cx).photo(cx).filter(|_| width >= px(380.));
         let caption = photo.and_then(|photo| PhotoOfTheDay::menu(photo, width > px(480.), cx));
         let has_field = width >= NARROW;
-        let field = has_field.then(|| ask_field(width.as_f32(), cx));
-        let search = (!has_field).then(|| {
-            Button::icon_only("ask-anything", Icon::Search, SEARCH_ADD_ASK).on_click(|_, _, cx| search::open(cx))
+        let field = device().search.filter(|_| has_field).map(|open| ask_field(width.as_f32(), open, cx));
+        let search = device().search.filter(|_| !has_field).map(|open| {
+            Button::icon_only("ask-anything", Icon::Search, SEARCH_ADD_ASK).on_click(move |_, _, cx| open(cx))
         });
         let tools = div()
             .flex()
@@ -64,15 +63,15 @@ impl Home {
         Some(bell.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx)))
     }
 
-    /// Who is here, and everybody else who uses this computer.
+    /// Who is here, and what they can do about that.
     fn profile(&self, cx: &App) -> impl IntoElement + use<> {
         let me = &cx.global::<Account>().me.person;
-        account_menu(&self.known, Profile::new("me", me.name.clone(), me.id), Anchor::TopRight, |_, _| {}, cx)
+        account_menu(&self.leaves, Profile::new("me", me.name.clone(), me.id), Anchor::TopRight, |_, _| {}, cx)
     }
 }
 
 /// Looks like a field, and opens the search over everything, which also asks the AI.
-fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
+fn ask_field(window: f32, open: fn(&mut App), cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     let c = &style.colors;
     let radius = high(HIGH) / 2.;
@@ -90,7 +89,7 @@ fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
         .h(high(HIGH))
         .px(px(14.))
         .rounded(radius)
-        .on_click(|_, _, cx| search::open(cx))
+        .on_click(move |_, _, cx| open(cx))
         .child(ground(radius, false, cx))
         .child(
             div()
@@ -110,10 +109,9 @@ fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
 
 /// A new version of the app is here.
 fn update(cx: &App) -> Option<impl IntoElement + use<>> {
-    let NewVersion::Here { news, .. } = cx.global::<NewVersion>() else { return None };
-    let hint = news.first().cloned().unwrap_or_else(|| "Your open windows will be restored".into());
+    let Update { hint, install } = cx.global::<UpdateIsHere>().0.clone()?;
     let button = Button::new("new-version", "Update the app").small().icon(Icon::Refresh).folds().hint(hint);
-    Some(button.on_click(|_, _, cx| updates::use_it(cx)))
+    Some(button.on_click(move |_, _, cx| install(cx)))
 }
 
 /// What goes on while people do other things. There is nothing most of the time.

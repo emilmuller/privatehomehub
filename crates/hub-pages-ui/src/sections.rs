@@ -1,6 +1,6 @@
 //! Everything there is in the app.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::LazyLock};
 
 use gpui_kit::{App, Context, SharedString, px, size};
 use hub_app::{Create, Go, Reference, Section, Thing, arrangement, on_arrangement};
@@ -11,6 +11,7 @@ use hub_views::pages::{self, Page};
 use uuid::Uuid;
 
 use crate::{
+    device::device,
     pages as ours,
     settings::{self, Settings},
 };
@@ -35,8 +36,8 @@ static PLACES: &[Section] = &[
 ];
 
 /// Those in the window with the settings, by whom they are for. Somebody who looks for something reads a few headings
-/// first, and not a dozen names.
-pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
+/// first, and not a dozen names. What only one kind of device has is not among them, see [`settings_for`].
+static SETTINGS_FOR: &[(&str, &[Section])] = &[
     (
         "You",
         &[
@@ -47,8 +48,6 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             ours::SECURITY,
             ours::PRIVACY,
             hub_connections_ui::CONNECTIONS,
-            hub_import_ui::BRING,
-            hub_export_ui::EXPORT,
         ],
     ),
     (
@@ -57,17 +56,44 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             hub_mail_ui::MAIL_SETTINGS,
             hub_calendar_ui::CALENDAR_SETTINGS,
             hub_atlas_ui::MAP_SETTINGS,
-            hub_calls_ui::CALL_SETTINGS,
         ],
     ),
-    ("This computer", &[ours::GENERAL, ours::NOTIFICATIONS, ours::FILES_HERE, ours::DEFAULT_APPS]),
+    ("This computer", &[]),
     ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::COMPUTERS]),
-    ("Your hub", &[ours::YOUR_HOME, hub_activity_ui::ACTIVITY, hub_files_ui::BACKUPS, ours::UPDATES]),
+    ("Your hub", &[ours::YOUR_HOME, hub_activity_ui::ACTIVITY, hub_files_ui::BACKUPS]),
 ];
+
+/// The settings of this device below their headings: those that every device has, and its own after them. One of its own
+/// with the same id stands in for another.
+pub fn settings_for() -> &'static [(&'static str, Vec<&'static Section>)] {
+    static ALL: LazyLock<Vec<(&str, Vec<&Section>)>> = LazyLock::new(|| {
+        let mut all: Vec<(&str, Vec<&Section>)> =
+            SETTINGS_FOR.iter().map(|(name, settings)| (*name, settings.iter().collect())).collect();
+        for (name, own) in device().settings {
+            for section in *own {
+                let settings = &mut all.iter_mut().find(|(heading, _)| heading == name).expect("a known heading").1;
+                match settings.iter_mut().find(|shared| shared.id == section.id) {
+                    Some(shared) => *shared = section,
+                    None => settings.push(section),
+                }
+            }
+        }
+        for (_, settings) in &mut all {
+            settings.retain(|section| works(section));
+        }
+        all
+    });
+    &ALL
+}
+
+fn works(section: &Section) -> bool {
+    !device().without.contains(&section.id)
+}
 
 /// All of them, the settings last.
 pub fn sections() -> impl Iterator<Item = &'static Section> {
-    PLACES.iter().chain(SETTINGS_FOR.iter().flat_map(|(_, settings)| *settings))
+    let settings = settings_for().iter().flat_map(|(_, settings)| settings.iter().copied());
+    PLACES.iter().filter(|section| works(section)).chain(settings)
 }
 
 /// The key of the settings. Which one is open stands behind a colon.
@@ -76,7 +102,7 @@ pub const SETTINGS: &str = customize::SETTINGS;
 /// A page that people can open: one of ours, one that a program makes, or the settings.
 #[derive(Clone)]
 pub struct Place {
-    /// What it is called in an [`Arrangement`], and what [`desk::open`](crate::desk::open) takes.
+    /// What it is called in an [`Arrangement`], and what [`leads::open`](crate::leads::open) takes.
     pub key: SharedString,
     pub name: SharedString,
     /// The name it has where nobody changed it.
@@ -149,7 +175,7 @@ pub fn on_places<V: 'static>(cx: &mut Context<V>, then: fn(&mut V, &mut Context<
 
 /// Every feature that somebody can open, also what is a part of something else, for whoever is signed in.
 pub fn listed(cx: &App) -> impl Iterator<Item = &'static Section> {
-    PLACES.iter().filter(|section| !section.unlisted && section.is_for_me(cx))
+    PLACES.iter().filter(|section| works(section) && !section.unlisted && section.is_for_me(cx))
 }
 
 /// What somebody can make in a section. That is nothing of ours if another page stands in for it.

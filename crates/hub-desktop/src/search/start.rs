@@ -13,18 +13,14 @@ use gpui_kit::{
 };
 use hub_app::{Account, app_id, follow_start_window, known_place, remember_window, show_window};
 use hub_day_ui::{Front, Today};
+use hub_pages_ui::{behind::{Behind, framed}, home::background_menu};
 use hub_ui::{
     ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, app_window_options, buttons_without_maximize,
     clear_glass, drag_area, left_of_window, over_photo, screen_in_use,
 };
 
 use super::{BESIDE, Finder, Look, WIDTH};
-use crate::{
-    NAME,
-    behind::{Behind, framed},
-    home::background_menu,
-    remember,
-};
+use crate::{NAME, leaves};
 
 /// The name under which its place is remembered.
 const PLACE: &str = "start";
@@ -144,7 +140,7 @@ impl Finder {
         remember_window(PLACE.into(), window, cx).detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
-                this.people = remember::people();
+                this.leaves = leaves::all();
                 this.go_to_field(window, cx);
             }
         })

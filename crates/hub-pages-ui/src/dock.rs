@@ -10,7 +10,8 @@ use hub_client::protocol::customize::Arrangement;
 use hub_ui::{Icon, Picked};
 
 use crate::{
-    desk,
+    device::device,
+    leads,
     pages::CUSTOMIZE,
     sections::{Is, Place, SETTINGS, all_places, creates, thing},
 };
@@ -18,7 +19,7 @@ use crate::{
 /// Something to open.
 #[derive(Clone)]
 pub struct Entry {
-    /// What [`desk::open`](crate::desk::open) takes.
+    /// What [`leads::open`] takes.
     pub key: SharedString,
     pub name: SharedString,
     /// What it is for, in a few words.
@@ -62,7 +63,7 @@ pub fn all(cx: &mut App) -> Vec<Entry> {
 
 /// The number of the first page for the keyboard. Home comes before it where there is one.
 pub fn first_number(cx: &App) -> usize {
-    if desk::has_home(cx) { 2 } else { 1 }
+    if (device().has_home)(cx) { 2 } else { 1 }
 }
 
 /// What has to change so that a page goes where another one is. `places` are all pages in their order, with those that
@@ -95,7 +96,7 @@ impl Choice {
 
     pub fn take(&self, cx: &mut App) {
         match self.act {
-            Act::Open => desk::open(&self.key, cx),
+            Act::Open => leads::open(&self.key, cx),
             Act::Apart => open_apart(&self.key, cx),
             Act::Make(section, create) => go_to_and(section, move |window, cx| (create.make)(window, cx), cx),
             Act::Hide => hide_page(self.key.clone(), self.name.clone(), cx),

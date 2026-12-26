@@ -1,24 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod account;
 mod anywhere;
 mod as_apps;
 mod assistant_panel;
 mod at_taskbar;
-mod behind;
 mod code;
 mod commands;
+mod device;
 mod desk;
 mod desktop;
-mod dock;
 mod drives;
 mod floating;
 mod handing;
-mod home;
-mod hub_details;
 mod installing;
+mod leaves;
 mod lock;
-mod look;
 mod menus;
 mod pages;
 mod passkeys;
@@ -26,9 +22,7 @@ mod pill;
 mod remember;
 mod screenshots;
 mod search;
-mod sections;
 mod send_to;
-mod settings;
 mod share;
 mod shortcuts;
 mod sign_in_photo;
@@ -39,6 +33,7 @@ mod updates;
 mod welcome;
 mod window_menu;
 
+use hub_pages_ui::look;
 use tracing_subscriber::EnvFilter;
 
 use crate::single::Ask;
@@ -117,6 +112,7 @@ fn main() {
         hub_elements_ui::draws(hub_house_ui::element, cx);
         hub_elements_ui::shows_photos(hub_files_ui::designed_photo, cx);
         look::init(cx);
+        hub_pages_ui::init(device::this(), cx);
         sign_in_photo::init(cx);
         desk::init(cx);
         commands::init(cx);

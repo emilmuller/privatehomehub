@@ -11,6 +11,7 @@ use hub_client::{
     here::Start,
     protocol::{LinkDetails, LinkPurpose},
 };
+use hub_pages_ui::hub_details;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
     StyledText, TitleBar, Tone, by_night, logo, motion::Appears, progress_ring, pt, sheet, smooth, switch,
@@ -19,13 +20,7 @@ use hub_ui::{
 use hub_app::words::{and, explain};
 
 use super::{Ask, Step, Strength, Welcome};
-use crate::{
-    NAME,
-    code::ChooseCode,
-    hub_details::hub_details,
-    passkeys,
-    remember::{Known, Person, WayIn, about_way_in, choose_way_in},
-};
+use crate::{NAME, code::ChooseCode, passkeys, remember::{Known, Person, WayIn, about_way_in, choose_way_in}};
 
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

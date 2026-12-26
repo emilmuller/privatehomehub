@@ -19,7 +19,7 @@ pub use by_hand::background_menu;
 
 use std::{
     collections::HashMap,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
@@ -32,6 +32,7 @@ use hub_chat_ui::AtHand;
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize};
 use hub_day_ui::{Closed, Today, Whole};
 use hub_messages_ui::SharingPill;
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, high, mark,
     motion::{Appears, SIDEBAR},
@@ -40,9 +41,8 @@ use hub_ui::{
 
 use crate::{
     behind::Behind,
-    remember::{self, Person},
+    device::{Leaves, UpdateIsHere, device},
     sections::on_places,
-    updates,
 };
 use dock::{Dock, Stands};
 use hub_day_ui::Front;
@@ -90,14 +90,14 @@ pub struct Home {
     has_notices: bool,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    /// Everybody who uses this computer.
-    known: Vec<Person>,
+    /// How to sign out, and what else there is to do about who is here.
+    leaves: Leaves,
 }
 
 impl Home {
     pub fn new(backdrop: Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         on_doing(cx);
-        updates::on_news(cx);
+        cx.observe_global::<UpdateIsHere>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Badges>(|_, cx| cx.notify()).detach();
         on_windows_change(cx, |_, cx| cx.notify()).detach();
@@ -140,7 +140,7 @@ impl Home {
             has_notices: false,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            known: remember::people(),
+            leaves: (device().leaves)(),
         };
         home.begin(cx);
         home

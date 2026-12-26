@@ -11,9 +11,9 @@ use hub_ui::{
 
 use crate::{
     account::account_menu,
+    device::{Leaves, device},
     pages::person,
-    remember::{self, Person},
-    sections::{SETTINGS, SETTINGS_FOR},
+    sections::{SETTINGS, settings_for},
 };
 
 actions!(settings, [FindSetting]);
@@ -27,8 +27,8 @@ pub struct Settings {
     search: Entity<InputState>,
     /// The one that somebody searched for and went to.
     part: Option<&'static str>,
-    /// Everybody who uses this computer.
-    known: Vec<Person>,
+    /// How to sign out, and what else there is to do about who is here.
+    leaves: Leaves,
 }
 
 /// A row on the left: a page, or one setting on it that was searched for.
@@ -72,7 +72,7 @@ fn found(sections: &[&'static Section], words: &str, is_in_charge: bool) -> Vec<
 
 impl Settings {
     pub fn new(section: Option<&'static Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let first = || SETTINGS_FOR.iter().flat_map(|(_, all)| *all).find(|section| section.is_for_me(cx));
+        let first = || settings_for().iter().flat_map(|(_, all)| all.iter().copied()).find(|section| section.is_for_me(cx));
         let section = section.or_else(first).expect("everybody has something to set");
         let keys = ListKeys::new(cx);
         keys.focus(window, cx);
@@ -86,7 +86,7 @@ impl Settings {
             }
         })
         .detach();
-        Self { section, page: (section.open)(window, cx), keys, search, part: None, known: remember::people() }
+        Self { section, page: (section.open)(window, cx), keys, search, part: None, leaves: (device().leaves)() }
     }
 
     pub fn open(&mut self, section: &'static Section, window: &mut Window, cx: &mut Context<Self>) {
@@ -176,7 +176,7 @@ impl Settings {
                     .child(div().text_strong(&style).truncate().child(me.name.clone()))
                     .child(div().text_caption(&style).truncate().child("Your profile")),
             );
-        let more = account_menu(&self.known, more, Anchor::TopRight, |_, _| {}, cx);
+        let more = account_menu(&self.leaves, more, Anchor::TopRight, |_, _| {}, cx);
         div().flex().flex_none().items_center().gap(px(2.)).mt(px(4.)).child(profile).child(more)
     }
 }
@@ -184,7 +184,7 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let mine = SETTINGS_FOR.iter().flat_map(|(_, all)| *all).filter(|section| section.is_for_me(cx));
+        let mine = settings_for().iter().flat_map(|(_, all)| all.iter().copied()).filter(|section| section.is_for_me(cx));
         let mine: Vec<&'static Section> = mine.collect();
         let words = self.search.read(cx).value().trim().to_owned();
         let lines = match words.is_empty() {
@@ -215,8 +215,8 @@ impl Render for Settings {
                 .then(|| div().px(px(10.)).py(px(8.)).text_caption(&style).child("No results").into_any_element());
             lines.into_iter().map(|line| self.line(line, cx)).chain(nothing).collect()
         } else {
-            let groups = SETTINGS_FOR.iter().filter_map(|(name, all)| {
-                let known: Vec<_> = all.iter().filter(|section| section.is_for_me(cx)).collect();
+            let groups = settings_for().iter().filter_map(|(name, all)| {
+                let known: Vec<_> = all.iter().copied().filter(|section| section.is_for_me(cx)).collect();
                 let lines: Vec<_> =
                     known.into_iter().map(|section| self.line(Line { section, part: None }, cx)).collect();
                 let heading = (!lines.is_empty()).then(|| side_heading(*name, cx))?;
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn a_setting_is_found_by_its_name() {
-        let all: Vec<_> = SETTINGS_FOR.iter().flat_map(|(_, all)| *all).collect();
+        let all: Vec<_> = settings_for().iter().flat_map(|(_, all)| all.iter().copied()).collect();
         let names = |words: &str| found(&all, words, true).iter().map(Line::name).collect::<Vec<_>>();
         assert!(names("dark").contains(&"Dark mode"));
         assert!(names("text SIZE").contains(&"Text size"));

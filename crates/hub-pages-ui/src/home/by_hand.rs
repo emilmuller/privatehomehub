@@ -15,14 +15,11 @@ use hub_widgets_ui::{Face, Kind, show_gallery};
 use super::{Home, things::name};
 use crate::{
     behind::{self, Behind},
-    desk,
+    device::{Offers, Run},
+    leads,
     pages::{BACKGROUND, HOME_SCREEN},
     sections,
 };
-
-type Run = Rc<dyn Fn(&mut Window, &mut App)>;
-/// What a menu offers, and what each of it does.
-type Offers = Vec<(Picked, Run)>;
 
 /// What the menus of Home need, which are also made while it is drawn.
 #[derive(Clone)]
@@ -117,7 +114,7 @@ fn of_widget(hands: &Hands, placed: &HomePlaced, cx: &App) -> Offers {
 fn of_background(behind: &Entity<Behind>, cx: &App) -> Offers {
     let photo = behind.read(cx).photo(cx).map(|photo| PhotoOfTheDay::offers(photo, cx));
     let mut offers = photo.map(|(options, act)| each(options, Rc::new(act))).unwrap_or_default();
-    let open = does(|_, cx| desk::open_settings(sections::section(BACKGROUND.id), cx));
+    let open = does(|_, cx| leads::open_settings(sections::section(BACKGROUND.id), cx));
     let option = Picked::from("Change background…").icon(BACKGROUND.icon);
     offers.push((if offers.is_empty() { option } else { option.divided() }, open));
     offers
@@ -137,7 +134,7 @@ pub fn background_menu(
 
 pub(super) fn customize() -> [(Picked, Run); 2] {
     let edit = does(|_, cx| show_gallery(cx));
-    let open = does(|_, cx| desk::open_settings(sections::section(HOME_SCREEN.id), cx));
+    let open = does(|_, cx| leads::open_settings(sections::section(HOME_SCREEN.id), cx));
     [
         (Picked::from("Edit widgets…").icon(Icon::Edit).divided(), edit),
         (Picked::from("Customize Home…").icon(Icon::Settings), open),

@@ -33,7 +33,7 @@ fn look_into(path: PathBuf, cx: &mut App) {
     let session = Account::session(cx);
     let looked = online(cx, async move {
         // Old phones do not always write UTF-8.
-        let text = String::from_utf8_lossy(&tokio::fs::read(&path).await?).into_owned();
+        let text = String::from_utf8_lossy(&hub_disk::read(&path).await?).into_owned();
         let file = ImportContacts { audience: Audience::Private, text };
         Ok((session.look_into_contacts(&file).await?, file.text))
     });

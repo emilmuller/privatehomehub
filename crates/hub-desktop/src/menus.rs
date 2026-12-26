@@ -3,13 +3,11 @@
 
 use gpui_kit::{Action, App, MenuItem};
 use hub_app::{Account, Quick, arrangement, fill_taskbar_menus, when_arranged};
+use hub_pages_ui::{leads, sections::{SETTINGS, creates, listed}};
 use hub_ui::Icon;
 use serde::Deserialize;
 
-use crate::{
-    commands, desk,
-    sections::{SETTINGS, creates, listed},
-};
+use crate::commands;
 
 /// What the program takes to make something new, before the id of the section.
 pub const NEW: &str = "--new";
@@ -27,7 +25,7 @@ pub const WALL: &str = "--home";
 struct MakeNew(&'static str);
 
 pub fn init(cx: &mut App) {
-    cx.on_action(|MakeNew(section): &MakeNew, cx| desk::make_new(section, cx));
+    cx.on_action(|MakeNew(section): &MakeNew, cx| leads::make_new(section, cx));
     when_arranged(
         |cx| {
             if Account::is_in(cx) {

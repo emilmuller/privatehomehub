@@ -18,8 +18,8 @@ use hub_ui::{
 
 use super::ground;
 use crate::{
-    desk,
     dock::{Entry, all, choices, moved, open_apart},
+    leads,
     sections::{all_places, on_places},
 };
 
@@ -341,7 +341,7 @@ fn launcher(entry: Entry, pose: Pose) -> Launcher {
     Launcher::new(id, entry.icon, entry.name, pose, move |event, _, cx| {
         match event.modifiers().secondary(cx) && again.is_whole {
             true => open_apart(&again.key, cx),
-            false => desk::open(&again.key, cx),
+            false => leads::open(&again.key, cx),
         }
     })
     .open(entry.is_open)
