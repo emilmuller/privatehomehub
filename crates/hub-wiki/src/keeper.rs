@@ -260,7 +260,7 @@ impl Wiki {
             }
             draft.end_all().await?;
         }
-        let why = Why { says: &write.why, private: write.private, sources: &sources };
+        let why = Why { says: &write.why, private: write.private, sources: &sources, ..Why::default() };
         let has_changed = draft.is_changed();
         let version = draft.finish(self, None, why).await?;
         if has_changed && applies_to.is_none() {

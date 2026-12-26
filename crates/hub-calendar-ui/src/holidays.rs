@@ -7,12 +7,10 @@ use gpui_kit::{AnyElement, Context, Entity, EventEmitter, SharedString, Window, 
 use hub_app::{HomeLocation, Loaded};
 use hub_client::{
     Session,
-    protocol::{
-        Location,
-        calendar::{Country, ReadyMade, WorldPlace},
-    },
+    protocol::calendar::{Country, ReadyMade, WorldPlace},
 };
 use hub_ui::{ActiveStyle, Choice, Field, Icon, Picture, Scrolls, StyledText, high, search_key};
+use hub_views::calendar::around::{around, flag, offered};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Picked {
@@ -240,50 +238,6 @@ impl Render for HolidayPicker {
     }
 }
 
-/// What there is in a country besides the public holidays.
-fn offered(country: &Country, region: Option<&str>) -> Vec<ReadyMade> {
-    let there = country.regions.iter().filter(|known| Some(known.code.as_str()) == region);
-    country.more.iter().chain(there.flat_map(|region| &region.more)).cloned().collect()
-}
-
-/// The country a place is in, and the region if its address says so.
-fn around<'a>(countries: &'a [Country], place: &Location) -> Option<(&'a Country, Option<(&'a str, &'a str)>)> {
-    let country = countries.iter().find(|known| Some(&known.code) == place.country.as_ref())?;
-    let parts: Vec<_> = place.address.split(',').map(|part| search_key(part.trim())).collect();
-    let region = country.regions.iter().find(|region| parts.contains(&search_key(&region.name)));
-    Some((country, region.map(|region| (region.code.as_str(), region.name.as_str()))))
-}
-
 pub fn home_country(cx: &gpui_kit::App) -> Option<String> {
     HomeLocation::get(cx)?.country.clone()
-}
-
-/// The two letters of a country as its flag.
-pub fn flag(country: &str) -> String {
-    let letter = |letter: char| char::from_u32(0x1f1e6 + (letter.to_ascii_uppercase() as u32).checked_sub(0x41)?);
-    country.chars().filter_map(letter).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use hub_client::protocol::calendar::Region;
-
-    use super::*;
-
-    #[test]
-    fn knows_the_state_from_the_address() {
-        let rajasthan = Region { code: "RJ".into(), name: "Rajasthan".into(), more: vec![] };
-        let india = Country { code: "IN".into(), name: "India".into(), regions: vec![rajasthan], more: vec![] };
-        let place = |address: &str| Location {
-            address: address.into(),
-            latitude: 26.9,
-            longitude: 75.8,
-            country: Some("IN".into()),
-        };
-        let countries = [india];
-        let region = |address: &str| around(&countries, &place(address)).unwrap().1.map(|region| region.0);
-        assert_eq!(region("Jaipur, Rajasthan, India"), Some("RJ"));
-        assert_eq!(region("Jaipur, Rājasthān, India"), Some("RJ"));
-        assert_eq!(region("Delhi, India"), None);
-    }
 }

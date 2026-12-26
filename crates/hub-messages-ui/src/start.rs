@@ -8,14 +8,14 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight, Role,
     SharedString, Stateful, Subscription, Toggled, Window, div, px,
 };
-use hub_app::HomeAssistant;
+use hub_app::{HomeAssistant, invite};
 use hub_client::{
     messenger::{Address, ChatView, HomeAi, HomeView, Wish},
     protocol::{HubKey, chats::Contact},
 };
 use hub_ui::{
-    ActiveStyle, Asked, AssistantIcon, Avatar, Button, Field, Icon, Kind, StyledText, close_dialog, dialog_buttons,
-    dialog_content, on_off, open_dialog, pt, smooth, switch,
+    ActiveStyle, Asked, AssistantIcon, Avatar, Button, Field, Icon, Kind, Link, StyledText, close_dialog,
+    dialog_buttons, dialog_content, on_off, open_dialog, pt, smooth, switch,
 };
 use hub_views::chat::{assistants_to_choose, first_name, names_in};
 use uuid::Uuid;
@@ -189,8 +189,14 @@ impl Render for NewChat {
         let group = choice_row("new-group", "New group", "With its own chat, files, photos and calendars", cx)
             .on_click(cx.listener(|this, _, window, cx| this.to_group(window, cx)));
         let nobody = people.is_empty().then(|| {
-            let words = "There's no one else at home yet. Invite people under People.";
-            div().text_body(&style).text_color(c.text_secondary).child(words)
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_body(&style)
+                .text_color(c.text_secondary)
+                .child("There's no one else at home yet.")
+                .child(Link::new("invite", "Invite someone", |_, _, cx| invite(cx)))
         });
         let ais = me.filter(|_| has_ai && self.chosen.is_some());
         let ais = ais.map(|me| {

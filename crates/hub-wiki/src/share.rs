@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::{
     MEMOS, PAGES, Person, Result, Wiki, WikiError, Wikis,
-    edit::{Draft, NewLine, Why, without_trace},
+    edit::{Draft, Kind, NewLine, Why, without_trace},
     finds::private_part,
     page::{Cited, Line, PageRow, Seen, Sight, Source},
     person::again,
@@ -310,7 +310,7 @@ impl Wiki {
         there.cover_with(here.page.cover.clone()).await?;
         // First there and then gone here, so that an interruption can only leave it twice.
         let says = if hides { "Hidden from others" } else { "Shared" };
-        there.finish(to, Some(who), Why { says, private: !to.is_shared, sources: &[] }).await?;
+        there.finish(to, Some(who), Why { says, private: !to.is_shared, kind: Kind::Move, ..Why::default() }).await?;
         match hides {
             true => here.leave_nothing().await?,
             false => here.leave_for(to.of()).await?,

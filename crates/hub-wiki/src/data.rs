@@ -34,12 +34,21 @@ pub struct Viewing {
     pub time_zone: Option<String>,
 }
 
+/// Somebody in front of a page. What a program in it wants to find again is kept for them and this page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Visit {
+    pub page: Uuid,
+    pub user: Uuid,
+    pub person: Uuid,
+}
+
 /// Runs what pages ask the databases for.
 pub trait Data: Send + Sync {
     /// What a block shows now, after doing something if somebody has pressed something in it.
     fn look<'a>(
         &'a self,
         viewing: &'a Viewing,
+        visit: Visit,
         block: LiveBlock<'a>,
         touch: Touch,
     ) -> BoxFuture<'a, Result<Look, ApiError>>;
@@ -148,11 +157,11 @@ impl Wiki {
     }
 
     /// What the block in this line shows, also if the line is only on an earlier version of the page.
-    pub async fn look(&self, page: Uuid, line: u32, touch: Touch, person: Option<Uuid>) -> Result<Look, ApiError> {
-        let (data, viewing) = self.data(person, touch.time_zone.clone()).map_err(wrong_for_apps)?;
-        let line = self.line_ever(page, line, Sight::All).await?.ok_or_else(ApiError::not_found)?;
+    pub async fn look(&self, visit: Visit, line: u32, touch: Touch) -> Result<Look, ApiError> {
+        let (data, viewing) = self.data(Some(visit.person), touch.time_zone.clone()).map_err(wrong_for_apps)?;
+        let line = self.line_ever(visit.page, line, Sight::All).await?.ok_or_else(ApiError::not_found)?;
         let block = LiveBlock::read(&line.text).ok_or_else(ApiError::not_found)?;
-        data.look(&viewing, block, touch).await
+        data.look(&viewing, visit, block, touch).await
     }
 
     /// The lines of a page that show data, by their numbers, with what they say now for whoever reads the page as a text.

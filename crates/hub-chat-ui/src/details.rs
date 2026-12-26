@@ -129,10 +129,9 @@ impl Details {
         self.uploading += count;
         self.trouble = None;
         cx.notify();
-        let space = if project.private { Audience::Private } else { Audience::Home };
         // A folder cannot have these in its name.
         let name = project.name.replace(['/', '\\'], " ");
-        let arrived = upload_into(vec!["Projects".into(), name], space, paths, cx);
+        let arrived = upload_into(vec!["Projects".into(), name], project.audience, paths, cx);
         let ai = Account::session(cx).ai();
         let added = cx.spawn(async move |_, cx| {
             let things = arrived.await?;
@@ -260,10 +259,9 @@ impl Details {
         let Some(project) = self.assistant.read(cx).project(self.project).cloned() else { return };
         let this = cx.weak_entity();
         let make = move |window: &mut Window, cx: &mut App| {
-            let is_shared = !project.private;
             let form = cx.new(|cx| Instructions {
                 text: cx.new(|cx| TextareaState::new(window, cx).default_value(project.about)),
-                is_shared,
+                audience: project.audience,
                 details: this,
             });
             let focus = form.read(cx).text.focus_handle(cx);
@@ -561,7 +559,7 @@ impl Render for Details {
 /// The dialog where people write what the assistant has to know in a project.
 struct Instructions {
     text: Entity<TextareaState>,
-    is_shared: bool,
+    audience: Audience,
     details: WeakEntity<Details>,
 }
 
@@ -578,7 +576,7 @@ impl Instructions {
 impl Render for Instructions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let shared = if self.is_shared { " Everyone at home can read and change it." } else { "" };
+        let shared = if self.audience == Audience::Private { "" } else { " Everyone in the project can change it." };
         let note = format!("The assistant reads this in every chat of the project.{shared}");
         let save =
             Button::new("save", "Save").primary().on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));

@@ -6917,6 +6917,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-activity-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-ui",
+ "jiff 1.1.1",
+ "uuid",
+]
+
+[[package]]
 name = "hub-agent"
 version = "0.1.0"
 dependencies = [
@@ -7703,6 +7716,7 @@ dependencies = [
  "global-hotkey",
  "gpui-kit",
  "hub-accounts-ui",
+ "hub-activity-ui",
  "hub-app",
  "hub-apps-ui",
  "hub-atlas-ui",
@@ -8503,6 +8517,7 @@ dependencies = [
  "hub-accounts",
  "hub-ai",
  "hub-calendar",
+ "hub-changes",
  "hub-contacts",
  "hub-files",
  "hub-format",
@@ -8552,6 +8567,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "hub-accounts-ui",
+ "hub-activity-ui",
  "hub-app",
  "hub-calendar-ui",
  "hub-chat-ui",
@@ -9751,7 +9767,6 @@ dependencies = [
  "sys-locale",
  "tracing",
  "tracing-subscriber",
- "unicode-normalization",
  "uuid",
  "windows 0.62.2",
  "windows-registry 0.101.0",
@@ -9956,6 +9971,7 @@ dependencies = [
  "axum",
  "blake3",
  "futures",
+ "hub-changes",
  "hub-home",
  "hub-homes",
  "hub-index",
@@ -9987,6 +10003,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui-kit",
+ "hub-activity-ui",
  "hub-app",
  "hub-client",
  "hub-elements-ui",
@@ -10010,6 +10027,7 @@ version = "0.1.0"
 dependencies = [
  "jiff 1.1.1",
  "serde",
+ "unicode-normalization",
 ]
 
 [[package]]
