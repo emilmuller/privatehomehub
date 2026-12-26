@@ -195,7 +195,7 @@ fn tile(
         .rounded(radius)
         .overflow_hidden()
         .border_1()
-        .border_color(c.card_border)
+        .border_color(c.edge)
         .child(picture);
     let frame = div()
         .relative()
