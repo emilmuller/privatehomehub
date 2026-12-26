@@ -7,7 +7,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-data-encoding.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-accounts-ui.workspace = true

@@ -21,6 +21,7 @@ pub mod ahead;
 pub mod around;
 pub mod changes;
 pub mod guests;
+pub mod page;
 pub mod plans;
 pub mod reminders;
 mod words;

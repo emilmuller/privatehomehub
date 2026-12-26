@@ -8683,7 +8683,6 @@ dependencies = [
 name = "hub-mail-ui"
 version = "0.1.0"
 dependencies = [
- "data-encoding",
  "futures",
  "gpui-kit",
  "hub-accounts-ui",
@@ -10029,6 +10028,7 @@ dependencies = [
  "hub-map",
  "hub-messenger",
  "hub-protocol",
+ "hub-sites",
  "hub-sky",
  "hub-words",
  "hub-written",

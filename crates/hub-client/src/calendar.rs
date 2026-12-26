@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use hub_protocol::{Audience, calendar::*, changes::DeletedBy};
+use hub_protocol::{Audience, WallPhoto, calendar::*, changes::DeletedBy, colors};
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,24 @@ impl Session {
         self.put(&format!("/calendars/{id}"), edit).await
     }
 
+    /// The calendar where these people have their events. If they have none yet, they get one with this name.
+    pub async fn calendar_for(&self, audience: Audience, name: String) -> Result<Uuid, Error> {
+        let all = self.calendars().await?;
+        let is_theirs = |calendar: &&Calendar| calendar.audience == audience && calendar.details.content.can_change();
+        if let Some(calendar) = all.iter().find(is_theirs) {
+            return Ok(calendar.id);
+        }
+        let details = CalendarDetails {
+            name,
+            description: String::new(),
+            color: colors::free(all.iter().map(|calendar| calendar.details.color.as_str())).into(),
+            icon: None,
+            people: Vec::new(),
+            content: CalendarContent::Events,
+        };
+        Ok(self.add_calendar(&NewCalendar { audience, details }).await?.id)
+    }
+
     /// Shows a calendar to the family, or keeps it to this person again.
     pub async fn share_calendar(&self, id: Uuid, audience: Audience) -> Result<Calendar, Error> {
         self.post(&format!("/calendars/{id}/share"), &ShareCalendar { audience }).await
@@ -104,6 +122,20 @@ impl Session {
         let agenda = self.post("/calendar/agenda", &request).await?;
         self.copy(COPIED, CopiedAgenda { request, agenda });
         Ok(())
+    }
+
+    /// All photos that these calendars have of a day, in the order they were taken.
+    pub async fn photos_on(&self, day: Date, calendars: Vec<Uuid>) -> Result<Vec<WallPhoto>, Error> {
+        let request = AgendaRequest { from: day, to: day.saturating_add(1.day()), time_zone: time_zone(), calendars };
+        let mut photos: Vec<WallPhoto> = Vec::new();
+        for occurrence in self.agenda(&request).await?.occurrences {
+            if let Look::Photos { photos: found, .. } = occurrence.look {
+                photos.extend(found);
+            }
+        }
+        photos.sort_by_key(|photo| (photo.taken_at, photo.id));
+        photos.dedup_by_key(|photo| photo.id);
+        Ok(photos)
     }
 
     pub async fn event(&self, id: Uuid) -> Result<Event, Error> {

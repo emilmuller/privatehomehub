@@ -16,17 +16,11 @@ use hub_ui::{
     ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, Tools, apart, high,
     in_order, list_folds, open_menu, pt, region, side, side_item, side_title, side_width,
 };
+use hub_views::calendar::page::View;
 use jiff::{ToSpan, civil::Date};
 use uuid::Uuid;
 
-use crate::{
-    layout,
-    manage::CalendarEditor,
-    page::{CalendarPage, View},
-    settings::CALENDAR_SETTINGS,
-    tint::Tint,
-    words,
-};
+use crate::{layout, manage::CalendarEditor, page::CalendarPage, settings::CALENDAR_SETTINGS, tint::Tint, words};
 
 /// For [`hub_ui::side_width`].
 pub const NAME: &str = "calendar-panel";
