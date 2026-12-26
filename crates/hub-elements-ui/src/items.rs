@@ -178,24 +178,29 @@ impl Draw<'_, '_, '_> {
         let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
         let done = checked == Some(true);
         let group = SharedString::from(format!("{key} row"));
-        // What leads somewhere has to be there when the pointer comes.
+        // What leads somewhere has to stay when the pointer comes.
         let is_link = item.tags.iter().map(|tag| tag.press.is_some());
         let (links, tags): (Vec<_>, Vec<_>) = is_link.zip(self.tags(item, key)).partition(|(is_link, _)| *is_link);
         let end = item.end.clone().map(|end| div().text_body(&style).text_color(c.text_secondary).child(end));
         let mut ends: Vec<_> = tags.into_iter().map(|(_, tag)| tag).collect();
         ends.extend(end.map(IntoElement::into_any_element));
         // Where there is little room, the buttons take the place of what stands there otherwise, not of the title.
-        let is_narrow = self.page.room() != Room::Page || page_width(self.window, self.cx) < wide(560.);
+        let is_narrower = |width| self.page.room() != Room::Page || page_width(self.window, self.cx) < wide(width);
+        let (is_narrow, takes_links) = (is_narrower(560.), !is_narrower(720.));
         let at_rest = (is_narrow && !item.buttons.is_empty() && !ends.is_empty())
             .then(|| div().flex().items_center().gap(px(14.)).children(ends.drain(..)));
         let buttons = self.small_buttons(item, key, &group, at_rest);
+        let text = item.text.clone().map(|text| div().min_w_0().text_caption(&style).truncate().child(text));
+        // They would leave no room for the title.
+        let (below, beside) = if takes_links { (vec![], links) } else { (links, vec![]) };
+        let has_more = text.is_some() || !below.is_empty();
         let row = div()
             .id(SharedString::from(key.to_owned()))
             .group(group)
             .flex()
             .items_center()
             .gap(px(14.))
-            .min_h(px(if item.text.is_some() { 62. } else { 50. }))
+            .min_h(px(if has_more { 62. } else { 50. }))
             .mx(px(6.))
             .px(px(14.))
             .rounded(px(12.))
@@ -210,10 +215,20 @@ impl Draw<'_, '_, '_> {
                     .min_w_0()
                     .gap(px(1.))
                     .child(title(item, done, &style).truncate())
-                    .children(item.text.clone().map(|text| div().text_caption(&style).truncate().child(text))),
+                    .when(has_more, |this| {
+                        this.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .min_w_0()
+                                .children(text)
+                                .children(below.into_iter().map(|(_, link)| link)),
+                        )
+                    }),
             )
             .children(buttons)
-            .children(links.into_iter().map(|(_, link)| link))
+            .children(beside.into_iter().map(|(_, link)| link))
             .children(ends.into_iter().map(|end| div().flex_none().child(end)));
         self.pressable(row, &item.title, item.press.as_ref()).into_any_element()
     }
