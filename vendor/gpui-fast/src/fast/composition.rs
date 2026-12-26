@@ -2059,6 +2059,7 @@ pub(crate) mod tests {
         scene.insert_primitive(Quad {
             bounds,
             content_mask: ContentMask { bounds },
+            background: crate::black().into(),
             ..Default::default()
         });
 
@@ -2119,6 +2120,7 @@ pub(crate) mod tests {
             scene.insert_primitive(Quad {
                 bounds,
                 content_mask: ContentMask { bounds },
+                background: crate::black().into(),
                 ..Default::default()
             });
         }

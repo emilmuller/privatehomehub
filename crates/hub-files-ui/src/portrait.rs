@@ -23,7 +23,7 @@ use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
 
 use crate::{
-    cover::{follow, framed, photo},
+    cover::{framed, photo},
     files::as_photo,
     pictures::Pictures,
 };
@@ -295,7 +295,7 @@ impl Choosing {
             }
         })
         .detach();
-        let pictures = follow(cx);
+        let pictures = Pictures::of(cx);
         Self {
             subject,
             photos: Loaded::Loading,

@@ -2,16 +2,14 @@ use std::{mem::take, rc::Rc};
 
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, px, transparent_black,
-};
+use gpui_kit::{App, ClickEvent, ElementId, FontWeight, Role, SharedString, Window, div, px, transparent_black};
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText, Tools,
     cancel::hears_escape,
     focus::KeyboardFocus,
     frame::page_width,
-    motion::{Late, Warm, blend, hovered},
+    motion::{Late, Lights, Surface},
     parts::{fold_arrow, progress_ring_on},
     style::wide,
 };
@@ -270,11 +268,9 @@ impl RenderOnce for Button {
         });
 
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
-        let hovered = hovered(&self.id, window, cx);
-        let lit = !quiet && (self.held || *hovered.read(cx));
-        let id = self.id.clone();
-        let (kind, disabled) = (self.kind, self.disabled);
-        let pressed = match kind {
+        let [rest, lit] = surfaces(self.kind, self.disabled, &style.colors);
+        let lit = if quiet { rest } else { lit };
+        let pressed = match self.kind {
             Kind::Primary => c.accent_pressed,
             Kind::Danger => c.critical_background,
             _ => c.control_pressed,
@@ -310,12 +306,7 @@ impl RenderOnce for Button {
             .text_color(text)
             .font_weight(FontWeight::MEDIUM)
             .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                });
-            })
+            .lights(self.held, [rest, lit])
             .when(!quiet, |this| {
                 this.active(|this| this.bg(pressed)).when_some(self.on_click, |this, on_click| {
                     this.on_click(move |event, window, cx| on_click(event, window, cx))
@@ -328,22 +319,22 @@ impl RenderOnce for Button {
             .when_some(self.name.filter(|_| only_icon && !self.held), |this, name| {
                 this.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
             })
-            .warm(&id, lit, move |this, light| surface(this, kind, disabled, light, &style.colors))
             .into_any_element()
     }
 }
 
-/// What a button is made of, from untouched (0) to under the pointer (1).
-fn surface(button: Stateful<Div>, kind: Kind, disabled: bool, light: f32, c: &Colors) -> Stateful<Div> {
+/// What a button is made of while nobody touches it, and with the pointer over it.
+fn surfaces(kind: Kind, is_disabled: bool, c: &Colors) -> [Surface; 2] {
     let none = transparent_black();
-    button.bg(match kind {
-        Kind::Subtle if disabled => none,
-        _ if disabled => c.control_disabled,
-        Kind::Primary => blend(c.accent, c.accent_hover, light),
-        Kind::Standard => blend(c.control, c.control_hover, light),
-        Kind::Subtle => blend(none, c.subtle_hover, light),
-        Kind::Danger => blend(c.control, c.critical_background, light),
-    })
+    if is_disabled {
+        return [(if kind == Kind::Subtle { none } else { c.control_disabled }, none); 2];
+    }
+    match kind {
+        Kind::Primary => [(c.accent, none), (c.accent_hover, none)],
+        Kind::Standard => [(c.control, none), (c.control_hover, none)],
+        Kind::Subtle => [(none, none), (c.subtle_hover, none)],
+        Kind::Danger => [(c.control, none), (c.critical_background, none)],
+    }
 }
 
 /// Text that does something when clicked.

@@ -259,8 +259,12 @@ fn render_row(
         .when(row.id.is_multiple_of(2), |this| {
             this.bg(PALETTE[(row.color + tint) % PALETTE.len()])
         })
-        .when(row.id.is_multiple_of(3), |this| {
-            this.hover(|style| style.bg(PALETTE[4]))
+        .when(!row.id.is_multiple_of(3), |this| {
+            this.hover(|style| {
+                // One that only changes colors doesn't render the row again, and one that changes more does.
+                let style = style.bg(PALETTE[4]);
+                if row.id.is_multiple_of(2) { style } else { style.opacity(0.5) }
+            })
         })
         .child(SharedString::from(format!(
             "{} {}",

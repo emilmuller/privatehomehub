@@ -8,7 +8,7 @@ use gpui_kit::{
 use hub_client::protocol::{Face, PreviewSize, WallPhoto};
 use hub_ui::motion::mix;
 
-use crate::pictures::Pictures;
+use crate::pictures::{PictureEvent, Pictures, take};
 
 /// How long a picture takes to come out of its blur.
 const FADE: f32 = 0.22;
@@ -75,15 +75,15 @@ fn layers(
         (_, false) => &[PreviewSize::Small],
         (_, true) => &[PreviewSize::Large, PreviewSize::Small],
     };
-    let mut layers = Vec::new();
+    let (mut layers, mut moves) = (Vec::new(), false);
     // From the best to the blur. What is hidden behind something solid is left out.
-    pictures.update(cx, |pictures, cx| {
+    take(pictures, id, window.current_view(), cx, |pictures, cx| {
         if let Some((image, share)) = pictures.moving(id) {
             layers.push((image, share));
             if share == 1.0 {
                 return;
             }
-            window.request_animation_frame();
+            moves = true;
         }
         if glimpse.is_none()
             && let Some(picture) = pictures.kept(id, PreviewSize::Small)
@@ -98,11 +98,14 @@ fn layers(
                 if share == 1.0 {
                     return;
                 }
-                window.request_animation_frame();
+                moves = true;
             }
         }
         layers.extend(glimpse.and_then(|glimpse| pictures.glimpse(id, glimpse.as_ref())).map(|image| (image, 1.0)));
     });
+    if moves {
+        window.request_animation_frame();
+    }
     div()
         .absolute()
         .inset_0()
@@ -175,10 +178,15 @@ pub fn shade(radius: Pixels, strength: f32) -> impl IntoElement {
     ))
 }
 
-/// Has a view drawn again when pictures arrive.
-pub fn follow<V: 'static>(cx: &mut Context<V>) -> Entity<Pictures> {
+/// The pictures, for a view that says when some of them are missing. It is drawn again when that changes.
+pub fn with_missing<V: 'static>(cx: &mut Context<V>) -> Entity<Pictures> {
     let pictures = Pictures::of(cx);
-    cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
+    cx.subscribe(&pictures, |_, _, event, cx| {
+        if let PictureEvent::Missing(_) = event {
+            cx.notify();
+        }
+    })
+    .detach();
     pictures
 }
 
