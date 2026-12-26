@@ -111,6 +111,10 @@ To connect Home Assistant, open **Settings**, then **Plugins**, and enter its ad
 
 To connect anything else, describe it on the same page. The AI writes the plugin, and you see what it can access before you add it.
 
+### Groups
+
+A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
+
 ### Meeting links
 
 Select **New meeting** in **Messages**, or turn on **Video meeting** in a calendar event, and copy the meeting link. Whoever has the link can ask to join in a browser, without an account. Someone in the call has to admit them. In Chrome, Edge and Firefox, guests can keep the call in a mini window while they use or share another tab.

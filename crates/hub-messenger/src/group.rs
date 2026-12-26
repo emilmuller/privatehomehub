@@ -620,6 +620,7 @@ mod tests {
             members: vec![alice.member(MemberRole::Admin), bob.member(MemberRole::Member)],
             asked: Vec::new(),
             link: None,
+            group: None,
             changed: Timestamp::now(),
             newer: Default::default(),
         };
@@ -686,6 +687,7 @@ mod tests {
             members,
             asked: Vec::new(),
             link: None,
+            group: None,
             changed: Timestamp::now(),
             newer: Default::default(),
         };
