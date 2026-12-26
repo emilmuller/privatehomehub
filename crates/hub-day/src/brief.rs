@@ -80,11 +80,11 @@ impl Fact {
             is_on: plan.it.starts_at <= known.asked.now.max(day.start),
         };
         Self {
-            title: if plan.private { PRIVATE.into() } else { plan.it.title.clone() },
+            title: if plan.is_private() { PRIVATE.into() } else { plan.it.title.clone() },
             thing: plan.thing(),
             times: (plan.is_timed() && !fills).then(times),
-            is_private: plan.private,
-            place: if plan.private { String::new() } else { plan.it.location.clone() },
+            is_private: plan.is_private(),
+            place: if plan.is_private() { String::new() } else { plan.it.location.clone() },
         }
     }
 

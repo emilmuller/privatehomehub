@@ -1706,6 +1706,14 @@ pub static DEEDS: &[Deed] = &[
     )
     .so_far("/shares/{area:word}/{item}"),
     deed(
+        "share.who_can_see",
+        "POST",
+        "/access",
+        Looks,
+        "{ source: \"files\" | \"mail\" | \"posts\" | \"wiki\" | \"memos\" | \"conversations\" | \"home\" /* \"home\" for events, contacts, lists and everything else in entities */, id: string }",
+        "Who can see one thing at home and in other homes, whether the assistant and connected apps can read it, where it is kept and who added it. For whoever asks who can see something, instead of a guess.",
+    ),
+    deed(
         "homes.shared_with",
         "GET",
         "/shares/{area:word}/{item}",

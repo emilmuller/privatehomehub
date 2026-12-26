@@ -184,7 +184,7 @@ async fn change_place(
     Json(ChangePlace { name, icon }): Json<ChangePlace>,
 ) -> Result<StatusCode, ApiError> {
     let change = ChangePlace { name: one_line(&name)?, icon: known_icon(icon)? };
-    for home in homes(home, &private, &me).await? {
+    for (_, home) in private.everywhere(&home, me.user_id, me.person_id).await? {
         if home.change_place(id, &change).await? {
             return Ok(StatusCode::NO_CONTENT);
         }
@@ -198,18 +198,12 @@ async fn remove_place(
     SignedIn { device: me, .. }: SignedIn,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    for home in homes(home, &private, &me).await? {
+    for (_, home) in private.everywhere(&home, me.user_id, me.person_id).await? {
         if home.remove_place(id).await? {
             return Ok(StatusCode::NO_CONTENT);
         }
     }
     Err(ApiError::not_found())
-}
-
-/// Every database that this person may see, the family's first.
-async fn homes(home: Home, private: &PrivateHomes, me: &SignedInDevice) -> Result<Vec<Home>, ApiError> {
-    let own = private.reach(me.user_id, me.person_id).await?;
-    Ok(std::iter::once(home).chain(own.into_iter().map(|(_, own)| own.home)).collect())
 }
 
 fn tidy(text: &str) -> String {

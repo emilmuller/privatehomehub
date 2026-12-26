@@ -18,19 +18,19 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        access::{Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenElsewhere, SharedAs, Standing},
+        access::{Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenElsewhere, SharedAs, Standing, Unasked},
         homes,
         mail::MAIL,
         search::Named,
     },
 };
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Close, Icon, Peek, StyledText};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Close, Icon, Kind, Peek, StyledText};
 use uuid::Uuid;
 
 use crate::{
-    Account, HomePeople, Loaded, OtherHomes, ToShare, ask_for_whom, can_undo, did_not_work, faces, keep,
+    Account, HomePeople, Loaded, OtherHomes, ToShare, ask_for_whom, can_undo, did_not_work, faces, go_to, keep,
     news::on_news,
-    online, online_aside, seen_by, seen_by_icon, seen_by_members, share,
+    online, online_aside, seen_by, seen_by_icon, seen_by_members, share, with_provider,
     words::{ago, and, capital, listed},
 };
 
@@ -189,7 +189,7 @@ impl RenderOnce for AccessChip {
                 });
                 let head = head(audience, words.clone(), people.clone(), change, cx);
                 let lines = facts.iter().map(|fact| line(fact.icon, fact.words.clone(), cx)).collect::<Vec<_>>();
-                card(head, lines, None).into_any_element()
+                card(head, lines, None, close).into_any_element()
             }
         })
     }
@@ -231,7 +231,7 @@ fn thing_card(which: &Named, audience: Audience, close: &Close, window: &mut Win
     let Some(access) = access else {
         let words = trouble.unwrap_or_else(|| "Loading…".into());
         // As much room as it needs in a moment, so that nothing jumps.
-        return card(head, vec![line(Icon::Info, words, cx)], None).min_h(px(220.)).into_any_element();
+        return card(head, vec![line(Icon::Info, words, cx)], None, close).min_h(px(220.)).into_any_element();
     };
     let lines = facts_of(&access, cx).into_iter().map(|(icon, words)| match icon {
         Some(icon) => line(icon, words, cx),
@@ -246,7 +246,7 @@ fn thing_card(which: &Named, audience: Audience, close: &Close, window: &mut Win
             share(to_share.clone(), window, cx);
         })
     });
-    card(head, lines, share).into_any_element()
+    card(head, lines, share, close).into_any_element()
 }
 
 /// Lets other people at home see it, if that can be chosen.
@@ -291,7 +291,13 @@ fn show_to(area: String, item: String, was: Audience, audience: Audience, cx: &m
     .detach();
 }
 
-fn card(head: Div, lines: Vec<Div>, share: Option<Button>) -> Div {
+fn card(head: Div, lines: Vec<Div>, share: Option<Button>, close: &Close) -> Div {
+    let close = close.clone();
+    // What it means that something is private, and who could still get at it.
+    let about = Button::new("access-about", "About privacy").small().kind(Kind::Subtle).on_click(move |_, _, cx| {
+        close.now(cx);
+        go_to("privacy", cx);
+    });
     div()
         .w(px(WIDTH))
         .p(px(16.))
@@ -300,7 +306,7 @@ fn card(head: Div, lines: Vec<Div>, share: Option<Button>) -> Div {
         .gap(px(12.))
         .child(head)
         .child(div().flex().flex_col().gap(px(8.)).children(lines))
-        .children(share.map(|share| div().flex().child(share)))
+        .child(div().flex().items_center().gap(px(6.)).children(share).child(about))
 }
 
 fn head(audience: Audience, words: SharedString, people: SharedString, change: Option<Button>, cx: &App) -> Div {
@@ -381,7 +387,10 @@ pub fn you_and(others: &[Uuid], cx: &App) -> SharedString {
 /// All the rest, each in one sentence. Without an icon it is about the assistant.
 fn facts_of(access: &Access, cx: &App) -> Vec<(Option<Icon>, SharedString)> {
     let mut facts = vec![(Some(Icon::Named("homes")), other_homes(access, cx))];
-    facts.extend(access.assistant.as_ref().map(|may| (None, assistant(may))));
+    if let Some(may) = &access.assistant {
+        facts.push((None, assistant(may)));
+        facts.extend(may.unasked.as_ref().map(|looks| (Some(Icon::Photos), unasked(looks))));
+    }
     facts.extend(apps(&access.apps).map(|words| (Some(Icon::Named("puzzle")), words)));
     facts.push((Some(Icon::Server), kept_at(&access.kept.place)));
     if access.which.source == MAIL {
@@ -429,6 +438,17 @@ fn assistant(may: &AssistantMay) -> SharedString {
         (false, _) => "Hidden from the assistant.".into(),
         (true, None) => "The assistant can read it. Its model runs at home, so nothing is sent anywhere.".into(),
         (true, Some(providers)) => format!("The assistant can read it. What it reads is sent to {providers}.").into(),
+    }
+}
+
+/// Whether anything of it is read although nobody asks for that.
+fn unasked(looks: &Unasked) -> SharedString {
+    match looks {
+        Unasked::Off => "Automatic analysis of photos is off.".into(),
+        Unasked::On(model) if model.at_home => format!("Analyzed automatically by {} at home.", model.name).into(),
+        Unasked::On(model) => {
+            format!("Analyzed automatically. A small copy can be sent to {}.", with_provider(model)).into()
+        }
     }
 }
 
@@ -564,6 +584,7 @@ mod tests {
         let may = |can_read, sent_to: &[&str]| AssistantMay {
             can_read,
             sent_to: sent_to.iter().map(|one| (*one).to_owned()).collect(),
+            unasked: None,
         };
         assert_eq!(assistant(&may(false, &["Anthropic"])), "Hidden from the assistant.");
         assert!(assistant(&may(true, &["Anthropic", "OpenAI"])).ends_with("sent to Anthropic and OpenAI."));
