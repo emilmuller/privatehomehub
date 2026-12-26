@@ -12,7 +12,12 @@ use serde::Deserialize;
 use serde_json::Map;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, screen, screen::Trial, sharing, skill::Edit};
+use super::{
+    Exactly, Failure, Job, Output, Place, Request, Work, screen,
+    screen::Trial,
+    sharing,
+    skill::{Edit, new_parts},
+};
 use crate::{backs::Back, books::Talk, programs::Step};
 
 #[derive(Deserialize, JsonSchema)]
@@ -188,11 +193,11 @@ impl Job for SaveElement {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let details = [input.about.as_deref(), Some(&input.why), input.code.as_deref()];
-        let details = details.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let details = [input.about.as_deref(), Some(&input.why)].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+        let exactly = Exactly { details, code: input.code.clone().unwrap_or_else(|| new_parts(&input.edits)) };
         let spot = input.place.find(&work.account).await?;
         let name = input.name.as_ref().unwrap_or(&input.tag);
-        sharing(work, &[spot], |who| format!("Add the element “{name}” for {who}?"), details).await
+        sharing(work, &[spot], |who| format!("Add the element “{name}” for {who}?"), exactly).await
     }
 
     async fn look(work: &Work, input: &Self::Input) -> Result<Option<Look>, Failure> {

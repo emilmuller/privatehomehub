@@ -707,8 +707,10 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     let waiting =
         until(&ai, id, "a question", |details| details.conversation.state == ConversationState::Waiting).await;
     let call = &waiting.calls[0];
-    let Some(WaitsFor::Approval { details, .. }) = &call.waits_for else { panic!("{call:?}") };
-    assert!(details.contains("leaked"));
+    let Some(WaitsFor::Approval { preview, code, .. }) = &call.waits_for else { panic!("{call:?}") };
+    let preview = preview.as_ref().unwrap();
+    assert_eq!((preview.things[0].name.as_str(), preview.audience), ("leaked", Some(Audience::Home)), "{preview:?}");
+    assert!(code.contains("leaked"));
     // Nobody else can answer, and the first answer counts.
     assert!(anna.ai().answer(call.id, &Answer::AllowAlways).await.is_err());
     assert!(anna.ai().conversation(id).await.is_err());
@@ -1518,7 +1520,9 @@ async fn a_chat_goes_on_in_another_hub() {
     let (emil, anna) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match () {
         () if seen.last_is_result() => say("It is 1"),
-        () if seen.last().contains("How much is it?") => call("query", json!({ "database": "home", "sql": "select 1 as one" })),
+        () if seen.last().contains("How much is it?") => {
+            call("query", json!({ "database": "home", "sql": "select 1 as one" }))
+        }
         () => say("Still 1"),
     });
     let model = model.await;

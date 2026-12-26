@@ -1039,11 +1039,11 @@ impl Thread {
                         }
                     }
                     (
-                        WaitsFor::Approval { question, details, .. },
+                        WaitsFor::Approval { question, details, code, .. },
                         Some(answer @ (Answer::AllowOnce | Answer::AllowInConversation | Answer::AllowAlways)),
                     ) => {
                         self.remember_permission(work, call, &answer).await?;
-                        allowed = Some(tools::cut(&format!("{question}\n{details}"), LONGEST_ALLOWED));
+                        allowed = Some(tools::cut(&format!("{question}\n{details}\n{code}"), LONGEST_ALLOWED));
                         match self.perform(work, call, true, &mut record).await? {
                             Some(result) => result,
                             None => return Ok(()),
@@ -1174,6 +1174,8 @@ impl Thread {
         Ok(Some(WaitsFor::Approval {
             question: request.question,
             details: request.details,
+            preview: request.preview,
+            code: request.code,
             can_always: request.can_always,
             always: request.always,
             can_repeat: !request.keys.is_empty(),

@@ -111,6 +111,11 @@ fn may_change(work: &Work, shared: bool) -> Result<(), Failure> {
     }
 }
 
+/// What these would put there, for whoever has to allow it.
+pub fn new_parts(edits: &[Edit]) -> String {
+    edits.iter().map(|edit| edit.new.as_str()).collect::<Vec<_>>().join("\n\n")
+}
+
 pub fn edited(text: &str, edits: &[Edit]) -> Result<String, Failure> {
     let mut text = text.to_owned();
     for edit in edits {

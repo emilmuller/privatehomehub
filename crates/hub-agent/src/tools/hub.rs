@@ -7,9 +7,10 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work,
+    Exactly, Failure, Job, Output, Request, Sent, Work,
     consent::{self, Plan},
     cut,
+    given::in_words,
     place::{Place, Spot},
 };
 use crate::{
@@ -90,12 +91,12 @@ impl<const PART: usize> Job for Use<PART> {
             Some(who) if deed.effect == Effect::Shared => format!("Share this with {who}? {what}"),
             _ => format!("{what}?"),
         };
-        let details = details(account, deed, &input.input, seen_by).await?;
+        let Exactly { details, code } = exactly(work, deed, &input.input, seen_by).await?;
         if !is_sure {
             let knows_more = told.as_ref().is_some_and(|told| !told.may_know(account, &work.secrecy()));
             let is_news = |told: &Spot| knows_more || !told.may_know(account, &consent::of_the_talk(account));
             let Some(told) = told.filter(is_news) else { return Ok(None) };
-            let (who, what) = (told.who(account).await?, format!("{question}\n{details}"));
+            let (who, what) = (told.who(account).await?, format!("{question}\n{details}\n{code}"));
             let plan = Plan { who: &who, what: &what, is_question: false, knows_more };
             if consent::is_wanted(work, &[told], &plan).await? {
                 return Ok(None);
@@ -107,7 +108,7 @@ impl<const PART: usize> Job for Use<PART> {
             new @ Spot::New(_) => new.key(account),
         });
         let keys = vec![["hub", deed.name].into_iter().chain(to.as_deref()).collect::<Vec<_>>().join(":")];
-        Ok(Some(Request { keys, question, details, can_always: false, always: None }))
+        Ok(Some(Request { keys, question, details, code, ..Request::default() }))
     }
 
     /// Other homes keep copies of what they get to see.
@@ -223,30 +224,20 @@ fn known_to(answer: &Value) -> Secrecy {
 /// Where the input says who gets to see something.
 const SEEN_BY: [&str; 2] = ["audience", "space"];
 
-/// What exactly would happen, for whoever has to say yes. The AI wrote the question, and the hub writes this.
-async fn details(
-    account: &Account,
+/// What would happen, for whoever has to say yes. The AI wrote the question, and the hub writes this.
+async fn exactly(
+    work: &Work,
     deed: &Deed,
     input: &Map<String, Value>,
     seen_by: Option<String>,
-) -> Result<String, Failure> {
-    let (people, groups) = (account.home.home.people().await?, account.groups.names().await?);
-    // An id says nothing to them.
-    let named = |text: &str| {
-        let id: Uuid = text.parse().ok()?;
-        let person = people.iter().find(|person| person.id == id).map(|person| person.name.clone());
-        person.or_else(|| groups.all().iter().any(|group| group.id == id).then(|| groups.who(Audience::Circle(id))))
-    };
-    let mut lines = vec![format!("{} ({})", deed.about, deed.name)];
+) -> Result<Exactly, Failure> {
     let is_said = |name: &str| seen_by.is_some() && SEEN_BY.contains(&name);
-    lines.extend(input.iter().filter(|(name, _)| !is_said(name)).map(|(name, value)| {
-        let texts: Option<Vec<String>> = match value {
-            Value::String(text) => Some(vec![named(text).unwrap_or_else(|| text.clone())]),
-            Value::Array(all) => all.iter().map(|one| named(one.as_str()?)).collect(),
-            _ => None,
-        };
-        format!("{name}: {}", texts.map_or_else(|| value.to_string(), |texts| texts.join(", ")))
-    }));
-    lines.extend(seen_by.as_ref().map(|who| format!("Visible to: {who}")));
-    Ok(lines.join("\n"))
+    let given = input.iter().filter(|(name, _)| !is_said(name)).map(|(name, value)| (name.clone(), value.clone()));
+    let mut details = in_words(work, &Value::Object(given.collect())).await?;
+    if let Some(who) = seen_by {
+        details = format!("{details}\nVisible to: {who}").trim_start().into();
+    }
+    let input = if input.is_empty() { String::new() } else { serde_json::to_string_pretty(input)? };
+    let code = format!("{}\n{}\n{input}", deed.name, deed.about).trim_end().into();
+    Ok(Exactly { details, code })
 }

@@ -21,7 +21,7 @@ use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{
-    Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
+    Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
     elsewhere::{Elsewhere, Reached},
     first_words, news, reaching_homes, screen, sharing,
 };
@@ -255,7 +255,7 @@ async fn change_of(work: &Work, input: &ChangeInput) -> Result<Change, Failure> 
     Ok(Change {
         spot: input.database.find(&work.account).await?,
         summary: input.summary.clone(),
-        details: input.statements.join(";\n\n"),
+        details: String::new(),
         statements: input.statements.clone(),
         mode: input.mode,
         says: None,
@@ -268,7 +268,7 @@ pub struct Change {
     pub spot: Spot,
     pub summary: String,
     pub statements: Vec<String>,
-    /// What it does, for whoever has to say yes.
+    /// What it does, for whoever has to say yes. Empty if only the statements say it.
     pub details: String,
     pub mode: Mode,
     /// What the AI hears once it is done. What the database says if there is nothing.
@@ -283,11 +283,24 @@ impl Change {
         if self.mode != Mode::Now {
             return Ok(None);
         }
-        if let Some(request) = self.for_other_homes(work).await? {
-            return Ok(Some(request));
-        }
-        let question = |who: &str| format!("Share this with {who}? {}", self.summary);
-        sharing(work, std::slice::from_ref(&self.spot), question, self.details.clone()).await
+        let request = match self.for_other_homes(work).await? {
+            Some(request) => Some(request),
+            None => {
+                let question = |who: &str| format!("Share this with {who}? {}", self.summary);
+                sharing(work, std::slice::from_ref(&self.spot), question, self.exactly()).await?
+            }
+        };
+        let Some(request) = request else { return Ok(None) };
+        // They see each thing that would be there or different, and not only what the AI says about it.
+        let preview = match self.spot {
+            Spot::There(place) => foresee(work, place, &self.statements).await,
+            Spot::New(_) => None,
+        };
+        Ok(Some(Request { preview: preview.filter(|preview| !preview.things.is_empty()).map(Box::new), ..request }))
+    }
+
+    fn exactly(&self) -> Exactly {
+        Exactly { details: self.details.clone(), code: self.statements.join(";\n\n") }
     }
 
     async fn for_other_homes(&self, work: &Work) -> Result<Option<Request>, Failure> {
@@ -295,7 +308,8 @@ impl Change {
         let Spot::There(database) = self.spot else { return Ok(None) };
         let reached = reached(work, database, &self.statements).await?;
         let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
-        Ok(reaching_homes(work.is_private(), &owners, &seen_by, self.details.clone()))
+        Ok(reaching_homes(work.is_private(), &owners, &seen_by, self.exactly())
+            .map(|request| Request { question: format!("{} {}", request.question, self.summary), ..request }))
     }
 
     pub async fn preview(&self, work: &Work) -> Result<Option<Shown>, Failure> {
@@ -309,7 +323,8 @@ impl Change {
             return Err(Failure("There is nothing to show, because this changes nothing that people would see".into()));
         }
         let reaches = whom_it_reaches(work, database, tried.reached).await?;
-        let (summary, details) = (self.summary.clone(), self.details.clone());
+        let Exactly { details, code } = self.exactly();
+        let (summary, details) = (self.summary.clone(), if details.is_empty() { code } else { details });
         Ok(Some(Shown { card: WaitsFor::Preview { summary, preview, details, reaches }, planned: tried.planned }))
     }
 
@@ -493,7 +508,7 @@ async fn foresee(work: &Work, place: Audience, statements: &[String]) -> Option<
 /// What somebody has to know before they apply a change: who else sees it.
 async fn whom_it_reaches(work: &Work, place: Audience, reached: Reached) -> Result<Option<String>, Failure> {
     let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
-    if reaching_homes(work.is_private(), &owners, &seen_by, String::new()).is_some() {
+    if reaching_homes(work.is_private(), &owners, &seen_by, Exactly::default()).is_some() {
         return Ok(Some(match owners.is_empty() {
             true => format!("Visible to {}", listed(&seen_by)),
             false => format!("This will be sent to {}", listed(&owners)),

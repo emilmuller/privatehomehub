@@ -348,11 +348,9 @@ async fn stays_in_mind(work: &Work, input: &WriteInput) -> Result<Option<Request
     }
     let lines: Vec<&str> = input.steps.iter().map(|step| step.text.as_str()).collect();
     Ok(stays.then(|| Request {
-        keys: vec![],
         question: format!("Edit the page “{}”, which the assistant always follows?", input.name),
         details: lines.join("\n"),
-        can_always: false,
-        always: None,
+        ..Request::default()
     }))
 }
 

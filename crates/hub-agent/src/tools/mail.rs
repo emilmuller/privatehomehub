@@ -1012,7 +1012,14 @@ impl Job for SendMail {
             [one] => Some(format!("emails to {}", one.trim_start_matches(SENDS_TO))),
             _ => Some("emails to these people".into()),
         };
-        Ok(Some(Request { can_always: !keys.is_empty(), keys, question, details: letter.whole(), always }))
+        Ok(Some(Request {
+            can_always: !keys.is_empty(),
+            keys,
+            question,
+            details: letter.whole(),
+            always,
+            ..Request::default()
+        }))
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {

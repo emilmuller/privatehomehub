@@ -517,7 +517,7 @@ impl Home {
 
     async fn bring_activity_back(&self, lines: &[Value]) -> Result<()> {
         let mut connection = self.connection().await?;
-        let back = "insert into hub.activity select * from json_populate_recordset(null::hub.activity, $1)
+        let back = "insert into hub.activity select * from jsonb_populate_recordset(null::hub.activity, $1)
             on conflict (id) do nothing";
         sqlx::query(back).bind(Json(lines)).execute(&mut *connection).await?;
         tell(&mut connection).await

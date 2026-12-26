@@ -1016,8 +1016,14 @@ pub enum WaitsFor {
     /// The AI wants to do something that somebody has to allow.
     Approval {
         question: String,
-        /// Exactly what would happen, such as the file it would write.
+        /// What would happen, in words that everybody understands, or the command that it would run.
         details: String,
+        /// What would be different in the databases, and who could see it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<Box<Preview>>,
+        /// Exactly what would run, for those who want to know.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        code: String,
         /// Whether [`Answer::AllowAlways`] is possible.
         can_always: bool,
         /// What that would allow, when it is not obvious.
