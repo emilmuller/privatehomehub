@@ -19,3 +19,5 @@
 ?? build.log
 17:18:16 did 1-home.sh: 0
 ?? build.log
+17:20:29 did 2-app.ps1: 0
+?? build.log
