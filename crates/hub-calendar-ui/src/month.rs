@@ -5,8 +5,8 @@ use gpui_kit::{
     relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
-use hub_files_ui::Fill;
 use hub_ui::{ActiveStyle, Settling, StyledText, high, pt, region, wide};
+use hub_views::collage::Fill;
 use jiff::civil::Date;
 
 use crate::{

@@ -34,6 +34,7 @@ const OF_THIS_HUB: &[&str] = &["files", "uploads", "cache", "index", "ai-chats",
 pub async fn prepare(data: &Path, mut place: PlaceConfig, key: Key) -> anyhow::Result<Restored> {
     if let PlaceConfig::Folder(folder) = &mut place {
         ensure!(folder.path.is_absolute(), "Enter the full path of the folder");
+        disks::take(&folder.path).await?;
         // People choose the disk, and not the folder on it.
         folder.path = disks::own_folder(&folder.path);
         ensure!(mark(&folder.path).is_some(), "There's no backup in {}", folder.path.display());

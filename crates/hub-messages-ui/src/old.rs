@@ -20,13 +20,13 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, messages, progress_ring,
     pt, screen,
 };
+use hub_views::chat::{SAME_BREATH, first_name, is_only_emoji, is_same_day};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     MESSAGES,
     conversation::{FACE, aside},
-    rows::{SAME_BREATH, first_name, is_only_emoji, is_same_day},
     sent::Files,
 };
 

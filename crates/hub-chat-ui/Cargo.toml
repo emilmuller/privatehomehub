@@ -21,6 +21,7 @@ hub-papers-ui.workspace = true
 hub-sites.workspace = true
 hub-release.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 image.workspace = true
 jiff.workspace = true
 nucleo-matcher.workspace = true

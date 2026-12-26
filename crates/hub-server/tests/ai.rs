@@ -32,12 +32,12 @@ use hub_client::{
         accounts::{NewAccount, Part as MailPart},
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiStatus, AiUse,
-            AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
-            ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, Entry, EntryBody,
-            Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, LetAiSee, NOT_NOW, NewConversation, NewMessage,
-            NewTask, Preview, Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch,
-            WebSearch, When,
+            Absence, AiEffort, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiStatus,
+            AiUse, AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer,
+            Content, ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, Entry,
+            EntryBody, Freedom, Helper, HouseholdAutonomy, Idea, IdeaOutcome, Instead, LetAiSee, NOT_NOW,
+            NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SearchEngine, SkillGoBack,
+            SkillName, WaitsFor, Watch, WebSearch, When,
             browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
             computers::{Ask, ComputerResult, FoldersThere, KeepFile, Step, StepsThere, Undone},
@@ -1008,6 +1008,115 @@ async fn it_works_on_its_own_and_with_helpers() {
     ai.say(id, "Use two helpers").await.unwrap();
     until(&ai, id, "both answers", |details| answers(details).last().is_some_and(|last| last == "Both are done."))
         .await;
+    hub.running.stop().await.unwrap();
+}
+
+/// A helper thinks like the chat that it works for, unless it is started with something else. It can be asked again, and
+/// whoever stops one of them does not stop the chat.
+#[tokio::test]
+async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = at_home_and_away(&emil, |seen| {
+        let last = seen.last();
+        match () {
+            () if last.contains("open the tools") => call("open_tools", json!({ "groups": ["helpers"] })),
+            () if last.contains("start three") => Say {
+                calls: vec![
+                    ("delegate", json!({ "title": "One", "task": "count to one" })),
+                    ("delegate", json!({ "title": "Two", "task": "count to two", "model": "home", "effort": "low" })),
+                    ("delegate", json!({ "title": "Three", "task": "count to three", "model": "Nobody" })),
+                ],
+                ..Say::default()
+            },
+            () if last.contains("go outside") => {
+                call("delegate", json!({ "title": "Four", "task": "count to four", "model": "Away" }))
+            }
+            () if last.contains("count at home") => {
+                call("delegate", json!({ "title": "Five", "task": "count to two", "model": "Home" }))
+            }
+            () if last.contains("start it again") => {
+                call("delegate", json!({ "title": "one", "task": "which number was it", "model": "Home" }))
+            }
+            () if last.contains("which number") => {
+                say(if seen.all().contains("count to one") { "It was one." } else { "Nobody knows." })
+            }
+            () if last.contains("count to one") => say("ONE"),
+            () if last.contains("count to two") => say("TWO"),
+            () if last.contains("a slow one") => call("delegate", json!({ "title": "Slow", "task": "find a color" })),
+            () if last.contains("find a color") => {
+                Say { text: "Blue is it, I think".into(), slowly: Some(Duration::from_secs(60)), ..Say::default() }
+            }
+            () if last.contains("“Slow” was stopped") => say("Then without it."),
+            () => say("OK"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let change = ConversationChange {
+        model: Some("Away".into()),
+        effort: Some(Some(AiEffort::Highest)),
+        ..ConversationChange::default()
+    };
+    assert_eq!(ai.change(id, &change).await.unwrap().effort, Some(AiEffort::Highest));
+    ai.say(id, "Please open the tools").await.unwrap();
+    until_idle(&ai, id).await;
+    // The conversation may get its title after that.
+    let told = |seen: &Value| {
+        let all = seen.to_string();
+        all.contains("- Home: runs at home, free") && all.contains("- Away, the one that you are: Outside")
+    };
+    assert!(model.seen.lock().unwrap().iter().any(told));
+
+    ai.say(id, "Please start three").await.unwrap();
+    let told = until(&ai, id, "that both are done", |details| {
+        let reports = details.entries.iter().filter(|entry| matches!(&entry.body, EntryBody::Notice { .. }));
+        reports.count() == 2 && details.conversation.state == ConversationState::Idle
+    })
+    .await;
+    let (why, failed) = results(&told).pop().unwrap();
+    assert!(failed && why.contains("There is Home, Away"), "{why}");
+    let helpers = ai.helpers(id).await.unwrap();
+    let how = |one: &Helper| (one.conversation.title.clone(), one.by.clone().unwrap().name, one.effort);
+    let all: Vec<_> = helpers.iter().map(how).collect();
+    let [one, two] = [("One", "Away", AiEffort::Highest), ("Two", "Home", AiEffort::Low)];
+    assert_eq!(all, [one, two].map(|(title, name, effort)| (title.to_owned(), name.to_owned(), effort)));
+    assert!(helpers.iter().all(|one| one.steps == 1 && one.doing.is_none()), "{helpers:?}");
+
+    // The same one goes on, with the model that it has.
+    ai.say(id, "Please start it again").await.unwrap();
+    let first = helpers[0].conversation.id;
+    let again = until(&ai, first, "the second answer", |details| answers(details).len() == 2).await;
+    assert_eq!(answers(&again), ["ONE", "It was one."]);
+    assert_eq!((again.conversation.calls.len(), again.conversation.model.as_deref()), (2, Some("Away")));
+    until_idle(&ai, id).await;
+    assert!(results(&ai.conversation(id).await.unwrap()).pop().unwrap().0.contains("It keeps its model, Away."));
+
+    // Whoever stops one of them wants the rest to go on.
+    ai.say(id, "Please start a slow one").await.unwrap();
+    until_idle(&ai, id).await;
+    let slow = ai.helpers(id).await.unwrap().pop().unwrap().conversation;
+    assert_eq!((slow.title.as_str(), slow.state), ("Slow", ConversationState::Working));
+    ai.stop(slow.id).await.unwrap();
+    until(&ai, id, "that it hears about it", |details| answers(details).pop().unwrap() == "Then without it.").await;
+    let stopped: Vec<_> = ai.helpers(id).await.unwrap().iter().map(|one| one.was_stopped).collect();
+    assert_eq!(stopped, [false, false, true]);
+
+    // Another model thinks as hard as somebody has chosen for all of their chats.
+    ai.choose_effort(Some(AiEffort::High)).await.unwrap();
+    let id = new_chat(&ai).await;
+    let change = ConversationChange { model: Some("Away".into()), ..ConversationChange::default() };
+    ai.change(id, &change).await.unwrap();
+    ai.say(id, "Please count at home").await.unwrap();
+    until_idle(&ai, id).await;
+    assert_eq!(how(&ai.helpers(id).await.unwrap()[0]), ("Five".into(), "Home".into(), AiEffort::High));
+
+    // What is said to a model at home stays there.
+    let id = new_chat(&ai).await;
+    ai.say(id, "Please go outside").await.unwrap();
+    let (why, failed) = results(&until_idle(&ai, id).await).remove(0);
+    assert!(failed && why.contains("cannot use “Away”. There is Home"), "{why}");
     hub.running.stop().await.unwrap();
 }
 
@@ -5257,6 +5366,10 @@ async fn it_finds_what_is_written_in_files() {
     let many = ask(&emil, "open", json!({ "what": vec![ids[1]; 24] })).await;
     assert!(many.contains(&format!("so open them next: {}", ids[1])) && !many.contains("cut off here"), "{many}");
     assert!(many.len() > 40_000, "{}", many.len());
+    let one_too_many = ask(&emil, "open", json!({ "what": vec![boiler; 25] })).await;
+    let each = short.matches("INV-0917").count();
+    assert_eq!(one_too_many.matches("INV-0917").count(), 24 * each, "{one_too_many}");
+    assert!(one_too_many.contains(&format!("so open them next: {boiler}]")), "{one_too_many}");
     let refused = ask(&emil, "open", json!({ "what": [ids[2]], "find": "garanti" })).await;
     assert!(!refused.contains("hemmelighet"), "{refused}");
     // And so does everything else that has an id, for whoever may see it.
@@ -6193,10 +6306,20 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(may(&waits.waits_for), (false, false));
     ai.answer(waits.id, &Answer::AllowOnce).await.unwrap();
     until_task(&ai, "that it is sent", has_worked(1)).await;
+    // Nor does it count for a helper of that task.
+    let helps = using("delegate", json!({ "title": "Sender", "task": answers }));
+    let now = ScheduleChange { instructions: Some(helps), when: soon(), ..ScheduleChange::default() };
+    ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
+    let run = until_task(&ai, "that it has a helper", has_worked(2)).await.runs.remove(0).conversation;
+    let helper = ai.helpers(run).await.unwrap().remove(0).conversation.id;
+    let waits = until(&ai, helper, "that it asks", is_waiting).await.calls.remove(0);
+    assert_eq!(may(&waits.waits_for), (false, false));
+    ai.answer(waits.id, &Answer::Deny { text: String::new() }).await.unwrap();
+    until_idle(&ai, helper).await;
     let turns_it_off = using("change_schedule", json!({ "id": task.id, "ask_first": false }));
     let now = ScheduleChange { instructions: Some(turns_it_off), when: soon(), ..ScheduleChange::default() };
     ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
-    let task = until_task(&ai, "that it tries", has_worked(2)).await;
+    let task = until_task(&ai, "that it tries", has_worked(3)).await;
     let tried = results(&ai.conversation(task.runs[0].conversation).await.unwrap()).remove(0);
     assert!(task.asks_first && tried.1 && tried.0.contains("Only the person"), "{tried:?}");
     let change = ScheduleChange { asks_first: Some(false), ..ScheduleChange::default() };
@@ -6419,6 +6542,51 @@ async fn it_adds_contacts_to_events_for_those_who_see_them() {
         }
     }
     hub.running.stop().await.unwrap();
+}
+
+/// The assistant can do with tasks what people do in the app, and asks before others hear of something private.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_assistant_adds_a_task_that_leads_back_to_its_source() {
+    let hub = TestHub::start().await;
+    let (emil, anna, _) = family_with_leo(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let lists = emil.task_lists().await.unwrap();
+    let list = |audience| lists.iter().find(|list| list.audience == audience).unwrap().id;
+    let (own, home) = (list(Audience::Private), list(Audience::Home));
+    let event = Thing::new(ThingKind::Event, Uuid::now_v7());
+    let deed = |action: &str, input: Value| json!({ "what": action, "action": action, "input": input });
+    let task = |list: Uuid, name: &str| {
+        let source = json!({ "thing": event, "title": "Football", "audience": "private" });
+        deed("to_dos.add", json!({ "list": list, "name": name, "due": "2027-01-14", "source": source }))
+    };
+
+    let chat = new_chat(&emil.ai()).await;
+    let (text, failed) = next(&emil, chat, "use_to_dos", task(own, "Pack the shoes")).await.unwrap();
+    assert!(!failed, "{text}");
+    let packed = emil.tasks_of(&event).await.unwrap().remove(0);
+    assert_eq!(
+        (packed.task.name.as_str(), packed.audience, packed.is_found),
+        ("Pack the shoes", Audience::Private, false)
+    );
+    let about = deed("to_dos.list", json!({ "kind": "event", "id": event.id }));
+    let (text, failed) = next(&emil, chat, "use_to_dos", about).await.unwrap();
+    assert!(!failed && text.contains("Pack the shoes"), "{text}");
+    let tick = deed("to_dos.tick", json!({ "id": packed.id, "is_done": true }));
+    let (text, failed) = next(&emil, chat, "use_to_dos", tick).await.unwrap();
+    assert!(!failed, "{text}");
+    assert!(emil.tasks_of(&event).await.unwrap()[0].task.is_done);
+
+    // By now it knows something that only Emil can see.
+    next(&emil, chat, "use_to_dos", task(home, "Wash the shirts")).await.unwrap_err();
+    assert_eq!(anna.tasks_of(&event).await.unwrap(), []);
+    let remove = deed("to_dos.remove", json!({ "id": packed.id }));
+    let (text, failed) = uses(&anna, "use_to_dos", remove).await;
+    assert!(failed, "{text}");
+    assert_eq!(emil.tasks_of(&event).await.unwrap().len(), 1);
 }
 
 /// The assistant writes down what the parents should know about a child, where the child and everyone else cannot see it.

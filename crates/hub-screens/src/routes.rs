@@ -1,7 +1,11 @@
 use axum::{
     Json, Router,
     extract::{FromRef, Path, Query, State},
-    http::StatusCode,
+    http::{
+        StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE},
+    },
+    response::IntoResponse,
     routing::{get, post},
 };
 use hub_protocol::{
@@ -12,7 +16,7 @@ use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Maker, Screens};
+use crate::{Maker, ScreenError, Screens};
 
 /// What the routes work with.
 #[derive(Clone, FromRef)]
@@ -27,6 +31,7 @@ pub fn router(gate: Gate, screens: Screens) -> Router {
         .route("/screens/glances", get(glances))
         .route("/screens/showing/{thing}", get(showing))
         .route("/screens/{id}", post(touch).delete(remove))
+        .route("/libraries/{bundle}/{file}", get(library))
         .route("/arrangement", get(arrangement))
         .route("/arrangement/pages", get(pages))
         .route("/customizations", get(customizations).post(customize))
@@ -46,6 +51,18 @@ async fn showing(
     Path(thing): Path<Uuid>,
 ) -> Result<Json<Option<Uuid>>, ApiError> {
     Ok(Json(screens.showing((&who).into(), thing).await?))
+}
+
+/// A file that a program on the device imports. It never changes, because its address says what is in it.
+async fn library(
+    State(screens): State<Screens>,
+    _: SignedIn,
+    Path((bundle, file)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let file = screens.libraries.file(&bundle, &file).await.map_err(ScreenError::from)?;
+    let headers =
+        [(CONTENT_TYPE, "text/javascript; charset=utf-8"), (CACHE_CONTROL, "private, max-age=31536000, immutable")];
+    Ok((headers, file.ok_or(ScreenError::NotFound)?))
 }
 
 #[derive(Deserialize)]

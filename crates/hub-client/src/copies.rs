@@ -42,6 +42,7 @@ const KEPT: &[(&str, Holds)] = &[
     ("/albums", Holds::Always),
     ("/arrangement", Holds::Always),
     ("/assistant", Holds::Always),
+    ("/background", Holds::Always),
     ("/calendar/agenda", Holds::Always),
     ("/calendar/countries", Holds::Always),
     ("/calendar/events", Holds::Always),

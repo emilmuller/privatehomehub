@@ -14,6 +14,7 @@ use hub_client::protocol::ai::{
     record::{Act, Did, Kept, Record, WebPage},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, dialog_content, open_beside};
+use hub_views::conversation::{Step, StepKind, StepState, in_the_past};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -24,7 +25,6 @@ use crate::{
     made::price,
     model_input::{self, Of},
     preview::for_screen,
-    talk::{Step, StepKind, StepState, in_the_past},
 };
 
 /// What a search shows before somebody wants all of it.
@@ -509,21 +509,21 @@ impl Headline {
             let all: Vec<String> = all.into_iter().flatten().collect();
             (!all.is_empty()).then(|| all.join(" · ").into())
         };
-        let thought = |step: &Step| last_line(&step.output).filter(|line| *line != step.title);
+        let thought = |step: &Step| last_line(&step.output).filter(|line| **line != *step.title);
         match (runs, did.last()) {
             (Some(step), _) if step.kind != StepKind::Thinking => Self {
-                words: step.words(),
+                words: step.words().into(),
                 facts: joined([more, running(step.began).map(Into::into)]),
                 now: now(&step.record),
             },
             // What it did last stays there while it thinks, because words that come and go only disturb.
             (Some(step), Some(last)) => {
-                let now = thought(step).unwrap_or_else(|| step.title.clone());
+                let now = thought(step).unwrap_or_else(|| step.title.clone().into());
                 let now = [Some(now), running(step.began)].into_iter().flatten().collect::<Vec<_>>();
-                Self { words: last.words(), facts: facts(&did), now: Some(now.join(" · ").into()) }
+                Self { words: last.words().into(), facts: facts(&did), now: Some(now.join(" · ").into()) }
             }
-            (Some(step), None) => Self { words: step.words(), facts: running(step.began), now: thought(step) },
-            (None, Some(last)) => Self { words: last.words(), facts: facts(&did), now: None },
+            (Some(step), None) => Self { words: step.words().into(), facts: running(step.began), now: thought(step) },
+            (None, Some(last)) => Self { words: last.words().into(), facts: facts(&did), now: None },
             (None, None) => Self { words: "Thought process".into(), ..Self::default() },
         }
     }

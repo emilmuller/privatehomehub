@@ -7,6 +7,7 @@
 //! - [`holidays`] knows the public holidays of almost every country.
 //! - [`sun_on`] knows when the sun comes up and goes down, anywhere, and [`sun_stands`] and [`moon_stands`] where they are.
 //! - [`night_lights`] knows when to go outside for the northern lights.
+//! - [`rule`] is a repeat as it stands in the fields of a form.
 //! - [`read`] understands events the way people write them, in English and the languages in `languages`.
 
 pub mod catalogue;
@@ -20,12 +21,13 @@ mod place;
 pub mod read;
 mod repeat;
 mod rewrite;
+pub mod rule;
 mod sky;
 mod sun;
 mod tasks;
 
 pub use days::{RuleDay, check_rule, rule_days};
-pub use describe::describe;
+pub use describe::{describe, weekday_name};
 pub use heaven::{Moon, Stand, moon_stands, sun_stands};
 pub use lights::{NightLights, is_dark, night_lights};
 pub use repeat::{
