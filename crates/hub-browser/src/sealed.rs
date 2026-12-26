@@ -38,6 +38,8 @@ pub struct Sealed {
 
 /// What it says faster than somebody listens is lost. A program that says so much says nothing that matters.
 const MOST_WAITING: usize = 256;
+/// Points in each direction.
+const LEAST_WINDOW: u32 = 500;
 
 impl Sealed {
     pub(crate) async fn start(
@@ -54,9 +56,10 @@ impl Sealed {
         let context = made["browserContextId"].as_str().unwrap_or_default().to_owned();
         let deny = json!({ "behavior": "deny", "browserContextId": context });
         connection.call(None, "Browser.setDownloadBehavior", deny).await?;
+        // The page gets its size below. In a window where only the bars of the browser have room, nothing is ever drawn.
         let blank = json!({
-            "url": "about:blank", "width": size.width, "height": size.height, "newWindow": true,
-            "browserContextId": context,
+            "url": "about:blank", "width": size.width.max(LEAST_WINDOW), "height": size.height.max(LEAST_WINDOW),
+            "newWindow": true, "browserContextId": context,
         });
         let made = connection.call(None, "Target.createTarget", blank).await?;
         let attached = connection
@@ -281,6 +284,10 @@ mod tests {
     use crate::{Browsers, Reach};
 
     async fn start(page: &str) -> Option<(Browsers, Sealed, mpsc::Receiver<Said>, tempfile::TempDir)> {
+        start_with(page, Size { width: 400, height: 250, is_phone: false }).await
+    }
+
+    async fn start_with(page: &str, size: Size) -> Option<(Browsers, Sealed, mpsc::Receiver<Said>, tempfile::TempDir)> {
         if !Browsers::is_there() {
             return None;
         }
@@ -297,7 +304,6 @@ mod tests {
             let is_known = address == format!("{}greeting@1.0.0", hub_sealed::LIBRARIES);
             Box::pin(async move { is_known.then(|| b"export default name => `Hello ${name}`".to_vec()) })
         });
-        let size = Size { width: 400, height: 250, is_phone: false };
         let (sealed, said) = browsers.seal(&begin, size, files).await.unwrap();
         Some((browsers, sealed, said, folder))
     }
@@ -338,6 +344,22 @@ mod tests {
         let number = sealed.ask();
         assert_eq!(says.recv().await, Some(Said::Here { number }));
         assert!(sealed.picture(1.).await.unwrap().starts_with(b"\x89PNG"));
+        browsers.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_low_one_can_be_seen() {
+        let Some((browsers, sealed, mut says, _folder)) =
+            start_with("<p>Hi</p>", Size { width: 320, height: 40, is_phone: true }).await
+        else {
+            return;
+        };
+        while says.recv().await.is_some_and(|said| said != Said::Ready) {}
+        for height in [40, 100, 900] {
+            sealed.resize(Size { width: 320, height, is_phone: true }).await.unwrap();
+            let picture = sealed.picture(1.).await.unwrap();
+            assert_eq!(u32::from_be_bytes(picture[20..24].try_into().unwrap()), height);
+        }
         browsers.stop().await;
     }
 
