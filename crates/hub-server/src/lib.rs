@@ -150,6 +150,7 @@ pub struct Hub {
     away: Away,
     chat_ai: ChatAi,
     live: Live,
+    journal: Journal,
     databases: Databases,
     inside: Arc<Inside>,
     restore: Arc<Restore>,
@@ -242,6 +243,7 @@ impl Hub {
             },
             index.clone(),
             live.clone(),
+            journal.clone(),
             era.id,
         )
         .await?;
@@ -291,6 +293,7 @@ impl Hub {
             homes.clone(),
             live.clone(),
             libraries.clone(),
+            journal.clone(),
         );
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
@@ -327,6 +330,7 @@ impl Hub {
             databases: databases.accounts.clone(),
             private_homes: databases.private_homes.clone(),
             live: live.clone(),
+            journal: journal.clone(),
             only_public_web: !config.allow_local_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
@@ -429,6 +433,7 @@ impl Hub {
             (calendar_providers, contacts.ties().clone()),
             outside_accounts.clone(),
             live.clone(),
+            journal.clone(),
         );
 
         let papers = Papers::new(
@@ -786,7 +791,12 @@ impl Hub {
         let mut first_jobs = Jobs::new(&crashes);
         first_jobs.keep(
             "Storage and backup",
-            (databases.home.clone(), databases.restore_points.clone(), databases.private_homes.clone(), journal),
+            (
+                databases.home.clone(),
+                databases.restore_points.clone(),
+                databases.private_homes.clone(),
+                journal.clone(),
+            ),
             |(home, points, private, journal)| {
                 automatic_restore_points(PrivateHome { home, restore_points: points }, private, journal)
             },
@@ -848,6 +858,7 @@ impl Hub {
             away,
             chat_ai,
             live,
+            journal,
             databases,
             inside,
             restore,
@@ -899,6 +910,7 @@ impl Hub {
         self.away.stop().await;
         let served = self.server.await?.and(self.outside.await?);
         self.wikis.close().await;
+        self.journal.finish().await;
         self.databases.close().await?;
         served.context("the web server stopped with an error")
     }

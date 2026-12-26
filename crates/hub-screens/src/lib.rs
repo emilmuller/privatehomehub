@@ -57,7 +57,7 @@ pub use versions::{
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use futures::future::try_join_all;
-use hub_home::{Asking, Home, HomeError, PrivateHomes};
+use hub_home::{Asking, Home, HomeError, Journal, PrivateHomes};
 use hub_homes::{Homes, HomesError};
 use hub_libraries::Libraries;
 use hub_live::Live;
@@ -295,6 +295,7 @@ pub struct Screens {
     homes: Homes,
     live: Live,
     libraries: Libraries,
+    journal: Journal,
     personal: Arc<OnceLock<Arc<dyn Personal>>>,
     trials: Arc<OnceLock<Arc<dyn Trials>>>,
 }
@@ -341,8 +342,19 @@ impl Screens {
         homes: Homes,
         live: Live,
         libraries: Libraries,
+        journal: Journal,
     ) -> Self {
-        Self { family, private, plugins, homes, live, libraries, personal: Arc::default(), trials: Arc::default() }
+        Self {
+            family,
+            private,
+            plugins,
+            homes,
+            live,
+            libraries,
+            journal,
+            personal: Arc::default(),
+            trials: Arc::default(),
+        }
     }
 
     /// Where the pages are that somebody tries out. For when the hub starts.
