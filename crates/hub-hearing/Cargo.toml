@@ -11,8 +11,8 @@ hub-models.workspace = true
 rten = { workspace = true, features = ["contrib", "fft"] }
 rten-tensor.workspace = true
 # To 16,000 samples a second, which is what the models were trained with.
-rubato = "5.1.1"
-symphonia = { version = "0.6.1", default-features = false, features = [
+rubato.workspace = true
+symphonia = { workspace = true, features = [
     "aac",
     "aiff",
     "alac",

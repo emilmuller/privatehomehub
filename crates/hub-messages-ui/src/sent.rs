@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, Pixels, Role, SharedString, Window, canvas, div,
     fill, point, px, size,
 };
-use hub_app::{Account, failure, online, open, words::length};
+use hub_app::{Account, failure, online, open, words::{length, playback_time}};
 use hub_chat_ui::bubble::{self, Side};
 use hub_client::messenger::Attachment;
 use hub_ui::{
@@ -231,7 +231,7 @@ impl Files {
 
         let time = match (voicing.trouble, voicing.seconds) {
             (Some(words), _) => words,
-            (None, Some(seconds)) if voicing.share.is_some() => clock(share * seconds).into(),
+            (None, Some(seconds)) if voicing.share.is_some() => playback_time(share * seconds).into(),
             (None, Some(seconds)) => length(seconds).into(),
             (None, None) => SharedString::default(),
         };
@@ -520,11 +520,6 @@ impl Files {
         let ground = gpui_kit::black().opacity(0.86);
         Some(over_window(("viewer", number(file.id)), opener, ground, content, window).into_any_element())
     }
-}
-
-/// Where a voice message is at the moment.
-fn clock(seconds: f32) -> String {
-    format!("{}:{:02}", seconds as u32 / 60, seconds as u32 % 60)
 }
 
 /// The bars of a voice message, in the middle of the line. What was heard already is stronger.

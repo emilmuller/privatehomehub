@@ -10,8 +10,8 @@ use std::{
 
 use bytes::Bytes;
 use hub_hearing::{Heard, Hearing, HearingError, Kind, Sound, Whole};
-use hub_protocol::File;
 use hub_reader::{Page, Reading};
+use hub_words::playback_time;
 
 use crate::{
     Files, FilesError, Result,
@@ -64,12 +64,8 @@ impl Ears {
     }
 }
 
-/// Whether people may say something in it.
-pub fn is_sound(file: &File) -> bool {
-    file.is_video() || is_sound_type(&file.mime)
-}
-
-fn is_sound_type(mime: &str) -> bool {
+/// Whether people may say something in this type of file.
+pub fn is_sound(mime: &str) -> bool {
     mime.starts_with("audio/") || mime.starts_with("video/") || mime == "application/ogg"
 }
 
@@ -151,7 +147,7 @@ impl Files {
 
     /// The same as pages.
     pub(crate) async fn listen_to_loose(&self, name: &str, mime: &str, content: Bytes) -> Result<Option<Reading>> {
-        if !is_sound_type(mime) {
+        if !is_sound(mime) {
             return Ok(None);
         }
         let Some(hearing) = self.hearing().await? else { return Ok(None) };
@@ -178,7 +174,7 @@ fn written(heard: &Heard) -> Reading {
     for (at, text) in paragraphs {
         let page = (at / PAGE) as usize;
         while pages.len() <= page {
-            let name = format!("From {}", time(pages.len() as f32 * PAGE));
+            let name = format!("From {}", playback_time(pages.len() as f32 * PAGE));
             pages.push(Page { name: Some(name), text: String::new(), seen: false });
         }
         let page = &mut pages[page].text;
@@ -186,7 +182,7 @@ fn written(heard: &Heard) -> Reading {
             page.push('\n');
         }
         if has_times {
-            *page += &format!("{} ", time(at));
+            *page += &format!("{} ", playback_time(at));
         }
         *page += &text;
     }
@@ -194,12 +190,6 @@ fn written(heard: &Heard) -> Reading {
         page.name = None;
     }
     Reading { pages, is_cut: heard.is_cut, unseen: false }
-}
-
-fn time(seconds: f32) -> String {
-    let seconds = seconds as u32;
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }
 
 #[cfg(test)]

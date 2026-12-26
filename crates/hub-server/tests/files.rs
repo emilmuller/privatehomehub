@@ -436,6 +436,24 @@ async fn the_best_of_nearly_equal_photos() {
     hub.running.stop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "needs HUB_TEST_HEARING, a folder with the models of hub-hearing and a voice message, country.ogg"]
+async fn recordings_are_found_by_what_is_said() {
+    let sound = std::path::PathBuf::from(std::env::var_os("HUB_TEST_HEARING").unwrap()).join("country.ogg");
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let recording = emil.upload(&sound, Audience::Private, None, |_| ()).await.unwrap().id;
+    for _ in 0..300 {
+        if !ids(&emil, "ask not").await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(ids(&emil, "ask not").await, [recording]);
+    assert!(ids(&anna, "ask not").await.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
 /// Nobody is recognised who did not say so, and nothing is left when they change their mind.
 #[tokio::test]
 #[ignore = "needs HUB_TEST_VISION, a folder with the models, and in `photos` those of the test in hub-vision"]
