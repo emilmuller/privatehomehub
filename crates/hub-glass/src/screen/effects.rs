@@ -113,21 +113,6 @@ pub fn through(name: &str, through: Through, from: IGraphicsEffectSource) -> IGr
     effect(name, 0x921f03d6_641c_47df_852d_b4bb6153ae11, values, vec![from])
 }
 
-pub fn flood(name: &str, color: [f32; 4]) -> IGraphicsEffectSource {
-    effect(name, 0x61c23c20_ae69_4d8e_94cf_50078df638f2, vec![Value::Numbers(color.to_vec())], vec![])
-}
-
-/// `both * a * b + a_share * a + b_share * b + more`
-pub fn mixed(
-    name: &str,
-    [both, a_share, b_share, more]: [f32; 4],
-    a: IGraphicsEffectSource,
-    b: IGraphicsEffectSource,
-) -> IGraphicsEffectSource {
-    let values = vec![Value::Numbers(vec![both, a_share, b_share, more]), Value::Yes(false)];
-    effect(name, 0xfc151437_049a_4784_a24a_f1c4daf20987, values, vec![a, b])
-}
-
 pub fn factory(compositor: &Compositor, effect: &IGraphicsEffectSource) -> Result<CompositionEffectFactory> {
     compositor.CreateEffectFactory(&effect.cast::<IGraphicsEffect>()?)
 }

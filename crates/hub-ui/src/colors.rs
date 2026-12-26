@@ -1,7 +1,7 @@
 //! The colour system. Every colour in the app has one meaning, and it is the same in every window:
 //!
-//! - **Neutral** is the rule: text, surfaces, lines and controls. It follows the greys of the system, or the tones of the
-//!   theme that somebody chose.
+//! - **Neutral** is the rule: text, surfaces, lines and controls. It follows the greys of the system, with a
+//!   hint of the theme that somebody chose.
 //! - **Accent** is the colour of the theme, or the one somebody chose for their computer. It says "this is you": what you
 //!   can press, what you have selected, what you said, and today.
 //! - **Waiting** is the only orange. Something is new, or needs you.
@@ -105,21 +105,12 @@ const WHITE: u32 = 0xffffff;
 const BLACK: u32 = 0x000000;
 const CRITICAL_BY_NIGHT: u32 = 0xff99a4;
 
-/// The ground of a window is never lighter than this at night, as relative luminance, whatever the scene behind it.
-pub(crate) const GROUND_BY_NIGHT: f32 = 0.03;
-/// And never darker than this by day.
-pub(crate) const GROUND_BY_DAY: f32 = 0.78;
-
 /// The ground on which words are the hardest to read, which they are all checked against: what a window looks like with
-/// the worst color behind it. Without anything to see through it, that is the ground of a scene.
+/// the worst color behind it.
 fn hardest(tone: Hsla, dark: bool, through: Option<Transparency>) -> Hsla {
-    if let Some(much) = through {
-        let (tone, through) = clear_tone(tone, dark, much);
-        return worst(tone, dark, &through);
-    }
-    let light = if dark { GROUND_BY_NIGHT } else { GROUND_BY_DAY };
-    let part = 1.055 * light.powf(1. / 2.4) - 0.055;
-    Rgba { r: part, g: part, b: part, a: 1. }.into()
+    let Some(much) = through else { return tone };
+    let (tone, through) = clear_tone(tone, dark, much);
+    worst(tone, dark, &through)
 }
 
 /// The tone of a window that one sees through. A theme that is very light at night or very dark by day covers a little more
@@ -168,18 +159,11 @@ impl Greys {
         Self { window, flyout }
     }
 
-    /// The same layers in the tone of a theme: the closer, the lighter. People and the AI write themes, so a tone that is
-    /// too light for the night or too dark for the day gets as far as it has to.
-    fn toned(tones: &Tones, dark: bool) -> Self {
-        if dark {
-            let window = legible(rgb(tones.night.0), rgb(WHITE), 14.);
-            // Half white and half the tone itself, so that the layers stay as colorful.
-            let light = blend(rgb(WHITE), Hsla { l: 0.6, ..window }, 0.5);
-            Self { window, flyout: blend(window, light, 0.09) }
-        } else {
-            let window = legible(rgb(tones.day.0), rgb(BLACK), 14.);
-            Self { window, flyout: blend(window, rgb(WHITE), 0.9) }
-        }
+    /// The same greys with a hint of the tone of a theme, as macOS takes one from the picture on the desktop. More of it
+    /// would compete with what is in a window: photos, the accent and what others have written.
+    fn toned(self, tone: Hsla) -> Self {
+        let hint = |grey: Hsla| Hsla { h: tone.h, s: (tone.s * 0.2).min(0.12), ..grey };
+        Self { window: hint(self.window), flyout: hint(self.flyout) }
     }
 }
 
@@ -205,9 +189,13 @@ impl Colors {
         tones: Option<&Tones>,
         through: Option<Transparency>,
     ) -> Self {
+        let greys = Greys::of(platform, dark);
         let (greys, accent) = match tones {
-            Some(tones) => (Greys::toned(tones, dark), Accent::from_one(rgb(tones.accent.0))),
-            None => (Greys::of(platform, dark), accent),
+            Some(tones) => {
+                let tone = if dark { tones.night } else { tones.day };
+                (greys.toned(rgb(tone.0)), Accent::from_one(rgb(tones.accent.0)))
+            }
+            None => (greys, accent),
         };
         // Darker than what is around it, as in the apps of macOS, and by day lighter.
         let page = if dark { blend(greys.window, rgb(BLACK), 0.2) } else { rgb(WHITE) };
@@ -253,7 +241,7 @@ impl Colors {
             control_disabled: ink(either_f(dark, 0.03, 0.04)),
             control_border: ink(either_f(dark, 0.12, 0.09)),
             field: either(clear(WHITE, 0.8), ink(0.062)),
-            field_focused: either(rgb(WHITE), tones.map_or(clear(0x1e1e1e, 0.7), |_| greys.window.opacity(0.7))),
+            field_focused: either(rgb(WHITE), greys.window.opacity(0.7)),
             field_edge: ink(either_f(dark, 0.15, 0.12)),
             code: over(ink(either_f(dark, 0.045, 0.065)), greys.flyout),
             subtle_hover: ink(either_f(dark, 0.045, 0.065)),

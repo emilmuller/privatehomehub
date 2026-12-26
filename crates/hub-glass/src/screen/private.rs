@@ -17,7 +17,10 @@ use windows::{
             Dwm::DwmUnregisterThumbnail,
         },
         System::LibraryLoader::{GetProcAddress, LoadLibraryW},
-        UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP},
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+        },
     },
     core::{BOOL, Error, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCSTR, Result, interface, s, w},
 };
@@ -57,17 +60,22 @@ type Update =
 /// Everything on the screen without some windows, as something that can be put into a window.
 pub struct Others {
     pub visual: Visual,
-    /// Who has asked Windows for it.
-    _asking: Asking,
     thumbnail: isize,
     update: Update,
     area: RECT,
+    less: i32,
     pub without: Vec<HWND>,
 }
 
 impl Others {
-    /// `area` is what is seen of the screen.
-    pub fn new(device: &IDCompositionDesktopDevice, area: RECT, without: Vec<HWND>) -> Result<Self> {
+    /// `area` is what is seen of the screen, and `less` is how many pixels of it become one in each direction.
+    pub fn new(
+        asking: &Asking,
+        device: &IDCompositionDesktopDevice,
+        area: RECT,
+        less: i32,
+        without: Vec<HWND>,
+    ) -> Result<Self> {
         // DwmpCreateSharedMultiWindowVisual and DwmpUpdateSharedMultiWindowVisual, which have only numbers.
         // SAFETY: this is how both look since the first Windows 11, and nobody comes here on anything older.
         let (create, update) = unsafe {
@@ -75,7 +83,6 @@ impl Others {
             let create = std::mem::transmute::<unsafe extern "system" fn() -> isize, Create>(numbered(library, 163)?);
             (create, std::mem::transmute::<unsafe extern "system" fn() -> isize, Update>(numbered(library, 164)?))
         };
-        let asking = Asking::new()?;
         let (mut seen, mut thumbnail) = (std::ptr::null_mut(), 0);
         // SAFETY: both the window and the device live during the calls, and the visual that comes is ours.
         let visual = unsafe {
@@ -86,7 +93,7 @@ impl Others {
             around.AddVisual(&seen, true, None)?;
             around.cast::<Visual>()?
         };
-        let others = Self { visual, _asking: asking, thumbnail, update, area, without };
+        let others = Self { visual, thumbnail, update, area, less, without };
         others.tell()?;
         Ok(others)
     }
@@ -103,7 +110,7 @@ impl Others {
 
     fn tell(&self) -> Result<()> {
         let area = self.area;
-        let size = SIZE { cx: area.right - area.left, cy: area.bottom - area.top };
+        let size = SIZE { cx: (area.right - area.left) / self.less, cy: (area.bottom - area.top) / self.less };
         let (without, count) = (self.without.as_ptr(), self.without.len() as u32);
         // SAFETY: Windows only reads the list and the sizes during the call.
         unsafe { (self.update)(self.thumbnail, std::ptr::null(), 0, without, count, &area, &size, 1).ok()? };
@@ -123,18 +130,21 @@ unsafe fn numbered(library: HMODULE, number: usize) -> Result<unsafe extern "sys
     unsafe { GetProcAddress(library, PCSTR(number as *const u8)) }.ok_or_else(|| Error::from(E_NOTIMPL))
 }
 
-/// A window that nobody ever sees. Windows shows others only to a window that is left out of such pictures itself. If that
-/// was the glass window, no other glass could show it.
-struct Asking(HWND);
+/// A window that is open, but shows nothing. Windows shows others only to a window that is left out of such pictures
+/// itself. If that was the glass window, no other glass could show it. As long as it is hidden, the pictures are empty.
+pub struct Asking(HWND);
 
 impl Asking {
-    fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let (class, name) = (w!("Static"), w!("Glass"));
-        let extra = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        // A layered window is not drawn before somebody says how.
+        let extra = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
         // SAFETY: makes a window of a class that Windows brings along. It goes when this is dropped.
         let window = unsafe { CreateWindowExW(extra, class, name, WS_POPUP, 0, 0, 1, 1, None, None, None, None)? };
         let asking = Self(window);
         leave_out(window)?;
+        // SAFETY: the window is ours.
+        let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
         Ok(asking)
     }
 }
