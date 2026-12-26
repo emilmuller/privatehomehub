@@ -24,7 +24,7 @@ use hub_views::chat::{
 use uuid::Uuid;
 
 use crate::{
-    assistants,
+    assistants, calls,
     chats::Chats,
     emblem::{EmblemChoice, choose_emblem, save_emblem},
     group::new_group,
@@ -233,7 +233,7 @@ impl NewMeeting {
         let started = self.chats.update(cx, |chats, cx| chats.start_meeting(&self.chosen, &name, cx));
         let Some(chat) = started else { return };
         close_dialog(window, cx);
-        cx.defer(move |cx| hub_calls_ui::meet(chat, true, cx));
+        cx.defer(move |cx| calls::meet(chat, true, cx));
     }
 }
 

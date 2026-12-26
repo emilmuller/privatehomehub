@@ -8,7 +8,9 @@
 
 mod front;
 mod lines;
+#[cfg_attr(target_family = "wasm", path = "living_in_browser.rs")]
 mod living;
+mod look;
 mod notes;
 mod page;
 mod stage;

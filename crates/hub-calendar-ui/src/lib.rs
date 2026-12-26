@@ -18,6 +18,8 @@ mod holidays;
 mod inviting;
 mod manage;
 mod marks;
+#[cfg_attr(target_family = "wasm", path = "meetings_in_browser.rs")]
+mod meetings;
 mod month;
 mod next;
 mod open;

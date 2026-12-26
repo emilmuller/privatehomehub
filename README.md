@@ -148,6 +148,14 @@ Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`
 
 To use the app away from home, open **Settings**, then **Your home**, and turn on **Remote access**. It works without changes to the router and without another account. Devices that are signed in can then connect from anywhere, and people in other places can join with an invitation. Remote access is off by default.
 
+### Browser access
+
+To use the hub on a phone or a computer without the app, turn on **Remote access** in **Settings**, then **Your home**, and **Browser access** below it. Open `https://emilmuller.github.io/privatehomehub/` in a browser and sign in with a passkey. Without a passkey, select **Approve on another device** and enter the code in the app under **Settings**, then **Sign-in and security**, then **Sign in on a browser**.
+
+The browser is signed out automatically after 15 minutes without activity, and nothing is stored on the device. Chats, calls and folders on the computer aren't available in a browser yet.
+
+`.github/workflows/pages.yml` publishes the page from `crates/hub-in-browser`. The page is the same for every home and contains no names.
+
 ### Connected homes
 
 Open **People**, then **Other homes**, and invite another home. You get an invitation to send to your friends, and they paste it in the same place in their app. Connected homes only see the people who chose to be found, and what someone shares with them. The owner can disconnect a home at any time.

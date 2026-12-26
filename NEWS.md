@@ -13,7 +13,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 - The first release: calendar, to-do lists, messages, calls, photos, files, mail, posts, map, weather, wiki and the assistant.
 - A wall in Posts for notes at home, such as “Back at 5”. Notes that are no longer needed are removed automatically.
-- The assistant reads new posts and notes at home and suggests what to do about them, such as adding what's missing to the shopping list. To turn this off, set “Shared” under Autonomy to “Only when asked”.
+- The assistant reads new posts, notes and comments at home. It saves facts in the wiki, adds what someone has to do to that person's to-do list, and suggests the rest, such as an event for the calendar, a new contact or an item for the shopping list. Everything it did is shown below the post, and you can undo it there. To turn this off, set “Shared” under Autonomy to “Only when asked”. Notes then stay until someone removes them.
 - Before a post goes to other homes, the assistant asks you if it looks like it's only meant for your home.
 - The assistant can handle new email automatically, mark as read what you don't have to look at, and notify you only when it matters. Set a mailbox to “Works freely” for that, in Mail under Autonomy.
 - The assistant can use websites as you, such as your health service, a shop or your bank. It asks before you have to sign in, and next time your hub repeats the steps, so you only enter a password or code, approve in your app or use a passkey. Choose in Settings what it can do on each website, and which AI model reads it.
@@ -34,6 +34,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it or send it to a friend's home.
 - Transcripts of voice messages, below the message in the chat. Recordings and videos in Files can be found by what people say in them. The hub transcribes them itself, so nothing is sent to the cloud.
 - Meeting links, so that people without an account can join a call in their browser.
+- Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, then sign in with a passkey or approve the sign-in on another device. Chats and calls aren't available in a browser yet.
 - Backgrounds for the start window, Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background, or None.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
 - One field to search, add or ask: type “Dentist on Friday at 14:00” for an event, “Buy milk” for a task, or a question for the assistant. It opens over any program with a keyboard shortcut.

@@ -3,7 +3,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{edit_group, remove_from_group, show, thing};
-use hub_calls_ui::MeetingLink;
 use hub_client::{
     messenger::{Address, ChatKind, ChatView, HomeView, MemberRole, MemberView, Reach, Wish},
     protocol::Circle,
@@ -17,6 +16,7 @@ use uuid::Uuid;
 
 use crate::{
     assistants,
+    calls::MeetingLink,
     chats::Chats,
     deeds::{describe, group_of, leave},
     faces::{face, member_face},
