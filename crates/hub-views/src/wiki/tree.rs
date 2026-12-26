@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use hub_client::protocol::wiki::WikiCard;
-use hub_ui::search_key;
+use hub_protocol::{Audience, search::Found, wiki::WikiCard};
+use hub_words::search_key;
 
-use crate::subject::Subject;
+use super::subjects::Subject;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row<'a> {
@@ -84,18 +84,66 @@ pub fn folders<'a>(subjects: impl IntoIterator<Item = &'a Subject>) -> Vec<Strin
     all.filter_map(|row| if let Row::Folder { path, .. } = row { Some(path) } else { None }).collect()
 }
 
+/// The pages of one wiki in a folder and in the folders below it. `with_parts` has those of their parts as well that fewer
+/// people can see, if they are in there too.
+pub fn inside(subjects: &[Subject], of: Audience, path: &str, with_parts: bool) -> Vec<WikiCard> {
+    let folder = search_key(path);
+    let is_in = |card: &WikiCard| {
+        let there = search_key(&card.folder);
+        there.strip_prefix(folder.as_str()).is_some_and(|below| below.is_empty() || below.starts_with('/'))
+    };
+    let own = subjects.iter().filter(|subject| subject.main().of == of && is_in(subject.main()));
+    let parts = own.flat_map(|subject| subject.parts().take(if with_parts { usize::MAX } else { 1 }));
+    parts.filter(|card| is_in(card)).cloned().collect()
+}
+
+/// Where something in `path` is once the folder that it is in, or one above that, has another name.
+pub fn with_name(path: &str, folder: &str, name: &str) -> String {
+    let at = folder.split('/').count() - 1;
+    let parts = path.split('/').enumerate().map(|(depth, part)| if depth == at { name } else { part });
+    parts.collect::<Vec<_>>().join("/")
+}
+
+/// What the last folder of a path is called.
+pub fn last(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
+}
+
+/// `House/Kitchen` the way people read it.
+pub fn in_words(path: &str) -> String {
+    path.replace('/', " / ")
+}
+
+/// The pages that `words` are looked for in, each with what it says about them. What is called so comes first, and then what
+/// the hub has `found` somewhere on a page.
+pub fn results<'a>(subjects: &'a [Subject], words: &str, found: &[Found]) -> Vec<(&'a Subject, String)> {
+    let named = subjects.iter().filter_map(|subject| {
+        let card = subject.parts().find(|card| fits(card, words))?;
+        Some((subject, card.about.clone()))
+    });
+    let mut all: Vec<(&Subject, String)> = named.collect();
+    for found in found {
+        let id = found.part_id.unwrap_or(found.id);
+        let is_it = |subject: &&Subject| subject.parts().any(|card| card.id == id);
+        if let Some(subject) = subjects.iter().find(is_it)
+            && all.iter().all(|(known, _)| *known != subject)
+        {
+            all.push((subject, found.text.clone()));
+        }
+    }
+    all
+}
+
 /// Whether all of the words are somewhere in what is known about a page.
-pub fn fits(card: &WikiCard, words: &str) -> bool {
+fn fits(card: &WikiCard, words: &str) -> bool {
     let all = search_key(&format!("{} {} {}", card.name, card.about, card.folder));
     search_key(words).split_whitespace().all(|word| all.contains(word))
 }
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::Audience;
-
     use super::*;
-    use crate::subject::tests::card;
+    use crate::wiki::subjects::tests::card;
 
     fn drawn(rows: &[Row<'_>]) -> Vec<String> {
         let line = |row: &Row<'_>| match row {
@@ -137,5 +185,12 @@ mod tests {
         let conflicts: Vec<u32> = rows(&subjects(&cards), &folded, &|_| true).iter().filter_map(in_folder).collect();
         assert_eq!(conflicts, [0, 2, 1]);
         assert!(fits(&cards[3], "emilie know") && !fits(&cards[3], "emma"));
+    }
+
+    #[test]
+    fn a_folder_with_another_name_keeps_what_is_around_it() {
+        assert_eq!(with_name("House", "House", "Home"), "Home");
+        assert_eq!(with_name("House/Garden/Trees", "House/Garden", "Outside"), "House/Outside/Trees");
+        assert_eq!(with_name("house/Garden", "House", "Home"), "Home/Garden");
     }
 }

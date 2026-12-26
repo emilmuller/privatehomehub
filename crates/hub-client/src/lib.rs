@@ -18,6 +18,7 @@ extern crate hub_http as reqwest;
 
 mod access;
 mod accounts;
+mod add_ons;
 mod ai;
 mod approve;
 mod apps;
@@ -50,10 +51,12 @@ mod line;
 #[cfg_attr(target_family = "wasm", path = "local_in_browser.rs")]
 mod local;
 mod mail;
+mod many_files;
 mod nearby;
 mod news;
 mod notices;
 mod old_chats;
+mod on_map;
 mod papers;
 mod passkeys;
 mod phone;
@@ -70,6 +73,7 @@ mod talk;
 mod to_dos;
 #[cfg(not(target_family = "wasm"))]
 mod updates;
+mod whereabouts;
 mod wiki;
 
 pub use ai::Ai;
@@ -91,9 +95,11 @@ pub use hub_passkey as passkey;
 pub use hub_protocol as protocol;
 pub use local::{local_hub, local_setup_link, local_trouble};
 pub use mail::MailBefore;
+pub use many_files::{FilesDone, FilesUndo};
 pub use nearby::{Sighting, nearby};
 pub use news::{Contact, Loaded, News, turns};
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
+pub use on_map::EventsThere;
 pub use phone::Phone;
 pub use session::{SavedSession, Session};
 #[cfg(not(target_family = "wasm"))]
@@ -101,3 +107,5 @@ pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
 #[cfg(not(target_family = "wasm"))]
 pub use updates::NewApp;
+pub use whereabouts::say_where;
+pub use wiki::WikiChange;

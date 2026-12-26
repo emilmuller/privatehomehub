@@ -10,8 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
     AccessChip, Account, Loaded, ToShare, audiences, every_minute, failure, on_change, online, seen_by_means,
-    seen_by_option, share, visible_to,
-    words::{ago, capital},
+    seen_by_option, share, visible_to, words::shortened,
 };
 use hub_client::protocol::{
     Audience,
@@ -21,9 +20,10 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Picked, Scrolls,
-    StyledText, Sure, Tone, Toolbar, in_order, intro, page_column, screen, smooth,
+    StyledText, Sure, Tone, Toolbar, in_order, intro, page_column, region, screen, smooth,
 };
-use hub_views::wiki_sources::{short, shortened};
+use hub_views::wiki::{memory, quote};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::source::said;
@@ -191,18 +191,7 @@ impl Memories {
         let style = cx.style();
         let c = &style.colors;
         let (id, of) = (memo.id, memo.of);
-        let mut about: Vec<String> = memo.by.iter().cloned().collect();
-        about.push(ago(memo.at));
-        if memo.outside {
-            about.push("From outside your home".into());
-        }
-        if memo.private {
-            about.push("Not used in shared chats".into());
-        }
-        if !memo.pages.is_empty() {
-            about.push(format!("Used in {}", memo.pages.join(", ")));
-        }
-        let has_quote = !memo.quote.is_empty() && memo.quote != memo.text;
+        let about = memory(memo, &ZonedDateTime::now(), region());
         let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.is_chat, cx)).map(|go| {
             Button::icon_only(("origin", id.as_u64_pair().1), Icon::Comment, "Open chat")
                 .on_click(move |_, window, cx| go(window, cx))
@@ -231,11 +220,7 @@ impl Memories {
                     .flex_col()
                     .gap(px(2.))
                     .child(div().text_body(&style).child(memo.text.clone()))
-                    .when(has_quote, |this| {
-                        this.child(
-                            div().text_caption(&style).child(SharedString::from(format!("“{}”", short(&memo.quote)))),
-                        )
-                    })
+                    .children(quote(memo).map(|quote| div().text_caption(&style).child(quote)))
                     .child(
                         div()
                             .flex()
@@ -244,7 +229,7 @@ impl Memories {
                             .text_caption(&style)
                             .text_color(c.text_tertiary)
                             .child(AccessChip::new(("access", id.as_u64_pair().1), Named::memory(id), of).plain())
-                            .child(format!("· {}", capital(&about.join(" · ")))),
+                            .child(format!("· {about}")),
                     ),
             )
             .children(origin)

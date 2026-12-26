@@ -321,7 +321,7 @@ impl Elsewhere for Mail {
             }
             let threads: Vec<Uuid> = rows.iter().map(|row| row.thread).collect();
             let mailboxes = store.mailboxes_of(&threads).await?;
-            self.allow(reader, &store, &mailboxes, hub_protocol::mail::MailAccess::Organize).await?;
+            self.allow(reader, &store, &mailboxes).await?;
             let by = By::undoing(reader.is_assistant, again);
             let mut turned = Turned::default();
             for row in rows {

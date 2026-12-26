@@ -5,6 +5,7 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod access;
+mod add_ons;
 mod apps;
 mod calendar;
 mod chats;

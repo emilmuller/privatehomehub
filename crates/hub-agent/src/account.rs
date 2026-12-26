@@ -99,6 +99,8 @@ pub struct Account {
     pub computers: Computers,
     /// What the calls that run right now have done so far.
     pub running: Running,
+    /// The calls for which somebody signs in to a website right now, by the website.
+    pub signing_in: Mutex<HashMap<Uuid, Uuid>>,
     /// Which steps on websites need a yes, by what was asked about them.
     pub judged_steps: Mutex<HashMap<String, crate::tools::Counts>>,
     /// Commands that run on people's computers, with the device they run on.
@@ -158,6 +160,7 @@ impl Account {
             drafts: Mutex::default(),
             computers: Computers::default(),
             running: Running::default(),
+            signing_in: Mutex::default(),
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),

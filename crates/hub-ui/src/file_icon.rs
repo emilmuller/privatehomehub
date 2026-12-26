@@ -75,7 +75,7 @@ impl FileIcon {
 fn ending(name: &str) -> String {
     // The system would look into these for the icon of something else.
     const LEADS_ELSEWHERE: [&str; 4] = ["lnk", "url", "scf", "pif"];
-    let ending = file_kind::ending(name);
+    let ending = hub_words::ending(name);
     let is_one = (1..=12).contains(&ending.len()) && ending.bytes().all(|letter| letter.is_ascii_alphanumeric());
     if is_one && !LEADS_ELSEWHERE.contains(&ending.as_str()) { ending } else { String::new() }
 }

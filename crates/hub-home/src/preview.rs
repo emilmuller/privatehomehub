@@ -184,7 +184,7 @@ pub enum Applied {
 
 impl Home {
     /// The name of the database, which nobody else has.
-    fn database(&self) -> String {
+    pub(crate) fn database(&self) -> String {
         self.pool.connect_options().get_database().unwrap_or_default().to_owned()
     }
 

@@ -90,7 +90,7 @@ use hub_protocol::{
     Audience,
     access::Saved,
     activity::Sent,
-    ai::{Area, Autonomy, ConversationKind, WaitsFor},
+    ai::{Area, ConversationKind, WaitsFor},
     screens::Look,
 };
 use hub_words::{capital, listed};
@@ -760,6 +760,7 @@ pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
 pub const REPORT: &str = <suggest::Report as Job>::NAME;
+pub const NOTIFY: &str = <ask::Notify as Job>::NAME;
 pub const REQUEST_FEATURE: &str = <feature::RequestFeature as Job>::NAME;
 
 /// The permission to write where everybody at home can read.
@@ -806,7 +807,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let may_change = || tool.unasked().is_some_and(|area| account.may_change(area));
     let is_report = tool.name() == REPORT;
     tool.is_offered(talk)
-        && (!is_report || account.autonomy() >= Autonomy::HelpsOut)
+        && (!is_report || account.autonomy().acts())
         && (!is_mail || has_mail(account))
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))

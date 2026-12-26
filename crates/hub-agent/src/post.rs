@@ -10,7 +10,7 @@ use anyhow::Context;
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use hub_ai::{Part, Reply, Stop, ToolCall, Usage};
-use hub_protocol::ai::AiEvent;
+use hub_protocol::ai::{AiEvent, Effects};
 use jiff::Timestamp;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -138,9 +138,14 @@ impl Post {
 
     /// Everyone at home whose apps may listen.
     pub fn emit_to_everyone(&self, event: &AiEvent) {
-        let accounts = self.agents().map(|agents| agents.opened()).unwrap_or_default();
-        let people = accounts.iter().filter(|account| matches!(account.works_for, WorksFor::Person { .. }));
-        people.for_each(|account| account.emit(event.clone()));
+        self.people().iter().for_each(|account| account.emit(event.clone()));
+    }
+
+    /// Everyone at home whose AI is in use.
+    pub fn people(&self) -> Vec<Arc<Account>> {
+        let mut accounts = self.agents().map(|agents| agents.opened()).unwrap_or_default();
+        accounts.retain(|account| matches!(account.works_for, WorksFor::Person { .. }));
+        accounts
     }
 
     /// Those at home who are called on, or everyone if nobody is.
@@ -200,7 +205,7 @@ impl Post {
                 (id, None)
             }
         };
-        let mut bodies = vec![Body::Notice { text: notice, note: String::new() }];
+        let mut bodies = vec![Body::Notice { text: notice, note: String::new(), effects: Effects::default() }];
         if let Some(Question { choices, asked_from, schedule }) = question {
             let id = Uuid::now_v7();
             let input = json!({ "question": text, "choices": choices });
