@@ -486,9 +486,7 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
 }
 
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
-    let account =
-        NewAccount { service: "other".into(), address: None, username: address.into(), password: PASSWORD.into() };
-    let mailbox = person.add_mailbox(&NewMailbox { account, sends: None }).await?;
+    let mailbox = person.add_mailbox(&NewAccount::mailbox(address, PASSWORD)).await?;
     person.change_mailbox(mailbox.id, &MailboxDetails { access: MailAccess::Organize, ..mailbox.details }).await?;
     Ok(())
 }

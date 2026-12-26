@@ -1,6 +1,6 @@
 [package]
 name = "hub-accounts-ui"
-description = "Signing in to accounts that people have at other services"
+description = "The accounts that people have at other services: signing in, and what the hub does with them"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,8 @@ gpui-kit.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
 hub-ui.workspace = true
+jiff.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

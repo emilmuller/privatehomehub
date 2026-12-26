@@ -6,12 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{
-    Audience, Location,
-    accounts::{Account, Service},
-    homes::Access,
-    sky::SkyScene,
-};
+use crate::{Audience, Location, accounts::Service, homes::Access, sky::SkyScene};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Calendar {
@@ -146,10 +141,9 @@ pub enum FoundCalendar {
     Account { service: Service, username: String },
 }
 
-/// The calendars in an account at another service.
+/// The calendars in an account at another service, as they are there right now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountCalendars {
-    pub account: Account,
     pub calendars: Vec<OutsideCalendar>,
     /// Why nobody can say what is in there right now.
     #[serde(default, skip_serializing_if = "Option::is_none")]

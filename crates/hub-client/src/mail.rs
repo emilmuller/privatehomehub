@@ -1,11 +1,11 @@
 use hub_protocol::{
     Destination, File,
-    accounts::{FinishSignIn, Service},
+    accounts::NewAccount,
     mail::{
         AboutAddress, AnswerInvitation, Away, Change, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, FoundService, Invitation, Label, MailActivity, MailNews, MailPage, Mailbox,
-        MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
-        StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        FileLook, FindNews, FindThreads, Invitation, Label, MailActivity, MailNews, MailPage, Mailbox, MailboxDetails,
+        NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription, Subscription,
+        Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -16,27 +16,19 @@ use crate::{Error, Session};
 
 /// The mail of whoever is signed in. Nobody can ask for that of somebody else.
 impl Session {
-    pub async fn mail_services(&self) -> Result<Vec<Service>, Error> {
-        self.get("/mail/services").await
-    }
-
-    /// Finds out where the mail of an address is.
-    pub async fn find_mail_service(&self, email: &str) -> Result<FoundService, Error> {
-        self.post("/mail/services/find", &email).await
-    }
-
     pub async fn mailboxes(&self) -> Result<Vec<Mailbox>, Error> {
         self.get("/mail/mailboxes").await
     }
 
-    /// Lets the hub into a mailbox with a password, or again.
-    pub async fn add_mailbox(&self, new: &NewMailbox) -> Result<Mailbox, Error> {
-        self.post("/mail/mailboxes", new).await
+    /// The one of this account.
+    pub async fn mailbox(&self, id: Uuid) -> Result<Mailbox, Error> {
+        self.mailboxes().await?.into_iter().find(|mailbox| mailbox.id == id).ok_or(Error::Protocol)
     }
 
-    /// The same with the answer from a page, see [`PageSignIn`](crate::PageSignIn).
-    pub async fn finish_mail_sign_in(&self, finish: &FinishSignIn) -> Result<Mailbox, Error> {
-        self.post("/mail/accounts/finish", finish).await
+    /// Lets the hub into the mail of an account with a password.
+    pub async fn add_mailbox(&self, account: &NewAccount) -> Result<Mailbox, Error> {
+        let opened = self.open_account(account).await?;
+        self.mailbox(opened.account.id).await
     }
 
     pub async fn change_mailbox(&self, id: Uuid, details: &MailboxDetails) -> Result<Mailbox, Error> {
@@ -46,11 +38,6 @@ impl Session {
     /// Turns automatic replies on or off.
     pub async fn set_mail_away(&self, id: Uuid, away: Option<&Away>) -> Result<Mailbox, Error> {
         self.put(&format!("/mail/mailboxes/{id}/away"), &away).await
-    }
-
-    /// The mail stays at the service.
-    pub async fn remove_mailbox(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/mail/mailboxes/{id}"), |request| request).await.map(drop)
     }
 
     /// Looks for new mail right away.
