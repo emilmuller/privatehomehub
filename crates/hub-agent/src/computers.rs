@@ -12,7 +12,7 @@ use std::{
 use hub_protocol::{
     Audience, Device, DeviceKind,
     ai::{
-        AiEvent, Computer, Freedom, WaitsFor,
+        AiEvent, Computer, Conversation, ConversationState, Freedom, WaitsFor,
         computer::{ComputerNews, RunningCommand, Surroundings},
         computers::{
             AboutComputer, Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KnownComputer, THE_HUB,
@@ -65,6 +65,8 @@ pub struct Computers {
     asked: Mutex<HashMap<Uuid, (Uuid, oneshot::Sender<Told>)>>,
     /// Those of others that this person could use the last time that somebody looked.
     pub lent: Mutex<BTreeSet<Uuid>>,
+    /// Which conversations wait for which computer. Whoever they belong to hears that once, until it is back.
+    missed: Mutex<BTreeSet<(Uuid, Uuid)>>,
     /// Held while a conversation gets a folder.
     pub giving: tokio::sync::Mutex<()>,
     pub parcels: Parcels,
@@ -80,6 +82,7 @@ impl Default for Computers {
             left: Mutex::default(),
             asked: Mutex::default(),
             lent: Mutex::default(),
+            missed: Mutex::default(),
             giving: tokio::sync::Mutex::default(),
             parcels: Parcels::default(),
             the_hub_works: Mutex::default(),
@@ -196,6 +199,40 @@ impl Account {
         }
     }
 
+    /// Somebody who has left their desk doesn't see that the computer went to sleep in the middle of the work. Most
+    /// computers are back soon, so they only hear of it after a while, and only if they aren't looking.
+    pub fn waits_long_for(self: &Arc<Self>, conversation: Uuid, computer: Uuid) {
+        const LONG: Duration = Duration::from_secs(5 * 60);
+        if !self.computers.missed.lock().insert((computer, conversation)) {
+            return;
+        }
+        let account = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(LONG).await;
+            let is_off_for = |since: Timestamp| Timestamp::now().duration_since(since).unsigned_abs();
+            let is_still_off = !account.is_connected(computer)
+                && account.is_off_since(computer).is_ok_and(|since| is_off_for(since) >= LONG);
+            if !is_still_off || account.hub.is_stopping() {
+                return;
+            }
+            if let Err(error) = account.tell_that_it_waits(conversation).await {
+                tracing::warn!("Nobody hears that something waits for a computer: {error}");
+            }
+        });
+    }
+
+    async fn tell_that_it_waits(&self, conversation: Uuid) -> anyhow::Result<()> {
+        let Some(talk) = self.books.talk(conversation).await? else { return Ok(()) };
+        let Conversation { state: ConversationState::Waiting, problem: Some(problem), title, parent, .. } = talk.shown
+        else {
+            return Ok(());
+        };
+        if !self.is_in_view(conversation) && !parent.is_some_and(|parent| self.is_in_view(parent)) {
+            self.point_to(conversation, &title, &problem, false).await?;
+        }
+        Ok(())
+    }
+
     /// Work that waits for a computer says so when it is off, and goes on when it is back.
     async fn computer_changed(self: &Arc<Self>, device: Uuid) {
         match self.books.waiting_for(device).await {
@@ -237,6 +274,7 @@ impl Account {
         .bind(Json(&ready.about))
         .execute(pool)
         .await?;
+        self.computers.missed.lock().retain(|(computer, _)| *computer != device);
         self.commands_that_run(device, &ready.commands);
         self.come_back(device, &ready.about.machine, &ready.folders).await?;
         self.names_of_computers().await?;

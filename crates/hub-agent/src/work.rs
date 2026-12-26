@@ -1095,12 +1095,14 @@ impl Thread {
         let (account, books) = (&self.account, &self.account.books);
         let waiting = calls.iter().filter_map(|call| call.waits_for.as_ref());
         let mut problem = None;
+        let mut away = None;
         let mut question = None;
         let mut sign_in = None;
         for waits_for in waiting {
             match waits_for {
                 WaitsFor::Computer { device_id, .. } if !account.is_connected(*device_id) => {
                     problem = Some(account.why_away(*device_id).await?);
+                    away = Some(*device_id);
                 }
                 waits_for => {
                     question = question.or(waits_for.asks());
@@ -1135,6 +1137,9 @@ impl Thread {
         }
         if let Some(call) = calls.iter().find(|call| call.call.name == tools::SUGGEST) {
             return ideas::suggested(account, talk.shown.id, &call.call.input).await;
+        }
+        if let Some(computer) = away {
+            account.waits_long_for(talk.shown.id, computer);
         }
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_in_view(talk.shown.id) && !for_another;
