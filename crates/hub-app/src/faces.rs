@@ -10,6 +10,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::PathBuf,
+    time::Duration,
 };
 
 use gpui_kit::prelude::*;
@@ -26,6 +27,9 @@ use hub_ui::{Face, Faces, Wanted};
 use uuid::Uuid;
 
 use crate::{Account, Loaded, folder, online};
+
+/// How long to wait before asking again for a picture that did not arrive because the hub was away.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// The pictures on the hub of whoever is signed in.
 struct Looks {
@@ -149,7 +153,7 @@ impl Looks {
         let new = self.known.iter().filter(|(contact, version)| before.get(contact) != Some(version));
         let (there, others): (Vec<Uuid>, Vec<Uuid>) =
             new.map(|(contact, _)| *contact).partition(|contact| Faces::knows(*contact, cx));
-        Faces::ask_again(others.into_iter().chain(before.into_keys()), cx);
+        Faces::ask_again(others.into_iter().chain(before.into_keys()).map(Wanted::Face), cx);
         there.into_iter().for_each(|contact| self.get(Wanted::Face(contact), cx));
     }
 
@@ -175,6 +179,10 @@ impl Looks {
         });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
+            if matches!(answer, Err(Error::Unreachable)) {
+                cx.background_executor().timer(PATIENCE).await;
+                return this.update(cx, |_, cx| Faces::ask_again([wanted], cx));
+            }
             this.update(cx, |this: &mut Self, cx| match answer {
                 // There may be yet another one in the meantime.
                 Ok(face) if this.known.get(&id) == version.as_ref() => Faces::set(id, Some(face), cx),

@@ -154,10 +154,10 @@ impl Faces {
     }
 
     /// There may be pictures of these now, or others than before.
-    pub fn ask_again(people: impl IntoIterator<Item = Uuid>, cx: &mut App) {
+    pub fn ask_again(all: impl IntoIterator<Item = Wanted>, cx: &mut App) {
         cx.update_global::<Self, _>(|faces, _| {
-            people.into_iter().for_each(|person| {
-                faces.asked.get_mut().remove(&Wanted::Face(person));
+            all.into_iter().for_each(|wanted| {
+                faces.asked.get_mut().remove(&wanted);
             });
         });
         cx.draw_changed();
