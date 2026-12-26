@@ -6,18 +6,20 @@ use hub_protocol::{
     Audience,
     ai::SkillName,
     wiki::{WikiPage, WikiSource},
-    wiki_data::fence,
+    wiki_data::{LiveBlock, fence},
 };
+use hub_screens::Task;
 use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write, has_id};
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::Map;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Work,
+    Failure, Job, Output, Request, Work, element,
     open::{As, Asked, Opened},
-    reading, sharing, web,
+    reading, screen, sharing, web,
 };
 use crate::{
     account::{Account, WorksFor},
@@ -406,7 +408,8 @@ impl Job for WritePage {
         if place != own.audience.into() && work.is_tidying() {
             return Err(Failure("While tidying up you only change pages of this wiki".into()));
         }
-        let shelf = match place.made(account).await? {
+        let audience = place.made(account).await?;
+        let shelf = match audience {
             audience if audience == own.audience => own,
             Audience::Circle(group) => account.shelf_of_a_group(group).await?,
             _ => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
@@ -443,6 +446,7 @@ impl Job for WritePage {
                 Do::Remove => Step::Remove { number: number()?, cites },
             });
         }
+        try_out(work, audience, &steps).await?;
         let about = match input.about {
             Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
             None => None,
@@ -483,6 +487,28 @@ impl Job for WritePage {
         }
         // In a page that has private lines as well, the numbers and doubts can say something about them.
         Ok(Output::new(text, shelf.is_private))
+    }
+}
+
+/// Runs the programs in new blocks the way people would, so that none of them finds a mistake first. Whatever else is wrong
+/// with a block, the wiki says.
+async fn try_out(work: &Work, audience: Audience, steps: &[Step]) -> Result<(), Failure> {
+    let account = &work.account;
+    let mut problems = vec![];
+    for step in steps {
+        let (Step::Add { text, .. } | Step::Replace { text, .. }) = step else { continue };
+        let Some(block) = LiveBlock::read(text).filter(|block| !block.is_query()) else { continue };
+        let home = account.space(audience).await?.home;
+        let (reach, viewer) = (screen::reach(account, audience, &home), screen::viewer(account).await?);
+        let ran = hub_screens::run(reach, block.code, &viewer, Map::new(), Task::Look).await;
+        if let Some(look) = ran.ok().and_then(|mut ran| ran.looks.pop()) {
+            let eyes = element::eyes(work, &look).await;
+            problems.extend(account.hub.programs.mistakes(&look, &eyes).await);
+        }
+    }
+    match problems.is_empty() {
+        true => Ok(()),
+        false => Err(Failure(format!("Nothing was written.{}", screen::correct(&problems)))),
     }
 }
 

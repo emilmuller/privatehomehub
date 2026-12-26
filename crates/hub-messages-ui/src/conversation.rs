@@ -1307,7 +1307,7 @@ impl Render for Conversation {
             self.measure(message, cx);
             window.request_animation_frame();
         }
-        self.held.keep(&self.scroller, cx);
+        self.held.keep(&self.scroller, window, cx);
         let popup = self.popup(window, cx);
         let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
         let photo_trouble = self.photo_trouble(cx);
