@@ -317,13 +317,13 @@ flowchart LR
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where administrators add plugins |
 | `hub-papers-ui` | What came out of a letter, with the buttons to decide, for every page that shows one. |
 | `hub-find-ui` | What the hub has found, for every page that shows it: a line for each hit, the dialog that chooses a source, and an entry of the database that no page shows |
-| `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. `blocks` turns the lines of a page into paragraphs and lists, and draws nothing. |
+| `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
 | `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars, both or a subscription, and the page **Accounts** in the settings |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts and the wall, the place to write a post or a note, and the wall for the widget and Home |
 | `hub-chat-ui` | The screens for talking to the AI, for projects, and for choosing the AI |
-| `hub-messages-ui` | The screens for chats between people, and those who share where they are, for the page with the map. `rows` works out what stands where and draws nothing. |
+| `hub-messages-ui` | The screens for chats between people, and those who share where they are, for the page with the map. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws formulas from LaTeX as SVG, without a browser and in the colours it is given, and has `hub-diagrams` draw diagrams. Knows nothing of the desktop, so that phones can use it. |
 | `hub-diagrams` | Draws diagrams from Mermaid as SVG, in the app or as `homehub-diagrams`, a program of its own |
@@ -1332,7 +1332,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - For now, the engine is the browser that is installed, without a window (`hub_browser::Sealed`). It sends pictures of the page, and the app sends it the pointer and the keys.
 - The hub runs each one itself before people see it (`hub-agent/src/programs.rs`). The AI hears about mistakes, about loops that never end and about what does not fit, gets pictures, and can click and press keys in it with the `steps` of `preview_design`.
 
-**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
+**In the app** (`hub-chat-ui`), `conversation` in `hub-views` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 
 ## Plugins
 
