@@ -156,7 +156,7 @@ impl BackupsPage {
             // Like the windows of the house: there is light where somebody is home.
             .map(|this| match place.is_lit {
                 true => this
-                    .bg(c.accent)
+                    .bg(c.accent_ground)
                     .border_color(c.selected_border)
                     .shadow(vec![gpui_kit::BoxShadow {
                         color: c.accent.opacity(0.45),

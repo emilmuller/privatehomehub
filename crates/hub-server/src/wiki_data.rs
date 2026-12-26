@@ -7,7 +7,7 @@ use hub_protocol::{
     tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
     wiki_data::LiveBlock,
 };
-use hub_screens::{PageFor, ScreenError, Screens};
+use hub_screens::{OnWiki, PageFor, ScreenError, Screens};
 use hub_web::ApiError;
 use hub_wiki::{Data, Viewing, Visit, Wrong};
 
@@ -30,10 +30,11 @@ impl Data for OnPages {
         &'a self,
         viewing: &'a Viewing,
         Visit { page, user, person }: Visit,
+        name: &'a str,
         block: LiveBlock<'a>,
         touch: Touch,
     ) -> BoxFuture<'a, Result<Look, ApiError>> {
-        let by = (Asking { user, person }, page);
+        let by = OnWiki { asking: Asking { user, person }, page, name };
         Box::pin(async move { Ok(self.0.look_on_page(&page_for(viewing), by, block, touch).await?) })
     }
 

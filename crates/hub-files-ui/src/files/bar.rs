@@ -4,14 +4,13 @@
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, Role, SharedString, Subscription, Window, deferred,
-    div, px,
+    AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, Role, SharedString, Subscription, Window, div, px,
 };
 use hub_app::{AccessChip, DraggedFiles, go_to, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, search::Named};
 use hub_ui::{
-    ActiveStyle, Button, Colors, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, Tools, glass, high,
-    is_searching, list_folds, open_menu, status_bar, wide,
+    ActiveStyle, Button, Colors, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, Tools, foremost, glass,
+    high, is_searching, list_folds, open_menu, status_bar, wide,
 };
 use hub_views::files::{places::Where, things};
 
@@ -254,7 +253,7 @@ impl Explorer {
                 .rounded(px(12.))
                 .on_glass(glass(px(12.)).thick(0.6))
                 .children(offers);
-            deferred(list).with_priority(2)
+            foremost(list, 2)
         });
         let walk = |by: isize| {
             move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {

@@ -15,6 +15,8 @@ mod dock;
 mod things;
 mod tiles;
 
+pub use by_hand::background_menu;
+
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -25,14 +27,10 @@ use gpui_kit::{
     AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Pose, ScrollHandle, Size, Window,
     black, div, posed, px, size,
 };
-use hub_app::{Account, Badges, HomeBackground, keep_clear, on_arrangement, on_doing, on_windows_change};
+use hub_app::{Account, Badges, keep_clear, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
-use hub_client::protocol::{
-    background::Background,
-    front::{HomeKind, HomePlaced, HomeSize},
-};
+use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize};
 use hub_day_ui::{Closed, Today, Whole};
-use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
 use hub_ui::{
     ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, high, mark,
@@ -41,8 +39,9 @@ use hub_ui::{
 };
 
 use crate::{
-    look,
+    behind::Behind,
     remember::{self, Person},
+    sections::on_places,
     updates,
 };
 use dock::{Dock, Stands};
@@ -73,10 +72,8 @@ const NOTICES: Pixels = px(420.);
 const TOGETHER: Duration = Duration::from_millis(2500);
 
 pub struct Home {
-    backdrop: Entity<Backdrop>,
     front: Entity<Front>,
-    /// The photo behind everything.
-    behind: Entity<PhotoOfTheDay>,
+    behind: Entity<Behind>,
     today: Entity<Today>,
     /// The widgets that are on the page.
     faces: HashMap<Kind, Entity<Face>>,
@@ -85,10 +82,6 @@ pub struct Home {
     sharing: Entity<SharingPill>,
     whole: Entity<Whole>,
     dock: Entity<Dock>,
-    /// Whether something dark is behind the page, so that its words are light.
-    is_on_picture: bool,
-    /// Whether what belongs behind the page is there.
-    is_set: bool,
     /// The things wait for each other until then.
     patient_until: Option<Instant>,
     /// Whether they were all there since somebody came here.
@@ -109,14 +102,11 @@ impl Home {
         cx.observe_global::<Badges>(|_, cx| cx.notify()).detach();
         on_windows_change(cx, |_, cx| cx.notify()).detach();
         hub_house_ui::follow_house(cx);
-        on_arrangement(cx, |_, cx| cx.notify());
+        on_places(cx, |_, cx| cx.notify());
         let front = Front::of(cx);
-        cx.observe_in(&front, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
-        let behind = cx.new(PhotoOfTheDay::background);
-        cx.observe_in(&behind, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
-        cx.observe_global_in::<HomeBackground>(window, Self::set_the_scene).detach();
-        // A larger window can show more of it.
-        cx.observe_window_bounds(window, Self::set_the_scene).detach();
+        cx.observe(&front, |this, _, cx| this.begin(cx)).detach();
+        let behind = cx.new(|cx| Behind::new(backdrop, window, cx));
+        cx.observe(&behind, |_, _, cx| cx.notify()).detach();
         let today = Today::of(cx);
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |this, window, cx| {
@@ -137,7 +127,6 @@ impl Home {
         })
         .detach();
         let mut home = Self {
-            backdrop,
             front,
             behind,
             today,
@@ -146,8 +135,6 @@ impl Home {
             sharing: cx.new(SharingPill::new),
             whole,
             dock: cx.new(Dock::new),
-            is_on_picture: true,
-            is_set: false,
             patient_until: None,
             is_there: false,
             has_notices: false,
@@ -155,17 +142,14 @@ impl Home {
             scroll: ScrollHandle::new(),
             known: remember::people(),
         };
-        home.set_the_scene(window, cx);
+        home.begin(cx);
         home
     }
 
-    /// Puts behind the page what belongs there: a photo, a scene, or nothing. Until that is known, what is there stays.
-    fn set_the_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// From the moment that the page is known, the things on it wait for each other.
+    fn begin(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        if self.front.read(cx).page().is_none() {
-            return;
-        }
-        if self.patient_until.is_none() {
+        if self.front.read(cx).page().is_some() && self.patient_until.is_none() {
             self.patient_until = Some(Instant::now() + TOGETHER);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(TOGETHER).await;
@@ -173,34 +157,6 @@ impl Home {
             })
             .detach();
         }
-        let is_on_picture = self.has_background(cx);
-        let shows_photo = is_on_picture && self.shows_photo(cx);
-        look::set_scene_on_home(is_on_picture && !shows_photo, cx);
-        let pixels = window.viewport_size().width.as_f32() * window.scale_factor();
-        let photo = match shows_photo {
-            true => match self.behind.update(cx, |photo, cx| photo.scene(pixels, cx)) {
-                Some(photo) => Some(photo),
-                // It is on its way.
-                None => return self.backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx)),
-            },
-            false => None,
-        };
-        self.is_set = true;
-        self.is_on_picture = is_on_picture;
-        self.backdrop.update(cx, |backdrop, cx| match is_on_picture {
-            true => backdrop.show(photo, window, cx),
-            false => backdrop.clear(cx),
-        });
-    }
-
-    /// Whether anything is behind the page. What that is, somebody chose for all places that have a background.
-    fn has_background(&self, cx: &App) -> bool {
-        self.front.read(cx).things().iter().any(|placed| placed.size == HomeSize::Background)
-    }
-
-    /// Whether the background is a photo. It is a scene if there are no photos.
-    fn shows_photo(&self, cx: &App) -> bool {
-        !matches!(HomeBackground::get(cx), Background::Scene(_)) && !self.behind.read(cx).is_empty()
     }
 
     /// Opens or closes everything that needs somebody, over the page.
@@ -218,8 +174,8 @@ impl Home {
     }
 
     /// Whether everything here is written in white, because there is a picture behind it.
-    pub fn is_on_picture(&self) -> bool {
-        self.is_on_picture
+    pub fn is_on_picture(&self, cx: &App) -> bool {
+        self.behind.read(cx).is_picture()
     }
 
     /// Everything that was chosen, in the room that there is for it. In a narrow window it can be longer than that.
@@ -229,7 +185,7 @@ impl Home {
         let (there, missing): (Vec<_>, Vec<_>) = on_page.partition(|placed| self.has(&placed.thing, cx));
         // What a later hub knows about never comes.
         let is_all = missing.iter().all(|placed| placed.thing.kind == HomeKind::Other);
-        let is_all = is_all && self.is_set && self.today.read(cx).has_day();
+        let is_all = is_all && self.behind.read(cx).is_set() && self.today.read(cx).has_day();
         let was_there = self.is_there;
         self.is_there |= self.patient_until.is_some_and(|until| is_all || Instant::now() >= until);
         if !self.is_there {
@@ -255,7 +211,8 @@ impl Home {
             let rows = ((room.height - high(HEADLINE) + GAP) / (high(HIGH_ON_HOME) + GAP)).floor().max(1.);
             places.retain(|place| place.top() < (high(HIGH_ON_HOME) + GAP) * rows - px(1.));
         }
-        let mut row = shelf("things").from_bottom(self.is_on_picture).leaves(|cx| ground(TILE_RADIUS, false, cx));
+        let is_on_picture = self.is_on_picture(cx);
+        let mut row = shelf("things").from_bottom(is_on_picture).leaves(|cx| ground(TILE_RADIUS, false, cx));
         let kinds: Vec<Kind> = panes.iter().filter_map(|placed| Kind::of_thing(&placed.thing)).collect();
         self.faces.retain(|kind, _| kinds.contains(kind));
         for ((placed, kind), place) in panes.iter().zip(kinds).zip(places) {
@@ -266,7 +223,7 @@ impl Home {
         let headline = headline.first().map(|placed| {
             let content = self.headline(placed.size, window.viewport_size().width, cx);
             let content = self.by_hand(placed, content).size_auto();
-            let content = div().relative().min_w_0().children(self.is_on_picture.then(dusk)).child(content);
+            let content = div().relative().min_w_0().children(is_on_picture.then(dusk)).child(content);
             div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).appears("headline")
         });
         Some(div().flex().flex_col().children(headline).children(danger).child(row).into_any_element())
@@ -302,7 +259,7 @@ impl Home {
 
     fn draw(&mut self, edge: Pixels, dock: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let whole = window.viewport_size();
-        let is_on_picture = self.is_on_picture;
+        let is_on_picture = self.is_on_picture(cx);
         // The page goes on behind the bar if it is longer than the window.
         let room = size(whole.width - edge * 2., whole.height - high(BAR) - dock);
         let things = self.things(room, window, cx);
@@ -343,7 +300,7 @@ impl Render for Home {
         let width = window.viewport_size().width;
         let edge = if width < NARROW { CLOSE } else { EDGE };
         let edge = edge.max(((width - hub_ui::wide(WIDEST.as_f32())) / 2.).floor());
-        let is_on_picture = self.is_on_picture;
+        let is_on_picture = self.is_on_picture(cx);
         let is_over_page = self.scroll.max_offset().y + self.scroll.offset().y > px(2.);
         let stands = Stands { room: width - edge * 2., is_on_picture, is_over_page };
         let dock = self.dock.update(cx, |dock, cx| dock.stand(stands, cx)) + UNDER + OVER;
