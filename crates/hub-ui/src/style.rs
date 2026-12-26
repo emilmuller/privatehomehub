@@ -649,6 +649,13 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.overlay = Hsla { a: if style.dark { 0.55 } else { 0.3 }, ..gpui_kit::black() };
         theme.colors.primary = colors.accent_ground;
         theme.colors.primary_foreground = colors.on_accent;
+        theme.colors.table = gpui_kit::transparent_black();
+        theme.colors.table_head = gpui_kit::transparent_black();
+        theme.colors.table_head_foreground = colors.text_secondary;
+        theme.colors.table_hover = colors.subtle_hover;
+        theme.colors.table_active = colors.selected;
+        theme.colors.table_active_border = colors.accent;
+        theme.colors.table_row_border = colors.divider;
         // The colors of changed lines.
         theme.colors.success = colors.added_line;
         theme.colors.danger = colors.removed_line;

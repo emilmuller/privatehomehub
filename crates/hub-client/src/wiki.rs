@@ -1,6 +1,7 @@
 use hub_protocol::{
     Audience,
     screens::{Look, Touch},
+    tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
     wiki::{
         AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
         WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
@@ -24,6 +25,36 @@ impl Session {
     /// A page for whoever only reads text: what its blocks of data show is written in the lines.
     pub async fn wiki_page_as_text(&self, of: Audience, id: Uuid) -> Result<WikiPage, Error> {
         self.get(&format!("{}&as_text=true", here(&format!("/wiki/{of}/pages/{id}")))).await
+    }
+
+    /// The tables of all databases that this person can see.
+    pub async fn wiki_tables(&self) -> Result<Vec<TableCard>, Error> {
+        self.get("/wiki/tables").await
+    }
+
+    /// A part of one of them.
+    pub async fn wiki_table(&self, of: Audience, name: &str, view: &TableView) -> Result<TableRows, Error> {
+        let address = here(&format!("/wiki/{of}/table"));
+        let response = self.send(Method::GET, &address, |request| request.query(&[("name", name)]).query(view)).await?;
+        Ok(response.json().await?)
+    }
+
+    pub async fn change_wiki_table(
+        &self,
+        of: Audience,
+        name: &str,
+        change: &TableChange,
+    ) -> Result<TableChanged, Error> {
+        let address = here(&format!("/wiki/{of}/table"));
+        let send = self.send(Method::POST, &address, |request| request.query(&[("name", name)]).json(change));
+        Ok(send.await?.json().await?)
+    }
+
+    /// What is in a file that belongs to a page.
+    pub async fn wiki_file(&self, of: Audience, page: Uuid, path: &str) -> Result<Vec<u8>, Error> {
+        let address = format!("/wiki/{of}/pages/{page}/file");
+        let response = self.send(Method::GET, &address, |request| request.query(&[("path", path)])).await?;
+        Ok(response.bytes().await?.to_vec())
     }
 
     /// What the block of data in this line of a page shows now, after doing what somebody has pressed there.
@@ -108,7 +139,9 @@ impl Session {
 
     /// The page with the instructions for something, if there is one.
     pub async fn wiki_instructions(&self, of: Audience, applies_to: &AppliesTo) -> Result<Option<WikiPage>, Error> {
-        self.get(&format!("/wiki/instructions?of={of}&applies_to={applies_to}")).await
+        let about = [("of", of.to_string()), ("applies_to", applies_to.to_string())];
+        let response = self.send(Method::GET, "/wiki/instructions", |request| request.query(&about)).await?;
+        Ok(response.json().await?)
     }
 
     /// Tells the assistant what to do from now on. The page is made if there is none yet.
@@ -123,6 +156,11 @@ impl Session {
         Instruction { page, line }: Instruction,
     ) -> Result<(), Error> {
         self.gone(&format!("/wiki/{of}/pages/{page}/instructions/{line}")).await
+    }
+
+    /// Yes to an instruction that the hub suggests, see [`WikiQuestion::instruction`].
+    pub async fn accept_wiki_suggestion(&self, of: Audience, id: Uuid) -> Result<Instruction, Error> {
+        self.post(&format!("/wiki/{of}/questions/{id}"), &()).await
     }
 
     /// Nobody has to ask that any more.

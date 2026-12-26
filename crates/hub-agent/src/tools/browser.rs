@@ -27,6 +27,7 @@ use super::{
 use crate::{
     account::WorksFor,
     books::Talk,
+    notes::{Used, about},
     recorder::{self, Place, Recorder},
     secrecy::Secrecy,
     websites::{Known, right_key},
@@ -135,7 +136,7 @@ impl<'a> Watcher<'a> {
                 }
             });
         }
-        let seen = shown(tab, &seen, None)?;
+        let seen = shown(self.work, tab, &seen, None).await?;
         match problem {
             // What the page looks like now helps to do better.
             Some(problem) => Err(Failure(format!("{problem}\n\n{}", seen.text))),
@@ -184,8 +185,9 @@ impl Along for Watcher<'_> {
     }
 }
 
-/// The page, in a form that shows the AI what it can use. Where the person is signed in, it is only for them.
-fn shown(tab: &Tab, seen: &Seen, part: Option<usize>) -> Result<Output, Failure> {
+/// The page, in a form that shows the AI what it can use. Where the person is signed in, it is only for them. The first
+/// time that a conversation gets to a website, what is known about using it comes before.
+async fn shown(work: &Work, tab: &Tab, seen: &Seen, part: Option<usize>) -> Result<Output, Failure> {
     let number = part.unwrap_or(1).max(1);
     let parts = seen.text.chars().count().div_ceil(PART).max(1);
     if number > parts {
@@ -199,7 +201,11 @@ fn shown(tab: &Tab, seen: &Seen, part: Option<usize>) -> Result<Output, Failure>
         Some(_) => (" (signed in as the person)", Secrecy::Own),
         None => ("", Secrecy::Open),
     };
-    Ok(Output::new(format!("{}\n{}{who}\n{notes}\n{which}{text}", seen.title, seen.address), secrecy))
+    let page = Output::new(format!("{}\n{}{who}\n{notes}\n{which}{text}", seen.title, seen.address), secrecy);
+    Ok(match about(work, Used::Site(&seen.address)).await? {
+        Some(known) => known.before(work, page),
+        None => page,
+    })
 }
 
 /// The page of this conversation on a website where the person is signed in. Whatever is there is only for them, and so is
@@ -228,7 +234,7 @@ pub(super) async fn go_to(work: &Work, url: &str, is_open: bool) -> Result<Outpu
             tab.go_to(url).await?;
         }
         let seen = tab.look().await?;
-        let mut output = shown(&tab, &seen, None)?;
+        let mut output = shown(work, &tab, &seen, None).await?;
         if let Some(website) = website.filter(|_| !is_open)
             && tab.asks_to_sign_in(website.way.as_ref()).await?
         {
@@ -405,7 +411,7 @@ impl Job for BrowserLook {
         let tab = open(work).await?;
         let mut tab = tab.lock().await;
         let seen = tab.look().await?;
-        shown(&tab, &seen, input.part)
+        shown(work, &tab, &seen, input.part).await
     }
 }
 
@@ -540,7 +546,7 @@ impl BrowserTakeOver {
         let tab = tab.ok_or_else(|| Failure("The page was closed in the meantime. Open it again".into()))?;
         let mut tab = tab.lock().await;
         let seen = tab.look().await?;
-        let output = shown(&tab, &seen, None)?;
+        let output = shown(work, &tab, &seen, None).await?;
         work.mark(output.secrecy).await?;
         Ok(output.text)
     }

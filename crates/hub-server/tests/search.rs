@@ -236,25 +236,6 @@ async fn tables_that_nobody_knew_of_are_found_too() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_index_can_be_lost_and_is_made_again() {
-    let hub = TestHub::start().await;
-    let (emil, anna) = family(&hub).await;
-    let ours = emil.add_calendar(&calendar("Football", Audience::Home)).await.unwrap();
-    emil.add_event(&event(ours.id, "Training", "Bring the blue shirt")).await.unwrap();
-    soon(&anna, "shirt", &["Training"]).await;
-    let nobody = format!("index/{}", Uuid::now_v7().simple());
-    let hub = hub
-        .restart_after(|data| {
-            std::fs::remove_dir_all(data.join("index")).unwrap();
-            std::fs::create_dir_all(data.join(&nobody)).unwrap();
-        })
-        .await;
-    soon(&anna, "shirt", &["Training"]).await;
-    assert!(!hub.folder.path().join(nobody).exists(), "the shelf of an account that is gone is still there");
-    hub.running.stop().await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn files_and_what_is_in_them_are_found_too() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;

@@ -244,8 +244,8 @@ impl Hands {
     async fn answer_from_afar(&self, ask: Ask) -> Result<Value, String> {
         let (worker, folders) = (&self.worker, &self.tools.folders);
         match ask {
-            Ask::Fetch { folder, name, parcel } => {
-                parcels::fetch(worker, folders, &folder, &name, parcel).await.map(Value::String)
+            Ask::Fetch { folder, within, name, parcel } => {
+                parcels::fetch(worker, folders, &folder, &within, &name, parcel).await.map(Value::String)
             }
             Ask::Send { folder, path, parcel } => {
                 parcels::send(worker, folders, &folder, &path, parcel).await.map(|()| Value::Null)

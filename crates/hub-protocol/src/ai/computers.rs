@@ -244,7 +244,14 @@ pub enum Ask {
     /// Puts a file into a folder. Answered with what it is called there.
     AddFile { folder: String, name: String, data: Bytes },
     /// Gets a file from the hub, however large, and puts it into a folder. Answered with what it is called there.
-    Fetch { folder: String, name: String, parcel: Uuid },
+    Fetch {
+        folder: String,
+        /// The way from there to where it goes, such as `Weekly menu/scripts`. Folders that are missing are made.
+        #[serde(default)]
+        within: String,
+        name: String,
+        parcel: Uuid,
+    },
     /// Says what the hub has to know about a file before it takes it. Answered with a [`FileKnown`].
     Measure { folder: String, path: String },
     /// Sends a file to the hub, however large. Answered with nothing.

@@ -1,13 +1,15 @@
 use axum::{
     Json, Router,
     extract::{FromRef, Path, Query, State},
-    http::StatusCode,
+    http::{StatusCode, header::CONTENT_TYPE},
+    response::IntoResponse,
     routing::{delete, get, post},
 };
 use hub_home::Home;
 use hub_protocol::{
     Audience,
     screens::{Look, Touch},
+    tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
     wiki::{
         AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
         WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
@@ -60,12 +62,15 @@ pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
         .route("/wiki/instructions", get(instructions).post(instruct))
         .route("/wiki/{of}/pages/{id}/instructions/{line}", delete(withdraw))
         .route("/wiki/{of}/pages/{id}", get(page).delete(remove))
+        .route("/wiki/{of}/pages/{id}/file", get(file))
         .route("/wiki/{of}/pages/{id}/history", get(history))
         .route("/wiki/{of}/pages/{id}/lines/{line}", post(look))
         .route("/wiki/{of}/pages/{id}/versions/{version}", post(go_back))
         .route("/wiki/{of}/sources", post(add_source))
+        .route("/wiki/tables", get(tables))
+        .route("/wiki/{of}/table", get(table).post(change_table))
         .route("/wiki/{of}/memos/{id}", delete(forget))
-        .route("/wiki/{of}/questions/{id}", delete(settle_question))
+        .route("/wiki/{of}/questions/{id}", post(accept).delete(settle_question))
         .layer(axum::extract::DefaultBodyLimit::max(LARGEST_CHANGE))
         .with_state(RouterState { gate, wikis, home })
 }
@@ -107,6 +112,22 @@ async fn page(
     Ok(Json(here.shown(&wiki, page, &me).await))
 }
 
+#[derive(Deserialize)]
+struct WhichFile {
+    path: String,
+}
+
+/// A file that belongs to a page.
+async fn file(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path((of, id)): Path<(Audience, Uuid)>,
+    Query(WhichFile { path }): Query<WhichFile>,
+) -> Result<impl IntoResponse> {
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    Ok(([(CONTENT_TYPE, "application/octet-stream")], wiki.file(id, &path, Sight::All).await?.bytes))
+}
+
 /// Where whoever looks is, for times.
 #[derive(Deserialize)]
 struct Here {
@@ -130,6 +151,45 @@ async fn look(
     let wiki = wikis.of(of, me.user_id, me.person_id).await?;
     let visit = Visit { page, user: me.user_id, person: me.person_id };
     Ok(Json(wiki.look(visit, line, touch).await?))
+}
+
+/// The tables of everybody whose wiki this person reads.
+async fn tables(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<TableCard>>> {
+    let mut cards = Vec::new();
+    for wiki in wikis.all_of(me.user_id, me.person_id).await? {
+        cards.extend(wiki.tables().await?);
+    }
+    Ok(Json(cards))
+}
+
+/// By its name in the database, which can have any letters.
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+async fn table(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path(of): Path<Audience>,
+    Query(Named { name }): Query<Named>,
+    Query(view): Query<TableView>,
+    Query(here): Query<Here>,
+) -> Result<Json<TableRows>> {
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    Ok(Json(wiki.table(&name, &view, here.time_zone).await?))
+}
+
+async fn change_table(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path(of): Path<Audience>,
+    Query(Named { name }): Query<Named>,
+    Query(here): Query<Here>,
+    Body(change): Body<TableChange>,
+) -> Result<Json<TableChanged>> {
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    Ok(Json(wiki.change_table(&name, &change, here.time_zone).await?))
 }
 
 async fn save(
@@ -303,6 +363,17 @@ async fn questions(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<
         questions.extend(wiki.questions(Sight::All).await?);
     }
     Ok(Json(questions))
+}
+
+/// Yes to an instruction that the hub suggests.
+async fn accept(
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Path((of, id)): Path<(Audience, Uuid)>,
+) -> Result<Json<Instruction>> {
+    let who = person(&home, &me).await?;
+    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.accept(&who, id).await?))
 }
 
 async fn settle_question(

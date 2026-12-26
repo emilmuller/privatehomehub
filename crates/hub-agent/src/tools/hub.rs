@@ -1,9 +1,9 @@
 //! Does what people do in the app, see [`deeds`].
 
-use hub_protocol::{Audience, ai::Area};
+use hub_protocol::{Audience, ai::Area, notices::Thing};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{
     Exactly, Failure, Job, Output, Request, Sent, Work,
@@ -19,6 +19,9 @@ use crate::{
 };
 
 const LONGEST_ANSWER: usize = 24_000;
+/// The deed that ticks off a task, and the one that knows which tasks are about something.
+const TICK: &str = "to_dos.tick";
+const TASKS_OF: &str = "to_dos.list";
 
 #[derive(Deserialize, JsonSchema)]
 pub struct UseHubInput {
@@ -47,8 +50,12 @@ impl<const PART: usize> Job for Use<PART> {
     const UNASKED: Option<Area> = Some(Area::Plans);
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
-        let is_open = deeds::find(&input.action).is_none_or(|deed| deed.is_harmless);
-        (!is_open).then(|| format!("The hub cannot undo {}", input.action))
+        let deed = deeds::find(&input.action)?;
+        match deed.effect {
+            _ if deed.is_harmless || deed.only_adds(&input.input) => None,
+            Effect::Final => Some(format!("The hub cannot undo {}", deed.name)),
+            _ => Some(format!("{} changes what is there already", deed.name)),
+        }
     }
 
     fn about() -> String {
@@ -146,6 +153,37 @@ impl<const PART: usize> Job for Use<PART> {
         let text = if answer.is_null() && deed.effect != Effect::Looks { "Done.".into() } else { answer.to_string() };
         Ok(Output::new(cut(&text, LONGEST_ANSWER), secrecy))
     }
+}
+
+/// Whether this needs no yes although something that came in is the reason. That is so if it changes nothing that anybody
+/// would want to undo, if it only adds something, or if it ticks off what there was to do because of just that. The deed
+/// itself has asked before if others would see it, but only if the hub knows who does.
+pub async fn goes_on(work: &Work, input: &Value, came: Option<&Thing>) -> Result<bool, Failure> {
+    let input = UseHubInput::deserialize(input)?;
+    let deed = deed(&input)?;
+    if deed.is_harmless {
+        return Ok(true);
+    }
+    let is_small = deed.only_adds(&input.input) || is_done_with(work, deed, &input.input, came).await?;
+    Ok(is_small && (audience(work, &input.input).await?.is_some() || told(work, deed, &input.input).await?.is_some()))
+}
+
+/// Whether this ticks off something that there is to do because of what came in. The hub knows which tasks those are, and
+/// what came in has no say in it.
+async fn is_done_with(
+    work: &Work,
+    deed: &Deed,
+    input: &Map<String, Value>,
+    came: Option<&Thing>,
+) -> Result<bool, Failure> {
+    let Some(came) = came.filter(|_| deed.name == TICK && input.get("is_done") == Some(&true.into())) else {
+        return Ok(false);
+    };
+    let list = deeds::find(TASKS_OF).expect("it is in the list");
+    let Value::Object(of) = json!({ "kind": came.kind, "id": came.id }) else { return Ok(false) };
+    let tasks = look(work, list, list.path, &of).await?.unwrap_or_default();
+    let is_it = |task: &Value| task["id"].as_str().is_some() && Some(&task["id"]) == input.get("id");
+    Ok(tasks.as_array().is_some_and(|tasks| tasks.iter().any(is_it)))
 }
 
 /// Who gets to see what a deed is about, if it says so. The AI can name people and groups here as everywhere else.

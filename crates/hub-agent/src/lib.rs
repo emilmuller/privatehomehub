@@ -35,9 +35,11 @@ mod instructions;
 mod journal;
 mod knowledge;
 mod lending;
+mod lessons;
 mod mcp;
 mod minutes;
 mod moving;
+mod notes;
 mod own;
 mod parcels;
 mod people;
@@ -53,7 +55,6 @@ mod saved;
 mod secrecy;
 mod settings;
 mod show;
-mod skills;
 mod spending;
 mod standins;
 mod taken_back;
@@ -148,6 +149,8 @@ pub struct Setup {
     pub private_homes: PrivateHomes,
     /// Where the databases say that something in them has changed.
     pub live: Live,
+    /// Where it writes down what the AI does.
+    pub journal: Journal,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
     /// Where browsers may leave their things while they run. It is emptied.
@@ -463,7 +466,7 @@ impl Agents {
             engines: Engines::new()?,
             programs: programs::Programs::new(browsers.clone(), setup.libraries),
             browsers,
-            journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
+            journal: setup.journal,
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
             ties: setup.ties,

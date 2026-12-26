@@ -11,6 +11,7 @@ use super::{
     Failure, Job, Output, Request, Work,
     computer::{There, on_lent, to_change, works_with_files},
     loose::{self, FileId, Found},
+    page,
     reading::viewer,
 };
 use crate::{
@@ -36,6 +37,9 @@ pub struct BringFilesInput {
     /// Also the pictures that the person added to the conversation last. They have no ids.
     #[serde(default)]
     pictures: bool,
+    /// The name of a page of the wiki, such as a skill, to copy the files that belong to it.
+    #[serde(default)]
+    of_page: Option<String>,
 }
 
 pub struct BringFiles;
@@ -49,9 +53,10 @@ impl Job for BringFiles {
     const IS_ON_THE_COMPUTER: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        match (input.what.ids.len(), input.what.pictures) {
-            (0, _) => "Copying the picture to the folder".into(),
-            (count, _) => format!("Copying {} to the folder", how_many(count)),
+        match (&input.what.of_page, input.what.ids.len()) {
+            (Some(page), _) => format!("Copying the files of “{page}” to the folder"),
+            (None, 0) => "Copying the picture to the folder".into(),
+            (None, count) => format!("Copying {} to the folder", how_many(count)),
         }
     }
 
@@ -65,6 +70,11 @@ impl Job for BringFiles {
             names.push(file.name().to_owned());
             secrecy = secrecy.and(file.secrecy());
         }
+        if let Some(page) = &input.what.of_page {
+            names.extend(
+                page::files(work, page).await?.into_iter().map(|(page, file, _)| format!("{page}/{}", file.path)),
+            );
+        }
         let question = format!("Copy {} to this folder on {}?", how_many(names.len().max(1)), place.name);
         let asked = to_change(place, "", question, names.join("\n"))?;
         on_lent(work, place, asked, secrecy).await
@@ -74,7 +84,7 @@ impl Job for BringFiles {
         let (computer, viewer, input) = (input.place(work)?, viewer(work).await?, &input.what);
         let files = files(work, &input.ids).await?;
         // Whoever may not know about the file may not see either what becomes of it.
-        let secrecy = files.iter().map(Carried::secrecy).fold(Secrecy::Open, Secrecy::and);
+        let mut secrecy = files.iter().map(Carried::secrecy).fold(Secrecy::Open, Secrecy::and);
         work.mark(secrecy.clone()).await?;
         let mut there = vec![];
         for (file, id) in files.into_iter().zip(&input.ids) {
@@ -86,8 +96,23 @@ impl Job for BringFiles {
                     (file.name, file.content.len() as u64, Load::Loose(file.content))
                 }
             };
-            let called = work.account.bring(computer, &name, size, load).await?;
+            let called = work.account.bring(computer, "", &name, size, load).await?;
             there.push(format!("- {called} (id {id})"));
+        }
+        if let Some(name) = &input.of_page {
+            let files = page::files(work, name).await?;
+            if files.is_empty() {
+                return Err(Failure(format!("No files belong to a page called “{name}”")));
+            }
+            for (page, file, may_know) in files {
+                work.mark(may_know.clone()).await?;
+                secrecy = secrecy.and(may_know);
+                let path = format!("{}/{}", page.replace('/', " "), file.path);
+                let (within, name) = path.rsplit_once('/').unwrap_or(("", &path));
+                let size = file.bytes.len() as u64;
+                let called = work.account.bring(computer, within, name, size, Load::Loose(file.bytes.into())).await?;
+                there.push(format!("- {called}"));
+            }
         }
         if input.pictures {
             let path = work.account.books.path(work.talk.head).await?;
@@ -96,7 +121,7 @@ impl Job for BringFiles {
                 let ending = media_type.strip_prefix("image/").unwrap_or("png").replace("jpeg", "jpg");
                 let name = format!("picture {}.{ending}", number + 1);
                 let size = picture.len() as u64;
-                let called = work.account.bring(computer, &name, size, Load::Loose(picture.into())).await?;
+                let called = work.account.bring(computer, "", &name, size, Load::Loose(picture.into())).await?;
                 there.push(format!("- {called}"));
             }
         }
