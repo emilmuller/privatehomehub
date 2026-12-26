@@ -7,7 +7,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
-use hub_app::{AccessChip, Account, AskHub, Loaded, Standings, ThereFor, can_undo, failure, visible_to};
+use hub_app::{AccessChip, Account, AskHub, Loaded, Standings, ThereFor, can_undo, failure, seen_by_button};
 use hub_client::{
     Error, Session, WikiChange,
     protocol::{
@@ -70,12 +70,7 @@ impl Instructions {
     }
 
     /// For something that others may have as well. `whose` are the wikis that can say something about it.
-    pub fn of(
-        applies_to: Vec<AppliesTo>,
-        whose: Vec<Audience>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn of(applies_to: Vec<AppliesTo>, whose: Vec<Audience>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let new = cx.new(|cx| InputState::new(window, cx).placeholder("Add an instruction"));
         let typing = cx.subscribe_in(&new, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => this.add(window, cx),
@@ -267,14 +262,14 @@ impl Render for Instructions {
         let has_rows = !rows.is_empty();
         let is_writing = !self.new.read(cx).value().trim().is_empty();
         let this = cx.weak_entity();
-        let whom = (self.whose.len() > 1 && is_writing).then(|| {
-            let choice = visible_to("new-instruction-for", self.new_of, cx, move |of, _, cx| {
+        // It is there before somebody writes, so that they know who will see what they are about to say.
+        let whom = (self.whose.len() > 1).then(|| {
+            seen_by_button("new-instruction-for", self.new_of, cx, move |of, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.new_of = of;
                     cx.notify();
                 });
-            });
-            choice.width(px(190.))
+            })
         });
         let add = Button::new("add-instruction", "Add")
             .busy(self.is_busy && self.writing.is_none())

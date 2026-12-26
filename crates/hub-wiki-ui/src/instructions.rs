@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, EventEmitter, Window, div, px};
-use hub_app::{AccessChip, Loaded, Standings, audiences, on_change, seen_by};
+use hub_app::{AccessChip, Fact, Loaded, Standings, audiences, on_change, who_can_see_and_change};
 use hub_client::protocol::{
     Audience,
     search::Named,
@@ -13,7 +13,7 @@ use hub_client::protocol::{
 use hub_instructions_ui::{Instructions, on_their_own};
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Icon, PAGE_EDGE, Scrolls, StyledText, Toolbar, intro, page_column, screen,
-    section, section_with, short_row,
+    section, section_with, short_row, signed_section,
 };
 
 use crate::{pages::Pages, reading::Leads, sign::sign};
@@ -100,7 +100,8 @@ impl Render for AllInstructions {
         let cards = self.pages.read(cx).cards().to_vec();
         let general = self.about(AppliesTo::Everything, None, window, cx);
         let about = "Your assistant always follows these. If one needs a scheduled task, it is set up automatically and shown \
-                     below the instruction.";
+                     below the instruction. You choose who each one is visible to. They can change it as well, and their \
+                     assistants follow it too.";
         // Pages that somebody else has written, such as a CLAUDE.md, stand for themselves.
         let shown = general.read(cx).pages().map(|pages| pages.iter().map(|page| page.card.id).collect::<Vec<_>>());
         let others = shown.and_then(|shown| {
@@ -109,10 +110,12 @@ impl Render for AllInstructions {
         });
         let every = section("Every conversation", about, cx).child(general).children(others);
         let mut parts = vec![every.into_any_element()];
-        for topic in topics {
-            let about = self.about(topic.applies_to, Some(topic.audience), window, cx);
-            let whom = if topic.audience == Audience::Private { "".into() } else { seen_by(topic.audience, cx) };
-            parts.push(section(topic.name, whom, cx).child(about).into_any_element());
+        for (at, topic) in topics.into_iter().enumerate() {
+            let of = topic.audience;
+            let sign = AccessChip::for_all_of(("topic-seen", at), of, [Fact::in_the_database()], cx);
+            let who = who_can_see_and_change(of, "these instructions", cx);
+            let about = self.about(topic.applies_to, Some(of), window, cx);
+            parts.push(signed_section(topic.name, sign, who, cx).child(about).into_any_element());
         }
         parts.extend(on_their_own(self.standings.read(cx), cx));
         let is_skill = |about: &AppliesTo| *about == AppliesTo::WhenItFits;
