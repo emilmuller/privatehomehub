@@ -16,3 +16,4 @@
 16:58:21 did 12-pin-window.ps1: 0 after 30 s
 16:58:30 did 13-pin-start.ps1: 0 after 7 s
 16:59:11 did 14-update.ps1: 0 after 39 s
+16:59:32 did 15-ask.ps1: 0 after 18 s
