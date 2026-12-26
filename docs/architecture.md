@@ -299,6 +299,7 @@ flowchart LR
 | `hub-repeat-ui` | The field for how something repeats, for events, tasks and every form of a screen, with the window for custom repeats and the list of special days |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, the table and the chart of three weeks |
+| `hub-widgets-ui` | The widgets on the desktop: what they show, where they are, and the window to choose them |
 | `hub-astronomy-ui` | A picture of the night sky that shows where to look |
 | `hub-day-ui` | The day on Home: a sentence, a line, and what needs somebody |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where administrators add plugins |

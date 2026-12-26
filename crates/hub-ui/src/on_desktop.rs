@@ -101,6 +101,11 @@ pub enum Drag {
     Dropped(Spot),
 }
 
+/// Whether windows can lie on the desktop here, or somebody tries out how that looks.
+pub fn has_place() -> bool {
+    cfg!(windows) || std::env::var_os("HUB_WALLPAPER").is_some()
+}
+
 /// Set when screens come, go or change.
 struct Changed;
 

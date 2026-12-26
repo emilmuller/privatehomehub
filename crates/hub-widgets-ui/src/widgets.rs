@@ -7,7 +7,7 @@ use gpui_kit::{App, Bounds, Context, Entity, Pixels, Task, WeakEntity, Window, d
 use hub_app::{keep, kept, own_folder};
 use hub_ui::{
     Icon, Picked, RightClickMenu, TILE_RADIUS, menu_layer,
-    on_desktop::{Drag, OnDesktop, Screen, Spot, on_screens, screens},
+    on_desktop::{Drag, OnDesktop, Screen, Spot, has_place, on_screens, screens},
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -200,7 +200,7 @@ impl Widgets {
         let wanted: Vec<(Placed, Spot)> = self
             .all
             .iter()
-            .filter(|_| !self.is_off)
+            .filter(|_| !self.is_off && has_place())
             .filter_map(|placed| {
                 let screen = screen_of(placed, &screens)?;
                 Some((*placed, Spot { screen: screen.id, bounds: placed.at.on(placed.extent.room(), screen.free) }))

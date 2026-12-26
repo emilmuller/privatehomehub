@@ -46,7 +46,7 @@ mod windows {
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, accelerator::Accelerator},
     };
 
-    use crate::{NAME, anywhere::Anywhere, commands, desk, look, quick_add, search};
+    use crate::{NAME, anywhere::Anywhere, commands, desk, look, quick_add, search, single::Ask};
 
     /// The icon goes away with this.
     struct Tray {
@@ -63,6 +63,7 @@ mod windows {
         Open,
         QuickAdd,
         Search,
+        Widgets,
         Settings,
         Quit,
     }
@@ -74,6 +75,7 @@ mod windows {
             &item("open", "Open"),
             &quick,
             &item("search", "Search"),
+            &item("widgets", hub_widgets_ui::WIDGETS.name),
             &item("settings", "Settings"),
             &PredefinedMenuItem::separator(),
             &item("quit", "Quit"),
@@ -107,6 +109,7 @@ mod windows {
             let _ = say.send(match event.id.as_ref() {
                 "quick-add" => Asked::QuickAdd,
                 "search" => Asked::Search,
+                "widgets" => Asked::Widgets,
                 "settings" => Asked::Settings,
                 "quit" => Asked::Quit,
                 _ => Asked::Open,
@@ -117,6 +120,7 @@ mod windows {
                 cx.update(|cx| match asked {
                     Asked::QuickAdd => quick_add::open(cx),
                     Asked::Search => search::open(cx),
+                    Asked::Widgets => desk::does(Ask::Thing(hub_widgets_ui::WIDGETS.id.into()), cx),
                     Asked::Settings if Account::is_in(cx) => desk::open_settings(None, cx),
                     Asked::Open | Asked::Settings => desk::show_home(cx),
                     Asked::Quit => commands::quit(cx),
