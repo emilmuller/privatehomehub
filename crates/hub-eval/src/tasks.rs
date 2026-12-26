@@ -10,7 +10,9 @@ use hub_client::{
     protocol::{
         Audience,
         ai::{Watch, When},
-        calendar::{self, AgendaRequest, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply},
+        calendar::{
+            self, AgendaRequest, CalendarContent, EventDetails, EventStatus, Occurrence, Participant, Repeat, Reply,
+        },
         notices::Weight,
         screens::{Act, Form, Item, Look, Part, Screen, Touch},
         wiki::{NewWikiMemo, WikiMemo},
@@ -332,12 +334,16 @@ async fn looks_before_it_moves(world: &mut World) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Everything in the calendar on these days, as JSON.
-pub async fn agenda(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<String>> {
+/// Everything in the calendar on these days. The notes are only in the events themselves.
+pub async fn days(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<Occurrence>> {
     let to = last.tomorrow()?;
     let request = AgendaRequest { from: first, to, time_zone: TIME_ZONE.into(), calendars: vec![] };
-    let agenda = world.emil.agenda(&request).await?;
-    Ok(agenda.occurrences.iter().map(serde_json::to_string).collect::<Result<_, _>>()?)
+    Ok(world.emil.agenda(&request).await?.occurrences)
+}
+
+/// The same as JSON.
+pub async fn agenda(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<String>> {
+    Ok(days(world, first, last).await?.iter().map(serde_json::to_string).collect::<Result<_, _>>()?)
 }
 
 async fn looks_something_up(world: &mut World) -> anyhow::Result<()> {
