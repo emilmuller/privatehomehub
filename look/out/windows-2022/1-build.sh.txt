@@ -1,0 +1,17 @@
++ date
+Sat Dec 26 14:44:52 CUT 2026
++ cargo build --locked -p hub-wallpaper --example show
++ tail -40
+info: syncing channel updates for 1.100.1-x86_64-pc-windows-msvc
+info: latest update on 2026-11-27 for version 1.100.1 (20ddd0171 2026-11-25)
+info: downloading 5 components
+warn: the missing active toolchain `1.100.1-x86_64-pc-windows-msvc` has been auto-installed
+warn: this might cause rustup commands to take longer time to finish than expected
+info: you may opt out with `RUSTUP_AUTO_INSTALL=0` or `rustup set auto-install disable`
+    Updating crates.io index
+error: cannot update the lock file D:\a\privatehomehub\privatehomehub\Cargo.lock because --locked was passed to prevent this
+help: to generate the lock file without accessing the network, remove the --locked flag and use --offline instead.
++ date
+Sat Dec 26 14:45:10 CUT 2026
++ ls -la 'target/debug/examples/*.exe'
+ls: cannot access 'target/debug/examples/*.exe': No such file or directory
