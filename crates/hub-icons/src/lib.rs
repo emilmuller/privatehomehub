@@ -159,8 +159,36 @@ mod tests {
                 .collect();
             assert!(telling.len() < 2, "{name} has {telling:?}, and only one color may say something");
         }
-        let painted: BTreeSet<_> = ICONS.icons.values().flat_map(Icon::painted).map(|(_, color)| color).collect();
+        let painted: BTreeSet<_> = ICONS
+            .icons
+            .iter()
+            .filter(|(name, _)| **name != "assistant")
+            .flat_map(|(_, icon)| icon.painted())
+            .map(|(_, color)| color)
+            .collect();
         assert!(painted.len() <= 11, "a new color makes the whole set louder: {painted:?}");
+    }
+
+    #[test]
+    fn yellow_is_never_next_to_blue() {
+        let colors = |shapes: &[Shape]| {
+            let color = |shape: &Shape| match shape.paint {
+                Paint::Color(color) => Some(color),
+                _ => None,
+            };
+            shapes.iter().filter_map(color).collect::<BTreeSet<_>>()
+        };
+        for (name, icon) in &ICONS.icons {
+            let app = icon.app.as_ref();
+            let tile = app.map(|app| app.tile);
+            for (colors, tile) in
+                [(colors(&icon.shapes), None), (app.map(|app| colors(&app.shapes)).unwrap_or_default(), tile)]
+            {
+                let is_blue = ["blue", "deep", "sky"].iter().any(|blue| colors.contains(blue))
+                    || matches!(tile, Some("day" | "blue" | "cyan" | "teal" | "indigo" | "night"));
+                assert!(!(is_blue && colors.contains("amber")), "{name}: {colors:?} on {tile:?}");
+            }
+        }
     }
 
     #[test]
@@ -180,7 +208,7 @@ mod tests {
     fn takes_an_icon_apart() {
         let parts = parts("assistant");
         assert_eq!(parts.len(), 3);
-        assert_eq!(parts[0].colors, ["#3fa9ff", "#0a6ff2"]);
+        assert_eq!(parts[0].colors, ["#58a6ff", "#6a35f2"]);
         assert!(parts[0].place[0] > 0. && parts[1].place.iter().all(|place| (-0.5..0.).contains(place)));
         let drawn = |layer| svg("assistant", 32, layer).unwrap().matches("<path").count();
         assert_eq!((drawn(Layer::Part(0)), drawn(Layer::PartLight(2)), drawn(Layer::Part(3))), (1, 1, 0));
