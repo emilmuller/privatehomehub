@@ -231,6 +231,8 @@ async fn a_browser_gets_in_with_approval_on_another_device_and_not_for_long() {
     assert_eq!(refusal(passkey.unwrap_err()), ProblemCode::NotAllowed);
     let code = page.choose_code("1234").await;
     assert_eq!(refusal(code.unwrap_err()), ProblemCode::NotAllowed);
+    let connector = page.look_for_connectors("https://example.com/mcp").await;
+    assert_eq!(refusal(connector.unwrap_err()), ProblemCode::NotAllowed);
 
     page.sign_out().await.unwrap();
     assert!(page.me().await.is_err());

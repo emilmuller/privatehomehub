@@ -1736,7 +1736,7 @@ The computer may be somebody else's, so three things are different:
 
 - **The page knows nothing.** It is the same for all homes, names none, and has no field for a username. An owner who wants this turns on **Browser access** under **Your home**.
 - **The hub says nothing.** Nobody knows a new browser, so it comes in at a door of its own (`Way::to_sign_in`). There is one thing to ask for behind it, the sign-in with a passkey. Everything else is "not found", and whatever is wrong with a passkey, the answer is the same.
-- **Nothing stays.** Keys and token are in the memory of the page and nowhere else. The hub signs a browser out ten minutes after it last heard of it, and twelve hours after the sign-in in any case. The page signs out after 15 minutes without a touch or a key. Such a session also cannot give anybody lasting access: no new passkeys, PINs, invitations or connected apps (`is_lasting` in `hub-web/src/gate.rs`).
+- **Nothing stays.** Keys and token are in the memory of the page and nowhere else. The hub signs a browser out ten minutes after it last heard of it, and twelve hours after the sign-in in any case. The page signs out after 15 minutes without a touch or a key. Such a session also cannot give anybody lasting access: no new passkeys, PINs, invitations, connected apps, connectors, plugins or connections to other homes (`is_lasting` in `hub-web/src/gate.rs`).
 
 There are two ways to sign in, and neither needs an address or a name:
 

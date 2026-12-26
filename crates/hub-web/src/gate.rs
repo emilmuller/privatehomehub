@@ -161,8 +161,8 @@ fn is_for_helpers(path: &str) -> bool {
     path.starts_with("/v1/ai/computer/") || matches!(path, "/v1/hub/way" | "/v1/auth/sign-out")
 }
 
-/// What would let somebody in for longer than a browser stays signed in. It may be on a computer that others use too, so
-/// nothing that is done there may outlive it.
+/// What would let somebody in for longer than a browser stays signed in, or a program or another home. It may be on a
+/// computer that others use too, so nothing that is done there may outlive it.
 fn is_lasting(method: &Method, path: &str) -> bool {
     let parts: Vec<_> = path.split('/').skip(2).collect();
     if parts[..] == ["backups", "recovery-key"] {
@@ -171,11 +171,12 @@ fn is_lasting(method: &Method, path: &str) -> bool {
     [Method::POST, Method::PUT, Method::PATCH].contains(method)
         && matches!(
             parts[..],
-            ["apps" | "passkeys", ..]
+            ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
                 | ["auth", "browser"]
                 | ["auth", "code", ..]
                 | ["computers", "arriving", _, "allow"]
                 | ["emergency-access", "contacts", _]
+                | ["homes", "invitations" | "received", ..]
                 | ["hub", "away"]
                 | ["people", _, "invite" | "password-link"]
         )

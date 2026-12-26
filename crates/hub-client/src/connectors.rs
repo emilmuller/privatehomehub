@@ -1,29 +1,11 @@
 use hub_protocol::{
     accounts::FinishSignIn,
-    connectors::{
-        BeginConnectorSignIn, ChangeConnector, Connector, ConnectorSignInStep, HubThere, LookFor, NewConnector, Offer,
-    },
+    connectors::{ChangeConnector, Connector, LookFor, NewConnector, Offer},
 };
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, PageSignIn, Session, sign_in::listen};
-
-/// Where a service comes back to after somebody has signed in. Some only go to an address that somebody has entered
-/// there exactly like this, so it stays the same as long as no other program has taken it.
-const PORT: u16 = 47_653;
-
-/// How signing in to a connector goes on.
-pub enum ConnectorPage {
-    /// The page to open in a browser.
-    Open(PageSignIn),
-    /// The service only lets in programs that somebody has registered there.
-    Register {
-        site: String,
-        /// The address to enter there.
-        go_back_to: String,
-    },
-}
+use crate::{Error, Session};
 
 /// Servers outside of the home that the assistant of whoever is signed in can use. Follow the topic
 /// [`CONNECTORS`](hub_protocol::connectors::CONNECTORS).
@@ -53,19 +35,6 @@ impl Session {
     /// Takes it away from everybody who uses it, with all the keys.
     pub async fn remove_connector(&self, id: Uuid) -> Result<(), Error> {
         self.send(Method::DELETE, &format!("/connectors/{id}"), |request| request).await.map(drop)
-    }
-
-    /// Finds out where to sign in. `client` is what the hub is called there, once somebody has registered it.
-    pub async fn sign_in_to_connector(&self, id: Uuid, client: Option<HubThere>) -> Result<ConnectorPage, Error> {
-        let listener = match listen(PORT).await {
-            Ok(listener) => listener,
-            Err(_) => listen(0).await?,
-        };
-        let begin = BeginConnectorSignIn { port: listener.local_addr()?.port(), client };
-        Ok(match self.post(&format!("/connectors/{id}/begin"), &begin).await? {
-            ConnectorSignInStep::Page(page) => ConnectorPage::Open(PageSignIn { listener, page }),
-            ConnectorSignInStep::Register { site, go_back_to } => ConnectorPage::Register { site, go_back_to },
-        })
     }
 
     /// Hands in what the page has answered.

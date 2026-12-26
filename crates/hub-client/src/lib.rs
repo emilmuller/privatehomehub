@@ -31,6 +31,8 @@ mod chat_files;
 mod chats;
 mod circles;
 mod computers;
+#[cfg(not(target_family = "wasm"))]
+mod connector_sign_in;
 mod connectors;
 mod contacts;
 mod copies;
@@ -84,7 +86,8 @@ pub use calendar::{Birthday, time_zone};
 pub use chat_files::SentFile;
 pub use chats::{Chats, HubPost};
 pub use computers::{Arriving, Choosing, SavedWorker, Wanted, Worker};
-pub use connectors::ConnectorPage;
+#[cfg(not(target_family = "wasm"))]
+pub use connector_sign_in::ConnectorPage;
 #[cfg(not(target_family = "wasm"))]
 pub use disk::fingerprint;
 pub use error::Error;
