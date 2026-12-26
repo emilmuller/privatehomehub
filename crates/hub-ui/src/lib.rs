@@ -127,7 +127,7 @@ pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content, dialog_room,
-    open_beside, open_dialog, open_one_beside,
+    open_beside, open_dialog, open_one_beside, waits_for_a_dialog,
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{
@@ -184,12 +184,13 @@ pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene};
 pub use page::{
     CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, intro, note_width, offer, page,
-    page_column, row, section,
+    page_column, row, row_within, section,
 };
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, fold_arrow, front, head,
-    icon_badge, name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, edges, fold_arrow, front,
+    head, icon_badge, letter_tile, name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines,
+    words_below,
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
@@ -222,10 +223,10 @@ pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, buttons_without_maximize, hide_from_captures,
-    is_screen_taken, keep_on_top, left_of_window, let_others_come_to_front, mark_windows, never_take_keys, number_of,
-    remove_system_shadow, screen_in_use, see_through, set_title, take_clicks_in, unused_for, window_buttons,
-    window_options,
+    CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, buttons_without_maximize, come_back_to_front,
+    hide_from_captures, is_screen_taken, keep_on_top, left_of_window, let_others_come_to_front, mark_windows,
+    never_take_keys, number_of, remove_system_shadow, screen_in_use, see_through, set_title, take_clicks_in,
+    unused_for, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
 pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_emoji, set_window_face, set_window_icon};

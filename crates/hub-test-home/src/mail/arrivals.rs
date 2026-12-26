@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use hub_client::protocol::{
-    ai::{ConversationState, handling::Outcome},
+    ai::{Autonomy, ConversationState, handling::Outcome},
     wiki::Topic,
 };
 use hub_pretend_mail::PretendMail;
@@ -113,7 +113,7 @@ pub async fn fill(family: &Family, post: &PretendMail, samples: &std::path::Path
     let mailboxes = bob.mailboxes().await?;
     let mailbox = mailboxes.first().context("Bob has no mailbox")?;
     let topic = Topic::mail_account(mailbox.id);
-    bob.ai().turn_handling(&topic, true).await?;
+    bob.ai().choose_level(topic.clone(), Some(Autonomy::WorksFreely)).await?;
     let now = ZonedDateTime::now();
     let tickets: &'static [u8] = Box::leak(tickets(now.date()).into_boxed_slice());
     for (index, letter) in LETTERS.iter().enumerate() {

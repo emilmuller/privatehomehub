@@ -89,10 +89,9 @@ impl Facts {
         Self { family, private }
     }
 
-    /// Every database that somebody may see, the family's first.
+    /// Every database that somebody may see, the family's last.
     async fn homes(&self, me: Asking) -> Result<Vec<(Audience, Home)>> {
-        let mut all = vec![(Audience::Home, self.family.clone())];
-        all.extend(self.private.reach(me.user, me.person).await?.into_iter().map(|(of, own)| (of, own.home)));
+        let all = self.private.everywhere(&self.family, me.user, me.person).await?;
         for (_, home) in &all {
             furnish(home).await?;
         }

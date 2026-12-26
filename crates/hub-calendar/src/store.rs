@@ -477,6 +477,20 @@ impl Store {
         Ok(())
     }
 
+    /// Takes away a calendar that is with other people from now on. Whoever cannot see it any more does not find it or
+    /// what is in it among the last changes either.
+    pub async fn give_away_calendar(&self, id: Uuid) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let mut gone: Vec<Uuid> =
+            sqlx::query_scalar("select id from events where calendar_id = $1").bind(id).fetch_all(&mut *tx).await?;
+        gone.push(id);
+        sqlx::query("delete from calendars where id = $1").bind(id).execute(&mut *tx).await?;
+        hub_home::forget_about(&mut tx, &gone).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Events of some calendars that can happen between two days: the ones that do, and all that repeat.
     pub async fn events_between(&self, calendars: &[Uuid], from: Date, to: Date) -> Result<Vec<Row>> {
         let rows = sqlx::query_as(AssertSqlSafe(format!(
@@ -723,6 +737,16 @@ impl Store {
 
     /// Like [`Store::apply`], and returns what takes the changes back.
     pub async fn change(&self, changes: Vec<Change>) -> Result<Vec<Back>> {
+        self.change_and_forget(changes, false).await
+    }
+
+    /// Like [`Store::change`], for events that are with other people from now on. Whoever cannot see them any more does
+    /// not find what is deleted among the last changes either.
+    pub async fn give_away(&self, changes: Vec<Change>) -> Result<Vec<Back>> {
+        self.change_and_forget(changes, true).await
+    }
+
+    async fn change_and_forget(&self, changes: Vec<Change>, forgets: bool) -> Result<Vec<Back>> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let mut back = vec![];
@@ -742,18 +766,28 @@ impl Store {
             });
             make(&mut tx, change).await?;
         }
+        if forgets {
+            let gone = changes.iter().filter_map(|change| match change {
+                Change::Delete(id) => Some(*id),
+                Change::Add(_) | Change::Update(_) => None,
+            });
+            hub_home::forget_about(&mut tx, &gone.collect::<Vec<_>>()).await?;
+        }
         tx.commit().await?;
         back.reverse();
         Ok(back)
     }
 
-    /// Takes changes back: all of them or none.
-    pub async fn go_back(&self, back: Vec<Back>) -> Result<()> {
+    /// Takes changes back: all of them or none. If they moved something, whatever goes from here is only with other people
+    /// again, and nothing about it stays among the last changes.
+    pub async fn go_back(&self, back: Vec<Back>, has_moved: bool) -> Result<()> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
+        let mut gone = vec![];
         for step in back {
             match step {
                 Back::Remove(id, version) => {
+                    gone.push(id);
                     let removed = sqlx::query("delete from events where id = $1 and version = $2");
                     if removed.bind(id).bind(version).execute(&mut *tx).await?.rows_affected() == 0 {
                         return Err(CalendarError::Conflict);
@@ -762,6 +796,9 @@ impl Store {
                 Back::Return(row) => make(&mut tx, &Change::Update(*row)).await?,
                 Back::Restore(whole) => restore(&mut tx, whole).await?,
             }
+        }
+        if has_moved {
+            hub_home::forget_about(&mut tx, &gone).await?;
         }
         tx.commit().await?;
         Ok(())

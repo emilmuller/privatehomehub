@@ -19,6 +19,7 @@ mod journal;
 mod photos;
 mod run;
 mod whatsapp;
+mod words;
 
 use std::{collections::HashSet, path::PathBuf};
 

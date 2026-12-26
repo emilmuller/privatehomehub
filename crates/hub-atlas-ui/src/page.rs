@@ -17,8 +17,8 @@ use hub_calendar_ui::Tint;
 use hub_client::{
     Error, EventsThere, Session,
     protocol::{
-        Audience, ChangePlace, FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace, SavedPlace, ShownIn,
-        calendar::Occurrence, colors::BLUE,
+        Audience, ChangePlace, FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace,
+        SavedPlace, ShownIn, calendar::Occurrence, colors::BLUE,
     },
 };
 use hub_files_ui::{Pictures, show_photos};

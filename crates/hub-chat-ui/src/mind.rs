@@ -17,18 +17,11 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, LineAbove, Notice, Picked, Reachable, RightClickMenu, Segmented,
-    StyledText, Tone, heading, page, row, section,
+    StyledText, Tone, edges, heading, page, row, section,
 };
 use uuid::Uuid;
 
-use crate::{
-    assistant::Assistant,
-    autonomy::HowMuch,
-    jobs::{edges, nothing},
-    naming::Naming,
-    skill,
-    websites::Websites,
-};
+use crate::{assistant::Assistant, autonomy::HowMuch, jobs::nothing, naming::Naming, skill, websites::Websites};
 
 pub const MIND: Section =
     Section::new(ASSISTANT_MAY, "Assistant", Icon::Assistant, |window, cx| Mind::of(window, cx).into())

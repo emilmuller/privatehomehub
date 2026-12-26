@@ -187,6 +187,32 @@ impl NewChat {
         let hash = Sha256::new().chain_update(keeper.0).chain_update(seed).finalize();
         Uuid::new_v8(hash[..16].try_into().expect("SHA-256 is longer"))
     }
+
+    /// Who keeps the chat between two people, and what its id is made of. Both come to the same answer, so there is
+    /// never a second one.
+    pub fn seed_of_two(one: Address, other: Address) -> (HubKey, Vec<u8>) {
+        let mut both = [one, other];
+        both.sort();
+        let seed = both.map(|address| [address.home.0.as_slice(), address.account.as_bytes()].concat()).concat();
+        (both[0].home, seed)
+    }
+
+    /// The id of the chat between two people, which may not have begun yet.
+    pub fn id_of_two(one: Address, other: Address) -> Uuid {
+        let (keeper, seed) = Self::seed_of_two(one, other);
+        Self::id_of(keeper, &seed)
+    }
+
+    /// The two people whose chat this is, if it is the one between two. Anybody could work out its id, so the hub lets
+    /// only these two start it. Otherwise somebody else could be in it before them.
+    pub fn two(&self) -> Option<[Address; 2]> {
+        let ([one, other], []) = self.seed.0.as_chunks::<48>() else { return None };
+        let address = |bytes: &[u8; 48]| {
+            let (home, account) = bytes.split_first_chunk().expect("48 is more than 32");
+            Address { home: HubKey(*home), account: Uuid::from_slice(account).expect("16 are left") }
+        };
+        Some([address(one), address(other)])
+    }
 }
 
 /// Sending the same letter twice is harmless: the second time only repeats the answer.

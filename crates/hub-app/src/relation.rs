@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Focusable, SharedString, Window, div, px};
 use hub_client::protocol::contacts::{Introduce, Whom};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, smooth,
+    Asked, Button, Field, FormGroup, Notice, Tone, close_dialog, dialog_buttons, form_block, open_dialog, smooth,
 };
 use uuid::Uuid;
 
@@ -34,7 +34,7 @@ pub fn your(relation: &str) -> Option<String> {
     (!relation.is_empty()).then(|| format!("Your {relation}"))
 }
 
-/// A line for what somebody is, with the usual words under it.
+/// A line for what somebody is, with the usual words under it. They are a row of a [`FormGroup`].
 pub struct Relation {
     field: Entity<InputState>,
 }
@@ -81,11 +81,9 @@ impl Render for Relation {
         });
         let usual: Vec<_> = usual.collect();
         div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(Field::new(&self.field, "Relation to you (optional)"))
-            .child(div().flex().flex_wrap().gap(px(6.)).children(usual))
+            .w_full()
+            .child(Field::new(&self.field, "Relation to you"))
+            .child(form_block().pt(px(2.)).flex().flex_wrap().gap(px(6.)).children(usual))
     }
 }
 
@@ -142,7 +140,6 @@ impl Form {
 
 impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let why = "Your assistant then understands you when you write “my mother” or “my doctor”. Only you see this. \
                    Everyone at home says for themselves who someone is to them.";
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
@@ -150,15 +147,14 @@ impl Render for Form {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(self.relation.clone())
-            .child(div().text_caption(&style).child(why))
+            .child(FormGroup::new().note(why).child(self.relation.clone()))
             .child(smooth("trouble").in_gap(px(16.)).children(trouble))
             .child(dialog_buttons(
                 Button::new("save-relation", "Save")
                     .primary()
                     .busy(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                Button::new("no-relation", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("no-relation").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

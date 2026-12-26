@@ -6,6 +6,24 @@ use crate::{Error, Session};
 
 /// Homes that are connected with this one.
 impl Session {
+    /// Changes who at home sees each of these. Whatever does not work for some of them is still done for the others. Says
+    /// with which it worked, and who saw them before.
+    pub async fn show_all(
+        &self,
+        area: &str,
+        items: Vec<(String, Audience)>,
+        to: impl Fn(&str) -> Audience + Send,
+    ) -> (Vec<(String, Audience)>, Option<Error>) {
+        let (mut done, mut trouble) = (Vec::new(), None);
+        for (item, was) in items {
+            match self.show_to(area, &item, to(&item)).await {
+                Ok(()) => done.push((item, was)),
+                Err(error) => trouble = trouble.or(Some(error)),
+            }
+        }
+        (done, trouble)
+    }
+
     pub async fn homes(&self) -> Result<Homes, Error> {
         self.get("/homes").await
     }

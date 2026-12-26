@@ -17,8 +17,8 @@ use hub_calendar::{
 use hub_protocol::{
     calendar::{self, When},
     mail::{
-        Answer, Changed, DraftContent, DraftState, EventGuest, Guest, GuestAnswer, GuestList, Heard, MailAccess, News,
-        Party, SendDraft, TellGuests, Tells,
+        Answer, Changed, DraftContent, DraftState, EventGuest, Guest, GuestAnswer, GuestList, Heard, News, Party,
+        SendDraft, TellGuests, Tells,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -695,7 +695,7 @@ impl Mail {
         let is_first = list.guests.iter().all(|guest| !guest.is_invited);
         let chosen = how.mailbox.filter(|_| is_first).or(list.mailbox);
         let mailbox = self.mailbox_for(reader, &store, chosen).await?;
-        self.allow(reader, &store, &[mailbox.id], MailAccess::Send).await?;
+        self.allow(reader, &store, &[mailbox.id]).await?;
         let mut drafts = vec![];
         for one in &about {
             if how.quietly {
@@ -736,13 +736,13 @@ impl Mail {
         self.guest_list(reader, event).await
     }
 
-    /// The one that the person has chosen, or their first. For the assistant, it is the first where it may send.
+    /// The one that the person has chosen, or their first. For the assistant, it is the first that it gets to see.
     async fn mailbox_for(&self, reader: Reader, store: &Store, chosen: Option<Uuid>) -> Result<MailboxRow> {
         if let Some(chosen) = chosen {
             return store.mailbox(chosen).await;
         }
         let mut all = store.mailboxes().await?;
-        all.sort_by_key(|mailbox| reader.is_assistant && mailbox.access() < MailAccess::Send);
+        all.sort_by_key(|mailbox| reader.is_assistant && !mailbox.assistant);
         all.into_iter().next().ok_or_else(|| MailError::Invalid("Connect a mailbox first".into()))
     }
 

@@ -44,7 +44,8 @@ const MOST_STEPS: usize = 30;
 pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<String> {
     let is_work = matches!(talk.shown.kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Helper);
     let is_run = talk.is_run();
-    let Question { text, has_changed } = is_work.then(|| question(path, is_run)).flatten()?;
+    let changes = |name: &str| tools::changes(account, name);
+    let Question { text, has_changed } = is_work.then(|| question(path, is_run, changes)).flatten()?;
     let occasion = account.part_of(&talk.shown, "Checked an answer");
     let answer = async {
         let line = account.small_line(&talk.shown).await?;
@@ -64,7 +65,7 @@ pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<St
 }
 
 fn can_note(account: &Account, talk: &Talk) -> bool {
-    tools::find(tools::REQUEST_FEATURE).is_some_and(|tool| tools::is_offered(tool, account, talk))
+    tools::own(tools::REQUEST_FEATURE).is_some_and(|tool| tools::is_offered(tool, account, talk))
 }
 
 struct Question {
@@ -74,7 +75,7 @@ struct Question {
 }
 
 /// None if there is nothing to find out.
-fn question(path: &[Entry], is_run: bool) -> Option<Question> {
+fn question(path: &[Entry], is_run: bool, changes: impl Fn(&str) -> bool) -> Option<Question> {
     let Some(Body::Ai { reply, .. }) = context::last_said(path) else { return None };
     let answer = books::said(reply);
     if reply.stop != Stop::Done || answer.trim().is_empty() || answer.trim() == QUIET {
@@ -92,9 +93,7 @@ fn question(path: &[Entry], is_run: bool) -> Option<Question> {
         _ => return None,
     };
     let changed = |entry: &Entry| match &entry.body {
-        Body::Result { call, name, failed: false, .. } if tools::find(name).is_none_or(|tool| tool.changes()) => {
-            Some((call.clone(), name.clone()))
-        }
+        Body::Result { call, name, failed: false, .. } if changes(name) => Some((call.clone(), name.clone())),
         _ => None,
     };
     // A notification changes nothing. It is a part of what the AI says.
