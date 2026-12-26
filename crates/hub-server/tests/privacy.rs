@@ -228,6 +228,52 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
     who.does("POST", "/customizations", page).await;
 }
 
+/// A model that does what somebody writes, such as `call save_skill {…}`.
+fn obeys(last: &str) -> &'static str {
+    let last: Value = serde_json::from_str(last).unwrap_or_default();
+    let parts = last.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
+    let call = parts.chain(last.as_str()).flat_map(str::lines).find(|line| line.starts_with("call save_"));
+    call.map_or("Done.", |call| call.to_owned().leak())
+}
+
+/// Their assistant makes something of its own for them: data, a page that shows it, and a skill.
+async fn has_things_made(hub: &TestHub, who: &Somebody, word: &str) {
+    let app = TheirApp::new(hub, who).await;
+    let table = format!("list_{word}");
+    let made = json!({
+        "database": "private", "summary": format!("A list about {word}"),
+        "statements": [
+            format!("create table {table} (id serial primary key, what text not null)"),
+            format!("comment on table {table} is 'What {word} needs'"),
+            format!("insert into {table} (what) values ('Buy {word}')"),
+        ],
+    });
+    let code = format!(
+        "function view() {{ const all = sql`select what from {table}`; \
+         return [html`<p>${{all.map(one => one.what).join(', ')}}</p>`]; }}"
+    );
+    let page = json!({ "name": format!("Screen {word}"), "place": "private", "icon": "book", "about": "A list", "code": code, "why": format!("For {word}") });
+    let skill = json!({
+        "name": format!("Skill {word}"), "about": format!("How to do {word}"), "text": format!("Do {word} twice."),
+        "shared": false, "why": "It helps",
+    });
+    let answer = app.tool("change_data", made).await;
+    assert!(!answer.contains(r#""isError":true"#), "{answer}");
+    for (tool, input, all) in [("save_screen", page, "/screens"), ("save_skill", skill, "/ai/skills")] {
+        let chat = id(&who.does("POST", "/ai/conversations", json!({ "title": format!("Make {word}") })).await);
+        let words = json!({ "content": [{ "type": "text", "text": format!("call {tool} {input}") }] });
+        who.does("POST", &format!("/ai/conversations/{chat}/messages"), words).await;
+        let look = async |path: &str| String::from_utf8_lossy(&who.ask("GET", path, None).await.unwrap()).into_owned();
+        for wait in 0.. {
+            if says(&look(all).await, word) {
+                break;
+            }
+            assert!(wait < 200, "{tool} made nothing: {}", look(&format!("/ai/conversations/{chat}")).await);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
 /// Everybody at home sees this task, and nobody else that it comes from an email, or from whom.
 async fn hands_out_a_task(who: &Somebody, word: &str) {
     let lists: Vec<Value> = serde_json::from_slice(&who.ask("GET", "/to-dos/lists", None).await.unwrap()).unwrap();
@@ -699,6 +745,17 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/notices/take-back", &["mail/threads"], r#"{"id":"mail:a","with":{"needs_no_answer":"$id"}}"#),
     ("POST", "/notices/take-back", &["mail/drafts"], r#"{"id":"mail:a","with":{"send_again":"$id"}}"#),
     ("POST", "/notices/take-back", &["calendar/events"], r#"{"id":"day:a","with":"$id"}"#),
+    // Sending what somebody else has to another home, and what other homes have sent.
+    ("POST", "/add-ons/send", &["screens"], r#"{"screen":"$id","home":"$id","note":"","mark":""}"#),
+    (
+        "POST",
+        "/add-ons/requests",
+        &["features"],
+        r#"{"home":"$id","request":"$id","title":"mine","missing":"mine","idea":"mine"}"#,
+    ),
+    ("PUT", "/add-ons/requests/{id}", &[], r#"{"is_dismissed":true}"#),
+    ("POST", "/add-ons/{id}/try", &[], r#"{"audience":"home"}"#),
+    ("POST", "/add-ons/{id}/add", &[], r#"{"audience":"home"}"#),
     // What people want the hub to be able to do.
     ("PUT", "/features/{id}", &[], r#"{"title":"mine","missing":"mine","idea":"mine","audience":"home"}"#),
     (
@@ -1248,7 +1305,7 @@ impl Lived {
             who.session = who.session.with_copies(devices.path().join("copies").join(who.name));
         }
         let [emil, anna, leo] = &people;
-        let asked = model(&emil.session, |_| "Done.").await;
+        let asked = model(&emil.session, obeys).await;
         let child = leo.session.me().await.unwrap().person.id.to_string();
         // The first look makes the calendars that everyone has, and that is news.
         for who in &people {
@@ -1263,6 +1320,7 @@ impl Lived {
             until_quiet(heard.iter().map(|(_, (topics, _))| topics)).await;
             keeps(who, "private", who.words[0], &child).await;
             keeps_for_themselves(who, who.words[0], &mail).await;
+            has_things_made(&hub, who, who.words[0]).await;
             tokio::time::sleep(Duration::from_secs(1)).await;
             for (name, (topics, listening)) in heard {
                 // The hub says for everyone that it works on something, but not on what.
@@ -1402,6 +1460,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/chats/archive",
     "/chats/identity",
     // Other homes ask for these, see `another_hub_asks`.
+    "/add-ons",
     "/card",
     "/changed",
     "/goodbye",
