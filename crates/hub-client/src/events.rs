@@ -39,7 +39,7 @@ impl Session {
             // Whatever it says first after connecting is about everything.
             if event.as_ref().is_ok_and(|changed: &Changed| changed.concerns(&[AWAY])) {
                 let session = session.clone();
-                tokio::spawn(async move {
+                hub_tasks::spawn(async move {
                     if let Err(error) = session.line().learn_way().await {
                         tracing::debug!(%error, "the hub did not say how to find it from elsewhere");
                     }
@@ -73,7 +73,7 @@ impl Line {
         let path: Arc<str> = path.into();
         let connect = move |path: Arc<str>, line: Line, failures: u32| async move {
             if failures > 0 {
-                tokio::time::sleep(pause(failures)).await;
+                hub_tasks::sleep(pause(failures)).await;
             }
             let turned = line.hub().road.turned();
             match line.send(false, Method::GET, &path, |request| request).await {
@@ -81,7 +81,7 @@ impl Line {
                     let bytes = Box::pin(response.bytes_stream());
                     let bytes = futures::stream::unfold((bytes, turned), |(mut bytes, mut turned)| async {
                         let next = tokio::select! {
-                            next = tokio::time::timeout(SILENCE, bytes.next()) => next.ok()??,
+                            next = hub_tasks::timeout(SILENCE, bytes.next()) => next.ok()??,
                             // The way that this came is not the best one any more.
                             _ = turned.changed() => return None,
                         };
@@ -107,7 +107,7 @@ impl Line {
             };
             async move {
                 let connected =
-                    if is_new { tokio::time::timeout(SOON, &mut attempt).await } else { Ok(attempt.as_mut().await) };
+                    if is_new { hub_tasks::timeout(SOON, &mut attempt).await } else { Ok(attempt.as_mut().await) };
                 match connected {
                     Ok(connected) => {
                         connected.map(|(events, (line, failures))| (events, Next::Connect(line, failures)))

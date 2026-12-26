@@ -25,7 +25,7 @@ use crate::{
     history::{self, History},
     lock,
     pages::Pages,
-    pictures, read, said,
+    pictures, place, read, said,
 };
 
 pub struct Tools {
@@ -64,7 +64,8 @@ impl Tools {
             return Ok(ComputerResult { is_all_own: true, ..result });
         }
         // These can reach everything on this computer, and so can what comes of them.
-        if matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
+        if call.elsewhere.is_some()
+            || matches!(call.name.as_str(), "run_command" | "look_at_command" | "use_page")
             || !self.is_untouched(folder).await
         {
             self.folders.has_others(folder);
@@ -82,8 +83,14 @@ impl Tools {
         let Some(freedom) = self.folders.freedom(folder) else {
             return Err("The person hasn't selected this folder on this computer. They can do that in the app".into());
         };
-        if self.folders.space().is_some() && !call.in_sandbox && matches!(&*call.name, "run_command" | "run_python") {
-            return Err("This computer belongs to somebody else, so programs only run in the sandbox there".into());
+        if self.folders.space().is_some() {
+            // Whatever the hub says that somebody has allowed: that is not up to whoever borrows this computer.
+            if call.elsewhere.is_some() {
+                return Err("This computer belongs to somebody else, so you only get to your own folder there".into());
+            }
+            if !call.in_sandbox && matches!(&*call.name, "run_command" | "run_python") {
+                return Err("This computer belongs to somebody else, so programs only run in the sandbox there".into());
+            }
         }
         let desk = self.desk(call.conversation);
         let (step, answer) = (Step { conversation: call.conversation, call: call.call }, call.answer);
@@ -121,13 +128,25 @@ impl Tools {
         };
         // Files can take a while, so they are not for the threads that everything else runs on.
         let (history, conversation, here) = (self.history.clone(), step.conversation, folder.to_owned());
+        let (name, elsewhere) = (call.name, call.elsewhere);
+        let is_here = elsewhere.is_none();
         let work = move || {
-            let result = work(&Place { folder: &here, desk: &desk, history: history.as_deref(), step, answer }, input)?;
-            let rules = about.map(|path| rules_at(&here, &path)).unwrap_or_default();
-            Ok::<_, String>(ComputerResult { rules, ..result })
+            let other = elsewhere.map(|folder| place::elsewhere(&folder, name == "write_file")).transpose()?;
+            let place = other.as_deref().unwrap_or(&here);
+            let place = Place { folder: place, desk: &desk, history: history.as_deref(), step, answer };
+            let mut result = work(&place, input)?;
+            match other {
+                // The AI would look for them in its own folder.
+                Some(other) if matches!(name.as_str(), "list_files" | "search_files") => {
+                    result.output = format!("[In {}]\n{}", other.display(), result.output);
+                }
+                Some(_) => {}
+                None => result.rules = about.map(|path| rules_at(&here, &path)).unwrap_or_default(),
+            }
+            Ok::<_, String>(result)
         };
         let result = tokio::task::spawn_blocking(work).await.map_err(|error| error.to_string())??;
-        if !result.changes.is_empty() {
+        if is_here && !result.changes.is_empty() {
             self.pages.changed(conversation, folder).await;
         }
         Ok(result)

@@ -76,7 +76,8 @@ impl Computers {
     /// The computers of this person, this one first, or those that others share with them.
     fn list(&self, title: &'static str, words: &'static str, lent: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let here = hands::here(cx);
-        let mut all = self.assistant.read(cx).computers().ready()?.clone();
+        let known = self.assistant.read(cx).computers().ready()?;
+        let mut all: Vec<_> = KnownComputer::each_once(known, |id| id == here).into_iter().cloned().collect();
         all.retain(|computer| computer.lent_by.is_some() == lent);
         all.sort_by_key(|computer| computer.id != here);
         let last = all.len().checked_sub(1)?;

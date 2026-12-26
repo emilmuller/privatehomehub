@@ -88,7 +88,7 @@ impl RenderOnce for Tick {
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let (on, size, c) = (self.on, self.size, &style.colors);
-        let (edge, light, ink) = self.colors.unwrap_or((c.text_disabled, c.accent, c.on_accent));
+        let (edge, light, ink) = self.colors.unwrap_or((c.text_disabled, c.accent_ground, c.on_accent));
         // Small ones have a finer edge, and need less room around them to be easy to hit.
         let (line, room) = if size < px(20.) { (1.5, size * 0.3) } else { (1.6, size * 0.3) };
         let ticked = window.use_keyed_state((self.id.clone(), "ticked"), cx, |_, _| 0_usize);

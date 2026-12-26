@@ -10,7 +10,7 @@ use std::{
 };
 
 use hub_protocol::{
-    Audience, Device,
+    Audience, Device, DeviceKind,
     ai::{
         AiEvent, Computer, Freedom, WaitsFor,
         computer::Surroundings,
@@ -238,7 +238,7 @@ impl Account {
             let Some(talk) = self.books.talk(call.conversation).await? else { continue };
             let in_sandbox = matches!(call.waits_for, Some(WaitsFor::Computer { in_sandbox: true, .. }));
             let here = talk.shown.place_on(device);
-            calls.extend(here.map(|here| work::computer_call(&call, talk.head, &here.folder, in_sandbox)));
+            calls.extend(here.map(|here| work::computer_call(&call, talk.head, here, in_sandbox)));
         }
         Ok(calls)
     }
@@ -356,7 +356,7 @@ impl Account {
     pub async fn why_away(&self, computer: Uuid) -> anyhow::Result<String> {
         let known = self.reachable().await?.into_iter().find(|one| one.device.id == computer);
         Ok(match known.map(|one| one.device) {
-            Some(Device { name, is_helper: true, .. }) => {
+            Some(Device { name, kind: DeviceKind::Helper, .. }) => {
                 format!("“{name}” is off or not connected. This continues when it's back")
             }
             Some(Device { name, .. }) => {
@@ -375,7 +375,8 @@ impl Account {
         let mut known: HashMap<_, _> = known.into_iter().map(|(id, about)| (id, about.0)).collect();
         // One that is not signed in any more is not theirs.
         let computers = self.reachable().await?.into_iter().filter_map(|Reachable { device, lent }| {
-            let Device { id, name, platform, is_helper, last_seen_at, .. } = device;
+            let Device { id, name, platform, kind, last_seen_at, .. } = device;
+            let is_helper = kind == DeviceKind::Helper;
             let (about, is_on) = (known.remove(&id)?, self.is_connected(id));
             let (lent_by, open_to) = (lent.map(|lent| lent.person), Audience::Private);
             let used_now = vec![];

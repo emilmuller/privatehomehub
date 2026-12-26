@@ -4,17 +4,18 @@
 
 use std::{path::Path, sync::Arc};
 
-use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Div, Entity, SharedString, Task, Window, div, px};
 use hub_app::{
     Account, ask_folder, failure, folder, go_to, is_test_copy, keep, kept, online, online_at_quit, own_folder,
     stay_awake,
 };
 use hub_client::protocol::ai::{
-    Computer, Freedom,
+    Computer, Freedom, RunsOn,
     computers::{Ask, KeepFile, KnownComputer},
 };
 use hub_local::{Calls, Folders, History, Pages, Python, Runner, this_computer};
-use hub_ui::{Icon, Picked};
+use hub_ui::{ActiveStyle, Icon, Picked, StyledText};
 use serde::de::DeserializeOwned;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -143,6 +144,29 @@ pub fn name_by_id(computer: Uuid, cx: &App) -> SharedString {
     known(computer, cx).map_or("Another computer".into(), |known| known.name.clone().into())
 }
 
+/// The computer of a step, also if nobody knows it any more.
+pub fn name_of_step(on: &RunsOn, cx: &App) -> SharedString {
+    if known(on.device_id, cx).is_none() && on.device_id != here(cx) {
+        return on.name.clone().into();
+    }
+    name_by_id(on.device_id, cx)
+}
+
+/// The same in the middle of a sentence.
+pub fn name_in_words(on: &RunsOn, cx: &App) -> SharedString {
+    if on.device_id == here(cx) { "this computer".into() } else { name_of_step(on, cx) }
+}
+
+/// Says on which computers something ran, for whoever wonders. Nothing if there is nothing to say.
+pub fn where_it_ran<'a>(on: impl IntoIterator<Item = &'a RunsOn>, cx: &App) -> Option<Div> {
+    let names: Vec<_> = on.into_iter().map(|on| name_in_words(on, cx)).collect();
+    let style = cx.style();
+    (!names.is_empty()).then(|| {
+        let words = SharedString::from(format!("on {}", names.join(" and ")));
+        div().max_w(px(260.)).truncate().text_caption(&style).text_color(style.colors.text_tertiary).child(words)
+    })
+}
+
 /// What the others call a computer, also the one that this app runs on.
 pub fn own_name(computer: Uuid, cx: &App) -> String {
     known(computer, cx).map(|known| known.name.clone()).unwrap_or_default()
@@ -153,8 +177,21 @@ pub fn on_which(computer: &Computer, cx: &App) -> SharedString {
     if is_here(computer, cx) { "on this computer".into() } else { format!("on {}", name_of(computer, cx)).into() }
 }
 
+/// In the middle of a sentence, such as `this computer` or `“Emil's MacBook Air”`.
+pub fn name_in_text(computer: &Computer, cx: &App) -> String {
+    if is_here(computer, cx) { "this computer".into() } else { format!("“{}”", name_of(computer, cx)) }
+}
+
 /// Said where the AI can do nothing until somebody turns the computer on.
 pub const OFF: &str = "Off or not connected";
+
+/// What somebody can do about it.
+pub fn what_helps(computer: Uuid, cx: &App) -> &'static str {
+    match known(computer, cx).is_some_and(|known| known.is_helper) {
+        true => "Turn it on and connect it to the internet. The assistant then continues automatically.",
+        false => "Turn it on and open the app there. The assistant then continues automatically.",
+    }
+}
 
 /// Asks one of the person's computers for something. Each [`Ask`] says what it is answered with.
 pub fn ask<T: DeserializeOwned + Send + 'static>(computer: Uuid, ask: Ask, cx: &mut App) -> Task<Told<T>> {
@@ -223,7 +260,7 @@ fn in_folder(computer: Uuid, folder: String, freedom: Freedom, cx: &mut App) -> 
 
 /// Shows the folders of a computer, for the person to pick one.
 pub fn pick_folder(computer: Uuid, window: &mut Window, cx: &mut App) -> Task<Option<String>> {
-    const TITLE: &str = "Select a project folder";
+    const TITLE: &str = "Select a folder";
     if computer == here(cx) {
         let chosen = ask_folder(TITLE, window);
         return cx.spawn(async move |_| Some(chosen.await?.to_string_lossy().into_owned()));
@@ -250,11 +287,14 @@ pub fn computers(cx: &mut App) -> (Vec<(Uuid, SharedString)>, Vec<(SharedString,
     let known = Assistant::listening(cx).read(cx).computers().ready().cloned().unwrap_or_default();
     let mut ready = vec![(here, "This computer".into())];
     let mut others = Vec::new();
-    for computer in known.into_iter().filter(|computer| computer.id != here) {
+    // This one can be there a second time, from before somebody signed in again.
+    let each = KnownComputer::each_once(&known, |computer| computer == here);
+    for computer in each.into_iter().filter(|computer| computer.id != here) {
+        let name = SharedString::from(&computer.name);
         match (computer.is_on, computer.about.is_shared) {
-            (true, true) => ready.push((computer.id, computer.name.into())),
-            (true, false) => others.push((computer.name.into(), "Not shared with your other devices")),
-            (false, _) => others.push((computer.name.into(), OFF)),
+            (true, true) => ready.push((computer.id, name)),
+            (true, false) => others.push((name, "Not shared with your other devices")),
+            (false, _) => others.push((name, OFF)),
         }
     }
     (ready, others)
@@ -263,25 +303,47 @@ pub fn computers(cx: &mut App) -> (Vec<(Uuid, SharedString)>, Vec<(SharedString,
 /// The way to those that cannot be chosen right now, and to new ones.
 pub fn other_computers(others: &[(SharedString, &'static str)]) -> Picked {
     let picked = match others {
-        [] => Picked::from("Add another computer"),
-        [(name, why)] => Picked::from(name.clone()).note(*why),
-        others => Picked::from(format!("{} more computers", others.len())).note(OFF),
+        [] => Picked::from("Manage computers"),
+        [(name, why)] => Picked::from("Manage computers").note(format!("{name}: {why}")),
+        others => Picked::from("Manage computers").note(format!("{} can't be used right now", others.len())),
     };
     picked.icon(Icon::Laptop).divided()
 }
 
-/// Everything that somebody can pick. `with_new` also offers to make a folder.
-pub fn places_to_work(with_new: bool, cx: &mut App) -> Vec<(Picked, Where)> {
+/// Folders to pick, on each computer that is ready but `except` those. `what` says what somebody does by that, such as
+/// `Work in a folder`, because most people think of files when they read `Open folder`.
+pub fn folders_to_pick(what: &'static str, except: &[Uuid], cx: &mut App) -> Vec<(Picked, Where)> {
+    let (ready, others) = computers(cx);
+    let is_only = ready.len() + others.len() == 1;
+    let left = ready.into_iter().filter(|(id, _)| !except.contains(id));
+    let mut places: Vec<_> = left
+        .enumerate()
+        .map(|(at, (id, name))| {
+            let words = match (is_only, id == here(cx)) {
+                (true, _) => what.to_owned(),
+                (false, true) => format!("{what} on this computer"),
+                (false, false) => format!("{what} on {name}"),
+            };
+            let picked = Picked::from(words).icon(Icon::Folder);
+            // Once is enough.
+            let note = "The assistant can read and edit the files in it";
+            (if at == 0 { picked.note(note) } else { picked }, Where::Existing(id))
+        })
+        .collect();
+    if !is_only {
+        places.push((other_computers(&others), Where::Other));
+    }
+    places
+}
+
+/// The same where it is clear what the folder is for. It can also be a new one.
+pub fn places_to_work(except: &[Uuid], cx: &mut App) -> Vec<(Picked, Where)> {
     let (ready, others) = computers(cx);
     let mut places = Vec::new();
-    for (id, name) in ready {
-        let new = Picked::from("New folder").icon(Icon::Named("folder-add"));
-        let existing = Picked::from("Open folder").icon(Icon::Folder);
-        if with_new {
-            places.extend([(new.heading(name), Where::New(id)), (existing, Where::Existing(id))]);
-        } else {
-            places.push((existing.heading(name), Where::Existing(id)));
-        }
+    for (id, name) in ready.into_iter().filter(|(id, _)| !except.contains(id)) {
+        let new = Picked::from("Create a folder").icon(Icon::Named("folder-add")).heading(name);
+        let existing = Picked::from("Choose a folder").icon(Icon::Folder);
+        places.extend([(new, Where::New(id)), (existing, Where::Existing(id))]);
     }
     places.push((other_computers(&others), Where::Other));
     places

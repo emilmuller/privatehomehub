@@ -12,7 +12,6 @@ use hub_protocol::{
     LoginFinish, LoginStart, LoginStarted, NewDevice, PlaceConfig, Problem, RegisterFinish, RegisterStart,
     RegisterStarted, RestoreHome, Restored, RestoredHome, Secret, SignedIn, clean_name,
 };
-use hub_tls::{LearnedKey, Trust};
 use reqwest::Response;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::watch;
@@ -20,11 +19,8 @@ use tokio::sync::watch;
 use crate::{
     Error, SavedSession, Session,
     phone::device_name,
-    road::{Road, Whereabouts, client},
+    road::{Road, Whereabouts, key_at},
 };
-
-/// How long an address that somebody typed may take to answer.
-const PATIENCE: Duration = Duration::from_secs(6);
 
 /// How long a small computer may take to start again with the databases of a large home.
 const STARTS_WITHIN: Duration = Duration::from_secs(10 * 60);
@@ -61,11 +57,7 @@ impl Hub {
     /// Nothing proves yet that this is the right hub. Signing in does.
     pub async fn find(address: &str) -> Result<Self, Error> {
         let address = complete(address);
-        let learned = LearnedKey::default();
-        let client = client(Trust::Learn(learned.clone()))?;
-        let client = client.connect_timeout(PATIENCE).build().map_err(|_| Error::Protocol)?;
-        read::<HubInfo>(client.get(url(&address, "/hub")).send().await?).await?;
-        let key = learned.get().ok_or(Error::Protocol)?;
+        let key = key_at(&address).await?;
         Self::reach(Whereabouts { addresses: vec![address], ..Default::default() }, key).await
     }
 
@@ -164,11 +156,11 @@ impl Hub {
             loop {
                 match Self::reach_at(self.road.addresses(), hub_key).await {
                     Ok(hub) => return hub,
-                    Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                    Err(_) => hub_tasks::sleep(Duration::from_secs(1)).await,
                 }
             }
         };
-        let hub = tokio::time::timeout(STARTS_WITHIN, started).await.map_err(|_| Error::Unreachable)?;
+        let hub = hub_tasks::timeout(STARTS_WITHIN, started).await.map_err(|_| Error::Unreachable)?;
         Ok((hub, restored))
     }
 
@@ -284,7 +276,7 @@ impl Hub {
 pub(crate) async fn slow<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, PasswordError> + Send + 'static,
 ) -> Result<T, Error> {
-    let result = tokio::task::spawn_blocking(work).await.map_err(|_| Error::Protocol)?;
+    let result = hub_tasks::spawn_blocking(work).await.map_err(|_| Error::Protocol)?;
     result.map_err(|error| match error {
         PasswordError::WrongPassword => Error::WrongPassword,
         PasswordError::Malformed => Error::Protocol,
@@ -299,7 +291,7 @@ fn login_start(username: &str, request: Vec<u8>, device: &DeviceKey) -> LoginSta
 pub(crate) fn this_device(key: &DeviceKey, away_key: &AwayKey) -> NewDevice {
     NewDevice {
         name: device_name(),
-        platform: std::env::consts::OS.into(),
+        platform: if cfg!(target_family = "wasm") { "browser" } else { std::env::consts::OS }.into(),
         public_key: key.public_key().as_bytes().to_vec().into(),
         away: Some(away_key.name().to_vec().into()),
     }

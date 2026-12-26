@@ -340,7 +340,7 @@ impl Conversation {
             Some(home) => format!("{home} · {when}"),
             None => when,
         };
-        let words = self.writings.draw(id.as_u64_pair().1, text, c.text, false, cx);
+        let words = self.writings.draw(id.as_u64_pair().1, text, cx);
         div()
             .id(id)
             .group("comment")

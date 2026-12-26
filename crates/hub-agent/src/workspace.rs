@@ -6,10 +6,7 @@
 //! names another computer when that suits a part of the work better, and gets a folder there in the same way. For a project
 //! with a folder, that counts for all of its conversations, so that what was built there once is still there the next time.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 use hub_protocol::ai::{
     Computer, Conversation, Freedom,
@@ -281,19 +278,9 @@ pub fn on(computer: &str, topic: &str) -> String {
     format!("On “{computer}”: {topic}")
 }
 
-/// Each computer once. One can be there twice, because it runs the app and the helper, and then the one where the
-/// conversation works counts, or else the one that is on.
+/// Each computer once. Of one that is there twice, the one where the conversation works counts.
 pub fn each_once<'a>(known: &'a [KnownComputer], talk: &Talk) -> Vec<&'a KnownComputer> {
-    let mut all: Vec<&KnownComputer> = known.iter().collect();
-    all.sort_by_key(|computer| talk.shown.place_on(computer.id).is_none());
-    let mut seen = HashSet::new();
-    all.retain(|computer| {
-        seen.insert(match computer.about.machine.as_str() {
-            "" => (computer.name.to_lowercase(), computer.platform.as_str()),
-            machine => (machine.to_owned(), ""),
-        })
-    });
-    all
+    KnownComputer::each_once(known, |computer| talk.shown.place_on(computer).is_some())
 }
 
 /// The topic about rules that lie in a place of a conversation.

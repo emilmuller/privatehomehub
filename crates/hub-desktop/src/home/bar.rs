@@ -23,10 +23,8 @@ impl Home {
     pub(super) fn bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let width = window.viewport_size().width;
         // Where the photo is from, for whoever wonders. One on the page says so itself.
-        let is_behind = self.has_background(cx) && self.shows_photo(cx);
-        let has_room = width >= px(380.);
-        let caption =
-            (has_room && is_behind).then(|| PhotoOfTheDay::menu(&self.behind, width > px(480.), cx)).flatten();
+        let photo = self.behind.read(cx).photo(cx).filter(|_| width >= px(380.));
+        let caption = photo.and_then(|photo| PhotoOfTheDay::menu(photo, width > px(480.), cx));
         let has_field = width >= NARROW;
         let field = has_field.then(|| ask_field(width.as_f32(), cx));
         let search = (!has_field).then(|| {

@@ -1,6 +1,6 @@
 # What is different here
 
-This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with the changes below. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
+This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with the changes below. Most of them are about drawing less, one tells why something was drawn, one tells what a window shows, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
 
 ## While something is dragged, only what changed is drawn again
 
@@ -91,6 +91,10 @@ Inter and other fonts have a black heart, sun and arrow of their own. `❤️` s
 ## Why something is built
 
 With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed, or why they couldn't be taken from the last frame around something in them. It is in `src/fast/why.rs`. `notify` and `request_animation_frame` are `#[track_caller]` for this.
+
+## What a window shows can be measured
+
+While `HUB_TEXTS` names a folder, each window writes a file there whenever it draws everything anew: its texts and icons, where they are, and in which color. `scripts/contrast.py` compares that with a picture of the window. It is in `src/fast/texts.rs`, and `src/window.rs` and `src/text_system/line.rs` call it.
 
 ## A press belongs to what is in front
 

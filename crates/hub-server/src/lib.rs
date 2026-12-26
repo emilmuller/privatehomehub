@@ -109,7 +109,7 @@ pub use trial::{Trouble, first_questions};
 
 use across::ThroughContacts;
 use app::{About, App};
-use away::Away;
+use away::{Away, Behind};
 use databases::Databases;
 use diary::{HomeDiary, PhotoJudge};
 use jobs::{CrashNotices, Crashes, Jobs};
@@ -776,7 +776,7 @@ impl Hub {
             Arc::new(SharedPages { wikis: wikis.clone(), home: databases.home.clone() }),
         ]);
         agents.give_hands(inside.clone());
-        away.start(router.clone()).await?;
+        away.start(Behind { door: router.clone(), for_browsers: passkeys::for_browsers(&app) }).await?;
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
         let handle = Handle::new();
         let tls = RustlsConfig::from_config(tls);
