@@ -170,7 +170,7 @@ enum State {
         challenge: Option<String>,
     },
     Trouble {
-        why: String,
+        what: line::Trouble,
         since: Instant,
     },
 }
@@ -446,7 +446,9 @@ impl Connectors {
                     .filter(|said| said.contains("insufficient_scope"))
                     .map(|_| "The service wants you to allow more before the assistant can go on".to_owned()),
             },
-            State::Trouble { why, .. } => ConnectorState::Trouble { reason: why.clone() },
+            State::Trouble { what, .. } => {
+                ConnectorState::Trouble { reason: what.why.clone(), details: what.said.clone() }
+            }
             State::Quiet if now.catalog.is_none() => ConnectorState::Connecting,
             State::Quiet | State::Ready => ConnectorState::Ready,
         };
@@ -898,9 +900,9 @@ impl Connectors {
                 self.set_state(using, added, State::SignIn { challenge });
                 Err(sign_in_first(&added.name))
             }
-            Err(NoLine::Trouble(why)) => {
-                self.set_state(using, added, State::Trouble { why: why.clone(), since: Instant::now() });
-                Err(Error::Later(why))
+            Err(NoLine::Trouble(what)) => {
+                self.set_state(using, added, State::Trouble { what: what.clone(), since: Instant::now() });
+                Err(Error::Later(what.why))
             }
         }
     }
@@ -949,7 +951,7 @@ impl Connectors {
             Ok(catalog) => Arc::new(catalog),
             Err(Error::SignIn(_)) => return,
             Err(error) => {
-                let state = State::Trouble { why: error.to_string(), since: Instant::now() };
+                let state = State::Trouble { what: error.to_string().into(), since: Instant::now() };
                 return self.set_state(using, added, state);
             }
         };

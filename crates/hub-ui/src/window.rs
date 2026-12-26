@@ -58,7 +58,7 @@ pub fn take_clicks_in(bounds: Bounds<Pixels>, window: &Window) {
         tracing::warn!(%error, "a window takes the clicks around it");
     }
     // Clicks on a Mac go through whatever is empty in any case.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_family = "wasm"))]
     let _ = (bounds, window);
 }
 

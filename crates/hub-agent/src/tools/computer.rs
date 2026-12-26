@@ -11,12 +11,13 @@ use hub_protocol::ai::{
 use reqwest::Url;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
     Failure, Job, Output, Request, Work,
     commands::{Judged, Reach, judge},
+    other_folder::{self, other_folder},
 };
 use crate::{books::Talk, workspace};
 
@@ -89,9 +90,9 @@ pub const OWN_FOLDERS: &str = "own";
 
 /// What is allowed for good counts for one folder on one computer, or for all that conversations have for themselves
 /// there. Nobody wants to allow the same again in every conversation.
-fn keys(place: &Computer, what: &[String]) -> Vec<String> {
+pub(super) fn key(place: &Computer, what: &str) -> String {
     let folder = if place.is_own { OWN_FOLDERS } else { &place.folder };
-    what.iter().map(|what| format!("computer:{}:{folder}:{what}", place.device_id)).collect()
+    format!("computer:{}:{folder}:{what}", place.device_id)
 }
 
 type Asked = Result<Option<Request>, Failure>;
@@ -103,7 +104,7 @@ pub(super) fn to_change(place: &Computer, path: &str, question: String, details:
         Freedom::Look => Err(Failure(ONLY_LOOKING.into())),
         Freedom::Files | Freedom::Everything if !sets_off => Ok(None),
         _ => Ok(Some(Request {
-            keys: keys(place, &[if sets_off { format!("write {path}") } else { "write".into() }]),
+            keys: vec![key(place, &if sets_off { format!("write {path}") } else { "write".into() })],
             question,
             details,
             can_always: !sets_off,
@@ -141,7 +142,7 @@ fn is_this_computer(url: &Url) -> bool {
 }
 
 /// Other programs start what stands in these files without asking anybody.
-fn runs_by_itself(path: &str) -> bool {
+pub(super) fn runs_by_itself(path: &str) -> bool {
     let path = path.replace('\\', "/").to_lowercase();
     let mut steps = path.split('/');
     steps.any(|step| [".vscode", ".idea", ".husky", ".githooks", ".envrc", ".devcontainer"].contains(&step))
@@ -249,8 +250,7 @@ fn may_run(place: &Computer, wish: Wish<'_>, has_sandbox: bool) -> Asked {
     let can_always = judged.reach <= Reach::Works;
     let always = can_always.then(|| judged.kinds.as_deref().map_or("this command".into(), named_kinds));
     let kinds = judged.kinds.unwrap_or_else(|| vec![text.to_owned()]);
-    let what: Vec<_> = kinds.iter().map(|kind| format!("run:{kind}")).collect();
-    let keys = keys(place, &what).into_iter().chain(to_reach).collect();
+    let keys = kinds.iter().map(|kind| key(place, &format!("run:{kind}"))).chain(to_reach).collect();
     Ok(Some(Request { keys, question, details: text.into(), can_always, always, ..Request::default() }))
 }
 
@@ -283,7 +283,15 @@ macro_rules! on_the_computer {
 
             async fn permission(work: &Work, input: &Self::Input) -> Asked {
                 let permission: fn(&Work, &Computer, &$input) -> Asked = $permission;
-                permission(work, input.place(work)?, &input.what)
+                let place = input.place(work)?;
+                let Some(there) = other_folder(place, $name, &json!(input.what)) else {
+                    return permission(work, place, &input.what);
+                };
+                // What may happen without a question only counts for the folder of the conversation.
+                let freedom = place.freedom.min(Freedom::Ask);
+                let asks = permission(work, &Computer { freedom, ..place.clone() }, &input.what)?;
+                let details = asks.map(|request| request.details).unwrap_or_default();
+                other_folder::permission(work, place, there, $name, details).await
             }
 
             async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {

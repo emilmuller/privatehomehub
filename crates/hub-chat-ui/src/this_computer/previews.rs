@@ -7,7 +7,7 @@ use std::{
 
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Entity, Pixels, Window, px};
+use gpui_kit::{AnyElement, Context, Div, Entity, Pixels, Window};
 use hub_ui::{Beside, Button, Icon};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;

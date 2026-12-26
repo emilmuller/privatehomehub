@@ -214,7 +214,7 @@ impl Add {
             false => format!("Your assistant can use {} as soon as it's connected.", connector.name),
         };
         let trouble = match &connector.state {
-            ConnectorState::Trouble { reason } => Some(sentence(reason)),
+            ConnectorState::Trouble { reason, .. } => Some(sentence(reason)),
             ConnectorState::Unfinished => Some("Some settings are missing. Open the connector to fill them in.".into()),
             _ => None,
         };
