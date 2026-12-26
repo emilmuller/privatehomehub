@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, Focusable, Hsla, Pixels, SharedString, Window, div, px,
 };
-use hub_app::{Account, Entered, HomePeople, Loaded, Relation, did_not_work, failure, on_change, online, your};
+use hub_app::{Account, Entered, HomePeople, Loaded, Relation, did_not_work, failure, on_change, online};
 use hub_client::protocol::{
     contacts::{CONTACTS, Contacts, Introduce, KNOWN, Known, Whom},
     mail::{AboutAddress, Doubt, MAIL, Mail, Party},
@@ -19,7 +19,7 @@ use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, Close, Field, FormGroup, FormOption, Icon, Kind, Notice, Peek, Picked,
     StyledText, Tone, close_dialog, dialog_buttons, menu, open_dialog, region, smooth,
 };
-use hub_views::mail;
+use hub_views::{mail, people::your};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 

@@ -7451,6 +7451,7 @@ dependencies = [
  "hub-client",
  "hub-meet",
  "hub-relay",
+ "hub-views",
  "jiff 1.1.1",
  "serde_json",
  "tokio",
@@ -7501,6 +7502,8 @@ dependencies = [
  "hub-colors",
  "hub-media",
  "hub-ui",
+ "hub-views",
+ "hub-words",
  "image",
  "jiff 1.1.1",
  "serde",
@@ -9321,6 +9324,7 @@ dependencies = [
  "hub-client",
  "hub-dates",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
 ]
 

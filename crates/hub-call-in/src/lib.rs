@@ -18,7 +18,7 @@ use hub_client::{
     protocol::chats::{JoinCall, JoinedCall},
 };
 use hub_relay::{Passing, RelayError};
-pub use phone::{Phone, others};
+pub use phone::Phone;
 use tokio::time::timeout;
 use uuid::Uuid;
 

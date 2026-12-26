@@ -41,7 +41,7 @@ use hub_ui::{
     progress_ring, pt, screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
 use hub_views::{
-    photos::{self, Memory},
+    photos::{self, Memory, albums_by_home},
     wall::{GAP, Wall, What},
 };
 use jiff::tz::TimeZone;
@@ -972,7 +972,7 @@ impl Photos {
                 }))
             };
         let count = self.wall.ready().map(|wall| wall.len() as u64);
-        let albums = self.albums_by_home();
+        let albums = albums_by_home(self.albums.ready().map(Vec::as_slice).unwrap_or_default());
         let all = Some(albums.len() as u64).filter(|all| *all > 0);
         let mut items = vec![
             item(Showing::Timeline, "timeline".into(), Icon::Photos, "All photos".into(), count, cx),
@@ -1133,16 +1133,6 @@ impl Photos {
             toolbar.right(search)
         };
         toolbar.right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone(), cx)))
-    }
-
-    /// Our own first, and then those of each home that shares some.
-    fn albums_by_home(&self) -> Vec<&Album> {
-        let mut albums: Vec<&Album> = self.albums.ready().into_iter().flatten().collect();
-        albums.sort_by(|a, b| {
-            let home = |album: &Album| album.home.as_ref().map(|home| (home.name.to_lowercase(), home.id));
-            home(a).cmp(&home(b))
-        });
-        albums
     }
 
     fn album(&self, id: Uuid) -> Option<&Album> {

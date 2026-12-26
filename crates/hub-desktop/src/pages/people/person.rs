@@ -20,12 +20,13 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, FormGroup, Icon, Link, Notice, Scrolls, StyledText, Tone,
     Toolbar, flyout, form_block, page_width, pt, screen_about, smooth, switch, wide,
 };
-use jiff::{Unit, ZonedDateTime, civil::Date, tz::TimeZone};
+use hub_views::people::{Rights, is_young, looked_after_by, relation, role_in_words};
+use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use super::{
     PEOPLE, TOPICS,
-    care::{self, Care, Change, decides_for, is_offered, looked_after_by},
+    care::{self, Care, Change},
     child::{self, Child},
     facts, first_name,
     one_line::{OneLine, Saved},
@@ -195,10 +196,11 @@ impl Person {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let me = &cx.global::<Account>().me;
+        let me = &cx.global::<Account>().me.clone();
+        let rights = Rights { me, person };
         let (is_me, is_in_charge) = (me.person.id == self.id, me.role.is_in_charge());
         let has_account = person.account.is_some();
-        let decides = decides_for(person, cx);
+        let decides = rights.decides();
         let name = person.person.name.clone();
         let size = px(112.);
         let avatar = Avatar::new(name.clone()).of(self.id).size(size);
@@ -217,16 +219,16 @@ impl Person {
             birthday.map(|birthday| format!("{} on {}", capital(&birthday.words), birthday.day.strftime("%A %-d %B")));
         let role = match &person.account {
             Some(account) if account.role == Role::Child => {
-                Some(looked_after_by(person, people, cx).unwrap_or_else(|| "Child account".into()))
+                Some(looked_after_by(person, people, me.person.id).unwrap_or_else(|| "Child account".into()))
             }
             Some(account) => role_in_words(account.role).map(str::to_owned),
             None if let Some(removed) = &person.removed => {
                 let day = TimeZone::system().to_datetime(removed.at).strftime("%-d %B %Y");
                 Some(format!("Account removed on {day}"))
             }
-            None => looked_after_by(person, people, cx).or_else(|| Some("No account".to_owned())),
+            None => looked_after_by(person, people, me.person.id).or_else(|| Some("No account".to_owned())),
         };
-        let relation = self.contacts.ready().and_then(|contacts| ways::relation(self.id, contacts));
+        let relation = self.contacts.ready().and_then(|contacts| relation(self.id, contacts));
         let relation = if is_me { Some("You".to_owned()) } else { relation };
         let words = relation.into_iter().chain(words).chain(role).collect::<Vec<_>>().join(" · ");
         let id = self.id;
@@ -235,8 +237,8 @@ impl Person {
         });
         let ask = (self.birthdays.ready().is_some() && birthday.is_none()).then(|| self.ask_birthday(is_me, cx));
         let invite = (is_in_charge && !has_account && person.removed.is_none()).then(|| {
-            let is_young = person.birthday.is_some_and(is_young);
-            let managed_by = looked_after_by(person, people, cx).unwrap_or_else(|| "Managed by you".into());
+            let is_young = person.birthday.is_some_and(|born| is_young(born, ZonedDateTime::now().date()));
+            let managed_by = looked_after_by(person, people, me.person.id).unwrap_or_else(|| "Managed by you".into());
             self.ask_invite(&person.person.name, is_young, managed_by, cx)
         });
         let restore = (is_in_charge && person.removed.is_some()).then(|| {
@@ -245,7 +247,8 @@ impl Person {
                 care.update(cx, |care, cx| care.ask(Change::RestoreAccount, &person, window, cx));
             })
         });
-        let care = is_offered(person, cx)
+        let care = rights
+            .any(Timestamp::now())
             .then(|| Care::button(&self.care, person.clone(), people.to_vec(), birthday.is_some(), cx));
         let write = write.map(|write| div().flex().flex_wrap().gap(px(8.)).child(write).child(self.share.clone()));
         let buttons = write.map(IntoElement::into_any_element).into_iter();
@@ -260,8 +263,9 @@ impl Person {
     fn ways(&self, person: &PersonSummary, cx: &App) -> Option<AnyElement> {
         let contacts = self.contacts.ready()?;
         let ways = ways::of_person(contacts, self.id);
-        let decides = decides_for(person, cx);
-        let is_me = cx.global::<Account>().me.person.id == self.id;
+        let me = &cx.global::<Account>().me;
+        let decides = Rights { me, person }.decides();
+        let is_me = me.person.id == self.id;
         let (id, name) = (self.id, SharedString::from(person.person.name.clone()));
         let rows = ways::lines(&name, &ways, cx).into_iter().chain(ways::own_lines(id, &name, contacts, cx));
         let mut rows: Vec<_> = rows.collect();
@@ -417,22 +421,6 @@ pub fn headed(
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words.into()))
             .children(buttons.map(|buttons| if is_narrow { buttons.justify_center() } else { buttons })),
     )
-}
-
-/// Whether whoever was born then is a child to most services, and to the law where the family may live.
-pub fn is_young(born: Date) -> bool {
-    let years = born.until((Unit::Year, ZonedDateTime::now().date())).map(|since| since.get_years());
-    years.is_ok_and(|years| years < 16)
-}
-
-/// What somebody is on the hub, if they do more than live there.
-pub fn role_in_words(role: Role) -> Option<&'static str> {
-    match role {
-        Role::Owner => Some("Owner"),
-        Role::Administrator => Some("Administrator"),
-        Role::Child => Some("Child account"),
-        Role::Member => None,
-    }
 }
 
 /// What somebody gets who has never heard of all this. The app finds the link in it.

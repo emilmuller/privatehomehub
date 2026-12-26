@@ -16,7 +16,7 @@ use hub_client::protocol::{
     search::Named,
 };
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, menu};
-use hub_views::calendar::guests::{given_away, hidden};
+use hub_views::calendar::guests::{given_away, hidden, said};
 use uuid::Uuid;
 
 /// The picture, the name and who can see them. What a click does is up to whoever draws it.
@@ -103,15 +103,6 @@ pub fn row(guest: &Guest, known: Option<&EventGuest>, event: Option<Uuid>, cx: &
         None => said.map(|said| div().flex_none().text_caption(&style).child(said).into_any_element()),
     };
     div().flex().items_center().gap(px(8.)).child(who).children(said).into_any_element()
-}
-
-fn said(reply: Reply) -> &'static str {
-    match reply {
-        Reply::Yes => "Coming",
-        Reply::Maybe => "Might come",
-        Reply::No => "Can't come",
-        Reply::Waiting => "No reply yet",
-    }
 }
 
 fn mark_of(reply: Reply, cx: &App) -> Option<(Icon, Hsla)> {

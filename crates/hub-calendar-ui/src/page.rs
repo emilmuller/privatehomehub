@@ -25,8 +25,9 @@ use hub_ui::{
     with_list,
 };
 use hub_views::calendar::{
-    ahead::{self, done},
+    ahead::{self, done, source_of},
     changes::{empty, moved_when, place},
+    moving::Pull,
     page::{OnPage, View},
 };
 use jiff::{
@@ -38,12 +39,11 @@ use uuid::Uuid;
 
 use crate::{
     CALENDAR, TOPICS,
-    details::{self, Details, Which, source_of},
+    details::{self, Details, Which},
     drag::Landing,
     editor::Editor,
     inviting, layout,
     manage::CalendarEditor,
-    pull::Pull,
     quick::{Quick, QuickEvent},
     ticks::Ticks,
     tint::Tint,
@@ -646,7 +646,7 @@ impl CalendarPage {
         if !matches!(self.view, View::Day | View::Family) {
             options.push((Do::ShowDay, Picked::from("Go to this day").icon(Icon::Clock)));
         }
-        if let Some(source) = source_of(occurrence, &self.known()) {
+        if let Some(source) = source_of(occurrence, &self.known().calendars) {
             options.push((Do::AddToDo(source), Picked::from("Add to To-do").icon(Icon::Named("chores"))));
         }
         if self.is_editable(occurrence) {
