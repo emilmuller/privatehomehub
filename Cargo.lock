@@ -5630,6 +5630,7 @@ dependencies = [
  "swash",
  "tiny-skia",
  "unicode-bidi",
+ "unicode-script",
  "unicode-segmentation",
  "web-sys",
  "wgpu",
@@ -8602,6 +8603,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "windows-registry 0.101.0",
  "zstd",
 ]
 

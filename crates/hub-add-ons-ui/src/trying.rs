@@ -41,6 +41,7 @@ impl Trying {
             name: format!("The add-on “{}”, which I'm trying", arrived.name).into(),
             room: Room::Page,
             on: None,
+            widget: None,
             is_live: true,
             touch: Rc::new(move |session, touch| Box::pin(async move { session.screen(screen, &touch).await })),
             ask: Rc::new(hub_chat_ui::press),

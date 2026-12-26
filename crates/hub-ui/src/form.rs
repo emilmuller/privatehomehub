@@ -5,17 +5,20 @@
 //!   [`DateField`](crate::DateField) or [`switch`](crate::switch) notices that it is in one and draws itself as a row.
 //! - [`Labeled`] and [`form_row`] are the rows for everything else, [`form_name`] is the one for a name with an icon, and
 //!   [`form_block`] the place for what needs the whole width.
-//! - [`FormOption`] is a row to click as a whole: one of several to choose from, or a way to go on.
+//! - [`FormOption`] is a row to click as a whole: one of several to choose from, one to tick, or a way to go on.
+//! - [`form_item`] is a row for somebody or something with a picture, and what can be done with it at its end.
 //!
 //! A question with only one field, such as a new name, has no group. The field stands there on its own.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Role, SharedString, Window, canvas, div, fill, point, px, relative,
-    size,
+    AnyElement, App, ClickEvent, Div, ElementId, Pixels, Role, SharedString, Toggled, Window, canvas, div, fill, point,
+    px, relative, size,
 };
 
-use crate::{ActiveStyle, Field, Icon, Style, StyledText, frame::Says, glass::paper, high, page::CARD_EDGE};
+use crate::{
+    ActiveStyle, Field, Icon, Style, StyledText, frame::Says, glass::paper, high, page::CARD_EDGE, tick::check_box,
+};
 
 /// Said to everything in a group.
 #[derive(Clone, PartialEq)]
@@ -157,10 +160,53 @@ fn radio(is_on: bool, style: &Style) -> Div {
     }
 }
 
+/// How large the picture of somebody is in a row of a [`FormGroup`].
+pub const FORM_PICTURE: Pixels = px(30.);
+
+/// What somebody reads in a row with a picture: a title, and below it what helps to know which one it is.
+fn title_and_text(title: SharedString, text: Option<SharedString>, style: &Style) -> Div {
+    let title = div().text_body(style).truncate().child(title);
+    let text = text.filter(|text| !text.is_empty()).map(|text| div().text_caption(style).child(text));
+    div().flex_1().min_w_0().child(title).children(text)
+}
+
+/// A row of a [`FormGroup`] for somebody or something in a list: the picture, usually [`FORM_PICTURE`] large, the name and a
+/// few words below it. What can be done with it goes in as children, and stands at the end.
+pub fn form_item(
+    picture: impl IntoElement,
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let style = cx.style();
+    let words = title_and_text(title.into(), Some(text.into()), &style);
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .min_h(high(44.))
+        .gap(px(12.))
+        .px(CARD_EDGE)
+        .py(px(6.))
+        .child(picture)
+        .child(words)
+}
+
 type Clicked = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+/// What stands at an end of a [`FormOption`], and says what a click on it does.
+#[derive(Clone, Copy)]
+enum Mark {
+    /// It leads further.
+    Further,
+    /// It is the only one in the group, or another one is.
+    Chosen(bool),
+    /// It is one of those in the group, or not.
+    Ticked(bool),
+}
+
 /// A row of a [`FormGroup`] that is clicked as a whole. It is one of several to choose from when it says whether it is
-/// [`chosen`](Self::chosen), and leads further when it doesn't.
+/// [`chosen`](Self::chosen) or [`ticked`](Self::ticked), and leads further when it doesn't.
 #[derive(IntoElement)]
 pub struct FormOption {
     id: ElementId,
@@ -168,7 +214,8 @@ pub struct FormOption {
     text: Option<SharedString>,
     picture: Option<AnyElement>,
     end: Vec<AnyElement>,
-    chosen: Option<bool>,
+    mark: Mark,
+    is_faint: bool,
     on_click: Option<Clicked>,
 }
 
@@ -180,7 +227,8 @@ impl FormOption {
             text: None,
             picture: None,
             end: Vec::new(),
-            chosen: None,
+            mark: Mark::Further,
+            is_faint: false,
             on_click: None,
         }
     }
@@ -203,7 +251,19 @@ impl FormOption {
 
     /// Only one in the group is.
     pub fn chosen(mut self, is_chosen: bool) -> Self {
-        self.chosen = Some(is_chosen);
+        self.mark = Mark::Chosen(is_chosen);
+        self
+    }
+
+    /// Any number of those in the group are.
+    pub fn ticked(mut self, is_ticked: bool) -> Self {
+        self.mark = Mark::Ticked(is_ticked);
+        self
+    }
+
+    /// For one that can be picked although something about it isn't ready yet, which its [`text`](Self::text) says.
+    pub fn faint(mut self, is_faint: bool) -> Self {
+        self.is_faint = is_faint;
         self
     }
 
@@ -224,17 +284,22 @@ impl RenderOnce for FormOption {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .child(div().text_body(&style).child(self.title.clone()))
-            .children(self.text.map(|text| div().text_caption(&style).child(text)));
-        let further = self.chosen.is_none().then(|| Icon::ChevronRight.size(px(14.)).text_color(c.text_tertiary));
+        let words = title_and_text(self.title.clone(), self.text, &style);
+        let (role, front) = match self.mark {
+            Mark::Further => (Role::Button, None),
+            Mark::Chosen(is_on) => (Role::RadioButton, Some(radio(is_on, &style))),
+            Mark::Ticked(is_on) => (Role::CheckBox, Some(check_box(is_on, &style))),
+        };
+        let further = front.is_none().then(|| Icon::ChevronRight.size(px(14.)).text_color(c.text_tertiary));
         let row = div()
             .id(self.id)
-            .role(if self.chosen.is_some() { Role::RadioButton } else { Role::Button })
+            .role(role)
             .aria_label(self.title)
-            .when_some(self.chosen, |this, is_chosen| this.aria_selected(is_chosen))
+            .map(|this| match self.mark {
+                Mark::Further => this,
+                Mark::Chosen(is_on) => this.aria_selected(is_on),
+                Mark::Ticked(is_on) => this.aria_toggled(if is_on { Toggled::True } else { Toggled::False }),
+            })
             .flex()
             .items_center()
             .min_h(high(34.))
@@ -244,9 +309,11 @@ impl RenderOnce for FormOption {
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
-            .children(self.chosen.map(|is_chosen| radio(is_chosen, &style)))
-            .children(self.picture)
-            .child(words)
+            .children(front)
+            .children(
+                self.picture.map(|picture| div().flex_none().when(self.is_faint, |it| it.opacity(0.5)).child(picture)),
+            )
+            .child(words.when(self.is_faint, |it| it.opacity(0.6)))
             .children(self.end)
             .children(further)
             .when_some(self.on_click, |this, on_click| this.on_click(on_click));

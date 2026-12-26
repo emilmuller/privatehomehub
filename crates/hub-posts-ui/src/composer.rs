@@ -22,7 +22,7 @@ use hub_client::{
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Picked, PickedEmoji, Segmented, StyledText,
+    ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Kind, Picked, PickedEmoji, Segmented, StyledText,
     close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, region, smooth,
     well, wide,
 };
@@ -38,6 +38,7 @@ use crate::{
     ends,
     notes::Notes,
     outbox::{self, Draft, Load, Look, NewLook, bring_all, ids, only_home},
+    widget::new_note,
 };
 
 const FACE: Pixels = px(42.);
@@ -58,6 +59,8 @@ enum Place {
     Page,
     /// In a window of its own, only for a note.
     Alone,
+    /// In a widget, only for a note of a few words. This many lines have room.
+    Widget(usize),
     /// In a dialog, where somebody edits what is there already.
     Dialog,
 }
@@ -67,7 +70,8 @@ impl Place {
     fn begun(self) -> Option<&'static str> {
         match self {
             Self::Page => Some("post"),
-            Self::Alone => Some("note"),
+            // Whoever needs more room than a widget has goes on in a window.
+            Self::Alone | Self::Widget(_) => Some("note"),
             Self::Dialog => None,
         }
     }
@@ -104,6 +108,11 @@ pub struct Wrote(pub Draft);
 
 impl EventEmitter<Wrote> for Composer {}
 
+/// Somebody goes on in a window, where the words are already.
+pub struct GoesOn;
+
+impl EventEmitter<GoesOn> for Composer {}
+
 impl Composer {
     /// For the top of the page.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -115,10 +124,16 @@ impl Composer {
         Self::at(Place::Alone, What::Note, window, cx)
     }
 
+    /// For a widget where this many lines have room.
+    pub fn for_widget(lines: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::at(Place::Widget(lines), What::Note, window, cx)
+    }
+
     fn at(place: Place, what: What, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let asks = Self::asks(what, cx);
+        let asks = if let Place::Widget(_) = place { "New note".into() } else { Self::asks(what, cx) };
+        let (least, most) = if let Place::Widget(lines) = place { (1, lines) } else { (2, 16) };
         let text = cx.new(|cx| {
-            let mut text = TextareaState::new(window, cx).auto_grow(2, 16).placeholder(asks);
+            let mut text = TextareaState::new(window, cx).auto_grow(least, most).placeholder(asks);
             let begun = place.begun().and_then(|begun| half_written(begun, cx));
             go_on_with(begun.unwrap_or_default(), &mut text, window, cx);
             text
@@ -639,6 +654,55 @@ impl Composer {
         ends::menu(button, ends, has_assistant, pick).into_any_element()
     }
 
+    /// All of a widget as an empty note, and a way to the window with everything else there is to choose.
+    fn in_widget(&self, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let tint = Tint::of(&self.paper(cx), &style);
+        let text = Textarea::new(&self.text).appearance(false).bordered(false).aria_label("New note");
+        let text = text.px(px(0.)).py(px(0.)).text_reading(&style).text_color(tint.text);
+        let more = Button::icon_only("apart", Icon::Apart, "Open in new window").small().kind(Kind::Subtle);
+        let more = more.on_click(cx.listener(|_, _, _, cx| {
+            cx.stop_propagation();
+            new_note(cx);
+            cx.emit(GoesOn);
+        }));
+        let done = Button::new("post", "Add note").primary().small();
+        let done =
+            done.needs(self.is_empty(cx).then_some("Write something")).on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.done(window, cx);
+            }));
+        let foot = div().flex().flex_none().items_center().gap(px(6.)).child(more).child(div().flex_1()).child(done);
+        let trouble = self
+            .trouble
+            .clone()
+            .map(|words| div().flex_none().text_caption(&style).text_color(style.colors.critical).child(words));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .px(px(14.))
+            .pt(px(16.))
+            .pb(px(12.))
+            .bg(tint.soft)
+            .child(
+                div()
+                    .id("words")
+                    .flex_1()
+                    // The field keeps 10 px free beside the words, which begin where those of a note do.
+                    .mx(px(-6.))
+                    .min_h_0()
+                    .overflow_hidden()
+                    .cursor_text()
+                    .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
+                    .child(text),
+            )
+            .children(trouble)
+            .child(foot)
+            .into_any_element()
+    }
+
     /// What somebody should know before others see it.
     fn note(&self) -> Option<String> {
         let private = self.shots.iter().filter(|shot| shot.is_private()).count();
@@ -654,6 +718,9 @@ impl Focusable for Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Place::Widget(_) = self.place {
+            return self.in_widget(cx);
+        }
         let style = cx.style();
         let c = &style.colors;
         let (is_note, is_dialog) = (self.what == What::Note, self.place == Place::Dialog);

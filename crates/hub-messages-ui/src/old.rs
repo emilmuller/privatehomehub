@@ -17,8 +17,8 @@ use hub_chat_ui::{
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, messages, progress_ring,
-    pt, screen,
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, emoji_row, messages,
+    progress_ring, pt, screen,
 };
 use hub_views::{
     chat::{OldRow, first_name, old_rows},
@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use crate::{
     MESSAGES,
-    conversation::{FACE, aside},
+    conversation::{FACE, LONE_EMOJI, aside},
     sent::Files,
 };
 
@@ -286,9 +286,9 @@ impl OldTalk {
         let ink = if is_mine { c.on_said } else { c.text };
 
         let frame = div().max_w(bubble::widest(&style)).min_w_0();
-        let bubble = if message.files.is_empty() && !message.is_left_out && only_emoji(&message.text).is_some() {
-            let emoji = message.text.trim().to_owned();
-            frame.text_emoji(pt(46.)).px(px(4.)).child(emoji)
+        let alone = only_emoji(&message.text).filter(|_| message.files.is_empty() && !message.is_left_out);
+        let bubble = if let Some(emoji) = alone {
+            frame.p(px(4.)).child(emoji_row(emoji, pt(LONE_EMOJI)))
         } else {
             let room = self.room;
             let files = self.files.update(cx, |files, cx| files.of(&message.files, &[], id, side, room, window, cx));

@@ -641,7 +641,10 @@ impl Connectors {
                 visits.insert(page.id, visit);
                 Ok(ConnectorSignInStep::Page(page))
             }
-            Err(NoVisit::Register { site, go_back_to }) => Ok(ConnectorSignInStep::Register { site, go_back_to }),
+            Err(NoVisit::Register { site, go_back_to }) => {
+                let page = find::where_to_register(&address, &go_back_to);
+                Ok(ConnectorSignInStep::Register { site, go_back_to, page })
+            }
             Err(NoVisit::Trouble(why)) => Err(Error::Later(why)),
         }
     }

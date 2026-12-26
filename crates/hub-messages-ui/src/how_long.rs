@@ -1,10 +1,10 @@
 //! Asks for how long somebody wants to share where they are.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, EventEmitter, FontWeight, Role, SharedString, Window, div, px};
+use gpui_kit::{Context, Entity, EventEmitter, Role, SharedString, Window, div, px};
 use hub_app::HomeAssistant;
 use hub_client::messenger::{Address, Sharing};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, high, region, switch};
+use hub_ui::{ActiveStyle, Button, FormGroup, Icon, StyledText, high, region, switch};
 use hub_views::locations::{STEPS, USUAL, end, length};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -88,15 +88,16 @@ impl Render for HowLong {
                 .flex()
                 .items_center()
                 .justify_center()
-                .h(high(30.))
+                .h(high(28.))
                 .rounded_full()
-                .border_1()
-                .border_color(if is_on { c.selected_border } else { c.control_border })
-                .bg(if is_on { c.selected } else { c.control })
-                .when(!is_on, |this| this.hover(|this| this.bg(c.control_hover)))
-                .text_caption(&style)
-                .text_color(if is_on { c.text } else { c.text_secondary })
-                .font_weight(FontWeight::MEDIUM)
+                .text_body(&style)
+                .map(|this| match is_on {
+                    true => this.bg(c.accent_ground).text_color(c.on_accent),
+                    false => this
+                        .bg(c.control)
+                        .hover(|this| this.bg(c.control_hover))
+                        .active(|this| this.bg(c.control_pressed)),
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.set(step, cx)))
                 .child(name)
         });
@@ -108,26 +109,14 @@ impl Render for HowLong {
                 (false, To::Chat(_)) => "Only the people in this chat can see your location.".into(),
                 (false, To::One { name, .. }) => format!("Only {name} can see your location."),
             };
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .p(px(12.))
-                .rounded(px(14.))
-                .bg(c.subtle_hover)
-                .child(switch(
-                    "ai-knows",
-                    format!("Share with {}", HomeAssistant::called(cx)),
-                    self.with_ai,
-                    cx,
-                    move |on, _, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.with_ai = on;
-                            cx.notify();
-                        });
-                    },
-                ))
-                .child(div().text_caption(&style).child(words))
+            let name = format!("Share with {}", HomeAssistant::called(cx));
+            let choice = switch("ai-knows", name, self.with_ai, cx, move |on, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.with_ai = on;
+                    cx.notify();
+                });
+            });
+            FormGroup::new().child(choice).note(words)
         });
         let can = hub_position::is_possible() || !is_new;
         let title = if is_new { "Share live location" } else { "Change end time" };

@@ -10,7 +10,7 @@ use axum::{
 };
 use hub_protocol::{
     customize::{ArrangedPage, Arrangement, Customization, Customize},
-    screens::{Glances, Look, Screen, Touch},
+    screens::{Glances, Look, Screen, Touch, Widget},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -29,6 +29,7 @@ pub fn router(gate: Gate, screens: Screens) -> Router {
     Router::new()
         .route("/screens", get(list))
         .route("/screens/glances", get(glances))
+        .route("/screens/widgets", get(widgets))
         .route("/screens/showing/{thing}", get(showing))
         .route("/screens/{id}", post(touch).delete(remove))
         .route("/libraries/{bundle}/{file}", get(library))
@@ -76,6 +77,14 @@ async fn glances(
     Query(here): Query<Here>,
 ) -> Result<Json<Glances>, ApiError> {
     Ok(Json(screens.glances((&who).into(), here.time_zone.as_deref()).await?))
+}
+
+async fn widgets(
+    State(screens): State<Screens>,
+    who: SignedIn,
+    Query(here): Query<Here>,
+) -> Result<Json<Vec<Widget>>, ApiError> {
+    Ok(Json(screens.widgets((&who).into(), here.time_zone.as_deref()).await?))
 }
 
 async fn touch(
