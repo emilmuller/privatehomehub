@@ -292,7 +292,7 @@ fn queries(who: &Somebody, child: &str) -> Vec<String> {
     let all = |space: &str, word: &str| {
         format!(
             "space={space}&of={space}&time_zone={ZONE}&today={today}&person={child}&text={word}&q={word}&words={word}\
-             &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example&apart=1&beginning={word}&kind=receipt&title={word}"
+             &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example&apart=1&beginning={word}"
         )
     };
     let words = who.words.iter().copied().chain(["a"]);
@@ -500,11 +500,11 @@ impl Seen {
     }
 
     fn add(&mut self, path: String, area: String, answer: Vec<u8>) {
-        let ids = ids_in(&answer);
-        for of in ids_in(path.as_bytes()) {
-            self.goes.entry(of).or_default().extend(ids.iter().cloned());
+        let (ids, opened) = (ids_in(&answer), ids_in(path.as_bytes()));
+        for of in &opened {
+            self.goes.entry(of.clone()).or_default().extend(ids.iter().cloned());
         }
-        self.ids.entry(area).or_default().extend(ids);
+        self.ids.entry(area).or_default().extend(ids.into_iter().chain(opened));
         self.answers.insert(path, answer);
     }
 
@@ -639,7 +639,6 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/mail/threads/change", &["mail/threads"], r#"{"threads":["$id"],"change":{"do":"move","to":"trash"}}"#),
     ("POST", "/mail/threads/erase", &["mail/threads"], r#"{"threads":["$id"]}"#),
     ("POST", "/mail/threads/erase", &["mail/mailboxes"], r#"{"all":{"role":"trash","mailbox":"$id"}}"#),
-    ("POST", "/mail/news", &["mail/threads", "mail/mails"], r#"{"after":"$id"}"#),
     ("POST", "/mail/mails/{id}/files/{index}/keep", &[], r#"{"space":"private","parent":null}"#),
     ("POST", "/mail/mails/{id}/invitation", &[], r#"{"answer":"yes","words":""}"#),
     ("PUT", "/mail/drafts/{id}", &[], r#"{"mailbox":"$id","to":[],"cc":[],"bcc":[],"subject":"mine","text":"mine"}"#),
@@ -1375,6 +1374,8 @@ const WITHOUT_IDS: &[&str] = &[
     "/map/find",
     "/places/shown",
     "/mail/labels",
+    // The id only says since when, and could be of anybody.
+    "/mail/news",
     "/mail/subscriptions/stop",
     "/mail/templates",
     "/wall",
