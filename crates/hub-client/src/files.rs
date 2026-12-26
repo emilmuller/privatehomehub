@@ -402,6 +402,11 @@ impl Session {
         Ok(self.get_picture(&format!("/files/{id}/preview/{size}")).await?.bytes().await?)
     }
 
+    /// What a program of the AI on this device gets of it.
+    pub async fn file_for_program(&self, id: Uuid) -> Result<Bytes, Error> {
+        Ok(self.get_picture(&format!("/files/{id}/for-program")).await?.bytes().await?)
+    }
+
     /// How large each page of a PDF is, for the pages that [`Self::file_page`] has.
     pub async fn file_pages(&self, id: Uuid) -> Result<Vec<(u32, u32)>, Error> {
         self.get(&format!("/files/{id}/pages")).await

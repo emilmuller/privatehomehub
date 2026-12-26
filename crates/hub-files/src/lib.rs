@@ -31,6 +31,7 @@ mod order;
 pub mod passages;
 mod places;
 mod previews;
+mod programs;
 mod routes;
 mod search;
 mod seen;

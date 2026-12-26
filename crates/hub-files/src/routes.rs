@@ -29,6 +29,7 @@ use crate::{
     Files, FilesError, Viewer,
     elsewhere::{Lent, LentPhoto, Want},
     lending::{LentChange, LentFolder, LentUpload},
+    programs,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -63,6 +64,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/files/{id}/content", get(content))
         .route("/files/{id}/motion", get(motion))
         .route("/files/{id}/preview/{size}", get(preview))
+        .route("/files/{id}/for-program", get(for_program))
         .route("/files/{id}/pages", get(pages))
         .route("/files/{id}/pages/{page}", get(page))
         .route("/files/{id}/details", get(details))
@@ -454,6 +456,21 @@ async fn preview(As(files, me): As, Path((id, size)): Path<(Uuid, PreviewSize)>)
         Err(FilesError::NotFound) => Ok(files.preview_elsewhere(id, size).await?),
         body => Ok(picture(body?)),
     }
+}
+
+/// What a program of the AI gets of it, which runs on the device of whoever asks.
+async fn for_program(As(files, me): As, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
+    let file = files.file(&me, id).await?;
+    if file.home.is_none() {
+        return Ok(files.for_program(&me, id).await?.into_response());
+    }
+    if programs::gets_a_preview(&file) {
+        return Ok(files.preview_elsewhere(id, PreviewSize::Large).await?);
+    }
+    if file.size > programs::LARGEST {
+        return Err(ApiError::bad_request("It is too large for a program"));
+    }
+    Ok(files.fetch(id, Want::Content, &HeaderMap::new()).await?)
 }
 
 /// How large each page of a PDF is.

@@ -449,7 +449,13 @@ fn weather_to_mind(known: &Known, found: &mut Vec<Notice>) {
         let Some(begins) = hours.iter().position(|hour| is_it(hour)) else { continue };
         let ends = hours[begins..].iter().find(|hour| !is_it(hour)).map(|hour| hour.from);
         let from = hours[begins].from;
-        let title = if from <= now { words.to_owned() } else { format!("{words} from {}", known.asked.clock(from)) };
+        // Everybody knows which night a time tonight belongs to. That of tomorrow afternoon could be over already.
+        let is_tomorrow = from > known.asked.hours_ahead(12) && known.asked.day_of(from) != known.asked.day_of(now);
+        let title = match known.asked.clock(from) {
+            _ if from <= now => words.to_owned(),
+            clock if is_tomorrow => format!("{words} tomorrow from {clock}"),
+            clock => format!("{words} from {clock}"),
+        };
         let text = match ends {
             Some(ends) if kind == "ice" => format!("Until {}. Roads may be slippery.", known.asked.clock(ends)),
             Some(ends) => format!("Until {}.", known.asked.clock(ends)),
