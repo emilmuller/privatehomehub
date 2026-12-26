@@ -42,7 +42,8 @@ fn ask(several: bool, endings: &[&str]) -> Result<oneshot::Receiver<Vec<File>>, 
     let hears = Closure::new({
         let (input, answers, mut sender) = (input.clone(), answers.clone(), Some(sender));
         move || {
-            let files = input.files().into_iter().flat_map(|files| (0..files.length()).filter_map(move |at| files.get(at)));
+            let files =
+                input.files().into_iter().flat_map(|files| (0..files.length()).filter_map(move |at| files.get(at)));
             if let Some(sender) = sender.take() {
                 let _ = sender.send(files.collect());
             }

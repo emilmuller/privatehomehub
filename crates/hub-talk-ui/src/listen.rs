@@ -1,12 +1,7 @@
 //! Tells people what others say to them, wherever they are in the app: about something of theirs, or where they said
 //! something too.
 
-use std::{
-    fs, io,
-    path::PathBuf,
-    rc::Rc,
-    time::Duration,
-};
+use std::{fs, io, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, Entity, Global, SharedString, Task, WeakEntity};
 use hub_app::{About, Account, Nudge, Says, Turns, line, nudge_all, nudges, on_change, online, own_folder, take_back};

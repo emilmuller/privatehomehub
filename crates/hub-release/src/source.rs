@@ -63,8 +63,12 @@ impl Source {
                 return serde_json::from_slice(&text).map_err(|_| Error::Damaged);
             }
             (Self::Web(url), _) => at(url, RELEASE_FILE).ok_or(Error::Nothing)?,
-            (Self::GitHub(url), None) => at(url, &format!("releases/latest/download/{RELEASE_FILE}")).ok_or(Error::Nothing)?,
-            (Self::GitHub(url), Some(version)) => at(url, &format!("releases/download/v{version}/{RELEASE_FILE}")).ok_or(Error::Nothing)?,
+            (Self::GitHub(url), None) => {
+                at(url, &format!("releases/latest/download/{RELEASE_FILE}")).ok_or(Error::Nothing)?
+            }
+            (Self::GitHub(url), Some(version)) => {
+                at(url, &format!("releases/download/v{version}/{RELEASE_FILE}")).ok_or(Error::Nothing)?
+            }
         };
         let mut reply = get(url).await?;
         let mut text = Vec::new();
@@ -98,7 +102,9 @@ impl Source {
                 return Ok(ReaderStream::with_capacity(file, 1 << 20).err_into().boxed());
             }
             Self::Web(url) => at(url, &download.file).ok_or(Error::Nothing)?,
-            Self::GitHub(url) => at(url, &format!("releases/download/v{version}/{}", download.file)).ok_or(Error::Nothing)?,
+            Self::GitHub(url) => {
+                at(url, &format!("releases/download/v{version}/{}", download.file)).ok_or(Error::Nothing)?
+            }
         };
         Ok(get(url).await?.bytes_stream().err_into().boxed())
     }

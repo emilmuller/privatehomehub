@@ -10,8 +10,8 @@ use futures::{
 };
 use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task, Window};
 use hub_client::{Error, Session};
-use hub_ui::{Coming, PATIENCE};
 use hub_tasks::Handle;
+use hub_ui::{Coming, PATIENCE};
 use tokio::sync::{
     mpsc::{UnboundedReceiver, unbounded_channel},
     watch,
