@@ -846,13 +846,13 @@ pub static DEEDS: &[Deed] = &[
     deed("to_dos.lists", "GET", "/to-dos/lists", Looks, "", "The lists that the person can add to, and who can see each.")
         .says_who(),
     deed(
-        "to_dos.about",
+        "to_dos.list",
         "GET",
         "/to-dos?kind&id",
         Looks,
-        "{ kind: \"mail\" | \"paper\" | \"event\" | \"file\" | \"conversation\" | \"chat\" | \"person\", id }",
-        "What there is to do because of an email conversation, a letter, an event, a file, a chat between people, a \
-         conversation with you or a person, and whether it is done.",
+        "{ kind?: \"mail\" | \"paper\" | \"event\" | \"file\" | \"conversation\" | \"chat\" | \"person\", id? }",
+        "Everything on the lists that the person can see, or only what there is to do because of an email conversation, a \
+         letter, an event, a file, a chat between people, a conversation with you or a person.",
     ),
     deed(
         "to_dos.add",
@@ -860,7 +860,7 @@ pub static DEEDS: &[Deed] = &[
         "/to-dos",
         Shared,
         "{ list: id, name: \"Pay the invoice\", due?: \"2027-01-14\", notes?: string, who?: id of the person who does it, \
-         source?: { thing: { kind, id } as to_dos.about takes it, title: what people know it by, such as the subject, \
+         source?: { thing: { kind, id } as to_dos.list takes it, title: what people know it by, such as the subject, \
          audience: \"private\" | \"home\" | the one of a group /* who can open it */ } }",
         "Adds a task that leads back to its source, and shows it there too. Whoever can't open the source doesn't hear of \
          it. Undo it with to_dos.remove.",

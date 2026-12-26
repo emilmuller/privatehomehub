@@ -6264,7 +6264,7 @@ async fn the_assistant_adds_a_task_that_leads_back_to_its_source() {
         (packed.task.name.as_str(), packed.audience, packed.is_found),
         ("Pack the shoes", Audience::Private, false)
     );
-    let about = deed("to_dos.about", json!({ "kind": "event", "id": event.id }));
+    let about = deed("to_dos.list", json!({ "kind": "event", "id": event.id }));
     let (text, failed) = next(&emil, chat, "use_to_dos", about).await.unwrap();
     assert!(!failed && text.contains("Pack the shoes"), "{text}");
     let tick = deed("to_dos.tick", json!({ "id": packed.id, "is_done": true }));

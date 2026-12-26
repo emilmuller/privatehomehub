@@ -6,10 +6,11 @@ use axum::{
 };
 use hub_home::Asking;
 use hub_protocol::{
-    notices::Thing,
+    notices::{Thing, ThingKind},
     to_dos::{JudgeTask, Listed, NewTask, TaskList, TickTask},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{ToDoError, ToDos};
@@ -23,7 +24,7 @@ struct RouterState {
 
 pub fn router(gate: Gate, to_dos: ToDos) -> Router {
     Router::new()
-        .route("/to-dos", get(of).post(add))
+        .route("/to-dos", get(tasks).post(add))
         .route("/to-dos/lists", get(lists))
         .route("/to-dos/lists/{id}", get(list))
         .route("/to-dos/{id}", get(task).delete(take_back))
@@ -49,9 +50,20 @@ fn asking(me: &SignedIn) -> Asking {
     Asking { user: me.user_id, person: me.person_id }
 }
 
-/// What came of this thing.
-async fn of(State(to_dos): State<ToDos>, me: SignedIn, Query(thing): Query<Thing>) -> Reply<Vec<Listed>> {
-    Ok(Json(to_dos.of(asking(&me), &thing).await?))
+/// Which tasks somebody wants: those that came of a [`Thing`], or all if it is empty.
+#[derive(Deserialize)]
+struct Wanted {
+    kind: Option<ThingKind>,
+    id: Option<String>,
+}
+
+async fn tasks(State(to_dos): State<ToDos>, me: SignedIn, Query(wanted): Query<Wanted>) -> Reply<Vec<Listed>> {
+    let tasks = match (wanted.kind, wanted.id) {
+        (Some(kind), Some(id)) => to_dos.of(asking(&me), &Thing { kind, id }).await?,
+        (None, None) => to_dos.everything(asking(&me)).await?,
+        _ => return Err(ToDoError::Invalid("A thing has both a kind and an id").into()),
+    };
+    Ok(Json(tasks))
 }
 
 async fn lists(State(to_dos): State<ToDos>, me: SignedIn) -> Reply<Vec<TaskList>> {

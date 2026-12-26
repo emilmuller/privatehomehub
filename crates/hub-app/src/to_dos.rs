@@ -199,6 +199,8 @@ struct Adding {
 impl Adding {
     fn new(task: NewTask, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let form = TaskForm::new(task, window, cx);
+        // The words are a guess, so typing replaces them.
+        form.read(cx).name.clone().update(cx, |name, cx| name.select_all(window, cx));
         cx.subscribe_in(&form, window, |this, _, _: &TaskEntered, window, cx| this.add(window, cx)).detach();
         cx.observe(&form, |_, _, cx| cx.notify()).detach();
         Self { form, is_busy: false, trouble: None }
