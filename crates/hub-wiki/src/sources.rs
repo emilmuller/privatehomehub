@@ -282,8 +282,8 @@ async fn tidy_page(tx: &mut PgConnection, page: Uuid) -> Result<()> {
     }
     sqlx::query(
         "with new as (update pages set version = version + 1 where id = $1 returning *)
-         insert into edits (page, version, folder, name, always, why)
-         select id, version, folder, name, always, 'What it was known from was taken away' from new",
+         insert into edits (page, version, folder, name, always, applies_to, why)
+         select id, version, folder, name, always, applies_to, 'What it was known from was taken away' from new",
     )
     .bind(page)
     .execute(tx)

@@ -320,6 +320,7 @@ mod tests {
                 changed_at: Timestamp::UNIX_EPOCH,
                 changed_by: None,
                 always: false,
+                applies_to: None,
                 lines: 0,
                 open: 0,
             },

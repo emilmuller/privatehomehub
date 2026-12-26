@@ -25,6 +25,7 @@ mod happenings;
 mod hidden;
 mod ideas;
 mod initiative;
+mod instructions;
 mod journal;
 mod knowledge;
 mod mcp;
@@ -62,7 +63,7 @@ pub use happenings::Happening;
 pub use journal::Occasion;
 pub use mcp::AREA;
 pub use minutes::{Amends, Minute, Shown};
-pub use post::{Chats, Line, Neighbour, SharedChat};
+pub use post::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
 pub use routes::{outside_router, router};
 pub use whereabouts::Located;
 

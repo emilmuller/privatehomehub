@@ -439,7 +439,9 @@ async fn pages(As(files, me): As, Path(id): Path<Uuid>) -> Result<Json<Vec<(u32,
 }
 
 async fn page(As(files, me): As, Path((id, page)): Path<(Uuid, u32)>) -> Result<Response, ApiError> {
-    Ok(jpeg(files.page(&me, id, page).await?))
+    /// Sharp enough for a whole window.
+    const SIDE: u32 = 2000;
+    Ok(jpeg(files.page(&me, id, page, SIDE).await?))
 }
 
 pub(crate) fn picture(body: ByteStream) -> Response {

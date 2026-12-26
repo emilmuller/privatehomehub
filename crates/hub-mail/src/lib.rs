@@ -42,6 +42,7 @@ mod sort;
 mod store;
 mod sync;
 mod text;
+mod topics;
 mod typed;
 mod who;
 mod work;
@@ -616,6 +617,11 @@ impl Mail {
                 Err(trouble) => return Err(trouble.into()),
             }
         }
+    }
+
+    /// What came with a mail.
+    pub async fn files(&self, reader: Reader, mail: Uuid) -> Result<Vec<MailFile>> {
+        Ok(self.open(reader).await?.mail(mail).await?.files.0)
     }
 
     pub async fn file(&self, reader: Reader, mail: Uuid, index: u32) -> Result<(MailFile, Vec<u8>)> {

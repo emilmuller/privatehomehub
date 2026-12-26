@@ -269,7 +269,7 @@ impl Widgets {
         self.windows.retain(|id, (window, _)| {
             let stays = wanted.iter().any(|(placed, _)| placed.id == *id);
             if !stays {
-                window.close(cx);
+                window.fade(cx);
             }
             stays
         });

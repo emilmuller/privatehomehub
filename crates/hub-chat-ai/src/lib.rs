@@ -67,6 +67,8 @@ pub struct ChatAi(Arc<Inner>);
 struct Inner {
     messenger: Messenger<InHouse>,
     messages: Messages,
+    /// What it is to those who keep the chats.
+    me: Sender,
     agents: Agents,
     vault: Vault,
     live: Live,
@@ -92,13 +94,14 @@ impl ChatAi {
         let account = account_of(&key);
         let device = device_in(folder)?;
         let address = Address { home, account };
-        let post = InHouse { messages: messages.clone(), me: Sender { address, device } };
+        let me = Sender { address, device };
+        let post = InHouse { messages: messages.clone(), me };
         let file = folder.join(format!("{device}.letters"));
         let messenger =
             Messenger::open(post, &file, address, device, &key).context("the AI's chats cannot be opened")?;
         let rooms = messages.ai_rooms().await?.into_iter().map(|room| (room.chat, room)).collect();
         let (busy, turns, rooms, shown) = (Mutex::default(), Mutex::default(), Slow::new(rooms), Slow::default());
-        let this = Self(Arc::new(Inner { messenger, messages, agents, vault, live, busy, turns, rooms, shown }));
+        let this = Self(Arc::new(Inner { messenger, messages, me, agents, vault, live, busy, turns, rooms, shown }));
         this.0.agents.join(Arc::new(shared::SharedChats::new(&this)));
         Ok(this)
     }
@@ -648,9 +651,11 @@ fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
                 let name = answered.map_or_else(|| quote.name.clone(), name_of);
                 format!("(replies to {name}: “{}”)", start.replace('\n', " "))
             });
-            let files = files.iter().map(|file| match file.is_voice() {
-                true => "(sent a voice message that you cannot hear)".to_owned(),
-                false => format!("(sent a file: {})", file.name),
+            let files = files.iter().map(|file| match file {
+                file if file.is_voice() => "(sent a voice message that you cannot hear)".to_owned(),
+                file if file.is_picture() => format!("(sent a photo: {}, id {})", file.name, file.id),
+                file if file.is_video() => format!("(sent a video: {}, id {})", file.name, file.id),
+                file => format!("(sent a file: {}, id {})", file.name, file.id),
             });
             // It was answered long ago. Only the hub does not know that any more.
             (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), message.again)

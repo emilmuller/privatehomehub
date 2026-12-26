@@ -37,7 +37,7 @@ use crate::{
     blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
     change::{note, unchanged, undo},
     deeds::deeds,
-    sign::{sign, sign_that_travels},
+    sign::sign,
     source::{self, Preview, changed_since},
     words::{edited, path},
 };
@@ -831,7 +831,7 @@ impl Reading {
             .mb(px(20.))
             .border_b_1()
             .border_color(c.divider)
-            .child(div().pb(px(8.)).child(sign_that_travels(card, px(56.), cx)))
+            .child(div().pb(px(8.)).child(sign(card, px(56.), cx)))
             .child(div().text_title(&style).child(card.name.clone()))
             .when(!card.about.is_empty(), |this| {
                 this.child(div().text_reading(&style).text_color(c.text_secondary).child(card.about.clone()))
