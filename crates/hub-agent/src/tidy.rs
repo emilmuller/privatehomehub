@@ -636,6 +636,14 @@ async fn what_came_in(account: &Account, is_private: Option<bool>) -> anyhow::Re
     .bind(MOST_THINGS)
     .fetch_all(&account.books.pool)
     .await?;
+    // Somebody can have taken it back since.
+    let seen = account.still_sees(came.iter().map(|came| came.thing)).await;
+    let taken_back: Vec<i64> =
+        came.extract_if(.., |came| !seen.contains(&came.thing)).flat_map(|came| came.ids).collect();
+    sqlx::query("update happenings set tidied = true where id = any($1)")
+        .bind(taken_back)
+        .execute(&account.books.pool)
+        .await?;
     // What it has saved itself is no news to it.
     let things: Vec<Uuid> = came.iter().map(|came| came.thing).collect();
     if !things.is_empty() {
