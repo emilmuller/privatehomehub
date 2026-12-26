@@ -301,19 +301,6 @@ async fn until(ai: &Ai, id: Uuid, what: &str, is_true: impl Fn(&ConversationDeta
     panic!("never happened: {what}\n{:#?}", ai.conversation(id).await.unwrap());
 }
 
-/// Waits until a search finds something. What was written into a new group a moment ago can take longer than an answer
-/// waits for it.
-async fn until_found(session: &Session, text: &str) {
-    let find = Find { text: text.into(), most: 10, ..Find::default() };
-    for _ in 0..200 {
-        if !session.find(&find).await.unwrap().finds.is_empty() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("never found: {text}");
-}
-
 /// Waits until something is true about the first task, looking at it again and again.
 async fn until_task(ai: &Ai, what: &str, is_true: impl Fn(&Schedule) -> bool) -> Schedule {
     for _ in 0..400 {
@@ -4871,18 +4858,25 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
     let (said, failed) = does(&anna, "backups.list", json!({})).await;
     assert!(failed && said.contains("Only administrators"), "{said}");
 
-    // What cannot be taken back needs a yes, and what somebody reads there comes from the hub.
-    let (ai, id) = start(&emil, "calendars.delete", json!({ "id": football })).await;
+    // What somebody can restore needs no yes.
+    let (said, failed) = does(&emil, "calendars.delete", json!({ "id": football })).await;
+    assert!(!failed && said.contains("change"), "{said}");
+    assert_eq!(anna.calendars().await.unwrap().len(), calendars.len() - 1);
+
+    // What cannot be taken back does, and what somebody reads there comes from the hub.
+    let is_there = async || anna.people().await.unwrap().iter().any(|one| one.person.id == leo);
+    let (ai, id) = start(&emil, "people.remove", json!({ "id": leo })).await;
     let waits =
         until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
-    let Some(WaitsFor::Approval { question, details, can_always, .. }) = &waits.calls[0].waits_for else {
+    let Some(WaitsFor::Approval { question, details, code, can_always, .. }) = &waits.calls[0].waits_for else {
         panic!("{waits:?}")
     };
-    assert!(question == "Doing it?" && details.contains("With all events in it") && !can_always, "{details}");
-    assert_eq!(anna.calendars().await.unwrap().len(), calendars.len());
+    assert_eq!((question.as_str(), details.as_str(), can_always), ("Doing it?", "Leo", &false));
+    assert!(code.contains("people.remove") && code.contains("someone without an account"), "{code}");
+    assert!(is_there().await);
     ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
     until_idle(&ai, id).await;
-    assert_eq!(anna.calendars().await.unwrap().len(), calendars.len() - 1);
+    assert!(!is_there().await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -6566,7 +6560,6 @@ async fn a_surprise_stays_with_those_who_share_it() {
     let (emils, annas) = (new_chat(&emil.ai()).await, new_chat(&anna.ai()).await);
     let (text, failed) = next(&emil, emils, "query", look("Everyone except Leo")).await.unwrap();
     assert!(!failed && text.contains(WORD), "{text}");
-    until_found(&anna, WORD).await;
     let (text, failed) = next(&anna, annas, "search", json!({ "query": WORD })).await.unwrap();
     assert!(!failed && text.contains("only in “Emil"), "{text}");
     let memo = |place: &str| json!({ "text": format!("The {WORD} likes cake"), "quote": WORD, "visible_to": place });
