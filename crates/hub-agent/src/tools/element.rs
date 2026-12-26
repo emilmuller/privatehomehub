@@ -13,12 +13,16 @@ use serde_json::Map;
 use uuid::Uuid;
 
 use super::{
-    Exactly, Failure, Job, Output, Place, Request, Work, screen,
+    Exactly, Failure, Job, Output, Place, Request, Work, reading, screen,
     screen::Trial,
     sharing,
     skill::{Edit, new_parts},
 };
-use crate::{backs::Back, books::Talk, programs::Step};
+use crate::{
+    backs::Back,
+    books::Talk,
+    programs::{self, Eyes, Step},
+};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct PreviewInput {
@@ -107,7 +111,8 @@ pub async fn attach(work: &Work, look: &Look, steps: &[Step]) -> Drawn {
         return drawn;
     }
     let has_programs = !hub_screens::programs(look).is_empty();
-    let tried = work.account.hub.programs.try_out(look, steps).await;
+    let eyes = eyes(work, look).await;
+    let tried = work.account.hub.programs.try_out(look, steps, &eyes).await;
     if has_programs && tried.is_none() {
         drawn.notes.push("This computer has no browser to try it out with, so nobody knows whether it works".into());
     }
@@ -133,6 +138,22 @@ pub async fn attach(work: &Work, look: &Look, steps: &[Step]) -> Drawn {
     });
     work.show(|extras| extras.pictures.extend(pictures));
     drawn
+}
+
+/// Whose eyes the programs in it see the family's files with, while the AI tries them out. What it sees there it knows
+/// from then on.
+pub async fn eyes(work: &Work, look: &Look) -> Eyes {
+    let ids: Vec<_> = hub_screens::programs(look).into_iter().flat_map(|program| program.files).collect();
+    let files = &work.account.hub.files;
+    let Ok(viewer) = reading::viewer(work).await else { return programs::nobody() };
+    for id in ids {
+        if let Ok(file) = files.file(&viewer, id).await
+            && work.mark(file.space.into()).await.is_err()
+        {
+            return programs::nobody();
+        }
+    }
+    programs::eyes_of(files, viewer)
 }
 
 fn is_designed(part: &Part) -> bool {

@@ -101,8 +101,14 @@ const LONGEST: Duration = Duration::from_secs(90);
 impl Libraries {
     pub async fn open(pool: PgPool, folder: PathBuf) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        let web = reqwest::Client::builder().timeout(LONGEST).user_agent("private-home-hub").build()?;
-        Ok(Self(Arc::new(Inner { pool, web, folder, turn: Mutex::default() })))
+        Ok(Self::without_tables(pool, folder))
+    }
+
+    /// For tests of programs that import nothing.
+    pub fn without_tables(pool: PgPool, folder: PathBuf) -> Self {
+        let web = reqwest::Client::builder().timeout(LONGEST).user_agent("private-home-hub").build();
+        let web = web.expect("only a broken computer has no way to encrypt");
+        Self(Arc::new(Inner { pool, web, folder, turn: Mutex::default() }))
     }
 
     /// What this page gets for its imports, from npm if the hub doesn't have it yet. Only for while the AI writes it: a

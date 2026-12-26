@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::{header::CONTENT_TYPE, request::Parts},
     response::{
-        IntoResponse,
+        IntoResponse, Response,
         sse::{Event as Sse, KeepAlive, KeepAliveStream, Sse as Stream},
     },
     routing::{any, delete, get, patch, post, put},
@@ -32,7 +32,7 @@ use hub_protocol::{
     changes::DeletedBy,
     data::{ChatCopy, DATA_FORMAT},
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
-    screens,
+    screens::{self, ShowProgram},
     wiki::Topic,
 };
 use hub_web::{Administrator, ApiError, Gate, SignedIn};
@@ -45,7 +45,7 @@ use uuid::Uuid;
 
 use crate::{
     Agents, Shared,
-    account::{self, Account, Listener},
+    account::{self, Account, Listener, WorksFor},
     answer,
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of, word},
     computers::NotDone,
@@ -53,6 +53,7 @@ use crate::{
     finds::CONVERSATIONS,
     handling, helpers, hidden, ideas, mcp, moving,
     own::Own,
+    programs,
     projects::ProjectError,
     secrecy::Secrecy,
     settings::{self, Wishes},
@@ -68,6 +69,9 @@ const LARGEST_MESSAGE: usize = 24 * 1024 * 1024;
 
 /// A chat from another hub comes with all the pictures in it.
 const LARGEST_CHAT: usize = 512 * 1024 * 1024;
+
+/// With libraries, it is still the program alone that is sent.
+const LARGEST_PROGRAM: usize = 4 * 1024 * 1024;
 
 /// What the routes work with.
 #[derive(Clone, FromRef)]
@@ -98,6 +102,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/kept/{kept}", get(kept))
+        .route("/programs/picture", post(picture_of_program).layer(DefaultBodyLimit::max(LARGEST_PROGRAM)))
         .route("/conversations/{id}/browser", get(browser).post(use_page))
         .route("/conversations/{id}/helpers", get(all_helpers))
         .route("/conversations/{id}/stop", post(stop))
@@ -633,6 +638,22 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     mine.account.note_title(&talk.shown).await;
     mine.account.show(talk.shown.clone());
     Ok(Json(talk.shown))
+}
+
+/// Runs a program for somebody whose device can't, and shows what it looks like.
+async fn picture_of_program(mine: Mine, wanted: Sent<ShowProgram>) -> Result<Response, ApiError> {
+    let eyes = match mine.account.works_for {
+        WorksFor::Person { user, person } => {
+            let files = &mine.account.hub.files;
+            programs::eyes_of(files, files.viewer(user, person, false).await?)
+        }
+        _ => return Err(ApiError::not_found()),
+    };
+    let picture = mine.account.hub.programs.picture(&wanted?.0, &eyes).await.map_err(|error| {
+        tracing::warn!(%error, "there is no picture of a program");
+        ApiError::refused("The hub can't show this program")
+    })?;
+    Ok(([(CONTENT_TYPE, "image/png")], picture).into_response())
 }
 
 async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {

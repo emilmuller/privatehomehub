@@ -186,6 +186,9 @@ flowchart LR
     agent --> snapshot[hub-snapshot]
     agent --> browser[hub-browser]
     browser --> sealed[hub-sealed]
+    agent --> libraries[hub-libraries]
+    screens --> libraries
+    libraries --> sealed
     elements[hub-elements-ui] --> runner[hub-runner-ui]
     runner --> browser
     snapshot --> design[hub-design]
@@ -242,6 +245,7 @@ flowchart LR
 | `hub-snapshot` | Draws a design as a picture, so that the AI can look at its own work |
 | `hub-sealed` | Makes the page in which a program of the AI runs on a device, so that it reaches nothing else. No I/O. |
 | `hub-runner-ui` | Runs such a program in the app and shows it |
+| `hub-libraries` | The npm libraries that such programs import: gets them once and makes files for a browser out of them |
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
@@ -1395,8 +1399,11 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - The page gets `hub`: the data that the program on the hub hands over, live, the colors of the app, and `keep`, which stores something for this person and gives it back the next time, on any device (`programs_keep`). To change something at home, it names an act that it was handed. The app does it as if somebody had pressed a button, with the same questions. Nothing a page says counts as the word of a person: whatever asks, leads somewhere or speaks for them only happens right after a real press, and one that does too much is told to wait.
 - `hub-runner-ui` runs one in the app. It begins when somebody sees it, rests when nobody does, and at most five run at once. One that hangs can be restarted. Its large window shows the same one, not a second one. A program from another home waits for a press.
+- Libraries such as three.js come from npm (`hub-libraries`). The hub gets them while the AI writes the program, never while somebody looks at it: esbuild makes a few files out of them, and they stay in the database `libraries`. A bundle is called after the hash of what is in it. Apps keep the ones they have used, and a connected home gets them from the home that made the program.
+- A program can be given photos and files (`OnDevice::files`). They are loaded with the rights of whoever looks, so handing one over shows nothing to anybody who may not see it. A program from another home gets none.
+- Where no program can run, the app shows a picture of it and says so (`still.rs`). The hub takes it (`POST /ai/programs/picture`). `RUNS_ON_IPHONE` turns programs off for iPhone alone, in case Apple objects.
 - For now, the engine is the browser that is installed, without a window (`hub_browser::Sealed`). It sends pictures of the page, and the app sends it the pointer and the keys.
-- The hub runs each one itself before people see it (`hub-agent/src/programs.rs`). The AI hears about mistakes, about loops that never end and about what does not fit, gets pictures, and can click and press keys in it with the `steps` of `preview_design`.
+- The hub runs each one itself before people see it (`hub-agent/src/programs.rs`). The AI hears about mistakes, about loops that never end and about what does not fit, gets pictures, and can click and press keys in it with the `steps` of `preview_design`. To try out one from a file, see the test `a_program_from_a_file`.
 
 **In the app** (`hub-chat-ui`), `conversation` in `hub-views` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 

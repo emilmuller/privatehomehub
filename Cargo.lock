@@ -6940,6 +6940,7 @@ dependencies = [
  "hub-homes",
  "hub-index",
  "hub-internet",
+ "hub-libraries",
  "hub-live",
  "hub-map",
  "hub-notice",
@@ -7820,10 +7821,12 @@ dependencies = [
  "futures",
  "hub-ai",
  "hub-client",
+ "hub-design",
  "hub-local",
  "hub-meaning",
  "hub-pretend-mail",
  "hub-screens",
+ "hub-sealed",
  "hub-server",
  "hub-snapshot",
  "hub-vision",
@@ -9149,6 +9152,7 @@ dependencies = [
 name = "hub-runner-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui-kit",
  "hub-app",
  "hub-browser",
@@ -9159,6 +9163,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -9219,6 +9224,7 @@ dependencies = [
  "hub-home",
  "hub-homes",
  "hub-icons",
+ "hub-libraries",
  "hub-live",
  "hub-notice",
  "hub-plugins",
@@ -9351,6 +9357,7 @@ dependencies = [
  "hub-index",
  "hub-internet",
  "hub-keeper",
+ "hub-libraries",
  "hub-licenses",
  "hub-line",
  "hub-live",
