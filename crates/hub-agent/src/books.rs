@@ -542,6 +542,13 @@ impl Books {
         talk(&self.pool, id).await
     }
 
+    /// Whether what the AI does there now is an answer to a person, and not to something else that happened.
+    pub async fn was_asked_by_a_person(&self, talk: Uuid) -> Result<bool> {
+        let query = "select kind = 'person' and body->>'pressed' is null from entries
+                     where conversation_id = $1 and kind in ('person', 'notice') order by id desc limit 1";
+        Ok(sqlx::query_scalar(query).bind(talk).fetch_optional(&self.pool).await?.unwrap_or(false))
+    }
+
     /// Everything about a conversation as it was at one moment. Reading one part after the other could catch it
     /// between two steps, looking finished when it has not even started.
     pub async fn look_at(&self, id: Uuid) -> Result<Option<Look>> {

@@ -180,7 +180,7 @@ pub use parts::{
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, emoji_face, home_sign, together};
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
@@ -213,7 +213,7 @@ pub use window::{
     see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
-pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_face, set_window_icon};
+pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_emoji, set_window_face, set_window_icon};
 pub use writing::{SendButton, Sends, writing_bar, writing_field, writing_height, writing_line, writing_tool};
 
 use gpui_kit::App;

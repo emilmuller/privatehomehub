@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use hub_index::{Audience, Key, Thing};
 use hub_protocol::{
     self as protocol,
-    wiki::{AppliesTo, WikiCard, WikiCite, WikiEdit, WikiLine, WikiLink, WikiMention, WikiPage, WikiSource},
+    wiki::{AppliesTo, WikiCard, WikiCite, WikiLine, WikiLink, WikiMention, WikiPage, WikiSource},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp};
@@ -225,7 +225,7 @@ impl Source {
     }
 }
 
-fn short(text: &str) -> String {
+pub(crate) fn short(text: &str) -> String {
     const LONGEST: usize = 120;
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(LONGEST) {
@@ -536,37 +536,6 @@ impl Wiki {
              order by page, about desc, place, number"
         );
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(pages).fetch_all(&self.pool).await?)
-    }
-
-    /// What was done to a page, or to all of them, the last first.
-    pub async fn history(&self, page: Option<Uuid>, most: u32, sight: Sight) -> Result<Vec<WikiEdit>> {
-        type Row = (Uuid, String, i32, Option<Uuid>, String, String, SqlTimestamp, bool, Option<String>);
-        let rows: Vec<Row> = sqlx::query_as(
-            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null, p.moved_to
-             from edits e join pages p on p.id = e.page
-             where ($1::uuid is null or e.page = $1) and ($3 or not e.private)
-             order by e.at desc, e.version desc limit $2",
-        )
-        .bind(page)
-        .bind(i64::from(most))
-        .bind(sight == Sight::All)
-        .fetch_all(&self.pool)
-        .await?;
-        let edits = rows.into_iter().map(|(page, name, version, by, by_name, why, at, is_gone, moved_to)| {
-            let moved_to = moved_to.and_then(|to| to.parse().ok());
-            WikiEdit {
-                // Others see it now, so that is where to find it.
-                of: moved_to.unwrap_or_else(|| self.of()),
-                page,
-                name,
-                version: version as u32,
-                by: by.map(|_| by_name),
-                why,
-                at: at.to_jiff(),
-                is_gone: is_gone && moved_to.is_none(),
-            }
-        });
-        Ok(edits.collect())
     }
 }
 

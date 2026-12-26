@@ -15,7 +15,7 @@ use std::{
 use anyhow::{Context, ensure};
 use clap::{Parser, Subcommand};
 use hub_blobs::Key;
-use hub_release::{Download, Fingerprint, Package, Part, Release, ReleaseKey, Sealed, TARGET, Version};
+use hub_release::{Download, FROM, Fingerprint, Package, Part, Release, ReleaseKey, Sealed, TARGET, Version};
 use jiff::Timestamp;
 
 const RELEASE: &str = "release.json";
@@ -214,7 +214,12 @@ fn describe(folder: &Path, version: Version, news: &Path) -> anyhow::Result<()> 
         }
     }
     ensure!(!packages.is_empty(), "there are no packages in {}", folder.display());
-    let release = Release { version, made: Timestamp::now(), news, packages, extras };
+    let from = FROM.map(str::parse::<Version>).transpose()?;
+    ensure!(
+        from.as_ref().is_none_or(|from| *from < version),
+        "version {version} can't need itself or a later one first"
+    );
+    let release = Release { version, made: Timestamp::now(), from, news, packages, extras };
     fs::write(folder.join(UNSIGNED), serde_json::to_vec_pretty(&release)?)?;
     print(&release);
     Ok(())
@@ -251,6 +256,9 @@ fn downloads(release: &Release) -> impl Iterator<Item = &Download> {
 fn print(release: &Release) {
     println!("Version {} of {}", release.version, release.made);
     release.news.iter().for_each(|line| println!("  {line}"));
+    if let Some(from) = &release.from {
+        println!("  Hubs older than {from} install that version first");
+    }
     for Download { file, size, fingerprint } in downloads(release) {
         println!("{:>8.1} MB  {fingerprint}  {file}", *size as f64 / 1e6);
     }

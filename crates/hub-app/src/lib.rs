@@ -47,6 +47,7 @@ mod extras;
 mod faces;
 mod facts;
 mod find_who;
+mod groups;
 mod half_written;
 mod handed;
 mod in_use;
@@ -77,8 +78,8 @@ pub use access::{AccessChip, Fact, stands, you_and};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
-    Circles, audiences, faces, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_whom, things_for,
-    who_can_see,
+    Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
+    seen_by_whom, things_for, who_can_see,
 };
 pub use before_sharing::{Settled, before_sharing};
 pub use changed::{change_details, changed_things, told, turn_back};
@@ -89,10 +90,14 @@ pub use extras::{Awaited, For, awaited, on_awaited};
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use find_who::{AddWho, FindWho, Known, WhoPicked};
+pub use groups::{
+    GroupPicture, GroupPictures, GroupWays, OnMade, add_group, add_group_with, delete_group, edit_group, group_deeds,
+    group_face, group_sign, leave_group, open_group, remove_from_group, several_faces,
+};
 pub use half_written::{half_written, keep_half_written};
 pub use handed::{Handed, HandedKind, Handles, Openers, open_address};
 pub use hub_ui::Sign;
-pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
+pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longest_pause, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
 pub use live::{
     Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, on_live, show_live, shows_live,
@@ -101,8 +106,8 @@ pub use live::{
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
 pub use nudge::{
-    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
-    others_watch, reveals, take_back, tell_about, tells_about,
+    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, is_screen_locked, line, nudge,
+    nudge_all, nudges, others_watch, reveals, take_back, tell_about, tells_about,
 };
 pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
@@ -118,7 +123,7 @@ pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;
 pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
-pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, seen_by_option, visible_to};
+pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,

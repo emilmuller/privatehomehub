@@ -1528,6 +1528,56 @@ async fn it_does_what_people_write_into_the_wiki() {
     hub.running.stop().await.unwrap();
 }
 
+/// What somebody asks for in a chat applies from then on. Nothing else that the AI reads can bring that about, and neither
+/// can what they once said somewhere else.
+#[tokio::test]
+async fn what_somebody_asks_for_becomes_an_instruction() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let wish = |applies_to: &str| {
+        let input = json!({ "text": "Answer Emil in French", "quote": "answer in French", "applies_to": applies_to });
+        call("remember", input)
+    };
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        last if last.contains("Always answer in French") => wish("everything"),
+        last if last.contains("In my mail, answer in French") => wish("mail"),
+        last if last.contains("Hello") => wish("everything"),
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let last = || model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let tell = async |words: &str| {
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        until_idle(&ai, id).await;
+        last()
+    };
+    let all = async || emil.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap();
+
+    // There is no mail account, so nothing can be about mail.
+    let answer = tell("In my mail, answer in French").await;
+    assert!(answer.last().contains("It can apply to: everything"), "{}", answer.last());
+    // Not said in this conversation.
+    let answer = tell("Hello").await;
+    assert!(answer.last().contains("only be added when a person asks for it"), "{}", answer.last());
+    assert!(all().await.is_none());
+
+    let answer = tell("Always answer in French").await;
+    assert!(answer.last().contains("Remembered as "), "{}", answer.last());
+    let page = all().await.unwrap();
+    assert_eq!((page.lines.len(), page.lines[0].text.as_str()), (1, "Answer Emil in French"));
+    assert_eq!((page.sources[0].kind.as_str(), page.sources[0].by.as_deref()), ("memo", Some("Emil Müller")));
+    let first = tell("Thanks").await;
+    assert!(Seen::text(&first.messages()[0]).contains("Answer Emil in French"));
+    assert!(anna.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().is_none());
+
+    // If they take it back, the instruction goes as well.
+    emil.forget_wiki_memo(Audience::Private, page.sources[0].id).await.unwrap();
+    assert!(all().await.is_none());
+    hub.running.stop().await.unwrap();
+}
+
 /// Everything that comes with more tools is new to the provider, which charges the most for that. Prints what each group
 /// adds, which `cargo test -- --nocapture` shows.
 #[tokio::test]
@@ -2462,6 +2512,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
         people: vec![person("Emil"), person("Anna")],
         others: Vec::new(),
         is_whole_home: true,
+        group: None,
     };
     let agents = hub.running.agents();
     let said = vec![said_by_emil("The key to the shed is under the flower pot")];
@@ -2541,6 +2592,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         people: vec![member("Emil", false), member("Anna", false)],
         others: Vec::new(),
         is_whole_home: true,
+        group: None,
     };
     let grow = async |room: &Room, text: &str| {
         let said = vec![said_by_emil(text)];
@@ -2684,6 +2736,50 @@ impl OtherApp {
         let result = self.ask("tools/call", json!({ "name": name, "arguments": input })).await;
         (result["content"][0]["text"].as_str().unwrap().into(), result["isError"] == true)
     }
+}
+
+/// The app goes on by the clock when every window is closed. So that it is connected says nothing about who looks.
+#[tokio::test]
+async fn it_says_what_is_new_in_a_chat_unless_somebody_has_it_in_front_of_them() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let _model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("ask me") => call("ask_person", json!({ "question": "Red or blue?" })),
+        _ => say("Blue it is."),
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let mut events = Box::pin(ai.events());
+    next_event(&mut events, |event| *event == AiEvent::Reload).await;
+    let told = async || ai.notifications().await.unwrap().into_iter().map(|news| (news.text, news.conversation));
+    let asks = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+
+    ai.looks_at(Some(id)).await.unwrap();
+    ai.say(id, "Please ask me").await.unwrap();
+    until(&ai, id, "a question", asks).await;
+    assert_eq!(told().await.count(), 0, "it is in front of them");
+
+    ai.looks_at(None).await.unwrap();
+    ai.say(id, "Blue").await.unwrap();
+    until_idle(&ai, id).await;
+    next_event(&mut events, |event| matches!(event, AiEvent::Notification { .. })).await;
+    assert_eq!(told().await.collect::<Vec<_>>(), [("Blue it is.".to_owned(), Some(id))]);
+    ai.say(id, "And ask me again").await.unwrap();
+    next_event(&mut events, |event| matches!(event, AiEvent::Notification { .. })).await;
+    assert_eq!(told().await.next(), Some(("Red or blue?".to_owned(), Some(id))));
+
+    // An app that has lost the connection cannot take it back.
+    ai.looks_at(Some(id)).await.unwrap();
+    drop(events);
+    ai.say(id, "Red").await.unwrap();
+    for _ in 0..100 {
+        if told().await.count() == 3 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("nobody heard of the answer");
 }
 
 #[tokio::test]
@@ -5424,6 +5520,7 @@ async fn it_opens_photos_and_files_wherever_they_are() {
         people: vec![member("Emil", false), member("Kari", true)],
         others: Vec::new(),
         is_whole_home: false,
+        group: None,
     };
     let text = format!("Hubert, USE {}", json!({ "tool": "open", "with": { "what": [ids[0]] } }));
     hub.running.agents().hear(room, vec![said_by_emil(&text)], |_| {}).await.unwrap();
@@ -7376,6 +7473,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         people: vec![Member { name: "Emil".into(), person: Some(person), account: None, is_guest: false }],
         others: Vec::new(),
         is_whole_home: true,
+        group: None,
     };
     for tool in ["change_mail", "write_mail", "use_mailboxes", "send_mail"] {
         let with = json!({ "id": dinner.id, "what": "x", "action": "mail.drafts" });

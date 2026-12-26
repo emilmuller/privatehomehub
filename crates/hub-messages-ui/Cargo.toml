@@ -17,6 +17,7 @@ hub-calls-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
 hub-elements-ui.workspace = true
+hub-emoji.workspace = true
 hub-files-ui.workspace = true
 hub-map-ui.workspace = true
 hub-position.workspace = true

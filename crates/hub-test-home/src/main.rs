@@ -16,6 +16,7 @@ mod facts;
 mod family;
 mod files;
 mod friends;
+mod groups;
 mod guests;
 mod house;
 mod ideas;
@@ -230,6 +231,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     }
     pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
+    groups::plan_a_party(family, data).await?;
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
     files::tell_story(&family.bob, data).await?;

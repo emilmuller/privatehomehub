@@ -267,7 +267,8 @@ impl Index {
     fn audiences(&self, reader: &Reader) -> Vec<Audience> {
         let circles = self.0.circles.read().unwrap_or_else(PoisonError::into_inner);
         let theirs = reader.person.zip(circles.as_ref()).map(|(person, circles)| circles.of(person));
-        let theirs = theirs.into_iter().flatten().map(|circle| Audience::Own(circle.id));
+        let of_the_chat = reader.circle.zip(circles.as_ref()).and_then(|(circle, circles)| circles.get(circle));
+        let theirs = theirs.into_iter().flatten().chain(of_the_chat).map(|circle| Audience::Own(circle.id));
         reader.audiences().iter().copied().chain(theirs).collect()
     }
 
