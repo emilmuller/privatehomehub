@@ -4,7 +4,8 @@
 //! somebody sees at a moment, in which order and how large, and without one a few plain rules do. Nothing has a place of
 //! its own. People say what they always or never want to see there, see [`HomeWish`], and leave the rest to the hub.
 //!
-//! Anybody in the room can look at it, so nothing private is ever offered.
+//! Anybody in the room can look at it, so nothing private is ever offered. Notes on the wall are there because people
+//! write them for whoever comes by.
 
 use std::borrow::Cow;
 
@@ -36,6 +37,7 @@ impl HomeThing {
             HomeKind::Weather => "weather".into(),
             HomeKind::House => "house".into(),
             HomeKind::Photo => "photos".into(),
+            HomeKind::Wall => "posts".into(),
             HomeKind::Screen => format!("{SCREEN}{}", self.id).into(),
             _ => return None,
         })
@@ -46,7 +48,7 @@ impl HomeThing {
         if let Some(screen) = key.strip_prefix(SCREEN) {
             return Some(Self::new(HomeKind::Screen, screen));
         }
-        let kinds = [HomeKind::Upcoming, HomeKind::Weather, HomeKind::House, HomeKind::Photo];
+        let kinds = [HomeKind::Upcoming, HomeKind::Weather, HomeKind::House, HomeKind::Photo, HomeKind::Wall];
         kinds.into_iter().map(Self::from).find(|thing| thing.page().is_some_and(|page| page == key))
     }
 }
@@ -73,6 +75,8 @@ pub enum HomeKind {
     House,
     /// What a screen of the assistant says in a few words. The id is the one of the screen.
     Screen,
+    /// The notes on the wall.
+    Wall,
     /// One of the family's best photos.
     Photo,
     /// What they chose for behind everything else, see [`Background`](crate::background::Background).

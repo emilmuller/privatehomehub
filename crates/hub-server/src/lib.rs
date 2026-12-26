@@ -51,9 +51,10 @@ use hub_chat_ai::ChatAi;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
 use hub_facts::Facts;
+use hub_features::Features;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
-use hub_home::{Entry, Journal, PrivateHome, PrivateHomes};
+use hub_home::{Asking, Entry, Journal, PrivateHome, PrivateHomes};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
@@ -395,7 +396,7 @@ impl Hub {
             era,
             databases: databases.accounts.clone(),
             accounts: outside_accounts.clone(),
-            internet,
+            internet: internet.clone(),
             home: databases.home.clone(),
             files: files.clone(),
             papers: papers.clone(),
@@ -417,14 +418,30 @@ impl Hub {
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
-        let posts = Posts::open(
-            databases.posts.clone(),
-            databases.home.clone(),
-            homes.clone(),
-            files.clone(),
-            index.clone(),
-            live.clone(),
-        )
+        let posts = Posts::open(hub_posts::Setup {
+            pool: databases.posts.clone(),
+            home: databases.home.clone(),
+            homes: homes.clone(),
+            files: files.clone(),
+            index: index.clone(),
+            live: live.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
+            ask: Box::new({
+                let (agents, vault) = (agents.clone(), databases.vault.clone());
+                move |person, system, facts| {
+                    let (agents, vault) = (agents.clone(), vault.clone());
+                    Box::pin(async move {
+                        let owner = vault.owners().await.ok()?.into_iter().find(|(_, known)| *known == person)?;
+                        let occasion = Occasion::new(Some(owner.0), "wall", "Read a note on the wall")
+                            .because("To remove it automatically when it's over");
+                        agents.ask_briefly_for(owner, &occasion, system, facts).await
+                    })
+                }
+            }),
+        })
         .await?;
         index.add(Arc::new(files.clone()));
         index.add(Arc::new(posts.clone()));
@@ -507,12 +524,44 @@ impl Hub {
                 }
             }),
         });
+        let features = Features::new(hub_features::Setup {
+            home: databases.home.clone(),
+            private: databases.private_homes.clone(),
+            internet: internet.clone(),
+            journal: journal.clone(),
+            repository: match config.updates_from()? {
+                hub_release::Source::GitHub(project) => {
+                    Some(hub_features::Repository::new(project, config.issue_service.as_deref()))
+                }
+                _ => None,
+            },
+            version: this_version(&updates),
+            accounts: Box::new({
+                let vault = databases.vault.clone();
+                move || {
+                    let vault = vault.clone();
+                    Box::pin(async move { by_charge(&vault).await })
+                }
+            }),
+            ask: Box::new({
+                let agents = agents.clone();
+                move |who, system, question| {
+                    let agents = agents.clone();
+                    let occasion = Occasion::new(Some(who.user), "feature requests", "Compared feature requests");
+                    Box::pin(async move {
+                        agents.ask_briefly_for((who.user, who.person), &occasion, system, question).await
+                    })
+                }
+            }),
+        });
+        notices.add(features.clone());
         fronts.add(days.clone());
         fronts.add(notices.clone());
         fronts.add(weather.clone());
         fronts.add(plugins.clone());
         fronts.add(screens.clone());
         fronts.add(files.clone());
+        fronts.add(posts.clone());
         fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
@@ -548,6 +597,7 @@ impl Hub {
             connections,
             contacts: contacts.clone(),
             facts,
+            features: features.clone(),
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
@@ -665,6 +715,7 @@ impl Hub {
         jobs.keep("Posts", posts, Posts::work);
         jobs.keep("Photos", sources, Sources::work);
         jobs.keep("Updates", updates.clone(), Updates::work);
+        jobs.keep("Customize", features, Features::work);
         jobs.keep("Other homes", homes.clone(), Homes::work);
         jobs.keep("Search", (index.clone(), audiences, live.clone()), |(index, audiences, live)| {
             index.work(audiences, live)
@@ -750,6 +801,26 @@ impl Hub {
         self.databases.close().await?;
         served.context("the web server stopped with an error")
     }
+}
+
+/// What this program can do is in the release notes. Who builds it from source has none, but the program has an age.
+fn this_version(updates: &Updates) -> hub_features::Version {
+    let name = hub_release::VERSION.into();
+    let release = updates.this();
+    let built = || std::env::current_exe()?.metadata()?.modified();
+    let made = match &release {
+        Some(release) => Some(release.made),
+        None => built().ok().and_then(|at| at.try_into().ok()),
+    };
+    hub_features::Version { name, made, news: release.map(|release| release.news).unwrap_or_default() }
+}
+
+/// Everybody with an account, those who take care of the hub first.
+async fn by_charge(vault: &Vault) -> anyhow::Result<Vec<Asking>> {
+    let in_charge = vault.in_charge().await?;
+    let mut all = vault.owners().await?;
+    all.sort_by_key(|one| !in_charge.contains(one));
+    Ok(all.into_iter().map(|(user, person)| Asking { user, person }).collect())
 }
 
 /// The model that reads letters is the one of the AI chat, but it gets none of its tools.

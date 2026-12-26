@@ -76,8 +76,8 @@ use hub_protocol::{
     Destination, Era,
     ai::{AiChoice, Schedule},
     mail::{
-        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindThreads, MAIL, MailAccess,
-        MailFile, Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
+        AboutAddress, Away, Change, ChangeThreads, Counts, Did, Erase, Erased, FindThreads, MAIL, MailAccess, MailFile,
+        Mailbox, MailboxDetails, MailboxState, Party, Rule, Thread, Threads, is_address,
     },
     notices::{Thing, ThingKind},
     papers::Paper,

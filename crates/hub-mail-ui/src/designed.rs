@@ -691,8 +691,7 @@ impl Render for Designed {
             .on_key_down(cx.listener(Self::on_key))
             .children(waiting)
             .child(page.size_full());
-        let frame =
-            div().when(is_sheet, |this| this.rounded(RADIUS).border_1().border_color(c.card_border)).child(sheet);
+        let frame = div().when(is_sheet, |this| this.rounded(RADIUS).border_1().border_color(c.edge)).child(sheet);
         div().w_full().children(hidden).child(frame)
     }
 }

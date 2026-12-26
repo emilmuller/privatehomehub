@@ -22,7 +22,7 @@ use hub_protocol::sky::{SkyScene, SkyTarget};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 pub use lens::Lens;
 pub use stars::*;
-pub use words::{compass, sentence, where_to_look};
+pub use words::{compass, where_to_look};
 
 /// Somewhere on Earth, in degrees north and east, with the clocks people have there.
 #[derive(Debug, Clone)]

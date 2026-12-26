@@ -25,7 +25,7 @@ use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
 
-pub use self::judge::{Form, Judge, Judging, Look, Shown, Verdict};
+pub use self::judge::{FREELY, Form, Judge, Judging, Look, Shown, Verdict};
 use self::{
     judge::{Asking, Said},
     occasions::{Occasion, Shot},
@@ -130,13 +130,15 @@ impl Files {
             }
             let mut asking = self.asking(audience, owner).await?;
             self.make_albums(audience, owner, &mut asking).await?;
-            if let Some(asking) = &mut asking {
-                self.show_albums(audience, owner, asking).await?;
-                self.show_doubtful(asking).await?;
-                // What has arrived since goes first.
-                if asking.is_tired() {
-                    self.0.new_order.notify_one();
-                }
+            let Some(asking) = &mut asking else {
+                self.now_waiting(audience, None).await?;
+                continue;
+            };
+            self.show_albums(audience, owner, asking).await?;
+            self.show_doubtful(asking).await?;
+            // What has arrived since goes first.
+            if asking.is_tired() {
+                self.0.new_order.notify_one();
             }
         }
         Ok(())
@@ -461,8 +463,8 @@ impl Files {
         };
         // Without the AI, only what has many photos gets an album.
         let sure = |name: Option<String>| name.filter(|_| occasions::is_large(items.len()));
-        // Another one may be able to look at them.
-        let mut in_doubt = asking.is_some_and(|asking| !asking.sees);
+        // Somebody may allow it later, or choose one that can look at them.
+        let mut in_doubt = asking.is_none_or(|asking| !asking.sees);
         let (name, cover) = match said {
             Some(Said::Is((form, cover))) => {
                 let better = good_name(&form.name).filter(|_| form.worth_an_album);

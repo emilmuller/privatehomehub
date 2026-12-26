@@ -169,8 +169,8 @@ impl Thread {
             return Ok(Next::Again);
         }
         if !is_my_turn {
-            if claims::is_untrue(&self.account, &talk, self.path()).await {
-                let remark = Body::Notice { text: show::nothing_changed(), note: String::new() };
+            if let Some(text) = claims::remark(&self.account, &talk, self.path()).await {
+                let remark = Body::Notice { text, note: String::new() };
                 self.append(&talk, vec![remark], async |_| Ok(())).await?;
                 return Ok(Next::Again);
             }
@@ -1131,11 +1131,8 @@ impl Thread {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
         };
-        // Whoever steps in has to be able to read it as well.
-        let line = self.account.line(&work.talk.shown).await?;
-        let room = line.iter().map(|one| context::room(&one.model) * 3 / 4).min();
-        let longest = room.map_or(LONGEST_RESULT, |room| LONGEST_RESULT.min(room));
-        let cut = tools::cut(&output, longest);
+        let longest = self.tool(work, call).map_or(LONGEST_RESULT, |tool| tool.longest());
+        let cut = tools::cut(&output, work.room(longest).await?);
         if cut != output {
             // People can still read all of it.
             let whole = hidden::text(&output);

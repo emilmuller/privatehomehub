@@ -75,6 +75,7 @@ One thing has one name, everywhere.
 | Share location | Where you are |
 | Auto-organize | What it does by itself with photos |
 | Name of a list with nothing in it: "No events", "No results" | Nothing here yet, Nothing found |
+| Wall; Note, New note, Note history | Fridge, Board, Sticky; Take down, Hang up |
 | Reset, Clear, Dismiss, Skip, Discard | As it was, Choose nothing, Take it off my list, Leave it out, Throw away |
 | someone, everyone, anyone | somebody, everybody, anybody |
 | Something went wrong | That did not work |
@@ -82,6 +83,10 @@ One thing has one name, everywhere.
 | Loading, Sending, Uploading ... | On its way |
 
 Pages and settings are called: Home, Assistant, Calendar, Messages, Mail, Photos, Files, Posts, People, Map, Weather, Wiki, Smart home and Other homes; under Settings the groups You, This computer, AI and Your hub, with Appearance, Customize, Sign-in and security, Accounts, Notifications, File Explorer, Your home (with remote access), AI models, Plugins, Connected apps, Storage and backup (with the restore points), Import, Export and Updates.
+
+## Lists, times and amounts
+
+Never put these together yourself. `hub-words` has them for the hub and all apps, and `hub_app::words` has them for the screens, on the clock of the computer: `listed` ("Alice, Bob and Leo"), `capital`, `count`, `many` ("3 photos"), `size`, `length`, `ago`, `at`, `until`, `time`, `short_time` and `day_name`. A time written with `%H:%M` is wrong for everyone whose clock counts to 12. What an error says is `Error::explain` in `hub-client`.
 
 ## The assistant
 

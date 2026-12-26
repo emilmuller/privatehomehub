@@ -176,7 +176,7 @@ pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, main_row, on_photo, over_photo};
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene};
-pub use page::{PAGE_EDGE, PAGE_WIDTH, heading, note_width, page, page_column, row};
+pub use page::{PAGE_EDGE, PAGE_WIDTH, heading, note_width, offer, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
     Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, fold_arrow, front, head,
