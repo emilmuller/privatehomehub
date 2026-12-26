@@ -22,3 +22,4 @@
 20:26:24 did 19-hansens.ps1: 0 after 10 s
 20:26:50 did 20-hansens.ps1: 0 after 10 s
 20:27:39 did 21-request.ps1: 0 after 5 s
+20:57:56 did 22-build.sh: 0 after 1815 s
