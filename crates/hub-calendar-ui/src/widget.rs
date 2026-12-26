@@ -1,8 +1,8 @@
-//! The next events as a widget on the desktop. Anybody who walks by can read it, so of what is private it says when that
-//! is, but not what, as Home does.
+//! The widget with the next events. Anybody who walks by can read it, so of what is private it says when that is, but not
+//! what.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, Pixels, SharedString, Size, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, Pixels, Role, SharedString, Size, Window, div, px};
 use hub_app::go_to;
 use hub_ui::{
     ActiveStyle, HomeTile, StyledText, TILE_ROW, high, large_number, tile_more, tile_name, tile_number, wide,
@@ -10,13 +10,16 @@ use hub_ui::{
 use hub_views::calendar::ahead::{Day, Known, ahead, by_day, coming, date};
 use jiff::{ZonedDateTime, civil::Date};
 
-use crate::{CALENDAR, layout, on_home::event, page::show_day, person::Everybody, words};
+use crate::{CALENDAR, layout, page::show_day, person::Everybody, rows::event, words};
 
 /// With this much room, the date has a column of its own beside the events.
 const BESIDE: Pixels = px(240.);
 /// With this much, the next days are there as well.
 const DAYS: Pixels = px(240.);
-/// How wide that column is, for [`wide`].
+/// How wide each of several days beside each other is at least, and how many there are at most.
+const DAY: Pixels = px(200.);
+const MOST_DAYS: usize = 3;
+/// How wide the column with the date is, for [`wide`].
 const DATE: f32 = 84.;
 /// How high the date is above the events of several days, for [`high`].
 const HEAD: f32 = 46.;
@@ -61,7 +64,7 @@ fn whole_date(today: Date, cx: &App) -> Div {
 
 /// The next event, below the date. What comes after it today is only counted.
 fn next(known: &Known, now: &ZonedDateTime, inside: Pixels, cx: &App) -> Div {
-    let ahead = ahead(known, now, false);
+    let ahead = ahead(known, now);
     let found = coming(known, &ahead, now, 1);
     let bottom = div().flex().flex_col().flex_1().min_h_0().justify_end();
     let Some(first) = found.into_iter().next() else { return bottom.child(nothing(cx)) };
@@ -87,16 +90,25 @@ fn beside(known: &Known, now: &ZonedDateTime, room: Size<Pixels>, cx: &App) -> D
     const APART: Pixels = px(12.);
     let around = HomeTile::around();
     let most = ((room.height - around.height + px(1.)) / high(TILE_ROW)).floor().max(1.) as usize;
-    let ahead = ahead(known, now, false);
+    let ahead = ahead(known, now);
     let found = coming(known, &ahead, now, most);
     let today = now.date();
     let shown = found.iter().filter(|found| date(&found.occurrence, now) == today).count();
     let others = ahead.iter().filter(|it| date(it, now) == today && !layout::is_bar(it)).count();
     let more = tile_more(others.saturating_sub(shown)).filter(|_| shown == most);
     let more = more.map(|more| div().text_caption(&cx.style()).child(more));
-    let left = day_and_number(today, cx).w(wide(DATE)).child(div().flex_1()).children(more);
-    let is_empty = found.is_empty();
+    let left = day_and_number(today, cx).w(wide(DATE)).child(div().flex_1());
     let across = room.width - around.width - wide(DATE) - APART;
+    let count = ((across / DAY).floor() as usize).min(MOST_DAYS);
+    let days = by_day(known, &ahead, now);
+    if count > 1 && days.len() > 1 {
+        let rows = HomeTile::rows(room);
+        let days = days.into_iter().take(count).map(|day| column(day, rows, now, cx));
+        let days = div().flex().flex_1().min_w_0().gap(px(24.)).children(days.collect::<Vec<_>>());
+        return div().flex().flex_1().min_h_0().gap(APART).child(left).child(days);
+    }
+    let left = left.children(more);
+    let is_empty = found.is_empty();
     let rows = found.into_iter().enumerate().map(|(index, found)| {
         let day = date(&found.occurrence, now);
         event(index, found, across, (day != today).then_some(day), now, cx)
@@ -106,9 +118,28 @@ fn beside(known: &Known, now: &ZonedDateTime, room: Size<Pixels>, cx: &App) -> D
     div().flex().flex_1().min_h_0().gap(APART).child(left).child(rows)
 }
 
+/// One of several days beside each other.
+fn column(Day { date, found }: Day, most: usize, now: &ZonedDateTime, cx: &App) -> Div {
+    let name = words::day(date, now.date());
+    let head = tile_name(name.clone(), tile_more(found.len().saturating_sub(most)), cx)
+        .id(SharedString::from(format!("day-{date}")))
+        .role(Role::Button)
+        .aria_label(name)
+        .hover(|this| this.text_color(cx.style().colors.text))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            show_day(date, cx);
+        });
+    let rows = found.into_iter().take(most).enumerate().map(|(index, found)| {
+        let row = event(index, found, px(0.), None, now, cx);
+        div().id(SharedString::from(format!("of-{date}-{index}"))).child(row)
+    });
+    div().flex().flex_col().flex_1().min_w_0().child(head).children(rows.collect::<Vec<_>>())
+}
+
 /// The next days that have something on, one below the other, in this much room.
 fn days(known: &Known, now: &ZonedDateTime, high_left: Pixels, inside: Pixels, cx: &App) -> Vec<AnyElement> {
-    let all = by_day(known, &ahead(known, now, false), now);
+    let all = by_day(known, &ahead(known, now), now);
     if all.is_empty() {
         return vec![nothing(cx).pt(px(8.)).into_any_element()];
     }

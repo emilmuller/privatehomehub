@@ -1,6 +1,6 @@
-//! How a photo lies in a window, and what makes the words in the title bar easy to read on it.
+//! How a photo lies in a window, and what makes words easy to read that lie right on it, such as those in the title bar.
 
-use gpui_kit::{Hsla, RenderImage, Rgba};
+use gpui_kit::{Bounds, Hsla, Pixels, RenderImage, Rgba, point, px, size};
 
 /// Blue, green and red, from 0 to 255, as pictures hold them.
 type Pixel = [f32; 3];
@@ -40,10 +40,16 @@ impl Lie {
 /// How far down the words in the title bar reach.
 pub const TITLE_BAR: f32 = 40.;
 
+/// What the title bar needs.
+pub fn shade_title(picture: &RenderImage, lie: Lie) -> Hsla {
+    let title = size(px(lie.width), px(TITLE_BAR.min(lie.height)));
+    shade(picture, lie, Bounds::new(point(px(0.), px(0.)), title))
+}
+
 /// A darker color of the picture itself, because black looks like smoke in front of a bright sky. It covers as much as
-/// the brightest places behind the title bar need, such as sky between leaves, because words are lost there first.
-pub fn shade(picture: &RenderImage, lie: Lie) -> Hsla {
-    shade_over(&behind_title(picture, lie))
+/// the brightest places behind the words need, such as sky between leaves, because words are lost there first.
+pub fn shade(picture: &RenderImage, lie: Lie, words: Bounds<Pixels>) -> Hsla {
+    shade_over(&behind(picture, lie, words))
 }
 
 fn shade_over(behind: &[Pixel]) -> Hsla {
@@ -58,10 +64,11 @@ fn shade_over(behind: &[Pixel]) -> Hsla {
     solid(color.map(|part| part * darker)).opacity(covers.clamp(0.14, 1.))
 }
 
-/// What of the picture lies behind the title bar, small.
-fn behind_title(picture: &RenderImage, lie: Lie) -> Vec<Pixel> {
-    const WIDE: usize = 160;
-    const HIGH: usize = 8;
+/// What of the picture lies behind these words, small.
+fn behind(picture: &RenderImage, lie: Lie, words: Bounds<Pixels>) -> Vec<Pixel> {
+    let (left_of_words, above_words) = (words.origin.x.as_f32(), words.origin.y.as_f32());
+    let (width, height) = (words.size.width.as_f32(), words.size.height.as_f32());
+    let (columns, rows) = ((width / 6.).clamp(8., 160.) as usize, (height / 5.).clamp(3., 8.) as usize);
     /// Each of them is the average of a few places, so that a single bright leaf doesn't count for all around it.
     const PLACES: usize = 4;
     let size = picture.size(0);
@@ -74,8 +81,8 @@ fn behind_title(picture: &RenderImage, lie: Lie) -> Vec<Pixel> {
             let part = |at: usize, step: usize, whole: usize, length: f32| {
                 (at as f32 + (step as f32 + 0.5) / PLACES as f32) / whole as f32 * length
             };
-            let across = part(at % WIDE, i % PLACES, WIDE, lie.width);
-            let down = part(at / WIDE, i / PLACES, HIGH, TITLE_BAR.min(lie.height));
+            let across = left_of_words + part(at % columns, i % PLACES, columns, width);
+            let down = above_words + part(at / columns, i / PLACES, rows, height);
             let column = ((left + across) / zoom).clamp(0., wide - 1.) as usize;
             let row = ((top + down) / zoom).clamp(0., high - 1.) as usize;
             let at = (row * wide as usize + column) * 4;
@@ -83,7 +90,7 @@ fn behind_title(picture: &RenderImage, lie: Lie) -> Vec<Pixel> {
         }
         sum.map(|sum| sum / (PLACES * PLACES) as f32)
     };
-    (0..WIDE * HIGH).map(pixel).collect()
+    (0..columns * rows).map(pixel).collect()
 }
 
 fn average(pixels: &[Pixel]) -> Pixel {
@@ -122,7 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn the_title_bar_reads_well_on_every_sky() {
+    fn words_read_well_on_every_sky() {
         let line = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
         for sky in [[255.; 3], [235., 200., 190.], [200., 220., 255.], [128.; 3], [0.; 3]] {
             let shade = shade_over(&[sky; 160]);

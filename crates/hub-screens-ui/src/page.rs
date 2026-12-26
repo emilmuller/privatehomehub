@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, OnDesktop, ToShare, can_have_widgets, hide_shared, is_on_desktop, seen_by, seen_by_icon, share,
-    show_on_desktop,
+    AccessChip, OnDesktop, ToShare, hide_shared, is_on_desktop, seen_by, seen_by_icon, share, show_on_desktop,
+    show_on_desktop_words,
 };
 use hub_client::protocol::{
     homes::SCREENS,
@@ -48,10 +48,8 @@ impl ScreenPage {
             _ => id,
         };
         let screens = Screens::all(cx);
-        if can_have_widgets(cx) {
-            // They are for the menu, which has no time to ask.
-            Brought::all(cx);
-        }
+        // They are for the menu, which has no time to ask.
+        Brought::all(cx);
         cx.observe(&screens, |this, screens, cx| {
             this.go_to_wanted(&screens, cx);
             if let Some(screen) = screens.read(cx).get(this.screen.id)
@@ -83,11 +81,8 @@ impl ScreenPage {
         true
     }
 
-    /// What of this page can be on the desktop, as it is now.
+    /// What of this page can be on the desktop or on Home, as it is now.
     fn on_desktop(&self, cx: &mut App) -> Option<OnDesktop> {
-        if !can_have_widgets(cx) {
-            return None;
-        }
         let brought = Brought::all(cx).read(cx);
         let state = self.shown().read(cx).state();
         if let Some(widget) = brought.like(&self.screen, self.seen, state) {
@@ -190,7 +185,7 @@ impl ScreenPage {
         }
         if let Some(what) = self.on_desktop(cx) {
             let is_there = is_on_desktop(&what, cx);
-            let show = Picked::from("Show on desktop").icon(Icon::Named("computer")).chosen(is_there);
+            let show = Picked::from(show_on_desktop_words(cx)).icon(Icon::Named("computer")).chosen(is_there);
             all.insert(0, (show, Act::Desktop(what, !is_there)));
         }
         let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();
