@@ -3,7 +3,8 @@
 Installs Private Home Hub for the current Windows user from this folder, or updates it. No administrator needed.
 
 .DESCRIPTION
-For whoever builds the programs themselves. Everybody else opens PrivateHomeHubSetup.exe.
+For whoever builds the programs themselves. Everybody else opens PrivateHomeHubSetup.exe. A hub from there has an account
+of its own. This one runs in yours, so every program that you start can read its data.
 
 Builds the app and the hub, and lets both put themselves into %LOCALAPPDATA%\Programs\PrivateHomeHub. The app is in the
 Start menu then, and the hub starts whenever you sign in to Windows. An update leaves that the way it is set in the app.
@@ -43,7 +44,7 @@ try { Invoke-Program 'cargo' (@('build', '--release') + ($names | ForEach-Object
 finally { Pop-Location }
 
 if (-not $AppOnly) {
-    $install = @('install')
+    $install = @('install', '--user')
     if ($NoAutomaticStart) { $install += '--no-automatic-start' }
     Invoke-Program (Join-Path $built 'homehub-server.exe') $install
 }

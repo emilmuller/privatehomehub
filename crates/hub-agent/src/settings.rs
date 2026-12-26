@@ -32,6 +32,8 @@ pub struct Wishes {
     /// For everything without a choice of its own. When it runs at home, their small jobs stay there as well.
     pub model: Option<String>,
     pub uses: BTreeMap<AiUse, String>,
+    /// How hard whoever it is thinks about what they say. What the owner has set for each model when empty.
+    pub effort: Option<AiEffort>,
     /// Who they are, so that the home knows what it pays for them. Not for what is done for several people.
     pub person: Option<Uuid>,
     /// The models that they pay for themselves.
@@ -250,7 +252,10 @@ impl Settings {
                 with_effort(Effort::Medium, line.collect())
             }
             what if what.is_small() => with_effort(Effort::Low, line),
-            _ => line,
+            _ => match wishes.effort {
+                Some(wished) => with_effort(effort(wished), line),
+                None => line,
+            },
         };
         (line, by)
     }
@@ -340,18 +345,32 @@ fn with_effort(effort: Effort, line: Vec<Candidate>) -> Vec<Candidate> {
     line.into_iter().map(|one| Candidate { model: Model { effort, ..one.model }, ..one }).collect()
 }
 
+fn effort(effort: AiEffort) -> Effort {
+    match effort {
+        AiEffort::Low => Effort::Low,
+        AiEffort::Medium => Effort::Medium,
+        AiEffort::High => Effort::High,
+        AiEffort::Highest => Effort::XHigh,
+    }
+}
+
+/// How hard a model thinks, in the words that people choose from.
+pub fn effort_of(model: &Model) -> AiEffort {
+    match model.effort {
+        Effort::Low => AiEffort::Low,
+        Effort::Medium => AiEffort::Medium,
+        Effort::High => AiEffort::High,
+        Effort::XHigh => AiEffort::Highest,
+    }
+}
+
 fn resolve(provider: &AiProvider, model: &AiModel) -> Model {
     Model {
         endpoint: endpoint(provider),
         name: model.model.clone(),
         context_window: model.context_window,
         max_output: model.max_output,
-        effort: match model.effort {
-            AiEffort::Low => Effort::Low,
-            AiEffort::Medium => Effort::Medium,
-            AiEffort::High => Effort::High,
-            AiEffort::Highest => Effort::XHigh,
-        },
+        effort: effort(model.effort),
         web_search: model.web_search,
         price: model.price.map(|price| Price { input: price.input, cached: price.cached, output: price.output }),
     }
