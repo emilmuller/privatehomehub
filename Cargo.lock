@@ -7524,6 +7524,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-conformance"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "futures",
+ "hub-bridge",
+ "hub-protocol",
+ "hub-tls",
+ "serde_json",
+ "tokio",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "hub-contacts"
 version = "0.1.0"
 dependencies = [
@@ -8057,6 +8074,7 @@ dependencies = [
  "futures",
  "hub-autostart",
  "hub-client",
+ "hub-conformance",
  "hub-licenses",
  "hub-local",
  "hub-postgres",
@@ -9225,6 +9243,7 @@ dependencies = [
  "hub-changes",
  "hub-chat-ai",
  "hub-client",
+ "hub-conformance",
  "hub-contacts",
  "hub-crypto",
  "hub-day",

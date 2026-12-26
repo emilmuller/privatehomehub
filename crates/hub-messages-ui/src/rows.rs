@@ -396,8 +396,6 @@ mod tests {
             group: None,
             guest_of: None,
             emblem: Emblem::Members,
-            group: None,
-            guest_of: None,
             members: vec![member(1), member(0)],
             homes: vec![],
             link: None,

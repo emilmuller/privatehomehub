@@ -569,6 +569,10 @@ impl Hub {
             about,
         };
         let (between_homes, about_this_hub) = app::between_homes(&app);
+        let between_homes = match config.between_homes {
+            Some(put_in_front) => put_in_front(between_homes),
+            None => between_homes,
+        };
         let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);
         let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });

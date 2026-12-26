@@ -298,7 +298,8 @@ async fn posts_for_friends() {
     kari.end_home(our_home).await.unwrap();
     until("nothing left", || async { kari.posts(20).await.unwrap().posts.is_empty().then_some(()) }).await;
     until("nobody else", || async { emil.one_post(post.id).await.unwrap().homes.is_empty().then_some(()) }).await;
-    for hub in [hub, other, third] {
+    for hub in [hub, third] {
         hub.running.stop().await.unwrap();
     }
+    other.stop().await;
 }

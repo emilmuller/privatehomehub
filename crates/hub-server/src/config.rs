@@ -4,6 +4,7 @@ use std::{
 };
 
 use anyhow::Context;
+use axum::Router;
 use hub_homes::{HowFar, Relays};
 use hub_messages::{ForGuests, RELAYS, SERVERS};
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
@@ -126,6 +127,10 @@ pub struct Config {
     /// layers, on a web server that can send parts of it.
     #[arg(long, env = "HOMEHUB_MAP", global = true, hide = true, value_name = "URL")]
     pub map: Option<String>,
+
+    /// Goes in front of everything that other homes ask for. Tests let the two homes sound like newer versions with it.
+    #[arg(skip)]
+    pub between_homes: Option<fn(Router) -> Router>,
 }
 
 impl Config {
@@ -188,6 +193,7 @@ impl Config {
             sign_in_service,
             mail_service,
             map,
+            between_homes: _,
         } = self;
         if database_url.is_some() {
             return Ok(None);

@@ -256,3 +256,21 @@ async fn no_news_gets_lost_between_homes() {
     assert_eq!(looks.load(Ordering::SeqCst), 4);
     tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
 }
+
+/// What this checks is written down in `docs/between-homes.md`. Whoever has changed the hub can check a running one with
+/// `cargo run -p hub-conformance`.
+#[tokio::test(flavor = "multi_thread")]
+async fn this_hub_follows_the_rules_between_homes() {
+    let hub = TestHub::start_with(|config| config.between_homes = None).await;
+    let emil = owner(&hub).await;
+    let invitation = emil.invite_home(vec![]).await.unwrap();
+    let rules = hub_conformance::check(&invitation.link.parse().unwrap()).await.unwrap();
+    let broken: Vec<_> = rules.iter().filter(|rule| rule.problem.is_some()).collect();
+    assert!(broken.is_empty(), "{broken:#?}");
+    assert_eq!(rules.len(), 14);
+    let home = sees(&emil, "that it is over", |homes| {
+        only(homes).filter(|home| matches!(home.state, HomeState::Ended { .. })).cloned()
+    });
+    assert_eq!(home.await.name, "Conformance check");
+    hub.running.stop().await.unwrap();
+}

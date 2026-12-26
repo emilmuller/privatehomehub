@@ -5,7 +5,7 @@
 //! in each of them by itself.
 
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     design::Node,
@@ -16,8 +16,9 @@ use crate::{
 impl Look {
     /// Reads a page of which some may be unknown here, and says whether that was all of it.
     pub fn known(mut value: Value) -> Result<(Self, bool), serde_json::Error> {
+        let has_empty = leave_empty_out(&mut value);
         if let Ok(look) = Self::deserialize(&value) {
-            let is_whole = !has_unknown(&value);
+            let is_whole = !has_empty && !has_unknown(&value);
             return Ok((look, is_whole));
         }
         mend_parts(value.get_mut("parts"));
@@ -48,6 +49,30 @@ fn has_unknown(value: &Value) -> bool {
             let is_unknown = fields.get("part").is_some_and(Value::is_string)
                 && matches!(Part::deserialize(value), Ok(Part::Unknown));
             is_unknown || ["parts", "inside", "part"].iter().any(|name| fields.get(*name).is_some_and(has_unknown))
+        }
+        _ => false,
+    }
+}
+
+/// Takes out the lines of lists in which nothing is known here. They would be empty. Says whether there was one.
+fn leave_empty_out(value: &mut Value) -> bool {
+    /// How a page gets to its lists.
+    const WAYS: [&str; 5] = ["parts", "inside", "part", "columns", "items"];
+    let is_empty =
+        |item: &Value| item != &json!({}) && Item::deserialize(item).is_ok_and(|item| item == Item::default());
+    match value {
+        Value::Array(all) => all.iter_mut().map(leave_empty_out).fold(false, |some, one| some | one),
+        Value::Object(fields) => {
+            let mut some = false;
+            if let Some(Value::Array(items)) = fields.get_mut("items") {
+                let before = items.len();
+                items.retain(|item| !is_empty(item));
+                some = items.len() < before;
+            }
+            for name in WAYS {
+                some |= fields.get_mut(name).is_some_and(leave_empty_out);
+            }
+            some
         }
         _ => false,
     }
@@ -128,8 +153,6 @@ fn mend_field<T: DeserializeOwned>(part: &mut Value, name: &str) {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]
@@ -178,5 +201,17 @@ mod tests {
         let unknown = json!({ "parts": [{ "part": "row", "parts": [{ "part": "hologram" }] }] });
         assert!(!Look::known(unknown).unwrap().1);
         assert!(Look::known(json!("a page")).is_err());
+    }
+
+    #[test]
+    fn nothing_known_is_no_empty_line() {
+        let list = json!({ "part": "list", "items": [{ "title": "Milk" }, { "io.github.anna.scan": "4006381" }] });
+        let board = json!({ "part": "board", "columns": [{ "title": "Now", "items": [{ "scan": 1 }] }] });
+        let (look, is_whole) = Look::known(json!({ "parts": [list, { "part": "card", "parts": [board] }] })).unwrap();
+        assert!(!is_whole);
+        let [Part::List { items, .. }, Part::Card { parts, .. }] = &look.parts[..] else { panic!("{look:?}") };
+        assert_eq!((items.len(), items[0].title.as_str()), (1, "Milk"));
+        assert!(matches!(&parts[..], [Part::Board { columns }] if columns[0].items.is_empty()));
+        assert!(Look::known(json!({ "parts": [{ "part": "list", "items": [{ "title": "Milk" }] }] })).unwrap().1);
     }
 }

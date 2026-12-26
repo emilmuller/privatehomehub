@@ -349,8 +349,9 @@ impl Homes {
         self.0.known.read().unwrap_or_else(PoisonError::into_inner).values().map(|known| known.home.clone()).collect()
     }
 
-    /// Whether the hub of this home says that it has a [`hub_protocol::homes::Feature`]. If it does not, there is no use in asking it for
-    /// anything of that, or in sending it. It hears of a hub that has more by now with [`HomeNews::Came`].
+    /// Whether the hub of this home says that it has a [`Feature`](hub_protocol::homes::Feature). If it does not, there is
+    /// no use in asking it for anything of that, or in sending it. What it has can be more the next time it comes
+    /// ([`HomeNews::Came`]).
     pub fn knows(&self, home: Uuid, feature: &str) -> bool {
         let homes = self.0.known.read().unwrap_or_else(PoisonError::into_inner);
         homes.values().any(|known| known.home.id == home && known.about.has(feature))
