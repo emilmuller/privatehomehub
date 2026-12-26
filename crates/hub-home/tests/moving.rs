@@ -123,5 +123,15 @@ async fn what_the_ai_made_moves_with_everything_in_it() {
     .await;
     assert_eq!(there, [r#"{"name": "Momo", "notes": 3, "shelf": null, "stars": 5}"#]);
     assert_eq!(all(&own, names).await, [r#"{"name": "Heidi"}"#, r#"{"name": "The shop"}"#]);
+
+    // Each of them changes what the hub noted down about the last changes. Whoever comes too late for that begins again.
+    let several = [21, 22, 23].map(Uuid::from_u128);
+    for id in several {
+        run(&own, &format!("insert into entities (id, kind, name) values ('{id}', 'pub', 'A pub')")).await;
+    }
+    let several = several.map(|id| Moving { rows: vec![("entities", "id", id)], ..Moving::default() });
+    let moved = several.iter().map(|one| move_between(&own, &family, &family, one));
+    futures::future::try_join_all(moved).await.unwrap();
+    assert_eq!(all(&family, "select from entities where kind = 'pub'").await.len(), 3);
     engine.stop().await.unwrap();
 }
