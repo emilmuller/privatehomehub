@@ -26,6 +26,7 @@ use hub_client::{
         Audience,
         homes::WIKI,
         search::Named,
+        skills::INCLUDED,
         wiki::{AppliesTo, SaveWikiPage, WikiEdit, WikiLine, WikiPage, WikiSource},
         wiki_data::{Shows, live_values},
     },
@@ -927,8 +928,11 @@ impl Reading {
         let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Assistant };
         let origin = page.origin.as_ref().map(|origin| {
             let version = Some(&origin.version).filter(|version| !version.is_empty());
-            let from = origin.from.trim_start_matches("https://");
-            let words = [Some(format!("From {from}")), version.map(|version| format!("version {version}"))];
+            let from = match origin.from.starts_with(INCLUDED) {
+                true => "Included with your hub".to_owned(),
+                false => format!("From {}", origin.from.trim_start_matches("https://")),
+            };
+            let words = [Some(from), version.map(|version| format!("version {version}"))];
             let license = origin.license.as_ref().map(|license| format!("license {license}"));
             let words = words.into_iter().flatten().chain(license).collect::<Vec<_>>().join(", ");
             let address = Some(origin.from.clone()).filter(|from| is_safe(from));
