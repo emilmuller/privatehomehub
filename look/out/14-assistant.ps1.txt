@@ -1,0 +1,13 @@
+0 204 1256 828
+--- assistant
+7696 1920x48 at 0,1032 [Shell_TrayWnd] 
+12120 1256x828 at 0,204 [GpuiFast::Window] Test copy: Scheduled - Assistant   <- in front
+12120 656x788 at 632,101 [GpuiFast::Window] Test copy: Private Home Hub
+7696 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+2432 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+2432 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+12120 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+12120 362x172 at 1548,200 [GpuiFast::Window] Weather
+12120 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+12120 362x172 at 1548,564 [GpuiFast::Window] For you
+7696 1920x1080 at 0,0 [Progman] Program Manager
