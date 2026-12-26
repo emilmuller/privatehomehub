@@ -15,7 +15,6 @@ use gpui_kit::{
 };
 use hub_protocol::background::Scene;
 use hub_scenes::Stage;
-use image::{RgbaImage, imageops};
 use uuid::Uuid;
 
 pub use scene::expect_scene;
@@ -55,25 +54,6 @@ pub struct BackdropPhoto {
     pub picture: Arc<RenderImage>,
     /// How far down in it the people are, from 0 to 1. They stay in view, whatever shape the window has.
     pub people: Option<f32>,
-}
-
-impl BackdropPhoto {
-    /// The part of it that fills a screen of this size, with blue first. It takes a moment.
-    pub fn fill(&self, (width, height): (u32, u32)) -> RgbaImage {
-        let size = self.picture.size(0);
-        let (wide, high) = (size.width.0.unsigned_abs(), size.height.0.unsigned_abs());
-        let whole = self.picture.as_bytes(0).and_then(|bytes| RgbaImage::from_raw(wide, high, bytes.to_vec()));
-        let Some(whole) = whole else { return RgbaImage::new(width, height) };
-        let lie = Lie { width: width as f32, height: height as f32, people: self.people };
-        let Cover { zoom, left, top } = lie.cover((wide as f32, high as f32));
-        let part = |start: f32, length: u32, all: u32| {
-            let start = (start / zoom).round().max(0.) as u32;
-            (start.min(all - 1), ((length as f32 / zoom).round() as u32).clamp(1, all - start.min(all - 1)))
-        };
-        let ((left, wide), (top, high)) = (part(left, width, wide), part(top, height, high));
-        let part = imageops::crop_imm(&whole, left, top, wide, high);
-        imageops::resize(&*part, width, height, imageops::FilterType::CatmullRom)
-    }
 }
 
 /// The picture that a window is about: a photo, or as long as there is none, a [scene](set_scene). It can also be

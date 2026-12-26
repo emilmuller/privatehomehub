@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use clap::{Parser, Subcommand};
 use hub_blobs::Key;
 use hub_release::{Download, FROM, Fingerprint, Package, Part, Release, ReleaseKey, Sealed, TARGET, Version};
@@ -179,6 +179,9 @@ fn pack(part: Part, target: &str, from: &Path, to: &Path) -> anyhow::Result<()> 
     let mut files: Vec<PathBuf> = programs.iter().map(|program| from.join(format!("{program}{ending}"))).collect();
     if target.contains("windows") && part == Part::Hub {
         files.extend(hub_keeper::LIBRARIES.map(|library| from.join(library)));
+    }
+    if let Some(missing) = files.iter().find(|file| !file.exists()) {
+        bail!("{} is missing", missing.display());
     }
     fs::create_dir_all(to)?;
     let package = to.join(format!("private-home-hub-{}-{target}{ENDING}", part.name()));

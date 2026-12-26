@@ -5316,6 +5316,60 @@ async fn it_notes_what_is_missing() {
     assert!(told);
 }
 
+/// Nobody is there to ask about it, so it is noted even if they were told and the rest was done.
+#[tokio::test]
+async fn a_task_notes_what_is_missing() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let model = model(&emil, 100_000, move |seen| {
+        let last = seen.last();
+        match () {
+            () if last.contains("They have given you a task") => call(
+                "change_schedule",
+                json!({
+                    "id": task_in(&last),
+                    "title": "Texts about events",
+                    "instructions": "Text somebody.",
+                    "time": { "every_minutes": 5 },
+                    "only_when_changed": { "new": ["event"] },
+                    "about": ["event"],
+                }),
+            ),
+            () if last.contains("no feature request was added") => call(
+                "request_feature",
+                json!({
+                    "title": "Send text messages",
+                    "missing": "There is no way to send text messages.",
+                    "because": "An event asked for one",
+                }),
+            ),
+            () if last.contains("is due") => Say {
+                calls: vec![
+                    ("notify", json!({ "title": "No text", "text": "The hub can't do that. Please text them." })),
+                    ("remember", json!({ "text": "Swimming needs a text", "quote": "Swimming" })),
+                ],
+                ..Say::default()
+            },
+            () => say("I told them about it."),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let words = "Text whoever an event asks for";
+    let new = NewTask { words: words.into(), about: vec!["event".into()], time_zone: Some("Europe/Oslo".into()) };
+    ai.add_task(&new).await.unwrap();
+    until_task(&ai, "that it is set up", |task| task.is_ready && has_worked(1)(task)).await;
+    emil.add_event(&whole_day(&emil, Audience::Home, "Swimming").await).await.unwrap();
+    let task = until_task(&ai, "the first event", has_worked(2)).await;
+    let details = ai.conversation(task.runs[0].conversation).await.unwrap();
+    assert_eq!(answers(&details), ["I told them about it."; 2]);
+    let requests = emil.features().await.unwrap().requests;
+    let titles: Vec<_> = requests.iter().map(|request| request.title.as_str()).collect();
+    assert_eq!(titles, ["Send text messages"]);
+    // They have been told once, and are not told again.
+    assert!(model.seen.lock().unwrap().iter().any(|seen| seen.to_string().contains("Do not notify them again")));
+}
+
 #[tokio::test]
 async fn it_sees_the_calendar_with_everything_that_repeats() {
     let hub = TestHub::start().await;

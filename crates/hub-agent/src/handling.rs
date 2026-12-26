@@ -138,7 +138,8 @@ things, or if it can wait until they look, leave it out. They see everything in 
 - Their instructions are in their wiki. You cannot change them here. If they should say something else, tell {person} in notify, but \
 only if it comes up again and again.
 - End with one sentence for their list, about what you did, in the language of their instructions and not longer than 15 words. If \
-there was nothing to do, answer only with the word none.
+you could not finish, begin it with what did not work, so that nobody takes it for done. If there was nothing to do, answer only with \
+the word none.
 When {person} writes here, they want something about this one changed.";
 
 /// Something that has come in from somebody.
