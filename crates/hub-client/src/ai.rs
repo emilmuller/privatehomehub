@@ -5,7 +5,7 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
         BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation, ConversationChange,
-        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, MyAiSpending, NewConversation,
+        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LookedAround, MyAiSpending, NewConversation,
         NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
         SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
@@ -335,6 +335,12 @@ impl Ai {
 
     pub async fn read_notifications(&self, ids: &[Uuid]) -> Result<(), Error> {
         self.post("/notifications/read", &json!({ "ids": ids })).await
+    }
+
+    /// Says which conversation somebody has in front of them here, or that it is none. The hub forgets it when the
+    /// connection of [`events`](Self::events) ends.
+    pub async fn looks_at(&self, conversation: Option<Uuid>) -> Result<(), Error> {
+        self.with(Method::PUT, "/in-view", &InView { conversation }).await
     }
 
     /// How the AI does things, and how it behaves.

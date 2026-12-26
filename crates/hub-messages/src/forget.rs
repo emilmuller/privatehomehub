@@ -1,4 +1,4 @@
-//! What the chats keep for an account, deleted together with it.
+//! What the chats keep for an account or a group, deleted together with it.
 
 use uuid::Uuid;
 
@@ -7,6 +7,7 @@ use crate::{
     chats::{hold, touch},
 };
 use hub_live::To;
+use hub_protocol::{Circle, chats::CHATS};
 
 impl Messages {
     /// Takes an account out of its chats and deletes its archive, so nobody can ever read that again. The others in these
@@ -52,14 +53,46 @@ impl Messages {
         tx.commit().await?;
 
         for chat in chats {
-            if self.is_abandoned(chat).await? {
-                self.drop_files_except(chat, &[]).await?;
-                sqlx::query("delete from chats where id = $1").bind(chat).execute(&self.0.pool).await?;
-            } else {
-                self.tell_chat(chat).await?;
-            }
+            self.leave_to_others(chat).await?;
         }
         self.0.live.tell(To::Everyone, CONTACTS);
+        Ok(())
+    }
+
+    /// Deletes the chat of a group at home that is gone for good, with what everybody at home has from it. People of other
+    /// homes who are in it can go on with each other.
+    pub async fn forget_group(&self, group: Uuid) -> Result<()> {
+        let chat = Circle::chat(group, self.0.key);
+        let mut tx = self.0.pool.begin().await?;
+        hold(&mut tx, &[chat]).await?;
+        let here: Vec<Uuid> = sqlx::query_scalar("delete from members where chat = $1 and home = $2 returning account")
+            .bind(chat)
+            .bind(&self.0.key.0[..])
+            .fetch_all(&mut *tx)
+            .await?;
+        sqlx::query("delete from copy_keys where chat = $1 and home = $2")
+            .bind(chat)
+            .bind(&self.0.key.0[..])
+            .execute(&mut *tx)
+            .await?;
+        for theirs in ["delete from archive where chat = $1", "delete from chat_options where chat = $1"] {
+            sqlx::query(theirs).bind(chat).execute(&mut *tx).await?;
+        }
+        touch(&mut tx, chat).await?;
+        tx.commit().await?;
+        for account in here {
+            self.0.live.tell(To::User(account), CHATS);
+        }
+        self.leave_to_others(chat).await
+    }
+
+    /// Goes on without somebody who was in a chat, or deletes it if they were the last.
+    async fn leave_to_others(&self, chat: Uuid) -> Result<()> {
+        if !self.is_abandoned(chat).await? {
+            return self.tell_chat(chat).await;
+        }
+        self.drop_files_except(chat, &[]).await?;
+        sqlx::query("delete from chats where id = $1").bind(chat).execute(&self.0.pool).await?;
         Ok(())
     }
 

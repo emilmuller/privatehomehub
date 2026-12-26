@@ -6,7 +6,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Pixels, SharedString, Task, Window, div, px};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -18,15 +18,18 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, home_sign, open_dialog,
-    smooth,
+    ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, close_dialog, dialog_room,
+    home_sign, open_dialog, smooth,
 };
 use uuid::Uuid;
 
 use crate::{
     Account, Circles, HomePeople, Loaded, can_undo, did_not_work, failure, go_to, gone, online, seen_by, seen_by_icon,
-    seen_by_means, visible_to, words::ago,
+    visible::whom_list, words::ago,
 };
+
+/// What the other homes and the headings take in the dialog, below and above the list of who sees something at home.
+const BELOW: Pixels = px(210.);
 
 /// Something that people can share, or several things of one kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,7 +343,7 @@ impl Share {
 
 impl Share {
     /// Who at home sees it, and what that means.
-    fn at_home(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn at_home(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let now = self.audience();
         let quiet = |words: SharedString| {
@@ -359,17 +362,25 @@ impl Share {
             return div().flex().flex_col().gap(px(5.)).child(label).child(line).into_any_element();
         }
         let this = cx.weak_entity();
-        let choice = visible_to("audience", now, cx, move |audience, _, cx| {
+        let list = whom_list(now, cx, move |audience, _, cx| {
             _ = this.update(cx, |this, cx| this.show_to(audience, cx));
         });
-        let choice = choice.placeholder(if self.thing.only().is_some() { "" } else { "Mixed" });
-        let words = match now {
-            _ if self.says_slow => "This can take a while. You can close this window.".into(),
-            None if self.thing.only().is_some() => SharedString::default(),
-            None => "They don't all have the same setting.".into(),
-            Some(audience) => seen_by_means(audience, cx),
+        let words: Option<SharedString> = match now {
+            _ if self.says_slow => Some("This can take a while. You can close this window.".into()),
+            None if self.thing.only().is_none() => Some("They don't all have the same setting.".into()),
+            _ => None,
         };
-        div().flex().flex_col().gap(px(6.)).child(choice).child(quiet(words)).into_any_element()
+        // Someone in many groups has a long list, and the other homes are below it.
+        let room = (dialog_room(window, cx).height - BELOW).max(px(240.));
+        let list = div().id("whom").max_h(room).scrolls().px(px(10.)).mx(px(-10.)).child(list);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(div().text_strong(&style).child("Visible to"))
+            .child(list)
+            .child(smooth("whom-words").in_gap(px(6.)).children(words.map(quiet)))
+            .into_any_element()
     }
 
     /// Which other homes see it.
@@ -443,13 +454,13 @@ async fn show_all(
 }
 
 impl Render for Share {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let done = Button::new("done", "Done").kind(Kind::Primary).on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(self.at_home(cx))
+            .child(self.at_home(window, cx))
             .children(self.elsewhere(cx))
             .child(
                 smooth("trouble")

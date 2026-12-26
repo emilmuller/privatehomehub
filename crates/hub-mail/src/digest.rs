@@ -58,6 +58,8 @@ days, amounts and places. Only if it is long or the person asks for it. Otherwis
 to_do: the one thing that the person still has to do because of it, in at most 9 words. It begins with what to do: \
 \"Pick a time for the parents' evening\", \"Pay 1,284 kr to Nordlys Energy\", \"Tell Erik whether to sell the boat\". \
 Leave it empty if there is nothing to do, if it is only an offer, or if they have done it already.
+Something may be on their to-do list because of this conversation already. If they still have to do that, write it down \
+again in the same words, and only change what the newest mail has changed. If it is settled by now, leave it empty.
 due: the last day for it as YYYY-MM-DD, only if the conversation says one. Otherwise leave it empty.
 replies: only if someone waits for a reply from the person. 2 or 3 replies that someone in their place may want to send, \
 as different as it makes sense, such as yes, no and a question back. If they can choose between times or days, write one \
@@ -277,14 +279,13 @@ impl Mail {
     }
 
     async fn digest(&self, user: Uuid, store: &Store, thread: Uuid, wanted: Option<By>) -> anyhow::Result<()> {
-        let zone = self.zone().await;
+        let (zone, is_asked) = (self.zone().await, wanted.is_some());
         let looked_at = Timestamp::now();
         let line = store.thread(thread).await?.line;
         let mut facts = format!("Now: {}\n", zone.to_datetime(looked_at).strftime("%A, %Y-%m-%d %H:%M"));
-        if let Some(done) = line.to_do.as_ref().filter(|to_do| to_do.is_done) {
-            facts += &format!("The person has done this already: {}\n", done.text);
-        }
-        if wanted.is_some() {
+        facts += &store.said_to_do(thread).await?;
+        facts += &self.mistakes(user).await;
+        if is_asked {
             facts += "The person asks for the points.\n";
         }
         if !store.with_invitations(&[thread]).await?.is_empty() {
@@ -303,7 +304,7 @@ impl Mail {
         let form = reply.calls().find(|call| call.name == "note_down").filter(|_| reply.stop != Stop::Refused);
         let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok()).unwrap_or_default();
         let by = wanted.unwrap_or_else(|| By::new(Author::Sorter).because(reason)).asked(&answered);
-        store.digested(thread, &Digest::new(form, looked_at, &zone), looked_at, &by).await?;
+        store.digested(thread, &Digest::new(form, looked_at, &zone), looked_at, is_asked, &by).await?;
         Ok(())
     }
 

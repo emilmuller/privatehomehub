@@ -5,6 +5,7 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::prelude::*;
@@ -25,6 +26,8 @@ struct Open {
     windows: HashMap<&'static str, AnyWindowHandle>,
     /// Those that a click elsewhere does not close.
     stay: HashSet<&'static str>,
+    /// When a click elsewhere closed one.
+    left: HashMap<&'static str, Instant>,
 }
 
 impl Global for Open {}
@@ -36,9 +39,14 @@ pub enum Stand {
     Over,
     /// In place of the one of this kind, which goes as soon as the new one is there.
     InPlaceOf(&'static str),
-    /// Right above or below this, such as a place on the taskbar, wherever there is more room.
-    At(Bounds<Pixels>),
+    /// Right above or below something that somebody pressed at this moment, such as a place on the taskbar. It opens
+    /// wherever there is more room.
+    At { place: Bounds<Pixels>, pressed: Instant },
 }
+
+/// What is pressed may be of another program, which comes to the front with that. If this closes a small window, it does
+/// so no longer before we hear of the click.
+const BEFORE_CLICK: Duration = Duration::from_millis(250);
 
 /// Between the card and what it belongs to, and to the edge of the screen, as far as the system keeps its own away.
 const AWAY: Pixels = px(12.);
@@ -64,6 +72,13 @@ pub fn toggle_at<V: Render + 'static>(
 ) {
     if is_open(kind, cx) {
         return close_kind(kind, cx);
+    }
+    // Whoever clicks what opened it wants to close it, also if the click has done that already.
+    let left = cx.default_global::<Open>().left.remove(kind);
+    if let (Stand::At { pressed, .. }, Some(left)) = (stand, left)
+        && left + BEFORE_CLICK >= pressed
+    {
+        return;
     }
     let from = cx.active_window();
     // The window in front may be the one that asks.
@@ -96,6 +111,7 @@ pub fn toggle_at<V: Render + 'static>(
                         window.defer(cx, move |window, cx| {
                             let is_ours = cx.active_window().is_some_and(|active| active != this);
                             if is_ours || !stays(kind, cx) {
+                                cx.default_global::<Open>().left.insert(kind, Instant::now());
                                 close(kind, window, cx);
                             }
                         });
@@ -147,7 +163,7 @@ fn place(
             let Some((other, display)) = bounds_of(other, cx) else { return place(Stand::Over, whole, from, cx) };
             (point(other.center().x - whole.width / 2., other.top()), display, false)
         }
-        Stand::At(place) => {
+        Stand::At { place, .. } => {
             let display = on(place, cx);
             // The shadow is part of the window, and may reach over the taskbar.
             let screen = free(&display).dilate(FLOATING_SHADOW - AWAY);

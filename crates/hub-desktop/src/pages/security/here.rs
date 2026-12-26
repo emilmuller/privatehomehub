@@ -128,7 +128,11 @@ impl Here {
         let times = Choice::new("locks-after", times, now)
             .width(px(200.))
             .on_pick(move |index, window, cx| pick(&index, window, cx));
-        let locks = "When the app is idle. Never during a video or call.";
+        let locks = if cfg!(windows) {
+            "When the app is idle or Windows locks. Never during a video or call."
+        } else {
+            "When the app is idle. Never during a video or call."
+        };
         card.child(row(front(Icon::Key), name, about, change, false, cx)).child(choose).child(row(
             front(Icon::Clock),
             "Auto-lock",

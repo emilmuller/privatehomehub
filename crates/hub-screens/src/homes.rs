@@ -209,6 +209,7 @@ impl Screens {
                     about: format!("Shared by {}", home.name),
                     audience: Audience::Home,
                     others: vec![],
+                    everything: None,
                     page: true,
                     element: None,
                     adds: vec![],
@@ -392,9 +393,14 @@ impl Guest {
     }
 
     fn item(&self, item: Item) -> Item {
-        let mut tags = item.tags;
+        let mut tags: Vec<Tag> = item.tags.into_iter().map(|tag| Tag { press: self.press(tag.press), ..tag }).collect();
         // Somebody here can have the same name, and this is not their portrait.
-        tags.extend(item.person.into_iter().chain(item.people).map(|text| Tag { text, color: None }));
+        tags.extend(item.person.into_iter().chain(item.people).map(|text| Tag {
+            text,
+            color: None,
+            icon: None,
+            press: None,
+        }));
         Item {
             tags,
             person: None,
@@ -426,12 +432,13 @@ impl Guest {
 
     fn act(&self, act: Act) -> Option<Act> {
         match act {
-            Act::Run { .. } => self.can_edit.then_some(act),
+            // What others have here is not a part of what somebody shares.
+            Act::Run { at, .. } => (self.can_edit && at.is_none()).then_some(act),
             Act::Set { .. } => Some(act),
             Act::Link(ref address) => hub_design::is_safe_link(address).then_some(act),
             Act::Form(form) => self.form(*form).map(|form| Act::Form(Box::new(form))),
             // The assistant here does not take orders from there, and nothing else here is theirs to open or share.
-            Act::Ask(_) | Act::Screen(_) | Act::Share { .. } => None,
+            Act::Ask(_) | Act::Screen(_) | Act::Share { .. } | Act::Open(_) => None,
         }
     }
 }
