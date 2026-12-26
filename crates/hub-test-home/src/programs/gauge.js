@@ -1,4 +1,4 @@
-const readings = sql`select day::text, bar::float8 from boiler_pressure order by day desc limit 1`;
+const readings = sql`select bar::float8 from boiler_pressure order by day desc limit 1`;
 [on_device(hub => {
   const MOST = 4, FROM = -120, TO = 120;
   const zones = [
@@ -26,7 +26,7 @@ const readings = sql`select day::text, bar::float8 from boiler_pressure order by
       <circle cx="${cx}" cy="${cy}" r="9" fill="var(--text)"/><circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--card)"/>
       <text x="${cx}" y="${cy + 52}" id="value"></text>
     </svg>
-    <section><h2><i></i><span></span></h2><p></p><button type="button"></button></section></main>`;
+    <section><h2><i></i><span></span></h2><p></p><button type="button">Show latest reading</button></section></main>`;
   const find = words => hub.box.querySelector(words);
   const [svg, needle] = [find('svg'), find('#needle')];
   let newest, wanted = 0, shown = 0, speed = 0, before = performance.now(), moves = false;
@@ -70,8 +70,6 @@ const readings = sql`select day::text, bar::float8 from boiler_pressure order by
   find('button').addEventListener('click', () => move(newest.bar));
   hub.on_data(([reading]) => {
     newest = reading;
-    const day = reading && new Date(reading.day).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
-    find('button').textContent = reading ? `Show the reading of ${day}` : 'No readings yet';
     move(reading?.bar ?? 1.5);
   });
 }, {
