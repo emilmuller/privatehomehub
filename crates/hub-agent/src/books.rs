@@ -748,6 +748,16 @@ impl Books {
             .await
     }
 
+    /// How the latest work on it ended, if it is over.
+    pub async fn last_run(&self, talk: Uuid) -> Result<Option<RunState>> {
+        let state: Option<String> =
+            sqlx::query_scalar("select state from runs where conversation_id = $1 order by id desc limit 1")
+                .bind(talk)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(state.and_then(|state| from_word(&state)))
+    }
+
     pub async fn start_run(&self, talk: Uuid, origin: Origin) -> Result<Run> {
         sqlx::query_as("insert into runs (conversation_id, origin) values ($1, $2) returning *")
             .bind(talk)
