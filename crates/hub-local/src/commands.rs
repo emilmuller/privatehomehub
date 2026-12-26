@@ -4,7 +4,7 @@ use std::{
     fmt::Write,
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
     time::{Duration, Instant},
@@ -143,7 +143,8 @@ impl Commands {
     {
         let job = self.add(step, input);
         tokio::spawn(show(job.clone(), self.tell.clone()));
-        tokio::spawn(keep(job.clone(), begin(Tell(job.clone())), self.tell.clone(), self.book.clone()));
+        let book = self.book.as_ref().map(Arc::downgrade);
+        tokio::spawn(keep(job.clone(), begin(Tell(job.clone())), self.tell.clone(), book));
         let mut waiting = StopOnDrop(Some(job.clone()));
         if input.background {
             job.settle(BEGINNING, QUIET).await;
@@ -449,7 +450,7 @@ async fn keep(
     job: Arc<Job>,
     begin: impl Future<Output = Result<Process, String>> + Send,
     tell: UnboundedSender<Happened>,
-    book: Option<Arc<Calls>>,
+    book: Option<Weak<Calls>>,
 ) {
     let begun = tokio::select! {
         begun = begin => Some(begun),
@@ -480,7 +481,9 @@ async fn keep(
     }
     lock(&job.printed).1 = None;
     let step = job.step.clone();
-    write_down(book, move |book| book.is_over(&step)).await;
+    // Without the book, the app has ended the command by closing. The book still says that it goes on, so the AI hears
+    // about it the next time.
+    write_down(book.and_then(|book| book.upgrade()), move |book| book.is_over(&step)).await;
     let _ = tell.send(Happened::Over);
 }
 

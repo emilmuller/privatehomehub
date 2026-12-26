@@ -4102,8 +4102,16 @@ async fn nothing_on_a_computer_runs_twice_or_gets_lost() {
         EntryBody::Notice { text, .. } => text.contains("the app was closed"),
         _ => false,
     };
-    ai.say(id, "What about it?").await.unwrap();
-    until(&ai, id, "the news", |details| details.entries.iter().any(is_told)).await;
+    // It's no reason to begin to work, so the AI hears it with the next message after the hub has it.
+    let hears_it = async {
+        loop {
+            ai.say(id, "What about it?").await.unwrap();
+            if until_idle(&ai, id).await.entries.iter().any(is_told) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), hears_it).await.expect("the news reaches the AI");
     app.abort();
     assert!(app.await.unwrap_err().is_cancelled());
     until_idle(&ai, id).await;

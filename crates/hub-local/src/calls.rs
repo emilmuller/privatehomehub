@@ -19,7 +19,10 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTran
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{history::Trouble, printed::end_of_file};
+use crate::{
+    history::{Trouble, open_book},
+    printed::end_of_file,
+};
 
 /// By the id of the call.
 const CALLS: TableDefinition<u128, &[u8]> = TableDefinition::new("calls");
@@ -91,10 +94,7 @@ pub async fn write_down<T: Send + 'static>(
 
 impl Calls {
     pub fn open(file: &Path) -> Result<Self> {
-        if let Some(folder) = file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let book = Database::create(file)?;
+        let book = open_book(file)?;
         let write = book.begin_write()?;
         write.open_table(CALLS)?;
         write.open_table(GOING)?;
