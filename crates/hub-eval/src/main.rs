@@ -12,6 +12,7 @@ mod again;
 mod alone;
 mod arrivals;
 mod audience;
+mod board;
 mod builds;
 mod chats;
 mod coding;
