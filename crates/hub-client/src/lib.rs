@@ -10,6 +10,7 @@
 
 mod access;
 mod accounts;
+mod add_ons;
 mod ai;
 mod apps;
 mod attach;

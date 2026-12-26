@@ -41,6 +41,7 @@ use axum_server::{Handle, tls_rustls::RustlsConfig};
 use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
+use hub_add_ons::AddOns;
 use hub_agent::{Agents, Arrival, AskError, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
@@ -555,6 +556,27 @@ impl Hub {
             }),
         });
         notices.add(features.clone());
+        let add_ons = AddOns::open(hub_add_ons::Setup {
+            pool: databases.add_ons.clone(),
+            home: databases.home.clone(),
+            restore_points: databases.restore_points.clone(),
+            private: databases.private_homes.clone(),
+            homes: homes.clone(),
+            screens: screens.clone(),
+            features: features.clone(),
+            live: live.clone(),
+            is_owner: Box::new({
+                let vault = databases.vault.clone();
+                move |user| {
+                    let vault = vault.clone();
+                    Box::pin(async move {
+                        vault.owners().await.is_ok_and(|owners| owners.iter().any(|(owner, _)| *owner == user))
+                    })
+                }
+            }),
+        })
+        .await?;
+        notices.add(add_ons.clone());
         fronts.add(days.clone());
         fronts.add(notices.clone());
         fronts.add(weather.clone());
@@ -599,6 +621,7 @@ impl Hub {
             contacts: contacts.clone(),
             facts,
             features: features.clone(),
+            add_ons: add_ons.clone(),
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
@@ -721,6 +744,7 @@ impl Hub {
         jobs.keep("Photos", sources, Sources::work);
         jobs.keep("Updates", updates.clone(), Updates::work);
         jobs.keep("Customize", features, Features::work);
+        jobs.keep("Customize", add_ons, AddOns::work);
         jobs.keep("Other homes", homes.clone(), Homes::work);
         jobs.keep("Search", (index.clone(), audiences, live.clone()), |(index, audiences, live)| {
             index.work(audiences, live)

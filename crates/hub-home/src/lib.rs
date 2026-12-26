@@ -18,6 +18,7 @@ pub mod reads;
 mod restore;
 pub mod sql;
 mod tables;
+mod trying;
 pub mod undo;
 
 pub use activity::{Entry, Journal};

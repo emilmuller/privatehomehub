@@ -6,12 +6,15 @@
 //! anything here. The mark that it is a guest belongs to the program and stays with every later version. Without its limits,
 //! it doesn't run at all.
 
+use std::collections::BTreeMap;
+
 use hub_home::{Home, Limits};
+use hub_protocol::Audience;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
-use crate::{Brings, Element, Reach, Row, ScreenError};
+use crate::{Brings, Change, Element, Maker, Reach, Row, Rules, ScreenError, Task, Viewer, run, save};
 
 /// An element that came along with a program, for that program alone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -31,6 +34,8 @@ pub struct Guest {
     pub(crate) name: String,
     /// Whether it may know of events, and so also show them.
     pub(crate) has_events: bool,
+    /// What it calls its tables, and their names here.
+    tables: BTreeMap<String, String>,
 }
 
 impl Guest {
@@ -49,7 +54,14 @@ impl Guest {
             None => None,
         };
         let has_events = limits.lent.iter().any(|lent| lent.kinds.iter().any(|kind| kind == "event"));
-        Ok(Some(Self { own, family, elements, name: row.name.clone(), has_events }))
+        Ok(Some(Self { own, family, elements, name: row.name.clone(), has_events, tables: limits.tables }))
+    }
+
+    /// The hub wakes a rule by the names that the tables have here.
+    pub(crate) fn named_here(&self, brings: Brings) -> Brings {
+        let here = |name: String| self.tables.get(&name).cloned().unwrap_or(name);
+        let rules = brings.rules.map(|rules| Rules { when: rules.when.into_iter().map(here).collect(), ..rules });
+        Brings { rules, ..brings }
     }
 
     /// The elements that it can use: its own, and nobody else's.
@@ -72,4 +84,35 @@ async fn brought(home: &Home, id: Uuid) -> Result<Vec<Brought>, ScreenError> {
     let query = "select brought from hub.guests where id = $1 and brought is not null";
     let found = sqlx::query_scalar(query).bind(id).fetch_optional(&mut *home.connection().await?).await?;
     Ok(found.map_or_else(Vec::new, |Json(elements)| elements))
+}
+
+/// A program that has just come from another home, or a newer version of it.
+pub struct FromElsewhere<'a> {
+    /// Its name among the guests. Its limits are there already, see [`Home::let_in`].
+    pub guest: Uuid,
+    pub screen: Uuid,
+    pub name: &'a str,
+    pub icon: &'a str,
+    pub about: &'a str,
+    pub code: &'a str,
+    pub why: &'a str,
+}
+
+/// Runs it for the first time, with nothing but its limits, and saves it as a page if it works. Returns the version.
+pub async fn welcome(
+    (audience, own, family): (Audience, &Home, &Home),
+    new: &FromElsewhere<'_>,
+    viewer: &Viewer,
+    by: Maker,
+) -> Result<Uuid, ScreenError> {
+    let brings = Brings { add_on: Some(new.guest), ..Brings::default() };
+    let row = Row::made_of(new.screen, new.name, new.code, brings);
+    let reach = Reach::new(audience, own, family, None);
+    let guest = Guest::of(&reach, &row).await?;
+    let reach = Reach { guest: guest.as_ref(), ..reach };
+    let ran = run(reach, new.code, viewer, Default::default(), Task::Try(vec![])).await?;
+    let brings = Brings { add_on: Some(new.guest), ..ran.brings };
+    let FromElsewhere { screen, name, icon, about, code, why, .. } = *new;
+    let change = Change { screen, name, icon, about, code, why, brings: Some(&brings), from_hub: false, by };
+    save(own, &change).await
 }

@@ -151,7 +151,7 @@ impl Features {
     }
 
     /// Who lives here, and where.
-    async fn private_words(&self) -> Result<Vec<PrivateWord>> {
+    pub async fn private_words(&self) -> Result<Vec<PrivateWord>> {
         let home = &self.0.setup.home;
         let mut words: Vec<PrivateWord> = Vec::new();
         let mut add = |word: &str, is| {

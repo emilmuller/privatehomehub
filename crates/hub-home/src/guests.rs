@@ -9,7 +9,7 @@
 //! leaves a program there without them.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, btree_map, hash_map::Entry},
     sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
@@ -57,6 +57,29 @@ impl Limits {
         let lent = self.lent.iter().map(|lent| Lent { can_change: false, ..lent.clone() });
         Self { tables: BTreeMap::new(), kinds: BTreeSet::new(), lent: lent.collect() }
     }
+
+    /// Each table of others once, with the columns that count for it, or none for all of them, and whether it can change.
+    fn all_lent(&self) -> BTreeMap<&str, (BTreeSet<&str>, bool)> {
+        let mut all: BTreeMap<&str, (BTreeSet<&str>, bool)> = BTreeMap::new();
+        for lent in &self.lent {
+            for table in &lent.tables {
+                let these = table.columns.iter().map(String::as_str);
+                match all.entry(&table.name) {
+                    btree_map::Entry::Vacant(place) => drop(place.insert((these.collect(), lent.can_change))),
+                    btree_map::Entry::Occupied(mut known) => {
+                        let (columns, can_change) = known.get_mut();
+                        *can_change |= lent.can_change;
+                        if columns.is_empty() || table.columns.is_empty() {
+                            columns.clear();
+                        } else {
+                            columns.extend(these);
+                        }
+                    }
+                }
+            }
+        }
+        all
+    }
 }
 
 /// How guests get in, and those who are there. Empty as long as nobody has said how, and then nobody gets in.
@@ -66,8 +89,16 @@ pub(crate) struct Guests {
     inside: Arc<Mutex<HashMap<Uuid, PgPool>>>,
 }
 
+impl Guests {
+    /// The same way in, for a copy of the database. Nobody is there yet.
+    pub(crate) fn elsewhere(&self) -> Self {
+        Self { door: self.door.clone(), inside: Arc::default() }
+    }
+}
+
 /// What everybody has in `entities` and `links`, told apart by who asks. Whoever owns the tables sees all of it. What is
-/// in `attributes` can be about anything, so no guest reads that.
+/// in `attributes` can be about anything, so no guest reads that. The quotes of what is no function look different, so that
+/// this is only done if it has not been done yet.
 pub(crate) const HOUSE_RULES: &str = "
     create table if not exists hub.guests (
         id     uuid primary key,
@@ -87,7 +118,7 @@ pub(crate) const HOUSE_RULES: &str = "
         ) allowed
         where g.role = session_user
     $$;
-    do $$
+    do $rules$
     begin
         if exists (select from pg_class where oid = 'public.entities'::regclass and not relrowsecurity) then
             alter table public.entities enable row level security;
@@ -123,15 +154,21 @@ pub(crate) const HOUSE_RULES: &str = "
                     and e.kind = any ((select hub.guest_kinds(true))::text[])));
         end if;
     end
-    $$;
+    $rules$;
 ";
 
-/// What every guest can do in the tables that are told apart by who asks.
+/// What every guest can do in the tables that are told apart by who asks. It finds them in a schema of its own, without the
+/// columns that it cannot read, so that a program that asks for all of them gets those it can.
 const FOR_ALL: &str = "
     grant select (id, kind, name, created_at, updated_at), insert (id, kind, name), update (name, updated_at), delete
         on public.entities to {role};
     grant select (id, from_id, relation, to_id, created_at), insert (id, from_id, relation, to_id), delete
         on public.links to {role};
+    create view {role}.entities with (security_invoker = true) as
+        select id, kind, name, created_at, updated_at from public.entities;
+    create view {role}.links with (security_invoker = true) as
+        select id, from_id, relation, to_id, created_at from public.links;
+    grant select, insert, update, delete on {role}.entities, {role}.links to {role};
 ";
 
 fn role_of(id: Uuid) -> String {
@@ -182,17 +219,19 @@ impl Home {
                 );
             }
         }
-        for lent in &limits.lent {
-            for LentTable { name, columns } in &lent.tables {
-                let columns: Vec<String> = columns.iter().map(|column| quote_name(column)).collect();
-                let columns = if columns.is_empty() { String::new() } else { format!("({})", columns.join(", ")) };
-                let ways = if lent.can_change {
-                    format!("select {columns}, insert, update, delete")
-                } else {
-                    format!("select {columns}")
-                };
-                rules += &format!("grant {ways} on public.{} to {role};", quote_name(name));
+        for (name, (columns, can_change)) in limits.all_lent() {
+            let ways = if can_change { "insert, update, delete, select" } else { "select" };
+            let table = quote_name(name);
+            if columns.is_empty() {
+                rules += &format!("grant {ways} on public.{table} to {role};");
+                continue;
             }
+            let columns = columns.iter().map(|column| quote_name(column)).collect::<Vec<_>>().join(", ");
+            rules += &format!(
+                "grant {ways} ({columns}) on public.{table} to {role};
+                 create view {role}.{table} with (security_invoker = true) as select {columns} from public.{table};
+                 grant {ways} on {role}.{table} to {role};"
+            );
         }
         sqlx::raw_sql(AssertSqlSafe(rules)).execute(&mut *connection).await?;
         invite(connection, &role).await
@@ -212,6 +251,28 @@ impl Home {
         }
         drop(connection);
         Ok(Some((Self { pool: self.pool_of(id).await?, ..self.clone() }, limits)))
+    }
+
+    /// Takes everything away from a guest that is not needed any more. What it brought stays where it is.
+    pub async fn show_out(&self, id: Uuid) -> Result<()> {
+        let inside = self.guests.inside.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        if let Some(pool) = inside {
+            pool.close().await;
+        }
+        let mut connection = self.connection().await?;
+        let query = "delete from hub.guests where id = $1 returning role";
+        let gone: Option<String> = sqlx::query_scalar(query).bind(id).fetch_optional(&mut *connection).await?;
+        let Some(role) = gone else { return Ok(()) };
+        let words = format!(
+            "drop schema if exists {name} cascade;
+             revoke all on all tables in schema public from {name};
+             revoke usage on schema public from {name};
+             do $$ begin execute format('revoke all on database %I from %s', current_database(), {text}); end $$",
+            name = quote_name(&role),
+            text = quote_text(&quote_name(&role)),
+        );
+        sqlx::raw_sql(AssertSqlSafe(words)).execute(&mut *connection).await?;
+        Ok(())
     }
 
     async fn pool_of(&self, id: Uuid) -> Result<PgPool> {

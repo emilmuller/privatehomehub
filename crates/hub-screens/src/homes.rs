@@ -28,7 +28,8 @@ use hub_protocol::{
     homes::{Access, SCREENS},
     notices::ThingKind,
     screens::{
-        Act, Button, Column, Dated, Form, Item, Look, NamedAct, NoticeButton, Noticed, OnDevice, Part, Screen, TableRow, Tag, Touch,
+        Act, Button, Column, Dated, Form, Item, Look, NamedAct, NoticeButton, Noticed, OnDevice, Part, Screen,
+        TableRow, Tag, Touch,
     },
 };
 use hub_web::{ApiError, Body};
@@ -333,6 +334,7 @@ pub(crate) fn only_harmless(ran: run::Result, guest: &Guest) -> run::Result {
         dated: ran.dated.into_iter().map(dated).collect(),
         noticed: ran.noticed.into_iter().map(noticed).collect(),
         additions: ran.additions.into_iter().map(added).collect(),
+        brings: guest.named_here(ran.brings),
         ..ran
     }
 }

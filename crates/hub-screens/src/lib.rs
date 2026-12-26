@@ -36,7 +36,7 @@ pub use allowed::{
 };
 pub use brings::{Brings, Every, Rules};
 pub use elements::{Acting, Element, acting_in, is_element, is_tag, sharing, uses};
-pub use guest::{Brought, Guest, bring};
+pub use guest::{Brought, FromElsewhere, Guest, bring, welcome};
 pub use heal::Watch;
 pub use homes::{SeenPage, between_homes};
 pub use hub_design::{is_icon, no_icon};
@@ -286,6 +286,22 @@ pub struct Screens {
     homes: Homes,
     live: Live,
     personal: Arc<OnceLock<Arc<dyn Personal>>>,
+    trials: Arc<OnceLock<Arc<dyn Trials>>>,
+}
+
+/// Pages that somebody tries out with a copy of a database, before anybody has them.
+pub trait Trials: Send + Sync {
+    /// The copy with this page, and those whose database it is a copy of. `None` if this person tries nothing like that.
+    fn copy(&self, asking: Asking, screen: Uuid) -> Option<(Audience, Home)>;
+}
+
+/// A page with all that it is made of, for whoever sends a copy of it.
+pub struct Parts {
+    pub audience: Audience,
+    pub home: Home,
+    pub row: Row,
+    /// The elements that it uses, with those who have them.
+    pub elements: Vec<(Audience, Row)>,
 }
 
 /// A screen and where it is kept.
@@ -309,7 +325,20 @@ impl Kept {
 
 impl Screens {
     pub fn new(family: Home, private: PrivateHomes, plugins: Plugins, homes: Homes, live: Live) -> Self {
-        Self { family, private, plugins, homes, live, personal: Arc::default() }
+        Self { family, private, plugins, homes, live, personal: Arc::default(), trials: Arc::default() }
+    }
+
+    /// Where the pages are that somebody tries out. For when the hub starts.
+    pub fn look_for_trials_in(&self, trials: Arc<dyn Trials>) {
+        let _ = self.trials.set(trials);
+    }
+
+    /// Everything that a page is made of, if this person can see it.
+    pub async fn parts(&self, asking: Asking, screen: Uuid) -> Result<Parts, ScreenError> {
+        let kept = self.find(asking, screen).await?;
+        let elements = elements::used_in(kept.reach(self), &kept.row.code).await?;
+        let Kept { audience, home, row } = kept;
+        Ok(Parts { audience, home, row, elements })
     }
 
     /// Where it is kept what pages know about one person alone. For when the hub starts.
@@ -546,7 +575,9 @@ impl Screens {
     }
 
     async fn find(&self, asking: Asking, id: Uuid) -> Result<Kept, ScreenError> {
-        for (audience, home) in self.databases(asking).await? {
+        let trial = self.trials.get().and_then(|trials| trials.copy(asking, id));
+        let all = if let Some(copy) = trial { vec![copy] } else { self.databases(asking).await? };
+        for (audience, home) in all {
             if let Some(row) = list(&home).await?.into_iter().find(|row| row.screen == id) {
                 return Ok(Kept { audience, home, row });
             }

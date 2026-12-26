@@ -6,6 +6,7 @@ pub mod about;
 pub mod access;
 pub mod accounts;
 pub mod activity;
+pub mod add_ons;
 pub mod ai;
 pub mod apps;
 pub mod arrival;

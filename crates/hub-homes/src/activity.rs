@@ -68,6 +68,10 @@ pub enum Parcel {
     Visit {
         page: String,
     },
+    /// A copy of a page, with nothing that was saved on it.
+    AddOn {
+        page: String,
+    },
 }
 
 /// What was said already, so that a busy day is not looked up again and again.
@@ -311,6 +315,10 @@ fn parcel_to(home: &FromHome, parcel: &Parcel) -> Entry {
         Parcel::Visit { page } => {
             let what = format!("Your name, and what you select on the page {page}");
             said("visits", format!("Opened pages from {name}"), &what).routine()
+        }
+        Parcel::AddOn { page } => {
+            let what = format!("A copy of the page {page}, without what is saved on it");
+            said("add-ons", format!("Sent a page to {name}"), &what)
         }
     }
 }
