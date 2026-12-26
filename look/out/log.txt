@@ -39,3 +39,4 @@
 23:21:54 did 35-close.ps1: 0 after 5 s
 23:30:15 did 36-build.sh: 0 after 499 s
 23:33:45 did 37-start.ps1: 0 after 208 s
+23:34:31 did 38-app.ps1: 0 after 43 s
