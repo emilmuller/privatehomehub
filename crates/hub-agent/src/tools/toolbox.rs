@@ -98,6 +98,7 @@ const GROUPS: &[Group] = &[
             <computer::RunCommand as Job>::NAME,
             <computer::LookAtRunning as Job>::NAME,
             <computer::StopRunning as Job>::NAME,
+            <computer::UsePage as Job>::NAME,
             <computer::UseComputer as Job>::NAME,
             <copy::CopyFiles as Job>::NAME,
         ],

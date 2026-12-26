@@ -1991,7 +1991,7 @@ async fn an_instruction_and_its_task_are_one_thing() {
     let id = new_chat(&ai).await;
     ai.say(id, "Hello").await.unwrap();
     until_idle(&ai, id).await;
-    let seen = model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let seen = model.seen.lock().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
     let mind = Seen::text(&seen.messages()[0]);
     assert!(mind.contains("Call me Captain") && !mind.contains("plan the week"), "{mind}");
 
@@ -5924,6 +5924,52 @@ async fn it_takes_work_from_one_computer_to_another() {
 }
 
 #[tokio::test]
+async fn it_takes_files_from_the_hub_to_a_computer_and_back() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let desk_name = Arc::new(std::sync::OnceLock::<String>::new());
+    let name = desk_name.clone();
+    model(&emil, 100_000, move |seen| {
+        let all = |calls: Vec<_>| Say { calls, ..Say::default() };
+        let on_the_hub = |tool, mut input: Value| {
+            input["computer"] = json!("Hub");
+            (tool, input)
+        };
+        match seen.last().as_str() {
+            last if last.contains("Bring it here") => all(vec![
+                on_the_hub("write_file", json!({ "path": "tables/rooms.csv", "text": "attic,31\n" })),
+                ("copy_files", json!({ "from": "Hub" })),
+            ]),
+            last if last.contains("Take it back") => all(vec![
+                ("run_command", json!({ "command": "echo attic,18 > tables/rooms.csv" })),
+                on_the_hub("copy_files", json!({ "from": name.get().unwrap(), "paths": ["tables"] })),
+                on_the_hub("read_file", json!({ "path": "tables/rooms.csv" })),
+            ]),
+            _ => say("Done"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let desk = TheirComputer::new(&emil).await;
+    let desk_works = tokio::spawn(desk.hands.clone().work());
+    let (_, id) = desk.start(&ai, Freedom::Everything).await;
+    desk_name.set(ai.conversation(id).await.unwrap().conversation.computer.unwrap().name).unwrap();
+
+    ai.say(id, "Bring it here").await.unwrap();
+    let outputs = results(&until_idle(&ai, id).await);
+    let [.., (_, false), (copied, false)] = &outputs[..] else { panic!("{outputs:?}") };
+    assert!(copied.contains("- tables/rooms.csv"), "{copied}");
+    let table = desk.folder.join("tables/rooms.csv");
+    assert_eq!(std::fs::read_to_string(&table).unwrap(), "attic,31\n");
+
+    ai.say(id, "Take it back").await.unwrap();
+    let outputs = results(&until_idle(&ai, id).await);
+    let [.., (_, false), (copied, false), (there, false)] = &outputs[..] else { panic!("{outputs:?}") };
+    assert!(copied.contains("Changed on “Hub” (1):") && there.contains("attic,18"), "{copied}\n{there}");
+    desk_works.abort();
+}
+
+#[tokio::test]
 async fn it_works_on_a_computer_that_somebody_chooses_from_another_one() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
@@ -6066,7 +6112,9 @@ async fn it_runs_python_on_the_hub_itself() {
         last if last.contains("Save it") => call("save_to_hub", json!({ "paths": ["warmest.txt"] })),
         last if last.contains("Look again") => call("list_files", json!({})),
         last if last.contains("Build it") => call("run_command", json!({ "command": "echo two > two.txt" })),
-        last if last.contains("calculate") => call("run_python", json!({ "purpose": "Adding", "code": "print(20 + 22)" })),
+        last if last.contains("calculate") => {
+            call("run_python", json!({ "purpose": "Adding", "code": "print(20 + 22)" }))
+        }
         _ if seen.last_is_result() => say(&format!("Result: {}", seen.last())),
         _ => say("Here it is."),
     })
