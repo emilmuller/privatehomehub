@@ -70,7 +70,7 @@ fn draw_day(
     let distance = match (day - page.today).get_days() {
         0 => "Today".to_owned(),
         1 => "Tomorrow".to_owned(),
-        days if days > 1 => format!("in {days} days"),
+        days if days > 1 => format!("In {days} days"),
         _ => String::new(),
     };
     let rows = list.iter().enumerate().map(|(index, occurrence)| row(page, day, index, occurrence, tints, cx));
@@ -129,7 +129,7 @@ fn row(
     let when = if layout::is_bar(occurrence) {
         let (_, last) = layout::days(occurrence, &page.zone);
         if last > day {
-            format!("until {}", last.strftime("%-d %b"))
+            format!("Until {}", last.strftime("%-d %b"))
         } else if done(occurrence).is_some() {
             "Task".into()
         } else {
