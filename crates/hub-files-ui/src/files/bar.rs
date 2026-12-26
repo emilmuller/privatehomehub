@@ -10,8 +10,8 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, go_to, seen_by_icon, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind};
 use hub_ui::{
-    ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, high, is_searching, menu, open_menu,
-    page_width, status_bar, wide,
+    ActiveStyle, Button, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, glass, high, is_searching, menu,
+    open_menu, page_width, status_bar, wide,
 };
 
 use super::{Explorer, keys::keys, places::Where, spans, things};
@@ -74,7 +74,7 @@ impl Explorer {
         let (is_tight, is_searching) = (room < wide(ROOM_FOR_SEARCH).as_f32(), is_searching(&self.search, window, cx));
         let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
         // What can be done here comes below, and belongs to it.
-        let toolbar = Toolbar::new("").inner().places("Folders").bare();
+        let toolbar = Toolbar::new("").inner().places("Folders");
         match (is_tight, is_searching) {
             (true, false) => {
                 let find = cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -311,11 +311,8 @@ impl Explorer {
                 .w_full()
                 .min_w(px(320.))
                 .p(px(5.))
-                .rounded(px(9.))
-                .bg(c.flyout)
-                .border_1()
-                .border_color(c.card_border)
-                .shadow_lg()
+                .rounded(px(12.))
+                .on_glass(glass(px(12.)).thick(0.6))
                 .children(offers);
             deferred(list).with_priority(2)
         });

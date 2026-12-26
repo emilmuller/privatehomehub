@@ -6,8 +6,10 @@ use std::{
 };
 
 use crate::{
-    ActiveStyle, Avatar, Button, Icon, Scrolls, Style, StyledText,
+    ActiveStyle, Avatar, Button, Icon, OnGlass, Scrolls, Style, StyledText,
     focus::KeyboardFocus,
+    glass::glass,
+    in_front::{MARGIN, leaves},
     motion::{GLIDE, Leaving, Opens, blend},
     on_photo::off_photo,
     region,
@@ -23,13 +25,15 @@ use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, Font,
     FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, ScrollHandle, SharedString, SpringAnimation,
-    TextRun, Toggled, WeakEntity, Window, WindowId, anchored, canvas, deferred, div, point, px, transparent_black,
+    TextRun, Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, point, px, transparent_black,
 };
 use uuid::Uuid;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-const MENU_RADIUS: Pixels = px(8.);
+const MENU_RADIUS: Pixels = px(12.);
+/// How far what is in a menu is from its edge.
+const INSET: Pixels = px(5.);
 
 /// Something small that floats next to what opened it and goes away with a click elsewhere or with Escape.
 ///
@@ -43,14 +47,13 @@ pub fn flyout<E: IntoElement>(
     _: &App,
 ) -> Popover {
     Popover::new(id).trigger(trigger).anchor(anchor).appearance(false).content(move |_, window, cx| {
-        off_photo(cx, |cx| floats(cx).p(px(14.)).child(content(window, cx)).opens(goes_up(anchor)))
+        off_photo(cx, |cx| floats().p(px(14.)).child(content(window, cx)).opens(goes_up(anchor)))
     })
 }
 
 /// What everything small that floats is drawn on.
-pub fn floats(cx: &App) -> Div {
-    let c = &cx.style().colors;
-    div().rounded(MENU_RADIUS).bg(c.flyout).border_1().border_color(c.flyout_border).shadow_lg()
+pub fn floats() -> Div {
+    div().rounded(MENU_RADIUS).on_glass(glass(MENU_RADIUS).thick(0.6))
 }
 
 /// Whether something that hangs by this corner stands above what opened it.
@@ -416,9 +419,10 @@ pub fn menu_at(
     options: &[Picked],
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
-    list_at(&Place::At(place), options, &Stand::default(), Stage::Open(0), on_pick, on_close, cx)
+    list_at(&Place::At(place), options, &Stand::default(), Stage::Open(0), on_pick, on_close, window, cx)
 }
 
 #[derive(Clone, Copy)]
@@ -430,6 +434,30 @@ enum Place {
         anchor: Anchor,
         wide: bool,
     },
+}
+
+impl Place {
+    /// Whether a list with these options has room there inside of the window, about.
+    fn has_room(&self, options: &[Picked], width: Pixels, window: &Window) -> bool {
+        let high = |option: &Picked| {
+            let note = if option.note.is_some() { 28. } else { 0. };
+            let above = if option.heading.is_some() { 31. } else { 0. } + if option.divided { 9. } else { 0. };
+            px(if option.avatar.is_some() { 34. } else { 28. } + note + above)
+        };
+        let height = options.iter().map(high).fold(INSET * 2., |sum, high| sum + high).min(LONGEST) + MARGIN;
+        let width = width + MARGIN;
+        let window = window.viewport_size();
+        match *self {
+            Self::At(at) => at.x + width <= window.width && at.y + height <= window.height,
+            Self::By { target, anchor, .. } => {
+                let has_height = match goes_up(anchor) {
+                    true => target.top() >= height,
+                    false => target.bottom() + height <= window.height,
+                };
+                has_height && target.left() + width.min(target.size.width) <= window.width && width <= window.width
+            }
+        }
+    }
 }
 
 /// Where somebody is in a list.
@@ -491,6 +519,7 @@ fn list_at(
     stage: Stage,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
     let style = cx.style();
@@ -533,14 +562,15 @@ fn list_at(
     let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
     let turn = if let Stage::Open(turn) = stage { turn } else { 0 };
     let search = search.as_ref().map(|search| search_line(search, &style));
-    let list = floats(cx).id(("menu-at", turn)).role(Role::Menu).map(|this| {
+    let has_room = place.has_room(options, if search.is_some() { WIDEST.max(width) } else { width }, window);
+    let list = floats().id(("menu-at", turn)).role(Role::Menu).map(|this| {
         let list = div()
             .id("options")
             .flex()
             .flex_col()
             .scrolls()
             .track_scroll(scroll)
-            .p(px(5.))
+            .p(INSET)
             .children(rows.collect::<Vec<_>>())
             .children(nothing);
         match search {
@@ -576,7 +606,7 @@ fn list_at(
             anchored().attach(target, corner).anchor(anchor).offset(point(px(0.), px(4. * down)))
         }
     };
-    deferred(at.snap_to_window_with_margin(px(8.)).child(list)).beyond_window().with_priority(2).into_any_element()
+    leaves(at.snap_to_window_with_margin(MARGIN).child(list), !has_room).into_any_element()
 }
 
 /// What somebody looks for in a long list. All keys go to an open menu, so this only shows what they typed.
@@ -749,7 +779,7 @@ pub fn menu_layer(window: &Window, cx: &App) -> Vec<AnyElement> {
     let Some(menus) = cx.try_global::<OpenMenus>() else { return Vec::new() };
     let leaving = menus.leaving.get(&id).and_then(|(menu, leaving)| {
         let stage = Stage::Leaving(leaving.left(window, cx)?);
-        Some(list_at(&menu.place, &menu.options, &menu.stand, stage, |_, _, _| {}, |_, _| {}, cx))
+        Some(list_at(&menu.place, &menu.options, &menu.stand, stage, |_, _, _| {}, |_, _| {}, window, cx))
     });
     let open = menus.open.get(&id).map(|menu| {
         let (on_pick, from) = (menu.on_pick.clone(), menu.from);
@@ -760,7 +790,7 @@ pub fn menu_layer(window: &Window, cx: &App) -> Vec<AnyElement> {
             window.refresh();
         };
         let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
-        list_at(&menu.place, &menu.options, &menu.stand, Stage::Open(menu.turn), pick, close, cx)
+        list_at(&menu.place, &menu.options, &menu.stand, Stage::Open(menu.turn), pick, close, window, cx)
     });
     leaving.into_iter().chain(open).collect()
 }
@@ -790,7 +820,7 @@ fn menu_row(
         // Faces need a little air between them.
         .min_h(px(if option.avatar.is_some() { 34. } else { 28. }))
         .px(px(10.))
-        .rounded(style.metrics.control_radius)
+        .rounded(MENU_RADIUS - INSET)
         .text_body(style)
         .when(option.note.is_some(), |this| this.py(px(6.)))
         .when(parted, |this| this.mt(px(9.)))

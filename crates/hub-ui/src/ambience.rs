@@ -7,14 +7,11 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Div, Global, ObjectFit, Pixels, RenderImage, div, img, linear_color_stop, linear_gradient, px,
-    transparent_black,
-};
+use gpui_kit::{App, Div, Global, ObjectFit, Pixels, RenderImage, div, img, linear_color_stop, linear_gradient, px};
 use image::{Frame, RgbaImage, imageops::FilterType};
 use uuid::Uuid;
 
-use crate::{ActiveStyle, Toolbar, colors_of, faces::Faces, screen};
+use crate::{ActiveStyle, Toolbar, arranged::WithBeside, colors_of, faces::Faces, page_fill};
 
 /// So few pixels of the picture are left, across and down.
 const LEFT: (u32, u32) = (5, 3);
@@ -39,8 +36,9 @@ impl Global for Known {}
 /// that stand for the name.
 pub fn screen_about(picture: Option<Uuid>, name: &str, toolbar: Toolbar, body: impl IntoElement, cx: &mut App) -> Div {
     let light = ambience(picture, name, cx);
-    let page = screen(toolbar.bare(), body, cx).relative().bg(transparent_black());
-    div().relative().size_full().bg(cx.style().colors.pane).child(light).child(page)
+    let body = div().flex().flex_1().min_h_0().w_full().child(WithBeside(body.into_any_element()));
+    let page = div().relative().size_full().flex().flex_col().child(toolbar).child(body);
+    div().relative().size_full().child(page_fill(px(0.))).child(light).child(page)
 }
 
 fn ambience(of: Option<Uuid>, name: &str, cx: &mut App) -> Div {

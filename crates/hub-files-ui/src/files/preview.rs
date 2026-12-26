@@ -175,7 +175,7 @@ impl Explorer {
             (None, None) => div().size_full().opacity(shown).child(self.facts(&file, cx)).into_any_element(),
         };
         let head = div().flex_none().overflow_hidden().h(px(HEAD * open)).child(self.head_of_preview(&file, cx));
-        let card = floats(cx)
+        let card = floats()
             .id("preview")
             .role(Role::Dialog)
             .aria_label(file.title().to_owned())

@@ -5,8 +5,8 @@ use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
     AboutEffects, ActiveStyle, Appearance, Button, Card, Choice as Dropdown, Effects, EffectsChoice, Icon, Notice,
     PAGE_WIDTH, Picked, Pictured, Place, ReadingFont, Segmented, StyledText, TextSize, ThemePreview, Tick, Tone,
-    about_effects, effects_choice, has_scene, home_place, live::Trouble, page, page_width, pt, row, smooth, switch,
-    worn,
+    Transparency, about_effects, can_see_through_windows, effects_choice, has_scene, home_place, live::Trouble, page,
+    page_width, pt, row, smooth, switch, worn,
 };
 use jiff::ZonedDateTime;
 
@@ -18,6 +18,7 @@ pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::N
 .setting()
 .parts(&[
     Part::of("Dark mode", Icon::Named("art")).titled("Mode"),
+    Part::of("Window transparency", Icon::Named("art")),
     Part::of("Text size", Icon::Named("text-size")),
     Part::of("Reading font", Icon::Named("format")),
     Part::of("Seasonal themes", Icon::Named("art")),
@@ -177,6 +178,7 @@ impl AppearancePage {
                 true,
                 cx,
             ))
+            .children(self.transparency(cx))
             .children(self.takes_over(cx))
             .child(self.effects(window, cx))
     }
@@ -212,6 +214,32 @@ impl AppearancePage {
         )
     }
 
+    /// How much of the desktop shows through windows.
+    fn transparency(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        const ALL: [Transparency; 4] = [Transparency::High, Transparency::Medium, Transparency::Low, Transparency::Off];
+        if !can_see_through_windows() {
+            return None;
+        }
+        let current = *cx.global::<Transparency>();
+        let selected = ALL.iter().position(|much| *much == current).unwrap_or(1);
+        let words = match current {
+            _ if !hub_ui::lets_through(cx) => "Transparency effects are turned off in the settings of this computer.",
+            Transparency::Off => "Windows have a solid background.",
+            _ => "Blurs what's behind the window. The app itself never gets a picture of it.",
+        };
+        let pick = Segmented::new("transparency", &["High", "Medium", "Low", "Off"], selected, |index, _, cx| {
+            look::set_transparency(ALL[index], cx);
+        });
+        Some(row(
+            Icon::Named("art").size(px(24.)).text_color(cx.style().colors.text_secondary),
+            "Window transparency",
+            words,
+            vec![pick.into_any_element()],
+            false,
+            cx,
+        ))
+    }
+
     fn text(&self, cx: &mut Context<Self>) -> Card {
         let chosen = cx.global::<ReadingFont>().clone();
         let on = chosen.everywhere;
@@ -235,13 +263,13 @@ impl AppearancePage {
     fn reading_font(&self, chosen: &ReadingFont, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let set = |name: Option<SharedString>, cx: &mut App| {
-            // Whoever goes back to the font of the system starts over.
+            // Whoever goes back to the font of the app starts over.
             let everywhere = name.is_some() && cx.global::<ReadingFont>().everywhere;
             look::set_reading_font(ReadingFont { name, everywhere }, cx);
         };
         // Its longer name takes two lines, and the samples would no longer be equally high.
         let own = ReadingFont::OWN.map(|(name, _)| (SharedString::from(name), name.trim_end_matches(" Next")));
-        let samples = [(style.system_font.clone(), "System")].into_iter().chain(own).map(|(font, name)| {
+        let samples = [(style.own_font.clone(), "Default")].into_iter().chain(own).map(|(font, name)| {
             let sample = div()
                 .flex_1()
                 .flex()
@@ -261,7 +289,7 @@ impl AppearancePage {
         let tiles = Pictured::new("reading-font", "Reading font", samples.collect(), selected, move |index, _, cx| {
             set(index.checked_sub(1).map(|place| ReadingFont::OWN[place].0.into()), cx);
         })
-        .notes(["Same as your other apps"].into_iter().chain(ReadingFont::OWN.map(|(_, about)| about)));
+        .notes(["Used in the whole app"].into_iter().chain(ReadingFont::OWN.map(|(_, about)| about)));
         let others = (!self.fonts.is_empty()).then(|| {
             let fonts = self.fonts.clone();
             let place = chosen.name.as_ref().and_then(|name| fonts.iter().position(|font| font == name));

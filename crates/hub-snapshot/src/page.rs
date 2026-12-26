@@ -100,7 +100,7 @@ pub fn write(
     let _ = write!(
         writer.html,
         "<!doctype html><html><head><style>* {{ box-sizing: border-box; }} html, body {{ margin: 0; }}
-         body {{ background: {}; color: {}; font: 400 {BODY}px/1.5 Onest; padding: {edge}px; }}
+         body {{ background: {}; color: {}; font: 400 {BODY}px/1.5 Inter; padding: {edge}px; }}
          div {{ position: relative; }}</style></head><body>
          <div style=\"display:flex;flex-direction:column;gap:12px;overflow:hidden\">",
         scheme.page,
@@ -441,7 +441,7 @@ impl Writer<'_> {
             return;
         }
         let same = self.scheme.paint(around.ink, Use::Shape, &around.on);
-        let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Onest", pointed: None };
+        let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Inter", pointed: None };
         let [_, _, width, height] = drawing.view;
         let svg = hub_design::svg(drawing, Some([width, height]), self.now, node.turned, &place).svg;
         let fit = if drawing.stretch { "fill" } else { "contain" };

@@ -9,7 +9,7 @@ use gpui_kit::{
     canvas, div, img, point, px,
 };
 use hub_map::{Spot, World};
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText};
+use hub_ui::{ActiveStyle, Avatar, Icon, OnGlass, StyledText, glass};
 use uuid::Uuid;
 
 /// Somebody or something on the map.
@@ -237,8 +237,7 @@ pub fn label(words: SharedString, cx: &App) -> AnyElement {
         .px(px(9.))
         .py(px(2.))
         .rounded_full()
-        .bg(style.colors.flyout)
-        .shadow(vec![BoxShadow::new(px(0.), px(1.), black().opacity(0.25)).blur_radius(px(4.))])
+        .on_glass(glass(px(99.)).thick(0.4).high(0.3))
         .text_caption(&style)
         .text_color(style.colors.text)
         .font_weight(FontWeight::SEMIBOLD)

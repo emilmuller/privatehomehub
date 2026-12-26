@@ -47,10 +47,12 @@ mod focus;
 mod frame;
 mod glass;
 mod glide;
+mod ground;
 mod halo;
 mod home_tile;
 mod icon;
 mod icon_choice;
+mod in_front;
 mod in_view;
 #[cfg(target_os = "windows")]
 mod known_folder;
@@ -92,6 +94,7 @@ mod travel;
 mod turn;
 mod watch;
 mod window;
+mod window_glass;
 mod window_icon;
 
 pub use ambience::screen_about;
@@ -128,17 +131,22 @@ pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
-    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, page_bounds, page_width, screen,
-    screen_behind, set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item,
-    side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow,
-    window_menu_button,
+    Edge, KnownSides, PAGE_RADIUS, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, on_page,
+    page_bounds, page_width, screen, screen_behind, set_corner, set_rail, set_strip, show_window_menu, side,
+    side_heading, side_icon, side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to,
+    up_and_down, window_menu_arrow, window_menu_button,
 };
-pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
+pub use glass::{
+    FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, floating_sheet, glass, is_glass, pane, paper, raised,
+    sheet, well,
+};
 pub use glide::{glides, takes_steps};
+pub use ground::{ground, ground_for};
 pub use halo::halo;
 pub use home_tile::{HomeTile, TILE_NAME, TILE_RADIUS, large_number, tile_figure, tile_message, tile_name};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
+pub use in_front::in_front;
 pub use in_view::InView;
 #[cfg(target_os = "windows")]
 pub use known_folder::screenshots_folder;
@@ -177,7 +185,7 @@ pub use style::{
     StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
     set_weather, wear, wide, worn,
 };
-pub use system::has_material;
+pub use system::lets_through;
 pub use taskbar::{
     Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
     set_taskbar_marks, set_taskbar_tasks,
@@ -192,6 +200,7 @@ pub use window::{
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
     see_through, set_title, take_clicks_in, window_buttons, window_options,
 };
+pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in, window_line};
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 
 use gpui_kit::App;

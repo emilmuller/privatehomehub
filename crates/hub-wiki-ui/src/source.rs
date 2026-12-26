@@ -11,7 +11,7 @@ use hub_client::protocol::{
 };
 use hub_elements_ui::links::is_safe;
 use hub_find_ui::{Chosen, choose_source};
-use hub_ui::{ActiveStyle, Icon, StyledText};
+use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, raised};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
@@ -184,11 +184,7 @@ impl Render for Preview {
                 .gap(px(6.))
                 .px(px(12.))
                 .py(px(10.))
-                .rounded(px(10.))
-                .bg(c.flyout)
-                .border_1()
-                .border_color(c.flyout_border)
-                .shadow_lg()
+                .on_glass(raised(px(10.)))
                 .font_family(style.text_font.clone())
                 .child(
                     div()

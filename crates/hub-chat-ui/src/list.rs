@@ -22,8 +22,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Picked, Scrolls, Side, StyledText, Sure,
-    fold_arrow, high, in_order, name_and_time, open_menu, side, side_heading, side_item, side_title, smooth,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, OnGlass, Picked, Scrolls, Side,
+    StyledText, Sure, fold_arrow, glass, high, in_order, name_and_time, open_menu, side, side_heading, side_item,
+    side_title, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -120,10 +121,7 @@ impl Render for DraggedChat {
             .max_w(px(240.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.control_border)
-            .shadow_md()
+            .on_glass(glass(style.metrics.control_radius).high(1.6))
             .font_family(style.text_font.clone())
             .text_body(&style)
             .child(Icon::Comment.size(px(16.)).flex_none().text_color(c.text_secondary))

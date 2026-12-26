@@ -173,7 +173,6 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let mine = SETTINGS_FOR.iter().flat_map(|(_, all)| *all).filter(|section| section.is_for_me(cx));
         let mine: Vec<&'static Section> = mine.collect();
         let words = self.search.read(cx).value().trim().to_owned();
@@ -232,9 +231,6 @@ impl Render for Settings {
                     .flex_none()
                     .w(wide(LIST))
                     .h_full()
-                    .bg(c.side)
-                    .border_r_1()
-                    .border_color(c.divider)
                     .child(
                         div()
                             .relative()

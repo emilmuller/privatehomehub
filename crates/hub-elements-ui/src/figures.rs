@@ -484,7 +484,7 @@ fn fonts(style: &Style) -> Vec<String> {
     let families: &[&str] = match name.as_str() {
         name if name.starts_with("Segoe") => &["Segoe UI Variable", "Segoe UI"],
         name if name.starts_with("SF") || name.starts_with('.') => &["SF Pro", "Helvetica Neue"],
-        _ => &["Onest"],
+        _ => &["Inter"],
     };
     let others = families.iter().map(|&family| family.to_owned()).filter(|family| *family != name);
     std::iter::once(name.clone()).chain(others).collect()

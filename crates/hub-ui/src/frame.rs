@@ -26,6 +26,7 @@ use crate::{
     pull::pull_edge,
     wide,
     window::window_buttons,
+    window_glass::{self, page_fill},
 };
 
 /// What a window has around its page.
@@ -87,6 +88,7 @@ pub fn forget_window(window: WindowId, cx: &mut App) {
     crate::window_icon::forget(window, cx);
     arranged::forget(window, cx);
     drawer::forget(window, cx);
+    window_glass::forget(window, cx);
 }
 
 /// What the button in the corner of the windows does. The app sets it.
@@ -149,18 +151,18 @@ pub(crate) fn is_at_top(window: &Window, cx: &App) -> bool {
     around(window, cx).strip <= px(0.)
 }
 
-/// The room that a page has from left to right.
+/// The room that a page has from left to right, below its toolbar.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
     let whole = whole_page_width(window, cx);
-    whole - width_beside(whole, window, cx)
+    whole - width_beside(whole, window, cx) - AROUND_PAGE * 2.
 }
 
-/// The same with what is beside it, see [`Arranged`](crate::Arranged).
+/// The same with what is beside it and around it, see [`Arranged`](crate::Arranged).
 pub(crate) fn whole_page_width(window: &Window, cx: &App) -> Pixels {
     window.viewport_size().width - around(window, cx).rail()
 }
 
-/// Where the page is in its window.
+/// Where the page is in its window, with its toolbar and with what is around it.
 pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
     let around = around(window, cx);
     let (strip, rail) = (around.strip, around.rail());
@@ -185,7 +187,6 @@ pub struct Toolbar {
     left: Vec<AnyElement>,
     middle: Option<AnyElement>,
     right: Vec<AnyElement>,
-    bare: bool,
     inner: bool,
     opens_list: bool,
     places: Option<SharedString>,
@@ -271,12 +272,6 @@ impl Toolbar {
     /// about the list: this is what the button is called then.
     pub fn places(mut self, name: impl Into<SharedString>) -> Self {
         self.places = Some(name.into());
-        self
-    }
-
-    /// Without a line under it, for a page that goes on behind it.
-    pub fn bare(mut self) -> Self {
-        self.bare = true;
         self
     }
 }
@@ -427,7 +422,6 @@ impl RenderOnce for Toolbar {
             .flex_none()
             .w_full()
             .h(style.metrics.title_bar_height)
-            .when(!self.bare, |this| this.border_b_1().border_color(c.divider))
             .child(drag_area());
         match self.middle {
             // What is at both ends takes the same room, as long as there is enough for it.
@@ -636,16 +630,26 @@ pub fn drag_area() -> impl IntoElement {
         })
 }
 
-/// A page: its tools at the top, and under them what it is about, from edge to edge.
-pub fn screen(toolbar: Toolbar, body: impl IntoElement, cx: &App) -> Div {
-    let style = cx.style();
+/// How much of the glass of its window is around a page, and how round its corners are. That goes with the corners of the
+/// window, which are this much further out.
+pub(crate) const AROUND_PAGE: Pixels = px(8.);
+pub const PAGE_RADIUS: Pixels = px(12.);
+
+/// A page: its tools at the top, right on the glass of the window, and under them what it is about, on a calmer place.
+pub fn screen(toolbar: Toolbar, body: impl IntoElement, _: &App) -> Div {
     div()
         .size_full()
         .flex()
         .flex_col()
-        .bg(style.colors.pane)
         .child(toolbar)
-        .child(div().flex().flex_1().min_h_0().w_full().child(WithBeside(body.into_any_element())))
+        .child(div().flex().flex_1().min_h_0().w_full().child(WithBeside(on_page(body).into_any_element())))
+}
+
+/// Puts something on the calmer place that a page is, with a little of the window around it, see [`page_fill`].
+pub fn on_page(content: impl IntoElement) -> Div {
+    let content = div().relative().size_full().overflow_hidden().child(content);
+    let page = div().relative().size_full().child(page_fill(PAGE_RADIUS)).child(content);
+    div().size_full().px(AROUND_PAGE).pb(AROUND_PAGE).child(page)
 }
 
 /// The same for a page that goes on behind its tools, up to the top of the window, such as a map. It fades there, so that
@@ -662,7 +666,7 @@ pub fn screen_behind(toolbar: Toolbar, body: impl IntoElement, cx: &App) -> Div 
         .bg(pane)
         .child(div().flex().size_full().child(WithBeside(body.into_any_element())))
         .child(at_top().h(style.metrics.title_bar_height * 1.6).bg(veil))
-        .child(at_top().child(toolbar.bare()))
+        .child(at_top().child(toolbar))
 }
 
 /// A line at the bottom that says how much there is, or what just happened.
@@ -676,9 +680,6 @@ pub fn status_bar(cx: &App) -> Div {
         .w_full()
         .h(high(26.))
         .px(px(14.))
-        .border_t_1()
-        .border_color(style.colors.divider)
-        .bg(style.colors.side)
         .text_caption(&style)
         .text_color(style.colors.text_tertiary)
 }
@@ -714,9 +715,10 @@ pub fn side_width(name: &'static str, usual: f32, cx: &App) -> f32 {
     now.or_else(|| cx.try_global::<KnownSides>()?.0.get(name).copied()).unwrap_or_else(|| wide(usual).into())
 }
 
-/// A list beside a page. People can pull its edge, see [`Side::lay`].
+/// A list beside a page. It stands right on the glass of the window, like the tools above the page. People can pull its
+/// edge, see [`Side::lay`].
 pub fn side(name: &'static str, edge: Edge, usual: f32, content: impl IntoElement, _: &App) -> Side {
-    Side { name, edge, usual, content: content.into_any_element(), under_title: false }
+    Side { name, edge, usual, content: content.into_any_element(), under_title: false, is_page: false }
 }
 
 #[derive(IntoElement)]
@@ -726,9 +728,16 @@ pub struct Side {
     usual: f32,
     content: AnyElement,
     under_title: bool,
+    is_page: bool,
 }
 
 impl Side {
+    /// For a list that is something to read itself, such as the letters of a mailbox. It lies on a page of its own, below
+    /// its [title](list_title).
+    pub fn is_page(self) -> Self {
+        Self { is_page: true, ..self }
+    }
+
     /// For a list that people seldom need. It leaves all of the room to the page and opens under its title like a menu, in
     /// a wide window as well. The page has a [`Toolbar`] that [opens it](Toolbar::opens_list).
     pub fn under_title(self) -> Self {
@@ -762,9 +771,7 @@ impl Side {
 impl RenderOnce for Side {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let is_under_title = self.is_under_title(window, cx);
-        let Self { name, edge, usual, content, under_title } = self;
-        let style = cx.style();
-        let c = &style.colors;
+        let Self { name, edge, usual, content, under_title, is_page } = self;
         // Nobody can pull the edge of one that is never beside the page.
         let width = if under_title { wide(usual).into() } else { side_width(name, usual, cx) };
         // It hangs under its name then, as high as what is in it, see `with_list`.
@@ -772,7 +779,15 @@ impl RenderOnce for Side {
             let width = px(width.max(LEAST_UNDER_NAME));
             return div().flex().flex_col().min_h_0().w(width).max_w_full().child(content);
         }
-        let list = div().flex_none().w(px(width)).h_full().bg(c.side).border_color(c.divider).child(content);
-        if edge == Edge::Left { list.border_r_1() } else { list.border_l_1() }
+        let list = div().relative().flex_none().w(px(width)).h_full().overflow_hidden();
+        if is_page {
+            let top = cx.style().metrics.title_bar_height;
+            let page = div().absolute().top(top).bottom(AROUND_PAGE).left(AROUND_PAGE).right_0();
+            let content = div().relative().size_full().pl(AROUND_PAGE).pb(AROUND_PAGE).child(content);
+            return list.child(page.child(page_fill(PAGE_RADIUS))).child(content);
+        }
+        let list = list.pb(AROUND_PAGE).child(content);
+        // The page has some room around it already.
+        if edge == Edge::Left { list.pl(AROUND_PAGE) } else { list.pr(AROUND_PAGE) }
     }
 }

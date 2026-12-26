@@ -81,6 +81,6 @@ impl Render for Settings {
                 .child(div().flex().child(topics))
                 .child(div().child(view).rise(self.topic.name(), 0)),
         );
-        screen(Toolbar::new("Mail settings").inner().bare(), content, cx)
+        screen(Toolbar::new("Mail settings").inner(), content, cx)
     }
 }

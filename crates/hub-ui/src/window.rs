@@ -204,7 +204,6 @@ struct Floating(HashSet<WindowId>);
 
 impl Global for Floating {}
 
-#[cfg(target_os = "windows")]
 pub(crate) fn floats(window: &Window, cx: &App) -> bool {
     cx.try_global::<Floating>().is_some_and(|floating| floating.0.contains(&window.window_handle().window_id()))
 }
@@ -309,7 +308,7 @@ pub fn app_window_options(
         }),
         app_owns_titlebar_drag: true,
         app_id: Some(app_id.to_owned()),
-        // On Windows 11 the material of the system takes its place, see `system`.
+        // Windows and macOS put glass behind it, see `window_glass.rs`.
         window_background: if cfg!(any(target_os = "windows", target_os = "macos")) {
             WindowBackgroundAppearance::Opaque
         } else {

@@ -60,7 +60,7 @@ fn number(count: usize, pixels: u32, [ground, ink]: [Hsla; 2], painter: &SvgRend
     let (words, size) = if count > 9 { ("9+".into(), 0.6) } else { (count.to_string(), 0.74) };
     let size = pixels as f32 * size;
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}"><circle cx="{middle}" cy="{middle}" r="{middle}" fill="{}"/><text x="{middle}" y="{}" text-anchor="middle" font-family="Segoe UI, Onest, sans-serif" font-weight="700" font-size="{size}" fill="{}">{words}</text></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}"><circle cx="{middle}" cy="{middle}" r="{middle}" fill="{}"/><text x="{middle}" y="{}" text-anchor="middle" font-family="Segoe UI, Inter, sans-serif" font-weight="700" font-size="{size}" fill="{}">{words}</text></svg>"#,
         hex(ground),
         middle + size * 0.355,
         hex(ink),

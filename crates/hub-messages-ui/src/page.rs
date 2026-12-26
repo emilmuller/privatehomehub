@@ -332,7 +332,7 @@ impl Messages {
             .on_click(|_, window, cx| NewMeeting::ask(window, cx));
         let new = div().flex().when(*cx.global::<HubIs>() == HubIs::There, |this| this.child(new_meeting)).child(new);
         let title = match self.is_narrow {
-            true => Toolbar::new(MESSAGES.name).bare().right(new).into_any_element(),
+            true => Toolbar::new(MESSAGES.name).right(new).into_any_element(),
             false => side_title(MESSAGES.name, new, window, cx).into_any_element(),
         };
         let on_key = || {
@@ -1040,7 +1040,7 @@ impl Render for Messages {
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
         if self.is_narrow && shows_list {
-            return div().size_full().child(self.list(window, cx).0.bg(cx.style().colors.side));
+            return div().size_full().child(self.list(window, cx).0);
         }
         // It was deleted, or somebody else signed in.
         let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));
@@ -1063,7 +1063,7 @@ impl Render for Messages {
                 screen(header, open.clone(), cx).into_any_element()
             }
             Beside::Nothing => {
-                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
+                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name });
                 let toolbar = if shows_list { toolbar.inner() } else { toolbar };
                 screen(toolbar, self.welcome(cx), cx).into_any_element()
             }

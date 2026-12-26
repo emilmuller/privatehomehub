@@ -13,8 +13,8 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Button, Kind, Platform, Scrolls, Style, StyledText, cancel, choose::menu_layer, frame::drag_area,
-    glide::glides, smooth::take_to_come, style::Follows, style::wide, system::has_material, window::close_button,
-    window_options,
+    glide::glides, ground::ground, smooth::take_to_come, style::Follows, style::wide, window::close_button,
+    window_glass::window_line, window_options,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -209,7 +209,6 @@ fn most(window: &Window, cx: &App) -> Pixels {
 impl Render for DialogWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let mac = style.platform == Platform::MacOs;
         let title = self.title.clone();
         // Other windows are none of its business.
@@ -251,8 +250,6 @@ impl Render for DialogWindow {
             }))
             .size_full()
             .scrolls()
-            // Made of the same as the pages, where the system lets something of the desktop through.
-            .bg(if has_material(cx) { c.pane } else { c.flyout })
             .font_family(style.text_font.clone())
             .text_body(&style)
             .when(!cfg!(any(target_os = "windows", target_os = "macos")), |this| {
@@ -287,7 +284,14 @@ impl Render for DialogWindow {
                     .child(measure),
             );
         // Lists that open are not part of what is measured or scrolls.
-        div().relative().size_full().child(content).children(menu_layer(window, cx)).child(glides())
+        div()
+            .relative()
+            .size_full()
+            .child(ground())
+            .child(content)
+            .children(menu_layer(window, cx))
+            .child(glides())
+            .child(window_line())
     }
 }
 

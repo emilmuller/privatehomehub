@@ -37,7 +37,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Platform, Tone, is_text,
-    list_room, motion::Ramp, page_width, side_width, smooth, wide, with_list,
+    list_room, motion::Ramp, on_page, page_width, side_width, smooth, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -758,11 +758,12 @@ impl Render for Explorer {
                 div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
             })))
             .child(div().flex_1().min_h_0().child(files));
+        let page = on_page(page);
         let top = div().flex().flex_col().flex_none().child(self.toolbar(window, cx)).child(self.commands(window, cx));
         let (status, uploads) = (self.status(cx), self.uploads.clone());
         let tree = self.tree(window, cx);
-        // One below the other, on the ground of a page.
-        let stack = || div().relative().size_full().flex().flex_col().bg(c.pane);
+        // One below the other.
+        let stack = || div().relative().size_full().flex().flex_col();
         let rest = |of: gpui_kit::Div| div().flex_1().min_h_0().w_full().child(of);
         let whole = if spans(cx) {
             let below = with_list(tree, page, AfterClick::Goes, window, cx);
