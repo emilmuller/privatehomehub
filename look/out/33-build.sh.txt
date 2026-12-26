@@ -1,0 +1,22 @@
+built: 0
+Compiling russh-cryptovec v0.66.2
+   Compiling russh-util v0.66.0
+   Compiling russh v0.67.1
+   Compiling muda v0.22.3
+   Compiling hub-posts-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-posts-ui)
+   Compiling hub-export v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-export)
+   Compiling hub-licenses v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-licenses)
+   Compiling hub-screens-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-screens-ui)
+   Compiling hub-house-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-house-ui)
+   Compiling hub-import v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-import)
+   Compiling interprocess v2.4.11
+   Compiling hub-import-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-import-ui)
+   Compiling hub-widgets-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-widgets-ui)
+   Compiling hub-export-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-export-ui)
+   Compiling hub-setup v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-setup)
+   Compiling tray-icon v0.29.0
+   Compiling hub-atlas-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-atlas-ui)
+   Compiling hub-homes-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-homes-ui)
+   Compiling hub-apps-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-apps-ui)
+   Compiling hub-desktop v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-desktop)
+    Finished `dev` profile [unoptimized] target(s) in 10m 18s
