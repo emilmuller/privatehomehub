@@ -17,6 +17,7 @@ use hub_client::{
     },
 };
 use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
+use hub_features_ui::Requests;
 use hub_ui::{
     ActiveStyle, AppIcon, AskName, Button, Card, Field, Icon, Notice, ON_OFF, OnGlass, Picked, Segmented, StyledText,
     Tone, glass, high, menu, on_off, page, row,
@@ -32,7 +33,11 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
     cx.new(|cx| Customizing::new(window, cx)).into()
 })
 .setting()
-.parts(&[Part::of("Pages", Icon::Named("adjust")), Part::of("Elements", Icon::Named("adjust"))]);
+.parts(&[
+    Part::of("Feature requests", Icon::Idea),
+    Part::of("Pages", Icon::Named("adjust")),
+    Part::of("Elements", Icon::Named("adjust")),
+]);
 
 const LINE: Pixels = px(46.);
 /// How many changes there are to see before somebody asks for more.
@@ -52,6 +57,8 @@ struct Customizing {
     just_now: Arrangement,
     /// What the AI has designed for its answers and for pages.
     elements: Entity<Gallery>,
+    /// What neither the app nor the assistant can do yet.
+    requests: Entity<Requests>,
     changes: Loaded<Vec<Customization>>,
     shows_all: bool,
     /// Those that the hub is undoing or restoring.
@@ -108,6 +115,7 @@ impl Customizing {
             of_everyone: Loaded::Loading,
             just_now: Arrangement::default(),
             elements: cx.new(Gallery::new),
+            requests: cx.new(Requests::new),
             changes: Loaded::Loading,
             shows_all: false,
             busy: HashSet::new(),
@@ -551,6 +559,7 @@ impl Render for Customizing {
             .on_drop(cx.listener(|this, _: &Dragged, _, cx| this.dropped(cx)))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(ask)
+            .child(div().pt(px(8.)).child(self.requests.clone()))
             .child(self.pages(cx))
             .child(heading("Elements"))
             .child(self.elements.clone())

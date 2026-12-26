@@ -132,6 +132,11 @@ impl Updates {
         }
     }
 
+    /// The release that this hub runs. None if it was built from source, or if the hub has not seen it yet.
+    pub fn this(&self) -> Option<Release> {
+        self.0.books.this()
+    }
+
     pub fn overview(&self) -> Overview {
         let books = self.0.books.read();
         let state = self.0.setup.programs.as_ref().and_then(Update::state);

@@ -2,11 +2,12 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Window, div, px};
+use hub_app::words::capital;
 use hub_client::protocol::{Audience, Person, calendar::*};
 use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, plate, region, words_below};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
-use crate::{layout, open_event, tint::Tint, words};
+use crate::{layout, open_event, tint::Tint};
 
 /// What is on now or comes next. Things that take whole days only count if there is nothing else.
 pub fn next(occurrences: &[Occurrence], now: Timestamp) -> Option<&Occurrence> {
@@ -90,7 +91,7 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
     let Found { occurrence, title, color, icon, people, .. } = found;
     let it = occurrence.clone();
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
-    let when = words::capital(&when(&occurrence, now.timestamp(), now.time_zone()));
+    let when = capital(&when(&occurrence, now.timestamp(), now.time_zone()));
     let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
     let faces: Vec<_> = people.iter().take(4).map(face).collect();
     let sign = match icon {

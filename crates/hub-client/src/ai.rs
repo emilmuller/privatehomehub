@@ -3,15 +3,18 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
-        BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation, ConversationChange,
-        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LookedAround, MyAiSpending, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack,
-        SkillName, SkillVersion, Undone, Website,
+        AiEvent, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer,
+        AutonomySettings, BeginSignIn, Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation,
+        ConversationChange, ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround,
+        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
+        handling::{Handled, Handling, SetHandling},
     },
+    notices::Thing,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
+    wiki::Topic,
 };
 use jiff::Timestamp;
 use reqwest::Method;
@@ -40,6 +43,15 @@ impl Ai {
 
     pub async fn choose_for_use(&self, choice: &ChooseForUse) -> Result<AiUses, Error> {
         self.with(Method::PUT, "/uses", choice).await
+    }
+
+    /// What the AI may look at by itself.
+    pub async fn may_see(&self) -> Result<Vec<AiMaySee>, Error> {
+        self.get("/sees").await
+    }
+
+    pub async fn let_see(&self, choice: LetAiSee) -> Result<Vec<AiMaySee>, Error> {
+        self.with(Method::PUT, "/sees", &choice).await
     }
 
     /// Chooses the model for everything the AI does for this person. The default one when there is no name.
@@ -297,6 +309,23 @@ impl Ai {
 
     pub async fn remove_schedule(&self, id: Uuid) -> Result<(), Error> {
         self.with(Method::DELETE, &format!("/schedules/{id}"), &()).await
+    }
+
+    /// How the AI handles what comes in at one place, such as a mailbox, and what it did there lately.
+    pub async fn handling(&self, topic: &Topic) -> Result<Handling, Error> {
+        let session = &self.0;
+        let topic = [("topic", topic.to_string())];
+        read(session.send(Method::GET, "/ai/handling", |request| request.query(&topic)).await?).await
+    }
+
+    pub async fn turn_handling(&self, topic: &Topic, is_on: bool) -> Result<Handling, Error> {
+        self.with(Method::PUT, "/handling", &SetHandling { topic: topic.clone(), is_on }).await
+    }
+
+    /// What the AI did about one thing that came in, such as a conversation by mail.
+    pub async fn handled(&self, thing: &Thing) -> Result<Vec<Handled>, Error> {
+        let kind = serde_json::to_value(thing.kind).unwrap_or_default();
+        self.get(&format!("/handled/{}/{}", kind.as_str().unwrap_or_default(), thing.id)).await
     }
 
     /// What the AI noticed by itself, and how much of that this person wants.

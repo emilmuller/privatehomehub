@@ -16,6 +16,7 @@ hub-emoji = { workspace = true, features = ["pictures"] }
 hub-glass.workspace = true
 hub-gpu.workspace = true
 hub-icons.workspace = true
+hub-words.workspace = true
 file_icon_provider.workspace = true
 image.workspace = true
 jiff.workspace = true

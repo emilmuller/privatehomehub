@@ -188,7 +188,7 @@ pub struct Greys {
 impl Greys {
     pub const fn of(dark: bool) -> Self {
         match dark {
-            true => Self { window: 0x252526, page: 0x1e1e1e, flyout: 0x323234 },
+            true => Self { window: 0x242424, page: 0x1b1b1b, flyout: 0x323232 },
             false => Self { window: 0xededee, page: 0xffffff, flyout: 0xfcfcfc },
         }
     }
