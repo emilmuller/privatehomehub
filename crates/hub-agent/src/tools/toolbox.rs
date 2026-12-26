@@ -51,7 +51,7 @@ impl Group {
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
-            || self.name == COMPUTER && talk.is_in_a_folder
+            || [COMPUTER, PAGES].contains(&self.name) && talk.is_in_a_folder
     }
 }
 
@@ -70,6 +70,7 @@ const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
 const COMPUTER: &str = "computer";
+const PAGES: &str = "look_at_pages";
 
 /// The tool for one of the [`deeds::PARTS`].
 const fn of(part: usize) -> &'static str {
@@ -91,12 +92,18 @@ const GROUPS: &[Group] = &[
             <computer::EditFile as Job>::NAME,
             <computer::LookAtRunning as Job>::NAME,
             <computer::StopRunning as Job>::NAME,
-            <computer::UsePage as Job>::NAME,
             <computer::UseComputer as Job>::NAME,
             <carry::BringFiles as Job>::NAME,
             <carry::SaveToHub as Job>::NAME,
         ],
         guides: &[Guide::Making],
+        kinds: &[],
+    },
+    Group {
+        name: PAGES,
+        about: "see and try out the websites and apps that you make with computer",
+        tools: &[<computer::UsePage as Job>::NAME],
+        guides: &[],
         kinds: &[],
     },
     Group {
