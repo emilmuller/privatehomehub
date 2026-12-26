@@ -46,7 +46,7 @@ async fn a_device_finds_its_hub_from_elsewhere_and_only_if_the_owner_wants_that(
     let (emil, anna) = family(&hub).await;
     let _apps = (open(&emil), open(&anna));
 
-    assert!(!emil.from_anywhere().await.unwrap().on);
+    assert!(!emil.from_anywhere().await.unwrap().who.on);
     let nowhere = elsewhere(told(&anna, false).await);
     assert!(matches!(Session::restore(nowhere).await, Err(Error::Unreachable)));
     assert_eq!(
@@ -55,7 +55,7 @@ async fn a_device_finds_its_hub_from_elsewhere_and_only_if_the_owner_wants_that(
     );
 
     emil.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await.unwrap();
-    assert!(emil.from_anywhere().await.unwrap().on);
+    assert!(emil.from_anywhere().await.unwrap().who.on);
     let saved = elsewhere(told(&anna, true).await);
     assert!(serde_json::to_string(&saved).unwrap().len() < 2000, "a credential store takes it");
     drop(anna);
@@ -140,14 +140,14 @@ async fn a_hub_that_was_off_is_found_again_from_elsewhere() {
     assert!(changes.next().await.unwrap().is_ok());
     let hub = hub.restart().await;
     everything(&mut changes).await;
-    assert!(away.from_anywhere().await.unwrap().on);
+    assert!(away.from_anywhere().await.unwrap().who.on);
     assert!(away.hub().address().is_none());
 
     // This device is at home again, and hears where the hub is there. It takes the short way as soon as it notices.
     away.me().await.unwrap();
     everything(&mut changes).await;
     assert_eq!(away.hub().address(), Some(hub.running.address.to_string()));
-    assert!(away.from_anywhere().await.unwrap().on);
+    assert!(away.from_anywhere().await.unwrap().who.on);
     hub.running.stop().await.unwrap();
 }
 

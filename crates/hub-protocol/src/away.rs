@@ -43,6 +43,27 @@ pub struct FromAnywhere {
     pub browsers: bool,
 }
 
+/// What everybody in the home hears about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteAccess {
+    #[serde(flatten)]
+    pub who: FromAnywhere,
+    /// The page to sign in on with a browser.
+    #[serde(default)]
+    pub page: String,
+}
+
+impl RemoteAccess {
+    pub fn is_in_browsers(&self) -> bool {
+        self.who.on && self.who.browsers
+    }
+
+    /// The page the way people type it.
+    pub fn page_to_type(&self) -> &str {
+        self.page.trim_start_matches("https://").trim_end_matches('/')
+    }
+}
+
 mod bytes32 {
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 

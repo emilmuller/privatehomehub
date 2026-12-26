@@ -17,10 +17,10 @@ use axum::{
     routing::{get, put},
 };
 use futures::{FutureExt, future::BoxFuture};
-use hub_away::{DeviceName, Door, Porter, Reach, Visit};
+use hub_away::{DeviceName, Door, Porter, Reach, Relays, Visit};
 use hub_live::{Live, To};
 use hub_primitives::ed25519_public;
-use hub_protocol::{AWAY, Bytes, FromAnywhere, NewWay, Place, WayHome};
+use hub_protocol::{AWAY, Bytes, FromAnywhere, NewWay, Place, RemoteAccess, WayHome, passkeys::PAGE};
 use hub_vault::{DEVICES, Vault};
 use hub_web::{Administrator, ApiError, SignedIn};
 use hyper::{body::Incoming, service::service_fn};
@@ -32,6 +32,7 @@ use rustls::ServerConfig;
 use tokio::{sync::Mutex, sync::mpsc, task::JoinSet};
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
+use url::form_urlencoded;
 
 use crate::app::App;
 
@@ -48,8 +49,12 @@ pub fn router() -> Router<App> {
     Router::new().route("/hub/away", get(who).put(switch)).route("/hub/way", put(way))
 }
 
-async fn who(State(vault): State<Vault>, _: SignedIn) -> Result<Json<FromAnywhere>, ApiError> {
-    Ok(Json(vault.from_anywhere().await?))
+async fn who(
+    State(away): State<Away>,
+    State(vault): State<Vault>,
+    _: SignedIn,
+) -> Result<Json<RemoteAccess>, ApiError> {
+    Ok(Json(RemoteAccess { who: vault.from_anywhere().await?, page: away.page() }))
 }
 
 async fn switch(
@@ -112,6 +117,14 @@ impl Away {
     /// What the hub is called on the internet, whether it can be reached there now or not.
     pub fn name(&self) -> [u8; 32] {
         ed25519_public(&self.0.secret)
+    }
+
+    /// Where browsers sign in. The page only has to be told of relays that are not the usual ones.
+    fn page(&self) -> String {
+        let Reach::Internet { relays: Relays::Own(relays), .. } = &self.0.reach else { return PAGE.into() };
+        let relays =
+            form_urlencoded::Serializer::new(String::new()).extend_pairs(relays.iter().map(|it| ("relay", it)));
+        format!("{PAGE}#{}", relays.finish())
     }
 
     /// Opens the door if the owner wants that.

@@ -12,8 +12,9 @@ use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces,
     FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson,
-    NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint,
-    Role, SavePlace, SavedPlace, SignedIn, StartByItself, WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
+    NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RemoteAccess,
+    RestorePoint, Role, SavePlace, SavedPlace, SignedIn, StartByItself, WallPhoto, emergency::EMERGENCY_HEADER,
+    weather::Forecast,
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -317,7 +318,7 @@ impl Session {
     }
 
     /// Who gets to the hub when they are not at home.
-    pub async fn from_anywhere(&self) -> Result<FromAnywhere, Error> {
+    pub async fn from_anywhere(&self) -> Result<RemoteAccess, Error> {
         self.get("/hub/away").await
     }
 

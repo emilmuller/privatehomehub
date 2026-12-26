@@ -132,7 +132,7 @@ A group shares files, photos, calendars, contacts and a wiki, and has its own ch
 
 Select **New meeting** in **Messages**, or turn on **Video meeting** in a calendar event, and copy the meeting link. Whoever has the link can ask to join in a browser, without an account. Someone in the call has to admit them. In Chrome, Edge and Firefox, guests can keep the call in a mini window while they use or share another tab.
 
-Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/meet.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
+Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/pages.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
 
 ### Remote access
 

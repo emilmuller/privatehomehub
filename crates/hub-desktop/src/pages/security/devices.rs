@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online, words::ago};
-use hub_client::protocol::{AWAY, Device};
+use hub_client::protocol::{AWAY, Device, RemoteAccess};
 use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section, smooth};
 use uuid::Uuid;
 
@@ -12,7 +12,7 @@ use crate::hub_details::hub_details;
 pub(super) struct Devices {
     devices: Loaded<Vec<Device>>,
     /// Whether people sign in on browsers here, too.
-    browsers: Loaded<bool>,
+    access: Loaded<RemoteAccess>,
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
 }
@@ -28,10 +28,10 @@ impl Devices {
         Loaded::follow(
             cx,
             &[AWAY],
-            |this: &mut Self| &mut this.browsers,
-            |session| async move { session.from_anywhere().await.map(|who| who.on && who.browsers) },
+            |this: &mut Self| &mut this.access,
+            |session| async move { session.from_anywhere().await },
         );
-        Self { devices: Loaded::Loading, browsers: Loaded::Loading, leaving: None, trouble: None }
+        Self { devices: Loaded::Loading, access: Loaded::Loading, leaving: None, trouble: None }
     }
 
     fn sign_out(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -133,10 +133,11 @@ impl Render for Devices {
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(list)
-            .children(self.browsers.ready().filter(|there| **there).map(|_| {
+            .children(self.access.ready().filter(|access| access.is_in_browsers()).map(|access| {
+                let page: SharedString = access.page_to_type().to_owned().into();
                 let sign_in = Button::new("browser", "Sign in on a browser")
                     .icon(Icon::Globe)
-                    .on_click(|_, window, cx| sign_in_on_browser(window, cx));
+                    .on_click(move |_, window, cx| sign_in_on_browser(page.clone(), window, cx));
                 div().flex().child(sign_in)
             }))
             // About the hub itself, not one more device.

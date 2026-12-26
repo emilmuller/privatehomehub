@@ -11,6 +11,8 @@ use hub_ui::{ActiveStyle, Asked, Button, Field, StyledText, close_dialog, dialog
 const LETTERS: usize = 8;
 
 struct SignInOnBrowser {
+    /// Where the browser shows it.
+    page: SharedString,
     code: Entity<InputState>,
     is_busy: bool,
     trouble: Option<SharedString>,
@@ -19,9 +21,9 @@ struct SignInOnBrowser {
     _listens: Subscription,
 }
 
-pub(super) fn sign_in_on_browser(window: &mut Window, cx: &mut App) {
-    let make = |window: &mut Window, cx: &mut App| {
-        let view = cx.new(|cx| SignInOnBrowser::new(window, cx));
+pub(super) fn sign_in_on_browser(page: SharedString, window: &mut Window, cx: &mut App) {
+    let make = move |window: &mut Window, cx: &mut App| {
+        let view = cx.new(|cx| SignInOnBrowser::new(page, window, cx));
         let focus = view.read(cx).code.read(cx).focus_handle(cx);
         Asked::focused(view, focus)
     };
@@ -29,7 +31,7 @@ pub(super) fn sign_in_on_browser(window: &mut Window, cx: &mut App) {
 }
 
 impl SignInOnBrowser {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(page: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let code = cx.new(|cx| InputState::new(window, cx).placeholder("abcd-2345"));
         let listens = cx.subscribe_in(&code, window, |this: &mut Self, _, event, _, cx| match event {
             InputEvent::PressEnter { .. } => this.find(cx),
@@ -39,7 +41,7 @@ impl SignInOnBrowser {
             }
             _ => {}
         });
-        Self { code, is_busy: false, trouble: None, found: None, _listens: listens }
+        Self { page, code, is_busy: false, trouble: None, found: None, _listens: listens }
     }
 
     /// The code, once somebody has typed all of it.
@@ -100,7 +102,10 @@ impl SignInOnBrowser {
             .disabled(self.typed(cx).is_none())
             .on_click(cx.listener(|this, _, _, cx| this.find(cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        let words = "Open your home in the browser, select “Approve on another device” and enter the code it shows.";
+        let words = format!(
+            "In the browser, open {} and select “Approve on another device”. Then enter the code it shows.",
+            self.page
+        );
         div()
             .flex()
             .flex_col()

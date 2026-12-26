@@ -27,6 +27,8 @@ pub const SECRET_FOR: &[u8] = b"private home hub account key v1";
 
 /// Where browsers get the page from which people sign in. This is part of what a passkey signs there.
 pub const PAGE_ORIGIN: &str = "https://emilmuller.github.io";
+/// Somebody may have to type this on a computer where there is nothing to copy it from.
+pub const PAGE: &str = "https://emilmuller.github.io/privatehomehub/";
 
 /// How far the clock of a browser may be from that of the hub.
 pub const CLOCKS_AGREE_WITHIN: SignedDuration = SignedDuration::from_mins(10);
