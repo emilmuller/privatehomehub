@@ -24,8 +24,26 @@ pub fn visible_to(
     cx: &App,
     on_pick: impl Fn(Audience, &mut Window, &mut App) + 'static,
 ) -> Choice {
-    let (whom, on_pick) = (ForWhom::new(now.into(), cx), Rc::new(on_pick));
-    let (options, chosen) = (whom.options.clone(), whom.chosen);
+    choice(id, ForWhom::new(now.into(), cx), on_pick)
+}
+
+/// The same for what somebody writes for others, such as a post. It can't be private.
+pub fn visible_to_others(
+    id: impl Into<ElementId>,
+    now: Audience,
+    cx: &App,
+    on_pick: impl Fn(Audience, &mut Window, &mut App) + 'static,
+) -> Choice {
+    let all = audiences(cx).into_iter().filter(|one| *one != Audience::Private).collect();
+    choice(id, ForWhom::among(all, Some(now), cx), on_pick)
+}
+
+fn choice(
+    id: impl Into<ElementId>,
+    whom: ForWhom,
+    on_pick: impl Fn(Audience, &mut Window, &mut App) + 'static,
+) -> Choice {
+    let (options, chosen, on_pick) = (whom.options.clone(), whom.chosen, Rc::new(on_pick));
     Choice::new(id, options, chosen)
         .label("Visible to")
         .on_pick(move |index, window, cx| whom.pick(index, on_pick.clone(), window, cx))
@@ -105,7 +123,10 @@ enum More {
 
 impl ForWhom {
     fn new(now: Option<Audience>, cx: &App) -> Self {
-        let mut all = audiences(cx);
+        Self::among(audiences(cx), now, cx)
+    }
+
+    fn among(mut all: Vec<Audience>, now: Option<Audience>, cx: &App) -> Self {
         all.extend(now.filter(|now| !all.contains(now)));
         let mut options: Vec<Picked> = all.iter().map(|one| seen_by_option(*one, cx)).collect();
         let (mut more, mut words) = (Vec::new(), Vec::new());

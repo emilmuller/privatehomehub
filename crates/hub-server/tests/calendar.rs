@@ -11,7 +11,7 @@ use axum::{
     routing::get,
 };
 use common::{TestHub, family, owner, refusal};
-use hub_client::protocol::{Audience, Location};
+use hub_client::protocol::{Audience, Location, NewPlace, SavePlace, ShowPlace, ShownIn};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -670,12 +670,48 @@ async fn each_person_has_places_elsewhere() {
         longitude: 75.819,
         country: Some("IN".into()),
     };
-    emil.add_world_place(&jaipur).await.unwrap();
-    emil.add_world_place(&jaipur).await.unwrap();
-    let known = emil.world_places().await.unwrap();
+    let show = async |session: &Session, place: &Location, shown_in| {
+        session.show_location(&ShowPlace { place: place.clone(), shown_in }).await
+    };
+    let first = show(&emil, &jaipur, ShownIn::CLOCK).await.unwrap();
+    assert!(first.is_new && !show(&emil, &jaipur, ShownIn::CLOCK).await.unwrap().is_new);
+    let known = emil.saved_places().await.unwrap();
     let [place] = &known[..] else { panic!("{known:?}") };
-    assert_eq!((place.name.as_str(), place.time_zone.as_str()), ("Jaipur", "Asia/Kolkata"));
-    assert!(anna.world_places().await.unwrap().is_empty(), "nobody else sees them");
-    emil.remove_world_place(place.id).await.unwrap();
-    assert!(emil.world_places().await.unwrap().is_empty());
+    assert_eq!((place.place.name.as_str(), place.time_zone.as_deref()), ("Jaipur", Some("Asia/Kolkata")));
+    assert_eq!((place.audience, place.shown_in), (Audience::Private, ShownIn::CLOCK));
+    assert_eq!(place.place.country.as_deref(), Some("IN"));
+    assert!(anna.saved_places().await.unwrap().is_empty(), "nobody else sees them");
+    assert!(anna.show_place(place.id, ShownIn::WEATHER).await.unwrap_err().is_not_found());
+
+    // It is one place wherever it is shown, and stays on the map without any of that.
+    let shown = show(&emil, &jaipur, ShownIn::WEATHER).await.unwrap().place;
+    assert_eq!((shown.id, shown.shown_in), (place.id, ShownIn { clock: true, weather: true }));
+    emil.show_place(place.id, ShownIn::default()).await.unwrap();
+    let after = emil.saved_places().await.unwrap();
+    assert_eq!((after.len(), after[0].shown_in, after[0].time_zone.as_ref()), (1, ShownIn::default(), None));
+
+    // Everyone sees one of the family's where they want.
+    let cabin = SavePlace { audience: Audience::Home, place: NewPlace { name: "Cabin".into(), ..place.place.clone() } };
+    let cabin = anna.save_place(&cabin).await.unwrap().id;
+    anna.show_place(cabin, ShownIn::CLOCK).await.unwrap();
+    let shown_to = async |session: &Session| {
+        let all = session.saved_places().await.unwrap();
+        all.into_iter().find(|saved| saved.id == cabin).unwrap().shown_in
+    };
+    assert_eq!((shown_to(&anna).await, shown_to(&emil).await), (ShownIn::CLOCK, ShownIn::default()));
+
+    // There is room for four, and undoing it takes the place away again if it was not saved before.
+    for north in 1..=3 {
+        let place = Location {
+            address: format!("Town {}, Norway", ["A", "B", "C"][north - 1]),
+            latitude: 59. + north as f64,
+            longitude: 10.,
+            country: None,
+        };
+        show(&anna, &place, ShownIn::CLOCK).await.unwrap();
+    }
+    assert!(show(&anna, &jaipur, ShownIn::CLOCK).await.is_ok(), "It is where the cabin is, which is there already");
+    let paris = Location { address: "Paris, France".into(), latitude: 48.86, longitude: 2.35, country: None };
+    assert!(show(&anna, &paris, ShownIn::CLOCK).await.is_err());
+    assert!(show(&anna, &paris, ShownIn::WEATHER).await.unwrap().is_new);
 }

@@ -12,7 +12,7 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{
-    About, Account, Nudge, Says, follow, is_home, keep, nudge, nudge_all, online, own_folder, run_with, set_badges,
+    About, Account, Nudge, Or, Says, follow, is_home, keep, nudge, nudge_all, online, own_folder, run_with, set_badges,
     shown_in, take_back, window_used_last,
 };
 use hub_calls_ui::Calls;
@@ -24,6 +24,7 @@ use hub_client::{
     protocol::{
         Circle, HubKey,
         chats::{ChatOptions, Writing},
+        notices::{Thing, ThingKind},
     },
 };
 use hub_position::{Found, Problem};
@@ -60,6 +61,8 @@ pub struct Chats {
     /// The assistants that this home is asked for, each by its chat and its home.
     asked: HashSet<(Uuid, HubKey)>,
     trouble: Option<SharedString>,
+    /// What somebody has said before the chats were open.
+    waiting: Vec<(Uuid, String)>,
     pub(crate) photos: GroupPhotos,
 }
 
@@ -111,6 +114,9 @@ impl Chats {
                     .detach();
                 }
                 this.client = Some(client);
+                for (chat, words) in std::mem::take(&mut this.waiting) {
+                    this.say(chat, words.as_str());
+                }
             })?;
             while let Some(news) = news.recv().await {
                 this.update(cx, |this, cx| this.hear(news, cx))?;
@@ -131,6 +137,7 @@ impl Chats {
             missed: HashSet::new(),
             asked: HashSet::new(),
             trouble: None,
+            waiting: Vec::new(),
             photos: GroupPhotos::default(),
         }
     }
@@ -235,6 +242,7 @@ impl Chats {
                         says: Says::from(chat.title.clone(), words, "New request"),
                         open: Rc::new(move |cx| page::show_chat(open, cx)),
                         or: None,
+                        thing: Some(Thing::new(ThingKind::Conversation, open)),
                     };
                     cx.defer(move |cx| nudge(news, cx));
                 }
@@ -354,6 +362,14 @@ impl Chats {
         self.act(|client| client.say(chat, content));
     }
 
+    /// The same for whoever may not have waited until the chats are open, such as with a reply in a notification.
+    pub fn say_once_open(&mut self, chat: Uuid, words: String) {
+        match self.client {
+            Some(_) => self.say(chat, words.as_str()),
+            None => self.waiting.push((chat, words)),
+        }
+    }
+
     pub fn change(&self, chat: Uuid, wish: Wish) {
         self.act(|client| client.change(chat, wish));
     }
@@ -424,13 +440,23 @@ fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
         _ if last.is_ai => who,
         _ => last.name.clone(),
     };
-    let id = chat.id;
+    let (id, number) = (chat.id, last.number);
+    let reply = move |words: String, cx: &mut App| {
+        let chats = Chats::of(cx);
+        let chats = chats.read(cx);
+        chats.say(id, words.as_str());
+        // Whoever answers has read it.
+        if let Some(number) = number {
+            chats.read(id, number);
+        }
+    };
     Nudge {
         id: format!("chat-{id}").into(),
         about: About::Messages,
         says: Says::from(title, in_short(last), "New message"),
         open: Rc::new(move |cx| page::show_chat(id, cx)),
-        or: None,
+        or: Some(Or::Reply(Rc::new(reply))),
+        thing: Some(Thing::new(ThingKind::Conversation, id)),
     }
 }
 

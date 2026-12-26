@@ -539,12 +539,16 @@ impl Standings {
             _ = this.update(cx, |this, cx| {
                 let mut found: HashMap<Key, Standing> =
                     found.into_iter().map(|one| ((one.which.source.clone(), one.which.id), one)).collect();
+                let mut is_different = false;
                 for Named { source, id } in wanted {
                     let key = (source, id);
                     let now = found.remove(&key);
+                    is_different |= this.known.get(&key) != Some(&now);
                     this.known.insert(key, now);
                 }
-                cx.notify();
+                if is_different {
+                    cx.notify();
+                }
             });
         })
         .detach();

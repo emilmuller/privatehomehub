@@ -73,6 +73,7 @@ mod takes;
 mod taskbar;
 pub mod tint;
 mod to_dos;
+mod told;
 mod undo;
 mod visible;
 mod who;
@@ -89,7 +90,7 @@ pub use audience::{
 };
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
-pub use changed::{change_details, changed_things, told, turn_back};
+pub use changed::{change_details, changed_things, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use each::{each, each_of};
@@ -113,15 +114,18 @@ pub use live::{
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
 pub use nudge::{
-    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, is_screen_locked, is_watched, line,
-    nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about, tells_about,
+    About, Earlier, GoesOn, Line, Nudge, Or, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal,
+    is_screen_locked, is_watched, line, nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about,
+    tells_about,
 };
 pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation, your};
-pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
+pub use saved_places::{
+    PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, places_in, says_nothing, show_in, undo_show_in,
+};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
     OWN_MODELS_BY_TASK, PEOPLE, Part, Section, access_rows, app_settings, go_to, go_to_and, go_to_part, go_to_screen,
@@ -129,12 +133,13 @@ pub use section::{
 };
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;
-pub use taskbar::{OPEN, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
+pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use to_dos::{
     TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
 };
+pub use told::Told;
 pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, undo, went_wrong};
-pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to};
+pub use visible::{ask_for_whom, choose_people, for_whom, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,

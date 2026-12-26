@@ -38,11 +38,10 @@ pub struct Draft {
     pub id: Uuid,
     pub text: String,
     pub shots: Vec<Shot>,
-    /// Other homes that see it too. None for a note.
-    pub homes: Vec<Uuid>,
+    pub reach: Reach,
     /// It goes on the wall.
     pub note: Option<NewLook>,
-    /// It is clear that these homes should see it.
+    /// It is clear that all of them should see it.
     pub is_settled: bool,
 }
 
@@ -117,7 +116,7 @@ pub fn ids(shots: &[Shot]) -> Vec<Uuid> {
 }
 
 /// What the assistant looks at before other homes see a post. `is_new` is one that can still become a note instead.
-fn about(text: &str, shots: &[Shot], homes: &[Uuid], is_new: bool) -> AboutToShare {
+fn about(text: &str, shots: &[Shot], reach: &Reach, is_new: bool) -> AboutToShare {
     let wall = Instead {
         id: "wall".into(),
         label: "Add to wall instead".into(),
@@ -130,9 +129,10 @@ fn about(text: &str, shots: &[Shot], homes: &[Uuid], is_new: bool) -> AboutToSha
         kind: "post".into(),
         text: text.into(),
         files: ids(shots),
-        reach: Reach { audience: Audience::Home, homes: homes.into() },
-        // Everyone at home sees every post.
-        for_some: false,
+        reach: reach.clone(),
+        for_some: true,
+        // Somebody writes a post for others.
+        for_nobody: false,
         instead: Some(wall).filter(|_| is_new && text.chars().count() <= LONGEST_NOTE).into_iter().collect(),
     }
 }
@@ -140,23 +140,28 @@ fn about(text: &str, shots: &[Shot], homes: &[Uuid], is_new: bool) -> AboutToSha
 /// Hears how to share it. Whoever is asked and would rather go back to it settles nothing, and this is cancelled.
 pub type Look = oneshot::Receiver<Settled>;
 
-/// Lets the assistant look at a post before these homes see it. `None` if no other home does.
+/// Lets the assistant look at a post before others see it. `None` if no other home does.
 pub fn look(
     text: &str,
     shots: &[Shot],
-    homes: &[Uuid],
+    reach: &Reach,
     is_new: bool,
     window: AnyWindowHandle,
     cx: &mut App,
 ) -> Option<Look> {
-    if homes.is_empty() {
+    if reach.homes.is_empty() {
         return None;
     }
-    let what = about(text, shots, homes, is_new);
+    let what = about(text, shots, reach, is_new);
     let (tell, look) = oneshot::channel();
     let go = move |settled, _: &mut _, _: &mut App| drop(tell.send(settled));
     window.update(cx, |_, window, cx| before_sharing(what, window, cx, go)).ok()?;
     Some(look)
+}
+
+/// Whom posts are for unless somebody says something else, and notes always.
+pub fn only_home() -> Reach {
+    Reach { audience: Audience::Home, homes: Vec::new() }
 }
 
 #[derive(Clone)]
@@ -195,7 +200,8 @@ impl Leaving {
             extras: Vec::new(),
             at: self.at,
             edited: false,
-            homes: self.draft.homes.clone(),
+            audience: self.draft.reach.audience,
+            homes: self.draft.reach.homes.clone(),
             is_mine: true,
             is_new: false,
             talk: Talk::default(),
@@ -336,7 +342,7 @@ impl Outbox {
     fn look(this: &WeakEntity<Self>, id: Uuid, cx: &mut App) -> Option<Look> {
         let draft = this.read_with(cx, |this, _| Some(this.find(id)?.draft.clone())).ok()??;
         let window = cx.active_window().or_else(|| window_used_last(cx)).filter(|_| !draft.is_settled)?;
-        let look = look(&draft.text, &draft.shots, &draft.homes, true, window, cx)?;
+        let look = look(&draft.text, &draft.shots, &draft.reach, true, window, cx)?;
         let _ = this.update(cx, |this, cx| this.is_now(id, State::Checks, cx));
         Some(look)
     }
@@ -351,7 +357,7 @@ impl Outbox {
         let note =
             becomes_note.then(|| NewLook { color: Notes::of(cx).read(cx).free_paper(), stays: NoteStays::default() });
         if let Some((Leaving { draft, .. }, _)) = self.find_mut(id) {
-            draft.homes = if becomes_note { Vec::new() } else { settled.reach.homes };
+            draft.reach = if becomes_note { only_home() } else { settled.reach };
             draft.note = note;
             draft.is_settled = true;
         }
@@ -369,7 +375,7 @@ impl Outbox {
     /// `None` if it is not to go out.
     fn write(&self, id: Uuid, cx: &App) -> Option<Task<Result<Post, Error>>> {
         let leaving = self.find(id).filter(|leaving| !matches!(leaving.state, State::Held))?;
-        let Draft { id, text, shots, homes, note, .. } = leaving.draft.clone();
+        let Draft { id, text, shots, reach, note, .. } = leaving.draft.clone();
         let (id, photos, session) = (Some(id), ids(&shots), Account::session(cx));
         Some(match note {
             Some(NewLook { color, stays }) => {
@@ -377,7 +383,8 @@ impl Outbox {
                 online(cx, async move { session.write_note(&new).await })
             }
             None => {
-                let new = NewPost { id, text, photos, homes, at: None };
+                let Reach { audience, homes } = reach;
+                let new = NewPost { id, text, audience, photos, homes, at: None };
                 online(cx, async move { session.write_post(&new).await })
             }
         })

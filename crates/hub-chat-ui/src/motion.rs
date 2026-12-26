@@ -2,8 +2,11 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::message_scroller::MessageScrollerState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Entity, ListOffset, Window};
-use hub_ui::motion::{Moves as _, USUAL};
+use gpui_kit::{App, Div, Entity, ListOffset, Pixels, Window};
+use hub_ui::{
+    height_below,
+    motion::{Moves as _, USUAL},
+};
 
 /// Longer than anything in a chat takes to open or close, which makes room as in a list, see [`ROOM`](hub_ui::motion::ROOM).
 pub const FOLDING: Duration = Duration::from_millis(220);
@@ -11,17 +14,35 @@ pub const FOLDING: Duration = Duration::from_millis(220);
 /// Keeps a chat where it is while something in it opens or closes, so that what somebody has clicked stays under the
 /// pointer. Its end is still in view when that begins, so the chat would follow it and push everything else away.
 #[derive(Default)]
-pub struct Held(Option<(ListOffset, Instant)>);
+pub struct Held(Option<Hold>);
+
+struct Hold {
+    top: ListOffset,
+    since: Instant,
+    /// Whether its end was in view.
+    is_at_end: bool,
+    /// How much of it was behind the field, once it is drawn.
+    below: Option<Pixels>,
+}
 
 impl Held {
     pub fn begin(&mut self, scroller: &Entity<MessageScrollerState>, cx: &App) {
-        self.0 = Some((scroller.read(cx).logical_scroll_top(), Instant::now()));
+        let scroller = scroller.read(cx);
+        let (top, is_at_end) = (scroller.logical_scroll_top(), !scroller.is_scrolled_up());
+        self.0 = Some(Hold { top, since: Instant::now(), is_at_end, below: None });
     }
 
     /// To be called each time before the chat is drawn.
-    pub fn keep(&mut self, scroller: &Entity<MessageScrollerState>, cx: &mut App) {
-        let Some((top, since)) = self.0 else { return };
-        scroller.update(cx, |scroller, cx| scroller.scroll_to_offset(top, cx));
+    pub fn keep(&mut self, scroller: &Entity<MessageScrollerState>, window: &Window, cx: &mut App) {
+        let Some(Hold { top, since, is_at_end, below }) = &mut self.0 else { return };
+        let now = height_below(window);
+        if *is_at_end && *below.get_or_insert(now) != now {
+            // Something opens above the field at the same time, and would hide the end for good.
+            scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+            self.0 = None;
+            return;
+        }
+        scroller.update(cx, |scroller, cx| scroller.scroll_to_offset(*top, cx));
         if since.elapsed() > FOLDING {
             self.0 = None;
         }

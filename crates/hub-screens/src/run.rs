@@ -1376,7 +1376,7 @@ mod tests {
         assert_eq!(lost, [""; 0]);
         assert_eq!(doubts, [""; 0]);
         let Part::OnDevice(program) = &read[0] else { panic!("{read:?}") };
-        assert!(program.page.starts_with("<style>canvas { width: 100% }</style><canvas id=\"c\"></canvas><script"));
+        assert!(program.page.ends_with("</script><style>canvas { width: 100% }</style><canvas id=\"c\"></canvas>"));
         assert!(program.page.contains("`<p>${hub.data.name}</p>`") && program.page.contains(r"<\/script>"));
         assert_eq!(program.page.matches("</script>").count(), 1);
         assert_eq!(program.data, r#"{"name":"Emma","link":"x"}"#);

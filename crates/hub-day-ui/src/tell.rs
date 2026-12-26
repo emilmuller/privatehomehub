@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use gpui_kit::{App, Context, Entity};
-use hub_app::{About, Nudge, Says, is_looked_at, keep, line, nudge, take_back};
+use hub_app::{About, Nudge, Says, Told, is_looked_at, keep, line, nudge, take_back};
 use hub_client::protocol::notices::{Notice, Weight};
 use hub_views::notices::is_worth_a_sound;
 use jiff::ZonedDateTime;
@@ -18,8 +18,8 @@ pub fn tell_what_cannot_wait(show: fn(&mut App), cx: &mut App) {
 struct Tell {
     today: Entity<Today>,
     show: fn(&mut App),
-    /// What they have been told, or have seen.
-    told: BTreeSet<String>,
+    /// What they have been told, or have seen, also before the app was started.
+    told: Told,
     /// Those of them that the system still shows.
     up: BTreeSet<String>,
 }
@@ -28,7 +28,7 @@ impl Tell {
     fn new(show: fn(&mut App), cx: &mut Context<Self>) -> Self {
         let today = Today::of(cx);
         cx.observe(&today, |this, _, cx| this.look(cx)).detach();
-        Self { today, show, told: BTreeSet::new(), up: BTreeSet::new() }
+        Self { today, show, told: Told::of(ATTENTION.id, cx), up: BTreeSet::new() }
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {
@@ -38,10 +38,15 @@ impl Tell {
         }
         let (hour, is_looking) = (ZonedDateTime::now().hour(), is_looked_at(ATTENTION.id, cx));
         for notice in notices {
-            if self.told.contains(&notice.id) || !is_worth_a_sound(notice.weight, hour) {
+            // Danger that is still there after a start is worth hearing about once more.
+            let is_told = match notice.weight {
+                Weight::Danger => self.up.contains(&notice.id),
+                _ => self.told.contains(&notice.id),
+            };
+            if is_told || !is_worth_a_sound(notice.weight, hour) {
                 continue;
             }
-            self.told.insert(notice.id.clone());
+            self.told.insert(&notice.id);
             // They have it in front of them. But they may not be at the screen right now, and smoke does not wait.
             if notice.weight == Weight::Danger || !is_looking {
                 self.up.insert(notice.id.clone());
@@ -62,6 +67,7 @@ fn tell(notice: &Notice, show: fn(&mut App)) -> Nudge {
         says: if is_danger { says } else { Says { name: nothing.clone(), nothing, ..says } },
         open: Rc::new(show),
         or: None,
+        thing: notice.opens.clone().or_else(|| notice.about.clone()),
     }
 }
 

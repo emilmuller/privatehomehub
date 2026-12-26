@@ -1,21 +1,20 @@
 //! Commands that go on while the AI does something else, such as the server of a web page that somebody tries out. They
 //! stand above the field where people write.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, div, px};
 use hub_client::protocol::ai::{computer::RunningCommand, computers::Ask};
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Kind, StyledText, high, smooth};
-use regex::Regex;
+use hub_views::conversation::places::page_in;
 use uuid::Uuid;
 
 use crate::{composer::WIDEST, hands, page::Page, terminal};
 
 impl Page {
     pub(crate) fn background(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let open = self.open()?.read(cx);
-        let running = open.talk().ready()?.in_background();
+        let running = &self.shows()?.in_background;
         if running.is_empty() {
             return None;
         }
@@ -43,7 +42,7 @@ impl Page {
         let (is_here, is_on) = (hands::here(cx) == computer, hands::is_on(computer, cx));
         let id = |name: &'static str| (name, u64::from(number));
         // On another computer the address leads nowhere.
-        let page = address(&command.printed).filter(|_| is_here).map(|address| {
+        let page = page_in(&command.printed).filter(|_| is_here).map(|address| {
             Button::new(id("page"), "Open").icon(Icon::Globe).kind(Kind::Subtle).hint(address.clone()).on_click(
                 cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -110,30 +109,5 @@ impl Page {
             .children(stop);
         let output = is_watched.then(|| div().w_full().pt(px(4.)).pb(px(4.)).child(terminal::live(command, cx)));
         div().w_full().flex().flex_col().child(line).child(smooth(id("output")).children(output))
-    }
-}
-
-/// Where the page is that a command shows, if it said so.
-fn address(printed: &str) -> Option<String> {
-    static ADDRESS: LazyLock<Option<Regex>> = LazyLock::new(|| {
-        Regex::new(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::\d+)?(?:/[\w./~%?&=#-]*)?").ok()
-    });
-    let found = ADDRESS.as_ref()?.find_iter(printed).last()?.as_str();
-    // What listens everywhere is found here, too.
-    Some(found.replace("0.0.0.0", "localhost").replace("[::]", "localhost"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::address;
-
-    #[test]
-    fn the_address_of_a_page_is_found_in_what_a_server_prints() {
-        let printed =
-            "  VITE v9.0.1  ready in 312 ms\n\n  ➜  Local:   http://localhost:5173/\n  ➜  Network: use --host";
-        assert_eq!(address(printed).as_deref(), Some("http://localhost:5173/"));
-        let printed = "Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...";
-        assert_eq!(address(printed).as_deref(), Some("http://localhost:8000/"));
-        assert_eq!(address("See https://example.com for more"), None);
     }
 }

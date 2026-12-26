@@ -1442,9 +1442,8 @@ async fn it_offers_what_follows_from_a_note() {
         let all = seen.iter().map(|seen| seen["messages"].to_string());
         all.filter(|messages| messages.contains("Does something follow from it?")).collect()
     };
-    let write = async |text: &str| {
-        emil.write_note(&NewNote { text: text.into(), ..NewNote::default() }).await.unwrap().id
-    };
+    let write =
+        async |text: &str| emil.write_note(&NewNote { text: text.into(), ..NewNote::default() }).await.unwrap().id;
     let offers = async |session: &Session| -> Vec<Notice> {
         let all = session.notices().await.unwrap().into_iter();
         all.filter(|notice| notice.kind == "assistant:suggestion").collect()
@@ -3336,6 +3335,26 @@ async fn it_goes_through_what_it_found_page_by_page() {
     assert!(text.starts_with(start), "{text}");
     let (text, _) = app.call("search", json!({ "query": "submarine", "kinds": ["file"] })).await;
     assert_eq!(text, "No results.");
+
+    // It gets as many as it can read at once, and is told where the rest begins.
+    let insert = "insert into entities (kind, name, attributes)
+         select 'recipe', 'Soup ' || n || repeat(' with carrots', 8), jsonb_build_object('text', repeat('Cut them. ', 40))
+         from generate_series(1, 150) n";
+    let input = json!({ "database": "home", "summary": "Recipes", "statements": [insert] });
+    assert!(!app.call("change_data", input).await.1);
+    let (mut after, mut pages, mut soups) = (0, 0, std::collections::BTreeSet::new());
+    loop {
+        let input = json!({ "query": "soup", "kinds": ["recipe"], "most": 200, "after": after });
+        let (text, _) = app.call("search", input).await;
+        assert!(!text.contains("cut off"), "{text}");
+        let hits = text.lines().filter(|line| line.contains("(recipe, id "));
+        soups.extend(hits.map(|hit| hit.rsplit_once("id ").unwrap().1.to_owned()));
+        pages += 1;
+        let Some((_, next)) = text.split_once(" more. Use after: ") else { break };
+        after = next.split(' ').next().unwrap().parse().unwrap();
+        assert_eq!(after, soups.len(), "{text}");
+    }
+    assert!(pages > 1 && soups.len() == 150, "{pages}, {}", soups.len());
 }
 
 /// The examples that the AI reads have to work.
@@ -3939,7 +3958,8 @@ fn hands_in(
 ) -> Arc<hub_local::Hands> {
     let (pages, python) = (hub_local::Pages::new(place.join("browser")), hub_local::Python::new(place.join("python")));
     let calls = hub_local::Calls::open(&place.join("calls.redb")).ok();
-    hub_local::Hands::new(worker, folders, history, calls, pages, python)
+    let runner = hub_local::Runner::new(place.join("tools"), place.join("commands"));
+    hub_local::Hands::new(worker, folders, history, calls, pages, python, runner)
 }
 
 /// A shop where Kari has an account. Returns its address and how often somebody has ordered or deleted something there.
@@ -4412,8 +4432,16 @@ async fn nothing_on_a_computer_runs_twice_or_gets_lost() {
         EntryBody::Notice { text, .. } => text.contains("the app was closed"),
         _ => false,
     };
-    ai.say(id, "What about it?").await.unwrap();
-    until(&ai, id, "the news", |details| details.entries.iter().any(is_told)).await;
+    // It's no reason to begin to work, so the AI hears it with the next message after the hub has it.
+    let hears_it = async {
+        loop {
+            ai.say(id, "What about it?").await.unwrap();
+            if until_idle(&ai, id).await.entries.iter().any(is_told) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), hears_it).await.expect("the news reaches the AI");
     app.abort();
     assert!(app.await.unwrap_err().is_cancelled());
     until_idle(&ai, id).await;

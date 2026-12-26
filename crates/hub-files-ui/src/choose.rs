@@ -11,7 +11,8 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, online, words};
 use hub_client::protocol::WallPhoto;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, high, open_dialog, with_bar,
+    ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, empty_page, high, open_dialog,
+    with_bar,
 };
 
 use crate::{cover::photo, files::as_photo, pictures::Pictures};
@@ -199,15 +200,18 @@ fn fitting(mut photos: Vec<WallPhoto>, only_photos: bool) -> Vec<WallPhoto> {
 
 impl Render for Choose {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let count = self.photos().ready().map_or(0, Vec::len);
-        let nothing = |words: &'static str| {
-            let words = div().text_body(&style).text_color(style.colors.text_secondary).child(words);
+        let nothing = |icon: Icon, title: &'static str, words: &'static str| {
+            let words = empty_page(icon, title, words, cx).p(px(24.));
             div().size_full().flex().items_center().justify_center().child(words).into_any_element()
         };
         let grid = match self.photos() {
-            Loaded::Ready(photos) if photos.is_empty() && self.found.is_some() => nothing("No matching photos"),
-            Loaded::Ready(photos) if photos.is_empty() => nothing("No photos yet"),
+            Loaded::Ready(photos) if photos.is_empty() && self.found.is_some() => {
+                nothing(Icon::Search, "No results", "Try different words or a person's name.")
+            }
+            Loaded::Ready(photos) if photos.is_empty() => {
+                nothing(Icon::Photos, "No photos yet", "Photos that you add on the Photos page are shown here.")
+            }
             Loaded::Ready(_) => {
                 let rows = cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
                     let photos = this.photos().ready().cloned().unwrap_or_default();

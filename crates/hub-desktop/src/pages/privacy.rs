@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Account, AiSeesRows, Loaded, Part, Section, audiences, seen_by, seen_by_means, seen_by_picture};
 use hub_client::protocol::{Audience, PersonSummary, Role, ai::AiSees};
-use hub_ui::{ActiveStyle, Card, Icon, StyledText, heading, page, row};
+use hub_ui::{ActiveStyle, Card, Icon, StyledText, page, row, section};
 
 const OWNER: &str = "What the owner can see";
 const OTHERS: &str = "Who else can get access";
@@ -208,7 +208,7 @@ fn answers(all: Vec<Line>, cx: &App) -> Card {
 }
 
 fn part(title: &'static str, words: impl Into<SharedString>, body: impl IntoElement, cx: &App) -> Div {
-    div().flex().flex_col().gap(px(10.)).child(heading(title, words, cx)).child(body)
+    section(title, words, cx).child(body)
 }
 
 impl Render for Privacy {

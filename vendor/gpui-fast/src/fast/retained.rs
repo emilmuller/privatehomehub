@@ -2035,6 +2035,10 @@ impl<V: View> ViewElement<V> {
                             return prepaint;
                         }
                     } else {
+                        #[cfg(feature = "profiler")]
+                        crate::fast::why::note_around(global_id, || {
+                            "it moved, or something in it took another size".into()
+                        });
                         window.abandon_splice(splice, cx);
                     }
                     self.build_at_retained_layout(previous, global_id, bounds, window, cx)

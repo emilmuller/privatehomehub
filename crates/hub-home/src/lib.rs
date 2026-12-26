@@ -142,7 +142,7 @@ impl Home {
         // The AI has more to say about them, such as which version counts.
         announce::leave_out(&mut connection, "skills", &["*"]).await?;
         // They keep all of their versions.
-        changes::leave_out(&mut connection, &["skills", "pages"]).await?;
+        changes::leave_out(&mut connection, &["skills", "pages", "place_uses"]).await?;
         drop(connection);
         let in_use = restore_points.in_use.clone();
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));
