@@ -50,3 +50,1020 @@ front 0 8 1196 788
 13544 362x172 at 1548,382 [GpuiFast::Window] Needs attention
 13544 362x172 at 1548,564 [GpuiFast::Window] For you
 7696 1920x1080 at 0,0 [Progman] Program Manager
+[Photo, 24 December 2026 - Photos]
+TitleBar "Photo, 24 December 2026 - Photos" at 140,148 1280x23
+MenuBar "System Menu Bar" at 140,148 22x22
+MenuItem "System" at 140,148 22x22
+Button "Previous" at 154,544 44x44
+Button "Next" at 1362,544 44x44
+Button "Menu" at 156,151 30x30
+Button "Visible to: Everyone at home" at 309,168 120x16
+Button "Slideshow" at 994,148 36x36
+Button "Like" at 1038,148 36x36
+Button "Edit photo" at 1077,148 36x36
+Button "Download" at 1116,148 36x36
+Button "Move to trash" at 1155,148 36x36
+Button "Full screen" at 1199,148 36x36
+Button "Details" at 1238,148 36x36
+Button "Minimize" at 1282,140 46x52
+Button "Maximize" at 1328,140 46x52
+Button "Close" at 1374,140 46x52
+Button "1 of 174" at 649,934 42x42
+Button "2 of 174" at 697,934 42x42
+Button "3 of 174" at 753,928 54x54
+Button "4 of 174" at 821,934 42x42
+Button "5 of 174" at 869,934 42x42
+Button "6 of 174" at 917,934 42x42
+Button "7 of 174" at 965,934 42x42
+Button "8 of 174" at 1013,934 42x42
+Button "9 of 174" at 1061,934 42x42
+Button "10 of 174" at 1109,934 42x42
+Button "11 of 174" at 1157,934 42x42
+Button "12 of 174" at 1205,934 42x42
+Button "13 of 174" at 1253,934 42x42
+Button "14 of 174" at 1301,934 42x42
+Button "15 of 174" at 1349,934 42x42
+Button "16 of 174" at 1397,934 42x42
+Button "17 of 174" at 1445,934 42x42
+Button "18 of 174" at 1493,934 42x42
+[Photos]
+TitleBar "Photos" at 8,16 1180x23
+MenuBar "System Menu Bar" at 8,16 22x22
+MenuItem "System" at 8,16 22x22
+Button "Menu" at 21,19 30x30
+Button "Hide sidebar" at 172,16 36x36
+ListItem "All photos" at 16,60 192x32
+ListItem "People" at 16,93 192x32
+ListItem "Albums" at 16,126 192x32
+ListItem "Christmas 2026" at 16,159 192x32
+Image "Visible to: Everyone at home" at 185,168 13x13
+ListItem "First snow" at 16,192 192x32
+Image "Visible to: Everyone at home" at 185,201 13x13
+ListItem "Autumn colours" at 16,225 192x32
+Image "Visible to: Everyone at home" at 185,234 13x13
+ListItem "A week by the sea" at 16,258 192x32
+Image "Visible to: Everyone at home" at 185,267 13x13
+ListItem "Road trip to the mountains" at 16,291 192x32
+Image "Visible to: Everyone at home" at 185,300 13x13
+ListItem "Leo's birthday" at 16,324 192x32
+Image "Visible to: Everyone at home" at 185,333 13x13
+ListItem "Our garden" at 16,357 192x32
+Image "Visible to: Everyone at home" at 185,366 13x13
+ListItem "Skiing in the Alps" at 16,390 192x32
+Image "Visible to: Everyone at home" at 185,399 13x13
+ListItem "New Year's Eve" at 16,423 192x32
+Image "Visible to: Everyone at home" at 185,432 13x13
+ListItem "Christmas 2025" at 16,456 192x32
+Image "Visible to: Everyone at home" at 185,465 13x13
+TabItem "Show all 12" at 16,489 192x32
+TabItem "New album" at 16,522 192x32
+ListItem "At the cabin" at 16,586 192x32
+ListItem "Auto-organize" at 16,619 192x32
+Button "1 year ago" at 232,72 216x184
+Button "2 years ago" at 460,72 216x184
+Button "Christmas 2026" at 688,72 216x184
+Button "First snow" at 916,72 216x184
+Button "Photo of 24 December at 9:08 pm" at 232,348 333x221
+CheckBox "Select" at 232,348 32x32
+Button "Photo of 24 December at 6:55 pm" at 569,348 221x221
+CheckBox "Select" at 569,348 32x32
+Button "Photo of 24 December at 5:20 pm" at 794,348 338x221
+CheckBox "Select" at 794,348 32x32
+Button "Photo of 24 December at 4:35 pm" at 232,573 349x232
+CheckBox "Select" at 232,573 32x32
+Button "Photo of 24 December at 3:10 pm" at 585,573 311x232
+CheckBox "Select" at 585,573 32x32
+Button "Photo of 24 December at 2:52 pm" at 900,573 232x232
+CheckBox "Select" at 900,573 32x32
+Button "Photo of 24 December at 1:15 pm" at 232,809 279x229
+CheckBox "Select" at 232,809 32x32
+Button "Photo of 24 December at 12:44 pm" at 515,809 344x229
+CheckBox "Select" at 515,809 32x32
+Button "Photo of 24 December at 12:20 pm" at 863,809 269x229
+CheckBox "Select" at 863,809 32x32
+Button "Photo of 24 December at 11:37 am" at 232,1043 274x205
+CheckBox "Select" at 232,1043 32x32
+Button "Photo of 24 December at 10:58 am" at 510,1043 311x205
+CheckBox "Select" at 510,1043 32x32
+Button "Photo of 24 December at 10:26 am" at 824,1043 308x205
+CheckBox "Select" at 824,1043 32x32
+Button "Slideshow" at 430,19 120x30
+Button "Zoom out" at 558,16 36x36
+Button "Zoom in" at 595,16 36x36
+Edit "Search" at 676,20 190x28
+Button "Upload photos" at 887,19 149x30
+Button "Minimize" at 1050,8 46x52
+Button "Maximize" at 1096,8 46x52
+Button "Close" at 1142,8 46x52
+[What did the clinic write? - Assistant]
+TitleBar "What did the clinic write? - Assistant" at 672,16 1240x23
+MenuBar "System Menu Bar" at 672,16 22x22
+MenuItem "System" at 672,16 22x22
+Button "Menu" at 685,19 30x30
+Button "Hide sidebar" at 904,16 36x36
+Button "New chat" at 682,60 256x30
+Edit "Search chats" at 717,99 210x28
+Button "New project" at 916,138 24x24
+Image "Visible to: Private" at 844,171 13x13
+Button "New chat" at 885,166 24x24
+Button "More" at 911,166 24x24
+Image "Visible to: Everyone at home" at 839,204 13x13
+Button "New chat" at 885,199 24x24
+Button "More" at 911,199 24x24
+Image "Visible to: Everyone at home" at 848,237 13x13
+Button "New chat" at 885,232 24x24
+Button "More" at 911,232 24x24
+Button "More" at 911,300 24x24
+Button "More" at 911,331 24x24
+Button "More" at 911,362 24x24
+Button "More" at 911,393 24x24
+Button "More" at 911,424 24x24
+Button "More" at 911,455 24x24
+Button "More" at 911,486 24x24
+Button "More" at 911,517 24x24
+Button "More" at 911,548 24x24
+Button "More" at 911,579 24x24
+Button "More" at 911,610 24x24
+Button "More" at 911,641 24x24
+Button "More" at 911,672 24x24
+Button "More" at 911,703 24x24
+Button "More" at 911,734 24x24
+Button "More" at 911,765 24x24
+Button "More" at 911,796 24x24
+Button "More" at 911,827 24x24
+Button "More" at 911,858 24x24
+Button "More" at 911,889 24x24
+Button "More" at 911,920 24x24
+Button "More" at 911,951 24x24
+Button "More" at 911,982 24x24
+Button "More" at 911,1013 24x24
+TabItem "Scheduled" at 680,788 260x32
+Button "Sign in" at 1064,347 74x30
+Button "Not now" at 1688,347 84x30
+Button "Add photos, files or a folder" at 1046,776 36x36
+Edit "Message" at 1104,772 652x40
+Button "Send" at 1778,776 36x36
+Button "Visible to: Private" at 1514,23 75x22
+Button "Pretend" at 1597,19 123x30
+Button "More" at 1728,16 36x36
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+[Calendar]
+TitleBar "Calendar" at 8,292 1080x23
+MenuBar "System Menu Bar" at 8,292 22x22
+MenuItem "System" at 8,292 22x22
+Button "Menu" at 21,295 30x30
+Button "Calendar settings" at 158,292 36x36
+Button "Hide sidebar" at 200,292 36x36
+Button "Search, add or ask" at 18,336 216x36
+Button "Previous month" at 176,384 30x30
+Button "Next month" at 206,384 30x30
+CheckBox "Family" at 16,631 220x28
+Button "More" at 205,630 30x30
+CheckBox "Birthdays" at 16,660 220x28
+Button "More" at 205,659 30x30
+CheckBox "Holidays" at 16,689 220x28
+Button "More" at 205,688 30x30
+CheckBox "To-do" at 16,718 220x28
+Button "More" at 205,717 30x30
+CheckBox "Night sky" at 16,747 220x28
+Button "More" at 205,746 30x30
+CheckBox "Photos" at 16,776 220x28
+Button "More" at 205,775 30x30
+CheckBox "Kids" at 16,805 220x28
+Button "More" at 205,804 30x30
+CheckBox "Alice's work" at 16,834 220x28
+Button "More" at 205,833 30x30
+CheckBox "Moon and feasts" at 16,863 220x28
+Button "More" at 205,862 30x30
+CheckBox "Weather" at 16,892 220x28
+Button "More" at 205,891 30x30
+CheckBox "Weather in Lisboa" at 16,921 220x28
+Button "More" at 205,920 30x30
+CheckBox "Weather in Longyearbyen" at 16,950 220x28
+Button "More" at 205,949 30x30
+CheckBox "Holidays in Rajasthan" at 16,979 220x28
+Button "More" at 205,978 30x30
+CheckBox "Flag days" at 16,1008 220x28
+Button "More" at 205,1007 30x30
+CheckBox "Personal" at 16,1073 220x28
+Button "More" at 205,1072 30x30
+CheckBox "To-do" at 16,1102 220x28
+Button "More" at 205,1101 30x30
+CheckBox "To-do" at 16,1167 220x28
+Button "More" at 205,1166 30x30
+CheckBox "Rose's birthday" at 16,1232 220x28
+Button "More" at 205,1231 30x30
+CheckBox "Family and kids" at 16,1297 220x28
+Button "More" at 205,1296 30x30
+CheckBox "Cabin bookings" at 16,1362 220x28
+Button "More" at 205,1361 30x30
+TabItem "Add calendar" at 16,1406 220x32
+Button "Hanukkah" at 975,398 113x20
+Button "Run" at 391,398 109x20
+Button "Team meeting" at 391,420 109x20
+Button "Piano lesson with Emma" at 391,442 109x20
+Button "Swimming with Emma" at 508,398 109x20
+Button "Parents' evening" at 625,398 108x20
+Button "Run" at 741,398 109x20
+Button "Football with Leo" at 741,420 109x20
+Button "Pizza night" at 858,398 109x20
+Button "Hanukkah" at 270,524 814x20
+Button "New moon" at 625,546 108x20
+Button "Run" at 391,546 109x20
+Button "Team meeting" at 391,568 109x20
+Button "Piano lesson with Emma" at 391,590 109x20
+Button "Swimming with Emma" at 508,546 109x20
+Button "Run" at 741,546 109x20
+Button "Football with Leo" at 741,568 109x20
+Button "Pizza night" at 858,546 109x20
+Button "Clean the house" at 975,546 109x20
+Button "Conference in Lisbon" at 508,651 342x20
+Button "Dinner with Rose" at 274,651 109x20
+Button "Run" at 391,651 109x20
+Button "Team meeting" at 391,673 109x20
+Button "Piano lesson with Emma" at 391,695 109x20
+Button "Geminid meteor shower" at 391,717 109x20
+Button "Swimming with Emma" at 508,673 109x20
+Button "Night shift" at 625,673 108x20
+Button "Run" at 741,673 109x20
+Button "Plumber" at 741,695 109x20
+Button "Football with Leo" at 741,717 109x20
+Button "Leo's class trip" at 858,651 109x20
+Button "Pizza night" at 858,673 109x20
+Button "Full moon" at 741,777 109x20
+Button "Hansens" at 858,777 230x20
+Button "Christmas" at 858,799 109x20
+Button "Run" at 391,777 109x20
+Button "Team meeting" at 391,799 109x20
+Button "Piano lesson with Emma" at 391,821 109x20
+Button "Boiler service" at 508,777 109x20
+Button "Review" at 508,799 109x20
+Button "Swimming with Emma" at 508,821 109x20
+Button "Lunch with Priya" at 625,777 108x20
+Button "Dentist with Leo" at 625,799 108x20
+Button "Pick up Alice's present" at 625,821 108x20
+Button "Run" at 741,799 109x20
+Button "Football with Leo" at 741,821 109x20
+Button "Pizza night" at 858,821 109x20
+Button "Clean the house" at 975,799 109x20
+Button "Movie night" at 975,821 109x20
+Button "Vacuum the stairs" at 741,843 109x20
+CheckBox "Mark as done" at 744,843 21x20
+Button "Hansens" at 270,904 113x20
+Button "Project deadline" at 741,904 109x20
+Button "Playdate with Leo" at 274,926 109x20
+Button "Call with Boston" at 274,948 109x20
+Button "Run" at 391,904 109x20
+Button "Team meeting" at 391,926 109x20
+Button "Coffee with Bob" at 391,948 109x20
+Button "Piano lesson with Emma" at 391,970 109x20
+Button "Doctor" at 508,904 109x20
+Button "Order the cake" at 508,926 109x20
+Button "Swimming with Emma" at 508,948 109x20
+Button "Ice skating with Emma and Leo" at 625,904 108x20
+Button "Run" at 741,926 109x20
+Button "Football with Leo" at 741,948 109x20
+Button "Pizza night" at 858,904 109x20
+Button "Babysitting with Selma" at 975,904 109x20
+Button "Board game night" at 975,926 109x20
+Button "Water the plants" at 508,970 109x20
+CheckBox "Mark as done" at 511,970 21x20
+Button "Clean the toilet" at 975,948 109x20
+CheckBox "Mark as done" at 978,948 21x20
+Button "Take out the bins" at 975,970 109x20
+CheckBox "Mark as done" at 978,970 21x20
+Button "Month" at 651,295 90x30
+Button "Previous" at 749,292 36x36
+Button "Today" at 788,295 69x30
+Button "Next" at 860,292 36x36
+Button "New event" at 904,292 36x36
+Button "Minimize" at 950,284 46x52
+Button "Maximize" at 996,284 46x52
+Button "Close" at 1042,284 46x52
+[Smart home]
+TitleBar "Smart home" at 72,80 1080x23
+MenuBar "System Menu Bar" at 72,80 22x22
+MenuItem "System" at 72,80 22x22
+Button "Menu" at 85,83 30x30
+Button "Hide sidebar" at 238,80 36x36
+ListItem "All devices" at 80,124 194x32
+ListItem "Living room" at 80,194 194x32
+ListItem "Kitchen" at 80,227 194x32
+ListItem "Bedroom" at 80,260 194x32
+ListItem "Hall" at 80,293 194x32
+ListItem "Garage" at 80,326 194x32
+ListItem "Bathroom" at 80,359 194x32
+ListItem "Garden" at 80,392 194x32
+StatusBar "Kitchen window is open" at 302,142 221x44
+StatusBar "Hall lock battery is low" at 533,142 213x44
+StatusBar "4 lights on" at 756,142 212x44
+Button "Turn off" at 881,149 81x30
+StatusBar "Clair de lune, Claude Debussy" at 302,196 333x44
+Button "Pause" at 559,203 70x30
+Button "Everyone is out" at 302,298 175x50
+Button "Good night" at 487,298 145x50
+Button "Movie night" at 642,298 150x50
+Button "Test the smoke alarm" at 802,298 215x50
+Button "Turn off lights" at 988,374 144x30
+Button "Air. 640 ppm" at 302,414 133x34
+Button "Humidity. 38%" at 443,414 138x34
+Button "Ceiling. 70%" at 302,458 200x112
+Button "More" at 460,470 30x30
+Button "Reading lamp. Off" at 512,458 200x112
+Button "More" at 670,470 30x30
+Button "Shelf. 80%" at 722,458 200x112
+Button "More" at 880,470 30x30
+Button "Sofa lamp. 45%" at 932,458 200x112
+Button "More" at 1090,470 30x30
+Button "Christmas tree. On" at 302,580 200x112
+Button "More" at 460,592 30x30
+Button "Heating. 70.7° now" at 512,580 200x112
+Button "Decrease" at 600,592 30x30
+Button "Increase" at 670,592 30x30
+Button "Garden blinds. 60% open" at 722,580 200x112
+Button "More" at 880,592 30x30
+Button "Speaker. Clair de lune, Claude Debussy" at 932,580 200x112
+Button "Next" at 1058,592 30x30
+Button "More" at 1090,592 30x30
+Button "1 more" at 302,702 91x30
+Button "Turn off lights" at 988,758 144x30
+Button "By the window. 68.5°" at 302,798 176x34
+Button "Smoke. Clear" at 486,798 130x34
+Button "Window. Open" at 624,798 138x34
+Button "Ceiling. 100%" at 302,842 200x112
+Button "More" at 460,854 30x30
+Button "Counter. Off" at 512,842 200x112
+Button "More" at 670,854 30x30
+Button "Coffee machine. Off" at 722,842 200x112
+Button "More" at 880,854 30x30
+Button "Heating. 69.8° now" at 932,842 200x112
+Button "Decrease" at 1019,854 30x30
+Button "Increase" at 1090,854 30x30
+Button "Hood. Off" at 302,964 200x112
+Button "More" at 460,976 30x30
+Button "Ceiling. Off" at 302,1142 200x112
+Button "More" at 460,1154 30x30
+Button "Night lamp. Off" at 512,1142 200x112
+Button "More" at 670,1154 30x30
+Button "Heating. 64.4° now" at 722,1142 200x112
+Button "Decrease" at 808,1154 30x30
+Button "Increase" at 880,1154 30x30
+Button "Blinds. Closed" at 932,1142 200x112
+Button "More" at 1090,1154 30x30
+Button "Motion. Clear" at 302,1320 131x34
+Button "Ceiling. Off" at 302,1364 200x112
+Button "More" at 460,1376 30x30
+Button "Front door. Locked" at 512,1364 200x112
+Button "More" at 670,1376 30x30
+Button "Robot. Docked" at 722,1364 200x112
+Button "More" at 880,1376 30x30
+Button "1 more" at 302,1486 91x30
+Button "Car charger. On" at 302,1582 195x112
+Button "More" at 455,1594 30x30
+Button "Garage door. Closed" at 507,1582 196x112
+Button "More" at 661,1594 30x30
+Button "Floor. Dry" at 731,1582 109x34
+Button "Humidity. 57%" at 848,1582 137x34
+Button "Heating. 73.4° now" at 731,1626 195x112
+Button "Decrease" at 813,1638 30x30
+Button "Increase" at 884,1638 30x30
+Button "Fountain. Offline" at 302,1804 195x112
+Button "More" at 455,1816 30x30
+Button "Electricity. 1,281 W" at 731,1804 164x34
+Button "Alarm. Disarmed" at 731,1848 195x112
+Button "More" at 884,1860 30x30
+Button "Visible to: Everyone at home" at 397,87 138x22
+Button "Minimize" at 1014,72 46x52
+Button "Maximize" at 1060,72 46x52
+Button "Close" at 1106,72 46x52
+[Map]
+TitleBar "Map" at 732,252 1180x23
+MenuBar "System Menu Bar" at 732,252 22x22
+MenuItem "System" at 732,252 22x22
+Button "Menu" at 745,255 30x30
+Button "Map settings" at 966,252 36x36
+Button "Hide sidebar" at 1008,252 36x36
+Edit "Search the map" at 779,297 250x28
+ListItem "Emma. Eidsvoll plass, Oslo" at 744,372 296x56
+Button "Message Emma" at 1001,385 30x30
+ListItem "Rose. Bogstadveien, Majorstuen" at 744,428 296x56
+Button "Message Rose" at 1001,441 30x30
+ListItem "Concert Hall" at 744,520 296x32
+Image "Visible to: Everyone at home" at 1017,529 13x13
+ListItem "Hillside School" at 744,552 296x32
+Image "Visible to: Everyone at home" at 1017,561 13x13
+ListItem "Jaipur" at 744,584 296x32
+Image "Visible to: Private" at 1017,593 13x13
+ListItem "Riverside Pool" at 744,616 296x32
+Image "Visible to: Everyone at home" at 1017,625 13x13
+ListItem "Rose's place" at 744,648 296x32
+Image "Visible to: Everyone at home" at 1017,657 13x13
+ListItem "Sports Hall" at 744,680 296x32
+Image "Visible to: Everyone at home" at 1017,689 13x13
+Button "Hillside School" at 1477,714 26x26
+Button "Judo with Leo" at 1455,785 26x26
+Button "Coffee with Bob (+1)" at 1555,857 26x26
+Button "Swimming with Emma (+3)" at 1513,848 26x26
+Button "Emma's recital" at 1582,937 26x26
+Button "Home" at 1312,295 28x28
+Button "Emma Berg, Emma" at 1602,929 46x46
+Button "Rose Hill, Rose" at 1526,834 46x46
+Button "Map options" at 1869,301 34x34
+Button "Zoom in" at 1869,345 34x34
+Button "Zoom out" at 1869,381 34x34
+Button "Share location" at 1598,255 166x30
+Button "Minimize" at 1774,244 46x52
+Button "Maximize" at 1820,244 46x52
+Button "Close" at 1866,244 46x52
+[Settings]
+TitleBar "Settings" at 932,332 980x23
+MenuBar "System Menu Bar" at 932,332 22x22
+MenuItem "System" at 932,332 22x22
+Button "Menu" at 945,335 30x30
+Edit "Search settings" at 975,377 166x28
+Button "Your profile" at 940,416 186x54
+Button "Switch user or sign out" at 1128,431 24x24
+ListItem "Appearance" at 940,507 212x32
+ListItem "Background" at 940,540 212x32
+ListItem "Widgets" at 940,573 212x32
+ListItem "Customize" at 940,606 212x32
+ListItem "Sign-in and security" at 940,639 212x32
+ListItem "Privacy" at 940,672 212x32
+ListItem "Connections" at 940,705 212x32
+ListItem "Import" at 940,738 212x32
+ListItem "Export" at 940,771 212x32
+ListItem "Mail" at 940,840 212x32
+ListItem "Calendar" at 940,873 212x32
+ListItem "Map" at 940,906 212x32
+ListItem "Calls" at 940,939 212x32
+ListItem "General" at 940,1008 212x32
+ListItem "Notifications" at 940,1041 212x32
+ListItem "File Explorer" at 940,1074 212x32
+ListItem "Default apps" at 940,1107 212x32
+ListItem "Assistant" at 940,1176 212x32
+ListItem "AI models" at 940,1209 212x32
+ListItem "Computers" at 940,1242 212x32
+ListItem "Your home" at 940,1311 212x32
+ListItem "Activity" at 940,1344 212x32
+ListItem "Storage and backup" at 940,1377 212x32
+ListItem "Updates" at 940,1410 212x32
+TabItem "Mailboxes" at 1180,430 92x30
+TabItem "Rules" at 1272,430 61x30
+TabItem "Subscriptions" at 1333,430 117x30
+TabItem "Templates" at 1450,430 94x30
+TabItem "Automatic replies" at 1544,430 141x30
+Button "Open" at 1816,494 65x30
+Button "Add mailbox" at 1180,550 134x30
+Button "Visible to: Private" at 1223,339 75x22
+Button "Minimize" at 1774,324 46x52
+Button "Maximize" at 1820,324 46x52
+Button "Close" at 1866,324 46x52
+[Mail]
+TitleBar "Mail" at 592,16 1320x23
+MenuBar "System Menu Bar" at 592,16 22x22
+MenuItem "System" at 592,16 22x22
+Button "Menu" at 605,19 30x30
+Button "Mail settings" at 691,16 36x36
+Button "New email" at 730,16 36x36
+Button "Hide sidebar" at 772,16 36x36
+ListItem "Assistant" at 598,60 212x32
+ListItem "Inbox" at 598,93 212x32
+ListItem "Needs reply" at 598,126 212x32
+ListItem "Awaiting reply" at 598,159 212x32
+ListItem "Flagged" at 598,192 212x32
+ListItem "Snoozed" at 598,225 212x32
+ListItem "Drafts" at 598,258 212x32
+ListItem "Scheduled" at 598,291 212x32
+ListItem "Sent" at 598,324 212x32
+ListItem "Archive" at 598,357 212x32
+ListItem "Spam" at 598,390 212x32
+ListItem "Trash" at 598,423 212x32
+Button "New label" at 782,468 24x24
+ListItem "Family" at 598,493 212x32
+ListItem "House" at 598,526 212x32
+ListItem "School" at 598,559 212x32
+ListItem "Travel" at 598,592 212x32
+ListItem "House" at 598,661 212x32
+TabItem "bob@bergs.example" at 598,731 212x32
+Button "Mailbox settings" at 778,732 30x30
+TabItem "Add mailbox" at 598,764 212x32
+Button "Visible to: Private" at 885,23 75x22
+Button "Filter" at 1141,16 36x36
+Edit "Search mail" at 863,73 301x28
+TabItem "Personal  11" at 828,112 102x30
+TabItem "Updates  2" at 930,112 97x30
+TabItem "Newsletters  3" at 1027,112 121x30
+ListItem "Maja Strand. Tentative: Board game night. Maja might come to the board game night" at 822,150 359x82
+CheckBox "Select" at 836,160 36x37
+Button "Mark as read" at 1053,193 30x30
+Button "Snooze" at 1083,193 30x30
+Button "Archive" at 1113,193 30x30
+Button "Move to trash" at 1143,193 30x30
+ListItem "Erik Lund. Accepted: Board game night. Erik comes to the board game night" at 822,232 359x82
+CheckBox "Select" at 836,242 36x37
+Button "Mark as read" at 1053,275 30x30
+Button "Snooze" at 1083,275 30x30
+Button "Archive" at 1113,275 30x30
+Button "Move to trash" at 1143,275 30x30
+ListItem "Nils Holm. Can we borrow your trailer?. You asked to borrow the trailer on 9 January" at 822,314 359x82
+CheckBox "Select" at 836,324 36x37
+Button "Mark as unread" at 1053,357 30x30
+Button "Snooze" at 1083,357 30x30
+Button "Archive" at 1113,357 30x30
+Button "Move to trash" at 1143,357 30x30
+ListItem "Alice Berg. Our flights to Lisbon. Has booked the flights and sends the tickets" at 822,396 359x82
+CheckBox "Select" at 836,406 36x37
+Button "Mark as unread" at 1053,439 30x30
+Button "Snooze" at 1083,439 30x30
+Button "Archive" at 1113,439 30x30
+Button "Move to trash" at 1143,439 30x30
+ListItem "Fjord Clinic. New letter from Fjord Clinic. Something the pretend AI does not know" at 822,478 359x82
+CheckBox "Select" at 836,488 36x37
+Button "Mark as read" at 1053,521 30x30
+Button "Snooze" at 1083,521 30x30
+Button "Archive" at 1113,521 30x30
+Button "Move to trash" at 1143,521 30x30
+ListItem "Lars at Fjord Garage. Your car is ready. The brakes are done, and Lars asks when you pick " at 822,560 359x82
+CheckBox "Select" at 836,570 36x37
+Button "Mark as read" at 1053,603 30x30
+Button "Snooze" at 1083,603 30x30
+Button "Archive" at 1113,603 30x30
+Button "Move to trash" at 1143,603 30x30
+ListItem "Nordvang School. Forest trip on Thursday. Leo needs rubber boots, lunch and something to s" at 822,642 359x82
+CheckBox "Select" at 836,652 36x37
+Button "Mark as read" at 1053,685 30x30
+Button "Snooze" at 1083,685 30x30
+Button "Archive" at 1113,685 30x30
+Button "Move to trash" at 1143,685 30x30
+ListItem "Kari Holm. New number, and a small favour. Asks for 6,000 kr from an address that isn't Ka" at 822,724 359x82
+CheckBox "Select" at 836,734 36x37
+Button "Mark as read" at 1053,767 30x30
+Button "Snooze" at 1083,767 30x30
+Button "Archive" at 1113,767 30x30
+Button "Move to trash" at 1143,767 30x30
+ListItem "Kari Holm. Cabin at Easter?. Wants to share the cabin from 24 March and asks who brings th" at 822,806 359x82
+CheckBox "Select" at 836,816 36x37
+Button "Mark as read" at 1053,849 30x30
+Button "Snooze" at 1083,849 30x30
+Button "Archive" at 1113,849 30x30
+Button "Move to trash" at 1143,849 30x30
+Button "Activity" at 1788,89 102x30
+Edit "Ask the assistant about your mail" at 1245,149 634x28
+CheckBox "Mark “Tell Kari if you're coming to the cabin” as done" at 1215,279 32x32
+Button "Tell Kari if you're coming to the cabin. Kari Holm" at 1249,284 636x37
+Button "Yes, from Thursday" at 1255,332 182x30
+Button "Not this year" at 1445,332 114x30
+CheckBox "Mark “Pick a time for the parents' evening” as done" at 1215,381 32x32
+Button "Pick a time for the parents' evening. Nordvang School" at 1249,386 636x37
+Button "5:40 pm, You're free" at 1255,458 112x59
+Button "6:20 pm, You're free" at 1375,458 112x59
+Button "7:10 pm, You're free" at 1495,458 112x59
+CheckBox "Mark “Pay 1,284 kr to Nordlys Energy” as done" at 1215,536 32x32
+Button "Pay 1,284 kr to Nordlys Energy. Nordlys Energy" at 1249,541 636x37
+Button "Twelfth Night dinner" at 1221,602 658x112
+Button "Yes" at 1221,684 53x30
+Button "Maybe" at 1282,684 74x30
+Button "No" at 1364,684 48x30
+Button "Snow and parking" at 1221,738 658x112
+Button "Yes" at 1221,820 53x30
+Button "Maybe" at 1282,820 74x30
+Button "No" at 1364,820 48x30
+Button "Suggest another time" at 1420,820 195x30
+CheckBox "Mark “Tell Erik whether to sell the boat” as done" at 1215,869 32x32
+Button "Tell Erik whether to sell the boat. Erik Lund" at 1249,874 636x37
+Button "Yes, sell it" at 1255,922 95x30
+Button "Ask for more" at 1358,922 114x30
+Button "No, keep it" at 1480,922 100x30
+CheckBox "Mark “Follow up with Nils Holm” as done" at 1215,971 32x32
+Button "Follow up with Nils Holm. Nils Holm" at 1249,976 636x37
+Button "Write a follow-up" at 1255,1024 143x30
+CheckBox "Mark “Clear the snow in week 3” as done" at 1215,1073 32x32
+Button "Clear the snow in week 3. Tove Nygård" at 1249,1078 636x37
+Button "Maja Strand. Maja might come to the board game night" at 1210,1182 680x54
+Button "Erik Lund. Erik comes to the board game night" at 1210,1236 680x54
+Button "Fjord Clinic. Something the pretend AI does not know" at 1210,1290 680x54
+Button "Lars at Fjord Garage. The brakes are done, and Lars asks when you pick up the car" at 1210,1344 680x54
+Button "Nordvang School. Leo needs rubber boots, lunch and something to sit on" at 1210,1398 680x54
+Button "Kari Holm. Asks for 6,000 kr from an address that isn't Kari's" at 1210,1452 680x54
+Button "Posten. Arrives tomorrow between 16 and 20" at 1210,1506 680x54
+Button "Fjell & Co. Wants your card number again, from a lookalike address" at 1210,1560 680x54
+Button "Show newsletters" at 1210,1614 680x54
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+[Posts]
+TitleBar "Posts" at 1092,132 820x23
+MenuBar "System Menu Bar" at 1092,132 22x22
+MenuItem "System" at 1092,132 22x22
+TabItem "Post" at 1193,206 56x30
+TabItem "Note" at 1249,206 56x30
+Button "Everyone at home" at 1620,206 191x30
+Edit "New post" at 1251,251 556x64
+Button "Photos" at 1193,330 98x30
+Button "Emoji" at 1295,330 30x30
+Button "Post" at 1753,330 58x30
+Button "Visible to: Everyone at home" at 1243,397 120x16
+Button "Show on desktop" at 1631,390 30x30
+Button "Note history" at 1669,390 30x30
+Button "New note" at 1707,390 115x30
+Button "Alice: I'm at the store, back soon. until 11:02 pm" at 1182,428 205x148
+Button "Remove" at 1356,435 24x24
+Button "Emma: The oat milk is gone. 10:02 pm" at 1399,428 205x148
+Button "Add oat milk" at 1480,541 110x26
+Button "Remove" at 1573,435 24x24
+Button "Alice: The dishwasher is clean. 10:02 pm" at 1617,428 205x148
+Button "Remove" at 1791,435 24x24
+Button "Rose: Soup is on the stove 🍲. until 3:02 am" at 1182,588 205x148
+Button "Remove" at 1356,595 24x24
+Button "Emma: A parcel for Rose is behind the door. It's heavy, please don't carry it alone!. 10:0" at 1399,588 423x148
+Button "Remove" at 1791,595 24x24
+Button "Bob: Wi-Fi for guests Snowman-42. 10:02 pm" at 1182,748 205x148
+Button "Remove" at 1356,755 24x24
+Button "Visible to: Everyone at home" at 1466,955 12x12
+Button "Photo, 10 October at 9:03 am" at 1193,1044 325x218
+Button "Photo, 10 October at 1:52 pm" at 1522,1044 289x218
+Button "Photo, 11 October at 2:14 pm" at 1193,1266 187x142
+Button "Photo, 11 October at 6:40 pm" at 1384,1266 212x142
+Button "Photo, 26 October at 5:15 pm" at 1600,1266 211x142
+Button "Like" at 1185,1420 70x32
+Button "Delete" at 1787,1459 24x24
+Edit "Comment" at 1237,1512 511x36
+Button "Emoji" at 1748,1516 30x30
+Button "Send" at 1778,1516 30x30
+Button "Menu" at 1105,135 30x30
+Button "Minimize" at 1774,124 46x52
+Button "Maximize" at 1820,124 46x52
+Button "Close" at 1866,124 46x52
+[Weather]
+TitleBar "Weather" at 8,232 1180x23
+MenuBar "System Menu Bar" at 8,232 22x22
+MenuItem "System" at 8,232 22x22
+Button "Play" at 1080,656 80x30
+Hyperlink "Yr" at 887,987 27x26
+Button "Menu" at 21,235 30x30
+ComboBox "Home" at 51,235 80x30
+TabItem "Sky" at 612,234 75x32
+TabItem "Table" at 687,234 75x32
+TabItem "21 days" at 762,234 75x32
+Button "Added to calendar" at 847,235 193x30
+Button "Minimize" at 1050,224 46x52
+Button "Maximize" at 1096,224 46x52
+Button "Close" at 1142,224 46x52
+[Messages]
+TitleBar "Messages" at 932,312 980x23
+MenuBar "System Menu Bar" at 932,312 22x22
+MenuItem "System" at 932,312 22x22
+Button "Menu" at 945,315 30x30
+Button "New meeting" at 1099,312 36x36
+Button "New chat" at 1138,312 36x36
+Button "Hide sidebar" at 1180,312 36x36
+Edit "Search chats" at 977,357 226x28
+ListItem "Alice Berg" at 938,394 280x54
+ListItem "Family" at 938,449 280x54
+ListItem "Kari Hansen" at 938,504 280x54
+ListItem "Weekend at the cabin" at 938,559 280x54
+ListItem "New Year's Eve" at 938,614 280x54
+ListItem "Rose's birthday" at 938,669 280x54
+ListItem "Emma Berg" at 938,724 280x54
+ListItem "Rose Hill" at 938,779 280x54
+ListItem "Summer house" at 938,834 280x54
+ListItem "Parents" at 938,889 280x54
+Button "Alice Berg" at 1278,632 108x130
+Button "Emma Berg" at 1396,632 108x130
+Button "Rose Hill" at 1514,632 108x130
+Button "Kari Hansen" at 1632,632 108x146
+Button "Nils Hansen" at 1750,632 108x146
+Button "New group" at 1431,804 125x30
+Button "New meeting" at 1564,804 140x30
+Button "Minimize" at 1774,304 46x52
+Button "Maximize" at 1820,304 46x52
+Button "Close" at 1866,304 46x52
+[People]
+TitleBar "People" at 40,48 1080x23
+MenuBar "System Menu Bar" at 40,48 22x22
+MenuItem "System" at 40,48 22x22
+Button "Menu" at 53,51 30x30
+Button "Hide sidebar" at 216,48 36x36
+ListItem "Everyone" at 48,92 204x32
+ListItem "Alice Berg" at 48,125 204x32
+ListItem "Bob Berg" at 48,158 204x32
+ListItem "Emma Berg" at 48,191 204x32
+ListItem "Leo Berg" at 48,224 204x32
+ListItem "Rose Hill" at 48,257 204x32
+ListItem "Contacts" at 48,290 204x32
+ListItem "Family" at 48,360 204x32
+ListItem "New Year's Eve" at 48,393 204x32
+ListItem "Parents" at 48,426 204x32
+ListItem "Rose's birthday" at 48,459 204x32
+ListItem "Summer house" at 48,492 204x32
+ListItem "Weekend at the cabin" at 48,525 204x32
+ListItem "New group" at 48,558 204x32
+ListItem "All homes" at 48,628 204x32
+ListItem "The Hansens" at 48,661 204x32
+Hyperlink "Alice Berg" at 282,118 358x64
+Button "Message Alice" at 646,135 30x30
+Hyperlink "Wrap the presents. Tomorrow" at 282,184 400x36
+Image "Visible to: Everyone at home" at 657,195 13x13
+Hyperlink "Call with Boston. Tomorrow 4:30 pm" at 282,220 400x36
+Image "Visible to: Everyone at home" at 657,231 13x13
+Hyperlink "Bob Berg" at 698,118 400x64
+Hyperlink "Get the sledges from the cellar. Today" at 698,184 400x36
+Image "Visible to: Private" at 1073,195 13x13
+Hyperlink "Tell Kari if you're coming to the cabin. Tomorrow" at 698,220 400x36
+Image "Visible to: Private" at 1073,231 13x13
+Hyperlink "Emma Berg" at 282,280 358x64
+Button "Message Emma" at 646,297 30x30
+Hyperlink "Piano lesson with Emma. Monday 4 pm" at 282,346 400x36
+Image "Visible to: Everyone at home" at 657,357 13x13
+Hyperlink "Water the plants. Tuesday" at 282,382 400x36
+Image "Visible to: Everyone at home" at 657,393 13x13
+Hyperlink "Leo Berg" at 698,280 400x64
+Hyperlink "Take out the bins. Today" at 698,346 400x36
+Image "Visible to: Everyone at home" at 1073,357 13x13
+Hyperlink "Playdate with Leo. Tomorrow 2 pm" at 698,382 400x36
+Image "Visible to: Everyone at home" at 1073,393 13x13
+Hyperlink "Rose Hill" at 282,442 358x64
+Button "Message Rose" at 646,459 30x30
+Hyperlink "Coffee with Bob. Monday 3 pm" at 282,508 400x36
+Image "Visible to: Everyone at home" at 657,519 13x13
+Hyperlink "Lunch. 3 January" at 282,544 400x36
+Image "Visible to: Everyone at home" at 657,555 13x13
+Button "New group" at 975,640 125x30
+Hyperlink "Open Family" at 280,680 404x76
+Hyperlink "Open New Year's Eve" at 696,680 404x76
+Hyperlink "Open Parents" at 280,768 404x76
+Hyperlink "Open Rose's birthday" at 696,768 404x76
+Hyperlink "Open Summer house" at 280,856 404x76
+Hyperlink "Open Weekend at the cabin" at 696,856 404x76
+Hyperlink "Emma turns 15 on Saturday 9 January" at 303,1039 42x61
+Hyperlink "Bob turns 41 on Sunday 14 March" at 436,1039 42x61
+Hyperlink "Leo turns 9 on Sunday 30 May" at 569,1039 42x61
+Hyperlink "Alice turns 39 on Monday 2 August" at 769,1039 42x61
+Hyperlink "Rose turns 70 on Tuesday 23 November" at 968,1039 42x61
+Hyperlink "Message Kari Hansen" at 286,1172 392x48
+Hyperlink "Message Nils Hansen" at 702,1172 392x48
+Button "Add" at 887,48 85x36
+Button "Minimize" at 982,40 46x52
+Button "Maximize" at 1028,40 46x52
+Button "Close" at 1074,40 46x52
+[Widgets]
+TitleBar "Widgets" at 8,272 860x23
+MenuBar "System Menu Bar" at 8,272 22x22
+MenuItem "System" at 8,272 22x22
+Button "Menu" at 21,275 30x30
+Button "Hide sidebar" at 184,272 36x36
+ListItem "Upcoming events" at 16,316 204x32
+ListItem "Weather" at 16,349 204x32
+ListItem "Needs attention" at 16,382 204x32
+ListItem "Wall" at 16,415 204x32
+ListItem "For you" at 16,448 204x32
+ListItem "Today" at 16,481 204x32
+ListItem "Family schedule" at 16,514 204x32
+ListItem "Photos" at 16,547 204x32
+ListItem "Smart home" at 16,580 204x32
+ListItem "Shopping" at 16,650 204x32
+ListItem "Chores" at 16,683 204x32
+ListItem "Weekend with the Larsens" at 16,716 204x32
+ListItem "Winter break in the mountains" at 16,749 204x32
+ListItem "Leo's birthday" at 16,782 204x32
+ListItem "My tasks" at 16,815 204x32
+ListItem "Tasks" at 16,848 204x32
+Button "Show widgets" at 160,988 50x22
+Hyperlink "Upcoming events" at 256,370 164x164
+Hyperlink "Playdate with Leo. 2 pm" at 266,459 144x43
+Button "Small. Add" at 256,370 164x164
+Button "Add" at 374,542 46x24
+Hyperlink "Upcoming events" at 438,370 346x164
+Hyperlink "Playdate with Leo. 2 pm. Tomorrow" at 544,386 230x43
+Hyperlink "Call with Boston. 4:30 pm. Tomorrow" at 544,429 230x43
+Hyperlink "Private event. 4:45 pm. Tomorrow" at 544,472 230x43
+Button "Medium. Remove" at 438,370 346x164
+Button "Remove" at 715,542 69x24
+Hyperlink "Upcoming events" at 256,584 346x346
+Hyperlink "Hansens. All day. the cabin" at 266,652 326x43
+Hyperlink "Andre juledag. All day" at 266,695 326x43
+Hyperlink "Private task. All day" at 266,738 326x43
+Hyperlink "Take out the bins. All day" at 266,781 326x43
+Hyperlink "Playdate with Leo. 2 pm. Until 5 pm" at 266,850 326x43
+Button "Large. Add" at 256,584 346x346
+Button "Add" at 556,938 46x24
+Button "Minimize" at 730,264 46x52
+Button "Maximize" at 776,264 46x52
+Button "Close" at 822,264 46x52
+[Needs attention]
+TitleBar "Needs attention" at 104,112 460x23
+MenuBar "System Menu Bar" at 104,112 22x22
+MenuItem "System" at 104,112 22x22
+Button "Ask Rose" at 170,238 76x24
+Button "I'll go" at 252,238 53x24
+Button "More" at 512,172 24x24
+Button "Ask Rose" at 170,356 76x24
+Button "I'll go" at 252,356 53x24
+Button "More" at 512,290 24x24
+Button "Yes" at 170,454 43x24
+Button "No" at 219,454 39x24
+Button "More" at 512,408 24x24
+Button "More" at 512,506 24x24
+Button "Done" at 170,640 53x24
+Button "More" at 512,594 24x24
+Button "Decline" at 170,758 65x24
+Button "More" at 512,692 24x24
+Button "Dismiss" at 170,856 67x24
+Button "More" at 512,810 24x24
+Button "Add oat milk" at 170,954 94x24
+Button "More" at 512,908 24x24
+Button "More" at 512,1006 24x24
+Button "More" at 512,1074 24x24
+Button "More" at 512,1142 24x24
+Button "More" at 512,1210 24x24
+Button "Show 21 private items" at 110,1288 168x24
+Button "Check for suggestions" at 110,1320 173x24
+Button "Menu" at 117,115 30x30
+Button "Visible to: Private" at 288,119 75x22
+Button "Minimize" at 426,104 46x52
+Button "Maximize" at 472,104 46x52
+Button "Close" at 518,104 46x52
+[Private Home Hub]
+TitleBar "Private Home Hub" at 640,109 640x23
+MenuBar "System Menu Bar" at 640,109 22x22
+MenuItem "System" at 640,109 22x22
+Edit "Search, add or ask" at 686,116 462x22
+Button "Minimize" at 1188,101 46x52
+Button "Close" at 1234,101 46x52
+ListItem "Needs attention" at 652,159 616x54
+Button "Messages, 19 new" at 646,227 104x91
+Button "Calendar" at 750,227 104x91
+Button "Photos" at 854,227 104x91
+Button "Files" at 958,227 104x91
+Button "Posts" at 1062,227 104x91
+Button "Mail, 11 new" at 1166,227 104x91
+Button "Game nights" at 646,318 104x91
+Button "To-do" at 750,318 104x91
+Button "People" at 854,318 104x91
+Button "Map" at 958,318 104x91
+Button "Weather" at 1062,318 104x91
+Button "Wiki" at 1166,318 104x91
+Button "Smart home" at 646,409 104x91
+Button "Assistant, 42 new" at 750,409 104x91
+Button "Settings" at 854,409 104x91
+ListItem "New chat" at 652,546 616x38
+ListItem "New meeting" at 652,584 616x38
+ListItem "New group" at 652,622 616x38
+ListItem "New post" at 652,660 616x38
+ListItem "New note" at 652,698 616x38
+ListItem "New chat" at 652,736 616x38
+ListItem "New project" at 652,774 616x38
+ListItem "New event" at 652,812 616x38
+ListItem "Add calendar" at 652,850 616x38
+ListItem "New email" at 652,888 616x38
+ListItem "New page" at 652,926 616x38
+ListItem "Upload photos" at 652,964 616x38
+ListItem "New album" at 652,1002 616x38
+ListItem "New folder" at 652,1040 616x38
+ListItem "Other homes" at 652,1130 616x38
+ListItem "Needs attention" at 652,1168 616x38
+ListItem "Widgets" at 652,1206 616x38
+ListItem "Reopen closed tab" at 652,1244 616x38
+ListItem "Keyboard shortcuts" at 652,1282 616x38
+ListItem "Sign out" at 652,1320 616x38
+Button "Bob Berg" at 652,653 108x36
+Button "Edit widgets" at 1135,656 133x30
+[Wiki]
+TitleBar "Wiki" at 8,252 1180x23
+MenuBar "System Menu Bar" at 8,252 22x22
+MenuItem "System" at 8,252 22x22
+Button "Menu" at 21,255 30x30
+Button "New page" at 182,252 36x36
+Button "Hide sidebar" at 224,252 36x36
+Edit "Search the wiki" at 51,297 198x28
+ListItem "Overview" at 16,334 244x32
+ListItem "Memories" at 16,367 244x32
+ListItem "Instructions" at 16,400 244x32
+ListItem "Tables" at 16,433 244x32
+ListItem "House" at 16,503 244x32
+ListItem "Boiler" at 16,536 244x30
+ListItem "Home insurance" at 16,567 244x30
+ListItem "Paint" at 16,598 244x30
+ListItem "People" at 16,629 244x32
+ListItem "Emma" at 16,662 244x30
+ListItem "Leo" at 16,693 244x30
+ListItem "Rose" at 16,724 244x30
+ListItem "Trips" at 16,755 244x32
+ListItem "Cabin in Geilo" at 16,788 244x30
+ListItem "Garden" at 16,819 244x30
+ListItem "Nora" at 16,850 244x30
+ListItem "Presents" at 16,918 244x32
+ListItem "Alice" at 16,951 244x30
+ListItem "Presents" at 16,982 244x30
+Button "Review" at 1070,452 77x30
+Button "Dismiss" at 979,510 81x30
+Button "Answer" at 1068,510 79x30
+Button "Dismiss" at 979,568 81x30
+Button "Answer" at 1068,568 79x30
+TabItem "Everything" at 298,670 97x30
+TabItem "People" at 395,670 70x30
+TabItem "Assistant" at 465,670 86x30
+TabItem "Hub" at 551,670 52x30
+TabItem "Sent outside" at 603,670 108x30
+Button "Minimize" at 1050,244 46x52
+Button "Maximize" at 1096,244 46x52
+Button "Close" at 1142,244 46x52
+[Files]
+TitleBar "Files" at 812,16 1100x23
+MenuBar "System Menu Bar" at 812,16 22x22
+MenuItem "System" at 812,16 22x22
+Button "Menu" at 825,19 30x30
+Button "Hide sidebar" at 984,16 36x36
+ListItem "Recent" at 820,60 200x32
+TabItem "Photos" at 820,93 200x32
+ListItem "Everyone at home" at 820,163 200x32
+ListItem "Cabin guide" at 820,196 200x32
+ListItem "Garden plans" at 820,229 200x32
+ListItem "Holidays" at 820,262 200x32
+ListItem "House" at 820,295 200x32
+ListItem "Recipes" at 820,328 200x32
+ListItem "School" at 820,361 200x32
+ListItem "Private" at 820,394 200x32
+ListItem "Paperwork" at 820,427 200x32
+ListItem "Family" at 820,460 200x32
+ListItem "New Year's Eve" at 820,493 200x32
+ListItem "Parents" at 820,526 200x32
+ListItem "Rose's birthday" at 820,559 200x32
+ListItem "Summer house" at 820,592 200x32
+ListItem "Weekend at the cabin" at 820,625 200x32
+ListItem "Trash" at 820,669 200x32
+Button "Back (Alt+Left)" at 1048,16 36x36
+Button "Forward (Alt+Right)" at 1087,16 36x36
+Button "Enclosing folders" at 1125,20 152x28
+Button "View" at 1295,16 36x36
+Button "Sort" at 1334,16 36x36
+Button "New" at 1378,16 36x36
+Button "Share" at 1417,16 36x36
+Button "Move to trash (Delete)" at 1456,16 36x36
+Button "More" at 1495,16 36x36
+Edit "Search" at 1576,20 175x28
+Button "Minimize" at 1774,8 46x52
+Button "Maximize" at 1820,8 46x52
+Button "Close" at 1866,8 46x52
+ListItem "Cabin guide" at 1046,74 163x168
+CheckBox "Select" at 1077,75 32x32
+ListItem "Garden plans" at 1217,74 163x168
+CheckBox "Select" at 1248,75 32x32
+ListItem "Holidays" at 1388,74 163x168
+CheckBox "Select" at 1419,75 32x32
+ListItem "House" at 1559,74 163x168
+CheckBox "Select" at 1590,75 32x32
+ListItem "Recipes" at 1730,74 163x168
+CheckBox "Select" at 1761,75 32x32
+ListItem "School" at 1046,250 163x168
+CheckBox "Select" at 1077,251 32x32
+ListItem "Birthday playlist.mp3" at 1217,250 163x168
+CheckBox "Select" at 1248,251 32x32
+ListItem "Emergency numbers.pdf" at 1388,250 163x168
+CheckBox "Select" at 1419,251 32x32
+ListItem "Packing list.md" at 1559,250 163x168
+CheckBox "Select" at 1590,251 32x32
+ListItem "Wifi for guests.txt" at 1730,250 163x168
+CheckBox "Select" at 1761,251 32x32
+[Needs attention]
+TitleBar "Needs attention" at 1556,390 346x23
+Hyperlink "Needs attention" at 1556,382 346x164
+Hyperlink "Nobody can pick up Leo from a playdate. Tomorrow at 5 pm. You have a private event, and Al" at 1566,424 326x43
+Button "Dismiss" at 1778,433 24x24
+Button "Ask Rose" at 1808,433 76x24
+Hyperlink "Nobody can take Leo to judo. Tomorrow at 5 pm. You have a private event, and Alice has Cal" at 1566,477 326x43
+Button "Dismiss" at 1778,486 24x24
+Button "Ask Rose" at 1808,486 76x24
+[Upcoming events]
+TitleBar "Upcoming events" at 1556,26 346x23
+Hyperlink "Upcoming events" at 1556,18 346x164
+Hyperlink "Playdate with Leo. 2 pm. Tomorrow" at 1662,34 230x43
+Hyperlink "Call with Boston. 4:30 pm. Tomorrow" at 1662,77 230x43
+Hyperlink "Private event. 4:45 pm. Tomorrow" at 1662,120 230x43
+[For you]
+TitleBar "For you" at 1556,572 346x23
+Hyperlink "Family schedule" at 1556,564 346x164
+Button "Private event" at 1784,606 19x16
+Button "Call with Boston" at 1779,623 29x16
+Button "Playdate with Leo" at 1731,657 58x16
+Button "Judo with Leo" at 1789,657 19x16
+[Weather]
+TitleBar "Weather" at 1556,208 346x23
+Hyperlink "Weather. 21°. Snow starts in 8 min" at 1556,200 346x164
+
+--- log
+[2m2026-12-26T22:49:10.469850Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:10.611625Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:10.907098Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:10.912367Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(1v3)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:49:10.968260Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:10.988610Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(131v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:49:11.034208Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(115v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:49:11.040587Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:49:11.115032Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(103v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-26T22:49:42.495986Z[0m [32m INFO[0m [2mhub_ui::live[0m[2m:[0m the scene stands still for a while, because each picture takes too long [3mtook[0m[2m=[0m1.9758541584014893
+[2m2026-12-26T22:51:52.421235Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-26T22:51:52.444104Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(480v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+--- errors

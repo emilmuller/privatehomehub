@@ -29,3 +29,4 @@
 22:47:55 did 25-start.ps1: 0 after 207 s
 22:48:42 did 26-app.ps1: 0 after 43 s
 22:51:20 did 27-asks.ps1: 0 after 140 s
+22:51:56 did 28-photos.ps1: 0 after 33 s
