@@ -13,7 +13,10 @@ use gpui_kit::{
 };
 use hub_app::{Account, app_id, follow_start_window, known_place, remember_window, show_window};
 use hub_day_ui::{Front, Today};
-use hub_pages_ui::{behind::{Behind, framed}, home::background_menu};
+use hub_pages_ui::{
+    behind::{Behind, framed},
+    home::background_menu,
+};
 use hub_ui::{
     ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, app_window_options, buttons_without_maximize,
     clear_glass, drag_area, left_of_window, over_photo, screen_in_use,

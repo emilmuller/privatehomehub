@@ -24,7 +24,7 @@ mod settings;
 use gpui_kit::App;
 
 pub use account::account_menu;
-pub use device::{Device, HubHere, Leaves, UpdateIsHere, Offers, Run, Update};
+pub use device::{Device, HubHere, Leaves, Offers, Run, Update, UpdateIsHere};
 pub use hub_details::hub_details;
 pub use settings::Settings;
 

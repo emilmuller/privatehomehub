@@ -12,7 +12,12 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{desk, drives, remember::{self, WayIn}, sign_in_photo, welcome::{Arrival, Welcome}};
+use crate::{
+    desk, drives,
+    remember::{self, WayIn},
+    sign_in_photo,
+    welcome::{Arrival, Welcome},
+};
 
 /// The first window. Shows the way in, and after that Home, on a computer that has one.
 pub struct Desktop {

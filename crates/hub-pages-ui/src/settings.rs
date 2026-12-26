@@ -72,7 +72,8 @@ fn found(sections: &[&'static Section], words: &str, is_in_charge: bool) -> Vec<
 
 impl Settings {
     pub fn new(section: Option<&'static Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let first = || settings_for().iter().flat_map(|(_, all)| all.iter().copied()).find(|section| section.is_for_me(cx));
+        let first =
+            || settings_for().iter().flat_map(|(_, all)| all.iter().copied()).find(|section| section.is_for_me(cx));
         let section = section.or_else(first).expect("everybody has something to set");
         let keys = ListKeys::new(cx);
         keys.focus(window, cx);
@@ -184,7 +185,8 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let mine = settings_for().iter().flat_map(|(_, all)| all.iter().copied()).filter(|section| section.is_for_me(cx));
+        let mine =
+            settings_for().iter().flat_map(|(_, all)| all.iter().copied()).filter(|section| section.is_for_me(cx));
         let mine: Vec<&'static Section> = mine.collect();
         let words = self.search.read(cx).value().trim().to_owned();
         let lines = match words.is_empty() {

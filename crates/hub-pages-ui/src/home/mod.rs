@@ -17,10 +17,7 @@ mod tiles;
 
 pub use by_hand::background_menu;
 
-use std::{
-    collections::HashMap,
-    time::Duration,
-};
+use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{

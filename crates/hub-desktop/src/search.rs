@@ -35,7 +35,13 @@ use hub_client::protocol::{
 use hub_day_ui::{ATTENTION, Today};
 use hub_files_ui::Shelf;
 use hub_find_ui::{PICTURE_GAP, hit};
-use hub_pages_ui::{Leaves, account_menu, behind::Behind, dock::Entry, leads, sections::{all_places, creates, on_places, sections}};
+use hub_pages_ui::{
+    Leaves, account_menu,
+    behind::Behind,
+    dock::Entry,
+    leads,
+    sections::{all_places, creates, on_places, sections},
+};
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Profile, Scrolls, Style, StyledText, TILE_RADIUS,
@@ -44,7 +50,13 @@ use hub_ui::{
 use hub_views::search::{FILTERS, fits, is_said_to_somebody, names_photos};
 use hub_widgets_ui::{Offer, offer_no_more, show_gallery};
 
-use crate::{assistant_panel, desk, floating::{self, Stand}, leaves, single::Ask, window_menu};
+use crate::{
+    assistant_panel, desk,
+    floating::{self, Stand},
+    leaves,
+    single::Ask,
+    window_menu,
+};
 
 actions!(finder, [Up, Down, Left, Right, Take, Leave, NextFilter, LastFilter]);
 

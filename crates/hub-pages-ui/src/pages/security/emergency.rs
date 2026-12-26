@@ -181,7 +181,8 @@ impl Emergency {
             }
             #[cfg(target_family = "wasm")]
             EmergencyState::Open => (
-                "You can export their private files, photos, calendars, contacts and wiki in the app on a computer.".into(),
+                "You can export their private files, photos, calendars, contacts and wiki in the app on a computer."
+                    .into(),
                 None,
             ),
             #[cfg(not(target_family = "wasm"))]

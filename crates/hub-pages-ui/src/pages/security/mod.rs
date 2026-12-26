@@ -44,12 +44,7 @@ impl Security {
             }
         })
         .detach();
-        Self {
-            ways_in: ways_in.into(),
-            devices: cx.new(Devices::new),
-            emergency,
-            emergency_first: false,
-        }
+        Self { ways_in: ways_in.into(), devices: cx.new(Devices::new), emergency, emergency_first: false }
     }
 }
 

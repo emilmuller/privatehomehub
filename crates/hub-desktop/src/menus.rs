@@ -3,7 +3,10 @@
 
 use gpui_kit::{Action, App, MenuItem};
 use hub_app::{Account, Quick, arrangement, fill_taskbar_menus, when_arranged};
-use hub_pages_ui::{leads, sections::{SETTINGS, creates, listed}};
+use hub_pages_ui::{
+    leads,
+    sections::{SETTINGS, creates, listed},
+};
 use hub_ui::Icon;
 use serde::Deserialize;
 

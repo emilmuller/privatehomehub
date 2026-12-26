@@ -27,7 +27,18 @@ use hub_pages_ui::{
 };
 use hub_ui::{close_dialogs, on_desktop};
 
-use crate::{NAME, as_apps, assistant_panel, at_taskbar, desktop::{self, Desktop}, floating, handing, menus, remember::{self, Known, Person, WayIn}, screenshots, search::{self, start}, send_to, single::Ask, start_by_itself, welcome::Arrival};
+use crate::{
+    NAME, as_apps, assistant_panel, at_taskbar,
+    desktop::{self, Desktop},
+    floating, handing, menus,
+    remember::{self, Known, Person, WayIn},
+    screenshots,
+    search::{self, start},
+    send_to,
+    single::Ask,
+    start_by_itself,
+    welcome::Arrival,
+};
 
 /// The name of the window with Home, under which its place is remembered.
 pub const HOME: &str = "home";
