@@ -42,7 +42,7 @@ fn put(kind: &Kind, extent: Extent, cx: &mut App) -> Option<(bool, Rc<dyn Fn(&mu
 /// One of them, with `name` below it.
 pub fn sample(face: &Entity<Face>, kind: &Kind, extent: Extent, name: SharedString, cx: &mut App) -> AnyElement {
     let style = cx.style();
-    let room = extent.room();
+    let room = extent.sample(cx);
     let put = put(kind, extent, cx);
     let id = |part: &str| SharedString::from(format!("{part}-{kind:?}-{extent:?}"));
     let sample =

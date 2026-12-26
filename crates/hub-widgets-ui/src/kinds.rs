@@ -12,12 +12,15 @@ use hub_day_ui::Today;
 use hub_files_ui::PhotoOfTheDay;
 use hub_posts_ui::WallWidget;
 use hub_screens_ui::{Brought, Screens};
-use hub_ui::{Icon, high};
+use hub_ui::{Icon, high, on_desktop::has_place};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::places::GAP;
+
+/// How high all widgets are on Home: three rows of two lines each.
+pub const HIGH_ON_HOME: f32 = 188.;
 
 /// A new one is drawn in `face`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -67,6 +70,20 @@ impl Extent {
             Self::Medium => HomeSize::Medium,
             Self::Large => HomeSize::Large,
         }
+    }
+
+    /// How large somebody sees it before they choose it. On Home, all of them are equally high, and the row decides how
+    /// wide exactly.
+    pub fn sample(self, cx: &App) -> gpui_kit::Size<Pixels> {
+        if has_place(cx) {
+            return self.room();
+        }
+        let wide = match self {
+            Self::Small => 188.,
+            Self::Medium => 290.,
+            Self::Large => 440.,
+        };
+        size(high(wide), high(HIGH_ON_HOME))
     }
 
     /// Two small ones with the gap between them are as wide as a medium one, and two medium ones as high as a large one.

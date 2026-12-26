@@ -174,7 +174,7 @@ impl Gallery {
             .extents()
             .iter()
             .map(|extent| {
-                let make = || cx.new(|cx| Face::new(kind.clone(), extent.room(), cx));
+                let make = || cx.new(|cx| Face::new(kind.clone(), extent.sample(cx), cx));
                 let face = self.faces.entry((kind.clone(), *extent)).or_insert_with(make);
                 sample(face, &kind, *extent, extent.name().into(), cx)
             })

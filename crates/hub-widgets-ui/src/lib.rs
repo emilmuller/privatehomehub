@@ -22,7 +22,7 @@ pub use face::Face;
 pub use gallery::{SHOW_WIDGETS, WIDGETS};
 use gpui_kit::App;
 use hub_app::go_to;
-pub use kinds::{Extent, Kind};
+pub use kinds::{Extent, HIGH_ON_HOME, Kind};
 pub use samples::{Offer, has_offers, offer_no_more};
 pub use wanted::wanted;
 pub use widgets::{Widgets, lock};

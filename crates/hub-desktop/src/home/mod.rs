@@ -48,7 +48,7 @@ use crate::{
 use dock::{Dock, Stands};
 use hub_day_ui::Front;
 use hub_views::home::panes;
-use hub_widgets_ui::{Face, Kind};
+use hub_widgets_ui::{Face, HIGH_ON_HOME, Kind};
 
 /// Between the panes and the edges, in a narrow window that has no room to give away, and in a wide one with plenty.
 const EDGE: Pixels = px(24.);
@@ -59,8 +59,6 @@ const NARROW: Pixels = px(620.);
 const WIDEST: Pixels = px(1480.);
 /// Between two panes.
 const GAP: Pixels = px(16.);
-/// How high all of them are: three rows of two lines each.
-const PANE: f32 = 188.;
 /// How high the top of the window is, and the greeting with some of the picture above it.
 const BAR: f32 = 48.;
 const HEADLINE: f32 = 200.;
@@ -247,13 +245,15 @@ impl Home {
             let content = self.by_hand(placed, content).h_auto();
             div().pb(GAP).child(content).appears("danger")
         });
-        let panes = panes(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
-        let wide: Vec<_> = panes.iter().map(tiles::width).collect();
-        let mut places = stand(&wide, room.width, high(PANE), GAP);
+        let there: Vec<HomePlaced> = there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect();
+        let notices = there.iter().filter(|placed| placed.thing.kind == HomeKind::Notice).count();
+        let panes = panes(there);
+        let wide: Vec<_> = panes.iter().map(|placed| tiles::width(placed, notices)).collect();
+        let mut places = stand(&wide, room.width, high(HIGH_ON_HOME), GAP);
         if room.width >= NARROW {
             // A row that would only be there after scrolling is left out. The most important things come first.
-            let rows = ((room.height - high(HEADLINE) + GAP) / (high(PANE) + GAP)).floor().max(1.);
-            places.retain(|place| place.top() < (high(PANE) + GAP) * rows - px(1.));
+            let rows = ((room.height - high(HEADLINE) + GAP) / (high(HIGH_ON_HOME) + GAP)).floor().max(1.);
+            places.retain(|place| place.top() < (high(HIGH_ON_HOME) + GAP) * rows - px(1.));
         }
         let mut row = shelf("things").from_bottom(self.is_on_picture).leaves(|cx| ground(TILE_RADIUS, false, cx));
         let kinds: Vec<Kind> = panes.iter().filter_map(|placed| Kind::of_thing(&placed.thing)).collect();
