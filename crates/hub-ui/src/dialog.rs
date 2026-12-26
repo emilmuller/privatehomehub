@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Pose,
     Role, SharedString, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId,
-    WindowKind, WindowOptions, actions, canvas, deferred, div, point, posed, px, size,
+    WindowKind, WindowOptions, actions, canvas, div, point, posed, px, size,
 };
 
 use crate::{
@@ -22,6 +22,7 @@ use crate::{
     frame::{Says, drag_area},
     glide::glides,
     ground::ground,
+    in_front::foremost,
     motion::DIMS,
     smooth::{limit_to_come, take_to_come},
     style::Follows,
@@ -167,7 +168,7 @@ pub(crate) fn waiting_veil(window: &Window, cx: &App) -> Option<AnyElement> {
     });
     // This one stays, so that the veil has something to leave from.
     let place = div().id("waiting").absolute().inset_0().children(veil);
-    Some(deferred(place).with_priority(3).into_any_element())
+    Some(foremost(place, 3).into_any_element())
 }
 
 /// Opens a dialog. The window it belongs to waits until it is closed.
@@ -680,7 +681,14 @@ impl Render for Sure {
             .gap(px(8.))
             // The words begin where the round ends of the buttons are full.
             .child(div().px(px(7.)).text_strong(&style).child(self.title.clone()))
-            .child(div().px(px(7.)).text_body(&style).child(self.words.clone()))
+            // A long list scrolls, so that the buttons stay in sight.
+            .child(
+                div()
+                    .id("words")
+                    .max_h(px(360.))
+                    .scrolls()
+                    .child(div().px(px(7.)).text_body(&style).child(self.words.clone())),
+            )
             .children(never_again.map(|is_on| {
                 let turn = Rc::new(cx.listener(|this, is_on: &bool, _, cx| {
                     this.never_again = Some(*is_on);

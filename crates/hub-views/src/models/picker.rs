@@ -290,7 +290,9 @@ pub fn about_chat(uses: &AiInChat, is_between_homes: bool) -> String {
         });
     }
     if let Some(now) = &uses.now.model {
-        all.push(where_it_goes("What you write here", Some(&uses.sends_to)));
+        // The assistant of another home reads along too, and that home chooses its models.
+        let what = if is_between_homes { "What your home's assistant reads" } else { "What you write here" };
+        all.push(where_it_goes(what, Some(&uses.sends_to)));
         if uses.hundred.contains_key(&now.name) {
             all.push("Your home pays for this.".into());
         }
@@ -398,9 +400,9 @@ mod tests {
         };
         assert_eq!(
             about_chat(&chat, true),
-            "What you write here is sent to Claude, where the assistant's models run. Your home pays for this. Qwen decides \
-             whether to reply, and Opus writes the reply. Anyone from your home in this chat can change the model, and \
-             everyone sees who did."
+            "What your home's assistant reads is sent to Claude, where the assistant's models run. Your home pays for this. \
+             Qwen decides whether to reply, and Opus writes the reply. Anyone from your home in this chat can change the \
+             model, and everyone sees who did."
         );
         let picker = Picker::in_chat(Uuid::nil(), &chat, false).unwrap();
         assert_eq!((picker.label().as_str(), chosen(&picker)), ("Opus", vec!["Default: Opus", "Medium"]));

@@ -94,9 +94,13 @@ fn flows(archive: &mut Archive<'_>) -> Option<Vec<Flow>> {
 }
 
 pub fn text(bytes: &[u8]) -> Option<String> {
+    text_of(&mut Archive::open(bytes)?)
+}
+
+pub fn text_of(archive: &mut Archive<'_>) -> Option<String> {
     let mut whole = String::new();
     // Letterheads often have the only mention of who a document is from.
-    for flow in flows(&mut Archive::open(bytes)?)? {
+    for flow in flows(archive)? {
         let text = flow.text();
         if !whole.contains(text.trim()) {
             whole += &text;

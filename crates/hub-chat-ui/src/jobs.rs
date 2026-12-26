@@ -57,7 +57,9 @@ impl Render for Jobs {
         div().id("jobs").size_full().scrolls().child(
             div().flex().justify_center().px(PAGE_EDGE).pt(px(16.)).pb(px(48.)).child(
                 div().w_full().max_w(px(WIDTH)).child(
-                    section_with("Scheduled tasks", asked, self.model.clone(), cx).pt_0().child(self.tasks.clone()),
+                    section_with("Scheduled tasks", asked, Some(self.model.clone()), cx)
+                        .pt_0()
+                        .child(self.tasks.clone()),
                 ),
             ),
         )

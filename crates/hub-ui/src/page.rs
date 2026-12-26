@@ -77,19 +77,21 @@ pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, c
 /// A part of a page: its [`heading`], and what is added to it goes below that. It keeps more room to what is above it than
 /// to its own, so that people see what belongs together.
 pub fn section(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
-    div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(heading(title, words, cx))
+    section_with(title, words, None::<Div>, cx)
 }
 
-/// The same with something at the other end of the heading, such as what can be chosen for all of it.
+/// A [`section`] with a button beside its heading, for what belongs to all of it, such as adding something or choosing the
+/// model that does it.
 pub fn section_with(
     title: impl Into<SharedString>,
     words: impl Into<SharedString>,
-    aside: impl IntoElement,
+    button: Option<impl IntoElement>,
     cx: &App,
 ) -> Div {
-    let words = heading(title, words, cx).flex_1().min_w_0();
-    let head = div().flex().items_center().gap(px(12.)).child(words).child(div().flex_none().child(aside));
-    div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(head)
+    let heading = heading(title, words, cx).flex_1().min_w_0();
+    let row = div().flex().items_end().gap(px(16.)).child(heading);
+    let row = row.children(button.map(|button| div().flex_none().child(button)));
+    div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(row)
 }
 
 /// What a page shows while it has nothing, in the middle of its room: a large quiet symbol, what is missing and how

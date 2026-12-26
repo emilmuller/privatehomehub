@@ -61,7 +61,8 @@ impl Page {
             true => command.printed.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or_default(),
             false => hands::OFF,
         };
-        let place = (!is_here).then(|| {
+        let has_choice = !self.also_on(cx).is_empty();
+        let place = (!is_here || has_choice).then(|| {
             div()
                 .flex_none()
                 .max_w(px(180.))

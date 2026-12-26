@@ -100,6 +100,7 @@ mod taskbar_field;
 mod tick;
 mod travel;
 mod turn;
+#[cfg_attr(target_family = "wasm", path = "watch/none.rs")]
 mod watch;
 mod window;
 mod window_glass;
@@ -172,7 +173,7 @@ pub use hub_icons::Look as IconLook;
 pub use hub_words::{is_markdown, is_text, search_key};
 pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
-pub use in_front::{in_front, over_window};
+pub use in_front::{foremost, in_front, over_window};
 pub use in_view::InView;
 #[cfg(target_os = "windows")]
 pub use known_folder::screenshots_folder;
@@ -182,7 +183,7 @@ pub use list_keys::{ListKey, ListKeys, Rows};
 pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
-pub use on_photo::{OnPhoto, by_night, main_row, on_photo, over_photo};
+pub use on_photo::{OnPhoto, by_night, in_danger, in_message, main_row, on_glass, over_photo};
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene, shade_behind};
 pub use page::{
