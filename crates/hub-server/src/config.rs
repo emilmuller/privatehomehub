@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::Context;
 use axum::Router;
-use hub_homes::{HowFar, Relays};
+use hub_homes::{About, HowFar, Relays};
 use hub_messages::{ForGuests, RELAYS, SERVERS};
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
 use hub_release::{RELEASES, Source};
@@ -139,9 +139,10 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_MAP", global = true, hide = true, value_name = "URL")]
     pub map: Option<String>,
 
-    /// Goes in front of everything that other homes ask for. Tests let the two homes sound like newer versions with it.
+    /// Changes what other homes can ask for and what they hear of this hub, the way a newer version or a fork would. For
+    /// tests.
     #[arg(skip)]
-    pub between_homes: Option<fn(Router) -> Router>,
+    pub between_homes: Option<fn(Router, About) -> (Router, About)>,
 }
 
 impl Config {

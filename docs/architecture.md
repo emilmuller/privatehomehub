@@ -212,6 +212,7 @@ flowchart LR
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
 | `hub-accounts` | The accounts people have at other services: which services there are, one sign-in for everything the hub does with an account, and how that goes |
 | `hub-tls` | The hub's identity and encrypted connections pinned to it |
+| `hub-conformance` | Checks whether a hub follows [the rules between homes](between-homes.md), and lets hubs in tests sound like newer versions |
 | `hub-bridge` | Connects this hub with those of other homes, wherever they are: finding, sealing, requests and packets |
 | `hub-away` | The way between a device that is not at home and its hub: the door on the hub, the address on the device |
 | `hub-call-in` | Takes a device into the calls of its hub, at home and elsewhere, and joins chats, hub and the engine for calls |
@@ -1650,6 +1651,13 @@ Photos and other large things have a connection of their own while the device is
 ## Other homes
 
 People connect their home with those of friends. Everything between homes builds on this: messages, calls, shared albums and calendars, and questions from one AI to another. `hub-bridge` moves bytes between two hubs and knows nothing about people. `hub-homes` knows which homes belong together and what each may see.
+
+**Homes have different versions**, and some run a fork. What they say to each other is written down in [between-homes.md](between-homes.md), with the rules for adding something. Read it before you change anything that leaves the home. In the code:
+
+- `Told` reads what another home says about something and leaves out what this version doesn't know. `Body` reads what it wants done, exactly or not at all. `Homes::get`, `post` and `list` read answers like `Told`. All three are built on `known.rs` in `hub-protocol`.
+- `between_homes` in `hub-server` lists every feature next to its routes. `Homes::knows(home, feature)` says whether the other home has one, and `OtherHome::only` what only one of the two has.
+- Copies of things from another home are compared with `Homes::as_read_here`. After an update of this hub, everything is asked for once more, because the new version may understand more of it.
+- `hub-conformance` checks any running hub, and every test with two homes makes both of them sound like newer versions (`hub_conformance::newer`). With `HOMEHUB_OTHER_VERSION`, the second home in these tests is another program.
 
 **The way.** Most homes cannot be called from the internet, because their router lets nobody in. So both hubs go out and meet at a relay, and from there look for a direct way through their routers. [iroh](https://github.com/n0-computer/iroh) does that, over QUIC. If there is no direct way, the relay goes on passing packets on. It cannot open them, but it sees which addresses talk to each other, when, and how much. The page of each home says which way it is right now, and names the relay (`Bridge::way`).
 

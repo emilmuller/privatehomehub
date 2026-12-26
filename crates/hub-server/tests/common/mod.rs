@@ -152,7 +152,7 @@ pub fn config(data: &Path, listen: &str) -> Config {
         // No test needs a map, and the real one is large.
         map: Some("http://127.0.0.1:9/no.pmtiles".into()),
         // Every home that is connected with this one is newer than it, and so is this one for them.
-        between_homes: Some(hub_conformance::newer),
+        between_homes: Some(|routes, about| (hub_conformance::newer(routes), about)),
     }
 }
 

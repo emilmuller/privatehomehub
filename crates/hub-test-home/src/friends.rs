@@ -12,20 +12,19 @@ use hub_client::{
     Hub as Known, Session, SignUp,
     protocol::{
         Audience, FRIENDS_HOME_PORT, HubLink, NewAlbum, NewFolder, TEST_HOME_PORT,
+        ai::{Answer, Content, NewConversation, NewMessage},
         calendar::CalendarContent,
         homes::{ALBUMS, Access, CALENDARS, FILES, SCREENS},
-        screens::{Doing, Touch},
     },
 };
 use hub_colors::Hue;
 use hub_server::{Config, Hub};
-use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
     calendar, chats,
     family::{form, invite, sign_in},
-    newer, posts, pretend_ai,
+    fork, newer, posts, pretend_ai, projects,
 };
 
 /// Next to the first one, wherever that is, so that several pairs of homes can run at the same time.
@@ -34,8 +33,9 @@ pub fn address(first: SocketAddr) -> SocketAddr {
 }
 
 /// Starts it, and connects it with the home of `first` when somebody moves in.
-pub async fn start(first: &Config, address: SocketAddr, data: &Path) -> anyhow::Result<Hub> {
+pub async fn start(first: &Config, address: SocketAddr, data: &Path, is_fork: bool) -> anyhow::Result<Hub> {
     let mut config = first.clone();
+    config.between_homes = is_fork.then_some(fork::between_homes);
     let hub_data = data.join("friends");
     config.data = Some(hub_data.clone());
     config.listen = self::address(address);
@@ -50,7 +50,7 @@ pub async fn start(first: &Config, address: SocketAddr, data: &Path) -> anyhow::
     if let Some(link) = &hub.setup_link {
         tracing::info!("Friends move in next door");
         let bob = sign_in(address, "bob").await?;
-        move_in(link, &bob, address, data).await?;
+        move_in(link, &bob, address, data, is_fork).await?;
         bob.sign_out().await?;
         newer::has_everything(&hub_data)?;
     } else if let Err(error) = newer::bring_friends(hub.address, address, &hub_data).await {
@@ -113,23 +113,8 @@ async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path
     fs::remove_dir_all(&scratch)?;
     kari.share_with_home(FILES, &guide.to_string(), bobs_home, Access::Edit).await?;
 
-    // The page itself is one that every home has, and this list is what they take along together.
-    if let Some(packing) = kari.screens().await?.into_iter().find(|screen| screen.name == "Packing") {
-        let act = async |state: &Map<String, Value>, action: &str, with: Value| {
-            let doing = Doing {
-                action: action.into(),
-                with: serde_json::from_value(with)?,
-                values: Map::new(),
-                of: None,
-                at: None,
-            };
-            let touch = Touch { state: state.clone(), act: Some(doing), ..Touch::default() };
-            anyhow::Ok(kari.screen(packing.id, &touch).await?.state)
-        };
-        let list = act(&Map::new(), "create", json!({ "name": "Weekend at the cabin" })).await?;
-        act(&list, "add", json!({ "list": list["list"], "name": CABIN_THINGS })).await?;
-        kari.share_with_home(SCREENS, &packing.id.to_string(), bobs_home, Access::Edit).await?;
-    }
+    let page = ask_for_page(kari).await?;
+    kari.share_with_home(SCREENS, &page.to_string(), bobs_home, Access::Edit).await?;
 
     let kids = calendar::named(bob, "Kids").await?;
     if let Some(home) = bob.homes().await?.homes.first() {
@@ -138,7 +123,22 @@ async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path
     Ok(())
 }
 
-const CABIN_THINGS: &str = "Firewood; Sledges; Board games; Coffee; Head torches";
+/// Their assistant builds it, and asks before others at home see it.
+async fn ask_for_page(kari: &Session) -> anyhow::Result<Uuid> {
+    let ai = kari.ai();
+    let words = Content::Text { text: "Make a page for our game nights".into() };
+    let message = NewMessage { content: vec![words], ..NewMessage::default() };
+    let conversation = ai.begin(NewConversation::default(), message).await?.conversation.id;
+    loop {
+        projects::wait(kari, conversation).await?;
+        let calls = ai.conversation(conversation).await?.calls;
+        let Some(asks) = calls.iter().find(|call| call.waits_for.is_some()) else { break };
+        ai.answer(asks.id, &Answer::AllowInConversation).await?;
+    }
+    let page = kari.screens().await?.into_iter().find(|screen| screen.name == "Game nights");
+    Ok(page.context("the assistant of the friends built no page")?.id)
+}
+
 const BOOKINGS: calendar::Plans =
     &[(0, "Hansens at the cabin from Friday to Sunday"), (2, "Bergs at the cabin from Friday to Sunday")];
 const ARRIVING: &str =
@@ -152,7 +152,13 @@ pub fn programs(folder: &Path) -> Option<PathBuf> {
     versions.into_iter().find(|version| version.join("bin").is_dir())
 }
 
-async fn move_in(link: &HubLink, bob: &Session, bobs_hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
+async fn move_in(
+    link: &HubLink,
+    bob: &Session,
+    bobs_hub: SocketAddr,
+    data: &Path,
+    is_fork: bool,
+) -> anyhow::Result<()> {
     let hub = Known::from_link(link).await?;
     let first = SignUp { hub_name: Some("The Hansens".into()), ..form("kari", "Kari Hansen") };
     let kari = hub.sign_up(link, first).await?;
@@ -169,7 +175,7 @@ async fn move_in(link: &HubLink, bob: &Session, bobs_hub: SocketAddr, data: &Pat
     let invitation = bob.invite_home(vec![bob.me().await?.person.id]).await?;
     let home = kari.connect_home(invitation.link, vec![kari_is, ida.id]).await?;
     nils.let_find(home.id, nils_is, true).await.context("Nils cannot be found")?;
-    chats::with_friends(bob, &kari, &nils, data).await?;
+    chats::with_friends(bob, &kari, &nils, data, is_fork).await?;
     share_photos(&kari, bob, home.id, &data.join("samples")).await.context("the friends could not share photos")?;
     share_plans(&kari, bob, home.id, data).await.context("the friends could not share their plans")?;
     posts::between_friends(bob, &kari, &nils).await.context("the friends could not write posts")?;
