@@ -184,7 +184,7 @@ impl Account {
             let Some(talk) = self.books.talk(call.conversation).await? else { continue };
             let in_sandbox = matches!(call.waits_for, Some(WaitsFor::Computer { in_sandbox: true, .. }));
             let here = talk.shown.place_on(device);
-            calls.extend(here.map(|here| work::computer_call(&call, talk.head, &here.folder, in_sandbox)));
+            calls.extend(here.map(|here| work::computer_call(&call, talk.head, here, in_sandbox)));
         }
         Ok(calls)
     }

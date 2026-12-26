@@ -11,7 +11,7 @@ use hub_protocol::{
     activity::Sent,
     ai::{
         AiEffort, AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Effects, Made,
-        Notification, WaitsFor,
+        Notification, RunsOn, WaitsFor,
         computer::{FileChange, Picture, Rules},
         handling::CameFrom,
         record::{Kept, Record},
@@ -103,6 +103,8 @@ pub struct Extras {
     /// Where those files are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_on: Option<Computer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_on: Option<RunsOn>,
     /// The letter it is about, which people see with what the hub would add because of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paper: Option<Uuid>,

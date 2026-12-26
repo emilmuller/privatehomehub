@@ -563,7 +563,10 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
     Ok(Json(ConversationDetails {
         entries: look.path.iter().filter_map(show::entry).collect(),
-        calls: open.iter().map(|call| show::call(call, waits_for(call), account.running.record(call.id))).collect(),
+        calls: open
+            .iter()
+            .map(|call| show::call(&look.talk.shown, call, waits_for(call), account.running.record(call.id)))
+            .collect(),
         results: done.into_iter().map(result).collect(),
         queued: account::queued(look.letters),
         draft: account.draft(id),
