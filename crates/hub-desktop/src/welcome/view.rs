@@ -8,6 +8,7 @@ use gpui_kit::{
 };
 use hub_client::{
     Error, Hub,
+    here::Start,
     protocol::{LinkDetails, LinkPurpose},
 };
 use hub_ui::{
@@ -17,13 +18,13 @@ use hub_ui::{
 
 use hub_app::words::{and, explain};
 
-use super::{Ask, Step, Strength, Welcome, start::Start};
+use super::{Ask, Step, Strength, Welcome};
 use crate::{
     NAME,
     code::ChooseCode,
     hub_details::hub_details,
     passkeys,
-    remember::{Known, Person, WayIn},
+    remember::{Known, Person, WayIn, about_way_in, choose_way_in},
 };
 
 impl Render for Welcome {
@@ -583,7 +584,9 @@ impl Welcome {
                 .flex_col()
                 .gap(px(6.))
                 .child(div().text_label(&style).child("Next time on this computer"))
-                .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
+                .child(
+                    div().flex().child(choose_way_in(self.way_in, move |way_in, window, cx| pick(&way_in, window, cx))),
+                )
         } else {
             let before = self.who.as_ref().map(|known| known.person.way_in);
             let otherwise = before.filter(|way_in| *way_in != WayIn::Open).unwrap_or(WayIn::Password);
@@ -592,7 +595,12 @@ impl Welcome {
                 pick(if stays { &WayIn::Open } else { &otherwise }, window, cx)
             }))
         };
-        div().flex().flex_col().gap(px(6.)).child(choice).child(div().text_caption(&style).child(self.way_in.words()))
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(choice)
+            .child(div().text_caption(&style).child(about_way_in(self.way_in)))
     }
 
     pub(super) fn field(&self, ask: Ask, label: &'static str) -> Field {

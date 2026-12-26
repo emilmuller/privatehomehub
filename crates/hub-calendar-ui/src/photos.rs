@@ -16,8 +16,9 @@ use hub_client::{
         calendar::{AgendaRequest, Look, Occurrence},
     },
 };
-use hub_files_ui::{Fill, arrange, show_photos, show_together};
+use hub_files_ui::{show_photos, show_together};
 use hub_ui::{ActiveStyle, Icon, Style, StyledText};
+use hub_views::collage::{Fill, arrange};
 use jiff::civil::Date;
 use uuid::Uuid;
 

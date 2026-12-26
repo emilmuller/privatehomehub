@@ -6,7 +6,8 @@ use axum::{
     routing::{any, delete, get, post, put},
 };
 use hub_dates::{holidays, time_zone};
-use hub_protocol::{Location, ProblemCode, calendar::*};
+use hub_home::Doer;
+use hub_protocol::{Location, ProblemCode, calendar::*, changes::DeletedBy};
 use hub_web::{ApiError, Area, Body, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
@@ -149,9 +150,13 @@ async fn change_calendar(
     Ok(Json(calendars.change_calendar(viewer(&me), id, edit).await?))
 }
 
-async fn delete_calendar(State(calendars): State<Calendars>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode> {
+async fn delete_calendar(
+    State(calendars): State<Calendars>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<Json<DeletedBy>> {
     calendars.delete_calendar(viewer(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(DeletedBy { change: Doer::change() }))
 }
 
 async fn share(

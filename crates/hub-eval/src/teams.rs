@@ -1,5 +1,6 @@
 //! Big jobs, to see when helpers and other models pay off. One has many papers that can be read at the same time, one has
-//! several places to compare, and in one every step depends on the one before, so that nothing can be handed out.
+//! several places to compare, and in one every step depends on the one before, so that nothing can be handed out. The
+//! largest one has a file of its own, see [`crate::board`].
 
 use hub_client::protocol::Audience;
 use jiff::{
@@ -9,6 +10,7 @@ use jiff::{
 
 use crate::{
     alone::event,
+    board::every_letter_to_the_board,
     tasks::{days, says, today},
     world::World,
 };
@@ -17,6 +19,7 @@ tasks! {
     practice all_our_contracts 41,
     practice a_house_for_the_holidays 10,
     practice one_step_after_another 6,
+    practice every_letter_to_the_board 134,
 }
 
 // Many papers

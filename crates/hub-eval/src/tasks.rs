@@ -77,6 +77,9 @@ pub enum Set {
     HeldOutFeatures,
     Designs,
     HeldOutDesigns,
+    /// Games, animations and whatever else runs on people's devices.
+    Programs,
+    HeldOutPrograms,
     /// What the wiki says after its keeper has been there.
     Keeper,
     HeldOutKeeper,
@@ -85,6 +88,9 @@ pub enum Set {
     HeldOutLetters,
     /// Big jobs, to compare models and see when helpers pay off. There are none to hold out.
     Teams,
+    /// The same kind of job a second time.
+    Again,
+    HeldOutAgain,
     All,
 }
 
@@ -115,12 +121,16 @@ pub enum Place {
     Features,
     /// The assistant, asked for something that it has to design itself.
     Designs,
+    /// The assistant, asked for something that moves, sounds or can be played.
+    Programs,
     /// Nobody talks to it, and it looks after the wiki.
     Keeper,
     /// Where somebody writes an email.
     Letters,
     /// The assistant, with a job that is big enough for several.
     Teams,
+    /// The assistant, with something that it has done before.
+    Again,
 }
 
 impl Set {
@@ -152,11 +162,15 @@ impl Set {
             Self::HeldOutFeatures => place == Place::Features && task.held_out,
             Self::Designs => place == Place::Designs && !task.held_out,
             Self::HeldOutDesigns => place == Place::Designs && task.held_out,
+            Self::Programs => place == Place::Programs && !task.held_out,
+            Self::HeldOutPrograms => place == Place::Programs && task.held_out,
             Self::Keeper => place == Place::Keeper && !task.held_out,
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::Letters => place == Place::Letters && !task.held_out,
             Self::HeldOutLetters => place == Place::Letters && task.held_out,
             Self::Teams => place == Place::Teams,
+            Self::Again => place == Place::Again && !task.held_out,
+            Self::HeldOutAgain => place == Place::Again && task.held_out,
             Self::All => true,
         }
     }

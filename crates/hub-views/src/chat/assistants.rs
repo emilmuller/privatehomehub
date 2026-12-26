@@ -1,0 +1,271 @@
+//! The assistants in a chat. Every home with people in it can have its own there, and all of these homes have to agree.
+
+use hub_messenger::{Address, Body, ChatView, HomeAi, HomeView, MemberRole};
+use hub_protocol::HubKey;
+use hub_words::listed;
+
+use super::first_name;
+
+/// What an assistant is until its home gives it a name.
+const ASSISTANT: &str = "Assistant";
+
+/// What all of them have in common in a chat with people from several homes.
+pub const BETWEEN_HOMES: &str = "An assistant reads new messages on its home's hub, using the AI service that home has \
+     chosen, and replies when it can help. With several homes in a chat, it only knows what's said here, not what's in \
+     anyone's calendar, mail or files. Anyone can remove it.";
+
+/// Whose assistant it is, for whoever looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose<'a> {
+    /// Everybody in the chat lives here, so there is no other.
+    Ours,
+    /// Of this home, in a chat with others.
+    Mine,
+    /// Of the home with this name.
+    Of(&'a str),
+}
+
+impl<'a> Whose<'a> {
+    /// `home` is another home.
+    pub fn new(home: Option<&'a str>, chat: &ChatView) -> Self {
+        match home {
+            Some(home) => Self::Of(home),
+            None if chat.homes.len() < 2 => Self::Ours,
+            None => Self::Mine,
+        }
+    }
+
+    /// In a chat with several homes.
+    fn in_company(home: &'a HomeView) -> Self {
+        elsewhere(home).map_or(Self::Mine, Self::Of)
+    }
+}
+
+/// The assistant of one home, in a chat with several.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assistant {
+    pub home: HubKey,
+    /// What its home is called, if it is another one.
+    pub elsewhere: Option<String>,
+    /// Over its line, with its home.
+    pub label: String,
+    /// What the switch says that lets it in, for those who can't see it.
+    pub include: String,
+    pub is_included: bool,
+    /// What it does in this chat, or whom it waits for.
+    pub words: String,
+    /// Whether it waits for whoever looks. Then there are two buttons instead of the switch.
+    pub asks_me: bool,
+}
+
+/// An assistant that waits for a yes from this home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub home: HubKey,
+    /// What its home is called, if it is another one.
+    pub elsewhere: Option<String>,
+    pub title: String,
+    /// What a yes means for this home.
+    pub words: String,
+    /// Who can change it later, and who else has to agree.
+    pub more: String,
+}
+
+/// For the middle of a sentence: “the assistant”, “your assistant”, “the assistant from The Hansens”, or its name.
+pub fn called(name: &str, whose: Whose) -> String {
+    let name = Some(name).filter(|name| *name != ASSISTANT && !name.is_empty());
+    match (name, whose) {
+        (None, Whose::Ours) => "the assistant".into(),
+        (None, Whose::Mine) => "your assistant".into(),
+        (Some(name), Whose::Ours | Whose::Mine) => name.into(),
+        (name, Whose::Of(home)) => format!("{} from {home}", name.unwrap_or("the assistant")),
+    }
+}
+
+/// Over what it says: “Assistant”, or “Assistant · The Hansens” for that of another home.
+pub fn label(name: &str, home: Option<&str>) -> String {
+    let name = if name.is_empty() { ASSISTANT } else { name };
+    home.map_or_else(|| name.to_owned(), |home| format!("{name} · {home}"))
+}
+
+fn each_called(chat: &ChatView) -> impl Iterator<Item = String> {
+    chat.ais().map(|ai| called(&ai.name, Whose::new(ai.home.as_deref(), chat)))
+}
+
+/// Everybody who can read a chat besides the people in it, such as “your assistant and Hubert from The Hansens”.
+pub fn all_called(chat: &ChatView) -> String {
+    listed(each_called(chat))
+}
+
+/// Everybody who can read a chat.
+pub fn readers(chat: &ChatView) -> String {
+    listed(std::iter::once("the people in this chat".to_owned()).chain(each_called(chat)))
+}
+
+/// The assistant of each home. `ours` is what this home calls its own.
+pub fn assistants(chat: &ChatView, ours: &str) -> Vec<Assistant> {
+    let me = chat.my_home().map(|home| home.key);
+    let one = |home: &HomeView| {
+        let (words, asks_me) = match &home.ai {
+            HomeAi::Not => ("Not in this chat".to_owned(), false),
+            HomeAi::Here(ai) => {
+                let model = last_model(chat, *ai).map(|model| format!(" · {model}")).unwrap_or_default();
+                (format!("Can read this chat{model}"), false)
+            }
+            HomeAi::Asked { by, missing } if me.is_some_and(|me| missing.contains(&me)) => {
+                (format!("{} wants to add it", who_asked(chat, *by)), true)
+            }
+            HomeAi::Asked { missing, .. } => {
+                (format!("Waiting for {} to allow it", homes_called(chat, missing)), false)
+            }
+        };
+        Assistant { asks_me, ..assistant(home, name_of(chat, home, ours), home.ai != HomeAi::Not, words) }
+    };
+    chat.homes.iter().map(one).collect()
+}
+
+/// The same for a chat that is about to begin between `homes`. `is_wanted` says whom the person who starts it has
+/// chosen.
+pub fn assistants_to_choose(homes: &[HomeView], ours: &str, is_wanted: impl Fn(HubKey) -> bool) -> Vec<Assistant> {
+    let one = |home: &HomeView| {
+        let is_wanted = is_wanted(home.key);
+        let words = match (home.is_mine, is_wanted) {
+            (true, true) => "Can read this chat from the start".to_owned(),
+            (false, true) if homes.len() > 2 => "Joins when every other home allows it".to_owned(),
+            (false, true) => format!("Joins when {} allows it", home.name),
+            (_, false) => "Not in this chat".to_owned(),
+        };
+        assistant(home, if home.is_mine { ours } else { ASSISTANT }, is_wanted, words)
+    };
+    homes.iter().map(one).collect()
+}
+
+fn assistant(home: &HomeView, name: &str, is_included: bool, words: String) -> Assistant {
+    Assistant {
+        home: home.key,
+        elsewhere: elsewhere(home).map(str::to_owned),
+        label: label(name, Some(home.name.as_str()).filter(|home| !home.is_empty())),
+        include: format!("Include {}", called(name, Whose::in_company(home))),
+        is_included,
+        words,
+        asks_me: false,
+    }
+}
+
+/// What this home is asked for, in one line for those who are not looking at the chat: “Kari wants to add your
+/// assistant”, with the home of that assistant.
+pub fn asked(chat: &ChatView) -> impl Iterator<Item = (HubKey, String)> {
+    chat.asks_me().filter_map(|home| match &home.ai {
+        HomeAi::Asked { by, .. } => {
+            let assistant = called("", Whose::in_company(home));
+            Some((home.key, format!("{} wants to add {assistant}", who_asked(chat, *by))))
+        }
+        _ => None,
+    })
+}
+
+/// The assistants that wait for a yes from this home, each with what a yes means. `ours` is what this home calls its
+/// own.
+pub fn requests(chat: &ChatView, ours: &str) -> Vec<Request> {
+    let me = chat.my_home().map(|home| home.key);
+    let people = chat.members.iter().filter(|it| it.role != MemberRole::Ai && Some(it.address.home) == me);
+    let speaks_for_more = people.count() > 1;
+    let request = |home: &HomeView| {
+        let HomeAi::Asked { by, missing } = &home.ai else { return None };
+        let who = who_asked(chat, *by);
+        let (title, words) = match elsewhere(home) {
+            None => (
+                format!("{who} wants to add your assistant to this chat"),
+                "It would read new messages here on your hub, using the AI service you've chosen, and count toward your \
+                 AI usage. It can't use anything from your home while people from other homes are in the chat."
+                    .to_owned(),
+            ),
+            Some(whose) => (
+                format!("{who} wants to add {} to this chat", called(name_of(chat, home, ours), Whose::Of(whose))),
+                format!(
+                    "It would read new messages here on the hub of {whose}, using the AI service they've chosen. It \
+                     can't read earlier messages or anything from your home."
+                ),
+            ),
+        };
+        let others: Vec<HubKey> = missing.iter().filter(|home| Some(**home) != me).copied().collect();
+        let mut more = vec!["Everyone sees what it writes, and anyone can remove it.".to_owned()];
+        if speaks_for_more {
+            more.push("Your answer counts for everyone from your home.".into());
+        }
+        if !others.is_empty() {
+            let have = if others.len() == 1 { "has" } else { "have" };
+            more.push(format!("{} also {have} to allow it.", homes_called(chat, &others)));
+        }
+        let elsewhere = elsewhere(home).map(str::to_owned);
+        Some(Request { home: home.key, elsewhere, title, words, more: more.join(" ") })
+    };
+    chat.asks_me().filter_map(request).collect()
+}
+
+/// What the home of an assistant is called, if it is another one.
+fn elsewhere(home: &HomeView) -> Option<&str> {
+    (!home.is_mine).then_some(home.name.as_str())
+}
+
+/// The name of an assistant that may not be in the chat yet.
+fn name_of<'a>(chat: &'a ChatView, home: &HomeView, ours: &'a str) -> &'a str {
+    match home.ai {
+        HomeAi::Here(ai) => chat.member(ai).map_or("", |ai| &ai.name),
+        _ if home.is_mine => ours,
+        _ => ASSISTANT,
+    }
+}
+
+/// The model behind the newest answer of an AI, and where that runs. Only its own home knows what it will use next.
+fn last_model(chat: &ChatView, ai: Address) -> Option<String> {
+    let by =
+        chat.messages.iter().rev().filter(|message| message.from == ai).find_map(|message| match &message.body {
+            Body::Text { answer: Some(answer), .. } => answer.made.as_ref().map(|made| &made.by),
+            _ => None,
+        })?;
+    Some(format!("{} ({})", by.name, if by.at_home { "local" } else { &by.provider }))
+}
+
+fn homes_called(chat: &ChatView, homes: &[HubKey]) -> String {
+    let homes = chat.homes.iter().filter(|home| homes.contains(&home.key));
+    listed(homes.map(|home| &home.name))
+}
+
+fn who_asked(chat: &ChatView, by: Address) -> &str {
+    chat.member(by).map_or("Someone", |who| first_name(&who.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everybody_knows_which_assistant_is_meant() {
+        assert_eq!(called("Assistant", Whose::Ours), "the assistant");
+        assert_eq!(called("Assistant", Whose::Mine), "your assistant");
+        assert_eq!(called("Assistant", Whose::Of("The Hansens")), "the assistant from The Hansens");
+        assert_eq!(called("Hubert", Whose::Mine), "Hubert");
+        assert_eq!(called("Hubert", Whose::Of("The Hansens")), "Hubert from The Hansens");
+        assert_eq!(label("Hubert", None), "Hubert");
+        assert_eq!(label("", Some("The Hansens")), "Assistant · The Hansens");
+    }
+
+    #[test]
+    fn whoever_starts_a_chat_knows_what_each_home_has_to_do() {
+        let home = |key: u8, name: &str| HomeView {
+            key: HubKey([key; 32]),
+            name: name.into(),
+            is_mine: key == 0,
+            ai: HomeAi::Not,
+        };
+        let homes = [home(0, "The Bergs"), home(1, "The Hansens")];
+        let chosen = assistants_to_choose(&homes, "Hubert", |_| true);
+        assert_eq!(chosen[0].label, "Hubert · The Bergs");
+        assert_eq!(chosen[0].include, "Include Hubert");
+        assert_eq!(chosen[0].words, "Can read this chat from the start");
+        assert_eq!(chosen[1].include, "Include the assistant from The Hansens");
+        assert_eq!(chosen[1].words, "Joins when The Hansens allows it");
+        assert!(assistants_to_choose(&homes, "Hubert", |_| false).iter().all(|one| one.words == "Not in this chat"));
+    }
+}

@@ -235,7 +235,7 @@ impl Overview {
         let (title, about, due, done) = match (line.to_do.as_ref().filter(|to_do| !to_do.is_done), &line.reminder) {
             (Some(to_do), _) => {
                 let due = to_do.due.map(|due| {
-                    let (said, urgency) = words::due(due, now.date());
+                    let (said, urgency) = hub_app::due(due, now.date());
                     div().flex_none().text_color(urgency.color(c)).child(said)
                 });
                 let about = format!("{who} · {}", words::subject(&line.subject));
