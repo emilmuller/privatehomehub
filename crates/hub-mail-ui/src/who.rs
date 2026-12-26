@@ -704,7 +704,7 @@ impl Render for WhoForm {
                 Button::new("save-who", "Save")
                     .primary()
                     .busy(self.busy)
-                    .disabled(typed.is_empty())
+                    .needs(typed.is_empty().then_some("Enter a name"))
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                 Button::new("no-who", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 forget,

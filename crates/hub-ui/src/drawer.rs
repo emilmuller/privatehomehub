@@ -341,7 +341,8 @@ impl Beside {
 
     /// Puts both where they belong.
     pub fn lay(self, page: impl IntoElement, more: Option<impl IntoElement>) -> Div {
-        let whole = div().relative().size_full().flex().overflow_hidden();
+        // It hides nothing that is outside of it, because a page can go on behind its tools.
+        let whole = div().relative().size_full().flex();
         let page = div().flex_1().min_w_0().h_full().child(page);
         let Some(more) = more else { return whole.child(page) };
         if self.is_alone {
