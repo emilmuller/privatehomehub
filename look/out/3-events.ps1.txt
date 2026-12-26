@@ -27,3 +27,8 @@ No internet access (SystemTrayIcon)
 23:09:35.392 the icon should be gone
 23:09:35.582 open Photos
 23:09:40.242 notepad
+23:09:45.815 something without a program
+23:09:50.838 charmap
+23:09:53.968 closes them
+23:09:57.160 closes Photos
+closed: Photos; Private Home Hub; 
