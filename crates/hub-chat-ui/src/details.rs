@@ -512,6 +512,7 @@ fn icon_of(kind: &str) -> Icon {
         "mail" => Icon::Named("mail"),
         "conversation" | "message" => Icon::Comment,
         "post" => Icon::Named("posts"),
+        "note" => Icon::Named("pin"),
         _ => Icon::File,
     }
 }

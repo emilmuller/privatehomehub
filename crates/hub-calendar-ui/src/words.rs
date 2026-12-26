@@ -67,11 +67,6 @@ pub fn week_number(day: Date) -> i8 {
 pub fn days_after(day: Date, days: i32) -> Date {
     day.saturating_add(days.days())
 }
-/// With a capital letter at the beginning.
-pub fn capital(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
-}
 
 #[cfg(test)]
 mod tests {
