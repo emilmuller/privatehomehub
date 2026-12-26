@@ -7924,6 +7924,7 @@ dependencies = [
  "hub-client",
  "hub-import",
  "hub-sync",
+ "hub-words",
  "jiff 1.1.1",
  "percent-encoding",
  "serde",
@@ -7938,8 +7939,6 @@ dependencies = [
 name = "hub-export-ui"
 version = "0.1.0"
 dependencies = [
- "async-stream",
- "futures",
  "gpui-kit",
  "hub-app",
  "hub-client",
@@ -8346,6 +8345,7 @@ dependencies = [
  "futures",
  "hub-client",
  "hub-media",
+ "hub-words",
  "jiff 1.1.1",
  "regex",
  "serde",
@@ -8362,7 +8362,6 @@ dependencies = [
 name = "hub-import-ui"
 version = "0.1.0"
 dependencies = [
- "async-stream",
  "futures",
  "gpui-kit",
  "hub-app",
@@ -8370,6 +8369,7 @@ dependencies = [
  "hub-files-ui",
  "hub-import",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "sys-locale",
  "tokio",

@@ -118,7 +118,9 @@ pub use nudge::{
     is_screen_locked, is_watched, line, nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about,
     tells_about,
 };
-pub use online::{Online, ask_hub, follow, online, online_aside, online_at_quit, run_with, runtime, soon};
+pub use online::{
+    Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
+};
 pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};

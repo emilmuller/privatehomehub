@@ -15,8 +15,7 @@ use hub_app::{
 use hub_client::{
     Source,
     protocol::{
-        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
-        access::Reach,
+        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto, access::Reach,
     },
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};
@@ -25,7 +24,10 @@ use hub_ui::{
     close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, region, smooth,
     well, wide,
 };
-use hub_views::{notes::Ends, who::homes_in_words};
+use hub_views::{
+    notes::{Ends, about_private_photos},
+    who::homes_in_words,
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -636,15 +638,7 @@ impl Composer {
     /// What somebody should know before others see it.
     fn note(&self) -> Option<String> {
         let private = self.shots.iter().filter(|shot| shot.is_private()).count();
-        let is_for_home = self.reach == only_home() || self.what == What::Note;
-        let whole = if is_for_home { "everyone at home" } else { "everyone who can see the post" };
-        let does = if self.what == What::Note { "Adding" } else { "Posting" };
-        match private {
-            0 => None,
-            1 if self.shots.len() == 1 => Some(format!("This photo is private. {does} it shares it with {whole}.")),
-            1 => Some(format!("One of these photos is private. {does} it shares it with {whole}.")),
-            count => Some(format!("{count} of these photos are private. {does} them shares them with {whole}.")),
-        }
+        about_private_photos(private, self.shots.len(), self.what == What::Note, self.reach == only_home())
     }
 }
 

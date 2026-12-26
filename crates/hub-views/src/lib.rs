@@ -21,9 +21,11 @@
 //!   shares where they are, and for how much longer.
 //! - [`homes`] says how other homes are and what they can do with this one, and [`sharing`] what people should know before
 //!   they share something. [`ai_sees`] says what the AI may look at by itself, who gets it and what it costs.
+//! - [`sources`] says how it goes with other systems that the hub imports from.
 //! - [`house`] says how devices are, which rooms they are in and what is worth knowing about them.
 //! - [`weather`] says what comes in the next hours, and what is known about a moment.
 //! - [`notes`] says when a note goes and where it hangs, and [`who`] who sees a post and who likes it.
+//! - [`today`] is what is the matter today, without what somebody has just settled.
 //! - [`notices`] says what is worth a sound, and [`emoji`] which words are shown large.
 //! - [`activity`] says what people and the hub did. [`search`] makes lines of what the hub has found.
 //! - [`kinds`] calls the kind of a thing by its name.
@@ -58,7 +60,9 @@ pub mod photos;
 pub mod screens;
 pub mod search;
 pub mod sharing;
+pub mod sources;
 pub mod tasks;
+pub mod today;
 pub mod wall;
 pub mod weather;
 pub mod who;
