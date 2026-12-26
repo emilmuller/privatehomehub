@@ -7,7 +7,7 @@ use roxmltree::Node;
 use super::{
     Archive,
     markup::{Reader, Styles, attribute, child},
-    objects, parse,
+    objects, old, parse,
 };
 use crate::{
     enclosed::Take,
@@ -94,9 +94,12 @@ fn flows(archive: &mut Archive<'_>) -> Option<Vec<Flow>> {
 }
 
 pub fn text(bytes: &[u8]) -> Option<String> {
+    if old::is_rich_text(bytes) {
+        return old::rich_text(bytes);
+    }
     let mut whole = String::new();
     // Letterheads often have the only mention of who a document is from.
-    for flow in flows(&mut Archive::open(bytes)?)? {
+    for flow in flows(&mut Archive::open(&old::word(bytes)?)?)? {
         let text = flow.text();
         if !whole.contains(text.trim()) {
             whole += &text;
@@ -106,7 +109,11 @@ pub fn text(bytes: &[u8]) -> Option<String> {
 }
 
 pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {
-    let mut archive = Archive::open(bytes)?;
+    if old::is_rich_text(bytes) {
+        return Some(());
+    }
+    let bytes = old::word(bytes)?;
+    let mut archive = Archive::open(&bytes)?;
     for flow in flows(&mut archive)? {
         take_flow(flow, None, None, &mut archive, taker);
     }

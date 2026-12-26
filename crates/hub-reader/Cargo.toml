@@ -19,9 +19,12 @@ hub-protocol.workspace = true
 hub-vision.workspace = true
 image.workspace = true
 mail-parser.workspace = true
+# What Office saved before 2007, turned into what it saves today.
+office_oxide.workspace = true
 percent-encoding.workspace = true
 resvg = { workspace = true, features = ["raster-images", "text"] }
 roxmltree.workspace = true
+rtf-parser-tt.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 
