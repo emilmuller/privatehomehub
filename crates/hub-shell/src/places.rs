@@ -21,13 +21,20 @@ const FOR_EVERYONE: &[&str] = &[
 ];
 
 /// Folders that tools have made for themselves in the home of somebody. Those with settings or keys are missing here, such
-/// as all of `.cargo`.
+/// as all of `.cargo` and `.dotnet`.
 const OF_TOOLS: &[&str] = &[
     ".asdf",
     ".bun/bin",
     ".bun/install/global",
     ".cargo/bin",
     ".deno/bin",
+    ".dotnet/dotnet",
+    ".dotnet/host",
+    ".dotnet/packs",
+    ".dotnet/sdk",
+    ".dotnet/sdk-manifests",
+    ".dotnet/shared",
+    ".dotnet/templates",
     ".dotnet/tools",
     ".fnm",
     ".ghcup",

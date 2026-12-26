@@ -22,6 +22,11 @@ pub struct Repository {
     pub keeps: Vec<PathBuf>,
 }
 
+/// What has to stay as it is for whatever else works in a folder in a sandbox.
+pub fn kept_in(folder: &Path) -> Vec<PathBuf> {
+    Repository::around(folder, &Person::here()).keeps
+}
+
 impl Repository {
     pub fn around(folder: &Path, person: &Person) -> Self {
         let mut found = Self::default();

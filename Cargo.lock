@@ -8384,6 +8384,7 @@ dependencies = [
  "hub-client",
  "hub-python",
  "hub-sandbox",
+ "hub-shell",
  "hyper",
  "hyper-util",
  "ignore",
@@ -8392,7 +8393,6 @@ dependencies = [
  "jiff 1.1.1",
  "mime_guess",
  "percent-encoding",
- "process-wrap",
  "redb",
  "regex",
  "serde",
@@ -8404,7 +8404,6 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "which",
  "zstd",
 ]
 

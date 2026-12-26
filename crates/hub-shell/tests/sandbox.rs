@@ -89,7 +89,7 @@ async fn it_only_reaches_its_folder() {
         return;
     }
     let place = Place::new();
-    let out = place.run("pwd; echo made > new.txt; cat new.txt; echo temp > /tmp/x && cat /tmp/x; exit 7").await;
+    let out = place.run("pwd; echo made > new.txt; cat new.txt; echo temp > \"$TMPDIR/x\" && cat \"$TMPDIR/x\"; exit 7").await;
     assert!(out.code == Some(7) && out.text.contains("made") && out.text.contains("temp"));
     assert!(!out.text.contains("warning"), "{}", out.text);
     assert_eq!(fs::read_to_string(place.folder.join("new.txt")).unwrap().trim(), "made");
@@ -202,7 +202,7 @@ async fn only_known_hosts_can_be_reached() {
     assert!(place.run(&ask("pypi.org")).await.text.contains("200"));
     let out = place.run(&ask("example.com")).await;
     assert!(out.text.contains("[The sandbox blocked a connection to example.com]") && !out.text.contains("200"));
-    assert!(place.run_with(&ask("example.com"), &["example.com"]).await.text.contains("200"));
+    assert!(place.run_with(&ask("www.wikipedia.org"), &["www.wikipedia.org"]).await.text.contains("200"));
     let out = place.run(&format!("curl -sS -m 5 --noproxy '*' https://{}/ && echo BAD", "1.1.1.1")).await;
     assert!(!out.text.contains("BAD"));
 }
@@ -221,11 +221,11 @@ async fn builds(program: &str, text: &str) {
 #[tokio::test]
 #[ignore = "needs the internet and Node.js"]
 async fn it_builds_with_node() {
-    let text = r#"set -e; npm init -y > /dev/null; npm install is-odd vite vitest typescript esbuild
+    let text = r#"set -e; echo '{"name":"app","version":"1.0.0"}' > package.json; npm install is-odd vite vitest typescript esbuild
 echo 'import {test,expect} from "vitest"; import odd from "is-odd"; test("odd",()=>expect(odd(3)).toBe(true))' > a.test.js
 npx vitest run; echo 'export const a: number = 1; console.log(a)' > in.ts; npx tsc --noEmit in.ts
 npx esbuild in.ts --bundle --outfile=out.js; echo '<script type=module src=/in.ts></script>' > index.html
-npx vite build; npm install -g cowsay; cowsay moo; node -e 'require("child_process").execSync("node -v",{stdio:"inherit"})'
+npx vite build; npm install -g cowsay pnpm; cowsay moo; pnpm add is-even; node -e 'require("child_process").execSync("node -v",{stdio:"inherit"})'
 echo IT WORKS"#;
     builds("node", text).await;
 }

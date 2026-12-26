@@ -34,7 +34,7 @@ const DOWNLOADS: &[(&str, &str)] = &[
     ("ZIG_GLOBAL_CACHE_DIR", "zig"),
     ("electron_config_cache", "electron"),
     ("npm_config_cache", "npm"),
-    ("npm_config_store_dir", "pnpm"),
+    ("pnpm_config_store_dir", "pnpm"),
 ];
 /// Settings among the downloads that name programs to run, so no project may change them.
 const SETTINGS_AMONG_THEM: [&str; 2] = ["cargo/config.toml", "cargo/credentials.toml"];
@@ -149,7 +149,10 @@ impl Home {
         all.set("NO_PROXY", "localhost,127.0.0.1,::1");
         all.set("NODE_USE_ENV_PROXY", "1");
         let java = ["http", "https"].map(|kind| format!("-D{kind}.proxyHost=127.0.0.1 -D{kind}.proxyPort={port}"));
-        all.set("JAVA_TOOL_OPTIONS", format!("\"-Duser.home={}\" {}", self.place.display(), java.join(" ")));
+        // Otherwise it writes every address like one of IPv6, and then Seatbelt doesn't recognise this computer.
+        let only_v4 = if cfg!(target_os = "macos") { " -Djava.net.preferIPv4Stack=true" } else { "" };
+        let java = format!("\"-Duser.home={}\" {}{only_v4}", self.place.display(), java.join(" "));
+        all.set("JAVA_TOOL_OPTIONS", java);
         all.0
     }
 

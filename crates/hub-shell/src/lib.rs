@@ -22,7 +22,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub use self::{
     asked::output_within,
-    process::{Output, Process},
+    git::kept_in,
+    process::{Input, Output, Process},
     runner::{Order, Runner, Tell, has_sandbox},
     shell::{find, is_installed, shell_name},
 };
