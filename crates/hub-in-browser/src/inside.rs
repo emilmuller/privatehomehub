@@ -137,8 +137,9 @@ impl Render for Inside {
             .on_click(cx.listener(|this, _, _, cx| this.sign_out(cx)));
         let soon = self.soon.map(|soon| {
             let left = playback_time(soon.as_secs_f32());
-            let words = format!("You'll be signed out in {left} due to inactivity. To stay signed in, press any key.");
-            Notice::new(Tone::Caution, words)
+            // Whatever somebody does counts, see `Idle`.
+            let stay = div().flex().mt(px(6.)).child(Button::new("stay", "Stay signed in").on_click(|_, _, _| {}));
+            Notice::new(Tone::Caution, format!("You'll be signed out in {left} due to inactivity.")).child(stay)
         });
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let known = match &self.shows {

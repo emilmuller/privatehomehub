@@ -104,7 +104,7 @@ mod passkey {
         let whose = answer.user.and_then(|user| Whose::read(&user)).ok_or(Error::NoPasskey)?;
         let secret = answer.secret.ok_or(Trouble::NoSecret)?;
 
-        let place: Place = reach.place_of(whose.hub.ok_or(Error::NoPasskey)?);
+        let place: Place = reach.place_of(whose.hub.ok_or(Error::OlderPasskey)?);
         let (http, learned) = to_sign_in(&page.away_key, place.clone()).await?;
         let login = BrowserLogin {
             at: now,

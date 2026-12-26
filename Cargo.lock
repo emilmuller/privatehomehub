@@ -8445,6 +8445,7 @@ dependencies = [
  "hub-client",
  "hub-tasks",
  "hub-ui",
+ "hub-words",
  "jiff 1.1.1",
  "tracing",
  "tracing-subscriber",

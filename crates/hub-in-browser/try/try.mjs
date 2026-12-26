@@ -30,7 +30,9 @@ const reads = async (what) => {
   console.log(`>> ${what}`);
   return (await typed.next()).value.trim();
 };
-const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, userAgent: process.env.AGENT });
+const [width, height] = (process.env.SIZE ?? "1000x760").split("x").map(Number);
+const context = await browser.newContext({ viewport: { width, height }, userAgent: process.env.AGENT,
+  colorScheme: process.env.DARK ? "dark" : "light", hasTouch: width < 600, isMobile: width < 600 });
 await context.route(`${HOME}**`, async (route) => {
   const name = new URL(route.request().url()).pathname.slice(new URL(HOME).pathname.length) || "index.html";
   const body = await readFile(path.join(folder, name)).catch(() => null);
@@ -40,6 +42,16 @@ await context.route(`${HOME}**`, async (route) => {
 const page = await context.newPage();
 page.on("console", (said) => console.log(`page ${said.type()}: ${said.text().slice(0, 600)}`));
 page.on("pageerror", (error) => console.log(`page fails: ${String(error.stack ?? error).slice(0, 900)}`));
+if (process.env.NET) {
+  page.on("websocket", (socket) => {
+    console.log(`socket ${socket.url()}`);
+    socket.on("close", () => console.log(`socket closed ${socket.url()}`));
+    socket.on("socketerror", (error) => console.log(`socket fails ${error}`));
+    socket.on("framesent", ({ payload }) => console.log(`sent ${payload.length}`));
+    socket.on("framereceived", ({ payload }) => console.log(`received ${payload.length}`));
+  });
+  page.on("requestfailed", (asked) => console.log(`request fails ${asked.url()} ${asked.failure().errorText}`));
+}
 if (process.env.GL) await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
 
 const steers = await context.newCDPSession(page);
@@ -64,7 +76,7 @@ const answers = (asked) => page.evaluate(async (asked) => {
 }, asked);
 
 /// Where things are in the pictures.
-const AT = { passkey: [500, 390], device: [500, 440], cancel: [500, 470], signOut: [730, 85],
+const AT = { passkey: [width / 2, 390], device: [width / 2, 440], signOut: [722, 89],
   ...JSON.parse(process.env.AT ?? "{}") };
 const clicks = (what) => page.mouse.click(...AT[what]);
 const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`) });
@@ -119,6 +131,12 @@ const steps = {
     await shot("7-signed-out");
     console.log(await asks("devices"));
   },
+  async offline() {
+    await reads("Stop the home, then press Enter.");
+    await clicks("passkey");
+    await pause(20);
+    await shot("9-offline");
+  },
   async idle() {
     // Nobody does anything for as long as it takes, on a clock that goes faster.
     await page.clock.fastForward("14:30");
@@ -144,5 +162,6 @@ try {
   }
 } finally {
   device.stdin.end();
+  process.stdin.destroy();
   await browser.close();
 }

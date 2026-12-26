@@ -24,6 +24,10 @@ pub enum Error {
     /// The hub does not know this passkey, or it does not open what is encrypted for this person.
     #[error("the hub does not know this passkey")]
     NoPasskey,
+    /// It is from before there was a page to sign in on, so it does not say which hub it is for.
+    #[cfg(target_family = "wasm")]
+    #[error("the passkey does not say which hub it is for")]
+    OlderPasskey,
     /// Whatever keeps the passkeys did not answer.
     #[error("{0}")]
     Passkey(#[from] hub_passkey::Error),
@@ -60,6 +64,11 @@ impl Error {
             Error::WrongCode { left: 1 } => "Wrong PIN. 1 try left.",
             Error::WrongCode { left } => return format!("Wrong PIN. {left} tries left."),
             Error::NoPasskey => "This passkey no longer works with this hub. Sign in with your password.",
+            #[cfg(target_family = "wasm")]
+            Error::OlderPasskey => {
+                "This passkey was created before browser access was available. Create a new one in the app, or approve on \
+                 another device."
+            }
             Error::Passkey(trouble) => match trouble {
                 hub_passkey::Error::Cancelled => "The passkey wasn't used. Try again.",
                 hub_passkey::Error::AlreadyThere => "This device already has a passkey for your account.",

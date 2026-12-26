@@ -9,6 +9,7 @@ use hub_client::{
     Error, Session,
     approval::GOOD_FOR,
     browser::{Approval, sign_in_with_passkey},
+    passkey::Error as Trouble,
 };
 use hub_tasks::timeout;
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Card, Icon, Notice, StyledText, Tone, progress_ring, smooth};
@@ -46,7 +47,7 @@ impl SignIn {
         match answer {
             Ok(Some(session)) => cx.emit(session),
             Ok(None) => self.trouble = Some("Sign-in was denied on the other device.".into()),
-            Err(error) => self.trouble = Some(error.explain().into()),
+            Err(error) => self.trouble = Some(explain(&error).into()),
         }
         cx.notify();
     }
@@ -101,7 +102,7 @@ impl SignIn {
             .large()
             .wide()
             .on_click(cx.listener(|this, _, _, cx| this.with_code(cx)));
-        let note = "When you close this tab, you're signed out. Nothing is stored on this computer.";
+        let note = "When you close this tab, you're signed out. Nothing is stored on this device.";
         vec![
             passkey.into_any_element(),
             device.into_any_element(),
@@ -117,7 +118,7 @@ impl SignIn {
             Some(code) => div().text_display(&style).child(code.clone()).into_any_element(),
             None => progress_ring("code", px(28.), cx).into_any_element(),
         };
-        let place = div().h(px(56.)).flex().items_center().justify_center().child(code);
+        let place = div().h(px(72.)).flex().items_center().justify_center().child(code);
         vec![div().text_body(&style).child(words).into_any_element(), place.into_any_element(), self.cancel(cx)]
     }
 
@@ -125,7 +126,7 @@ impl SignIn {
         let style = cx.style();
         let words = "Check that your other device shows the same number, then select “Allow” there.";
         let digits = div().text_display(&style).child(digits.clone());
-        let place = div().h(px(56.)).flex().items_center().justify_center().child(digits);
+        let place = div().h(px(72.)).flex().items_center().justify_center().child(digits);
         vec![div().text_body(&style).child(words).into_any_element(), place.into_any_element(), self.cancel(cx)]
     }
 
@@ -138,6 +139,23 @@ impl SignIn {
     }
 }
 
+/// Some things mean something else to people who have no password field and no settings in front of them.
+fn explain(error: &Error) -> String {
+    match error {
+        Error::Unreachable => {
+            "Can't connect to your hub. Check that it's turned on, that this device is online and that an administrator \
+             has turned on browser access."
+        }
+        Error::NoPasskey => "This passkey doesn't work with your hub. Use another one, or approve on another device.",
+        Error::Passkey(Trouble::NoSecret) => {
+            "This passkey can't unlock your encrypted data in this browser. Use another browser, or approve on another \
+             device."
+        }
+        other => return other.explain(),
+    }
+    .into()
+}
+
 impl Render for SignIn {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -147,11 +165,21 @@ impl Render for SignIn {
             Step::Digits(digits) => self.digits(digits, cx),
         };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-        let card = Card::new()
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .p(px(12.))
             .child(div().flex().justify_center().child(AssistantIcon::new("light", px(72.))))
             .child(div().flex().justify_center().text_title(&style).child("Sign in to your home"))
             .child(smooth("trouble").children(trouble))
             .children(rest);
-        div().size_full().flex().items_center().justify_center().p(px(16.)).child(div().w(px(380.)).child(card))
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(16.))
+            .child(div().w_full().max_w(px(380.)).child(Card::new().child(content)))
     }
 }
