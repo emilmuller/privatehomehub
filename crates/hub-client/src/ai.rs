@@ -256,7 +256,8 @@ impl Ai {
     }
 
     /// Its conversations stay, and so does everything that belonged to it.
-    pub async fn remove_project(&self, id: Uuid) -> Result<(), Error> {
+    /// Undoing the change that comes back restores it.
+    pub async fn remove_project(&self, id: Uuid) -> Result<DeletedBy, Error> {
         self.with(Method::DELETE, &format!("/projects/{id}"), &()).await
     }
 

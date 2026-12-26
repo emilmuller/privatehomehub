@@ -115,10 +115,10 @@ fn as_changes(thrown: Vec<Thrown>, people: &[Person], most: usize) -> Vec<Change
     let change = |(id, all): (Uuid, Vec<Thrown>)| {
         let first = &all[0];
         let restored = all.iter().all(|one| one.restored_at.is_some());
-        let undone = first.restored_at.filter(|_| restored).map(|at| UndoneBy {
-            by: first.restored_by.and_then(who),
-            at: at.to_jiff(),
-        });
+        let undone = first
+            .restored_at
+            .filter(|_| restored)
+            .map(|at| UndoneBy { by: first.restored_by.and_then(who), at: at.to_jiff() });
         let things = all.iter().take(most).map(|one| ChangedThing::new(How::Deleted, &one.kind, one.id, &*one.name));
         Change {
             id,

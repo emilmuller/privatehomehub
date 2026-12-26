@@ -669,9 +669,10 @@ pub static DEEDS: &[Deed] = &[
         "projects.remove",
         "DELETE",
         "/ai/projects/{id}",
-        Final,
+        Shared,
         "{ id }",
-        "Deletes a project. Its conversations stay, and so does everything that belongs to it.",
+        "Deletes a project. Its conversations stay, and so does everything that belongs to it. Undo it with changes.undo \
+         within 30 days.",
     ),
     // Calendars
     deed(
@@ -722,7 +723,14 @@ pub static DEEDS: &[Deed] = &[
         "Give all of it as calendars.list shows it, with what should be different. Undo it the same way.",
     )
     .tells(Tells::WhoeverSeesIt("/shares/calendars/{id}")),
-    deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
+    deed(
+        "calendars.delete",
+        "DELETE",
+        "/calendars/{id}",
+        Shared,
+        "{ id }",
+        "With all events in it. Undo it with changes.undo within 30 days. One of an account has to be connected again.",
+    ),
     deed(
         "calendars.of_account",
         "GET",

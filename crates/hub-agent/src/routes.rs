@@ -26,7 +26,7 @@ use hub_protocol::{
         Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
-        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
+        computers::{Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
         handling::{Handled, Handling, SetHandling},
     },
     changes::DeletedBy,
@@ -964,8 +964,8 @@ async fn change_project(mine: Mine, Path(id): Path<Uuid>, change: Sent<ProjectCh
     Ok(Json(mine.account.change_project(id, change, true).await?))
 }
 
-async fn remove_project(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
-    Ok(Json(mine.account.remove_project(id).await?))
+async fn remove_project(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: mine.account.remove_project(id).await? }))
 }
 
 async fn project_things(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<ProjectThing>> {

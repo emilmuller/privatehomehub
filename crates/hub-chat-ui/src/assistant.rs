@@ -11,7 +11,9 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
-use hub_app::{Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, online, run_with, set_badges};
+use hub_app::{
+    Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, online, run_with, set_badges,
+};
 use hub_client::{
     Error,
     protocol::{
@@ -485,7 +487,13 @@ impl Assistant {
 
     pub(crate) fn remove_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.remove_project(id).await }, cx).detach();
+        let deleted = self.ask(async move { ai.remove_project(id).await }, cx);
+        cx.spawn(async move |_, cx| {
+            let DeletedBy { change } = deleted.await?;
+            cx.update(|cx| can_restore("Project deleted", change, cx));
+            Some(())
+        })
+        .detach();
     }
 }
 

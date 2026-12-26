@@ -5047,9 +5047,18 @@ async fn conversations_of_a_project_know_what_it_is_about() {
     until_idle(&anna.ai(), of_anna.id).await;
 
     // Whatever was in it stays.
-    emil.ai().remove_project(cabin.id).await.unwrap();
-    assert_eq!(emil.ai().conversation(first.id).await.unwrap().conversation.project, None);
+    let gone = emil.ai().remove_project(cabin.id).await.unwrap().change;
+    assert!(emil.ai().conversation(first.id).await.is_ok());
     assert!(emil.file(things[1]).await.is_ok() && names(&emil).await.is_empty());
+    let deleted = emil.change(gone).await.unwrap();
+    let of_project = deleted.things.iter().filter(|thing| thing.id == Some(cabin.id)).count();
+    assert_eq!((of_project, deleted.can_undo), (1, true), "{deleted:?}");
+
+    // Whoever restores it has their conversations in it again.
+    emil.undo_change(gone).await.unwrap();
+    assert_eq!(names(&emil).await, ["Cabin trip"]);
+    assert_eq!(emil.ai().project_things(cabin.id).await.unwrap().len(), 2);
+    assert_eq!(emil.ai().conversation(first.id).await.unwrap().conversation.project, Some(cabin.id));
 }
 
 #[tokio::test]
