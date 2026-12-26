@@ -28,7 +28,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, LineAbove, StyledText, go_on_with,
+    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, LineAbove, StyledText, edges, go_on_with,
     progress_ring, row, section, smooth,
 };
 use hub_views::{conversation::made::name_of, tasks::changes};

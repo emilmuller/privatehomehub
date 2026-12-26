@@ -47,7 +47,8 @@ use crate::{
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{
-        self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work, consent::SAID_NO, served::is_served,
+        self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work, consent::SAID_NO,
+        served::is_served,
     },
 };
 
