@@ -136,7 +136,7 @@ A friend may have a page that does it already. To ask them, select **Send to ano
 
 ### Groups
 
-A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
+A group shares files, photos, calendars, contacts and a wiki, and has its own chat. If the assistant is in that chat, it can use what's shared with the group. To create a group, open **People** and select **New group**. You also find it in **Messages**, in **Files** and wherever you choose who something is visible to. To share something with a group, select **Share** and then the group, or drop files on the group's page. To share with several groups, or with a group and other people, select **People and groups**. You see by name who can see it in the end. People who join one of the groups later can see it too, and people who leave it can't any more. People who aren't in a group can't see that it exists. You can add friends from other homes to a group's chat, but they don't see its files or calendars. A deleted group can be restored for 30 days.
 
 ### Meeting links
 

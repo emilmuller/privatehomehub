@@ -20,6 +20,7 @@ hub-page.workspace = true
 hub-papers-ui.workspace = true
 hub-sites.workspace = true
 hub-ui.workspace = true
+hub-viewer-ui.workspace = true
 hub-views.workspace = true
 hub-wiki-ui.workspace = true
 image.workspace = true

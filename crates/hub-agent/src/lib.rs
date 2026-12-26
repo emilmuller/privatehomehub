@@ -30,6 +30,7 @@ mod happenings;
 mod helpers;
 mod hidden;
 mod ideas;
+mod impersonal;
 mod initiative;
 mod instructions;
 mod journal;
@@ -630,7 +631,9 @@ impl Agents {
     ) -> Result<Answered, AskError> {
         let what = if is_small { AiUse::Reading } else { AiUse::Assistant };
         let line = self.line_for(Some(who), what).await?;
-        self.0.shared.ask_once(line, occasion, Request { system, tools, messages, job: "part of the hub", ..Request::default() })
+        self.0
+            .shared
+            .ask_once(line, occasion, Request { system, tools, messages, job: "part of the hub", ..Request::default() })
             .await
     }
 
@@ -645,7 +648,10 @@ impl Agents {
         messages: &[Message],
     ) -> Result<Answered, AskError> {
         let line = self.line_that_sees(AiSees::Photos, whose, who).await?;
-        self.0.shared.ask_once(line, occasion, Request { system, tools, messages, job: "photos", ..Request::default() }).await
+        self.0
+            .shared
+            .ask_once(line, occasion, Request { system, tools, messages, job: "photos", ..Request::default() })
+            .await
     }
 
     /// Who looks at these photos, and what that costs. None if nobody may, and no price if it costs nothing.

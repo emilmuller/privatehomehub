@@ -120,6 +120,11 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_WEATHER_SERVICE", global = true, hide = true, value_name = "URL")]
     pub weather_service: Option<String>,
 
+    /// Look for the logos of companies at this address instead of on their websites. The one of `shop.example` has to be
+    /// in a folder with that name.
+    #[arg(long, env = "HOMEHUB_LOGO_SERVICE", global = true, hide = true, value_name = "URL")]
+    pub logo_service: Option<String>,
+
     /// Let people sign in at this address instead of at Google and others. It has to answer in the same way.
     #[arg(long, env = "HOMEHUB_SIGN_IN_SERVICE", global = true, hide = true, value_name = "URL")]
     pub sign_in_service: Option<String>,
@@ -210,6 +215,7 @@ impl Config {
             updates_from,
             kept: _,
             weather_service,
+            logo_service,
             sign_in_service,
             issue_service,
             mail_service,
@@ -236,6 +242,7 @@ impl Config {
             });
         }
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
+        arguments.extend(logo_service.iter().map(|address| format!("--logo-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
         arguments.extend(issue_service.iter().map(|address| format!("--issue-service={address}")));
         arguments.extend(mail_service.iter().map(|servers| format!("--mail-service={servers}")));

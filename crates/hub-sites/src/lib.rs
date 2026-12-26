@@ -36,6 +36,45 @@ pub fn site_of_mail(address: &str) -> Option<String> {
     site(address.rsplit_once('@')?.1)
 }
 
+/// The part of a site that its owner chose: `example` for `example.co.uk`.
+pub fn name(site: &str) -> &str {
+    site.split('.').next().unwrap_or_default()
+}
+
+/// Whether anybody can have an address at a site, so that the same site does not mean the same people.
+pub fn is_for_everybody(site: &str) -> bool {
+    const SERVICES: [&str; 27] = [
+        "aol",
+        "fastmail",
+        "gmail",
+        "gmx",
+        "googlemail",
+        "hey",
+        "hotmail",
+        "icloud",
+        "live",
+        "mac",
+        "mail",
+        "me",
+        "msn",
+        "online",
+        "outlook",
+        "pm",
+        "proton",
+        "protonmail",
+        "t-online",
+        "tuta",
+        "tutanota",
+        "web",
+        "yahoo",
+        "yandex",
+        "ymail",
+        "zoho",
+        "comcast",
+    ];
+    SERVICES.contains(&name(site))
+}
+
 /// How people read it. Only for looking at it, because other people may own what reads the same.
 pub fn readable(site: &str) -> String {
     idna::domain_to_unicode(site).0
@@ -54,7 +93,6 @@ fn looks(site: &str) -> String {
 /// Whether somebody takes one site for the other, although they belong to different people: `paypa1.com` and
 /// `paypal.com`. The same name in another country is no such case.
 pub fn are_alike(one: &str, other: &str) -> bool {
-    let name = |site: &str| site.split('.').next().unwrap_or_default().to_owned();
     name(one) != name(other) && looks(one) == looks(other)
 }
 

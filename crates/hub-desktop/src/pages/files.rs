@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
-use hub_app::{Part, Section, app_id};
+use hub_app::{Part, Section, Seen, app_id};
 use hub_sync::{
     drive::{Drive, Going, Now},
     engine::{Gone, Why},
@@ -11,6 +11,7 @@ use crate::drives::{self, Drives};
 
 pub const FILES_HERE: Section =
     Section::new("files-here", "File Explorer", Icon::Folder, |_, cx| cx.new(FilesHere::new).into())
+        .seen(Seen::App)
         .setting()
         .parts(&[
             Part::of("Show in File Explorer", Icon::Folder),

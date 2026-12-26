@@ -206,6 +206,15 @@ impl Editor {
         cx.notify();
     }
 
+    /// Whether somebody has done something to it that isn't saved.
+    pub fn is_changed(&self) -> bool {
+        self.edit != self.before.unwrap_or_default()
+    }
+
+    pub fn save_it(&mut self, cx: &mut Context<Self>) {
+        self.save(self.edit, cx);
+    }
+
     fn save(&mut self, edit: Edit, cx: &mut Context<Self>) {
         if self.saving || self.taken.is_none() {
             return;
