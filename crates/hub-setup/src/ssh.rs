@@ -18,6 +18,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const RASPBERRY_PI: &str = "raspberrypi.local";
 /// Where the programs wait until they put themselves in place.
 const WAITING: &str = ".cache/private-home-hub-setup";
+/// What that computer says when it can't even start them, such as that its system is too old.
+const TROUBLE: &str = "trouble.txt";
 
 /// Another computer in the same network, and somebody who may use it.
 pub struct Computer {
@@ -122,8 +124,11 @@ impl Remote {
         }
         let administrator = self.administrator().await?;
         let mut channel = self.session.channel_open_session().await?;
-        let command =
-            format!("{}\"$HOME/{WAITING}/{SERVER}\" {} 2>/dev/null", administrator.words(), arguments.join(" "));
+        let command = format!(
+            "{}\"$HOME/{WAITING}/{SERVER}\" {} 2>{WAITING}/{TROUBLE}",
+            administrator.words(),
+            arguments.join(" ")
+        );
         channel.exec(true, command).await?;
         if administrator == Administrator::WithPassword {
             // Only there, because everybody on that computer can see the words that a program starts with.
@@ -132,9 +137,12 @@ impl Remote {
         channel.eof().await?;
         let done = listen(BufReader::new(channel.make_reader()), heard).await;
         drop(channel);
-        let _ = self.ask(&format!("rm -rf {WAITING}")).await;
+        let trouble = self.ask(&format!("tail -n 3 {WAITING}/{TROUBLE}; rm -rf {WAITING}")).await;
         let _ = self.session.disconnect(Disconnect::ByApplication, "", "en").await;
-        done
+        match (done, trouble.as_deref().map(str::trim)) {
+            (Err(Error::Silent), Ok(why)) if !why.is_empty() => Err(Error::Hub(why.into())),
+            (done, _) => done,
+        }
     }
 
     /// How whoever signed in there becomes an administrator.

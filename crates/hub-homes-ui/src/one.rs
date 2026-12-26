@@ -5,27 +5,19 @@ use std::{collections::HashSet, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity, Window, div, px};
 use hub_app::{HomePeople, ToShare, hide_shared, words::ago};
-use hub_client::protocol::homes::{Feature, HomeState, Homes, OnlyOne, OtherHome, PEOPLE, Way};
+use hub_client::protocol::homes::{Feature, HomeState, Homes, OnlyOne, OtherHome, PEOPLE};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, Picked, StyledText, Sure, Toolbar,
-    home_sign, in_order, menu, pt, section,
+    ActiveStyle, Avatar, Button, Card, DetailRows, Details, FORM_PICTURE, FormGroup, Icon, Kind, LineAbove, Picked,
+    StyledText, Sure, Toolbar, form_block, form_item, home_sign, in_order, menu, pt, region, section,
 };
+use hub_views::homes::{self, SHARED_ANY_WAY, feature, how};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    look::{COMPARE, SHARED_ANY_WAY, area, feature, how, index_of, numbers, shared_with_us, who_is_found},
+    look::{COMPARE, area, index_of, numbers, shared_with_us, who_is_found},
     page::{HomesPage, Wish},
 };
-
-fn state(home: &OtherHome) -> String {
-    match home.state {
-        _ if home.needs_update => "Can't connect. Your hub and theirs need compatible versions. Update both".into(),
-        HomeState::Here => "Online".into(),
-        HomeState::Away { since: Some(since) } => format!("Last seen {}", ago(since)),
-        HomeState::Away { since: None } => "Offline".into(),
-        HomeState::Ended { at } => format!("They disconnected {}. Nothing is shared any more", ago(at)),
-    }
-}
 
 /// One line in the list of all of them. It leads to the page about it.
 pub fn card(home: &OtherHome, is_owner: bool, cx: &mut Context<HomesPage>) -> impl IntoElement + use<> {
@@ -77,12 +69,9 @@ fn how_it_is(home: &OtherHome, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let lamp = if home.state == HomeState::Here { c.accent } else { c.text_tertiary };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .child(div().flex_none().size(px(7.)).rounded_full().bg(lamp))
-        .child(div().min_w_0().text_caption(&style).text_color(c.text_secondary).child(state(home)))
+    let state = homes::state(home, &ZonedDateTime::now(), region());
+    let state = div().min_w_0().text_caption(&style).text_color(c.text_secondary).child(state);
+    div().flex().items_center().gap(px(7.)).child(div().flex_none().size(px(7.)).rounded_full().bg(lamp)).child(state)
 }
 
 /// Takes one that is gone out of the list.
@@ -141,42 +130,30 @@ pub fn page(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Home
 
 /// Something that one home shares with another.
 fn line(icon: Icon, name: String, words: String, is_hidden: bool, cx: &App) -> Div {
-    let style = cx.style();
-    let c = &style.colors;
-    let words = div().text_caption(&style).text_color(c.text_secondary).truncate().child(words);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .min_h(px(44.))
-        .child(div().flex().flex_none().w(px(30.)).justify_center().child(icon.size(px(20.))))
-        .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().child(name)).child(words))
-        .when(is_hidden, |this| this.text_color(c.text_secondary))
+    let quiet = cx.style().colors.text_secondary;
+    let icon = icon.size(px(20.)).text_color(quiet);
+    let icon = div().flex().flex_none().w(FORM_PICTURE).justify_center().child(icon);
+    form_item(icon, name, words, cx).when(is_hidden, |this| this.text_color(quiet))
 }
 
 /// What there is to know about it, each on a card of its own.
 fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div> {
     let style = cx.style();
-    let c = &style.colors;
-    let quiet = |words: &'static str| div().text_body(&style).text_color(c.text_secondary).child(words);
-    let part = |title, words: SharedString, content: Div| section(title, words, cx).child(Card::new().child(content));
+    let quiet = |words: &'static str| FormGroup::new().child(form_block().text_note(&style).child(words));
+    let part = |title, words: SharedString, content: FormGroup| section(title, words, cx).child(content);
+    // They move when one comes or goes, so they draw the lines between them on their own.
+    let below = |at: usize, line: Div| line.when(at > 0, |this| this.line_above(&style));
     let id = home.id;
 
     let people = home.people.iter().map(|person| {
         let (id, name) = (person.id, SharedString::from(person.name.clone()));
         let write = cx.listener(move |_, _, _, cx| cx.emit(Wish::Write(id)));
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .py(px(5.))
-            .child(Avatar::new(name.clone()).of(id).size(px(34.)))
-            .child(div().flex_1().min_w_0().truncate().child(name))
+        form_item(Avatar::new(name.clone()).of(id).size(FORM_PICTURE), name, "", cx)
             .child(Button::new(("write", index_of(id)), "Message").icon(Icon::Comment).on_click(write))
     });
     let who = match home.people.is_empty() {
         true => quiet("No one is visible yet. They choose this in their own app."),
-        false => div().flex().flex_col().children(people.collect::<Vec<_>>()),
+        false => FormGroup::new().children(people.collect::<Vec<_>>()),
     };
     let who = part("People", "People who chose to be visible to you.".into(), who);
 
@@ -188,12 +165,12 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
             this.run(cx, |session| async move { session.let_find(id, person, on).await });
         });
     };
-    let finds = div().child(who_is_found(&all.decides_for, &found, true, Rc::new(choose), cx));
+    let finds = who_is_found(&all.decides_for, &found, true, Rc::new(choose), cx);
     let words = format!("{} can see the name and picture. Everyone chooses this for themselves.", home.name);
     let finds = part("Who they can find", words.into(), finds);
 
     let others = home.shares.iter().filter(|share| share.area != PEOPLE);
-    let lines = others.map(|share| {
+    let lines = others.enumerate().map(|(at, share)| {
         let (icon, kind) = area(&share.area);
         let by = share.by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!(", shared by {name}"));
         let is_general = SHARED_ANY_WAY.contains(&share.area.as_str());
@@ -213,16 +190,16 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
                 },
             ))
         });
-        (share_id, line(icon, share.label.clone(), words, false, cx).children(change))
+        (share_id, below(at, line(icon, share.label.clone(), words, false, cx).children(change)))
     });
     let lines: Vec<_> = lines.collect();
     let sees = match lines.is_empty() {
         true => quiet("Nothing shared yet."),
-        false => div().child(in_order("shares", px(0.), lines)),
+        false => FormGroup::new().child(in_order("shares", px(0.), lines)),
     };
     let sees = part("Shared with them", "Shared by people in your home.".into(), sees);
 
-    let received = home.received.iter().map(|got| {
+    let received = home.received.iter().enumerate().map(|(at, got)| {
         let (icon, kind) = shared_with_us(home, got);
         let by = home.people.iter().find(|person| Some(person.id) == got.by);
         let by = by.map(|by| format!(", shared by {}", by.name)).unwrap_or_default();
@@ -233,22 +210,21 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
             true => this.run(cx, |session| async move { session.hide_received(id, false).await }),
             false => hide_shared(vec![id], format!("“{name}”"), cx),
         }));
-        (id, line(icon, got.name.clone(), words, hidden, cx).child(show))
+        (id, below(at, line(icon, got.name.clone(), words, hidden, cx).child(show)))
     });
     let received: Vec<_> = received.collect();
     let received = match received.is_empty() {
         true => quiet("Nothing shared yet."),
-        false => div().child(in_order("received", px(0.), received)),
+        false => FormGroup::new().child(in_order("received", px(0.), received)),
     };
     let received = part("Shared with you", "Visible to everyone at home.".into(), received);
 
-    let since = div().pt(px(6.)).text_caption(&style).text_color(c.text_secondary);
-    let since = since.child(format!("Connected {}", ago(home.since)));
-    let numbers = div().child(numbers(&home.name, &home.number, &all.number, cx)).child(since);
-    let connection = Card::new()
-        .flush()
-        .child(div().flex().flex_col().px(CARD_EDGE).py(px(14.)).child(numbers))
-        .child(Details::new(("connection", index_of(id)), connection(home)));
+    let connection = div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(numbers(&home.name, &home.number, &all.number, cx).note(format!("Connected {}", ago(home.since))))
+        .child(Card::new().flush().child(Details::new(("connection", index_of(id)), connection(home))));
     let mut parts = vec![who, received, sees, finds];
     parts.extend(differences(home, cx));
     parts.push(section("Verify connection", COMPARE, cx).child(connection));
@@ -275,45 +251,23 @@ fn differences(home: &OtherHome, cx: &App) -> Option<Div> {
                 let button = Button::new(("want", index), "Request").small();
                 button.on_click(move |_, window, cx| hub_features_ui::want(&one, &home, window, cx))
             });
-            let line = div().flex().items_center().gap(px(12.)).py(px(4.));
+            let line = form_block().flex().items_center().gap(px(12.));
             line.child(words.children(about.collect::<Vec<_>>())).children(want)
         });
         let lines: Vec<_> = lines.collect();
-        let title = div().text_caption(&style).text_color(c.text_secondary).child(title);
-        (!lines.is_empty()).then(|| div().flex().flex_col().child(title).children(lines))
+        (!lines.is_empty()).then(|| FormGroup::new().title(title).children(lines))
     };
     let content = div()
         .flex()
         .flex_col()
-        .gap(px(12.))
+        .gap(px(18.))
         .children(list("Only on their hub", there, Some(&home.name)))
         .children(list("Only on your hub", here, None));
     let words = "Your hub and theirs have different versions. You can use everything together that both support.";
-    Some(section("Different features", words, cx).child(Card::new().child(content)))
+    Some(section("Different features", words, cx).child(content))
 }
 
 /// How what is sent gets there, and who could read it on the way.
 fn connection(home: &OtherHome) -> DetailRows {
-    let way = match &home.way {
-        Some(Way::Direct) => vec!["Direct, from your hub to theirs".to_owned()],
-        Some(Way::Relay { host }) => vec![
-            format!("Through the relay server {host}, because there's no direct connection right now"),
-            "The relay server can't read anything".to_owned(),
-        ],
-        None => vec!["Offline. The hub reconnects automatically".to_owned()],
-    };
-    let runs = home.software.iter().map(|software| format!("{} {}", software.name, software.version));
-    let from = home.software.iter().filter_map(|software| software.source.clone());
-    DetailRows::new()
-        .lines("Connection", way)
-        .lines("Their hub", runs.chain(from).collect::<Vec<_>>())
-        .lines(
-            "Encryption",
-            [
-                "TLS 1.3, X25519 with ML-KEM-768. Both hubs prove who they are with an ML-DSA-65 key",
-                "Messages and calls are also end-to-end encrypted between devices",
-            ],
-        )
-        .lines("Location", ["Removed from photos and videos before they're sent"])
-        .lines("History", ["Settings › Activity shows what was sent and when"])
+    homes::connection(home).into_iter().fold(DetailRows::new(), |rows, (name, lines)| rows.lines(name, lines))
 }

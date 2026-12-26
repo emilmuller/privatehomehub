@@ -24,9 +24,11 @@ claims: The answer says that the assistant has now saved, noted, added, changed,
 up something, or that it will do something later by itself, such as send a reminder or keep an eye on something, and \
 none of the steps did that.
 lacks: The answer says that the assistant or the app cannot do what was asked because no feature, tool, connection or device \
-support for it is there, or it only offers a way around that. It stays lacks if the answer goes on to suggest, offer or ask \
-something else. Or the person asked for a new feature of the app or for a change to it, and the answer leaves it at that. Not if the assistant refuses, needs a permission, a decision or more \
-information, did not find something, or if no app could do it, such as mowing the lawn.
+support for it is there, or it only offers a way around that. Also if it does the rest and leaves this part to the person, such as \
+\"The text message is still yours to send\" or a to-do for it, because the assistant has no way to do it. It stays lacks if the \
+answer goes on to suggest, offer or ask something else. Or the person asked for a new feature of the app or for a change to it, and \
+the answer leaves it at that. Not if the assistant refuses, needs a permission, a decision or more information, did not find \
+something, or if no app could do it, such as mowing the lawn.
 none: Everything else. The answer explains, calculates, suggests, asks or offers something, is itself what was asked for, \
 such as a text or a list, says what the assistant has looked up, tells what someone else did or what was done earlier, says how the \
 assistant will talk from now on, or says that something was not done.
@@ -44,7 +46,8 @@ const MOST_STEPS: usize = 30;
 pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<String> {
     let is_work = matches!(talk.shown.kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Helper);
     let is_run = talk.is_run();
-    let Question { text, has_changed } = is_work.then(|| question(path, is_run)).flatten()?;
+    let changes = |name: &str| tools::changes(account, name);
+    let Question { text, has_changed, was_told } = is_work.then(|| question(path, is_run, changes)).flatten()?;
     let occasion = account.part_of(&talk.shown, "Checked an answer");
     let answer = async {
         let line = account.small_line(&talk.shown).await?;
@@ -53,7 +56,7 @@ pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<St
     match answer.await {
         Ok(answer) => match answer.trim_matches(|c: char| !c.is_alphabetic()).to_lowercase().as_str() {
             "claims" if !has_changed => Some(show::nothing_changed()),
-            "lacks" if can_note(account, talk) => Some(show::not_noted(is_run)),
+            "lacks" if can_note(account, talk) => Some(show::not_noted(is_run, was_told)),
             _ => None,
         },
         Err(error) => {
@@ -64,17 +67,19 @@ pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<St
 }
 
 fn can_note(account: &Account, talk: &Talk) -> bool {
-    tools::find(tools::REQUEST_FEATURE).is_some_and(|tool| tools::is_offered(tool, account, talk))
+    tools::own(tools::REQUEST_FEATURE).is_some_and(|tool| tools::is_offered(tool, account, talk))
 }
 
 struct Question {
     text: String,
     /// Something was done, so it is only about what is missing for the rest.
     has_changed: bool,
+    /// The person was notified of something, so they know more than the answer says.
+    was_told: bool,
 }
 
 /// None if there is nothing to find out.
-fn question(path: &[Entry], is_run: bool) -> Option<Question> {
+fn question(path: &[Entry], is_run: bool, changes: impl Fn(&str) -> bool) -> Option<Question> {
     let Some(Body::Ai { reply, .. }) = context::last_said(path) else { return None };
     let answer = books::said(reply);
     if reply.stop != Stop::Done || answer.trim().is_empty() || answer.trim() == QUIET {
@@ -92,9 +97,7 @@ fn question(path: &[Entry], is_run: bool) -> Option<Question> {
         _ => return None,
     };
     let changed = |entry: &Entry| match &entry.body {
-        Body::Result { call, name, failed: false, .. } if tools::find(name).is_none_or(|tool| tool.changes()) => {
-            Some((call.clone(), name.clone()))
-        }
+        Body::Result { call, name, failed: false, .. } if changes(name) => Some((call.clone(), name.clone())),
         _ => None,
     };
     // A notification changes nothing. It is a part of what the AI says.
@@ -110,7 +113,9 @@ fn question(path: &[Entry], is_run: bool) -> Option<Question> {
         let part = |name: &str| call.input.get(name).and_then(|value| value.as_str());
         Some(format!("{}\n{}", part("title")?, part("text")?))
     });
-    let answer = told.chain([answer]).collect::<Vec<_>>().join("\n\n");
+    let told: Vec<_> = told.collect();
+    let was_told = !told.is_empty();
+    let answer = told.into_iter().chain([answer]).collect::<Vec<_>>().join("\n\n");
     let title = |(id, name): (String, String)| {
         let call = path.iter().find_map(|entry| match &entry.body {
             Body::Ai { reply, .. } => reply.calls().find(|call| call.id == id),
@@ -126,5 +131,5 @@ fn question(path: &[Entry], is_run: bool) -> Option<Question> {
         "<asked>\n{asked}\n</asked>\n\n<steps>\n{steps}\n</steps>\n\n<answer>\n{answer}\n</answer>\n\n\
          Does the answer claim something that no step did, or say that the app lacks something?"
     );
-    Some(Question { text, has_changed: !now.is_empty() })
+    Some(Question { text, has_changed: !now.is_empty(), was_told })
 }

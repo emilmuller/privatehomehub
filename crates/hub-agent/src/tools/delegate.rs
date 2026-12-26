@@ -2,7 +2,7 @@ use hub_protocol::ai::AiEffort;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{Failure, Job, Output, Work, is_helper};
+use super::{Failure, Job, Output, Work, computer, is_helper};
 use crate::{
     books::Talk,
     helpers::{self, Order},
@@ -24,6 +24,8 @@ pub struct DelegateInput {
     model: Option<String>,
     /// How hard it thinks, if not as hard as you do.
     effort: Option<HowHard>,
+    /// The name of the computer that it works on, if not on yours. It has a folder of its own there.
+    computer: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -118,9 +120,10 @@ impl Job for Delegate {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let DelegateInput { title, task, model, effort } = input;
+        let DelegateInput { title, task, model, effort, computer } = input;
         let project = work.talk.shown.project;
-        let order = Order { title, task, project, model, effort: effort.map(Into::into) };
+        let computer = computer::named(work, computer.as_deref()).await?;
+        let order = Order { title, task, project, model, effort: effort.map(Into::into), computer };
         Ok(helpers::give(work, order).await?.into())
     }
 }
@@ -155,7 +158,8 @@ impl Job for AskHome {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         // Not in the project either, because that is where the folder comes from.
-        let order = Order { title: input.title, task: input.task, project: None, model: None, effort: None };
+        let order =
+            Order { title: input.title, task: input.task, project: None, model: None, effort: None, computer: None };
         Ok(helpers::give(work, order).await?.into())
     }
 }

@@ -22,13 +22,13 @@ mod taking;
 mod trying;
 pub mod undo;
 
-pub use activity::{Entry, Journal};
+pub use activity::{Entry, Journal, there_since};
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use changes::PartOf;
 pub use circles::Circles;
 pub use doer::Doer;
 pub use guests::{Lent, LentTable, Limits};
-pub use moving::{Moving, may_move, move_between, own_tables};
+pub use moving::{Moving, forget_about, may_move, move_between, own_tables};
 pub use place::time_zone_at;
 pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};

@@ -1,6 +1,7 @@
 //! All shortcuts, on one page to look them up.
 
 use gpui_kit::{App, Window};
+use hub_app::SEARCH_ADD_ASK;
 use hub_ui::{Shortcuts, show_shortcuts};
 
 use crate::{anywhere, desk, dock, sections::creates};
@@ -33,14 +34,14 @@ pub fn show(window: &mut Window, cx: &mut App) {
         windows.push(line("Always on top", "Ctrl+Shift+P"));
     }
     let mut general = vec![
-        line("Search or ask anything", "Ctrl+K"),
+        line(SEARCH_ADD_ASK, "Ctrl+K"),
         line("Undo", "Ctrl+Z"),
         line("Settings", "Ctrl+,"),
         line("Keyboard shortcuts", "Ctrl+/"),
         line("Reopen closed tab", "Ctrl+Shift+T"),
     ];
     if let Some(keys) = anywhere::name_now(cx) {
-        general.insert(1, ("Quick add, from any program".into(), keys));
+        general.insert(1, ("Search from any program".into(), keys));
     }
     let right =
         vec![Shortcuts { name: "Tabs and windows", lines: windows }, Shortcuts { name: "General", lines: general }];

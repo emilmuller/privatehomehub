@@ -741,7 +741,7 @@ impl Job for ChangeFiles {
         let replaces =
             |step: &FileStep| matches!(step.change, FileChange::Rename | FileChange::Move | FileChange::Trash);
         let replaces = input.changes.iter().any(replaces);
-        (replaces && !work.may_replace()).then(|| "People keep these files where they want them".into())
+        (replaces && !work.may_replace(Area::Files)).then(|| "People keep these files where they want them".into())
     }
 
     fn title(input: &Self::Input) -> String {
@@ -915,7 +915,7 @@ impl Job for ArrangePhotos {
         if !can {
             return Some("Of all this, only albums can be undone".into());
         }
-        let replaces = matches!(input.change, RemoveFromAlbum | RenameAlbum) && !work.may_replace();
+        let replaces = matches!(input.change, RemoveFromAlbum | RenameAlbum) && !work.may_replace(Area::Files);
         replaces.then(|| "People made this album as they like it".into())
     }
 

@@ -14,6 +14,7 @@ futures.workspace = true
 hub-accounts-ui.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
+hub-connectors-ui.workspace = true
 hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
 hub-local.workspace = true

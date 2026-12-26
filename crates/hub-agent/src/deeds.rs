@@ -205,8 +205,9 @@ pub const PARTS: [Part; 14] = [
     },
     Part {
         tool: "use_hub",
-        about: "the hub: its name, updates, backups, reaching it from anywhere, signed-in devices, connected accounts and apps",
-        names: &["hub", "backups", "devices", "accounts", "apps"],
+        about: "the hub: its name, updates, backups, reaching it from anywhere, signed-in devices, connected accounts, \
+                apps and connectors",
+        names: &["hub", "backups", "devices", "accounts", "apps", "connectors"],
     },
     Part {
         tool: "use_assistant",
@@ -457,17 +458,28 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/ai/autonomy",
         Final,
-        "{ level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\", asks?: (\"plans\" | \"files\" | \"mail\")[] }",
-        "How much the assistant does without being asked, and where it asks first whatever the level is.",
+        "{ level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\", areas?: { [area]: level } }",
+        "How much the assistant does without being asked: in everything, and in the areas that have a level of their own, \
+         which are plans, files and mail/{id of a mailbox}. Give all of them, as assistant.suggestions shows them.",
+    ),
+    deed(
+        "assistant.area_autonomy",
+        "PUT",
+        "/ai/autonomy/area",
+        Final,
+        "{ topic: \"plans\" | \"files\" | \"mail/{id of a mailbox}\", level: \"only_when_asked\" | \"suggests\" | \"helps_out\" | \"works_freely\" | null }",
+        "The same for one area only. null is as in everything else. In a mailbox, suggests means that the assistant reads \
+         and summarizes new email, and works_freely that it handles each new email by itself and only notifies the person \
+         when it matters. How they want that goes into their wiki, as instructions for this topic.",
     ),
     deed(
         "assistant.household_autonomy",
         "PUT",
         "/ai/autonomy/household",
         Final,
-        "{ shared: { level, asks }, most: level }",
-        "The same as assistant.autonomy for what everyone shares, and the most that anyone can choose. Only for \
-         administrators.",
+        "{ shared: { level, areas }, most: level }",
+        "The same as assistant.autonomy for what everyone shares, with the areas plans, files, messages and devices, and \
+         the most that anyone can choose. Only for administrators.",
     ),
     deed(
         "assistant.handling",
@@ -476,15 +488,6 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "{ topic: \"mail/{id of a mailbox}\" }",
         "Whether the assistant handles what comes in there by itself, such as new email, what became of each, and why.",
-    ),
-    deed(
-        "assistant.handle",
-        "PUT",
-        "/ai/handling",
-        Final,
-        "{ topic: \"mail/{id of a mailbox}\", is_on: boolean }",
-        "Turns on or off that the assistant handles everything that comes in there by itself. How the person wants it \
-         goes into their wiki, as instructions for this topic. A mailbox has to let the assistant organize its mail.",
     ),
     deed(
         "assistant.suggestions",
@@ -991,8 +994,8 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/mail/mailboxes/{id}",
         Final,
-        "{ id, name: string, signature: string, access: \"off\" | \"read\" | \"organize\" | \"send\", loads_pictures: boolean, syncs_drafts: boolean, follows_up: boolean }",
-        "Changes the settings of a mailbox, such as the signature or what the assistant can do in it. Give all of them, \
+        "{ id, name: string, signature: string, assistant: boolean /* whether you get to see its mail */, loads_pictures: boolean, syncs_drafts: boolean, follows_up: boolean }",
+        "Changes the settings of a mailbox, such as the signature or whether the assistant can see it. Give all of them, \
          as mail.mailboxes shows them.",
     ),
     deed("mail.labels", "GET", "/mail/labels", Looks, "", "The labels with their ids."),
@@ -1469,6 +1472,23 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Takes a plugin out, with its devices and everything it wrote. Only for administrators.",
     ),
+    deed(
+        "connectors.list",
+        "GET",
+        "/connectors",
+        Looks,
+        "",
+        "The connectors of the person: servers elsewhere such as GitHub's that you can use, what each can do, what you may \
+         do there and what is wrong with it. Only people add and change them, in Settings › Connectors.",
+    ),
+    deed(
+        "connectors.refresh",
+        "POST",
+        "/connectors/{id}/refresh",
+        Mine,
+        "{ id }",
+        "Connects to one again and asks it what it can do.",
+    ),
     // Safety
     deed(
         "backups.list",
@@ -1588,6 +1608,14 @@ pub static DEEDS: &[Deed] = &[
         "Where the person is signed in, such as to find a lost phone. ",
     ),
     deed(
+        "devices.rename",
+        "PUT",
+        "/devices/{id}/name",
+        Mine,
+        "{ id, name: string }",
+        "Gives one of the person's devices another name, also a computer that you work on. Undo it with the old name.",
+    ),
+    deed(
         "devices.sign_out",
         "DELETE",
         "/devices/{id}",
@@ -1685,6 +1713,14 @@ pub static DEEDS: &[Deed] = &[
         "Shows something to these people at home and to nobody else, with everything in it. A screen takes along the tables that were made for it, and a thing what belongs to it in other tables. A page keeps its sources that the others can't see to itself. So never copy or make it again for that. Undo it by showing it to those who saw it before.",
     )
     .so_far("/shares/{area:word}/{item}"),
+    deed(
+        "share.who_can_see",
+        "POST",
+        "/access",
+        Looks,
+        "{ source: \"files\" | \"mail\" | \"posts\" | \"wiki\" | \"memos\" | \"conversations\" | \"home\" /* \"home\" for events, contacts, lists and everything else in entities */, id: string }",
+        "Who can see one thing at home and in other homes, whether the assistant and connected apps can read it, where it is kept and who added it. For whoever asks who can see something, instead of a guess.",
+    ),
     deed(
         "homes.shared_with",
         "GET",
@@ -1886,7 +1922,11 @@ mod tests {
     fn answered() -> BTreeSet<String> {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut answered = BTreeSet::new();
-        for part in fs::read_dir(crates).unwrap().flatten().filter(|part| part.file_name() != "hub-test-home") {
+        let is_real = |part: &fs::DirEntry| {
+            let name = part.file_name().to_string_lossy().into_owned();
+            name != "hub-test-home" && !name.starts_with("hub-pretend-")
+        };
+        for part in fs::read_dir(crates).unwrap().flatten().filter(is_real) {
             let mut folders = vec![part.path().join("src")];
             while let Some(folder) = folders.pop() {
                 for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
@@ -1944,7 +1984,7 @@ mod tests {
             DEEDS.iter().map(|deed| format!("{} {}", deed.method, plain(deed.path))).collect();
         for line in include_str!("deeds/left_out.txt").lines() {
             if let Some(tool) = line.strip_prefix("# With the tool ") {
-                assert!(crate::tools::find(tool).is_some(), "there is no tool {tool} any more");
+                assert!(crate::tools::own(tool).is_some(), "there is no tool {tool} any more");
             }
             let Some((methods, path)) = line.split_once(" /") else { continue };
             for method in methods.split(',') {

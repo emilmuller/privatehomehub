@@ -2,9 +2,9 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px, relative, transparent_black};
 use hub_app::{
-    OtherHomes, ToShare, app_settings, audiences, faces, group_deeds, hide_shared, named_group, seen_by,
+    OtherHomes, ToShare, app_settings, audiences, faces, group_deeds, hide_shared, named_group, search_field, seen_by,
     seen_by_picture, share,
 };
 use hub_client::protocol::{
@@ -109,7 +109,7 @@ fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>)
         .flex()
         .flex_col()
         .child(side_title("Calendar", Tools::new().tool(app_settings(CALENDAR_SETTINGS)), window, cx))
-        .child(div().flex_none().px(px(10.)).pb(px(10.)).child(page.quick.clone()))
+        .child(div().flex_none().px(px(10.)).pb(px(10.)).child(search_field(cx)))
         .child(
             div()
                 .id("calendar-side")
@@ -154,9 +154,26 @@ fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -
     let weeks = (0..6).map(|week| {
         let days = (0..7).map(|day| {
             let day = words::days_after(start, week * 7 + day);
-            small_day(page, day, highlights && from <= day && day < to, circle, cx)
+            small_day(page, day, circle, cx)
         });
-        div().flex().h(high(26.)).children(days.collect::<Vec<_>>())
+        // The days that the page shows lie on one band, with round ends like everything that is selected.
+        let days = days.collect::<Vec<_>>();
+        let shown = |day: &i32| {
+            let day = words::days_after(start, week * 7 + day);
+            highlights && from <= day && day < to
+        };
+        let (before, inside) = ((0..7).take_while(|day| !shown(day)).count(), (0..7).filter(shown).count());
+        let band = (inside > 0).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(before as f32 / 7.))
+                .w(relative(inside as f32 / 7.))
+                .rounded_full()
+                .bg(c.selected)
+        });
+        div().relative().flex().h(high(26.)).children(band).children(days)
     });
     let weeks: Vec<_> = weeks.collect();
     let month = page.small.strftime(if room < room_for_month() { "%b %Y" } else { "%B %Y" }).to_string();
@@ -181,7 +198,7 @@ fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -
         .into_any_element()
 }
 
-fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut Context<CalendarPage>) -> AnyElement {
+fn small_day(page: &CalendarPage, day: Date, circle: f32, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     let (is_today, picked) = (day == page.today, day == page.day);
@@ -191,7 +208,6 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut
         .flex()
         .items_center()
         .justify_center()
-        .bg(if inside { c.selected } else { transparent_black() })
         .child(
             div()
                 .id(SharedString::from(format!("small-{day}")))

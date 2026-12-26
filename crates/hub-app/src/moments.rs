@@ -5,10 +5,9 @@ use std::rc::Rc;
 
 use gpui_kit::component::date_picker::DatePickerState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{App, Context, Entity, Window, div, px};
 use hub_ui::{
-    ActiveStyle, Button, DateField, Icon, Picked, StyledText, close_dialog, date_state, dialog_buttons, open_dialog,
-    region,
+    Button, DateField, FormGroup, Icon, Picked, close_dialog, date_state, dialog_buttons, open_dialog, region,
 };
 pub use hub_words::Moment;
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::DateTime, tz::TimeZone};
@@ -89,30 +88,23 @@ impl Asks {
 
 impl Render for Asks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let at = self.at(cx);
-        let words: Option<SharedString> = at.is_none().then(|| "Choose a time in the future.".into());
-        let note = words
-            .map(|words| div().pt(px(6.)).text_caption(&style).text_color(style.colors.text_secondary).child(words));
+        let form = FormGroup::new().child(DateField::new(&self.when, "Date and time"));
+        let form = if at.is_none() { form.note("Choose a time in the future.") } else { form };
         let go = cx.listener(|this, _, window, cx| {
             if let Some(at) = this.at(cx) {
                 close_dialog(window, cx);
                 (this.then.clone())(at, window, cx);
             }
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(18.))
-            .child(div().child(DateField::new(&self.when, "Date and time")).children(note))
-            .child(dialog_buttons(
-                Button::new("moment", self.button)
-                    .primary()
-                    .needs(at.is_none().then_some("Select a date and time"))
-                    .on_click(go),
-                Button::new("no-moment", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
-                None,
-                cx,
-            ))
+        div().flex().flex_col().gap(px(18.)).child(form).child(dialog_buttons(
+            Button::new("moment", self.button)
+                .primary()
+                .needs(at.is_none().then_some("Select a date and time"))
+                .on_click(go),
+            Button::cancel("no-moment").on_click(|_, window, cx| close_dialog(window, cx)),
+            None,
+            cx,
+        ))
     }
 }

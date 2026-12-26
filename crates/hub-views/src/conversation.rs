@@ -4,6 +4,7 @@
 //! Texts are [`Arc<str>`], because the rows are made anew with every word that comes.
 
 pub mod acts;
+pub mod begin;
 pub mod code;
 pub mod json;
 pub mod made;
@@ -648,6 +649,7 @@ impl Talk {
             effort: None,
             project: None,
             computer: None,
+            also_on: Vec::new(),
             task: None,
             archived: false,
             created_at: at,
@@ -1091,6 +1093,8 @@ impl Talk {
             | WaitsFor::Folder { .. }
             | WaitsFor::Preview { .. }
             | WaitsFor::TakeOver { .. }
+            | WaitsFor::Form { .. }
+            | WaitsFor::Connect { .. }
             | WaitsFor::SignIn(_) => true,
             WaitsFor::Computer { .. } => false,
         };

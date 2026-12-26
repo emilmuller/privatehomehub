@@ -11,9 +11,9 @@ use axum::{
 use hub_home::{ASSISTANT, Home, RestorePoints};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Carers, ChangeRole, Device, HubLink, InviteCreated, NewHubName, NewInvite, NewPerson, NewRestorePoint, Person,
-    PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, Role, clean_name,
-    contacts::Ways,
+    Carers, ChangeRole, Device, HubLink, InviteCreated, NewDeviceName, NewHubName, NewInvite, NewPerson,
+    NewRestorePoint, Person, PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, Role,
+    clean_name, contacts::Ways,
 };
 use hub_vault::{DEVICES, SignedInDevice, Vault, VaultError};
 use hub_web::{Administrator, ApiError, Owner, SignedIn};
@@ -29,6 +29,7 @@ pub fn router() -> Router<App> {
     Router::new()
         .route("/devices", get(devices))
         .route("/devices/{id}", delete(sign_out_device))
+        .route("/devices/{id}/name", put(rename_device))
         .route("/hub/name", put(rename_hub))
         .route("/assistant", get(assistant))
         .route("/assistant/name", put(name_assistant))
@@ -61,6 +62,18 @@ async fn devices(State(vault): State<Vault>, me: SignedIn) -> Result<Json<Vec<De
 
 async fn sign_out_device(State(app): State<App>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
     app.vault.sign_out(&me, id).await?;
+    app.devices_changed(me.user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn rename_device(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Json(new): Json<NewDeviceName>,
+) -> Result<StatusCode, ApiError> {
+    app.vault.rename_device(me.user_id, id, &clean_name(&new.name)?).await?;
+    app.agents.devices_renamed(me.user_id, me.person_id).await.map_err(ApiError::internal)?;
     app.devices_changed(me.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -299,6 +312,7 @@ async fn remove_account(
     app.agents.let_go(user);
     app.mail.let_go(user);
     app.sources.set_resting(user, true);
+    app.connectors.set_resting(user, true);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -310,6 +324,7 @@ async fn restore_account(
     let user = app.vault.restore_account(&me, person).await?;
     app.mail.take_up(user).await;
     app.sources.set_resting(user, false);
+    app.connectors.set_resting(user, false);
     app.agents.clone().resume(vec![(user, person)]).await;
     Ok(StatusCode::NO_CONTENT)
 }
