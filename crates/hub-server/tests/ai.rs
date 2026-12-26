@@ -58,7 +58,7 @@ use hub_client::{
             FindThreads, FolderRole, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft, Overview, OverviewLine,
             Party, Place, SendDraft, ThreadLine, Told, Wish,
         },
-        notices::{Does, Notice, PressNotice, Thing, ThingKind},
+        notices::{Does, Notice, Press, PressNotice, Thing, ThingKind},
         projects::{NewProject, ProjectChange},
         screens::{Act, Doing, Item, Look, Part, Screen, Subject, Touch},
         search::{Find, Found},
@@ -363,6 +363,13 @@ fn records(details: &ConversationDetails) -> Vec<Record> {
 async fn said(session: &Session, text: &str) -> Vec<Found> {
     let find = Find { text: text.into(), kinds: vec!["conversation".into()], most: 10, ..Find::default() };
     session.find(&find).await.unwrap().finds
+}
+
+/// What the assistant waits for somebody to answer, among everything that needs them.
+async fn asks(session: &Session) -> Vec<Notice> {
+    let mut all = session.notices().await.unwrap();
+    all.retain(|notice| notice.id.starts_with("questions:"));
+    all
 }
 
 async fn new_chat(ai: &Ai) -> Uuid {
@@ -723,6 +730,10 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     let preview = preview.as_ref().unwrap();
     assert_eq!((preview.things[0].name.as_str(), preview.audience), ("leaked", Some(Audience::Home)), "{preview:?}");
     assert!(code.contains("leaked"));
+    let notices = asks(&emil).await;
+    let [notice] = &notices[..] else { panic!("{notices:?}") };
+    assert_eq!(notice.about, Some(Thing::new(ThingKind::Chat, id)), "what somebody says yes to is in the chat");
+    assert!(notice.private && notice.presses.is_empty() && asks(&anna).await.is_empty(), "{notice:?}");
     // Nobody else can answer, and the first answer counts.
     assert!(anna.ai().answer(call.id, &Answer::AllowAlways).await.is_err());
     assert!(anna.ai().conversation(id).await.is_err());
@@ -730,6 +741,7 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     let details = until_idle(&ai, id).await;
     let last = results(&details).pop().unwrap();
     assert!(last.1 && last.0.contains("It is a surprise!"), "{last:?}");
+    assert!(asks(&emil).await.is_empty());
 
     // Whatever comes after a change sees it, also if somebody has to allow it first.
     ai.say(id, "Please write and look").await.unwrap();
@@ -2258,9 +2270,16 @@ async fn it_asks_somebody_else_and_goes_on_with_the_answer() {
     let told = hers.notifications().await.unwrap().remove(0);
     assert_eq!((told.title.as_str(), told.conversation), ("From Emil Müller", Some(question.conversation.id)));
     let before = model.seen.lock().unwrap().len();
-    hers.answer(question.calls[0].id, &Answer::Text { text: "At six".into() }).await.unwrap();
+    // It is among everything else that needs her, where she can answer it too.
+    let notice = asks(&anna).await.remove(0);
+    assert_eq!((&notice.title, notice.private), (words, true), "{notice:?}");
+    let [Press { label, does: Does::Touch(with) }, _] = &notice.presses[..] else { panic!("{notice:?}") };
+    assert_eq!(label, "At six");
+    let press = PressNotice { id: notice.id.clone(), with: Some(with.clone()) };
+    anna.press_notice(&press).await.unwrap();
     let details = until_idle(&hers, question.conversation.id).await;
     assert_eq!(results(&details), [("Passed on to Emil Müller: At six".to_owned(), false)]);
+    assert!(asks(&anna).await.is_empty() && anna.press_notice(&press).await.is_err(), "it was answered");
 
     let said = |words: &'static str| {
         move |details: &ConversationDetails| answers(details).last().is_some_and(|last| last == words)
