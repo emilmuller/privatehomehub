@@ -179,6 +179,8 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
     if !sqlx::query_scalar::<_, bool>(was_shortened).bind(here).fetch_one(&account.books.pool).await? {
         known.push(Key::new(CONVERSATIONS, here));
     }
+    // Nor does it get to another AI in this way what only the one at home should read.
+    known.extend(account.stays_out_of(&work.talk.shown).await?.into_iter().map(|talk| Key::new(CONVERSATIONS, talk)));
     let reader = account.reader().except(known);
     // What was said openly is put in order apart from the rest, and must not get anything private onto the pages.
     let is_of_a_person = matches!(account.works_for, WorksFor::Person { .. });

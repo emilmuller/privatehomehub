@@ -123,8 +123,8 @@ async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result
             (true, true) => format!("{KNOWS_WHAT_CAME}\n\n"),
         },
     );
-    let occasion = account.part_of(&work.talk.shown, "Checked whether sharing was requested");
-    let answer = chat::ask_small(account, "whether they want to share it", &occasion, HAVE_THEY_ASKED, question).await;
+    let (job, title) = ("whether they want to share it", "Checked whether sharing was requested");
+    let answer = chat::ask_beside(account, &work.talk.shown, job, title, HAVE_THEY_ASKED, question).await;
     let answer = match answer {
         Ok(answer) => answer,
         Err(error) => {

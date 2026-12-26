@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use super::{
     Failure, Job, Request, Tool, Work, ask, browser, consent, data, delegate, event, given::in_words, house, library,
-    loose, mail, memory, message, page, schedule, script,
+    loose, mail, memory, message, page, schedule, script, visit,
 };
 use crate::{account::Account, chat, deeds, handling};
 
@@ -47,6 +47,8 @@ const GO_ON: &[&str] = &[
     // for the rest these ask.
     <browser::BrowserOpen as Job>::NAME,
     <browser::BrowserUse as Job>::NAME,
+    // Asks by itself, unless they have to sign in. Then that is the question.
+    <visit::VisitSite as Job>::NAME,
 ];
 
 /// What stays in the house, and also goes on if their instructions want it.
@@ -61,10 +63,14 @@ pub fn permission_for(key: &str) -> Option<&str> {
     key.strip_prefix(CAME_IN)
 }
 
+/// The same permission for what comes in.
+pub fn came_in(key: String) -> String {
+    if key.starts_with(CAME_IN) { key } else { format!("{CAME_IN}{key}") }
+}
+
 /// The permissions that count in this conversation.
 pub fn keys(work: &Work, keys: Vec<String>) -> Vec<String> {
-    let mark = |key: String| if key.starts_with(CAME_IN) { key } else { format!("{CAME_IN}{key}") };
-    if work.talk.from_outside { keys.into_iter().map(mark).collect() } else { keys }
+    if work.talk.from_outside { keys.into_iter().map(came_in).collect() } else { keys }
 }
 
 const DO_THEY_WANT_IT: &str = "\
@@ -157,8 +163,8 @@ async fn do_they_want_it(tool: &dyn Tool, work: &Work, input: &Value) -> Result<
         consent::plain(&tool.title(input)),
         consent::plain(&super::cut(&in_words(work, input).await?, 2000)),
     );
-    let occasion = account.part_of(&work.talk.shown, "Checked whether instructions ask for this");
-    match chat::ask_small(account, "whether a step needs a yes", &occasion, DO_THEY_WANT_IT, question).await {
+    let (job, title) = ("whether a step needs a yes", "Checked whether instructions ask for this");
+    match chat::ask_beside(account, &work.talk.shown, job, title, DO_THEY_WANT_IT, question).await {
         Ok(answer) => Ok(answer.trim_matches(|c: char| !c.is_alphabetic()).eq_ignore_ascii_case("yes")),
         Err(error) => {
             tracing::info!("Nobody knows whether instructions ask for something, so the person is asked: {error:#}");

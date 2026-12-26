@@ -871,7 +871,9 @@ async fn rules_count_from_the_moment_mail_arrives() {
     let shop = |id: &str| letter("Shop <offers@mail.shop.example>", "Big sale", id, "", "Everything must go.");
     service.deliver(EMIL, &shop("one"));
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "two", "", "Friday at six?"));
-    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let own = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let closed = MailboxDetails { assistant: false, ..own.details.clone() };
+    emil.change_mailbox(own.id, &closed).await.unwrap();
     threads(&emil, INBOX, |found| found.len() == 2).await;
 
     let label = emil.add_mail_label(&new_label("Shopping")).await.unwrap();
@@ -907,7 +909,7 @@ async fn rules_count_from_the_moment_mail_arrives() {
     let empty = RuleDetails { fits: Fits::default(), ..details.clone() };
     let refused = emil.add_mail_rule(&NewRule { details: empty, also_old: false, task: None }).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::BadRequest);
-    // The model may not read along in a mailbox where it only answers questions.
+    // The model may not read along in a mailbox that the assistant cannot see.
     let judged = RuleDetails { fits: Fits { about: "Invitations".into(), ..Fits::default() }, ..details };
     let refused = emil.add_mail_rule(&NewRule { details: judged, also_old: false, task: None }).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::NotAllowed);

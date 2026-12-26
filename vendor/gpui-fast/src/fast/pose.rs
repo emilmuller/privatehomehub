@@ -13,7 +13,7 @@
 use crate::{
     AnyElement, App, Bounds, ContentMask, Corners, Edges, Element, ElementId, Glide,
     GlobalElementId, HitboxBehavior, HitboxId, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScaledPixels, SpringState,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScaledPixels, Scene, SpringState,
     TransformationMatrix, Window,
     fast::{
         hover_look::{HEAD_START, along},
@@ -432,6 +432,12 @@ impl Element for Posed {
             clip: window.content_mask(),
             scale_factor: window.scale_factor(),
         });
+        if crate::fast::layers::paint::inside_layer(window) {
+            let begins = window.next_frame.scene.len();
+            self.child.paint(window, cx);
+            span.show_in_layer(begins, window);
+            return;
+        }
         push_mark(window, Some(span));
         self.child.paint(window, cx);
         push_mark(window, None);
@@ -496,6 +502,28 @@ impl Span {
             1.
         };
         going.send(at.scaled(at.scale * share), swells.glide);
+    }
+
+    /// Shows what was painted since `begins` in its pose. A scroll layer keeps what is painted into it and is moved as a
+    /// whole, so there is nothing of it in the frame that could get its pose at the end. What still moves asks for frames
+    /// like any other animation. The box is painted without its layer then.
+    fn show_in_layer(&self, begins: usize, window: &mut Window) {
+        self.answer_press(window);
+        let now = window.retained_state.glides_at;
+        let (pose, moves) = {
+            let mut going = self.going.borrow_mut();
+            (going.step(now), going.moves)
+        };
+        if pose != Pose::REST {
+            let scene = &mut window.next_frame.scene;
+            let painted = begins..scene.len();
+            Change::new(self, pose).apply_to_all(scene, painted, |_, _| {});
+            // A box can be painted into the frame after all, which has to collect it again.
+            scene.fast_rounded_clip.has_moved = true;
+        }
+        if moves {
+            window.request_animation_frame();
+        }
     }
 }
 
@@ -752,19 +780,9 @@ pub(crate) fn apply(window: &mut Window, mut note: impl FnMut(usize, &PaintOpera
             if pose == Pose::REST {
                 continue;
             }
-            let change = Change::new(span, pose);
-            for index in begun..mark.at.operations {
-                let operation = &mut scene.paint_operations[index];
-                note(index, operation);
-                change.apply(operation);
-                if let PaintOperation::Primitive(Primitive::MonochromeSprite(sprite)) = operation
-                    && let Some(animation) = scene.animations.get_mut(sprite.animation.index())
-                {
-                    animation.after = change.matrix().compose(animation.after);
-                    animation.shows *= change.opacity;
-                }
-                has_any = true;
-            }
+            let painted = begun..mark.at.operations;
+            has_any |= !painted.is_empty();
+            Change::new(span, pose).apply_to_all(scene, painted, &mut note);
             continue;
         };
         let mut going = span.going.borrow_mut();
@@ -799,6 +817,26 @@ impl Change {
             moved: around * (1. - pose.scale) + moved,
             opacity: pose.opacity,
             clip: span.clip.scale(span.scale_factor).bounds,
+        }
+    }
+
+    /// Changes a stretch of what was painted. `note` gets each operation before that.
+    fn apply_to_all(
+        &self,
+        scene: &mut Scene,
+        painted: Range<usize>,
+        mut note: impl FnMut(usize, &PaintOperation),
+    ) {
+        for index in painted {
+            let operation = &mut scene.paint_operations[index];
+            note(index, operation);
+            self.apply(operation);
+            if let PaintOperation::Primitive(Primitive::MonochromeSprite(sprite)) = operation
+                && let Some(animation) = scene.animations.get_mut(sprite.animation.index())
+            {
+                animation.after = self.matrix().compose(animation.after);
+                animation.shows *= self.opacity;
+            }
         }
     }
 

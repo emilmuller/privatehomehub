@@ -49,6 +49,7 @@ use axum_server::{Handle, tls_rustls::RustlsConfig};
 use futures::future::BoxFuture;
 use hands::Inside;
 use hub_accounts::{Accounts, Connections, PartOfHub};
+use hub_add_ons::AddOns;
 use hub_agent::{Agents, Arrival, AskError, Heard, Occasion};
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
@@ -347,7 +348,7 @@ impl Hub {
             plugins: plugins.clone(),
             homes: homes.clone(),
             screens: screens.clone(),
-            libraries,
+            libraries: libraries.clone(),
             index: index.clone(),
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),
@@ -435,6 +436,10 @@ impl Hub {
             journal: journal.clone(),
             contacts: contacts.clone(),
             to_dos: to_dos.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
             tasks: tasks(agents.clone(), databases.vault.clone()),
@@ -571,6 +576,10 @@ impl Hub {
                 _ => None,
             },
             version: this_version(&updates),
+            friends: Box::new({
+                let homes = homes.clone();
+                move || homes.connected().into_iter().map(|home| home.name).collect()
+            }),
             accounts: Box::new({
                 let vault = databases.vault.clone();
                 move || {
@@ -590,6 +599,28 @@ impl Hub {
             }),
         });
         notices.add(features.clone());
+        let add_ons = AddOns::open(hub_add_ons::Setup {
+            pool: databases.add_ons.clone(),
+            home: databases.home.clone(),
+            restore_points: databases.restore_points.clone(),
+            private: databases.private_homes.clone(),
+            homes: homes.clone(),
+            screens: screens.clone(),
+            features: features.clone(),
+            libraries: libraries.clone(),
+            live: live.clone(),
+            is_owner: Box::new({
+                let vault = databases.vault.clone();
+                move |user| {
+                    let vault = vault.clone();
+                    Box::pin(async move {
+                        vault.owners().await.is_ok_and(|owners| owners.iter().any(|(owner, _)| *owner == user))
+                    })
+                }
+            }),
+        })
+        .await?;
+        notices.add(add_ons.clone());
         fronts.add(days.clone());
         fronts.add(notices.clone());
         fronts.add(weather.clone());
@@ -633,6 +664,7 @@ impl Hub {
             contacts: contacts.clone(),
             facts,
             features: features.clone(),
+            add_ons: add_ons.clone(),
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
@@ -764,6 +796,7 @@ impl Hub {
         jobs.keep("Photos", sources, Sources::work);
         jobs.keep("Updates", updates.clone(), Updates::work);
         jobs.keep("Customize", features, Features::work);
+        jobs.keep("Customize", add_ons, AddOns::work);
         jobs.keep("Other homes", homes.clone(), Homes::work);
         jobs.keep("Search", (index.clone(), audiences, live.clone()), |(index, audiences, live)| {
             index.work(audiences, live)

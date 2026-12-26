@@ -235,6 +235,8 @@ pub struct Setup {
     pub contacts: Contacts,
     /// Whatever there is to do because of a mail goes there.
     pub to_dos: ToDos,
+    /// Whether there is a model that writes and sorts.
+    pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
     pub writer: Box<Ask>,

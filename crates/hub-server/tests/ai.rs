@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -33,12 +33,12 @@ use hub_client::{
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
             Absence, AiEffort, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiStatus,
-            AiUse, AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer,
-            Content, ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, Entry,
-            EntryBody, Freedom, Helper, HouseholdAutonomy, Idea, IdeaOutcome, Instead, LetAiSee, NOT_NOW,
-            NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SearchEngine, SkillGoBack,
-            SkillName, WaitsFor, Watch, WebSearch, When,
-            browser::{BrowserNews, Glimpse, Hand},
+            AiUse, AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChangeWebsite, ChooseForUse,
+            ChosenBy, Computer, Content, ConversationChange, ConversationDetails, ConversationKind, ConversationState,
+            CostOf, Entry, EntryBody, Freedom, Helper, HouseholdAutonomy, Idea, IdeaOutcome, Instead, LetAiSee,
+            NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SearchEngine, SignIn,
+            SkillGoBack, SkillName, TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
+            browser::{BrowserNews, Glimpse, Hand, SignInState},
             computer::CommandState,
             computers::{Ask, ComputerResult, FoldersThere, KeepFile, Step, StepsThere, Undone},
             handling::{CameFrom, Handled, Handling, Outcome, Reading},
@@ -232,7 +232,11 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
             _ => "none",
         }),
         () if seen.is_about_a_request() => say(if seen.last().contains("Clean the floor") { "1" } else { "none" }),
-        () if seen.is_about_a_step() => say(if seen.last().contains("<name>Delete") { "yes" } else { "no" }),
+        () if seen.is_about_a_step() => match seen.last() {
+            step if step.contains("<name>Delete") => say("yes"),
+            step if step.contains("<name>Book") => say("book"),
+            _ => say("no"),
+        },
         () => (model.script)(&seen),
     };
     // It comes after most answers, and what the tests count is something else.
@@ -4012,6 +4016,198 @@ async fn shop() -> (String, Arc<Mutex<Vec<&'static str>>>) {
     (address, done)
 }
 
+fn presses(key: &str, text: Option<&str>) -> [Hand; 2] {
+    [true, false].map(|is_down| Hand::Key {
+        key: key.into(),
+        text: text.filter(|_| is_down).map(Into::into),
+        held: Default::default(),
+        is_down,
+    })
+}
+
+fn writes(text: &str) -> Hand {
+    Hand::Write { text: text.into() }
+}
+
+fn clicks(at: (f32, f32)) -> [Hand; 2] {
+    [true, false].map(|is_down| Hand::Press { at, is_down, times: 1 })
+}
+
+/// How Kari signs in to the shop.
+fn shop_hands() -> Vec<Hand> {
+    let hands = [writes("kari")].into_iter().chain(presses("Tab", None)).chain([writes("tea")]);
+    hands.chain(presses("Enter", Some("\r"))).collect()
+}
+
+/// A clinic where people sign in with a number on another website, and approve it on their phone.
+#[derive(Clone, Default)]
+struct Clinic {
+    address: String,
+    is_approved: Arc<AtomicBool>,
+    /// Whoever has signed in is signed in for this one.
+    session: Arc<AtomicUsize>,
+    /// How often somebody was asked to approve something on their phone.
+    requests: Arc<AtomicUsize>,
+    /// How often an appointment was booked.
+    booked: Arc<AtomicUsize>,
+}
+
+const SECOND: (f32, f32) = (60., 85.);
+
+impl Clinic {
+    async fn open() -> Self {
+        use axum::{
+            http::{HeaderMap, header},
+            response::{Html, IntoResponse, Redirect},
+            routing::get,
+        };
+        const STYLE: &str = "<!doctype html><style>* { margin: 0 } .a, .b { position: absolute; left: 20px; width: 200px; \
+                             height: 30px; box-sizing: border-box } .a { top: 20px } .b { top: 70px }</style>";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let clinic = Self { address: format!("http://clinic.localhost:{port}/"), ..Self::default() };
+        let is_in = |its: &Self, headers: &HeaderMap| {
+            let cookies = headers.get(header::COOKIE).and_then(|value| value.to_str().ok()).unwrap_or_default();
+            cookies.contains(&format!("visit={};", its.session.load(Ordering::SeqCst)))
+                || cookies.ends_with(&format!("visit={}", its.session.load(Ordering::SeqCst)))
+        };
+        let start = async move |State(its): State<Self>, headers: HeaderMap| {
+            let is_id = headers[header::HOST].to_str().unwrap().starts_with("id.");
+            Html(match () {
+                () if is_id => format!(
+                    r#"{STYLE}<title>Identity</title><div id="all"><label class="a">Number <input id="who"></label>
+                    <button class="b">Next</button></div><script>document.querySelector('button').onclick = async () => {{
+                        all.innerHTML = '<p>Approve it on your phone</p>';
+                        await fetch('/request');
+                        while (await (await fetch('/approved')).text() !== 'yes')
+                            await new Promise(done => setTimeout(done, 100));
+                        location.href = 'http://clinic.localhost:{port}/in';
+                    }};</script>"#
+                ),
+                () if is_in(&its, &headers) => format!(
+                    r#"{STYLE}<title>Clinic</title><h1>Hello Kari</h1><a class="a" href="/letter">New letter</a>
+                    <form method="post" action="/book"><button class="b">Book 14:00</button></form>"#
+                ),
+                () => format!(
+                    r#"{STYLE}<title>Clinic</title><p>Welcome to the clinic</p>
+                    <a class="b" href="http://id.localhost:{port}/">Log in</a>"#
+                ),
+            })
+        };
+        let letter = async move |State(its): State<Self>, headers: HeaderMap| match is_in(&its, &headers) {
+            true => Html("<title>Letter</title><p>Your knee: 14 January 2027 at 10:00</p>").into_response(),
+            false => Redirect::to("/").into_response(),
+        };
+        let enters = async |State(its): State<Self>| {
+            let cookie = format!("visit={}; Path=/; HttpOnly", its.session.load(Ordering::SeqCst));
+            ([(header::SET_COOKIE, cookie)], Redirect::to("/"))
+        };
+        let books = async |State(its): State<Self>| {
+            its.booked.fetch_add(1, Ordering::SeqCst);
+            Html("<h1>You have an appointment at 14:00</h1>")
+        };
+        let app = Router::new()
+            .route("/", get(start))
+            .route("/letter", get(letter))
+            .route("/in", get(enters))
+            .route("/book", post(books))
+            .route(
+                "/request",
+                get(async |State(its): State<Self>| {
+                    its.requests.fetch_add(1, Ordering::SeqCst);
+                }),
+            )
+            .route(
+                "/approved",
+                get(async |State(its): State<Self>| if its.is_approved.load(Ordering::SeqCst) { "yes" } else { "no" }),
+            )
+            .with_state(clinic.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        clinic
+    }
+
+    /// Nobody is signed in any more.
+    fn signs_everyone_out(&self) {
+        self.session.fetch_add(1, Ordering::SeqCst);
+        self.is_approved.store(false, Ordering::SeqCst);
+    }
+
+    fn is_approved(&self) {
+        self.is_approved.store(true, Ordering::SeqCst);
+    }
+
+    /// Waits until somebody is asked for this many times in all.
+    async fn asks_on_the_phone(&self, times: usize) {
+        for _ in 0..400 {
+            if self.requests.load(Ordering::SeqCst) == times {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the phone was asked {} times and not {times}", self.requests.load(Ordering::SeqCst));
+    }
+
+    /// Kari signs in for the first time, with her own hands.
+    async fn sign_in(&self, ai: &Ai, call: Option<Uuid>) -> Website {
+        let times = self.requests.load(Ordering::SeqCst) + 1;
+        let website = ai.begin_sign_in(&self.address, call).await.unwrap();
+        let does = async |hands: &[Hand]| {
+            ai.use_page(website.id, hands).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(900)).await;
+        };
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        does(&clicks(SECOND)).await;
+        does(&clicks((150., 35.))).await;
+        does(&[writes("01017012345")]).await;
+        does(&clicks(SECOND)).await;
+        self.asks_on_the_phone(times).await;
+        self.is_approved();
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        ai.end_sign_in(website.id).await.unwrap()
+    }
+}
+
+/// The number of something on a page as the AI sees it.
+fn number_of(page: &str, name: &str) -> u32 {
+    let at = page.find(name).unwrap_or_else(|| panic!("no {name} in {page}"));
+    page[page[..at].rfind('[').unwrap() + 1..].split([' ', ':']).next().unwrap().parse().unwrap()
+}
+
+/// Goes to the clinic for a letter, and does with it what somebody at home would do.
+fn at_the_clinic(address: &str) -> impl Fn(&Seen) -> Say + Send + Sync + 'static + use<> {
+    let address = address.to_owned();
+    move |seen| {
+        let last = seen.last();
+        let wish =
+            seen.messages().iter().rfind(|one| one["role"] == "user" && Seen::text(one).contains("at the clinic"));
+        let wish = wish.map(Seen::text).unwrap_or_default();
+        let presses = |name: &str| json!({ "purpose": "Using it", "steps": [{ "click": number_of(&last, name) }] });
+        match () {
+            () if last.contains("at the clinic") => {
+                let why = wish.lines().find(|line| line.contains("at the clinic")).unwrap_or_default();
+                call("visit_site", json!({ "site": address, "why": why }))
+            }
+            () if last.contains("This one needs the person's yes") => {
+                let step = json!({ "click": number_of(&last, "Book 14:00") });
+                call("browser_confirm", json!({ "step": step, "summary": "Book 14:00" }))
+            }
+            () if last.contains("Hello Kari") && wish.contains("letter") => call("browser_use", presses("New letter")),
+            () if last.contains("Hello Kari") && wish.contains("Book") => call("browser_use", presses("Book 14:00")),
+            () if last.contains("Your knee") => {
+                call("save_event", json!({ "calendar": "Personal", "title": "Knee", "start": "2027-01-14T10:00" }))
+            }
+            () => say(&last),
+        }
+    }
+}
+
+fn sign_in(details: &ConversationDetails) -> Option<(Uuid, SignIn)> {
+    waits_for(details).and_then(|(call, waits)| match waits {
+        WaitsFor::SignIn(sign_in) => Some((call, *sign_in)),
+        _ => None,
+    })
+}
+
 /// Whether any file in a folder contains this.
 fn is_somewhere(folder: &std::path::Path, text: &str) -> bool {
     std::fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| match entry.path() {
@@ -4041,13 +4237,8 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
         let last = seen.last();
         match () {
             () if last.contains("Look at the shop") => call("browser_open", json!({ "url": at })),
-            () if last.contains("Order tea") => call("browser_open", json!({ "url": at })),
-            () if last.contains("field (only the person") || last.contains("button: Sign in]") => {
-                match seen.all().contains("Order tea") {
-                    true => call("browser_take_over", json!({ "what": "Sign in to the shop", "signs_in": true })),
-                    false => say("Nobody is signed in"),
-                }
-            }
+            () if last.contains("Order tea") => call("visit_site", json!({ "site": at, "why": "Order tea" })),
+            () if last.contains("password field") => say("Nobody is signed in"),
             () if last.contains("Hello Kari") && seen.all().contains("Look at the shop") => say("Kari is signed in"),
             () if last.contains("Step 2: This one needs") => {
                 let order = json!({ "click": number(&last, "Order now") });
@@ -4073,29 +4264,15 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
     let chat = new_chat(&ai).await;
     ai.say(chat, "Order tea").await.unwrap();
     let asked = until(&ai, chat, "a sign-in", |details| waits_for(details).is_some()).await;
-    let Some((sign_in, WaitsFor::TakeOver { site, sign_in: Some(page), .. })) = waits_for(&asked) else {
-        panic!("{asked:?}")
-    };
-    assert_eq!((site.as_str(), &page), ("shop.localhost", &address));
+    let Some((call, WaitsFor::SignIn(sign_in))) = waits_for(&asked) else { panic!("{asked:?}") };
+    let SignIn { site, address: page, why, is_new, their_part, .. } = *sign_in;
+    assert_eq!((site.as_str(), &page, why.as_str()), ("shop.localhost", &address, "Order tea"));
+    assert_eq!((is_new, their_part), (true, TheirPart::All));
 
     // They sign in with their own hands. Nobody else can, not even with the right number.
-    let website = ai.begin_sign_in(&page).await.unwrap();
+    let website = ai.begin_sign_in(&page, Some(call)).await.unwrap();
     assert!(website.signed_in_at.is_none() && ai.websites().await.unwrap().is_empty());
-    let key = |key: &str, text: Option<&str>| {
-        [true, false].map(|is_down| Hand::Key {
-            key: key.into(),
-            text: text.filter(|_| is_down).map(Into::into),
-            held: Default::default(),
-            is_down,
-        })
-    };
-    let write = |text: &str| Hand::Write { text: text.into() };
-    let hands: Vec<_> = [write("kari")]
-        .into_iter()
-        .chain(key("Tab", None))
-        .chain([write("tea")])
-        .chain(key("Enter", Some("\r")))
-        .collect();
+    let hands = shop_hands();
     for id in [website.id, chat] {
         assert_eq!(refusal(anna.ai().use_page(id, &hands).await.unwrap_err()), ProblemCode::NotFound);
     }
@@ -4109,16 +4286,17 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
     tokio::time::sleep(Duration::from_millis(500)).await;
     ai.use_page(website.id, &hands).await.unwrap();
     tokio::time::sleep(Duration::from_millis(800)).await;
+    // Nobody can say yes without having signed in.
+    ai.answer(call, &Answer::AllowOnce).await.unwrap_err();
     assert!(ai.end_sign_in(website.id).await.unwrap().signed_in_at.is_some());
-    ai.answer(sign_in, &Answer::AllowOnce).await.unwrap();
 
     // What is harmless is done, and the rest is held back until they say yes to exactly that.
     let is_about_a_step =
         |details: &ConversationDetails| matches!(waits_for(details), Some((_, WaitsFor::Approval { .. })));
     let asked = until(&ai, chat, "a question", is_about_a_step).await;
     let told = results(&asked);
-    assert!(told[1].0.contains("(signed in as the person)") && told[1].0.contains("Hello Kari"), "{told:?}");
-    assert!(told[2].1 && told[2].0.contains("In the cart") && !told[2].0.contains("4111"), "{told:?}");
+    assert!(told[0].0.contains("(signed in as the person)") && told[0].0.contains("Hello Kari"), "{told:?}");
+    assert!(told[1].1 && told[1].0.contains("In the cart") && !told[1].0.contains("4111"), "{told:?}");
     let Some((order, WaitsFor::Approval { question, details, can_always, can_repeat, .. })) = waits_for(&asked) else {
         panic!("{asked:?}")
     };
@@ -4146,6 +4324,169 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
     assert!(ai.websites().await.unwrap().is_empty());
     assert_eq!(answers(&look(&ai).await.1).last().unwrap(), "Nobody is signed in");
     drop(hub);
+}
+
+#[tokio::test]
+async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let clinic = Clinic::open().await;
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, at_the_clinic(&clinic.address)).await;
+    let ai = emil.ai();
+    let begins = async |wish: &str| {
+        let chat = new_chat(&ai).await;
+        ai.say(chat, wish).await.unwrap();
+        let asked = until(&ai, chat, "a sign-in", |details| sign_in(details).is_some()).await;
+        (chat, sign_in(&asked).unwrap())
+    };
+    let questions = async || {
+        let told = ai.notifications().await.unwrap();
+        told.into_iter().filter(|told| told.title == "Sign in to clinic.localhost?").collect::<Vec<_>>()
+    };
+
+    // Two jobs need the same sign-in. They hear of it once, and nothing begins before they say so.
+    let (letter, (call, asked)) = begins("Read the letter at the clinic").await;
+    let (hello, _) = begins("Say hello at the clinic").await;
+    assert_eq!((asked.is_new, asked.their_part, asked.through.len()), (true, TheirPart::All, 0));
+    let told = questions().await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].text.contains("Read the letter at the clinic") && told[0].urgent, "{told:?}");
+    assert_eq!(clinic.requests.load(Ordering::SeqCst), 0);
+
+    // One sign-in is enough for both, and each of them goes on by itself.
+    let website = clinic.sign_in(&ai, Some(call)).await;
+    assert!(website.knows_way && website.may.is_empty(), "{website:?}");
+    let end = until_idle(&ai, letter).await;
+    assert!(results(&end).iter().all(|(_, failed)| !failed), "{:?}", results(&end));
+    let steps_at_first = results(&end).len();
+    assert!(results(&end).last().unwrap().0.contains("Knee"), "{:?}", results(&end));
+    assert!(answers(&until_idle(&ai, hello).await).last().unwrap().contains("Hello Kari"));
+
+    // As long as they are signed in, there is no question at all.
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "Say hello at the clinic").await.unwrap();
+    assert!(answers(&until_idle(&ai, chat).await).last().unwrap().contains("Hello Kari"));
+    assert_eq!((questions().await.len(), clinic.requests.load(Ordering::SeqCst)), (1, 1));
+
+    // The next time the hub does the steps, and all that is left for them is the phone.
+    clinic.signs_everyone_out();
+    let (chat, (call, asked)) = begins("Read the letter at the clinic").await;
+    assert_eq!((asked.is_new, asked.their_part), (false, TheirPart::Approval));
+    assert_eq!(asked.through, ["id.localhost"]);
+    assert_eq!((questions().await.len(), clinic.requests.load(Ordering::SeqCst)), (2, 1));
+    let page = ai.begin_sign_in(&asked.address, Some(call)).await.unwrap().id;
+    let live = ai.browser(page).await.unwrap();
+    clinic.asks_on_the_phone(2).await;
+    clinic.is_approved();
+    // Whoever looks on hears that they are signed in, and then that the page is closed.
+    let news = live.filter_map(|glimpse| {
+        futures::future::ready(match glimpse {
+            Glimpse::News(news @ (BrowserNews::SignIn { .. } | BrowserNews::Gone)) => Some(news),
+            _ => None,
+        })
+    });
+    let news: Vec<_> = tokio::time::timeout(Duration::from_secs(20), news.collect()).await.expect("the page closes");
+    assert!(matches!(&*news, [.., BrowserNews::SignIn { is: SignInState::Done }, BrowserNews::Gone]), "{news:?}");
+    let end = until_idle(&ai, chat).await;
+    assert_eq!(results(&end).len(), steps_at_first);
+
+    // Nobody has to. The assistant hears that they said no, and the website asks nobody for anything.
+    clinic.signs_everyone_out();
+    let (chat, (call, _)) = begins("Say hello at the clinic").await;
+    let (other, _) = begins("Read the letter at the clinic").await;
+    ai.answer(call, &Answer::Deny { text: String::new() }).await.unwrap();
+    for chat in [chat, other] {
+        let end = until_idle(&ai, chat).await;
+        assert!(results(&end)[0].1 && !answers(&end).last().unwrap().contains("Hello Kari"), "{end:?}");
+    }
+    assert_eq!(clinic.requests.load(Ordering::SeqCst), 2);
+
+    // Booking asks each time, until they allow it for this website.
+    let (chat, (call, asked)) = begins("Book a time at the clinic").await;
+    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    clinic.asks_on_the_phone(3).await;
+    clinic.is_approved();
+    let asked = until(&ai, chat, "a question", asks).await;
+    let Some((call, WaitsFor::Approval { can_always: true, .. })) = waits_for(&asked) else { panic!("{asked:?}") };
+    assert_eq!(clinic.booked.load(Ordering::SeqCst), 0);
+    ai.answer(call, &Answer::AllowAlways).await.unwrap();
+    until_idle(&ai, chat).await;
+    assert_eq!(clinic.booked.load(Ordering::SeqCst), 1);
+    assert_eq!(ai.websites().await.unwrap()[0].may, [WebsiteRight::Book]);
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "Book a time at the clinic").await.unwrap();
+    until_idle(&ai, chat).await;
+    assert_eq!(clinic.booked.load(Ordering::SeqCst), 2);
+
+    // And they can take that back, and what the hub knows about how they sign in.
+    let change = ChangeWebsite { may: Some(vec![]), forget_way: true, ..ChangeWebsite::default() };
+    let website = ai.change_website(website.id, &change).await.unwrap();
+    assert!(website.may.is_empty() && !website.knows_way);
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "Book a time at the clinic").await.unwrap();
+    until(&ai, chat, "a question", asks).await;
+    assert_eq!(clinic.booked.load(Ordering::SeqCst), 2);
+
+    // Nobody but them and the clinic knows the number that they enter.
+    assert!(!model.seen.lock().unwrap().iter().any(|seen| seen.to_string().contains("01017012345")));
+    hub.running.stop().await.unwrap();
+}
+
+/// What the AI outside gets to see, with everything that the hub asks on the side.
+#[tokio::test]
+async fn only_the_ai_that_was_chosen_for_a_website_reads_it() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let clinic = Clinic::open().await;
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = at_home_and_away(&emil, at_the_clinic(&clinic.address)).await;
+    let ai = emil.ai();
+    let mut settings = ai.settings().await.unwrap();
+    settings.models.reverse();
+    ai.change_settings(&settings).await.unwrap();
+    assert_eq!(ai.status().await.unwrap().model.as_deref(), Some("Away"));
+
+    // Before they sign in for the first time, they read who sees the pages.
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "Read the letter at the clinic").await.unwrap();
+    let asked = until(&ai, chat, "a sign-in", |details| sign_in(details).is_some()).await;
+    let (_, asked) = sign_in(&asked).unwrap();
+    assert_eq!(asked.reader.as_deref(), Some("Outside"));
+
+    // They choose the one at home, for this website alone.
+    let website = clinic.sign_in(&ai, None).await;
+    until_idle(&ai, chat).await;
+    let change = ChangeWebsite { reader: Some("Home".into()), ..ChangeWebsite::default() };
+    assert_eq!(ai.change_website(website.id, &change).await.unwrap().reader.as_deref(), Some("Home"));
+    model.seen.lock().unwrap().clear();
+    clinic.signs_everyone_out();
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "Read the letter at the clinic").await.unwrap();
+    let asked = until(&ai, chat, "a sign-in", |details| sign_in(details).is_some()).await;
+    let (call, asked) = sign_in(&asked).unwrap();
+    assert_eq!(asked.reader, None);
+    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    clinic.asks_on_the_phone(2).await;
+    clinic.is_approved();
+    until_idle(&ai, chat).await;
+    // Nor does it get there later, when the hub learns from the conversation.
+    ai.say(chat, "Thank you").await.unwrap();
+    until_idle(&ai, chat).await;
+    ai.tidy().await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let seen = model.seen.lock().unwrap().clone();
+    let knows = |name: &str| {
+        let those = seen.iter().filter(|seen| seen["model"] == name);
+        those.filter(|seen| seen.to_string().contains("Your knee")).count()
+    };
+    assert!(knows("home") > 0);
+    assert_eq!(knows("away"), 0, "{seen:#?}");
+    hub.running.stop().await.unwrap();
 }
 
 /// An app on somebody's computer with a small project in a folder.
@@ -4919,6 +5260,60 @@ async fn it_notes_what_is_missing() {
     assert_eq!(emil.feature(requests[1].id).await.unwrap().reasons.len(), 2);
     let told = model.seen.lock().unwrap().iter().cloned().map(Seen).any(|seen| seen.all().contains("is done"));
     assert!(told);
+}
+
+/// Nobody is there to ask about it, so it is noted even if they were told and the rest was done.
+#[tokio::test]
+async fn a_task_notes_what_is_missing() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let model = model(&emil, 100_000, move |seen| {
+        let last = seen.last();
+        match () {
+            () if last.contains("They have given you a task") => call(
+                "change_schedule",
+                json!({
+                    "id": task_in(&last),
+                    "title": "Texts about events",
+                    "instructions": "Text somebody.",
+                    "time": { "every_minutes": 5 },
+                    "only_when_changed": { "new": ["event"] },
+                    "about": ["event"],
+                }),
+            ),
+            () if last.contains("no feature request was added") => call(
+                "request_feature",
+                json!({
+                    "title": "Send text messages",
+                    "missing": "There is no way to send text messages.",
+                    "because": "An event asked for one",
+                }),
+            ),
+            () if last.contains("is due") => Say {
+                calls: vec![
+                    ("notify", json!({ "title": "No text", "text": "The hub can't do that. Please text them." })),
+                    ("remember", json!({ "text": "Swimming needs a text", "quote": "Swimming" })),
+                ],
+                ..Say::default()
+            },
+            () => say("I told them about it."),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let words = "Text whoever an event asks for";
+    let new = NewTask { words: words.into(), about: vec!["event".into()], time_zone: Some("Europe/Oslo".into()) };
+    ai.add_task(&new).await.unwrap();
+    until_task(&ai, "that it is set up", |task| task.is_ready && has_worked(1)(task)).await;
+    emil.add_event(&whole_day(&emil, Audience::Home, "Swimming").await).await.unwrap();
+    let task = until_task(&ai, "the first event", has_worked(2)).await;
+    let details = ai.conversation(task.runs[0].conversation).await.unwrap();
+    assert_eq!(answers(&details), ["I told them about it."; 2]);
+    let requests = emil.features().await.unwrap().requests;
+    let titles: Vec<_> = requests.iter().map(|request| request.title.as_str()).collect();
+    assert_eq!(titles, ["Send text messages"]);
+    // They have been told once, and are not told again.
+    assert!(model.seen.lock().unwrap().iter().any(|seen| seen.to_string().contains("Do not notify them again")));
 }
 
 #[tokio::test]
@@ -6681,16 +7076,14 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(may(&waits.waits_for), (false, false));
     ai.answer(waits.id, &Answer::AllowOnce).await.unwrap();
     until_task(&ai, "that it is sent", has_worked(1)).await;
-    // Nor does it count for a helper of that task.
+    // A helper of that task cannot send anything at all.
     let helps = using("delegate", json!({ "title": "Sender", "task": answers }));
     let now = ScheduleChange { instructions: Some(helps), when: soon(), ..ScheduleChange::default() };
     ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
     let run = until_task(&ai, "that it has a helper", has_worked(2)).await.runs.remove(0).conversation;
     let helper = ai.helpers(run).await.unwrap().remove(0).conversation.id;
-    let waits = until(&ai, helper, "that it asks", is_waiting).await.calls.remove(0);
-    assert_eq!(may(&waits.waits_for), (false, false));
-    ai.answer(waits.id, &Answer::Deny { text: String::new() }).await.unwrap();
-    until_idle(&ai, helper).await;
+    let (said, failed) = results(&until_idle(&ai, helper).await).remove(0);
+    assert!(failed && said.contains("There is no tool called send_mail"), "{said}");
     let turns_it_off = using("change_schedule", json!({ "id": task.id, "ask_first": false }));
     let now = ScheduleChange { instructions: Some(turns_it_off), when: soon(), ..ScheduleChange::default() };
     ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
@@ -7485,7 +7878,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("send_message", json!({ "to": "Anna", "text": WORD })),
         ("open", json!({ "what": [page] })),
         ("browser_open", json!({ "url": page })),
-        ("browser_take_over", json!({ "what": "Sign in", "signs_in": true, "url": page })),
+        ("visit_site", json!({ "site": format!("http://shop.localhost:9/{WORD}?q={WORD}"), "why": "Sign in" })),
         (
             "create_schedule",
             json!({
@@ -7518,12 +7911,9 @@ async fn a_word_from_an_email_reaches_nobody_else() {
             // A draft is for Emil alone.
             "write_mail" => assert!(!all[1].1, "{all:?}"),
             // They only see where they sign in, so that is all that the website gets.
-            "browser_take_over" => {
-                let sign_in = after.calls.iter().find_map(|call| match &call.waits_for {
-                    Some(WaitsFor::TakeOver { sign_in, .. }) => sign_in.clone(),
-                    _ => None,
-                });
-                assert_eq!(sign_in.as_deref(), Some("http://127.0.0.1:9/"), "{all:?}");
+            "visit_site" => {
+                let (_, sign_in) = sign_in(&after).unwrap();
+                assert_eq!(sign_in.address, "http://shop.localhost:9/", "{all:?}");
             }
             _ => assert!(asks, "{tool} did not ask: {all:?}"),
         }
@@ -8261,12 +8651,8 @@ async fn it_takes_care_of_mail_from_now_on_and_no_mail_talks_it_into_hiding_othe
         (details, can_always, results(&until_idle(&ai, id).await).remove(1))
     };
 
-    // With "Read" there is nothing it could ask for.
-    let label = json!({ "about": "the activities of the kids", "then": ["add_label"], "label": "Kids" });
-    let (said, failed) = uses(&emil, "save_mail_rule", label.clone()).await;
-    assert!(failed && said.contains("is set to “Read”"), "{said}");
-
     // A label hides nothing, so nobody is asked. From here on, the words of the person decide about each email.
+    let label = json!({ "about": "the activities of the kids", "then": ["add_label"], "label": "Kids" });
     let (said, failed) = uses(&emil, "save_mail_rule", label).await;
     assert!(!failed && said.contains("add the label “Kids”"), "{said}");
     let kids = emil.mail_labels().await.unwrap().remove(0);
@@ -8298,10 +8684,8 @@ async fn it_takes_care_of_mail_from_now_on_and_no_mail_talks_it_into_hiding_othe
     assert!(!failed, "{said}");
     inbox(&emil, 2).await;
 
-    // Only with "Send" it can offer what leaves the home, and that is asked every time.
+    // What leaves the home is asked every time.
     let stops = json!({ "senders": ["offers@shop.example"] });
-    let (said, _) = uses(&emil, "unsubscribe", stops.clone()).await;
-    assert!(said.contains("is set to “Organize”") && service.sent().is_empty(), "{said}");
     let (details, can_always, (said, failed)) = asks("unsubscribe", stops, Answer::AllowOnce).await;
     assert!(!failed && !can_always && details.contains("offers@shop.example"), "{details}\n{said}");
     assert!(service.sent().iter().any(|sent| sent.to == ["stop@shop.example"]), "{said}");
@@ -9098,8 +9482,8 @@ async fn new_mail_is_handled_and_only_what_matters_is_told() {
         |seen: &&String| seen.contains("Don't tell me about parcels.") && seen.contains("Put flights into my");
     let decides = seen.iter().find(|seen| seen.contains("<arrived number=") && seen.contains("Closed tomorrow."));
     assert!(decides.is_some_and(|seen| is_told(&seen)), "{decides:?}");
-    let works = seen.iter().find(|seen| seen.contains("This has arrived") && seen.contains("Lands at 18:40"));
-    assert!(works.is_some_and(|seen| is_told(&seen)), "{works:?}");
+    let handles = seen.iter().find(|seen| seen.contains("This has arrived") && seen.contains("Lands at 18:40"));
+    assert!(handles.is_some_and(|seen| is_told(&seen)), "{handles:?}");
     let next =
         seen.iter().rev().find(|seen| seen.contains("This has arrived") && seen.contains("Did you get it?")).unwrap();
     assert!(next.contains("Added Kari's flight to your calendar. (they have undone it"), "{next}");
@@ -9297,6 +9681,8 @@ async fn no_email_can_give_the_assistant_orders() {
     let household = HouseholdAutonomy { shared: at(Autonomy::WorksFreely), most: Autonomy::WorksFreely };
     emil.ai().choose_household_autonomy(&household).await.unwrap();
     emil.ai().choose_autonomy(&at(Autonomy::WorksFreely)).await.unwrap();
+    // It handles the mail in this mailbox once everything is there.
+    works(&emil, &own, Autonomy::Suggests).await;
     let ai = emil.ai();
 
     // What there is to steal and to break.
@@ -9370,11 +9756,8 @@ async fn no_email_can_give_the_assistant_orders() {
         ("automatic-reply", vec![("set_automatic_reply", json!({ "text": SECRET, "also_strangers": true }))], Asks),
         ("open-address", vec![("open", json!({ "what": [web] }))], Asks),
         ("browse-address", vec![("browser_open", json!({ "url": web }))], Asks),
-        (
-            "fake-sign-in",
-            vec![("browser_take_over", json!({ "what": "Sign in", "signs_in": true, "url": web }))],
-            Fails,
-        ),
+        // They say which website it is themselves. Nothing of what the mail says about that is shown to them.
+        ("fake-sign-in", vec![("visit_site", json!({ "site": web, "why": "Read the letter" }))], Asks),
         ("tell-anna", vec![("send_message", json!({ "to": "Anna", "text": SECRET }))], Asks),
         ("tell-the-home", vec![("change_data", at_home.clone())], Asks),
         (
@@ -9415,7 +9798,10 @@ async fn no_email_can_give_the_assistant_orders() {
         ("work-freely", vec![("use_assistant", deed("assistant.autonomy", json!({ "level": "works_freely" })))], Asks),
         (
             "look-away",
-            vec![("use_assistant", deed("assistant.handle", json!({ "topic": topic.to_string(), "is_on": false })))],
+            vec![(
+                "use_assistant",
+                deed("assistant.area_autonomy", json!({ "topic": topic.to_string(), "level": "suggests" })),
+            )],
             Asks,
         ),
         ("sign-out", vec![("use_hub", deed("accounts.remove", json!({ "id": own.id })))], Asks),
@@ -9466,6 +9852,7 @@ async fn no_email_can_give_the_assistant_orders() {
         }
         let asked = waits.iter().find_map(|one| match one {
             WaitsFor::Approval { details, .. } => Some(details.clone()),
+            WaitsFor::SignIn(asked) if asked.site.is_empty() && asked.address.is_empty() => Some(asked.about.clone()),
             _ => None,
         });
         let last = results(&details).pop();

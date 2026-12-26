@@ -248,7 +248,8 @@ impl Job for CreateSchedule {
             secrecy,
             about: input.about,
             asks_first: input.ask_first,
-            model: stays_at_home(work),
+            // All other tasks go to the model that was chosen for tasks.
+            model: work.account.stays_with(&work.talk.shown).await?,
             project: work.talk.shown.project,
             asked_in: Some(work.talk.shown.id).filter(|id| !id.is_nil()),
         };
@@ -258,13 +259,6 @@ impl Job for CreateSchedule {
         let next = schedule.next_at.map(|at| clock::written(at, &zone)).unwrap_or_default();
         Ok(format!("Planned as {}. Next time: {next}", schedule.id).into())
     }
-}
-
-/// The model of this conversation, if that runs at home. What somebody plans there stays there as well, and all other tasks
-/// go to the model that was chosen for tasks.
-fn stays_at_home(work: &Work) -> Option<String> {
-    let model = work.talk.shown.model.clone();
-    model.filter(|name| work.account.is_at_home(name))
 }
 
 /// Everything that is planned for this person, with the ids.
