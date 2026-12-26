@@ -5,7 +5,7 @@ use hub_client::protocol::front::{ChosenBy, HomeKind, HomeThing, Wish};
 use hub_day_ui::{Front, why};
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Segmented, StyledText, heading, on_desktop, on_off, page, row, switch};
-use hub_widgets_ui::WIDGETS;
+use hub_widgets_ui::{WIDGETS, for_you};
 
 use uuid::Uuid;
 
@@ -86,23 +86,24 @@ impl HomeScreenPage {
         Card::new().flush().child(row(icon, title, words, vec![turn.into_any_element()], true, cx))
     }
 
-    /// By name, so that nothing moves when something else is chosen.
+    /// By name, so that nothing moves when something else is chosen. On a desktop, only what the widget can show.
     fn known(&self, cx: &App) -> Vec<Known> {
         let Some(page) = self.front.read(cx).page() else { return vec![] };
         let is_passing = |thing: &HomeThing| thing.kind == HomeKind::Notice;
         let placed = page.things.iter().filter(|placed| !is_passing(&placed.thing)).map(|placed| Known {
             thing: placed.thing.clone(),
             name: placed.name.clone(),
-            why: format!("On Home now. {}", why(placed)),
+            why: format!("Shown now. {}", why(placed)),
             wish: placed.wish,
         });
         let others = page.others.iter().filter(|other| !other.passing).map(|other| Known {
             thing: other.thing.clone(),
             name: other.name.clone(),
-            why: format!("Not on Home now. {}", other.why),
+            why: format!("Not shown now. {}", other.why),
             wish: other.wish,
         });
         let mut known: Vec<Known> = placed.chain(others).collect();
+        known.retain(|known| desk::has_home(cx) || for_you::can_show(&known.thing));
         known.sort_by_key(|known| known.name.to_lowercase());
         known
     }
@@ -156,7 +157,7 @@ impl Render for HomeScreenPage {
         let style = cx.style();
         let has_home = desk::has_home(cx);
         let here = on_desktop::is_possible().then(|| Self::on_this_computer(cx));
-        let has_things = has_home && !self.known(cx).is_empty();
+        let has_things = (has_home || for_you::is_there(cx)) && !self.known(cx).is_empty();
         let automatic = has_home.then(|| self.automatic(cx));
         let shares = "To choose, your assistant gets a short summary of each item, and nothing private.";
         page(
@@ -166,16 +167,13 @@ impl Render for HomeScreenPage {
                 true => "Right-click anything on Home to see why it's there, or to hide it.",
                 false => "What this computer shows when no window is open.",
             },
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(22.))
-                .text_body(&style)
-                .children(here)
-                .children(automatic)
-                .when(has_things, |this| {
-                    this.child(div().child(heading("Show on Home", shares, cx).pb(px(8.))).child(self.things(cx)))
-                }),
+            div().flex().flex_col().gap(px(22.)).text_body(&style).children(here).children(automatic).when(
+                has_things,
+                |this| {
+                    let title = if has_home { "Show on Home" } else { "Show in the For you widget" };
+                    this.child(div().child(heading(title, shares, cx).pb(px(8.))).child(self.things(cx)))
+                },
+            ),
             cx,
         )
     }

@@ -27,7 +27,7 @@ use crate::{
 /// One turn of the wheel says that it turned many times.
 const NEXT_TURN: Duration = Duration::from_millis(280);
 
-pub struct ForYou {
+pub(crate) struct ForYou {
     front: Entity<Front>,
     today: Entity<Today>,
     faces: HashMap<Kind, Entity<Face>>,
@@ -134,6 +134,16 @@ impl ForYou {
         }
         (options, Rc::new(move |index, cx| runs[index](cx)))
     }
+}
+
+/// Whether somebody has this widget.
+pub fn is_there(cx: &App) -> bool {
+    Widgets::kept(cx).is_some_and(|all| all.read(cx).shows(Kind::ForYou))
+}
+
+/// Whether it can be in this widget at all.
+pub fn can_show(thing: &HomeThing) -> bool {
+    kind_of(thing).is_some()
 }
 
 /// The widget that shows the same.

@@ -6,7 +6,7 @@
 //! [`gallery`] is the window to choose them, and [`samples`] shows somebody what there is.
 
 mod face;
-mod for_you;
+pub mod for_you;
 mod gallery;
 mod kinds;
 mod places;

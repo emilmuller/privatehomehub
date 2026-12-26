@@ -313,8 +313,8 @@ fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> 
 /// Why it is there, in one sentence.
 pub fn why(placed: &HomePlaced) -> &str {
     match (placed.by, placed.wish.show) {
-        (_, Some(true)) => "You always show this on Home",
-        (ChosenBy::Person, _) => "You chose this for Home",
+        (_, Some(true)) => "You always show this",
+        (ChosenBy::Person, _) => "You chose this",
         _ if placed.why.is_empty() => &placed.name,
         _ => &placed.why,
     }
