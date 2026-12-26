@@ -14,11 +14,11 @@ mod samples;
 mod widget;
 mod widgets;
 
-pub use gallery::WIDGETS;
+pub use gallery::{SHOW_WIDGETS, WIDGETS};
 use gpui_kit::App;
 use hub_app::go_to;
 pub use samples::{Offer, has_offers, offer_no_more};
-pub use widgets::lock;
+pub use widgets::{Widgets, lock};
 
 /// Shows which widgets there are.
 pub fn show_gallery(cx: &mut App) {
