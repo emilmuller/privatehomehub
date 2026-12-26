@@ -77,6 +77,9 @@ pub type Ask = dyn Fn(Asking, &'static str, String) -> BoxFuture<'static, Option
 /// Everybody with an account, those who take care of the hub first.
 pub type Accounts = dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<Asking>>> + Send + Sync;
 
+/// The names of the homes that this one is connected with.
+pub type Friends = dyn Fn() -> Vec<String> + Send + Sync;
+
 /// The version that this hub runs.
 #[derive(Debug, Clone)]
 pub struct Version {
@@ -96,6 +99,7 @@ pub struct Setup {
     pub repository: Option<Repository>,
     pub version: Version,
     pub accounts: Box<Accounts>,
+    pub friends: Box<Friends>,
     pub ask: Box<Ask>,
 }
 

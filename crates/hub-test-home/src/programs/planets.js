@@ -94,7 +94,9 @@ on_device(hub => {
     pen.setTransform(sharp, 0, 0, sharp, 0, 0);
     pen.fillStyle = '#ffffffa0';
     pen.font = '400 13px Inter';
-    pen.fillText('Drag and let go to launch a planet. Double-click to start over.', 18, height - 18);
+    const words = ['Drag and let go to launch a planet.', 'Double-click to start over.'];
+    if (width > 480) pen.fillText(words.join(' '), 18, height - 18);
+    else words.forEach((line, at) => pen.fillText(line, 14, height - 32 + at * 18));
     requestAnimationFrame(draw);
   };
   restart();

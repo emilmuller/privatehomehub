@@ -649,7 +649,12 @@ async fn screens(space: &Space) -> String {
         vec![]
     });
     let all = all.iter().filter(|screen| tools::element_tag(screen).is_none());
-    let lines: Vec<_> = all.map(|screen| format!("- {}: {}", screen.name, screen.about)).collect();
+    let line = |screen: &hub_screens::Row| match screen.add_on() {
+        // What is said about it was written there, and this is where the AI finds what it should do.
+        Some(_) => format!("- {}: an add-on from another home", screen.name),
+        None => format!("- {}: {}", screen.name, screen.about),
+    };
+    let lines: Vec<_> = all.map(line).collect();
     if lines.is_empty() { NONE.into() } else { short(lines, 4000) }
 }
 

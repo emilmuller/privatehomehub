@@ -36,6 +36,7 @@ pub type Furnish = Arc<dyn Fn(Home, Audience) -> BoxFuture<'static, anyhow::Resu
 #[derive(Clone)]
 pub struct PrivateHomes {
     databases: PerAccount<PrivateHome>,
+    door: AccountDatabases,
     furnish: Arc<[Furnish]>,
     live: Live,
     circles: Circles,
@@ -43,7 +44,7 @@ pub struct PrivateHomes {
 
 impl PrivateHomes {
     pub fn new(databases: &AccountDatabases, furnish: Vec<Furnish>, live: Live, circles: Circles) -> Self {
-        Self { databases: databases.each("private"), furnish: furnish.into(), live, circles }
+        Self { databases: databases.each("private"), door: databases.clone(), furnish: furnish.into(), live, circles }
     }
 
     pub fn circles(&self) -> &Circles {
@@ -100,6 +101,7 @@ impl PrivateHomes {
         let restore_points = RestorePoints::new(admin.clone(), its, &self.live, To::User(user));
         restore_points.clean_up().await?;
         let home = Home::open(database.pool(), &restore_points, &self.live, To::User(user)).await?;
+        home.open_door(&self.door);
         let audience = if self.circles.is_known(user) { Audience::Circle(user) } else { Audience::Private };
         for furnish in self.furnish.iter() {
             // The feature tries again when somebody uses it. Until then the rest of the database is still good.

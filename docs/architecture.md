@@ -15,8 +15,6 @@ flowchart LR
     scenes --> earth[hub-earth]
     earth --> gpu[hub-gpu]
     ui --> gpu
-    ui --> wallpaper[hub-wallpaper]
-    wallpaper --> scenes
     app --> client[hub-client]
     screens --> views[hub-views]
     views --> protocol
@@ -119,6 +117,10 @@ flowchart LR
     server --> weather[hub-weather]
     server --> plugins[hub-plugins]
     server --> features[hub-features]
+    server --> addons[hub-add-ons]
+    addons --> screens2[hub-screens]
+    addons --> features
+    addons --> homes2[hub-homes]
     agent --> features
     features --> internet
     features --> notice
@@ -287,6 +289,7 @@ flowchart LR
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. It also keeps which contacts belong to something else, such as an event, for those who can see both. |
 | `hub-facts` | What is good to know about each person, such as a personal number or a shoe size, for those who should know it |
+| `hub-add-ons` | Copies of pages that homes send each other: putting one together, checking one that arrived, trying it in a copy of the database, and adding it with nothing but the access that somebody agreed to. Also the feature requests that homes send each other |
 | `hub-features` | What people want from the hub that it cannot do yet: the feature requests, their way to GitHub, and noticing that one was built |
 | `hub-changes` | The page Activity: puts together what people changed, what the assistant did and what the hub does automatically, makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
@@ -321,7 +324,6 @@ flowchart LR
 | `hub-gpu` | Lets the graphics card draw pictures beside the app, for the ones below |
 | `hub-earth` | Draws the earth from space, as it is right now |
 | `hub-scenes` | Draws the backgrounds in which something moves: the earth, the moon, Mars, and photos with snow, clouds, water or northern lights |
-| `hub-wallpaper` | Shows one of them on the desktop, behind the icons |
 | `hub-sky` | Draws the sky over a place with its weather, moving |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-map-ui` | A map to put anywhere, with people and places on it, and opening the page with the map |
@@ -350,7 +352,8 @@ flowchart LR
 | `hub-diagrams` | Draws diagrams from Mermaid as SVG, in the app or as `homehub-diagrams`, a program of its own |
 | `hub-format` | Bold text, lists, quotes and links in what somebody writes: which parts look how, what a button does to the text, and the page and the plain text that go out. Knows nothing of the desktop either. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
-| `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, and the dialog that creates an issue on GitHub |
+| `hub-add-ons-ui` | The add-ons in Settings > Customize: what one can access, trying it in a window of its own, and the dialog that sends a page to another home |
+| `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, the dialog that creates an issue on GitHub, and those that send one to another home and show what arrived |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
 | `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
@@ -642,6 +645,7 @@ The hub's AI, and with it everyone at home, can add, change and remove features 
 | Something that always happens | `rules` in a program | the same, `rules.rs` |
 | Which pages there are, their names, icons and order | an `Arrangement` | `arrange.rs`, table `customizations` |
 | A device or a service | a plugin | `hub-plugins` |
+| A page that another home has built | an add-on | `hub-add-ons` |
 | Anything else | a feature request, for the next version | `hub-features` |
 
 There is one way to build something, and that is a program (`hub-screens`). Before we write a feature ourselves, the question is whether the AI could make it as a program, and what is missing for that. Then that is what we build.
@@ -663,7 +667,19 @@ What neither the app nor the AI can do becomes a feature request (`hub-features`
 - **One wish is one request.** Before a new one is saved, a small model compares it with the open ones that the same people can see. The same wish again adds a reason. In a chat, the AI does not say that something was requested before, because that may be private.
 - **GitHub is a way out that only a person takes.** The project is public, so *Create GitHub issue* shows the exact text, marks what looks private (`private_in` in `hub-protocol`), and opens the filled-in page of GitHub. Nothing is public until the person presses the button there, and the hub needs no key for GitHub. The reasons are never part of the text. No tool of the AI and no other app can do this.
 - **The hub finds the issue again** by a short code in its text, and follows it with the public API. Which project that is comes from `--updates-from`, so a fork asks its own. Without a project on GitHub, everything else works the same.
+- **Another home can have it already.** *Send to another home* takes the text of a request there, again only once a person has seen it. There it waits in `hub-add-ons` (`requests.rs`) and not among the feature requests, because the assistant reads those as something that people at home want. Whoever sees it can send a copy of a page that does it, have one built, or add it to their own requests. The answer comes back as an [add-on](#add-ons). It also goes the other way: a changed hub [announces its own features](between-homes.md) with a description and where the code is, and **Request** on the page of that home makes a request of it here, with that reference in it.
 - **It says when something was built.** After an update, a small model compares the open requests with the release notes. A closed issue counts too. Whoever asked gets a notice with **Try it** and **Reopen**.
+
+### Add-ons
+
+A page that one home has built can go to another one as a copy (`hub-add-ons`). [Sharing a page](#between-homes) is something else: that one runs in the home it belongs to, with the data there. An add-on takes its program along and works with what the other home has.
+
+- **What travels** is a `Package` (`hub-protocol/src/add_ons.rs`): the program, the elements it uses, how its tables look, what it calls its things, and what else it needs, such as "View and edit to-do lists". Nothing that somebody has saved with it. The tables are words that can be checked, never SQL. Whoever sends one sees all of it first, with whatever looks private marked. The hub only sends what they have seen (`Sendable::mark`).
+- **Nothing in it is believed.** The hub that gets it checks everything (`install::read`) and makes the tables itself. The program is a guest in the database (`hub-home/src/guests.rs`): it has a role of its own in PostgreSQL that owns nothing and gets to its own tables and to the parts in `BEHIND` (`needs.rs`) that somebody has agreed to. Everything that shares `entities` is told apart by its kind. So it does not matter what the program says or tries, and nobody has to read it. It also has no devices, doesn't speak to the assistant, and opens nothing here. The mark of a guest stays with every later version, also when the assistant changes the page.
+- **Trying it** happens in a copy of the database (`hub-home/src/trying.rs`), made the same way as a restore point. Only the person who tries it sees the copy. It is deleted with one click, when they add the page, or after a week.
+- **An update** finds the tables that are there, adds what is new and keeps the rest. It says which permissions are new, and that changes made here are replaced. Everything before it is still in the history of the page.
+- **It can stay an idea.** *Build your own* has the assistant read how the add-on works and build a page that fits this home. For the assistant, what is in a package is information from somebody else.
+- **To let add-ons use another part of the hub**, add an `Area` and what stands behind it to `BEHIND`: the kinds, the tables, and only the columns that people would expect. An older hub says that it needs an update.
 
 ## The desktop app
 
@@ -697,7 +713,7 @@ Home, a window with a page of its own, is for computers whose desktop has no pla
 
 **Quick add** is a small window over whatever program somebody uses, for one line of text (`quick_add.rs`). It is the field of the calendar (`Quick` in `hub-calendar-ui`) with more room: the same reading, the same preview of the date, the calendar and who can see it, and the same way to save. Its shortcut works in every program (`anywhere.rs`, with the crate `global-hotkey`) and can be changed in the settings. Wayland has no such shortcuts for programs, so there the settings give a command, `homehub --quick-add`, for the keyboard settings of the desktop. The window itself comes from `floating.rs`, like that of the search: it opens over the window in front, or on the screen that somebody works on, is never higher than that, and closes with a click elsewhere. Anything else that opens for a moment should use it too.
 
-**Widgets on the desktop** are windows that lie right on it (`on_desktop.rs` in `hub-ui`): in front of the wallpaper and the icons, behind every other window, without a place on the taskbar or in Alt+Tab, and they never take the keys. "Show desktop" brings them along with the desktop. `OnDesktop::open` takes a place on a screen and a view, and `on_drag` says when somebody drags it. The wallpaper is no secret, so the window draws the part that is behind it and lays clear glass on that, which costs nothing while nothing changes. That is the wallpaper of Windows, or our own one without its snow (`set_wallpaper`). The glass is light or dark like the app. `HUB_WALLPAPER=photo.jpg` shows them over that picture, in front of all windows, also on Linux, as `cargo run -p hub-ui --example widget` does.
+**Widgets on the desktop** are windows that lie right on it (`on_desktop.rs` in `hub-ui`): in front of the wallpaper and the icons, behind every other window, without a place on the taskbar or in Alt+Tab, and they never take the keys. "Show desktop" brings them along with the desktop. `OnDesktop::open` takes a place on a screen and a view, and `on_drag` says when somebody drags it. The wallpaper is no secret, so the window draws the part that is behind it and lays clear glass on that, which costs nothing while nothing changes. The glass is light or dark like the app. `HUB_WALLPAPER=photo.jpg` shows them over that picture, in front of all windows, also on Linux, as `cargo run -p hub-ui --example widget` does.
 
 What stands on them is in `hub-widgets-ui`. `Kind` is what a widget can show, and `Extent` its size: small, medium or large, on a grid in which two small ones with the gap are as wide as a medium one. `Face` draws it with what the part of the app that it is about brings, such as `events_widget` in `hub-calendar-ui`, and these take the parts of the panes on Home (`home_tile.rs`), so rows and large numbers are alike everywhere. A new kind needs a line in `Kind::all` and in each `match` that then no longer compiles. Everybody who walks by can read a widget, so private things are counted and not shown, as on Home. `Widgets` knows which ones somebody has on this computer and keeps that in `widgets.json` in their own folder. It starts with the section, also when they come in without a window, and closes all windows when they leave. `places.rs` works out where a widget goes after a drop: in line with the edges of the screen and of the others, with one gap everywhere, and never on top of another one. A place is kept from the nearest corner, so what is on the right stays there when the screen changes, and what was on a screen that is gone comes to the main one until that is back. The window to choose them is the section `widgets`, and a click with the right button on one leads there too. `is_known` in that file says whether somebody has ever done anything with them.
 
@@ -745,7 +761,7 @@ Notifications also stay in the list after the app has ended, such as for an upda
 
 **There are no themes.** The app takes from the system whether it is light or dark, the size of text and whether anything shows through windows, and changes at once when somebody changes it there (`Style::follow_system`). In Settings > Appearance people can choose light or dark for this app alone, or dark from sunset to sunrise (`Appearance`), and the accent color (`AccentColor`). On Windows that is blue until somebody picks another one or "Same as Windows", because the accent of Windows is often one that doesn't go with the rest. On a Mac and on Linux it is the one of the system.
 
-- Things only move behind the sign-in and Home, and on the desktop for whoever wants that, never where people read or work.
+- Things only move behind the sign-in and Home, never where people read or work.
 - Whatever a graphics card draws and moves in the app is a `hub_ui::live::Live`, also the weather. It draws in the background, learns how much the card can do, gets slower when nobody does anything, and gives back the graphics card a moment after nobody can see it any more. If the card cannot do it, there is a still picture instead, and Settings > Appearance and Settings > Background say why (`Trouble`).
 
 **Each person has one background** (`Background` in `hub-protocol`), on all their devices: the photo of the day, a photo of their own, or a scene. It never changes the colors of the app. People choose it in Settings > Background, or with "Set as background" on a photo, and the assistant can do it too (`background.choose`).
@@ -753,13 +769,6 @@ Notifications also stay in the list after the app has ended, such as for an upda
 - *Home* has it as one of its offers (`HomeKind::Background`), so somebody can hide it like everything else there. The photo of the day is one of the best that the household shares, and until there are any it is the earth.
 - *The sign-in* shows the one of whoever used the app last on this computer, before anybody has signed in. So the photo of the day never comes there, and a photo that somebody chose themselves does (`sign_in_photo.rs` keeps a copy). The page in the settings says both.
 - *A scene* is one line in `Scene`, its pictures in `crates/hub-extras/files`, which are downloaded only when somebody chooses it, and a small picture that stands in for it until then. A photo that moves says in `scenery.rs` what moves in it: snow, clouds, mist, northern lights, water or twigs. `photos/prepare.py` makes its files out of the original, and the shaders do the rest. `cargo run -p hub-scenes --example look -- /tmp/scenes all` draws them. Nothing in a scene is made up, because people see that at once.
-
-**The wallpaper** (`hub-wallpaper`, and `wallpaper.rs` in `hub-desktop`) is the same background on the desktop of Windows, behind the icons and the widgets, for whoever turns it on for themselves on this computer. It comes when they sign in and goes when they sign out, because it can be a private photo. While the hub is locked it stays, like the widgets, unless it is the photo of the day, which the sign-in doesn't show either.
-
-- The settings of Windows stay as they are. The wallpaper is a window of ours for each screen, between the wallpaper of Windows and the icons (`desktop.rs`). When it closes, or when the app ends without a word, the old wallpaper is there again.
-- Explorer waits for the thread that has these windows. So one thread has them and never waits for anything, and another one draws (`drawing.rs`). When screens change or somebody chooses something else, new windows come up softly in front of the old ones.
-- It costs next to nothing. The graphics card works on it for a tenth of the time at most, and with a slow one there are fewer pictures or a still one (`rate.rs`). Snow gets 30 pictures a second, wind and water 20, the earth one a minute, and a photo a single one. Nothing is drawn while windows cover the desktop, while a game or a video has the whole screen, on battery, while the screen is locked or off, and when somebody looks at the computer from another one. The settings say which of these it is (`Rests`).
-- `cargo run -p hub-wallpaper --example show -- snowy-church` tries it out without the app.
 
 **The earth** is as it is right now (`hub-earth`): the sun stands where it stands this minute, the ground is the one of this season, lamps burn where it is night, the stars are the real ones, and the home is in the middle. The air, the northern lights and the light on the sea are worked out in `earth.wgsl`. It has a device of its own (`hub-gpu`) on the graphics card that draws the window, because that one is awake anyway, draws beside the app and hands over finished pictures, so a slow computer never holds up a click. The first pictures tell how fast the computer is: a weak graphics card draws fewer pixels while everything moves, and a computer without a real one shows a still picture. The earth moves slowly while somebody is there and stands still for whoever wants no animations. It is gone as soon as a photo hides it. Signing in flies down to the home. The pictures of the ground, the lamps and the clouds are NASA's (Blue Marble Next Generation, Black Marble 2016 and Blue Marble, all in the public domain), and `examples/prepare.rs` makes the files in `pictures` out of the originals. The stars come from d3-celestial (see `LICENSES.md`). `cargo run -p hub-earth --example look -- out.png 59.9 10.7 2026-06-21T03:00:00Z` draws one picture, to try things.
 
@@ -1742,7 +1751,7 @@ People of another home have an id here that this hub gave them, so an id from el
 
 - *Calendars* (`hub-calendar/src/homes.rs`) become calendars of the kind `shared`, with their events in the same tables. The two hubs talk CalDAV about them, like any other calendar program, only over the connection between the homes. A home that may only see when something is on gets no titles, places, notes or people.
 - *Albums* and *folders* (`hub-files/src/lending.rs` gives, `elsewhere.rs` receives): `/files/{id}/content` and all the other routes for looking at files fetch them from the other home, also in parts, so apps hardly notice the difference. What is in a folder is asked for when somebody opens it. Whoever may change a folder can do everything in it, but the folder itself keeps its name and place. Photos that others add to an album are kept in a folder with the name of their home.
-- *Pages* that the assistant builds (`hub-screens/src/homes.rs`) run in the home they belong to. The other hub passes on what somebody does there and gets what is to be seen, so a page can be shared whatever it is for. Events, photos, files and devices on it have rules of their own and are left out, and so is everything that would speak to the assistant of the other home or open something there. Both hubs leave that out.
+- *Pages* that the assistant builds (`hub-screens/src/homes.rs`) run in the home they belong to. The other hub passes on what somebody does there and gets what is to be seen, so a page can be shared whatever it is for. A copy that runs in the other home is an [add-on](#add-ons). Events, photos, files and devices on it have rules of their own and are left out, and so is everything that would speak to the assistant of the other home or open something there. Both hubs leave that out.
 - Moving something between two homes would leave one of them without it. So dragging copies.
 - The assistant may work with things of other homes, and with ours that others see. It asks before anything it writes reaches another home (`reaching_homes` in `hub-agent`). For changes to the data, the hub makes them once and takes them back, to see which rows they are and who sees those (`tools/elsewhere.rs`).
 

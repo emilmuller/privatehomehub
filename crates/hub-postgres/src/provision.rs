@@ -20,26 +20,8 @@ pub struct Database<'a> {
 impl Database<'_> {
     /// Creates whatever is missing and resets the role's password and limits, which the role could have changed itself.
     pub async fn ensure(&self, admin: &PgPool) -> sqlx::Result<()> {
+        ensure_role(admin, self.role, self.password, self.max_connections).await?;
         let (name, role) = (quote_name(self.name), quote_name(self.role));
-        let exists: bool = sqlx::query_scalar("select exists (select from pg_roles where rolname = $1)")
-            .bind(self.role)
-            .fetch_one(admin)
-            .await?;
-        if !exists {
-            run(admin, format!("create role {role}")).await?;
-        }
-        run(
-            admin,
-            format!(
-                "alter role {role} with login nosuperuser nocreatedb nocreaterole noreplication nobypassrls \
-                 connection limit {} password {}",
-                self.max_connections,
-                quote_text(self.password)
-            ),
-        )
-        .await?;
-        run(admin, format!("alter role {role} reset all")).await?;
-
         let exists: bool = sqlx::query_scalar("select exists (select from pg_database where datname = $1)")
             .bind(self.name)
             .fetch_one(admin)
@@ -71,6 +53,28 @@ impl Database<'_> {
     pub fn options(&self, admin: &PgConnectOptions) -> PgConnectOptions {
         admin.clone().username(self.role).password(self.password).database(self.name)
     }
+}
+
+/// Creates a role that can log in and nothing else, or resets its password and limits.
+pub(crate) async fn ensure_role(admin: &PgPool, role: &str, password: &str, connections: u32) -> sqlx::Result<()> {
+    let name = quote_name(role);
+    let exists: bool = sqlx::query_scalar("select exists (select from pg_roles where rolname = $1)")
+        .bind(role)
+        .fetch_one(admin)
+        .await?;
+    if !exists {
+        run(admin, format!("create role {name}")).await?;
+    }
+    run(
+        admin,
+        format!(
+            "alter role {name} with login nosuperuser nocreatedb nocreaterole noreplication nobypassrls \
+             connection limit {connections} password {}",
+            quote_text(password)
+        ),
+    )
+    .await?;
+    run(admin, format!("alter role {name} reset all")).await
 }
 
 /// Closes the databases that PostgreSQL brings along. By default every role may connect to them.
