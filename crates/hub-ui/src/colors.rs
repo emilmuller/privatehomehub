@@ -40,6 +40,8 @@ pub struct Colors {
     pub on_accent: Hsla,
     /// The accent where it has to be read, such as in links.
     pub accent_text: Hsla,
+    /// For the lines of an icon, which can be seen well before words can be read.
+    pub accent_sign: Hsla,
     /// A breath of it, behind what is selected.
     pub selected: Hsla,
     pub selected_border: Hsla,
@@ -216,6 +218,8 @@ impl Colors {
             accent_pressed: blend(fill, ground, 0.2),
             on_accent,
             accent_text: legible(text, ground, 4.5),
+            // By night the accent itself is too dark for thin lines.
+            accent_sign: if dark { legible(text, ground, 4.5) } else { legible(plain, greys.window, 3.) },
             selected: plain.opacity(either_f(dark, 0.1, 0.18)),
             selected_border: plain.opacity(either_f(dark, 0.32, 0.42)),
             selected_text: plain.opacity(either_f(dark, 0.3, 0.45)),
@@ -272,6 +276,7 @@ impl Colors {
             text_tertiary: ink(0.78),
             text_disabled: ink(0.5),
             accent_text: ink(1.),
+            accent_sign: ink(1.),
             accent: ink(1.),
             accent_ground: ink(1.),
             accent_hover: ink(0.9),
@@ -315,6 +320,7 @@ impl Colors {
             selected_border: white(0.4),
             // As light as they have to be on glass over a photo that is not very dark.
             accent_text: legible(self.accent_text, rgb(0x505050), 4.5),
+            accent_sign: legible(self.accent_text, rgb(0x505050), 4.5),
             critical: rgb(Hue::Red.ink(true)),
             control: white(0.14),
             control_hover: white(0.22),

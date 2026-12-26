@@ -8,7 +8,7 @@ use gpui_kit::{App, Context, Div, Entity, Task, Window, div, px, relative};
 use hub_app::{online, words};
 use hub_client::protocol::{Folder, FoundBackup, PlaceConfig, Secret};
 use hub_files_ui::{Question, SERVICES, Service};
-use hub_ui::{ActiveStyle, Door, Field, Icon, Notice, StyledText, Tone, high, motion::Rise, progress_ring};
+use hub_ui::{ActiveStyle, Door, Field, Icon, Notice, StyledText, Tone, high, motion::Appears, progress_ring};
 
 use super::{
     Ask, Step, Welcome,
@@ -241,6 +241,6 @@ fn groups(typed: &str, cx: &App) -> Div {
 }
 
 fn doors(doors: impl IntoIterator<Item = Door>) -> Div {
-    let doors = doors.into_iter().enumerate().map(|(turn, door)| div().child(door).rise(("place", turn), turn));
+    let doors = doors.into_iter().enumerate().map(|(turn, door)| div().child(door).appears(("place", turn)));
     div().flex().flex_col().gap(px(10.)).children(doors)
 }

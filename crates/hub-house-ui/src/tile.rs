@@ -6,13 +6,12 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, DragMoveEvent, Empty, Hsla, MouseButton, Pixels,
-    Point, Role, SharedString, SpringAnimation, Task, Window, black, canvas, div, linear_color_stop, linear_gradient,
-    px, relative,
+    Point, Role, SharedString, Task, Window, black, canvas, div, linear_color_stop, linear_gradient, px, relative,
 };
 use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AskName, Button, Icon, Kind, Picked, StyledText,
-    motion::{GLIDE, TOUCH},
+    motion::{self, Appears},
     open_menu, paper,
 };
 use uuid::Uuid;
@@ -159,17 +158,18 @@ impl RenderOnce for DeviceTile {
 
         let (clicked, menued) = (device.clone(), device.clone());
         let radius = px(ROUND);
-        let lit = if is_on && !rests { 1.0_f32 } else { 0. };
+        let is_lit = is_on && !rests;
         let ground = div().absolute().inset_0().rounded(radius).overflow_hidden().child(paper(radius)).child(
-            div().absolute().inset_0().rounded(radius).with_spring(
-                SharedString::from(format!("{key} lit")),
-                SpringAnimation::new(TOUCH).to(lit),
-                move |this, t| this.bg(tint.opacity(0.15 * t.clamp(0., 1.))),
-            ),
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(radius)
+                .bg(tint.opacity(0.15))
+                .shown(SharedString::from(format!("{key} lit")), is_lit),
         );
         let fill = div().absolute().top_0().bottom_0().left_0().rounded(radius).with_spring(
             SharedString::from(format!("{key} fill")),
-            SpringAnimation::new(GLIDE).to(level),
+            motion::level(cx).to(level),
             move |this, t| {
                 let share = t.clamp(0., 1.);
                 let (from, to) = (tint.opacity(0.2), tint.opacity(0.42));

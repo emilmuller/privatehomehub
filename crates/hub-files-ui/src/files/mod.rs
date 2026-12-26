@@ -38,7 +38,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Tone, is_text, list_room,
-    motion::Ramp, on_page, page_width, side_width, smooth, wide, with_list,
+    on_page, page_width, side_width, smooth, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -130,7 +130,6 @@ pub struct Explorer {
     outdated: bool,
     /// To where somebody wants to go, while that is on its way.
     going: Option<(Where, Task<()>)>,
-    waiting: Ramp,
     folders: Entity<Folders>,
     habits: Entity<Habits>,
     /// The folders whose insides the tree shows.
@@ -214,7 +213,6 @@ impl Explorer {
             loading: false,
             outdated: false,
             going: None,
-            waiting: Ramp::now(1200),
             folders,
             habits,
             unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
@@ -436,7 +434,6 @@ impl Explorer {
         self.said = None;
         self.lines = None;
         self.chosen.clear();
-        self.waiting = Ramp::now(1200);
         self.scroll = UniformListScrollHandle::new();
         self.scroll.0.borrow().base_handle.set_offset(step.scrolled);
         // The tree opens up to where somebody is, and leaves open what they opened.

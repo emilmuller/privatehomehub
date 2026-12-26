@@ -24,10 +24,17 @@ use gpui_scheduler::Instant;
 use gpui_util::collections::FxHashMap;
 use refineable::Refineable as _;
 use smallvec::SmallVec;
-use std::{cell::RefCell, cmp::Reverse, mem, ops::Range, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    cmp::Reverse,
+    mem,
+    ops::Range,
+    rc::Rc,
+    time::Duration,
+};
 
 /// What begins to glide is this far already in its first frame, so that it answers at once.
-const HEAD_START: Duration = Duration::from_millis(8);
+pub(super) const HEAD_START: Duration = Duration::from_millis(8);
 
 /// How something gets from one look to another.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -39,6 +46,55 @@ pub enum Glide {
     Curve(Duration, [f32; 4]),
     /// It goes there like something on a spring.
     Spring(SpringConfig),
+}
+
+impl SpringConfig {
+    /// See [`Glide::spring`].
+    pub const fn answers(response: f32, damping: f32) -> Self {
+        let speed = std::f32::consts::TAU / response;
+        Self::new(speed * speed, 2. * damping * speed, 1.)
+    }
+}
+
+impl Glide {
+    /// Takes so many milliseconds, along a curve with the four numbers that CSS has for it.
+    pub const fn curve(milliseconds: u64, points: [f32; 4]) -> Self {
+        Self::Curve(Duration::from_millis(milliseconds), points)
+    }
+
+    /// A spring as SwiftUI describes it: about how many seconds it takes to answer, and how much it is held back. With 1
+    /// or more it never goes too far.
+    pub const fn spring(response: f32, damping: f32) -> Self {
+        Self::Spring(SpringConfig::answers(response, damping))
+    }
+
+    /// Where something is that began to go from `from` to `to` so long ago, and how fast it still goes per second. `near`
+    /// is how close to the end counts as there. Then it stands still.
+    pub fn at(self, from: SpringState, to: f32, gone: Duration, near: f32) -> SpringState {
+        let there = SpringState {
+            position: to,
+            velocity: 0.,
+        };
+        match self {
+            Self::AtOnce => there,
+            Self::Curve(takes, _) if gone >= takes => there,
+            Self::Curve(takes, points) => {
+                let share = along(points, gone.as_secs_f32() / takes.as_secs_f32());
+                SpringState {
+                    position: from.position + (to - from.position) * share,
+                    velocity: 0.,
+                }
+            }
+            Self::Spring(spring) => {
+                let now = spring.step(from, to, gone.as_secs_f32());
+                if spring.is_settled(now, to, near) {
+                    there
+                } else {
+                    now
+                }
+            }
+        }
+    }
 }
 
 /// How elements get from one look to another, see [`App::set_look_glides`].
@@ -176,6 +232,8 @@ pub(crate) struct LitBy {
     /// The element keeps them when its view is built again.
     lights: Rc<RefCell<[Light; REASONS.len()]>>,
     glides: LookGlides,
+    /// Whether the element isn't there any more, and only its last picture is.
+    is_kept: Cell<bool>,
 }
 
 impl LitBy {
@@ -201,6 +259,12 @@ impl LitBy {
 
     /// How much each look shows in this frame.
     fn lights(&self, window: &mut Window) -> Lights {
+        if self.is_kept.get() {
+            return self
+                .lights
+                .borrow()
+                .map(|light| light.now.position.clamp(0., 1.));
+        }
         let is_on = REASONS.map(|reason| self.is_on(reason, window));
         if let Some(hovered) = &self.hovered {
             *hovered.borrow_mut() = ElementHoverState {
@@ -226,12 +290,17 @@ impl LitBy {
             };
             shown[index] = light.go(is_on[index], window.retained_state.glides_at, glide);
         }
-        if lights.iter().any(|light| light.began.is_some())
-            && !mem::replace(&mut window.retained_state.looks_glide, true)
-        {
-            window.on_next_frame(|window, _| crate::fast::retained::draw_next_frame(window));
+        if lights.iter().any(|light| light.began.is_some()) {
+            go_on(window);
         }
         shown
+    }
+}
+
+/// Has another frame drawn after this one, because something still glides.
+pub(super) fn go_on(window: &mut Window) {
+    if !mem::replace(&mut window.retained_state.looks_glide, true) {
+        window.on_next_frame(|window, _| crate::fast::retained::draw_next_frame(window));
     }
 }
 
@@ -279,9 +348,11 @@ pub(crate) struct LookMark {
 pub(crate) struct FrameLooks {
     pub(crate) marks: Vec<LookMark>,
     /// What was painted, where [`present`] changed something.
-    painted: Vec<(usize, Primitive)>,
+    painted: Vec<(usize, PaintOperation)>,
     /// Whether something was painted to be seen that nobody sees without a look.
     has_stand_ins: bool,
+    /// Whether [`present`] changed anything.
+    has_changed: bool,
 }
 
 impl FrameLooks {
@@ -289,6 +360,7 @@ impl FrameLooks {
         self.marks.clear();
         self.painted.clear();
         self.has_stand_ins = false;
+        self.has_changed = false;
     }
 }
 
@@ -509,6 +581,7 @@ pub(crate) fn compute_style(
         clicked: None,
         lights: Rc::default(),
         glides: element.look_glides.unwrap_or(cx.look_glides),
+        is_kept: Cell::new(false),
     };
     if let Some(state) = &mut state {
         lit_by.hovered = Some(state.hover_state.get_or_insert_with(Rc::default).clone());
@@ -787,10 +860,25 @@ impl NextLook {
 /// Takes the looks over that last frame has in `range`, right before what was painted there is copied.
 pub(crate) fn reuse(window: &mut Window, range: &Range<crate::window::PaintIndex>) {
     let marks = range.start.fast.look_marks..range.end.fast.look_marks;
+    copy_marks(window, marks, range.start.scene_index);
+}
+
+/// The same for the last picture of something that isn't there any more, see [`crate::fast::pose`]. The pointer means
+/// nothing to it, so it stays as it was.
+pub(super) fn keep_as_they_are(window: &mut Window, marks: Range<usize>, from: usize) {
+    let looks = window.rendered_frame.looks.marks[marks.clone()].iter();
+    for look in looks.filter_map(|mark| mark.begins.as_ref()) {
+        look.lit_by.is_kept.set(true);
+    }
+    copy_marks(window, marks, from);
+}
+
+/// Copies marks from last frame for what was painted there `from` this operation on.
+fn copy_marks(window: &mut Window, marks: Range<usize>, from: usize) {
     if marks.is_empty() {
         return;
     }
-    let (from, to) = (range.start.scene_index, window.next_frame.scene.len());
+    let to = window.next_frame.scene.len();
     let marks = window.rendered_frame.looks.marks[marks].iter();
     let moved = marks.map(|mark| LookMark {
         at: mark.at - from + to,
@@ -803,7 +891,7 @@ pub(crate) fn reuse(window: &mut Window, range: &Range<crate::window::PaintIndex
 pub(crate) fn restore(window: &mut Window) {
     let frame = &mut window.rendered_frame;
     for (index, painted) in frame.looks.painted.drain(..) {
-        frame.scene.paint_operations[index] = PaintOperation::Primitive(painted);
+        frame.scene.paint_operations[index] = painted;
     }
 }
 
@@ -848,7 +936,7 @@ pub(crate) fn present(window: &mut Window) {
     spans.sort_by_key(|(range, ..)| (range.start, Reverse(range.end)));
 
     let operations = &mut window.next_frame.scene.paint_operations;
-    let mut painted = FxHashMap::<usize, Primitive>::default();
+    let mut painted = FxHashMap::<usize, PaintOperation>::default();
     // Colors first, because opacity makes less of whatever is there.
     for is_opacity in [false, true] {
         for (range, look, lights) in &spans {
@@ -863,16 +951,33 @@ pub(crate) fn present(window: &mut Window) {
                     if !change.is_for(primitive) {
                         continue;
                     }
-                    painted.entry(index).or_insert_with(|| primitive.clone());
+                    painted
+                        .entry(index)
+                        .or_insert_with(|| PaintOperation::Primitive(primitive.clone()));
                     change.apply(primitive, lights);
                     kinds.note(primitive);
                 }
             }
         }
     }
+    drop(spans);
+    let has_poses = crate::fast::pose::apply(window, |index, operation| {
+        painted.entry(index).or_insert_with(|| operation.clone());
+    });
+    let scene = &mut window.next_frame.scene;
+    // What the platform shows in a window of its own is only drawn again there if this frame painted it.
+    if !painted.is_empty() || window.rendered_frame.looks.has_changed {
+        scene.fast_popups.reused.clear();
+    }
+    window.next_frame.looks.has_changed = !painted.is_empty();
     window.next_frame.looks.painted = painted.into_iter().collect();
     window.next_frame.looks.marks = marks;
-    kinds.collect_again(&mut window.next_frame.scene);
+    if has_poses {
+        // Something may lie above other things now, so everything gets its place in the drawing order again.
+        scene.fast_rounded_clip.has_moved = true;
+    } else {
+        kinds.collect_again(scene);
+    }
 }
 
 impl Change {
@@ -982,7 +1087,10 @@ fn set_color_of_text(primitive: &mut Primitive, color: Hsla) {
 }
 
 /// Leaves a share of something, down to nothing.
-fn fade(primitive: &mut Primitive, share: f32) {
+pub(super) fn fade(primitive: &mut Primitive, share: f32) {
+    if share == 1. {
+        return;
+    }
     match primitive {
         Primitive::Shadow(shadow) => shadow.color.a *= share,
         Primitive::Quad(quad) => {
@@ -1128,12 +1236,15 @@ pub(crate) fn follow_pointer(window: &mut Window) {
         .iter()
         .filter_map(|mark| mark.begins.as_ref());
     let has_other = |look: &Rc<Look>| {
+        if look.lit_by.is_kept.get() {
+            return false;
+        }
         let lights = look.lit_by.lights.borrow();
         REASONS
             .into_iter()
             .any(|reason| lights[reason as usize].is_on != look.lit_by.is_on(reason, window))
     };
-    if looks.any(has_other) {
+    if looks.any(has_other) || crate::fast::pose::follows_pointer(window) {
         crate::fast::retained::draw_next_frame(window);
     }
 }

@@ -7,8 +7,8 @@ use hub_client::protocol::sources::{SOURCES, Source};
 use hub_files_ui::show_only;
 use hub_import::{GUIDES, Guide, Outcome, Progress, State};
 use hub_ui::{
-    ActiveStyle, AppIcon, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Rise, page, paper, progress_ring,
-    row, smooth,
+    ActiveStyle, AppIcon, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Appears, page, paper,
+    progress_ring, row, smooth,
 };
 use uuid::Uuid;
 
@@ -228,7 +228,7 @@ impl Bring {
                             )
                             .child(div().flex().gap(px(8.)).children(places).child(again)),
                     )
-                    .rise("done", 0),
+                    .appears("done"),
             )
             .children(found::trouble("couldn't be imported", &outcome.failed))
             .into_any_element()

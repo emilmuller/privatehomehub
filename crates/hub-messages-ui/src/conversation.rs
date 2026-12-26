@@ -22,7 +22,7 @@ use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
     days::between,
-    motion::{Held, appear, smooth},
+    motion::{Held, appear},
     written::Writings,
 };
 use hub_client::{
@@ -34,8 +34,8 @@ use hub_map_ui::MapView;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Mood, OnGlass, PickedEmoji, StyledText, cheer,
     floats_below, glass, high, messages,
-    motion::{Rise, pop},
-    pt, smooth as smooth_room,
+    motion::{Appears, Moves as _, USUAL, pop},
+    pt, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -435,7 +435,7 @@ impl Conversation {
         };
         let line = div().w_full().flex().justify_center().px(px(24.)).pt(px(gap));
         let block = div().w_full().max_w(px(WIDTH)).child(content);
-        line.when(is_last, |this| this.pb(px(18.))).child(appear(block, born, px(14.), window, cx)).into_any_element()
+        line.when(is_last, |this| this.pb(px(18.))).child(appear(block, born, window, cx)).into_any_element()
     }
 
     fn beginning(&self, cx: &Context<Self>) -> AnyElement {
@@ -595,7 +595,7 @@ impl Conversation {
         // On the side of the bubble, and what comes next makes room for them.
         let is_mine = message.is_mine;
         let below = |it: AnyElement| div().w_full().flex().when(is_mine, |this| this.justify_end()).child(it);
-        let reactions = smooth_room(("reactions", id)).children(reactions.map(below));
+        let reactions = smooth(("reactions", id)).children(reactions.map(below));
         let kept: Vec<_> = same_memos(kept).into_iter().map(|kept| self.kept(&kept, cx)).collect();
         let bubble = self.bubble(said, side, window, cx);
         let tools = self.tools(message, group.clone(), cx);
@@ -687,7 +687,7 @@ impl Conversation {
                     .map(|this| if is_mine { this.items_end() } else { this.items_start() })
                     .child(reactions)
                     .children(kept)
-                    .child(smooth_room(("note", id)).children(note.map(|note| below(note.into_any_element())))),
+                    .child(smooth(("note", id)).children(note.map(|note| below(note.into_any_element())))),
             )
             .into_any_element()
     }
@@ -982,7 +982,7 @@ impl Conversation {
                     Button::icon_only(("forget", id), Icon::Close, "Delete from memory").small().on_click(forget);
                 this.child(div().flex_none().opacity(0.).group_hover(group, |this| this.opacity(1.)).child(button))
             })
-            .rise(("kept", id), 0)
+            .appears(("kept", id))
             .into_any_element()
     }
 
@@ -1134,7 +1134,7 @@ impl Conversation {
                 None => this.child(bar).when(!only_emoji, |this| this.child(menu)),
             })
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
-            .rise(("popup", number(message.id)), 0);
+            .appears(("popup", number(message.id)));
         // One's own messages are at the right edge, so theirs opens to the left.
         let anchor = if message.is_mine { gpui_kit::Anchor::TopRight } else { gpui_kit::Anchor::TopLeft };
         let _ = window;
@@ -1235,7 +1235,7 @@ impl Render for Conversation {
         if let Some(words) = &silence {
             self.silence = words.clone().into();
         }
-        let shown = transition("silence", if silence.is_some() { 1.0_f32 } else { 0. }, smooth(), window, cx);
+        let shown = transition("silence", if silence.is_some() { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
         let silence = (shown > 0.).then(|| {
             div().w_full().h(px(26.) * shown).overflow_hidden().opacity(shown).child(
                 div()

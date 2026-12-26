@@ -9,7 +9,7 @@ use hub_app::{Account, HubIs, failure, online, seen_by, seen_by_icon};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, StyledText, capsule, fitting_icon, glass, high, in_front,
-    motion::Opens, progress_ring, region,
+    motion::Appears, progress_ring, region,
 };
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -487,7 +487,7 @@ impl Render for Quick {
             )
             .children(preview.map(|preview| {
                 // Wherever the field is, all of it stays inside the window.
-                let panel = div().w(px(440.)).child(div().child(panel().child(preview)).opens(false));
+                let panel = div().w(px(440.)).child(div().child(panel().child(preview)).fades_out("suggestions"));
                 let panel = anchored().snap_to_window_with_margin(px(10.)).child(panel);
                 in_front(div().absolute().top(height + px(6.)).left_0().child(panel), size(px(440.), px(420.)), window)
             }))

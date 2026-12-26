@@ -20,7 +20,6 @@ use jiff::Timestamp;
 use crate::{
     home_place,
     live::{Beat, Good, KEEP, Live, Scene as _, TURNING},
-    motion::settle,
     outside::Place,
 };
 
@@ -60,7 +59,7 @@ impl Down {
 pub fn show(down: Down, window: &mut Window, cx: &mut App) -> Entity<Live<Earth>> {
     let direct = move |beat: Beat, _: &mut Window, cx: &mut App| {
         let part = |since: f32, takes: f32| if beat.moves { (since / takes).min(1.) } else { 1. };
-        let arrived = settle(part(beat.shown_for, ARRIVE));
+        let arrived = comes_to_rest(part(beat.shown_for, ARRIVE));
         let down = down.0.get().map_or(0., |then| ease(part(then.elapsed().as_secs_f32(), DOWN)));
         let Place { latitude, longitude } = home_place(cx).unwrap_or_else(Place::of_this_computer);
         let seen = Seen {
@@ -183,6 +182,11 @@ fn still() -> Option<Picture> {
     picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
     let size = picture.dimensions();
     Some(Picture { size, bytes: picture.into_raw(), stride: size.0 * 4 })
+}
+
+/// Fast at first, then gently to a stop.
+fn comes_to_rest(t: f32) -> f32 {
+    1. - (1. - t).powi(4)
 }
 
 /// Slow at both ends, like everything that is heavy.

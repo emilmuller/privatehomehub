@@ -16,7 +16,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, menu, motion::Rise, progress_ring, smooth,
+    ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, menu, motion::Appears, progress_ring, smooth,
 };
 use uuid::Uuid;
 
@@ -277,11 +277,11 @@ impl Suggestions {
                 let waits = paper.proposals.iter().filter(|proposal| proposal.state == ProposalState::Waiting);
                 // With a button for all of them, the others are quieter.
                 let is_only = waits.count() < 2;
-                let cards = paper.proposals.iter().enumerate().map(|(turn, proposal)| {
+                let cards = paper.proposals.iter().map(|proposal| {
                     let id = proposal.id;
                     let card = smooth(SharedString::from(format!("card-{id}")));
                     let card = div().child(card.child(self.proposal(proposal, is_only, cx)));
-                    card.rise(SharedString::from(format!("proposal-{id}")), turn).into_any_element()
+                    card.appears(SharedString::from(format!("proposal-{id}"))).into_any_element()
                 });
                 let cards: Vec<_> = cards.collect();
                 div().flex().flex_col().gap(px(8.)).children(cards).into_any_element()
