@@ -322,6 +322,7 @@ impl Wiki {
     /// Takes a source out of this wiki, with what rests on it. If it was kept elsewhere too, it stays there.
     pub async fn forget(&self, source: Uuid) -> Result<()> {
         self.take_away(source).await?;
+        self.let_go_in_tables(source).await?;
         let whose = if let Audience::Own(whose) = self.audience { Some(whose) } else { None };
         self.all.no_longer_kept(source, whose).await
     }
@@ -376,9 +377,11 @@ impl Wiki {
              join lines l on l.id = s.line and l.gone_in is null join pages p on p.id = l.page and p.gone_at is null
              where s.source = any($1) order by p.name",
         )
-        .bind(ids)
+        .bind(&ids)
         .fetch_all(&self.pool)
         .await?;
+        let tables = self.tables_resting_on(&ids).await?;
+        let on: Vec<(Uuid, String)> = on.into_iter().chain(tables).collect();
         let pages = |id: Uuid| on.iter().filter(|(of, _)| *of == id).map(|(_, name)| name.clone()).collect();
         Ok(memos
             .into_iter()
@@ -437,13 +440,15 @@ impl Wiki {
             self.forget(source).await?;
         }
         // Nobody can look at these, and nothing rests on them.
-        sqlx::query(
-            "delete from sources s where kind <> 'memo' and added_at < now() - interval '1 day'
+        let unused = "kind <> 'memo' and added_at < now() - interval '1 day'
                  and not exists (select from line_sources where source = s.id)
-                 and not exists (select from questions where source = s.id)",
-        )
-        .execute(&self.pool)
-        .await?;
+                 and not exists (select from questions where source = s.id)";
+        let query = sqlx::AssertSqlSafe(format!("select id from sources s where {unused}"));
+        let mut without_lines: Vec<Uuid> = sqlx::query_scalar(query).fetch_all(&self.pool).await?;
+        let in_tables = self.tables_resting_on(&without_lines).await?;
+        without_lines.retain(|id| !in_tables.iter().any(|(source, _)| source == id));
+        let query = sqlx::AssertSqlSafe(format!("delete from sources s where id = any($1) and {unused}"));
+        sqlx::query(query).bind(without_lines).execute(&self.pool).await?;
         Ok(())
     }
 

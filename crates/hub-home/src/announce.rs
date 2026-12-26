@@ -7,7 +7,7 @@ use hub_live::{Live, Rows, To};
 use sqlx::{PgConnection, PgPool, postgres::PgListener};
 use uuid::Uuid;
 
-use crate::{Result, changes, guests, restore::Gate, undo};
+use crate::{Result, changes, guests, origins, restore::Gate, undo};
 
 /// Says which tables changed, and the other one which rows.
 const TABLES: &str = "hub";
@@ -156,7 +156,7 @@ const LISTEN_IN: &str = "
 
 /// Makes every table say when it changes. Call it again after new tables were made.
 pub(crate) async fn give_voice(connection: &mut PgConnection) -> Result<()> {
-    for functions in [TELL, undo::FUNCTIONS, changes::FUNCTIONS, guests::HOUSE_RULES] {
+    for functions in [TELL, undo::FUNCTIONS, changes::FUNCTIONS, origins::FUNCTIONS, guests::HOUSE_RULES] {
         // A hub that is newer than its database may have others.
         let bodies: Vec<_> = functions.split("$$").skip(1).step_by(2).collect();
         let same: i64 = sqlx::query_scalar(

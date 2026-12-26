@@ -28,6 +28,7 @@ use crate::{
     chat::Chat,
     clock,
     computers::Computers,
+    filing,
     groups::{Group, Groups},
     handling, happenings, initiative, minutes,
     own::Own,
@@ -192,6 +193,7 @@ impl Account {
             tokio::spawn(standing::run(account.clone())),
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
+            tokio::spawn(filing::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
             tokio::spawn(served::run(account.clone(), news_of_connectors)),
         ]);
@@ -512,6 +514,11 @@ impl Account {
     /// Who does this kind of work outside of a conversation.
     pub async fn line_for(&self, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
         Ok(self.hub.settings.line(what, &self.wishes().await?))
+    }
+
+    /// The same if it has to be this model, or one that may step in for it.
+    pub fn line_of(&self, what: AiUse, model: String) -> Vec<Candidate> {
+        self.hub.settings.line(what, &Wishes { model: Some(model), ..self.without_wishes() })
     }
 
     pub fn work_of(&self, talk: &Conversation) -> AiUse {

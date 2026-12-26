@@ -14,6 +14,7 @@ use crate::{
     check::{Doubt, Ground, doubt, proven},
     data::has_data,
     edit::{Draft, MOST_LINES, NewLine, Why},
+    filing::repeats,
     instructions,
     overtaken::Since,
     page::{Cited, Cover, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
@@ -156,7 +157,7 @@ pub(crate) struct Known {
     pub source: Source,
     /// The wiki has it already. If it is gone by the time somebody writes, it must not come back.
     pub is_there: bool,
-    says: String,
+    pub says: String,
     version: Option<i64>,
 }
 
@@ -197,6 +198,15 @@ impl Wiki {
                 write.folder = Some(instructions::FOLDER.into());
             }
         }
+        let mut notes = Vec::new();
+        if let Some((page, before)) = write.page.zip(before.as_ref())
+            && write.for_whom.is_none()
+            && write.folder.as_deref().is_some_and(|folder| known_as(folder) != known_as(&before.folder))
+            && self.put_by_hand().await?.contains(&page)
+        {
+            write.folder = None;
+            notes.push("It stays in the folder that it is in, because someone put it there.".into());
+        }
         let known = self.look_up(&write, sight).await?;
         let new = write.steps.iter().filter_map(|step| match step {
             Step::Add { text, .. } | Step::Replace { text, .. } => Some(text.as_str()),
@@ -206,8 +216,8 @@ impl Wiki {
         if let Err(WikiError::Refused(why)) = self.can_show(&new.collect::<Vec<_>>(), write.for_whom.is_some()).await {
             wrong.push(why);
         }
-        if write.needs_folder && write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
-            wrong.push(self.which_folder(sight).await?);
+        if write.needs_folder && write.page.is_none() {
+            wrong.extend(self.which_folder(&write, sight).await?);
         }
         let mut draft = match write.page {
             Some(page) => Draft::of(&self.pool, page).await?,
@@ -233,7 +243,7 @@ impl Wiki {
             known,
             sources: HashMap::new(),
             behind: HashMap::new(),
-            notes: Vec::new(),
+            notes,
             wrong,
         };
         pen.hold(&mut draft).await?;
@@ -303,19 +313,24 @@ impl Wiki {
         Ok(folders.filter(|folder| !folder.is_empty()).collect())
     }
 
-    async fn which_folder(&self, sight: Sight) -> Result<String> {
+    /// What is wrong with the folder of a new page. One that is called like the page says nothing, unless others are in it.
+    async fn which_folder(&self, write: &Write, sight: Sight) -> Result<Option<String>> {
+        const WIDE: &str = "take a name that fits more pages to come, such as People, House or Trips";
+        let folder = write.folder.as_deref().unwrap_or_default();
         let folders = self.folders(sight).await?;
-        Ok(match folders.is_empty() {
-            true => {
-                "A new page needs a folder. There are none yet, so take a name that fits more pages to come, such as \
-                     People, House or Trips"
-                    .into()
-            }
+        let is_there = folders.iter().any(|there| known_as(there) == known_as(folder));
+        let repeats = !is_there && write.name.as_deref().is_some_and(|name| repeats(folder, name));
+        if !folder.is_empty() && !repeats {
+            return Ok(None);
+        }
+        let which = if repeats { "The folder is called like the page" } else { "A new page needs a folder" };
+        Ok(Some(match folders.is_empty() {
+            true => format!("{which}. There are none yet, so {WIDE}"),
             false => {
                 let folders = folders.into_iter().collect::<Vec<_>>().join(", ");
-                format!("A new page needs a folder. There are {folders}")
+                format!("{which}. There are {folders}. If none of them fits, {WIDE}")
             }
-        })
+        }))
     }
 
     /// Everything that the lines are to rest on, as far as it can be seen from here, or why it cannot be.

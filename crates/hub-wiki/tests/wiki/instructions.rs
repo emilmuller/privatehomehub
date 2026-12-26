@@ -20,8 +20,8 @@ struct Mail;
 
 impl Topics for Mail {
     fn topics(&self, user: Uuid, _: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<WikiTopic>>> {
-        let all = WikiTopic { applies_to: Topic::mail().into(), name: "Mail".into() };
-        let own = WikiTopic { applies_to: account(), name: "Mail to emil@example.org".into() };
+        let all = WikiTopic { applies_to: Topic::mail().into(), name: "Mail".into(), audience: Private };
+        let own = WikiTopic { name: "Mail to emil@example.org".into(), applies_to: account(), ..all.clone() };
         Box::pin(async move { Ok(if user == EMIL { vec![all, own] } else { vec![all] }) })
     }
 }
@@ -37,6 +37,10 @@ fn all_about_mail() -> Vec<AppliesTo> {
 
 fn asked(told: &[Told]) -> Vec<(&str, &str)> {
     told.iter().map(|told| (told.card.name.as_str(), told.asked.trim_end())).collect()
+}
+
+fn asked_of(told: &[Told]) -> Vec<(String, String)> {
+    asked(told).into_iter().map(|(name, words)| (name.to_owned(), words.to_owned())).collect()
 }
 
 fn page_for(applies_to: AppliesTo, name: &str, steps: Vec<Step>) -> Write {
@@ -263,12 +267,32 @@ async fn there_is_one_page_for_each_topic() {
     assert!(matches!(mine.page_about(&mail, Sight::All).await, Err(WikiError::NotFound)));
     mine.withdraw(&emil, all[0]).await.unwrap_err();
     mine.go_back(&emil, all[0].page, 3).await.unwrap();
+    let told = async || asked_of(&mine.instructions(std::slice::from_ref(&mail), Sight::All).await.unwrap());
+    let before = told().await;
+    assert_eq!((before.len(), before[0].0.as_str()), (1, "Mail (instructions)"));
     mine.drop_topic(&Topic::mail()).await.unwrap();
-    assert!(mine.instructions(&[mail], Sight::All).await.unwrap().is_empty());
+    assert_eq!(told().await, []);
     assert_eq!(
         mine.history(all[0].page, 1, Sight::All).await.unwrap()[0].why,
         "There is nothing left that it applies to"
     );
+
+    // It comes back with what it is about, and is called what that is called.
+    mine.restore_topic(&emil, &Topic::mail()).await.unwrap();
+    mine.restore_topic(&emil, &Topic::mail()).await.unwrap();
+    assert_eq!(told().await, before);
+    mine.rename_topic(&emil, &Topic::mail(), "Mail (instructions)", "Post [new]").await.unwrap();
+    mine.rename_topic(&emil, &Topic::mail(), "Mail", "Letters").await.unwrap();
+    assert_eq!(told().await, [("Post new".to_owned(), before[0].1.clone())]);
+    // Somebody who takes it away does not want it back.
+    mine.remove_page(&emil, all[0].page).await.unwrap();
+    mine.restore_topic(&emil, &Topic::mail()).await.unwrap();
+    assert_eq!(told().await, []);
+
+    // A longer text keeps its lines.
+    mine.instruct_at_length(&emil, &mail, "# Tone\nBe short.\n\n- No emojis\n- No greetings").await.unwrap();
+    let words = "# Tone\nBe short.\n\n- No emojis\n- No greetings".to_owned();
+    assert_eq!(told().await, [("Mail (instructions)".to_owned(), words)]);
     // Everybody at home can say what the AI should do for all of them.
     let home = kit.wikis.home();
     home.instruct(&anna(), &AppliesTo::Everything, "Speak Norwegian").await.unwrap();

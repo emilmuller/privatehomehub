@@ -1,9 +1,10 @@
 //! The tables of the databases, as the wiki shows them.
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Audience;
+use crate::{Audience, Person, wiki::WikiSource};
 
 /// A table without its rows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +23,15 @@ pub struct TableCard {
     /// The page of the wiki that says how to use it.
     #[serde(default)]
     pub page: Option<Uuid>,
+}
+
+impl TableCard {
+    /// What people read instead of the name of a table or a column: `next_service` is “Next service”.
+    pub fn title_of(name: &str) -> String {
+        let words = name.replace('_', " ");
+        let mut letters = words.trim().chars();
+        letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+    }
 }
 
 /// A part of a table, with everything that somebody needs to change it.
@@ -93,6 +103,26 @@ impl TableCell {
     pub fn reads(&self) -> &str {
         self.reads.as_deref().or(self.is.as_deref()).unwrap_or_default()
     }
+}
+
+/// Where some values of a row are from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowOrigin {
+    /// The columns with these values, as people read them. Empty if it is all of the row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
+    /// What says so. Nothing if nobody has named anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<WikiSource>,
+    /// The words there that say it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub quote: String,
+    /// Who wrote it into the table, or for whom the assistant did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Person>,
+    #[serde(default)]
+    pub by_assistant: bool,
+    pub at: Timestamp,
 }
 
 /// Which rows of a table somebody wants to see.
