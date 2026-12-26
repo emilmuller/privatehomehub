@@ -39,6 +39,12 @@ pub fn file_name(name: &str) -> String {
     if is_device(name) { format!("_{name}") } else { name.into() }
 }
 
+/// The same for a name that has to be there.
+pub fn safe_name(name: &str) -> String {
+    let name = file_name(name);
+    if name.is_empty() { "File".into() } else { name }
+}
+
 /// Whether Windows takes a file with this name for a device, which it does whatever comes after a dot.
 pub fn is_device(name: &str) -> bool {
     let first = name.split('.').next().unwrap_or_default().trim_end().to_lowercase();
@@ -134,5 +140,12 @@ mod tests {
     fn names_are_tidied() {
         assert_eq!(clean_name("  Emil \n Müller "), Ok("Emil Müller".into()));
         assert_eq!(clean_name(" \t "), Err(NameError::NameLength));
+    }
+
+    #[test]
+    fn names_lead_nowhere() {
+        assert_eq!(safe_name("../../etc/passwd"), "_.._etc_passwd");
+        assert_eq!(safe_name("note.txt:hidden"), "note.txt_hidden");
+        assert_eq!(safe_name(".."), "File");
     }
 }

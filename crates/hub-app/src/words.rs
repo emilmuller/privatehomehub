@@ -4,7 +4,7 @@ use gpui_kit::SharedString;
 use hub_client::Error;
 use hub_ui::region;
 pub use hub_words::{
-    and, capital, count, day_name, dollars, due, length, listed, many, playback_time, shortened, size,
+    and, capital, count, day_name, dollars, due, length, listed, listed_in_short, many, playback_time, shortened, size,
 };
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 

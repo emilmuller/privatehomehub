@@ -12,10 +12,10 @@ use hub_ui::{
     motion::{Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
     on_photo, page_bounds,
 };
-use hub_views::files::{order, places::Where, things};
+use hub_views::files::{deeds::Deed, order, places::Where, things};
 use uuid::Uuid;
 
-use super::{Explorer, as_photo, deeds::Deed, habits::View, pages::Pages};
+use super::{Explorer, as_photo, habits::View, pages::Pages};
 use crate::{
     cover::{between, whole},
     text::Reader,

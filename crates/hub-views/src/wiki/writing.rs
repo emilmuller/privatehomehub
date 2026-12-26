@@ -213,7 +213,7 @@ mod tests {
         assert_eq!((tent.words.as_str(), tent.sources.as_slice()), ("Tent", &page.sources[1..]));
         tent.sources.push(source(3));
         let saved = tent.done(&page, " A red\ntent ").unwrap();
-        assert_eq!(saved.text, "## To do\n- [ ] A red tent [^2] [^3]\n- [X] Map [^1]\n");
+        assert_eq!(saved.text, "## To do\n- [ ] A red tent [^2][^3]\n- [X] Map [^1]\n");
         assert_eq!(saved.sources, [1, 2, 3].map(Uuid::from_u128));
         assert_eq!(tent.done(&page, "").unwrap().text, "## To do\n- [X] Map [^1]\n");
         // A new one goes on with the list, unless somebody writes another sign.

@@ -11,6 +11,7 @@ base64.workspace = true
 emojis.workspace = true
 encoding_rs.workspace = true
 hub-dates.workspace = true
+hub-map.workspace = true
 hub-messenger.workspace = true
 hub-protocol.workspace = true
 hub-words.workspace = true

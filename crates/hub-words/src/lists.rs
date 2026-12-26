@@ -3,6 +3,16 @@ pub fn listed(names: impl IntoIterator<Item: AsRef<str>>) -> String {
     and(names).unwrap_or_default()
 }
 
+/// The same for many: `Alice, Bob and 4 others`.
+pub fn listed_in_short(names: &[impl AsRef<str>]) -> String {
+    match names {
+        [first, second, others @ ..] if names.len() > 4 => {
+            format!("{}, {} and {} others", first.as_ref(), second.as_ref(), others.len())
+        }
+        _ => listed(names),
+    }
+}
+
 /// The same for where nobody is said in another way.
 pub fn and(names: impl IntoIterator<Item: AsRef<str>>) -> Option<String> {
     let names: Vec<_> = names.into_iter().collect();
@@ -39,6 +49,10 @@ mod tests {
         assert_eq!(listed(&["Alice".to_owned(), "Bob".to_owned()]), "Alice and Bob");
         assert_eq!(listed(["Alice"].iter()), "Alice");
         assert_eq!(listed([""; 0]), "");
+        let names = ["Alice", "Bob", "Leo", "Emma", "Rose"];
+        assert_eq!(listed_in_short(&names[..2]), "Alice and Bob");
+        assert_eq!(listed_in_short(&names[..4]), "Alice, Bob, Leo and Emma");
+        assert_eq!(listed_in_short(&names), "Alice, Bob and 3 others");
     }
 
     #[test]

@@ -20,6 +20,7 @@ use hub_ui::{
 };
 use hub_views::files::{
     date_of,
+    deeds::Deed,
     order::{self, Column},
     places::Where,
     things,
@@ -28,7 +29,7 @@ use uuid::Uuid;
 
 use super::{
     Explorer, as_photo,
-    deeds::{Deed, is_cut},
+    deeds::{is_cut, picked},
     grid::Grid,
     habits::{Look, View},
     icon_of,
@@ -710,7 +711,7 @@ impl Explorer {
             let after = deeds.iter().take_while(|deed| opens.contains(deed)).count();
             deeds.insert(after, Deed::Preview);
         }
-        let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked()).collect();
+        let options: Vec<Picked> = deeds.iter().map(|deed| picked(*deed)).collect();
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.act(deeds[index], &files, window, cx));

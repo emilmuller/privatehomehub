@@ -15,12 +15,10 @@ use hub_app::{
 };
 use hub_calendar_ui::Tint;
 use hub_client::{
-    Error, Session,
+    Error, EventsThere, Session,
     protocol::{
-        Audience, ChangePlace, FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace,
-        SavedPlace, ShownIn,
-        calendar::{AgendaRequest, Occurrence},
-        colors::BLUE,
+        Audience, ChangePlace, FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace, SavedPlace, ShownIn,
+        calendar::Occurrence, colors::BLUE,
     },
 };
 use hub_files_ui::{Pictures, show_photos};
@@ -31,7 +29,7 @@ use hub_ui::{
     ActiveStyle, AfterClick, AskName, Icon, IconChoice, IconChosen, ListKey, ListKeys, Rows, Toolbar, close_list,
     screen_behind, with_list,
 };
-use jiff::{ToSpan, ZonedDateTime};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -42,8 +40,6 @@ use crate::{
 
 /// Somebody who stops typing for this long wants to see what there is. The hub answers without asking anybody.
 const PAUSE: Duration = Duration::from_millis(140);
-/// How many days ahead events are on the map.
-const AHEAD: i32 = 30;
 /// In pixels. Photos closer to each other than this are one group.
 const APART: f64 = 74.;
 
@@ -67,13 +63,6 @@ impl Shown {
     pub fn spot(&self) -> Spot {
         Spot { latitude: self.place.latitude, longitude: self.place.longitude }
     }
-}
-
-/// Events at one place.
-#[derive(Clone)]
-struct There {
-    place: MapPlace,
-    events: Arc<[Occurrence]>,
 }
 
 /// What can be selected in the list.
@@ -106,7 +95,7 @@ pub struct MapPage {
     pub(crate) shown: Option<Shown>,
     looking: Task<()>,
     pub(crate) saved: Loaded<Vec<SavedPlace>>,
-    events: Loaded<Vec<There>>,
+    events: Loaded<Vec<EventsThere>>,
     photos: Vec<PhotosThere>,
     counting: Task<()>,
     pictures: Entity<Pictures>,
@@ -122,80 +111,6 @@ fn mark(sort: &str, what: impl Hash) -> Uuid {
         hasher.finish()
     };
     Uuid::from_u64_pair(number(0), number(1))
-}
-
-fn empty(name: impl Into<String>, spot: Spot) -> MapPlace {
-    MapPlace {
-        name: name.into(),
-        kind: String::new(),
-        address: String::new(),
-        latitude: spot.latitude,
-        longitude: spot.longitude,
-        phone: None,
-        website: None,
-    }
-}
-
-fn of_saved(saved: &SavedPlace) -> MapPlace {
-    let NewPlace { name, address, latitude, longitude, .. } = saved.place.clone();
-    MapPlace { address, ..empty(name, Spot { latitude, longitude }) }
-}
-
-/// Whether somebody who writes these words means the saved place with this name: "the Sports Hall", or "Sports Hall, door 2".
-fn is_meant(name: &str, words: &str) -> bool {
-    let (name, words) = (name.trim().to_lowercase(), words.to_lowercase());
-    let ends = |rest: &str| !rest.ends_with(char::is_alphanumeric);
-    let begins = |rest: &str| !rest.starts_with(char::is_alphanumeric);
-    !name.is_empty() && (words.strip_suffix(&name).is_some_and(ends) || words.strip_prefix(&name).is_some_and(begins))
-}
-
-/// The next events with a location that is on the map. Those at the same place are together.
-async fn events(session: Session, home: Option<Spot>) -> Result<Vec<There>, Error> {
-    let today = ZonedDateTime::now().date();
-    let request = AgendaRequest {
-        from: today,
-        to: today.saturating_add(AHEAD.days()),
-        time_zone: hub_client::time_zone(),
-        calendars: Vec::new(),
-    };
-    let mut all: Vec<(String, Vec<Occurrence>)> = Vec::new();
-    for occurrence in session.agenda(&request).await?.occurrences {
-        let words = occurrence.location.trim();
-        if words.is_empty() {
-            continue;
-        }
-        match all.iter_mut().find(|(other, _)| other.eq_ignore_ascii_case(words)) {
-            // Every Tuesday in the same hall is one place, and nobody wants to read all of them.
-            Some((_, events)) if events.len() < 5 => events.push(occurrence),
-            Some(_) => {}
-            None => all.push((words.to_owned(), vec![occurrence])),
-        }
-    }
-    all.truncate(60);
-    let saved = session.saved_places().await?;
-    let known = |words: &str| {
-        let saved = saved.iter().find(|saved| is_meant(&saved.place.name, words))?;
-        let NewPlace { name, address, latitude, longitude, .. } = saved.place.clone();
-        Some(MapPlace { address, ..empty(name, Spot { latitude, longitude }) })
-    };
-    let Some(here) = home else {
-        let there = |(words, events): (String, Vec<_>)| Some(There { place: known(&words)?, events: events.into() });
-        return Ok(all.into_iter().filter_map(there).collect());
-    };
-    let unknown: Vec<String> =
-        all.iter().map(|(words, _)| words.clone()).filter(|words| known(words).is_none()).collect();
-    let found = match unknown.is_empty() {
-        true => Vec::new(),
-        false => {
-            let asked = FindPlaces { places: unknown, latitude: here.latitude, longitude: here.longitude };
-            session.find_places(&asked).await?
-        }
-    };
-    let mut found = found.into_iter();
-    let there = |(words, events): (String, Vec<_>)| {
-        Some(There { place: known(&words).or_else(|| found.next().flatten())?, events: events.into() })
-    };
-    Ok(all.into_iter().filter_map(there).collect())
 }
 
 fn palette(cx: &App) -> &'static Palette {
@@ -330,7 +245,7 @@ impl MapPage {
                 self.show_person(who, cx);
             }
             Wish::Place { name, address, spot } => {
-                let place = MapPlace { address: address.into(), ..empty(name, spot) };
+                let place = MapPlace { address: address.into(), ..MapPlace::new(name, spot.latitude, spot.longitude) };
                 self.show(self.as_shown(place, cx), cx);
             }
             Wish::Search(words) => {
@@ -387,7 +302,8 @@ impl MapPage {
             return;
         }
         let (session, home) = (Account::session(cx), home_spot(cx));
-        let call = online(cx, events(session, home));
+        let (today, home) = (ZonedDateTime::now().date(), home.map(|home| (home.latitude, home.longitude)));
+        let call = online(cx, async move { session.events_on_map(today, home).await });
         cx.spawn(async move |this, cx| {
             let answer = call.await;
             let _ = this.update(cx, |this, cx| {
@@ -567,7 +483,7 @@ impl MapPage {
     pub(crate) fn about_row(&self, row: Row, cx: &App) -> Option<About> {
         let place = match row {
             Row::Person(who) => return Some(About::Person(who)),
-            Row::Saved(id) => of_saved(self.saved.ready()?.iter().find(|saved| saved.id == id)?),
+            Row::Saved(id) => self.saved.ready()?.iter().find(|saved| saved.id == id)?.place.on_map(),
             Row::Found(number) => self.found.as_ref()?.get(number)?.clone(),
         };
         Some(About::Place(Box::new(self.as_shown(place, cx))))
@@ -685,7 +601,10 @@ impl MapPage {
         if id.is_nil() {
             let home = HomeLocation::get(cx)?.clone();
             let spot = Spot { latitude: home.latitude, longitude: home.longitude };
-            return Some(self.as_shown(MapPlace { address: home.address, ..empty("Home", spot) }, cx));
+            return Some(self.as_shown(
+                MapPlace { address: home.address, ..MapPlace::new("Home", spot.latitude, spot.longitude) },
+                cx,
+            ));
         }
         let mut events = self.events.ready()?.iter().enumerate();
         let there = events.find(|(number, _)| mark("event", number) == id)?.1.clone();
@@ -720,14 +639,17 @@ impl MapPage {
 
     fn pick_spot(&mut self, spot: Spot, sight: Option<Sight>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sight) = sight else {
-            let shown = Shown { is_looking: true, ..self.as_shown(empty("Selected location", spot), cx) };
+            let shown = Shown {
+                is_looking: true,
+                ..self.as_shown(MapPlace::new("Selected location", spot.latitude, spot.longitude), cx)
+            };
             self.take(shown, window, cx);
             return self.look(spot, "", cx);
         };
         let (color, at) = (rgb(palette(cx).disc(sight.group)).into(), sight.at.spot());
         let name = if sight.name.is_empty() { sight.kind.to_owned() } else { sight.name.clone() };
         let kind = if sight.name.is_empty() { String::new() } else { sight.kind.to_owned() };
-        let place = MapPlace { kind, ..empty(name, at) };
+        let place = MapPlace { kind, ..MapPlace::new(name, at.latitude, at.longitude) };
         let icon = Icon::Named(sight.icon).into();
         self.take(Shown { icon, color, is_looking: true, ..self.as_shown(place, cx) }, window, cx);
         self.look(at, &sight.name, cx);
@@ -770,7 +692,7 @@ impl MapPage {
 
     /// What happens there soon.
     fn events_at(&self, spot: Spot) -> Arc<[Occurrence]> {
-        let is_there = |there: &&There| {
+        let is_there = |there: &&EventsThere| {
             Spot { latitude: there.place.latitude, longitude: there.place.longitude }.distance(spot) < 3.
         };
         let all = self.events.ready().filter(|_| self.settings.events);
@@ -804,7 +726,7 @@ impl MapPage {
     }
 
     pub(crate) fn choose_saved(&mut self, saved: &SavedPlace, window: &mut Window, cx: &mut Context<Self>) {
-        self.choose(of_saved(saved), window, cx);
+        self.choose(saved.place.on_map(), window, cx);
     }
 
     /// Shows a place that somebody picked.
@@ -882,7 +804,7 @@ impl MapPage {
                         let saved = saved.filter(|place| place.name.to_lowercase().contains(&begin));
                         let saved = saved.map(|NewPlace { name, address, latitude, longitude, .. }| MapPlace {
                             address,
-                            ..empty(name, Spot { latitude, longitude })
+                            ..MapPlace::new(name, latitude, longitude)
                         });
                         found.splice(0..0, saved);
                         this.found = Some(found);
@@ -1080,17 +1002,3 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
 pub const WIDTH: f32 = 320.;
 /// Around everything in it.
 pub const AROUND: Pixels = px(12.);
-
-#[cfg(test)]
-mod tests {
-    use super::is_meant;
-
-    #[test]
-    fn events_are_at_saved_places() {
-        assert!(is_meant("Sports Hall", "the sports hall"));
-        assert!(is_meant("Sports Hall", "Sports Hall, door 2"));
-        assert!(is_meant("Rose's place", "Rose's place"));
-        assert!(!is_meant("Hall", "Shall"));
-        assert!(!is_meant("Bar", "Barcelona"));
-    }
-}

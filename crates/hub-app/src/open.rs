@@ -7,8 +7,10 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Task};
+pub use hub_client::protocol::safe_name;
 use hub_client::{Error, protocol::free_name};
 use hub_ui::is_text;
+pub use hub_words::{can_open, is_program};
 use uuid::Uuid;
 
 use crate::{Account, online};
@@ -31,25 +33,6 @@ pub const LONGEST_TEXT: u64 = 4 << 20;
 pub struct ShowText(pub fn(Uuid, &str, PathBuf, &mut App));
 
 impl Global for ShowText {}
-
-/// Programs, and what makes them run. The system never gets those to open, so that nothing starts with a single click.
-const PROGRAMS: [&str; 24] = [
-    "exe", "com", "bat", "cmd", "msi", "msix", "ps1", "vbs", "js", "jse", "wsf", "hta", "scr", "lnk", "url", "reg",
-    "jar", "cpl", "app", "command", "sh", "desktop", "appimage", "run",
-];
-
-/// Whether the system would run a file with this name instead of showing it.
-pub fn is_program(name: &str) -> bool {
-    // Windows leaves out dots and spaces at the end.
-    let ending = name.trim_end_matches(['.', ' ']).rsplit_once('.').map_or("", |(_, ending)| ending);
-    PROGRAMS.iter().any(|program| ending.eq_ignore_ascii_case(program))
-}
-
-/// Whether a file with this name can be opened. Programs can only be saved, but the app shows the text of those that are
-/// one.
-pub fn can_open(name: &str) -> bool {
-    is_text(name) || !is_program(name)
-}
 
 /// Has a file brought here by `fetch` and opens it. Ask [`can_open`] first.
 pub fn open<F>(
@@ -116,12 +99,6 @@ where
         }
         Ok(there)
     })
-}
-
-/// Names come from other people, so they must not lead anywhere or mean something to the system.
-pub fn safe_name(name: &str) -> String {
-    let name = hub_client::protocol::file_name(name);
-    if name.is_empty() { "File".into() } else { name }
 }
 
 /// A place in a folder for each of these, without writing over anything.
@@ -203,15 +180,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn programs_are_known_by_their_ending() {
-        assert!(is_program("Free game.EXE"));
-        assert!(is_program("invoice.pdf.exe. "));
-        assert!(!is_program("invoice.exe.pdf"));
-        assert!(!is_program("exe"));
-        assert!(can_open("invoice.pdf") && can_open("backup.sh") && !can_open("game.exe") && !can_open("a.sh.lnk"));
-    }
-
-    #[test]
     fn files_with_the_same_name_do_not_replace_each_other() {
         let folder = std::env::temp_dir().join(format!("hub-free-paths-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -220,12 +188,5 @@ mod tests {
         assert_eq!(paths, ["photo (2).jpg", "photo (3).jpg", "README"].map(|name| folder.join(name)));
         assert_eq!(free_path(&folder, "photo.jpg"), paths[0]);
         std::fs::remove_dir_all(&folder).unwrap();
-    }
-
-    #[test]
-    fn names_lead_nowhere() {
-        assert_eq!(safe_name("../../etc/passwd"), "_.._etc_passwd");
-        assert_eq!(safe_name("note.txt:hidden"), "note.txt_hidden");
-        assert_eq!(safe_name(".."), "File");
     }
 }

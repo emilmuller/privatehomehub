@@ -18,13 +18,14 @@ use hub_ui::{
     motion::{Appears, Opener},
     progress_ring, raised, takes_steps, tools_height,
 };
+use hub_views::map::{self, Tag, Wanted};
 use uuid::Uuid;
 
 use crate::{
     Pieces,
     camera::{FARTHEST, Flight, Look},
     cells::{Cell, Cells, HasCells, Naming, palette, place},
-    marker::{self, Looks, Marker, Moving, Tag, Wanted},
+    marker::{self, Looks, Marker, Moving},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -566,7 +567,7 @@ impl MapView {
             let (x, y) = frame.place(place_of(moving));
             // A place does not move for anybody.
             let is_free = moving.marker.is_place();
-            let x = if is_free { x } else { marker::beside(&taken, (x, y, radius)) };
+            let x = if is_free { x } else { map::beside(&taken, (x, y, radius)) };
             if !is_free {
                 taken.push((x, y, radius));
             }
@@ -581,13 +582,13 @@ impl MapView {
         let people = self.markers.iter().filter(|moving| moving.marker.is_somebody()).count();
         let wanted = self.markers.iter().zip(circles).map(|(moving, circle)| {
             let name = match &moving.marker.looks {
-                Looks::Person { words, .. } if !is_small || people > 1 => Some(words.clone()),
-                Looks::Place { name, has_name: true, .. } => Some(name.clone()),
+                Looks::Person { words, .. } if !is_small || people > 1 => Some(&**words),
+                Looks::Place { name, has_name: true, .. } => Some(&**name),
                 _ => None,
             };
             Wanted { circle: *circle, name, must: moving.marker.is_somebody() }
         });
-        marker::tags(&wanted.collect::<Vec<_>>())
+        map::tags(&wanted.collect::<Vec<_>>())
     }
 
     /// Writes the names on the map around everything that lies on it.
@@ -595,7 +596,7 @@ impl MapView {
         // Whoever is on their way gets there before the names do.
         let circles = self.circles(look, Moving::goal);
         let tags = self.tags(&circles);
-        let taken = circles.into_iter().map(marker::room_of).chain(tags.iter().map(Tag::room)).collect();
+        let taken = circles.into_iter().map(map::room_of).chain(tags.iter().map(Tag::room)).collect();
         let (map, arrived) = (self.pieces.read(cx).map(), self.pieces.read(cx).arrived());
         let (letters, size) = (letters(cx), self.size.get());
         let naming = Naming { look, size, scale, map: &map, arrived, letters: &letters, taken };
@@ -657,7 +658,7 @@ impl MapView {
                 .w(px(360.))
                 .flex()
                 .justify_center()
-                .child(marker::label(words, cx));
+                .child(marker::label(words.into(), cx));
             drawn.push(label.into_any_element());
         }
         drawn

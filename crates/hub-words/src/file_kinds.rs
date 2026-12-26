@@ -104,6 +104,24 @@ pub fn is_markdown(name: &str) -> bool {
     ["md", "markdown", "mdown"].contains(&&*ending(name))
 }
 
+/// Programs, and what makes them run. The system never gets those to open, so that nothing starts with a single click.
+const PROGRAMS: [&str; 24] = [
+    "exe", "com", "bat", "cmd", "msi", "msix", "ps1", "vbs", "js", "jse", "wsf", "hta", "scr", "lnk", "url", "reg",
+    "jar", "cpl", "app", "command", "sh", "desktop", "appimage", "run",
+];
+
+/// Whether the system would run a file with this name instead of showing it.
+pub fn is_program(name: &str) -> bool {
+    // Windows leaves out dots and spaces at the end.
+    PROGRAMS.contains(&&*ending(name.trim_end_matches(['.', ' '])))
+}
+
+/// Whether a file with this name can be opened. Programs can only be saved, but the app shows the text of those that are
+/// one.
+pub fn can_open(name: &str) -> bool {
+    is_text(name) || !is_program(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +135,14 @@ mod tests {
             assert!(!is_text(name), "{name}");
         }
         assert!(TEXTS.is_sorted());
+    }
+
+    #[test]
+    fn programs_are_known_by_their_ending() {
+        assert!(is_program("Free game.EXE"));
+        assert!(is_program("invoice.pdf.exe. "));
+        assert!(!is_program("invoice.exe.pdf"));
+        assert!(!is_program("exe"));
+        assert!(can_open("invoice.pdf") && can_open("backup.sh") && !can_open("game.exe") && !can_open("a.sh.lnk"));
     }
 }

@@ -6,16 +6,18 @@
 //!
 //! - [`pages`] lists everything there is to open, and [`home`] what stands on Home. [`screens`] knows where people find
 //!   what programs do.
-//! - [`chat`] turns a chat into lines, and says who reads along and who can't be reached.
+//! - [`chat`] turns a chat into lines, says who reads along and who can't be reached, and what can be done with it.
 //! - [`conversation`] is one with the assistant, with what it did for each answer. [`tasks`] says when it works by itself,
 //!   [`autonomy`] how much it does without being asked, and [`models`] which models are worth choosing and what they cost.
 //! - [`calendar`] puts events into the days of a week or a month, and [`hours`] into one line for a day.
 //! - [`photos`] says what a list of photos is called and which come back on this day, and it crops one. [`wall`] says
 //!   where every photo goes, and [`collage`] fills a frame with a few of them.
-//! - [`files`] knows what kind of thing a file is, sorts files and finds the way to a folder. It also brings together what
-//!   several people did to one text. [`backups`] says whether everything is safe, and what a place for copies costs.
+//! - [`files`] knows what kind of thing a file is, sorts files, finds the way to a folder and says what can be done with
+//!   some of them. It also brings together what several people did to one text. [`backups`] says whether everything is safe, and what a place for copies costs.
 //! - [`wiki`] makes paragraphs, tables and lists of the lines of a page, and [`wiki_sources`] says where they come from.
 //! - [`mail`] says who wrote what, and what becomes of it. [`moments`] offers when it comes back or goes out.
+//! - [`map`] says what is written on a map, where it is written, and which programs know the way. [`locations`] says who
+//!   shares where they are, and for how much longer.
 //! - [`house`] says how devices are, which rooms they are in and what is worth knowing about them.
 //! - [`weather`] says what comes in the next hours, and what is known about a moment.
 //! - [`notes`] says when a note goes and where it hangs, and [`who`] who sees a post and who likes it.
@@ -37,7 +39,9 @@ pub mod home;
 pub mod hours;
 pub mod house;
 pub mod kinds;
+pub mod locations;
 pub mod mail;
+pub mod map;
 pub mod models;
 pub mod moments;
 pub mod notes;

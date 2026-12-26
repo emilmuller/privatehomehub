@@ -13,10 +13,10 @@ use hub_ui::{
     ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, Tools, branches, fold_arrow,
     home_sign, in_order, open_menu, shortcut, side, side_heading, side_item, side_title,
 };
-use hub_views::files::places::Where;
+use hub_views::files::{deeds::Deed, places::Where};
 use uuid::Uuid;
 
-use super::{Explorer, TREE, deeds::Deed, places::icon};
+use super::{Explorer, TREE, places::icon};
 
 const DEEPER: f32 = 14.;
 
