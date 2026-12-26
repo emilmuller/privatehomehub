@@ -1,0 +1,8 @@
+home-program:
+homehub-test-home.exe
+postgres
+
+home-program/postgres:
+bin
+lib
+share
