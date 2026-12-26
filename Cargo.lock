@@ -8041,6 +8041,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "clap",
+ "dta",
  "futures",
  "hub-ai",
  "hub-client",

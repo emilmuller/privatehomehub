@@ -11,6 +11,8 @@ anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
 clap.workspace = true
+# Data of Stata.
+dta.workspace = true
 futures.workspace = true
 hub-ai.workspace = true
 hub-client.workspace = true

@@ -48,6 +48,8 @@ pub enum Set {
     /// Questions whose answer is written in a file, or nowhere.
     Papers,
     HeldOutPapers,
+    /// Questions about files that are too large to be read from beginning to end. There are none to hold out.
+    Large,
     /// Things that people could do in the app themselves.
     Acts,
     HeldOutActs,
@@ -103,6 +105,8 @@ pub enum Place {
     Chat,
     /// The assistant, with papers to look into.
     Papers,
+    /// The assistant, with a file that is too large to read.
+    Large,
     /// The assistant, doing what people do in the app.
     Acts,
     /// The assistant, with photos and files to put in order.
@@ -146,6 +150,7 @@ impl Set {
             Self::HeldOutChats => place == Place::Chat && task.held_out,
             Self::Papers => place == Place::Papers && !task.held_out,
             Self::HeldOutPapers => place == Place::Papers && task.held_out,
+            Self::Large => place == Place::Large,
             Self::Acts => place == Place::Acts && !task.held_out,
             Self::HeldOutActs => place == Place::Acts && task.held_out,
             Self::Library => place == Place::Library && !task.held_out,
