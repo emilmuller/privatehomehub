@@ -12,9 +12,9 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Scrolls, Style, StyledText, cancel, choose::menu_layer, frame::drag_area, glide::glides,
-    ground::ground, smooth::take_to_come, style::Follows, style::wide, window::close_button, window_glass::window_line,
-    window_options,
+    ActiveStyle, Button, Kind, Scrolls, Style, StyledText, Tick, cancel, choose::menu_layer, frame::drag_area,
+    glide::glides, ground::ground, smooth::take_to_come, style::Follows, style::wide, window::close_button,
+    window_glass::window_line, window_options,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -345,7 +345,9 @@ pub struct Sure {
     yes: SharedString,
     no: SharedString,
     stress: Stress,
-    act: Rc<dyn Fn(&mut App)>,
+    /// Whether they do not want to be asked again. None where they always are.
+    never_again: Option<bool>,
+    act: Rc<dyn Fn(bool, &mut App)>,
 }
 
 /// What stands out in a question.
@@ -374,7 +376,23 @@ impl Sure {
         cx: &mut App,
     ) {
         let (title, words, yes, no) = (title.into(), words.into(), yes.into(), no.into());
-        Self { title, words, yes, no, stress: Stress::Yes, act: Rc::new(act) }.open(window, cx);
+        let act = Rc::new(move |_, cx: &mut App| act(cx));
+        Self { title, words, yes, no, stress: Stress::Yes, never_again: None, act }.open(window, cx);
+    }
+
+    /// The same for something that people do again and again, such as a tick each day. They can say that they do not want
+    /// to be asked again, which `act` hears with the answer.
+    pub fn ask_until_told(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        yes: impl Into<SharedString>,
+        act: impl Fn(bool, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (title, words, yes, no) = (title.into(), words.into(), yes.into(), "Cancel".into());
+        let act = Rc::new(act);
+        Self { title, words, yes, no, stress: Stress::Yes, never_again: Some(false), act }.open(window, cx);
     }
 
     /// The same for something that nobody can bring back. `yes` is red, and the other button cancels.
@@ -387,7 +405,8 @@ impl Sure {
         cx: &mut App,
     ) {
         let (title, words, yes, no) = (title.into(), words.into(), yes.into(), "Cancel".into());
-        Self { title, words, yes, no, stress: Stress::Loss, act: Rc::new(act) }.open(window, cx);
+        let act = Rc::new(move |_, cx: &mut App| act(cx));
+        Self { title, words, yes, no, stress: Stress::Loss, never_again: None, act }.open(window, cx);
     }
 
     /// The same for something that is most likely a mistake, so that `no` is what stands out.
@@ -401,16 +420,17 @@ impl Sure {
         cx: &mut App,
     ) {
         let (title, words, yes, no) = (title.into(), words.into(), yes.into(), no.into());
-        Self { title, words, yes, no, stress: Stress::No, act: Rc::new(act) }.open(window, cx);
+        let act = Rc::new(move |_, cx: &mut App| act(cx));
+        Self { title, words, yes, no, stress: Stress::No, never_again: None, act }.open(window, cx);
     }
 }
 
 impl Render for Sure {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let act = self.act.clone();
+        let (act, never_again) = (self.act.clone(), self.never_again);
         let yes = Button::new("yes", self.yes.clone()).on_click(move |_, window, cx| {
             close_dialog(window, cx);
-            act(cx);
+            act(never_again == Some(true), cx);
         });
         let no = Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx));
         let (yes, no) = match self.stress {
@@ -427,6 +447,20 @@ impl Render for Sure {
             .gap(px(6.))
             .child(div().text_strong(&style).child(self.title.clone()))
             .child(div().text_note(&style).child(self.words.clone()))
+            .children(never_again.map(|is_on| {
+                let turn = cx.listener(|this, is_on: &bool, _, cx| {
+                    this.never_again = Some(*is_on);
+                    cx.notify();
+                });
+                let tick = Tick::new("never-again", "Don't ask again", is_on).size(px(18.));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pt(px(8.))
+                    .child(tick.on_change(move |is_on, window, cx| turn(&is_on, window, cx)))
+                    .child(div().text_note(&style).child("Don't ask again"))
+            }))
             .child(div().flex().gap(px(8.)).pt(px(12.)).child(button(no)).child(button(yes)))
     }
 }

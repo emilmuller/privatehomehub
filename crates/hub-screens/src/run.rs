@@ -63,15 +63,13 @@ pub struct Reach<'a> {
     /// Who may know what the program itself says. Those who have it, if it is kept there. An answer in somebody's own
     /// conversation can hold something private although it works with the database of the home.
     pub knows: Audience,
-    /// The versions of elements that may save what the program hands them, because somebody has said yes to it.
-    pub allowed: &'a [Uuid],
 }
 
 impl<'a> Reach<'a> {
     /// What a program gets to that is kept in `own`, the database of this audience.
     pub fn new(audience: Audience, own: &'a Home, family: &'a Home, house: Option<&'a Plugins>) -> Self {
         let family = (audience != Audience::Home).then_some(family);
-        Self { audience, own, family, house, knows: audience, allowed: &[] }
+        Self { audience, own, family, house, knows: audience }
     }
 }
 
@@ -133,6 +131,8 @@ pub struct Result {
     pub said: Option<String>,
     /// The tables that it used, if somebody wanted to know that.
     pub used: BTreeSet<String>,
+    /// Whether something in `looks` asks before it shares anything, see [`hub_protocol::screens::Shares`].
+    pub asks: bool,
 }
 
 /// A program that runs into the limits may be fine, and only the computer was busy.
@@ -240,6 +240,7 @@ pub struct Seen {
     /// What somebody did went well, but showing how things are after it did not. Then nothing is kept of it.
     pub unshown: Option<String>,
     pub used: BTreeSet<String>,
+    pub asks: bool,
 }
 
 impl Task {
@@ -373,6 +374,8 @@ pub(crate) struct Links<'c> {
     is_own_known: bool,
     /// The ids that the program has read where everybody at home could, unless everybody knows all of it anyway.
     pub known_at_home: HashSet<Uuid>,
+    /// The same for what elements have read there.
+    pub seen_at_home: HashSet<Uuid>,
     /// Elements are drawn, which changes nothing.
     drawing: Option<Drawing>,
 }
@@ -403,6 +406,7 @@ impl<'c> Links<'c> {
             orders: vec![],
             is_own_known: reach.audience == Audience::Home && reach.knows != Audience::Home,
             known_at_home: HashSet::new(),
+            seen_at_home: HashSet::new(),
             drawing: None,
         }
     }
@@ -480,6 +484,9 @@ impl<'c> Links<'c> {
         }
         match answer(connection, &query.input).await {
             Ok(rows) => {
+                if !is_own || self.is_own_known {
+                    ids(&rows, &mut self.seen_at_home);
+                }
                 let rows = Value::Array(rows).to_string();
                 drawing.known.insert(asks, rows.clone());
                 Ok(rows)
@@ -602,7 +609,7 @@ async fn serve(
     let added = seen.additions.iter_mut().flatten().map(|(_, look)| look);
     let mut looks: Vec<_> = seen.looks.iter_mut().chain(&mut seen.behind).chain(added).collect();
     let dressed = elements::dress(&mut looks, links, reach, &about, zone, is_trial).await?;
-    seen.doubts = dressed.map_err(Failure::Program)?;
+    (seen.doubts, seen.asks) = dressed.map(|dressed| (dressed.doubts, dressed.asks)).map_err(Failure::Program)?;
     if is_trial {
         let mut waits_for = seen.brings.rules.as_ref().map(|rules| rules.when.clone()).unwrap_or_default();
         for connection in std::iter::once(&mut *links.own).chain(links.family.as_deref_mut()) {

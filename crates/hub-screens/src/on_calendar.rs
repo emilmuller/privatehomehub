@@ -143,7 +143,7 @@ fn provided(dated: Dated, zone: &TimeZone, people: &HashMap<String, Uuid>) -> Pr
 /// Only what runs by itself can be done from outside of the screen.
 fn handle(act: Option<Act>) -> Option<Value> {
     match act? {
-        Act::Run { action, with, confirm: None, of } => {
+        Act::Run { action, with, confirm: None, of, shares: None } => {
             serde_json::to_value(Doing { action, with, values: Default::default(), of }).ok()
         }
         _ => None,

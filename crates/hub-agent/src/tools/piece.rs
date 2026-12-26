@@ -8,7 +8,7 @@ use hub_protocol::{
     ai::ConversationKind,
     screens::{Look, Touch},
 };
-use hub_screens::{Acting, PARTS, Reach, Task, Viewer, outline};
+use hub_screens::{Acting, PARTS, Task, Viewer, outline};
 use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -124,11 +124,11 @@ async fn acting(account: &Account, place: Audience, code: &str) -> Result<Vec<Ac
     Ok(all)
 }
 
-/// Runs a piece for whoever looks at the conversation it is in. In a chat, `by` is the person. `allowed` are the versions
-/// of elements that may save what the piece hands them.
+/// Runs a piece for whoever looks at the conversation it is in, by its call. In a chat, `by` is the person. `allowed` are
+/// the versions of elements that may save what the piece hands them.
 pub async fn touch(
     account: &Account,
-    input: &Value,
+    (call, input): (&str, &Value),
     allowed: &[Uuid],
     touch: Touch,
     by: Option<Uuid>,
@@ -137,7 +137,12 @@ pub async fn touch(
     let broken = |failure: Failure| hub_screens::ScreenError::Broken(failure.0);
     let place = input.place.there(account).await.map_err(broken)?;
     let home = account.space(place).await?.home;
-    let reach = Reach { allowed, ..screen::reach_here(account, place, &home) };
+    let reach = screen::reach_here(account, place, &home);
+    if let Some(element) = touch.always
+        && let Some(words) = hub_screens::sharing(reach, element, &input.title).await?
+    {
+        account.books.allow(&hub_screens::permission(call, element, &words), None).await?;
+    }
     let mut viewer: Viewer = screen::viewer(account).await.map_err(broken)?;
     if let Some(by) = by
         && let Some(person) = account.home.home.person(by).await?
@@ -148,7 +153,14 @@ pub async fn touch(
         viewer.zone = zone;
     }
     let task = touch.act.map_or(Task::Look, Task::Act);
-    Ok(hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?.looks.pop())
+    let mut ran = hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?;
+    if ran.asks
+        && let Some(look) = ran.looks.last_mut()
+    {
+        let keys = account.books.allowed_beginning_with(&hub_screens::permissions_on(call)).await?;
+        look.may_share = allowed.iter().copied().chain(hub_screens::allowed_elements(&keys)).collect();
+    }
+    Ok(ran.looks.pop())
 }
 
 /// What the AI says with a call, which stands above what it shows.

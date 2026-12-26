@@ -2932,23 +2932,36 @@ async fn an_element_brings_its_own_data_and_actions() {
     let press = |run: &Value| Touch { act: Some(serde_json::from_value(run.clone()).unwrap()), ..Touch::default() };
     let look = emil.ai().piece(chat, &shown, &Touch::default()).await.unwrap();
     let act = first_act(&look);
-    assert!(act["confirm"].is_null() && act["with"]["note"] == "Tea", "{act}");
+    assert!(json!(look.may_share) == json!([act["shares"]["element"]]) && act["with"]["note"] == "Tea", "{act}");
     let look = emil.ai().piece(chat, &shown, &press(&act)).await.unwrap();
     assert!(hub_screens::outline(&look).contains("Glasses: Tea") && look.say.as_deref() == Some("Cheers"), "{look:?}");
 
-    // On a private page it saves where everyone sees it. So it says what that would be, unless there is nothing to say.
+    // On a private page it saves where everyone sees it. So somebody has to say yes to what that would be, unless there
+    // is nothing to say.
     let screens = emil.screens().await.unwrap();
     let id = |name: &str| screens.iter().find(|screen| screen.name == name).unwrap().id;
-    let act = first_act(&emil.screen(id("Secrets"), &Touch::default()).await.unwrap());
-    assert_eq!(act["confirm"], "“Water” shares this with everyone at home:\nnote: Medicine");
+    let secrets = emil.screen(id("Secrets"), &Touch::default()).await.unwrap();
+    let act = first_act(&secrets);
+    let what = "“Water” saves this where everyone at home can see it.\n\nNote: Medicine";
+    assert!(act["shares"]["what"] == what && secrets.may_share.is_empty(), "{act}");
     let act = first_act(&emil.screen(id("Mine"), &Touch::default()).await.unwrap());
-    assert!(act["confirm"].is_null(), "{act}");
+    assert!(act["shares"].is_null(), "{act}");
     let look = emil.screen(id("Mine"), &press(&act)).await.unwrap();
     assert!(hub_screens::outline(&look).contains("Glasses: Tea, Emil"), "{look:?}");
 
     // Everybody has the same glasses, wherever the element stands.
     let look = anna.screen(id("Water"), &Touch::default()).await.unwrap();
     assert!(hub_screens::outline(&look).contains("Glasses: Tea, Emil"), "{look:?}");
+    // Once somebody does not want to be asked any more, that stands in the settings, and can be taken back there.
+    let act = first_act(&secrets);
+    let always = serde_json::from_value(act["shares"]["element"].clone()).unwrap();
+    let look = emil.screen(id("Secrets"), &Touch { always: Some(always), ..press(&act) }).await.unwrap();
+    assert_eq!(look.may_share, [always]);
+    let allowed = emil.ai().permissions().await.unwrap().pop().unwrap();
+    assert_eq!(allowed.about, "Share what “Water” saves on “Secrets” with everyone at home");
+    emil.ai().take_permission(&allowed.key).await.unwrap();
+    assert!(emil.screen(id("Secrets"), &Touch::default()).await.unwrap().may_share.is_empty());
+
     // It belongs to the element, and the page has no such action itself.
     let act = json!({ "action": "drink", "with": {} });
     assert!(emil.screen(id("Mine"), &press(&act)).await.is_err());

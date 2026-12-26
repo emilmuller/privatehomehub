@@ -10,9 +10,14 @@
 
 use std::collections::HashSet;
 
-use hub_protocol::{Audience, screens::OfElement};
+use hub_protocol::{
+    Audience,
+    screens::{OfElement, Shares},
+};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 /// Where the signature stands.
 const BY: &str = "__by";
@@ -87,6 +92,7 @@ fn is_element(all: &Map<String, Value>) -> bool {
 /// The element that has drawn something.
 pub struct Drawer<'a> {
     pub is: OfElement,
+    pub version: Uuid,
     /// What people call it.
     pub name: &'a str,
     /// Its own actions.
@@ -95,13 +101,15 @@ pub struct Drawer<'a> {
     pub audience: Audience,
     /// Who may know what it writes. If those are fewer, it was handed something that the others do not know.
     pub knows: Audience,
-    /// That somebody has said yes to what it saves already.
-    pub is_allowed: bool,
+    /// Whether an id is one that everybody at home has anyway.
+    pub is_known: &'a dyn Fn(&Uuid) -> bool,
+    /// Whether something that it has drawn asks before it shares anything.
+    pub asks: bool,
 }
 
 impl Drawer<'_> {
     /// Goes through what the element has drawn after somebody has given it this. The error says what it may not do.
-    pub fn own(&self, drawn: &mut Value, given: &Value, by: &Writer) -> Result<(), String> {
+    pub fn own(&mut self, drawn: &mut Value, given: &Value, by: &Writer) -> Result<(), String> {
         let name = given["attrs"]["name"].as_str().map(|name| (name, by.called(name)));
         let mut handed = Handed { signed: vec![], links: HashSet::new(), name };
         handed.find(given);
@@ -114,10 +122,10 @@ impl Drawer<'_> {
 
     /// Whether it knows more than those may know who see what it saves.
     fn is_foreign(&self) -> bool {
-        self.knows != self.audience && !self.is_allowed
+        self.knows != self.audience
     }
 
-    fn take(&self, value: &mut Value, in_form: bool, handed: &Handed<'_>) -> Result<(), String> {
+    fn take(&mut self, value: &mut Value, in_form: bool, handed: &Handed<'_>) -> Result<(), String> {
         if value.get(BY).is_some() && handed.signed.contains(&&*value) {
             return Ok(());
         }
@@ -157,7 +165,7 @@ impl Drawer<'_> {
     }
 
     /// Something that a press does, which the element did not get from anybody.
-    fn act(&self, act: &str, value: &mut Value, in_form: bool, handed: &Handed<'_>) -> Result<(), String> {
+    fn act(&mut self, act: &str, value: &mut Value, in_form: bool, handed: &Handed<'_>) -> Result<(), String> {
         let what = &mut value[act];
         match act {
             "run" => {
@@ -168,10 +176,8 @@ impl Drawer<'_> {
                          what it was handed, such as press=${{props.press}}"
                     ));
                 }
-                if self.is_foreign() {
-                    let asks = [what["confirm"].as_str().map(str::to_owned), Some(self.question(what, in_form))];
-                    what["confirm"] = asks.into_iter().flatten().collect::<Vec<_>>().join("\n\n").into();
-                }
+                what["shares"] = json!(self.is_foreign().then(|| self.shares(&what["with"], in_form)));
+                self.asks |= self.is_foreign();
                 what["of"] = json!(self.is);
             }
             "set" => {
@@ -196,25 +202,71 @@ impl Drawer<'_> {
     }
 
     /// Says what would be seen by whom.
-    fn question(&self, run: &Value, in_form: bool) -> String {
-        let who = match self.audience {
-            Audience::Home => "everyone at home",
-            Audience::Circle(_) => "everyone in the group",
-            Audience::Private => "you",
+    fn shares(&self, with: &Value, in_form: bool) -> Shares {
+        let who = everyone_in(self.audience);
+        let with = with.as_object().into_iter().flatten();
+        let lines: Vec<_> = with.filter_map(|(name, value)| Some((name, self.said(value)?))).collect();
+        let (yes, title, what) = match (in_form, lines.is_empty()) {
+            (true, true) => ("Share", "Share this with", format!("saves what you enter where {who} can see it")),
+            (true, false) => {
+                ("Share", "Share this with", format!("saves this and what you enter where {who} can see it"))
+            }
+            (false, false) => ("Share", "Share this with", format!("saves this where {who} can see it")),
+            (false, true) => ("Change", "Change this for", format!("changes something that {who} can see")),
         };
-        let plain = |value: &Value| value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-        let with =
-            run["with"].as_object().into_iter().flatten().map(|(name, value)| format!("{name}: {}", plain(value)));
-        let with: Vec<_> = with.collect();
-        let what = match (in_form, with.is_empty()) {
-            (true, true) => "what you entered",
-            (true, false) => "what you entered and this",
-            (false, true) => return format!("“{}” changes something that {who} can see.", self.name),
-            (false, false) => "this",
-        };
-        let end = if with.is_empty() { "." } else { ":\n" };
-        format!("“{}” shares {what} with {who}{end}{}", self.name, with.join("\n"))
+        let mut what = format!("“{}” {what}.", self.name);
+        if !lines.is_empty() {
+            let lines = lines.into_iter().map(|(name, value)| format!("\n{}: {value}", in_words(name)));
+            what.push('\n');
+            what.extend(lines);
+        }
+        Shares { element: self.version, title: format!("{title} {who}?"), what, yes: yes.into() }
     }
+
+    /// What somebody would read there. Nothing if there is nothing to know, such as which of the things at home it is.
+    fn said(&self, value: &Value) -> Option<String> {
+        match value {
+            Value::Null => None,
+            Value::Bool(is_so) => Some(if *is_so { "Yes" } else { "No" }.into()),
+            Value::Array(all) => {
+                let all: Vec<_> = all.iter().filter_map(|one| self.said(one)).collect();
+                (!all.is_empty()).then(|| all.join(", "))
+            }
+            Value::String(text) if text.is_empty() => None,
+            Value::String(text) if text.parse().is_ok_and(|id| (self.is_known)(&id)) => None,
+            Value::String(text) => match text.parse::<Date>() {
+                Ok(day) if text.len() == 10 => Some(day.strftime("%-d %B %Y").to_string()),
+                _ => Some(text.clone()),
+            },
+            Value::Number(_) | Value::Object(_) => Some(value.to_string()),
+        }
+    }
+}
+
+/// Those who see what is kept there, in words.
+pub fn everyone_in(audience: Audience) -> &'static str {
+    match audience {
+        Audience::Home => "everyone at home",
+        Audience::Circle(_) => "everyone in the group",
+        Audience::Private => "only you",
+    }
+}
+
+/// A name from a program the way people would write it: `due_date` and `dueDate` are “Due date”.
+fn in_words(name: &str) -> String {
+    let mut words = String::new();
+    for letter in name.chars() {
+        match letter {
+            '_' => words.push(' '),
+            _ if words.is_empty() => words.extend(letter.to_uppercase()),
+            _ if letter.is_uppercase() => {
+                words.push(' ');
+                words.extend(letter.to_lowercase());
+            }
+            _ => words.push(letter),
+        }
+    }
+    words
 }
 
 /// What an element was given.

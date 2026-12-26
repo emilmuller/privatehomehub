@@ -70,6 +70,7 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         has_changed: seen.has_changed,
         said: seen.said,
         used: seen.used,
+        asks: seen.asks,
     })
 }
 

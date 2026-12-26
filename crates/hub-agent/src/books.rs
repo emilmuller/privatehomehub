@@ -116,7 +116,7 @@ pub struct Extras {
     /// What the person said yes to before it ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<String>,
-    /// The versions of elements that may save what this hands them, see [`hub_screens::Reach::allowed`].
+    /// The versions of elements that may save what this hands them, see [`hub_protocol::screens::Shares`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elements: Vec<Uuid>,
 }
@@ -966,6 +966,14 @@ impl Books {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// The keys of everything that is allowed for good and begins like this.
+    pub async fn allowed_beginning_with(&self, start: &str) -> Result<Vec<String>> {
+        sqlx::query_scalar("select key from permissions where conversation_id is null and starts_with(key, $1)")
+            .bind(start)
+            .fetch_all(&self.pool)
+            .await
     }
 
     // Notifications

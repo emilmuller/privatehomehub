@@ -9,7 +9,8 @@
 //! **Somebody else may have made it.** So it is drawn apart from the program that uses it, in a world of its own. It
 //! only gets what the program hands over, and reads only what everybody who has it may see. It cannot change anything
 //! while it is drawn. What it was handed can be private and only leaves with a press on one of its own actions, and
-//! then the hub first says what would be shared with whom, see [`Drawer`]. `Reach::knows` tells whether that is so.
+//! then somebody first has to say yes to what would be shared with whom, see [`Drawer`]. `Reach::knows` tells whether that
+//! is so.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -30,7 +31,7 @@ use uuid::Uuid;
 
 use crate::{
     Row, ScreenError,
-    handed::{Drawer, Writer, unsign},
+    handed::{Drawer, Writer, everyone_in, unsign},
     run::{Answer, Ask, Failure, Links, Reach, evaluate},
     versions,
 };
@@ -38,6 +39,7 @@ use crate::{
 /// All elements of one look together.
 const LONGEST: Duration = Duration::from_secs(6);
 const TOO_LONG: &str = "It took too long";
+const GONE: &str = "It does not exist any more";
 const MEMORY: usize = 48 * 1024 * 1024;
 const MOST: usize = 600;
 /// An element can use others, and those again.
@@ -130,6 +132,19 @@ fn used_by<'s>(code: &str, all: &'s [Saved]) -> Vec<&'s Saved> {
     used
 }
 
+/// What somebody allows for good when they do not want to be asked again about this version of an element, in words.
+/// `on` is the page or the answer that it is on. Nothing if the element has changed since.
+pub async fn sharing(reach: Reach<'_>, version: Uuid, on: &str) -> Result<Option<String>, ScreenError> {
+    let family = reach.family.map(|family| (Audience::Home, family));
+    for (audience, home) in [(reach.audience, reach.own)].into_iter().chain(family) {
+        if let Some(row) = versions::list(home).await?.into_iter().find(|row| row.id == version) {
+            let who = everyone_in(audience);
+            return Ok(Some(format!("Share what “{}” saves on “{on}” with {who}", row.name)));
+        }
+    }
+    Ok(None)
+}
+
 /// An element with actions of its own that a program uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Acting {
@@ -207,6 +222,14 @@ fn about_for(about: &Value, audience: Audience) -> Value {
     about
 }
 
+/// What there is to say about looks that are ready for the apps.
+#[derive(Default)]
+pub(crate) struct Dressed {
+    pub doubts: Vec<String>,
+    /// Whether something in there asks before it shares anything.
+    pub asks: bool,
+}
+
 /// Turns everything that was designed in these looks into what the apps get. `is_trial` tells the AI what is wrong, instead
 /// of making the best of it for whoever looks.
 pub(crate) async fn dress(
@@ -216,8 +239,9 @@ pub(crate) async fn dress(
     about: &Value,
     zone: &TimeZone,
     is_trial: bool,
-) -> Result<std::result::Result<Vec<String>, String>, Failure> {
+) -> Result<std::result::Result<Dressed, String>, Failure> {
     let program = Writer { copy: String::new(), knows: reach.knows };
+    let mut asks = false;
     let mut known: Option<Vec<Saved>> = None;
     for depth in 0..=DEEPEST {
         let mut places = Vec::new();
@@ -270,16 +294,21 @@ pub(crate) async fn dress(
                 own.insert(name.into(), value.clone());
             }
             let knows = one.map_or(by.knows, |one| knows(&given, &by, one.audience, &links.known_at_home));
-            let is_allowed = one.is_some_and(|one| reach.allowed.contains(&one.row.id));
-            jobs.push(Job { tag, saved: one.cloned(), given, by, copy, state: own.into(), knows, is_allowed });
+            jobs.push(Job { tag, saved: one.cloned(), given, by, copy, state: own.into(), knows });
         }
         let about = about.clone();
         links.begin_drawing();
         let drawn = links.run(move |ask| draw(jobs, &about, ask)).await;
         links.end_drawing().await?;
-        for ((.., place), (tag, given, drawn)) in places.into_iter().zip(drawn?) {
-            *place = match drawn {
-                Ok(inside) => json!({ "tag": "div", "attrs": given_look(&given), "inside": inside }),
+        let is_known = |id: &Uuid| links.known_at_home.contains(id) || links.seen_at_home.contains(id);
+        for ((.., place), (job, drawn)) in places.into_iter().zip(drawn?) {
+            let own = drawn.and_then(|drawn| job.own(drawn, &is_known));
+            let Job { tag, given, .. } = job;
+            *place = match own {
+                Ok((inside, asks_first)) => {
+                    asks |= asks_first;
+                    json!({ "tag": "div", "attrs": given_look(&given), "inside": inside })
+                }
                 Err(problem) if is_trial => return Ok(Err(format!("<{tag}>: {problem}"))),
                 Err(problem) => {
                     tracing::warn!("The element {tag} cannot be drawn: {problem}");
@@ -299,7 +328,7 @@ pub(crate) async fn dress(
             return Ok(Err(problem));
         }
     }
-    Ok(Ok(reader.doubts.into_iter().collect()))
+    Ok(Ok(Dressed { doubts: reader.doubts.into_iter().collect(), asks }))
 }
 
 /// What tells several of the same element apart, also when their order changes.
@@ -358,12 +387,32 @@ struct Job {
     copy: String,
     state: Value,
     knows: Audience,
-    is_allowed: bool,
 }
 
-type Drawn = (String, Value, Result<Value, String>);
+/// What an element has drawn, and the names of its actions.
+type Drawn = (Value, Vec<String>);
 
-fn draw(jobs: Vec<Job>, about: &Value, ask: Ask) -> Vec<Drawn> {
+impl Job {
+    /// Makes sure that everything it has drawn is what it was handed or its own. Also says whether something in there asks
+    /// before it shares anything.
+    fn own(&self, (mut drawn, actions): Drawn, is_known: &dyn Fn(&Uuid) -> bool) -> Result<(Value, bool), String> {
+        let saved = self.saved.as_ref().ok_or(GONE)?;
+        let mut drawer = Drawer {
+            is: OfElement { id: saved.row.screen, copy: self.copy.clone() },
+            version: saved.row.id,
+            name: &saved.row.name,
+            actions: &actions,
+            audience: saved.audience,
+            knows: self.knows,
+            is_known,
+            asks: false,
+        };
+        drawer.own(&mut drawn, &self.given, &self.by)?;
+        Ok((drawn, drawer.asks))
+    }
+}
+
+fn draw(jobs: Vec<Job>, about: &Value, ask: Ask) -> Vec<(Job, Result<Drawn, String>)> {
     let engine = Engine::new(ask);
     let mut worlds: HashMap<Uuid, Result<World, String>> = HashMap::new();
     let one = |job: Job| {
@@ -371,12 +420,13 @@ fn draw(jobs: Vec<Job>, about: &Value, ask: Ask) -> Vec<Drawn> {
             (Ok(engine), Some(saved)) => {
                 let new = || engine.world(&saved.row.code, saved.shelf, &about_for(about, saved.audience));
                 let world = worlds.entry(saved.row.id).or_insert_with(new);
-                world.as_ref().map_err(Clone::clone).and_then(|world| engine.draw(world, &job, saved))
+                let drawn = |world: &World| Ok((engine.draw(world, &job)?, world.actions.clone()));
+                world.as_ref().map_err(Clone::clone).and_then(drawn)
             }
             (Err(error), _) => Err(error.clone()),
-            (_, None) => Err("It does not exist any more".into()),
+            (_, None) => Err(GONE.into()),
         };
-        (job.tag, job.given, drawn)
+        (job, drawn)
     };
     jobs.into_iter().map(one).collect()
 }
@@ -424,23 +474,13 @@ impl Engine {
         if self.started.elapsed() > LONGEST { TOO_LONG.into() } else { error }
     }
 
-    fn draw(&self, world: &World, job: &Job, saved: &Saved) -> Result<Value, String> {
+    fn draw(&self, world: &World, job: &Job) -> Result<Value, String> {
         let (mut attrs, inside) = (job.given["attrs"].clone(), &job.given["inside"]);
         if let Some(attrs) = attrs.as_object_mut() {
             attrs.retain(|name, _| !OF_THE_BOX.contains(&&**name));
         }
         let drawn = self.evaluate(world, &format!("__hub.draw(draw, {attrs}, {inside}, {})", job.state))?;
-        let mut drawn: Value = serde_json::from_str(&drawn).map_err(|error| error.to_string())?;
-        let drawer = Drawer {
-            is: OfElement { id: saved.row.screen, copy: job.copy.clone() },
-            name: &saved.row.name,
-            actions: &world.actions,
-            audience: saved.audience,
-            knows: job.knows,
-            is_allowed: job.is_allowed,
-        };
-        drawer.own(&mut drawn, &job.given, &job.by)?;
-        Ok(drawn)
+        serde_json::from_str(&drawn).map_err(|error| error.to_string())
     }
 }
 
@@ -480,12 +520,12 @@ mod tests {
             by,
             copy: "my-list:7".into(),
             state: json!({ "open": true }),
-            is_allowed: false,
         };
         let about = json!({ "me": { "name": "Emil" }, "today": "2026-12-25", "now": "2026-12-25T12:00:00Z" });
         // Says where somebody asked for something.
         let ask = Ask::answered_by(|place, _| Ok(json!([{ "name": place }]).to_string()));
-        draw(vec![job], &about, ask).remove(0).2
+        let (job, drawn) = draw(vec![job], &about, ask).remove(0);
+        job.own(drawn?, &|id| known.contains(id)).map(|(drawn, _)| drawn)
     }
 
     fn own(code: &str) -> Result<Value, String> {
@@ -524,9 +564,19 @@ mod tests {
         assert_eq!(press("p.press").unwrap(), tick);
         let own = press("act('tick', { id: 1, note: 'Mine' })").unwrap();
         assert_eq!(own["run"]["of"], json!({ "id": PROGRAM, "copy": "my-list:7" }));
-        assert_eq!(own["run"]["confirm"], "“List” shares this with everyone at home:\nid: 1\nnote: Mine");
+        let shares = &own["run"]["shares"];
+        assert_eq!((&shares["title"], &shares["yes"]), (&json!("Share this with everyone at home?"), &json!("Share")));
+        assert_eq!(shares["what"], "“List” saves this where everyone at home can see it.\n\nId: 1\nNote: Mine");
+        // What everybody has anyway only gets in the way of what matters.
+        let own = press(&format!("act('tick', {{ who: '{PROGRAM}', dueDate: '2026-12-26', is_done: true, x: null }})"));
+        let what = &own.unwrap()["run"]["shares"]["what"];
+        let lines = "“List” saves this where everyone at home can see it.\n\nDue date: 26 December 2026\nIs done: Yes";
+        assert_eq!(what, lines);
+        let what = &press(&format!("act('tick', {{ who: '{PROGRAM}' }})")).unwrap()["run"]["shares"]["what"];
+        assert_eq!(what, "“List” changes something that everyone at home can see.");
         let form = press("dialog([field('why')], act('tick'))").unwrap();
-        assert_eq!(form["form"]["done"]["run"]["confirm"], "“List” shares what you entered with everyone at home.");
+        let what = &form["form"]["done"]["run"]["shares"]["what"];
+        assert_eq!(what, "“List” saves what you enter where everyone at home can see it.");
         for fine in ["set({ open: false })", "dialog([field('why')], p.press)", "link(p.page)"] {
             assert_eq!(press(fine).err(), None, "{fine}");
         }
@@ -547,7 +597,7 @@ mod tests {
         let asks = |knows: Audience, attrs: Value| {
             let drawn = drawn(&button("act('tick', p)"), knows, attrs, json!([])).unwrap();
             assert_eq!(drawn[0]["attrs"]["press"]["run"]["action"], "tick");
-            !drawn[0]["attrs"]["press"]["run"]["confirm"].is_null()
+            !drawn[0]["attrs"]["press"]["run"]["shares"].is_null()
         };
         // Everyone at home sees the program as well, or it says nothing, or only which thing at home it is about.
         assert!(!asks(Audience::Home, json!({ "note": "Dinner" })));

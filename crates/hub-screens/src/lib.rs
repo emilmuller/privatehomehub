@@ -8,6 +8,7 @@
 //! make one that shows it what others keep to themselves. A private screen belongs to one person or to a circle, is kept in
 //! their private database and can change only that.
 
+mod allowed;
 mod arrange;
 mod brings;
 mod check;
@@ -28,8 +29,11 @@ mod showing;
 mod things;
 mod versions;
 
+pub use allowed::{
+    Permissions, elements as allowed_elements, key as permission, start as permissions_on, words as about_permission,
+};
 pub use brings::{Brings, Every, Rules};
-pub use elements::{Acting, Element, acting_in, is_element, is_tag, uses};
+pub use elements::{Acting, Element, acting_in, is_element, is_tag, sharing, uses};
 pub use heal::Watch;
 pub use homes::{SeenPage, between_homes};
 pub use hub_design::{is_icon, no_icon};
@@ -42,7 +46,7 @@ pub use versions::{
     Change, Maker, ONLY_ADMINISTRATORS_REPLACE, Row, Version, code_of, furnish, history, list, remove, save, undo,
 };
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use futures::future::try_join_all;
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
@@ -277,6 +281,7 @@ pub struct Screens {
     plugins: Plugins,
     homes: Homes,
     live: Live,
+    permissions: Arc<OnceLock<Arc<dyn Permissions>>>,
 }
 
 /// A screen and where it is kept.
@@ -294,7 +299,35 @@ impl Kept {
 
 impl Screens {
     pub fn new(family: Home, private: PrivateHomes, plugins: Plugins, homes: Homes, live: Live) -> Self {
-        Self { family, private, plugins, homes, live }
+        Self { family, private, plugins, homes, live, permissions: Arc::default() }
+    }
+
+    /// Where it is kept what people allow for good. For when the hub starts.
+    pub fn keep_permissions_in(&self, permissions: Arc<dyn Permissions>) {
+        let _ = self.permissions.set(permissions);
+    }
+
+    /// Which elements may share what this version of a page hands them, because this person does not want to be asked
+    /// again. If nobody knows, they are asked.
+    async fn may_share(&self, asking: Asking, on: &Row) -> Vec<Uuid> {
+        let Some(permissions) = self.permissions.get() else { return vec![] };
+        let start = allowed::start(&on.id.to_string());
+        let keys = permissions.beginning_with(asking.user, asking.person, &start).await;
+        allowed::elements(&keys.unwrap_or_else(|error| {
+            tracing::warn!("Nobody knows what may be shared without asking: {error:#}");
+            vec![]
+        }))
+    }
+
+    async fn always_share(&self, asking: Asking, kept: &Kept, element: Uuid) -> Result<(), ScreenError> {
+        // If the element was changed in the meantime, this is not what they said yes to.
+        let words = elements::sharing(kept.reach(self), element, &kept.row.name).await?;
+        let (Some(words), Some(permissions)) = (words, self.permissions.get()) else { return Ok(()) };
+        let key = allowed::key(&kept.row.id.to_string(), element, &words);
+        if let Err(error) = permissions.allow(asking.user, asking.person, key).await {
+            tracing::warn!("Cannot remember what may be shared without asking: {error:#}");
+        }
+        Ok(())
     }
 
     /// Every database with screens that somebody may see: that of the family, their own and those of their circles.
@@ -349,7 +382,10 @@ impl Screens {
             found => found?,
         };
         let (reach, row) = (kept.reach(self), &kept.row);
-        let Touch { state, act, on, .. } = touch;
+        let Touch { state, act, on, always, .. } = touch;
+        if let Some(element) = always {
+            self.always_share(asking, &kept, element).await?;
+        }
         let on = match on {
             Some(subject) if row.brings().adds.contains(&subject.spot) => match thing(reach, subject).await? {
                 Some(on) => Some(on),
@@ -367,7 +403,11 @@ impl Screens {
                 heal::show(reach, row, &viewer, &state, || Task::Add(on.clone(), Some(doing.clone()))).await?
             }
         };
-        ran.looks.pop().ok_or(ScreenError::NotFound)
+        let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
+        if ran.asks {
+            look.may_share = self.may_share(asking, row).await;
+        }
+        Ok(look)
     }
 
     /// The screens that put something into the calendar, for somebody with this account.
