@@ -3,10 +3,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, Hsla, MouseButton, Pixels, Role, SharedString, Size, Window, div, px,
+    AnyElement, App, Context, ElementId, Entity, Hsla, MouseButton, Pixels, Role, SharedString, Size, Window, div, px,
     relative, size, white,
 };
-use hub_client::protocol::{FaceIn, WallPhoto};
+use hub_client::protocol::{Face, FaceIn, WallPhoto};
 use hub_ui::{
     ActiveStyle, Avatar, Icon, Reachable, StyledText, Travels,
     motion::{mix, spring},
@@ -57,7 +57,7 @@ struct Poster {
 }
 
 impl Poster {
-    fn draw(self, size: Size<Pixels>, window: &mut Window, cx: &mut gpui_kit::App) -> gpui_kit::Div {
+    fn draw(self, size: Size<Pixels>, window: &mut Window, cx: &mut App) -> gpui_kit::Div {
         let style = cx.style();
         let radius = style.metrics.card_radius;
         let (low, high) = COVER;
@@ -87,6 +87,26 @@ impl Poster {
         let whole = Size { width: relative(1.), height: relative(1.) };
         let key = key.unwrap_or_else(|| "poster".into());
         travels(key, whole, move |size, window, cx| self.draw(size, window, cx))
+    }
+}
+
+/// The face of somebody, cut out of a photo, or their picture where there is no photo of them.
+#[derive(IntoElement)]
+pub(super) struct InPhotos {
+    of: Option<(WallPhoto, Option<Face>)>,
+    avatar: Avatar,
+    pictures: Entity<Pictures>,
+}
+
+impl RenderOnce for InPhotos {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let round = px(RING / 2.);
+        let face = match &self.of {
+            Some((of, Some(face))) => portrait(of, *face, round, &self.pictures, window, cx),
+            Some((of, None)) => photo(of, false, round, 1., &self.pictures, window, cx),
+            None => self.avatar.into_any_element(),
+        };
+        div().relative().flex_none().size(px(RING)).child(face)
     }
 }
 
@@ -136,19 +156,12 @@ impl Photos {
     }
 
     /// Somebody as they look in photos.
-    pub(super) fn face(&self, id: Uuid, name: &str, face: Option<FaceIn>, is_at_home: bool, wide: Pixels) -> Travels {
-        let pictures = self.pictures.clone();
-        let of = face.and_then(|it| Some((self.photo(it.file)?.clone(), it.face)));
-        let avatar = Avatar::new(name.to_owned()).of(is_at_home.then_some(id));
-        travels(id, size(wide, wide), move |size, window, cx| {
-            let round = size.width / 2.;
-            let face = match &of {
-                Some((of, Some(face))) => portrait(of, *face, round, &pictures, window, cx),
-                Some((of, None)) => photo(of, false, round, 1., &pictures, window, cx),
-                None => avatar.size(size.width).into_any_element(),
-            };
-            div().relative().size_full().child(face)
-        })
+    pub(super) fn face(&self, id: Uuid, name: &str, face: Option<FaceIn>, is_at_home: bool) -> InPhotos {
+        InPhotos {
+            of: face.and_then(|it| Some((self.photo(it.file)?.clone(), it.face))),
+            avatar: Avatar::new(name.to_owned()).of(is_at_home.then_some(id)).size(px(RING)),
+            pictures: self.pictures.clone(),
+        }
     }
 
     /// Whether there is something at the top that has the name on it.
@@ -212,7 +225,7 @@ impl Photos {
             .items_center()
             .gap(px(22.))
             .px(px(EDGE + 4.))
-            .child(self.face(id, &name, face, contact.is_none(), px(RING)))
+            .child(self.face(id, &name, face, contact.is_none()))
             .child(
                 div()
                     .flex_1()

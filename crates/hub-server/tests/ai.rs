@@ -58,7 +58,7 @@ use hub_client::{
         projects::{NewProject, ProjectChange},
         screens::{Act, Look, Part, Screen, Subject, Touch},
         search::{Find, Found},
-        wiki::NewWikiMemo,
+        wiki::{AppliesTo, NewInstruction, NewWikiMemo, Topic},
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
@@ -1491,6 +1491,40 @@ async fn a_first_message_is_small() {
     let is_same = |(one, other): &(&Value, &Value)| one == other;
     let same = first.messages().iter().zip(next.messages()).take_while(is_same).count();
     assert_eq!(same, 2, "the instructions and the background");
+    hub.running.stop().await.unwrap();
+}
+
+/// Everybody writes what they want into the wiki, and nobody finds a word of what somebody else wants for themselves.
+#[tokio::test]
+async fn it_does_what_people_write_into_the_wiki() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |_| say("Hello")).await;
+    let wants = |of, applies_to, text: &str| NewInstruction { of, applies_to, text: text.into() };
+    let own = wants(Audience::Private, AppliesTo::Everything, "Call me Captain");
+    let line = emil.instruct(&own).await.unwrap();
+    anna.instruct(&wants(Audience::Home, AppliesTo::Everything, "Dinner is at six")).await.unwrap();
+    // Nobody has a mail account, so there is nothing to say about mail.
+    assert!(emil.wiki_topics().await.unwrap().is_empty());
+    let mail = wants(Audience::Private, Topic::mail().into(), "Bills go to the calendar");
+    assert!(emil.instruct(&mail).await.unwrap_err().is_not_found());
+
+    let hello = async |session: &Session| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, "Hello").await.unwrap();
+        until_idle(&ai, id).await;
+        let requests: Vec<Value> = std::mem::take(&mut *model.seen.lock().unwrap());
+        Seen::text(&Seen(requests[0].clone()).messages()[0])
+    };
+    let his = hello(&emil).await;
+    assert!(his.contains("Call me Captain") && his.contains("Dinner is at six"), "{his}");
+    let hers = hello(&anna).await;
+    assert!(!hers.contains("Captain") && hers.contains("Dinner is at six"), "{hers}");
+
+    emil.withdraw_instruction(Audience::Private, line).await.unwrap();
+    assert!(emil.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().is_none());
+    assert!(!hello(&emil).await.contains("Captain"));
     hub.running.stop().await.unwrap();
 }
 
