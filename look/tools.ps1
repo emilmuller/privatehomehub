@@ -1,5 +1,5 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$out = if ($env:LOOK_OUT) { $env:LOOK_OUT } else { "out" }
+$out = if ($env:LOOK_OUT) { $env:LOOK_OUT } else { "$PWD\look\out" }
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading;
 public static class Win {
@@ -27,6 +27,8 @@ public static class Win {
   public static void Glide(int x, int y, int tox, int toy, int steps) { for (int i = 1; i <= steps; i++) { SetCursorPos(x + (tox - x) * i / steps, y + (toy - y) * i / steps); Thread.Sleep(16); } }
   public static void Wheel(int d) { mouse_event(0x800, 0, 0, d, IntPtr.Zero); }
   public static void Keys(params int[] ks) { foreach (int k in ks) keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(50); Array.Reverse(ks); foreach (int k in ks) keybd_event((byte)k, 0, 2, IntPtr.Zero); }
+  public static void Hold(int k) { keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(60); }
+  public static void Let(int k) { keybd_event((byte)k, 0, 2, IntPtr.Zero); Thread.Sleep(60); }
   public static int[] Rect(string title) { int[] found = null;
     EnumWindows((h, l) => { if (found != null || !IsWindowVisible(h)) return true;
       var t = new StringBuilder(200); GetWindowText(h, t, 200); if (t.ToString() != title) return true;
@@ -40,6 +42,14 @@ public static class Win {
   // Out of the way with all windows of a class.
   public static void Hide(string name) { EnumWindows((h, l) => { var c = new StringBuilder(200); GetClassName(h, c, 200);
     if (IsWindowVisible(h) && c.ToString() == name) ShowWindow(h, 11); return true; }, IntPtr.Zero); }
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  // Closes every window of a program that has a title and is on the taskbar, or only the one with this title.
+  public static string CloseAll(int process, string title) { var said = new StringBuilder();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p != process || !IsWindowVisible(h)) return true;
+      var t = new StringBuilder(200); GetWindowText(h, t, 200); if (t.Length == 0 || (title != null && t.ToString() != title)) return true;
+      if ((Long(h, -20).ToInt64() & 0x80) != 0) return true;
+      said.Append(t + "; "); PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero);
+    return said.ToString(); }
   public static string List() {
     var all = new StringBuilder(); var front = GetForegroundWindow();
     EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true;
@@ -57,9 +67,131 @@ function Shot($name, $quality = 82) {
   $e = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | ? { $_.MimeType -eq 'image/jpeg' }
   $p = New-Object System.Drawing.Imaging.EncoderParameters 1
   $p.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]$quality)
-  $b.Save("$PWD\look\$out\$name.jpg", $e, $p); $g.Dispose(); $b.Dispose()
+  $b.Save("$out\$name.jpg", $e, $p); $g.Dispose(); $b.Dispose()
 }
 function Wait($s) { Start-Sleep -Milliseconds ([int]($s * 1000)) }
 # The middle of a window with this title.
 function Middle($title) { $r = [Win]::Rect($title); if (!$r) { "no window $title"; return }; ,@([int]($r[0] + $r[2] / 2), [int]($r[1] + $r[3] / 2)) }
 function Names($what) { "--- $what"; [Win]::List() -split "`n" | % { if ($_ -match '^\s*(\S+)\s+(\d+) (\S+) at (\S+) .*\[(.*?)\] (.*)$') { "$($matches[2]) $($matches[3]) at $($matches[4]) [$($matches[5])] $($matches[6])" } } }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
+Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase @"
+using System; using System.Collections.Generic; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text; using System.Threading; using System.Windows.Automation;
+public static class Bar {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(1, 0, 0, 0, IntPtr.Zero); Thread.Sleep(200); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  struct R { public int l, t, r, b; }
+  public static int[] Field() {
+    var f = FindWindowEx(FindWindow("Shell_TrayWnd", null), IntPtr.Zero, "HomeHubTaskbarField", null);
+    if (f == IntPtr.Zero || !IsWindowVisible(f)) return null;
+    R r; GetWindowRect(f, out r); return new[] { r.l, r.t, r.r, r.b }; }
+  public class One { public string Name, Id; public int L, T, Right, B; public override string ToString() { return L + "-" + Right + " " + Name + " (" + Id + ")"; } }
+  public static List<One> Buttons() {
+    var ask = new CacheRequest(); ask.Add(AutomationElement.BoundingRectangleProperty); ask.Add(AutomationElement.NameProperty); ask.Add(AutomationElement.AutomationIdProperty);
+    var all = new List<One>();
+    using (ask.Activate()) {
+      var bar = AutomationElement.FromHandle(FindWindow("Shell_TrayWnd", null));
+      foreach (AutomationElement e in bar.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))) {
+        var r = e.Cached.BoundingRectangle; if (r.IsEmpty) continue;
+        all.Add(new One { Name = e.Cached.Name, Id = e.Cached.AutomationId, L = (int)r.Left, T = (int)r.Top, Right = (int)r.Right, B = (int)r.Bottom }); } }
+    return all; }
+  // Watches for so many seconds, and says when the field moves, and how long it lies over a button.
+  public static string Watch(double seconds) {
+    var said = new StringBuilder(); var clock = Stopwatch.StartNew(); string last = null; double since = -1, worst = 0; string over = null; int looks = 0;
+    while (clock.Elapsed.TotalSeconds < seconds) {
+      var f = Field(); List<One> all; try { all = Buttons(); } catch (Exception e) { said.AppendLine("cannot look: " + e.Message); Thread.Sleep(50); continue; }
+      looks++; double now = clock.Elapsed.TotalSeconds;
+      string at = f == null ? "hidden" : f[0] + "-" + f[2];
+      int end = 0; One hit = null;
+      foreach (var b in all) { if (f != null && b.L < f[2] && b.Right > f[0]) hit = b; if (f != null && b.Right <= f[0]) end = Math.Max(end, b.Right); }
+      if (at != last) { said.AppendFormat("{0,6:0.00} field {1}, {2} buttons, the one before it ends at {3}\n", now, at, all.Count, end); last = at; }
+      if (hit != null && since < 0) { since = now; over = hit.ToString(); }
+      if (hit == null && since >= 0) { said.AppendFormat("{0,6:0.00} lay over {1} for {2:0.00} s\n", now, over, now - since); worst = Math.Max(worst, now - since); since = -1; }
+      Thread.Sleep(20); }
+    if (since >= 0) { said.AppendFormat("still over {0} after {1:0.00} s\n", over, clock.Elapsed.TotalSeconds - since); worst = Math.Max(worst, clock.Elapsed.TotalSeconds - since); }
+    said.AppendFormat("{0} looks, worst {1:0.00} s\n", looks, worst); return said.ToString(); }
+  // The same, and what the taskbar itself tells whoever listens to it.
+  public static string Listen(double seconds) {
+    var said = new StringBuilder(); var clock = Stopwatch.StartNew(); var bar = AutomationElement.FromHandle(FindWindow("Shell_TrayWnd", null));
+    StructureChangedEventHandler heard = (o, e) => { lock (said) said.AppendFormat("{0,6:0.00} told: {1}\n", clock.Elapsed.TotalSeconds, e.StructureChangeType); };
+    AutomationPropertyChangedEventHandler moved = (o, e) => { lock (said) said.AppendFormat("{0,6:0.00} told: {1} of {2}\n", clock.Elapsed.TotalSeconds, e.Property.ProgrammaticName, ((AutomationElement)o).Current.Name); };
+    Automation.AddStructureChangedEventHandler(bar, TreeScope.Subtree, heard);
+    Automation.AddAutomationPropertyChangedEventHandler(bar, TreeScope.Subtree, moved, AutomationElement.BoundingRectangleProperty, AutomationElement.NameProperty);
+    int count = -1, end = 0; string at = null;
+    while (clock.Elapsed.TotalSeconds < seconds) {
+      var all = Buttons(); var f = Field(); int last = 0; foreach (var b in all) if (b.Id.StartsWith("Window") || b.Id.StartsWith("Appid")) last = Math.Max(last, b.Right);
+      var now = f == null ? "hidden" : f[0] + "-" + f[2];
+      if (all.Count != count || last != end || now != at) { count = all.Count; end = last; at = now; lock (said) said.AppendFormat("{0,6:0.00} {1} buttons, the last ends at {2}, field {3}{4}\n", clock.Elapsed.TotalSeconds, count, end, now, f != null && last > f[0] ? "  <- under it" : ""); }
+      Thread.Sleep(60); }
+    Automation.RemoveAllEventHandlers(); return said.ToString(); }
+  // What stands in menus and in the Start menu.
+  public static bool NotOnBar = false;
+  public static string Find(string words, bool click) {
+    var said = new StringBuilder(); var skip = new[] { "homehub", "powershell", "WindowsTerminal", "conhost", "notepad", "Notepad" };
+    foreach (AutomationElement top in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition)) {
+      try { if (Array.IndexOf(skip, Process.GetProcessById(top.Current.ProcessId).ProcessName) >= 0) continue; } catch { continue; }
+      if (NotOnBar && top.Current.ClassName == "Shell_TrayWnd") continue;
+      AutomationElementCollection all; try { all = top.FindAll(TreeScope.Descendants, Condition.TrueCondition); } catch { continue; }
+      foreach (AutomationElement e in all) { try {
+        var name = e.Current.Name; if (name == null || name.IndexOf(words, StringComparison.OrdinalIgnoreCase) < 0) continue;
+        var r = e.Current.BoundingRectangle; if (r.IsEmpty || e.Current.IsOffscreen) continue;
+        said.AppendFormat("{0} \"{1}\" at {2},{3} {4}x{5} in {6}\n", e.Current.ControlType.ProgrammaticName, name, (int)r.Left, (int)r.Top, (int)r.Width, (int)r.Height, top.Current.ClassName);
+        if (click) { Click((int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2)); return said.ToString(); } } catch { } } }
+    return said.Length == 0 ? "nothing called " + words : said.ToString(); }
+}
+"@
+function Bar { "field: $([Bar]::Field())"; [Bar]::Buttons() | % { "$_" } }
+# The part of the screen with the taskbar.
+function Strip($name) {
+  $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $h = 96
+  $b = New-Object System.Drawing.Bitmap $s.Width, $h
+  $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, $s.Height - $h, 0, 0, (New-Object System.Drawing.Size $s.Width, $h))
+  $b.Save("$out\$name.png"); $g.Dispose(); $b.Dispose()
+}
+
+# The hub that runs, and where it is.
+function Hub { Get-Process homehub -ErrorAction SilentlyContinue | Select-Object -First 1 }
+$programs = "$env:LOCALAPPDATA\Programs\PrivateHomeHub"
+function App { (Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter homehub.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+function CloseHub($title = [NullString]::Value) { "closed: $([Win]::CloseAll((Hub).Id, $title))" }
+$env:HOMEHUB_SIGN_IN = 'alice:123'; $env:HOMEHUB_MARK = 'off'
+
+function Open($what) { Start-Process $app -ArgumentList $what }
+function Button($name) { [Bar]::Buttons() | ? { $_.Name -like "$name*" } | Select-Object -First 1 }
+function ClickButton($name) { $b = Button $name; "button: $b"; if ($b) { [Win]::Click([int](($b.L + $b.Right) / 2), [int](($b.T + $b.B) / 2)) } }
+function RightClickButton($name) { $b = Button $name; "button: $b"; if ($b) { [Win]::Right([int](($b.L + $b.Right) / 2), [int](($b.T + $b.B) / 2)) } }
+function Running { "running: $(@(Get-Process homehub -ErrorAction SilentlyContinue).Count)" }
+
+# The hub's own windows, by what they say to screen readers.
+Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase @"
+using System; using System.Text; using System.Diagnostics; using System.Collections.Generic; using System.Windows.Automation;
+public static class Hub {
+  static IEnumerable<AutomationElement> Windows() {
+    foreach (AutomationElement top in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition)) {
+      string name = ""; try { name = Process.GetProcessById(top.Current.ProcessId).ProcessName; } catch { }
+      if (name == "homehub") yield return top; } }
+  // Everything with these words in its name, in windows with this title.
+  public static string Find(string words, string title, bool all) {
+    var said = new StringBuilder();
+    foreach (var top in Windows()) { string at; try { at = top.Current.Name; } catch { continue; } if (at.IndexOf(title, StringComparison.OrdinalIgnoreCase) < 0) continue;
+      said.AppendLine("[" + at + "]");
+      foreach (AutomationElement e in top.FindAll(TreeScope.Descendants, Condition.TrueCondition)) { try {
+        var name = e.Current.Name ?? ""; if (name.Length == 0 || name.IndexOf(words, StringComparison.OrdinalIgnoreCase) < 0) continue;
+        var r = e.Current.BoundingRectangle; if (r.IsEmpty) continue;
+        said.AppendFormat("{0} \"{1}\" at {2},{3} {4}x{5}\n", e.Current.ControlType.ProgrammaticName.Replace("ControlType.", ""), name.Length > 90 ? name.Substring(0, 90) : name, (int)r.Left, (int)r.Top, (int)r.Width, (int)r.Height); } catch { } } }
+    return said.ToString(); }
+  // The middle of the first one that is called exactly this.
+  public static int[] At(string name, string title) {
+    foreach (var top in Windows()) { string at; try { at = top.Current.Name; } catch { continue; } if (at.IndexOf(title, StringComparison.OrdinalIgnoreCase) < 0) continue;
+      foreach (AutomationElement e in top.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name))) { try {
+        var r = e.Current.BoundingRectangle; if (!r.IsEmpty) return new[] { (int)(r.Left + r.Width / 2), (int)(r.Top + r.Height / 2) }; } catch { } } }
+    return null; }
+}
+"@
+function Says($words = '', $title = '') { [Hub]::Find($words, $title, $true) }
+function Press($name, $title = '') { $p = [Hub]::At($name, $title); if (!$p) { "nothing is called $name"; return }; "press $name at $p"; [Win]::Click($p[0], $p[1]) }
+$env:HOMEHUB_SIGN_IN = 'bob:123'

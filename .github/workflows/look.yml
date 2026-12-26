@@ -24,8 +24,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: false
       - run: .github/get-postgres.sh
+      - run: bash look/build.sh
       - run: bash look/run.sh
