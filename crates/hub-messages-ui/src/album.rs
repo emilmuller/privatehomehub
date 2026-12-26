@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use gpui_kit::{App, Context, Entity, RenderImage, SharedString};
 use hub_app::{
     Account, Thing,
-    words::{at, size},
+    words::{size, when},
 };
 use hub_client::{
     Error, SentFile,
@@ -78,7 +78,7 @@ fn item(chat: &str, sender: Option<&str>, sent: Timestamp, file: &Attachment) ->
             Some(name) => format!("Photo from {}", first_name(name)).into(),
             None => "Photo you sent".into(),
         },
-        detail: format!("{}, {}", at(sent), size(file.size.cast_signed())).into(),
+        detail: format!("{}, {}", when(sent), size(file.size.cast_signed())).into(),
         file: file.name.clone().into(),
         is_paper: false,
         what: file.clone(),

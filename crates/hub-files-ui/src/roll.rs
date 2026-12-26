@@ -57,10 +57,3 @@ impl Roll {
         }
     }
 }
-
-/// Where to go on after the photos have changed: with the same one, or if it is gone with the next one that is left, or
-/// else the one before. `None` if there is none of them any more.
-pub fn go_on(before: &[WallPhoto], index: usize, now: &[WallPhoto]) -> Option<usize> {
-    let find = |photo: &WallPhoto| now.iter().position(|other| other.id == photo.id);
-    before[index..].iter().find_map(find).or_else(|| before[..index].iter().rev().find_map(find))
-}
