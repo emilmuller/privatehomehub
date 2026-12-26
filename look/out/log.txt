@@ -24,3 +24,4 @@
 20:27:39 did 21-request.ps1: 0 after 5 s
 20:57:56 did 22-build.sh: 0 after 1815 s
 20:58:29 did 23-app.ps1: 0 after 27 s
+20:58:38 did 24-delete.ps1: 0 after 7 s
