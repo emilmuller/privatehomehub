@@ -5,6 +5,9 @@
 //!
 //! What the browser remembers lets anybody in who has it. It stays in the books of the person, encrypted with a key of its
 //! own. That key is sealed with a secret from the hub's safe, so the database alone opens nothing.
+//!
+//! Many websites sign people out after a while. The hub remembers how they signed in, except for what only they know, and
+//! does those steps for them the next time, see [`WayIn`]. It begins when they say so and never by itself.
 
 use std::{
     io,
@@ -14,19 +17,29 @@ use std::{
 use anyhow::Context;
 use data_encoding::BASE64;
 use futures::future::BoxFuture;
-use hub_browser::{BrowserError, Keep, Profile};
+use hub_browser::{BrowserError, Keep, Profile, Progress, WayIn};
 use hub_crypto::{locker::Locker, secret::random_bytes};
-use hub_protocol::ai::{AiEvent, Website};
+use hub_protocol::ai::{
+    AiEvent, Answer, ChangeWebsite, Conversation, ConversationKind, SignIn, TheirPart, WaitsFor, Website, WebsiteRight,
+};
 use hub_safe::Safe;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::PgPool;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::account::{Account, lock};
+use crate::{
+    account::{Account, lock},
+    tools,
+};
 
 /// The name of the secret in the safe.
 const SECRET: &str = "browser";
+/// What the steps of a sign-in are sealed for.
+const WAY_IN: &[u8] = b"way in";
+/// Somebody who says that they are done right after the hub has seen it is right.
+const JUST_NOW: i64 = 60;
+const ALL_RIGHTS: [WebsiteRight; 3] = [WebsiteRight::Visit, WebsiteRight::Book, WebsiteRight::Send];
 
 #[derive(Debug, thiserror::Error)]
 pub enum WebsiteError {
@@ -112,11 +125,93 @@ struct Row {
     key: Vec<u8>,
     signed_in_at: Option<SqlTimestamp>,
     used_at: Option<SqlTimestamp>,
+    way_in: Option<Vec<u8>>,
+    reader: Option<String>,
+    /// The keys of what the AI may do there without asking.
+    may: Vec<String>,
+}
+
+/// What a permission for this is called. `site` is the first one of the website.
+pub fn right_key(site: &str, right: WebsiteRight) -> String {
+    let right = match right {
+        WebsiteRight::Visit => "visit",
+        WebsiteRight::Book => "book",
+        WebsiteRight::Send => "send",
+    };
+    format!("{RIGHTS}{site}:{right}")
+}
+
+/// How the names of all permissions for websites begin.
+const RIGHTS: &str = "site:";
+
+/// The same in words. None if it is a permission for something else.
+pub fn about_right(key: &str) -> Option<String> {
+    let (site, right) = key.strip_prefix(RIGHTS)?.rsplit_once(':')?;
+    let site = hub_sites::readable(site);
+    Some(match right {
+        "book" => format!("Book, change and cancel appointments on {site}"),
+        "send" => format!("Send messages and forms on {site}"),
+        _ => format!("Open {site} as you"),
+    })
+}
+
+/// A website that somebody has signed in to, for using it as them.
+pub struct Known {
+    pub id: Uuid,
+    /// Where they signed in.
+    pub address: String,
+    pub profile: Profile,
+    /// How they do that.
+    pub way: Option<WayIn>,
+    /// Which AI reads the pages, if not the usual one.
+    pub reader: Option<String>,
+}
+
+impl Known {
+    /// As people read it, such as `example.com`.
+    pub fn site(&self) -> String {
+        hub_sites::readable(self.name())
+    }
+
+    /// The first one of its sites, which stands for all of them.
+    pub fn name(&self) -> &str {
+        self.profile.sites.first().map(String::as_str).unwrap_or_default()
+    }
+
+    /// What there is to say when they have to sign in again.
+    pub fn sign_in(&self, why: String) -> SignIn {
+        let their_part = match &self.way {
+            None => TheirPart::All,
+            Some(way) if way.asks() => TheirPart::Secrets,
+            Some(_) => TheirPart::Approval,
+        };
+        let through = self.way.as_ref().map(|way| way.through(&self.profile.sites)).unwrap_or_default();
+        SignIn {
+            site: self.site(),
+            address: self.address.clone(),
+            why,
+            is_new: false,
+            through: through.iter().map(|site| hub_sites::readable(site)).collect(),
+            their_part,
+            reader: None,
+            about: String::new(),
+        }
+    }
 }
 
 impl Row {
+    fn permission(&self, right: WebsiteRight) -> String {
+        let key = right_key(self.sites.first().map(String::as_str).unwrap_or_default(), right);
+        // Nobody is asked for this one but where something from outside is the reason.
+        if right == WebsiteRight::Visit { tools::came_in(key) } else { key }
+    }
+
     fn shown(&self) -> Website {
+        let may = |right: &WebsiteRight| self.may.contains(&self.permission(*right));
         Website {
+            knows_way: self.way_in.is_some(),
+            may: ALL_RIGHTS.into_iter().filter(may).collect(),
+            reader: self.reader.clone(),
             id: self.id,
             site: hub_sites::readable(self.sites.first().map(String::as_str).unwrap_or_default()),
             address: self.address.clone(),
@@ -135,17 +230,20 @@ pub fn complete(address: &str) -> Option<String> {
     is_a_place.then(|| url.into())
 }
 
+fn now() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+
 impl Account {
     /// Those that the person has signed in to.
     pub async fn websites(&self) -> sqlx::Result<Vec<Website>> {
-        let rows = "select id, sites, address, key, signed_in_at, used_at from websites
-             where signed_in_at is not null order by sites[1]";
+        let rows = "select *, may_there(sites) as may from websites where signed_in_at is not null order by sites[1]";
         let rows: Vec<Row> = sqlx::query_as(rows).fetch_all(&self.books.pool).await?;
         Ok(rows.iter().map(Row::shown).collect())
     }
 
     async fn website(&self, id: Uuid) -> Result<Row> {
-        let row = "select id, sites, address, key, signed_in_at, used_at from websites where id = $1";
+        let row = "select *, may_there(sites) as may from websites where id = $1";
         let row = sqlx::query_as(row).bind(id).fetch_optional(&self.books.pool).await?;
         row.ok_or(WebsiteError::NotFound)
     }
@@ -158,7 +256,7 @@ impl Account {
     }
 
     async fn website_at(&self, site: &str) -> sqlx::Result<Option<Row>> {
-        let row = "select id, sites, address, key, signed_in_at, used_at from websites
+        let row = "select *, may_there(sites) as may from websites
              where $1 = any(sites) order by sites[1] = $1 desc, created_at limit 1";
         sqlx::query_as(row).bind(site).fetch_optional(&self.books.pool).await
     }
@@ -171,75 +269,212 @@ impl Account {
         Ok(Some(Profile { id: row.id, sites: row.sites.clone(), key, keep }))
     }
 
-    /// The browser in which this person is signed in at an address, if they are.
-    pub async fn signed_in_at(&self, address: &str) -> anyhow::Result<Option<Profile>> {
-        let Some(site) = hub_sites::site(address) else { return Ok(None) };
-        let row = self.website_at(&site).await?.filter(|row| row.signed_in_at.is_some());
-        row.map(|row| self.profile(&row)).transpose().map(Option::flatten)
+    /// What there is to know for using a website as this person. None if its key doesn't open any more.
+    fn known(&self, row: Row) -> anyhow::Result<Option<Known>> {
+        let Some(profile) = self.profile(&row)? else { return Ok(None) };
+        let way = row.way_in.as_ref().and_then(|sealed| {
+            let steps = Locker::new(&profile.key).open(WAY_IN, sealed).ok()?;
+            // From an older hub, perhaps. They only have to do it themselves once more.
+            serde_json::from_slice(&Zeroizing::new(steps)).ok()
+        });
+        Ok(Some(Known { id: row.id, address: row.address, profile, way, reader: row.reader }))
     }
 
-    /// The same for using it right now.
-    pub async fn use_website(&self, address: &str) -> anyhow::Result<Option<Profile>> {
-        let profile = self.signed_in_at(address).await?;
-        if let Some(profile) = &profile {
-            let used = sqlx::query("update websites set used_at = now() where id = $1").bind(profile.id);
-            used.execute(&self.books.pool).await?;
-            self.emit(AiEvent::WebsitesChanged);
+    /// The website on which this person has signed in at an address, if they have.
+    pub async fn signed_in_at(&self, address: &str) -> anyhow::Result<Option<Known>> {
+        let Some(site) = hub_sites::site(address) else { return Ok(None) };
+        let row = self.website_at(&site).await?.filter(|row| row.signed_in_at.is_some());
+        row.map(|row| self.known(row)).transpose().map(Option::flatten)
+    }
+
+    /// Notes that a conversation uses a website as this person now. From then on, the AI that they chose for the website
+    /// goes on with it, see [`Self::chosen_for_websites`].
+    pub async fn use_website(&self, website: &Known, talk: &Conversation) -> anyhow::Result<()> {
+        if let Some(name) = &website.reader {
+            let is_there = self.models().iter().any(|one| one.choice.name == *name);
+            anyhow::ensure!(
+                is_there,
+                "{name}, the AI that was chosen for {}, isn't there any more. Another one can be chosen in Settings > \
+                 Assistant > Websites",
+                website.site()
+            );
         }
-        Ok(profile)
+        // Whoever has asked a helper reads what it has found.
+        let asked_by = talk.parent.filter(|_| talk.kind == ConversationKind::Helper);
+        for conversation in std::iter::once(talk.id).chain(asked_by) {
+            let visit =
+                "insert into website_visits (conversation_id, website_id) values ($1, $2) on conflict do nothing";
+            sqlx::query(visit).bind(conversation).bind(website.id).execute(&self.books.pool).await?;
+        }
+        let used = sqlx::query("update websites set used_at = now() where id = $1").bind(website.id);
+        used.execute(&self.books.pool).await?;
+        self.emit(AiEvent::WebsitesChanged);
+        Ok(())
+    }
+
+    /// The AI that goes on with a conversation because it was chosen for a website that was used there.
+    pub async fn chosen_for_websites(&self, conversation: Uuid) -> sqlx::Result<Option<String>> {
+        let readers = "select w.reader from website_visits v join websites w on w.id = v.website_id
+             where v.conversation_id = $1 and w.reader is not null order by w.sites[1]";
+        let readers: Vec<String> = sqlx::query_scalar(readers).bind(conversation).fetch_all(&self.books.pool).await?;
+        // Whoever wanted one of them to stay at home does not want it anywhere else because of another.
+        let at_home = readers.iter().find(|name| self.is_at_home(name)).cloned();
+        Ok(at_home.or_else(|| readers.into_iter().next()))
+    }
+
+    /// The AI at home that a conversation stays with. Whatever becomes of it, such as something planned for later, stays
+    /// with that one as well.
+    pub async fn stays_with(&self, talk: &Conversation) -> sqlx::Result<Option<String>> {
+        let chosen = self.chosen_for_websites(talk.id).await?.or_else(|| talk.model.clone());
+        Ok(chosen.filter(|name| self.is_at_home(name)))
+    }
+
+    /// The conversations that must not come up in this one, because an AI outside reads it, and another one at home was
+    /// chosen for a website that was used there. If the AI opens one of them on purpose, it is the one at home that goes on.
+    pub async fn stays_out_of(&self, talk: &Conversation) -> sqlx::Result<Vec<Uuid>> {
+        if self.reads_outside(talk, None).await?.is_none() {
+            return Ok(Vec::new());
+        }
+        let at_home = self.models().into_iter().filter(|one| one.choice.at_home).map(|one| one.choice.name);
+        let those = "select distinct v.conversation_id from website_visits v join websites w on w.id = v.website_id
+             where w.reader = any($1)";
+        sqlx::query_scalar(those).bind(at_home.collect::<Vec<_>>()).fetch_all(&self.books.pool).await
+    }
+
+    pub async fn change_website(&self, id: Uuid, change: ChangeWebsite) -> Result<Website> {
+        let row = self.website(id).await?;
+        if let Some(reader) = &change.reader {
+            let reader = Some(reader.as_str()).filter(|name| !name.is_empty());
+            if reader.is_some_and(|name| !self.models().iter().any(|one| one.choice.name == name)) {
+                return Err(WebsiteError::Page("This AI isn't available".into()));
+            }
+            let set = sqlx::query("update websites set reader = $2 where id = $1").bind(row.id).bind(reader);
+            set.execute(&self.books.pool).await?;
+        }
+        if let Some(may) = &change.may {
+            for right in ALL_RIGHTS {
+                let key = row.permission(right);
+                if may.contains(&right) {
+                    self.allow(&key, None).await?;
+                } else {
+                    self.disallow(&key).await?;
+                }
+            }
+        }
+        if change.forget_way {
+            let forget = sqlx::query("update websites set way_in = null where id = $1").bind(id);
+            forget.execute(&self.books.pool).await?;
+        }
+        self.emit(AiEvent::WebsitesChanged);
+        Ok(self.website(id).await?.shown())
     }
 
     /// Opens a page on which the person signs in. It belongs to a conversation with the id of the website, and only they see
-    /// it.
-    pub async fn begin_sign_in(&self, address: &str) -> Result<Website> {
+    /// it. The hub does the steps that it knows and notices when they are in, unless they want to do it all `by_hand`.
+    pub async fn begin_sign_in(self: &Arc<Self>, address: &str, by_hand: bool) -> Result<Website> {
         let address = complete(address).ok_or(WebsiteError::NoAddress)?;
         let site = hub_sites::site(&address).ok_or(WebsiteError::NoAddress)?;
-        let mut row = self.website_at(&site).await?;
-        let mut profile = row.as_ref().map(|row| self.profile(row)).transpose()?.flatten();
-        if profile.is_none() {
-            // Whatever was there can't be opened by anybody any more.
-            if let Some(old) = row {
-                self.forget_website(old.id).await?;
+        let row = self.website_at(&site).await?;
+        let (old, shown) = (row.as_ref().map(|row| row.id), row.as_ref().map(Row::shown));
+        let known = row.map(|row| self.known(row)).transpose()?.flatten();
+        let (website, known) = match shown.zip(known) {
+            Some(known) => known,
+            None => {
+                // Whatever was there can't be opened by anybody any more.
+                if let Some(old) = old {
+                    self.forget_website(old).await?;
+                }
+                let (id, key) = (Uuid::now_v7(), Zeroizing::new(random_bytes::<32>()));
+                let new = "insert into websites (id, sites, address, key) values ($1, array[$2], $3, $4)
+                     returning *, may_there(sites) as may";
+                let sealed = self.hub.seal.locker()?.seal(id.as_bytes(), &*key);
+                let new = sqlx::query_as(new).bind(id).bind(&site).bind(&address).bind(sealed);
+                let new: Row = new.fetch_one(&self.books.pool).await?;
+                (new.shown(), self.known(new)?.ok_or(WebsiteError::NotFound)?)
             }
-            let (id, key) = (Uuid::now_v7(), Zeroizing::new(random_bytes::<32>()));
-            let new = "insert into websites (id, sites, address, key) values ($1, array[$2], $3, $4)
-                 returning id, sites, address, key, signed_in_at, used_at";
-            let sealed = self.hub.seal.locker()?.seal(id.as_bytes(), &*key);
-            let new = sqlx::query_as(new).bind(id).bind(&site).bind(&address).bind(sealed);
-            let new: Row = new.fetch_one(&self.books.pool).await?;
-            profile = self.profile(&new)?;
-            row = Some(new);
-        }
-        let (row, profile) = row.zip(profile).ok_or(WebsiteError::NotFound)?;
-        let tab = self.hub.browsers.kept(row.id, &profile).await?;
-        let mut tab = tab.lock().await;
-        tab.set_private(false);
-        tab.go_to(&address).await?;
-        tab.set_private(true);
-        Ok(Website { address, ..row.shown() })
+        };
+        let browsers = &self.hub.browsers;
+        let mut progress = {
+            let tab = browsers.kept(known.id, &known.profile).await?;
+            let mut tab = tab.lock().await;
+            tab.set_private(false);
+            tab.go_to(&address).await?;
+            tab.set_private(true);
+            tab.view().sign_in()
+        };
+        browsers.lead_in(known.id, known.way, !by_hand).await?;
+        let (account, id) = (self.clone(), known.id);
+        tokio::spawn(async move {
+            while progress.changed().await.is_ok() {
+                if *progress.borrow_and_update() != Progress::Done {
+                    continue;
+                }
+                if let Err(error) = account.end_sign_in(id).await {
+                    tracing::info!("They have to say themselves that they are signed in: {error}");
+                }
+                return;
+            }
+        });
+        Ok(Website { address, ..website })
     }
 
-    /// The person says that they are done, so the AI can use the website as them from now on.
-    pub async fn end_sign_in(&self, id: Uuid) -> Result<Website> {
+    /// They are signed in, so the AI can use the website as them from now on. The hub notices that by itself where it knows
+    /// the way in, and otherwise they say so.
+    pub async fn end_sign_in(self: &Arc<Self>, id: Uuid) -> Result<Website> {
         let row = self.website(id).await?;
         let browsers = &self.hub.browsers;
+        let Some(tab) = browsers.current(id).await else {
+            // They can be a moment later than the hub.
+            let is_done = row.signed_in_at.is_some_and(|at| at.to_jiff().as_second() + JUST_NOW > now());
+            return if is_done { Ok(row.shown()) } else { Err(WebsiteError::Closed) };
+        };
+        let key = self.profile(&row)?.ok_or(WebsiteError::NotFound)?.key;
         let mut sites = row.sites;
-        {
-            let tab = browsers.current(id).await.ok_or(WebsiteError::Closed)?;
+        let way = {
             let mut tab = tab.lock().await;
+            let way = tab.way_in().await;
             tab.set_private(false);
             // Nothing is lost if it can't be found out. Then the AI stops where the other website begins.
             let other = tab.leads_to(&row.address).await;
             let other = other.inspect_err(|error| tracing::info!("Where a website leads isn't known: {error}"));
             sites.extend(other.ok().flatten().filter(|other| !sites.contains(other)));
-        }
+            way
+        };
+        let way = way.as_ref().map(serde_json::to_vec).transpose().context("the way in can't be written")?;
+        let way = way.map(|way| Locker::new(&key).seal(WAY_IN, &Zeroizing::new(way)));
         browsers.close(id).await;
         browsers.note(id).await;
-        let done = "update websites set sites = $2, signed_in_at = now() where id = $1
-             returning id, sites, address, key, signed_in_at, used_at";
-        let done: Option<Row> = sqlx::query_as(done).bind(id).bind(sites).fetch_optional(&self.books.pool).await?;
+        let done = "update websites set sites = $2, signed_in_at = now(), way_in = coalesce($3, way_in) where id = $1
+             returning *, may_there(sites) as may";
+        let done = sqlx::query_as(done).bind(id).bind(&sites).bind(way);
+        let done: Option<Row> = done.fetch_optional(&self.books.pool).await?;
         self.emit(AiEvent::WebsitesChanged);
+        self.answer_sign_ins(&sites, &Answer::AllowOnce).await?;
         Ok(done.ok_or(WebsiteError::NotFound)?.shown())
+    }
+
+    /// The same sign-in is enough for everything that waits for it, so nobody is asked twice.
+    pub async fn answer_sign_ins(self: &Arc<Self>, sites: &[String], answer: &Answer) -> Result<()> {
+        let answer = serde_json::to_value(answer).context("an answer can't be written")?;
+        for call in self.books.waiting_sign_ins(sites).await? {
+            if let Some(conversation) = self.books.answer_call(call, &answer).await? {
+                self.nudge(conversation);
+            }
+        }
+        Ok(())
+    }
+
+    /// The person has said which website a call is about that did not know it.
+    pub async fn sign_in_for(&self, call: Uuid, website: &Website) -> Result<()> {
+        let Some(waits) = self.books.call(call).await?.and_then(|call| call.waits_for) else { return Ok(()) };
+        if let WaitsFor::SignIn(sign_in) = waits
+            && sign_in.site.is_empty()
+        {
+            let (site, address) = (website.site.clone(), website.address.clone());
+            let waits = WaitsFor::SignIn(Box::new(SignIn { site, address, ..*sign_in }));
+            self.books.call_waits(call, &waits).await?;
+        }
+        Ok(())
     }
 
     /// The person has closed the window without signing in. Whatever was there before stays.
@@ -253,19 +488,21 @@ impl Account {
 
     /// Nobody is signed in there any more, and nothing is left of it.
     pub async fn forget_website(&self, id: Uuid) -> Result<()> {
-        let gone = sqlx::query("delete from websites where id = $1").bind(id).execute(&self.books.pool).await?;
+        let gone = sqlx::query_scalar("delete from websites where id = $1 returning sites").bind(id);
+        let gone: Option<Vec<String>> = gone.fetch_optional(&self.books.pool).await?;
         // The browsers of everyone are in one place, so what isn't theirs ends here.
-        if gone.rows_affected() == 0 {
-            return Err(WebsiteError::NotFound);
-        }
+        let sites = gone.ok_or(WebsiteError::NotFound)?;
         self.hub.browsers.forget(id).await;
+        let rights = sqlx::query("delete from permissions where key = any(may_there($1))").bind(sites);
+        rights.execute(&self.books.pool).await?;
+        self.emit(AiEvent::PermissionsChanged);
         self.emit(AiEvent::WebsitesChanged);
         Ok(())
     }
 
     /// Everything that a browser may have left behind when the hub was switched off at a bad moment.
     pub async fn browser_profiles(&self) -> anyhow::Result<Vec<Profile>> {
-        let rows = "select id, sites, address, key, signed_in_at, used_at from websites";
+        let rows = "select *, may_there(sites) as may from websites";
         let rows: Vec<Row> = sqlx::query_as(rows).fetch_all(&self.books.pool).await?;
         let profiles = rows.iter().filter_map(|row| self.profile(row).transpose());
         profiles.collect()
