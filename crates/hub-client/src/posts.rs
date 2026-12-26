@@ -10,6 +10,21 @@ impl Session {
         self.get(&format!("/posts?count={count}")).await
     }
 
+    /// All posts there are, the newest first.
+    pub async fn all_posts(&self) -> Result<Vec<Post>, Error> {
+        const AT_ONCE: u32 = 200;
+        let mut all: Vec<Post> = Vec::new();
+        loop {
+            let before = all.last().map(|post| format!("&before={}", post.id)).unwrap_or_default();
+            let Posts { posts, more, .. } = self.get(&format!("/posts?count={AT_ONCE}{before}")).await?;
+            let is_end = !more || posts.is_empty();
+            all.extend(posts);
+            if is_end {
+                return Ok(all);
+            }
+        }
+    }
+
     pub async fn one_post(&self, id: Uuid) -> Result<Post, Error> {
         self.get(&format!("/posts/{id}")).await
     }

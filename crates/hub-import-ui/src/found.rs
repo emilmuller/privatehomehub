@@ -3,7 +3,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, div, px};
 use hub_app::words;
-use hub_import::{Chat, Choices, Found, Unreadable};
+use hub_client::protocol::Audience;
+use hub_import::{Chat, Choices, Data, Found, Unreadable};
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Rise, row, smooth, switch,
 };
@@ -22,8 +23,8 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
             .flex_col()
             .gap(px(16.))
             .child(Notice::new(Tone::Caution, "Nothing to import").text(
-                "You can import photos, videos, calendar files and exported chats. Check that you selected \
-                           the right files.",
+                "You can import photos, videos, calendar files, exported chats and the export of another hub. \
+                           Check that you selected the right files.",
             ))
             .children(unreadable(&things.unreadable))
             .children(left_out(&things.left_out))
@@ -51,6 +52,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
             )),
         );
     }
+    from_a_hub(found, choices, &mut rows);
     for chat in &things.chats {
         let title = chat.title.clone();
         let is_on = choices.has_chat(chat);
@@ -105,6 +107,10 @@ fn is_nothing(found: &Found, choices: &Choices) -> bool {
     (choices.without_photos || things.photos.is_empty())
         && !things.calendars.iter().any(|calendar| choices.has_calendar(calendar))
         && !things.chats.iter().any(|chat| choices.has_chat(chat))
+        && !things.data.iter().any(|data| !choices.without_data.contains(&data.name))
+        && (choices.without_files || things.files.is_empty())
+        && (choices.without_wiki || things.wiki.is_empty())
+        && (!choices.with_posts || things.posts.is_empty())
 }
 
 type Change = Box<dyn Fn(&mut Choices, bool)>;
@@ -177,6 +183,96 @@ fn photos(found: &Found, choices: &Choices, albums: usize, rows: &mut Rows) {
     rows.all.push(smooth("folders").children(folders).into_any_element());
 }
 
+/// What only an export of another hub has.
+fn from_a_hub(found: &Found, choices: &Choices, rows: &mut Rows) {
+    let things = &found.things;
+    for data in &things.data {
+        let is_on = !choices.without_data.contains(&data.name);
+        let name = data.name.clone();
+        rows.add(
+            if data.audience == Audience::Home { Icon::People } else { Icon::Lock },
+            format!("Lists, contacts and other data: {}", data.name),
+            kinds(data),
+            is_on.then(|| who_sees(data, choices, rows.importer)),
+            Some((is_on, Box::new(move |choices, on| keep_or_leave(&mut choices.without_data, &name, on)))),
+        );
+    }
+    if !things.files.is_empty() {
+        rows.add(
+            Icon::File,
+            words::many(things.files.len(), "other file", "other files"),
+            "In the same folders as before",
+            None,
+            Some((!choices.without_files, Box::new(|choices, on| choices.without_files = !on))),
+        );
+    }
+    let pages: usize = things.wiki.iter().map(|wiki| wiki.count).sum();
+    if pages > 0 {
+        rows.add(
+            Icon::Named("book"),
+            "Wiki",
+            words::many(pages, "page", "pages"),
+            None,
+            Some((!choices.without_wiki, Box::new(|choices, on| choices.without_wiki = !on))),
+        );
+    }
+    let posts: usize = things.posts.iter().map(|posts| posts.count).sum();
+    if posts > 0 {
+        rows.add(
+            Icon::Named("posts"),
+            words::many(posts, "post", "posts"),
+            "Visible to everyone at home",
+            None,
+            Some((choices.with_posts, Box::new(|choices, on| choices.with_posts = on))),
+        );
+    }
+}
+
+/// How many there are of what people know, and how many other things.
+fn kinds(data: &Data) -> String {
+    const KNOWN: [(&str, &str, &str); 7] = [
+        ("contact", "contact", "contacts"),
+        ("event", "event", "events"),
+        ("calendar", "calendar", "calendars"),
+        ("list", "list", "lists"),
+        ("project", "project", "projects"),
+        ("fact", "detail about someone", "details about people"),
+        ("place", "place", "places"),
+    ];
+    let count = |kind: &str| data.kinds.get(kind).copied().unwrap_or_default();
+    let known = KNOWN.iter().filter(|(kind, ..)| count(kind) > 0);
+    let mut parts: Vec<_> = known.map(|(kind, one, more)| words::many(count(kind), one, more)).collect();
+    let is_other = |kind: &str| kind != "person" && !KNOWN.iter().any(|(known, ..)| *known == kind);
+    let others: usize = data.kinds.iter().filter(|(kind, _)| is_other(kind)).map(|(_, count)| count).sum();
+    if others > 0 {
+        parts.push(words::many(others, "other entry", "other entries"));
+    }
+    match parts.as_slice() {
+        [] => "Settings and tables".into(),
+        [one] => one.clone(),
+        [parts @ .., last] => format!("{} and {last}", parts.join(", ")),
+    }
+}
+
+/// Everything is private at first, also what others could see in the other home.
+fn who_sees(data: &Data, choices: &Choices, importer: &Entity<Importer>) -> AnyElement {
+    let is_shared = choices.shared_data.contains(&data.name);
+    let (importer, name) = (importer.clone(), data.name.clone());
+    Choice::new(
+        SharedString::from(format!("who-sees-{name}")),
+        vec![Picked::from("Private".to_owned()), Picked::from("Everyone at home".to_owned())],
+        Some(usize::from(is_shared)),
+    )
+    .width(px(190.))
+    .on_pick(move |index, _, cx| {
+        let name = name.clone();
+        importer.update(cx, |importer, cx| {
+            importer.choose(|choices| keep_or_leave(&mut choices.shared_data, &name, index == 0), cx);
+        });
+    })
+    .into_any_element()
+}
+
 /// Only asks if the export does not say it.
 fn who_am_i(chat: &Chat, choices: &Choices, importer: &Entity<Importer>) -> Option<AnyElement> {
     if chat.me.is_some() || chat.people.is_empty() {
@@ -234,7 +330,8 @@ fn left_out(names: &[String]) -> Option<AnyElement> {
     };
     let title = format!("{} can't be imported here", words::many(names.len(), "file", "files"));
     let text = format!(
-        "{such_as} Only photos, videos, calendars and chats can be imported here. Upload other files under Files."
+        "{such_as} Only photos, videos, calendars, chats and exports of another hub can be imported here. Upload \
+         other files under Files."
     );
     Some(Notice::new(Tone::Info, title).text(text).into_any_element())
 }

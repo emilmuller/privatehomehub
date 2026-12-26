@@ -14,6 +14,7 @@
 mod bundle;
 mod calendars;
 mod guide;
+mod hub;
 mod journal;
 mod photos;
 mod run;
@@ -23,14 +24,16 @@ use std::{collections::HashSet, path::PathBuf};
 
 use hub_client::protocol::{Bytes, History};
 use jiff::{Timestamp, civil::Date, civil::DateTime, tz::TimeZone};
+use uuid::Uuid;
 
 pub use bundle::{Bundle, Entry, Id, Unreadable};
 pub use guide::{GUIDES, Guide};
+pub use hub::{Data, Folder, OtherFile, Several};
 pub use journal::{Unfinished, give_up, unfinished};
 pub use run::{Choices, Count, Import, Outcome, Progress, State};
 
 /// In this order. What one of them takes, the next ones do not see, so the most particular one comes first.
-const READERS: [&dyn Reader; 3] = [&whatsapp::WhatsApp, &calendars::Calendars, &photos::Photos];
+const READERS: [&dyn Reader; 4] = [&hub::Hub, &whatsapp::WhatsApp, &calendars::Calendars, &photos::Photos];
 
 trait Reader: Sync {
     fn read(&self, bundle: &Bundle, hints: &Hints, taken: &mut Taken, things: &mut Things);
@@ -66,6 +69,14 @@ pub struct Things {
     pub photos: Vec<Photo>,
     pub calendars: Vec<CalendarFile>,
     pub chats: Vec<Chat>,
+    /// From here on, only what another hub exported.
+    pub data: Vec<Data>,
+    pub files: Vec<OtherFile>,
+    /// With those around them first.
+    pub folders: Vec<Folder>,
+    pub wiki: Vec<Several>,
+    /// Those that the person wrote.
+    pub posts: Vec<Several>,
     /// Photos that were in the trash there. They stay behind.
     pub in_trash: usize,
     pub unreadable: Vec<Unreadable>,
@@ -79,7 +90,13 @@ impl Things {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.photos.is_empty() && self.calendars.is_empty() && self.chats.is_empty()
+        self.photos.is_empty()
+            && self.calendars.is_empty()
+            && self.chats.is_empty()
+            && self.data.is_empty()
+            && self.files.is_empty()
+            && self.wiki.is_empty()
+            && self.posts.is_empty()
     }
 
     /// The names of all albums, each once.
@@ -100,6 +117,8 @@ pub struct Photo {
     /// The original, if this is an edited version, and the clip of a live photo.
     pub parts: Vec<Id>,
     pub history: History,
+    /// What another hub knows it by, if it comes from one.
+    pub theirs: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -173,12 +173,19 @@ impl Posts {
         );
     }
 
-    /// The newest posts, as many as asked for.
-    pub async fn newest(&self, me: &Me, count: u32) -> Result<Page> {
+    /// The newest posts, as many as asked for, or those that are older than `before`.
+    pub async fn newest(&self, me: &Me, count: u32, before: Option<Uuid>) -> Result<Page> {
         let count = count.clamp(1, MOST);
         let looked = self.looked(me).await?;
-        let mut rows: Vec<Row> = sqlx::query_as(posts!("order by at desc, id desc limit $1"))
+        let before = match before {
+            Some(id) => Some((self.post(me, id).await?.at.to_sqlx(), id)),
+            None => None,
+        };
+        let page = posts!("where $2::timestamptz is null or (at, id) < ($2, $3) order by at desc, id desc limit $1");
+        let mut rows: Vec<Row> = sqlx::query_as(page)
             .bind(i64::from(count) + 1)
+            .bind(before.map(|(at, _)| at))
+            .bind(before.map(|(_, id)| id))
             .fetch_all(&self.0.pool)
             .await?;
         let more = rows.len() > count as usize;

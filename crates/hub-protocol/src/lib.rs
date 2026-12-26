@@ -17,6 +17,7 @@ pub mod chats;
 pub mod colors;
 pub mod contacts;
 pub mod customize;
+pub mod data;
 pub mod day;
 pub mod design;
 mod edit;

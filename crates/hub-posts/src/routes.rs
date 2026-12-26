@@ -46,11 +46,13 @@ pub fn router(gate: Gate, posts: Posts) -> Router {
 #[derive(Deserialize)]
 struct Asked {
     count: Option<u32>,
+    /// The last post of the page before.
+    before: Option<Uuid>,
 }
 
 async fn newest(State(posts): State<Posts>, me: SignedIn, Query(q): Query<Asked>) -> Reply<Page> {
     const COUNT: u32 = 20;
-    Ok(Json(posts.newest(&Me::from(&me), q.count.unwrap_or(COUNT)).await?))
+    Ok(Json(posts.newest(&Me::from(&me), q.count.unwrap_or(COUNT), q.before).await?))
 }
 
 async fn write(State(posts): State<Posts>, me: SignedIn, Body(new): Body<NewPost>) -> Reply<Post> {

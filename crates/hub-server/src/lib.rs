@@ -9,6 +9,7 @@ mod away;
 mod circles;
 mod config;
 mod control;
+mod data;
 mod databases;
 mod diary;
 mod emergency;
