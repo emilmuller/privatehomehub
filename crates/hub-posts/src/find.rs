@@ -97,8 +97,9 @@ impl Source for Posts {
         POSTS
     }
 
+    /// Notes on the wall stand there as posts, too. What the AI calls a note is something else, and found by itself.
     fn kinds(&self) -> &'static [&'static str] {
-        &["post", "note"]
+        &["post"]
     }
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
