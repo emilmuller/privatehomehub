@@ -122,7 +122,7 @@ async fn uploads_without_a_place_are_put_away() {
     assert_eq!(names, ["Dishwasher.txt", "copy.txt", "scan_0001.txt", "wave3.dta"], "as they were uploaded");
 
     // What it got to know is little, and enough.
-    let first = seen.lock().unwrap().iter().find(|text| text.contains("to put away.")).unwrap().clone();
+    let first = seen.lock().iter().find(|text| text.contains("to put away.")).unwrap().clone();
     assert!(first.contains("4 files to put away."), "{first}");
     assert!(first.contains("Sex of respondent") && first.contains("40 rows, 5 columns"), "{first}");
     assert!(first.contains("Nordic Power"), "{first}");
@@ -158,7 +158,7 @@ async fn uploads_without_a_place_are_put_away() {
         later.is_some_and(|one| state(one) == Some(ConversationState::Idle))
     })
     .await;
-    let last = seen.lock().unwrap().iter().rfind(|text| text.contains("to put away.")).unwrap().clone();
+    let last = seen.lock().iter().rfind(|text| text.contains("to put away.")).unwrap().clone();
     let learned = "“scan_0001.txt”: you chose Bills in private, they moved it to Work/Survey in private";
     assert!(last.contains(learned), "{last}");
     assert!(last.contains("- private: Bills (id "), "{last}");
