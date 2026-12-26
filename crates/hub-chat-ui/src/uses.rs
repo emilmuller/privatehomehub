@@ -6,43 +6,14 @@ use std::{collections::BTreeMap, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online};
-use hub_client::protocol::ai::{AiChoice, AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
+use hub_client::protocol::ai::{AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
 use hub_ui::{ActiveStyle, Card, Choice, Icon, Notice, Picked, Tone, row};
+use hub_views::models::uses::{Pays, about, name};
 
 use crate::assistant::Assistant;
 
 /// Wide enough for the longest name of a model behind the word for the usual choice.
 const CHOICE: f32 = 270.;
-
-pub fn name(what: AiUse) -> &'static str {
-    match what {
-        AiUse::Assistant => "Chats",
-        AiUse::Coding => "Coding",
-        AiUse::Messages => "Messages",
-        AiUse::Tasks => "Scheduled tasks",
-        AiUse::Suggestions => "Suggestions",
-        AiUse::Reading => "Email and documents",
-        AiUse::Photos => "Photos",
-        AiUse::Wiki => "Wiki",
-        AiUse::Small => "Small tasks",
-        AiUse::Other => "Other",
-    }
-}
-
-fn about(what: AiUse) -> &'static str {
-    match what {
-        AiUse::Assistant => "Answers in chats with the assistant",
-        AiUse::Coding => "Chats that work in a folder on a computer",
-        AiUse::Messages => "Replies in chats between people",
-        AiUse::Tasks => "Run on a schedule or when something happens",
-        AiUse::Suggestions => "Looks for things to help with",
-        AiUse::Reading => "Sorts and summarizes email, and reads documents",
-        AiUse::Photos => "Names albums and picks the best photos",
-        AiUse::Wiki => "Keeps the pages up to date",
-        AiUse::Small => "Titles and yes or no decisions",
-        AiUse::Other => "",
-    }
-}
 
 fn icon(what: AiUse) -> Icon {
     match what {
@@ -55,26 +26,6 @@ fn icon(what: AiUse) -> Icon {
         AiUse::Photos => Icon::Photos,
         AiUse::Wiki => Icon::Notes,
         AiUse::Small | AiUse::Other => Icon::Chip,
-    }
-}
-
-/// Who pays for a model.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Pays {
-    Home,
-    /// This person, for what they use.
-    Person,
-    /// This person has a subscription there that includes it.
-    Plan(String),
-}
-
-impl From<&AiChoice> for Pays {
-    fn from(choice: &AiChoice) -> Self {
-        match (choice.own, choice.plan) {
-            (true, true) => Self::Plan(choice.provider.clone()),
-            (true, false) => Self::Person,
-            (false, _) => Self::Home,
-        }
     }
 }
 

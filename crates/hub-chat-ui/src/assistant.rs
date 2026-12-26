@@ -476,19 +476,3 @@ impl Assistant {
         .detach();
     }
 }
-
-/// The conversation that an event is about, if it is about what goes on in one.
-pub(crate) fn conversation_of(event: &AiEvent) -> Option<Uuid> {
-    match event {
-        AiEvent::Conversation { conversation } => Some(conversation.id),
-        AiEvent::Queued { conversation, .. }
-        | AiEvent::Entry { conversation, .. }
-        | AiEvent::Thinking { conversation, .. }
-        | AiEvent::Text { conversation, .. }
-        | AiEvent::DraftDropped { conversation }
-        | AiEvent::CallDone { conversation, .. } => Some(*conversation),
-        AiEvent::Call { call } => Some(call.conversation),
-        AiEvent::Command { command } => Some(command.conversation),
-        _ => None,
-    }
-}

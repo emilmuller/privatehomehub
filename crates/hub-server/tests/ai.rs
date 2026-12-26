@@ -1430,9 +1430,8 @@ async fn it_offers_what_follows_from_a_note() {
         let all = seen.iter().map(|seen| seen["messages"].to_string());
         all.filter(|messages| messages.contains("Does something follow from it?")).collect()
     };
-    let write = async |text: &str| {
-        emil.write_note(&NewNote { text: text.into(), ..NewNote::default() }).await.unwrap().id
-    };
+    let write =
+        async |text: &str| emil.write_note(&NewNote { text: text.into(), ..NewNote::default() }).await.unwrap().id;
     let offers = async |session: &Session| -> Vec<Notice> {
         let all = session.notices().await.unwrap().into_iter();
         all.filter(|notice| notice.kind == "assistant:suggestion").collect()

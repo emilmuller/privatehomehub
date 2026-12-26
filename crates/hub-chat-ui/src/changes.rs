@@ -14,7 +14,7 @@ use hub_client::protocol::ai::{
     computers::{Ask, Step, StepsThere, Undone},
 };
 use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, fold_arrow, high, paper, smooth};
-use hub_views::conversation::{Changed, ChangedFile};
+use hub_views::conversation::{Changed, ChangedFile, is_for_photos, is_result};
 use uuid::Uuid;
 
 use crate::{assistant::Assistant, exactly, hands, signs::picture, transcript::WIDTH, workplace::Workplace};
@@ -100,21 +100,6 @@ pub fn path(path: &str, cx: &App) -> Div {
                 .text_color(style.colors.text_tertiary)
                 .child(SharedString::from(folder.to_owned())),
         )
-}
-
-/// Something to look at, which people want to open, unlike the code of a program.
-pub fn is_result(path: &str) -> bool {
-    const RESULTS: [&str; 11] = ["html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "svg", "mp3", "wav"];
-    is_for_photos(path) || ends_with(path, &RESULTS)
-}
-
-/// What the hub shows in Photos.
-fn is_for_photos(path: &str) -> bool {
-    ends_with(path, &["png", "jpg", "jpeg", "gif", "webp", "mp4", "mov"])
-}
-
-fn ends_with(path: &str, endings: &[&str]) -> bool {
-    path.rsplit_once('.').is_some_and(|(_, ending)| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
 }
 
 /// Everything that is different after the AI has done something, at the end of its answer.
@@ -536,18 +521,12 @@ impl Render for Card {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_result, measure};
+    use super::measure;
 
     #[test]
     fn a_diff_is_measured_before_it_is_drawn() {
         assert_eq!(measure("@@ -1,2 +1,3 @@\n one\n+two\n three\n"), (3, 1));
         assert_eq!(measure("@@ -5 +5 @@\n-a\n+b\n@@ -9,2 +9 @@\n-c\n d\n\\ No newline at end of file\n"), (4, 2));
         assert_eq!(measure(""), (0, 0));
-    }
-
-    #[test]
-    fn code_is_not_a_result() {
-        assert!(is_result("site/Index.HTML") && is_result("invite.pdf"));
-        assert!(!is_result("src/main.rs") && !is_result("html"));
     }
 }

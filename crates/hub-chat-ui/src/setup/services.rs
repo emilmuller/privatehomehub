@@ -6,9 +6,9 @@ use hub_accounts_ui::service_tile;
 use hub_app::{Account, online, words::capital};
 use hub_client::protocol::ai::{Absence, AiProvider, AiSettings};
 use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, in_order, menu, row};
-use hub_views::models;
+use hub_views::models::{self, sources::runs_at_home, troubles::in_words};
 
-use super::{Place, Setup, heading, models::in_words};
+use super::{Place, Setup, heading};
 
 /// What can be done with one of them.
 enum Do {
@@ -126,11 +126,6 @@ impl Setup {
         .detach();
         cx.notify();
     }
-}
-
-/// Nothing outside of the home can be reached without encryption.
-pub(super) fn runs_at_home(provider: &AiProvider) -> bool {
-    provider.address.as_ref().is_some_and(|address| address.starts_with("http://"))
 }
 
 fn remove(settings: &mut AiSettings, provider: &AiProvider) {

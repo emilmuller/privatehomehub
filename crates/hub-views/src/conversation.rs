@@ -3,6 +3,13 @@
 //!
 //! Texts are [`Arc<str>`], because the rows are made anew with every word that comes.
 
+pub mod acts;
+pub mod code;
+pub mod json;
+pub mod made;
+pub mod mention;
+pub mod places;
+
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
@@ -1347,4 +1354,48 @@ impl StepKind {
     pub fn output_name(self) -> &'static str {
         if self == Self::Data { "Result" } else { "Output" }
     }
+}
+
+/// Whether the AI uses its browser right now, or thinks about what to do there next.
+pub fn is_browsing(steps: &[Step]) -> bool {
+    let last = steps.iter().rev().find(|step| step.kind != StepKind::Thinking);
+    last.is_some_and(|step| step.kind == StepKind::Browser) && steps.iter().any(|step| step.state == StepState::Running)
+}
+
+/// The command that the AI waits for right now.
+pub fn awaited(steps: &[Step]) -> Option<Arc<RunningCommand>> {
+    let is_live = |command: &&Arc<RunningCommand>| command.state == CommandState::Running && !command.in_background;
+    let steps = steps.iter().rev().filter(|step| step.state == StepState::Running);
+    steps.filter_map(|step| step.command.as_ref()).find(is_live).cloned()
+}
+
+/// The conversation that an event is about, if it is about what goes on in one.
+pub fn conversation_of(event: &AiEvent) -> Option<Uuid> {
+    match event {
+        AiEvent::Conversation { conversation } => Some(conversation.id),
+        AiEvent::Queued { conversation, .. }
+        | AiEvent::Entry { conversation, .. }
+        | AiEvent::Thinking { conversation, .. }
+        | AiEvent::Text { conversation, .. }
+        | AiEvent::DraftDropped { conversation }
+        | AiEvent::CallDone { conversation, .. } => Some(*conversation),
+        AiEvent::Call { call } => Some(call.conversation),
+        AiEvent::Command { command } => Some(command.conversation),
+        _ => None,
+    }
+}
+
+/// Something to look at, which people want to open, unlike the code of a program.
+pub fn is_result(path: &str) -> bool {
+    const RESULTS: [&str; 11] = ["html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "svg", "mp3", "wav"];
+    is_for_photos(path) || ends_with(path, &RESULTS)
+}
+
+/// What the hub shows in Photos.
+pub fn is_for_photos(path: &str) -> bool {
+    ends_with(path, &["png", "jpg", "jpeg", "gif", "webp", "mp4", "mov"])
+}
+
+fn ends_with(path: &str, endings: &[&str]) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ending)| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
 }

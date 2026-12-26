@@ -14,7 +14,6 @@ mod own;
 mod plan;
 mod search;
 mod services;
-mod source;
 mod web;
 
 use std::{rc::Rc, time::Duration};
@@ -34,15 +33,15 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, fold_arrow, motion::Appears, page,
     place, progress_ring, row, smooth, wide,
 };
+use hub_views::models::{sources::Source, uses::Pays};
 
 use adding::Adding;
 use models::Details;
-pub use own::{OWN_COMPUTER, OWN_MODELS};
+pub use own::OWN_MODELS;
 use search::Search;
-use source::Source;
 use web::Choosing;
 
-use crate::uses::{Pays, Shown, list};
+use crate::uses::{Shown, list};
 
 /// Everything about the models, in the window with the settings.
 pub const MODELS: Section =
@@ -55,6 +54,16 @@ pub const MODELS: Section =
         Part::of("Embedding model", Icon::Search).entered(Setup::enter_advanced),
         Part::of("Reranker", Icon::Search).entered(Setup::enter_advanced),
     ]);
+
+/// What stands for a place that an AI can come from.
+fn icon_of(source: Source) -> Icon {
+    match source {
+        Source::Claude => Icon::Named("chip"),
+        Source::OpenAi => Icon::Globe,
+        Source::Home => Icon::Home,
+        Source::Other => Icon::Cloud,
+    }
+}
 
 /// Where it stands, and for whom.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -370,7 +379,7 @@ impl Setup {
                                 .bg(c.selected)
                                 .border_1()
                                 .border_color(c.selected_border)
-                                .child(source.icon().size(px(20.)).text_color(c.accent_text)),
+                                .child(icon_of(source).size(px(20.)).text_color(c.accent_text)),
                         )
                         .child(div().pb(px(6.)).text_subtitle(&style).child(source.name()))
                         .child(div().text_body(&style).text_color(c.text_secondary).child(source.about()))

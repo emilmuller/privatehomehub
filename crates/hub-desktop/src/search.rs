@@ -37,6 +37,7 @@ use hub_ui::{
     ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Profile, Scrolls, Style, StyledText, high, shortcut,
     smooth,
 };
+use hub_views::search::{FILTERS, fits, is_said_to_somebody, names_photos};
 use hub_widgets_ui::{Offer, offer_no_more, show_gallery};
 
 use crate::{
@@ -86,25 +87,6 @@ const BESIDE: f32 = 6.;
 
 /// What stands over everything that the hub found.
 const RESULTS: &str = "Results";
-
-/// Something to look for alone.
-struct Filter {
-    name: &'static str,
-    /// What the hub calls it. Nothing for everything.
-    kinds: &'static [&'static str],
-}
-
-const FILTERS: &[Filter] = &[
-    Filter { name: "All", kinds: &[] },
-    Filter { name: "Files", kinds: &["file", "folder", "paper"] },
-    Filter { name: "Photos", kinds: &["photo", "video", "picture", "album"] },
-    Filter { name: "Mail", kinds: &["mail"] },
-    Filter { name: "Events", kinds: &["event"] },
-    Filter { name: "People", kinds: &["person"] },
-    Filter { name: "Wiki", kinds: &["wiki", "memo"] },
-    Filter { name: "Posts", kinds: &["post", "note"] },
-    Filter { name: "Assistant", kinds: &["conversation", "scheduled_task", "skill"] },
-];
 
 pub fn init(cx: &mut App) {
     let keys = format!("{CONTEXT} > Input");
@@ -378,7 +360,7 @@ impl Finder {
     /// Asks for the words first, and for what they mean as soon as somebody stops typing.
     fn ask_hub(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let kinds = FILTERS[self.filter].kinds.iter().map(|kind| kind.to_string()).collect();
+        let kinds = FILTERS[self.filter].kinds();
         let text = self.words.read(cx).value().trim().to_owned();
         let quick = Find { text, kinds, most: AT_FIRST, is_typing: true, ..Find::default() };
         self.results.is_loading = true;
@@ -411,7 +393,7 @@ impl Finder {
         let session = Account::session(cx);
         let find = Find {
             text: self.words.read(cx).value().trim().to_owned(),
-            kinds: FILTERS[self.filter].kinds.iter().map(|kind| kind.to_string()).collect(),
+            kinds: FILTERS[self.filter].kinds(),
             skip: self.results.finds.len() as u32,
             most: MORE,
             ..Find::default()
@@ -714,25 +696,6 @@ impl Finder {
     }
 }
 
-/// How well a name fits what somebody typed, in small letters. The best is the least: it begins with that, has it
-/// somewhere, or has all of the words in another order.
-fn fits(name: &str, typed: &str) -> Option<u8> {
-    let name = name.to_lowercase();
-    let begins = |word: &str| name.split(|c: char| !c.is_alphanumeric()).any(|known| known.starts_with(word));
-    match name.find(typed) {
-        Some(0) => Some(0),
-        Some(_) => Some(1),
-        None => typed.split_whitespace().all(begins).then_some(2),
-    }
-}
-
-/// Whether this is a question or something to do, and not a few words to look for. It goes by the form alone, so that it
-/// works in every language.
-fn is_said_to_somebody(words: &str) -> bool {
-    const SENTENCE: usize = 4;
-    words.ends_with(['?', '？', '؟']) || words.split_whitespace().count() >= SENTENCE
-}
-
 /// The first thing that goes wrong if nobody does anything, and how many of those there are. Others can see this screen, so
 /// it does not say what the private ones are.
 fn attention(cx: &mut App) -> Option<Hit> {
@@ -967,13 +930,6 @@ impl Render for Finder {
     }
 }
 
-/// Whether somebody says that they look for a photo: "photos of leo", "video from the cabin".
-fn names_photos(words: &str) -> bool {
-    const PHOTOS: [&str; 7] = ["photo", "foto", "picture", "image", "bild", "video", "selfie"];
-    let words = words.to_lowercase();
-    words.split_whitespace().any(|word| PHOTOS.iter().any(|photo| word.starts_with(photo)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -987,35 +943,5 @@ mod tests {
         assert_eq!([down(0), down(1), down(2), down(6), down(8), down(9)], [1, 2, 7, 8, 9, 0]);
         assert_eq!([up(0), up(1), up(4), up(8), up(9)], [9, 0, 1, 3, 7]);
         assert_eq!(next_line(&[], 0, true), 0);
-    }
-
-    #[test]
-    fn photos_come_first_for_who_asks_for_them() {
-        for words in ["photos of leo", "leo Photo", "bilder fra hytta", "the video from the cabin"] {
-            assert!(names_photos(words), "{words}");
-        }
-        for words in ["leo", "phone", "imagine"] {
-            assert!(!names_photos(words), "{words}");
-        }
-    }
-
-    #[test]
-    fn what_begins_with_the_words_comes_first() {
-        let fits = |typed| ["New meeting", "Merge all windows", "Start a new meeting"].map(|name| fits(name, typed));
-        assert_eq!(fits("new meeting"), [Some(0), None, Some(1)]);
-        assert_eq!(fits("meeting new"), [Some(2), None, Some(2)]);
-        assert_eq!(fits("me"), [Some(1), Some(0), Some(1)]);
-        assert_eq!(fits("new meetings of today"), [None; 3]);
-    }
-
-    #[test]
-    fn a_sentence_is_for_the_ai_and_a_few_words_are_looked_for() {
-        for words in ["What should we do this weekend?", "sunset?", "remind me to water the plants", "Når er det jul?"]
-        {
-            assert!(is_said_to_somebody(words), "{words}");
-        }
-        for words in ["dentist", "dentist with leo", "New event"] {
-            assert!(!is_said_to_somebody(words), "{words}");
-        }
     }
 }

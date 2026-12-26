@@ -29,8 +29,10 @@ use hub_ui::{
     motion::{Moves as _, USUAL, ease, mix},
     progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
-use hub_views::conversation::{Doing, listening};
-
+use hub_views::conversation::{
+    Doing, listening,
+    mention::{find, typed},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -226,7 +228,7 @@ impl Composer {
         let text = self.text.read(cx);
         let value = text.value();
         let is_new = |at: usize| !text.tokens().iter().any(|token| token.range().start == at);
-        let range = mention::typed(&value, text.cursor()).filter(|range| is_new(range.start));
+        let range = typed(&value, text.cursor()).filter(|range| is_new(range.start));
         if range.as_ref().map(|range| range.start) != self.left_alone {
             self.left_alone = None;
         }
@@ -243,7 +245,7 @@ impl Composer {
         self._looks = Some(cx.spawn(async move |this, cx| {
             let found = cx.background_executor().spawn(async move {
                 let files = known.unwrap_or_else(|| workplace.names());
-                (mention::find(&files, &words), files)
+                (find(&files, &words, mention::MOST), files)
             });
             let (offers, files) = found.await;
             let _ = this.update(cx, |this, cx| {
