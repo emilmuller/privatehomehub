@@ -47,7 +47,7 @@ pub fn all(known: &Known) -> Vec<Offer> {
 }
 
 fn title(plan: &Plan) -> &str {
-    if plan.private { PRIVATE } else { &plan.it.title }
+    if plan.is_private() { PRIVATE } else { &plan.it.title }
 }
 
 fn upcoming(known: &Known) -> Offer {

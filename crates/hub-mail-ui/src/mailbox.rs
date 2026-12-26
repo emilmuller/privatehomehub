@@ -1,26 +1,28 @@
-//! What people can choose about a mailbox: how others see them, and how much of it the assistant gets.
+//! What people can choose about a mailbox: how others see them, whether the assistant gets to see it, and how much it does
+//! there by itself.
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Task, Window, div, px};
 use hub_accounts_ui::{Enter, Look, PartSettings, add_account, add_account_at, look_at};
 use hub_app::{Account, HomeAssistant, Loaded, online};
+use hub_chat_ui::levels::{Levels, choice};
 use hub_client::{
     Error,
     protocol::{
         accounts::{ConnectedAccount, Part, Service},
-        mail::{MailAccess, Mailbox, MailboxDetails},
-        wiki::Topic,
+        ai::Autonomy,
+        mail::{Mailbox, MailboxDetails},
     },
 };
 use hub_ui::{Field, FormGroup, LongField, form_words, smooth, switch};
-use hub_views::mail;
+use hub_views::{
+    autonomy::{Level, about_mail},
+    mail,
+};
 use uuid::Uuid;
 
-use crate::{
-    access::{Allowed, choice},
-    automatic::ENOUGH,
-};
+use crate::access::{ACCESS, AUTONOMY, about_access};
 
 /// Lets the hub into another mailbox.
 pub fn add_mailbox(window: &mut Window, cx: &mut App) {
@@ -43,14 +45,14 @@ pub struct MailboxSettings {
     is_new: bool,
     name: Entity<InputState>,
     signature: Entity<TextareaState>,
-    access: MailAccess,
+    /// Whether the assistant gets to see it.
+    assistant: bool,
     loads_pictures: bool,
     syncs_drafts: bool,
     follows_up: bool,
-    /// Whether the assistant handles new mail by itself, now and on the hub.
-    handles: bool,
-    handled: bool,
-    allowed: Entity<Allowed>,
+    levels: Entity<Levels>,
+    /// How much the assistant does there by itself, if somebody has just chosen that here.
+    chosen: Option<Option<Autonomy>>,
 }
 
 impl EventEmitter<Enter> for MailboxSettings {}
@@ -65,36 +67,31 @@ impl MailboxSettings {
         })
         .detach();
         let (session, id) = (Account::session(cx), account.id);
-        let call = online(cx, async move {
-            let handling = session.ai().handling(&Topic::mail_account(id)).await?;
-            Ok((session.mailbox(id).await?, handling.is_on))
-        });
+        let call = online(cx, async move { session.mailbox(id).await });
         cx.spawn_in(window, async move |this, cx| {
             let answer = call.await;
             this.update_in(cx, |this, window, cx| {
                 match answer {
-                    Ok((mailbox, is_handled)) => {
-                        (this.handles, this.handled) = (is_handled, is_handled);
-                        this.fill_in(mailbox, window, cx);
-                    }
+                    Ok(mailbox) => this.fill_in(mailbox, window, cx),
                     Err(error) => this.mailbox = Loaded::Failed(hub_app::failure(&error, cx)),
                 }
                 cx.notify();
             })
         })
         .detach();
+        let levels = Levels::of(cx);
+        cx.observe(&levels, |_, _, cx| cx.notify()).detach();
         Self {
             mailbox: Loaded::Loading,
             is_new,
             name,
             signature: cx.new(|cx| TextareaState::new(window, cx).placeholder("Optional")),
-            access: MailAccess::default(),
+            assistant: true,
             loads_pictures: true,
             syncs_drafts: true,
             follows_up: true,
-            handles: false,
-            handled: false,
-            allowed: cx.new(Allowed::new),
+            levels,
+            chosen: None,
         }
     }
 
@@ -102,7 +99,7 @@ impl MailboxSettings {
         let details = mailbox.details.clone();
         self.name.update(cx, |state, cx| state.set_value(details.name, window, cx));
         self.signature.update(cx, |state, cx| state.set_value(details.signature, window, cx));
-        self.access = details.access;
+        self.assistant = details.assistant;
         self.loads_pictures = details.loads_pictures;
         self.syncs_drafts = details.syncs_drafts;
         self.follows_up = details.follows_up;
@@ -116,110 +113,108 @@ impl PartSettings for MailboxSettings {
         let details = MailboxDetails {
             name: self.name.read(cx).value().trim().to_owned(),
             signature: self.signature.read(cx).value().trim().to_owned(),
-            access: self.access,
+            assistant: self.assistant,
             loads_pictures: self.loads_pictures,
             syncs_drafts: self.syncs_drafts,
             follows_up: self.follows_up,
         };
         let is_new = details != mailbox.details;
-        let turned = (self.handles != self.handled).then_some(self.handles);
         let (session, id) = (Account::session(cx), mailbox.id);
+        let chosen = self.chosen.map(|level| (mailbox.topic(), level));
         online(cx, async move {
             if is_new {
                 session.change_mailbox(id, &details).await?;
             }
-            if let Some(is_on) = turned {
-                session.ai().turn_handling(&Topic::mail_account(id), is_on).await?;
+            if let Some((topic, level)) = chosen {
+                session.ai().choose_level(topic, level).await?;
             }
             Ok(())
         })
     }
 }
 
+impl MailboxSettings {
+    /// One of the switches, with what comes of it.
+    fn switch(
+        &self,
+        name: &'static str,
+        words: String,
+        on: bool,
+        turn: fn(&mut Self, bool),
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let this = cx.weak_entity();
+        let switch = switch(name, name, on, cx, move |on, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                turn(this, on);
+                cx.notify();
+            });
+        });
+        div().w_full().child(switch).child(form_words(words, cx)).into_any_element()
+    }
+
+    /// How much the assistant does by itself, as somebody has chosen it here or before.
+    fn level(&self, mailbox: &Mailbox, cx: &Context<Self>) -> Option<Level> {
+        let level = self.levels.read(cx).at(&mailbox.topic())?;
+        Some(Level { own: self.chosen.unwrap_or(level.own), ..level })
+    }
+}
+
 impl Render for MailboxSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (id, service) = match &self.mailbox {
-            Loaded::Ready(mailbox) => (mailbox.id, mail::service(mailbox).to_owned()),
+        let mailbox = match &self.mailbox {
+            Loaded::Ready(mailbox) => mailbox.clone(),
             waiting => return waiting.show(cx, |_| div().into_any_element()),
         };
-        let this = cx.weak_entity();
-        let pick = move |access, _: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                this.access = access;
-                this.handles &= access >= ENOUGH;
-                cx.notify();
+        let mut own = FormGroup::new().child(Field::new(&self.name, "Your name").hint("Shown to recipients."));
+        let mut mails = None;
+        if !self.is_new {
+            let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
+            let load = |this: &mut Self, on| this.loads_pictures = on;
+            let pictures = self.switch("Load pictures automatically", why.into(), self.loads_pictures, load, cx);
+            let why = format!(
+                "Syncs your drafts with {}, so you can continue them in other apps. When this is off, your drafts stay on \
+                 your hub.",
+                mail::service(&mailbox)
+            );
+            let sync = |this: &mut Self, on| this.syncs_drafts = on;
+            let drafts = self.switch("Sync drafts", why, self.syncs_drafts, sync, cx);
+            own = own.child(LongField::new(&self.signature, "Signature"));
+            mails = Some(FormGroup::new().child(pictures).child(drafts));
+        }
+
+        let see = |this: &mut Self, on| this.assistant = on;
+        let access = self.switch(ACCESS, format!("{}.", about_access(self.assistant)), self.assistant, see, cx);
+        let (mut autonomy, mut follow) = (None, None);
+        if let Some(level) = self.level(&mailbox, cx).filter(|_| self.assistant) {
+            let this = cx.weak_entity();
+            let steps = level.steps("Personal", |level| about_mail(level).into());
+            let menu = choice("level", steps, level.own, move |level, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.chosen = Some(level);
+                    cx.notify();
+                });
             });
-        };
-        let access = choice(id, self.access, pick, cx);
-        let this = cx.weak_entity();
-        let load = switch("pictures", "Load pictures automatically", self.loads_pictures, cx, move |on, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.loads_pictures = on;
-                cx.notify();
-            });
-        });
-        let this = cx.weak_entity();
-        let sync = switch("drafts", "Sync drafts", self.syncs_drafts, cx, move |on, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.syncs_drafts = on;
-                cx.notify();
-            });
-        });
-        let this = cx.weak_entity();
-        let follow = switch("follow-up", "Remind me about missing replies", self.follows_up, cx, move |on, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.follows_up = on;
-                cx.notify();
-            });
-        });
-        let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
-        let with_why = |switch: AnyElement, why: String| div().w_full().child(switch).child(form_words(why, cx));
-        let pictures = with_why(load.into_any_element(), why.to_owned());
-        let why = format!(
-            "Syncs your drafts with {service}, so you can continue them in other apps. When this is off, your drafts stay on \
-             your hub."
-        );
-        let drafts = with_why(sync.into_any_element(), why);
-        let why = "If no one has replied to an email you sent by the next day, the assistant checks whether you asked \
-                   for something. If you did, the email comes back to your inbox after a few days.";
-        let follow = with_why(follow.into_any_element(), why.to_owned());
-        let this = cx.weak_entity();
-        let handle = switch("handle", "Handle new emails automatically", self.handles, cx, move |on, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.handles = on;
-                // It shows right above what this changes.
-                this.access = if on { this.access.max(ENOUGH) } else { this.access };
-                cx.notify();
-            });
-        });
-        let why = format!(
-            "{} reads each new email, does what needs to be done and notifies you only when it matters. Instructions and \
-             activity are in Mail under {}.",
-            HomeAssistant::begins(cx),
-            HomeAssistant::name(cx),
-        );
-        let handle = with_why(handle.into_any_element(), why);
-        // It has to be allowed to look at new mail by itself.
-        let follow = (self.access >= MailAccess::Organize).then_some(follow);
-        let allowed = (self.access == MailAccess::Send).then(|| self.allowed.clone());
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(
-                FormGroup::new()
-                    .child(Field::new(&self.name, "Your name").hint("Shown to recipients."))
-                    .when(!self.is_new, |this| this.child(LongField::new(&self.signature, "Signature"))),
-            )
-            .when(!self.is_new, |this| this.child(FormGroup::new().child(pictures).child(drafts)))
-            .child(
-                FormGroup::new()
-                    .title(HomeAssistant::name(cx))
-                    .child(access)
-                    .child(handle)
-                    .child(smooth("follow-ups").children(follow))
-                    .child(smooth("allowed-people").children(allowed)),
-            )
-            .into_any_element()
+            let words = format!(
+                "{}. Instructions and activity are in Mail under {}.",
+                about_mail(level.now()),
+                HomeAssistant::name(cx)
+            );
+            autonomy = Some(div().w_full().child(menu.label(AUTONOMY)).child(form_words(words, cx)));
+            // It reads new mail for that, which nobody has asked for.
+            if level.now() > Autonomy::OnlyWhenAsked {
+                let why = "If no one has replied to an email you sent by the next day, the assistant checks whether you \
+                           asked for something. If you did, the email comes back to your inbox after a few days.";
+                let turn = |this: &mut Self, on| this.follows_up = on;
+                let name = "Remind me about missing replies";
+                follow = Some(self.switch(name, why.into(), self.follows_up, turn, cx));
+            }
+        }
+        let assistant = FormGroup::new()
+            .title(HomeAssistant::name(cx))
+            .child(access)
+            .child(smooth("autonomy").children(autonomy))
+            .child(smooth("follow-ups").children(follow));
+        div().flex().flex_col().gap(px(16.)).child(own).children(mails).child(assistant).into_any_element()
     }
 }

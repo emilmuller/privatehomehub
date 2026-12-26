@@ -10,7 +10,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use hub_protocol::ai::{
     Computer, Conversation, Freedom,
-    computer::Surroundings,
+    computer::{Rules, Surroundings},
     computers::{AboutComputer, Ask, KnownComputer},
 };
 use hub_protocol::projects::ProjectChange;
@@ -258,6 +258,13 @@ pub fn each_once<'a>(known: &'a [KnownComputer], talk: &Talk) -> Vec<&'a KnownCo
         })
     });
     all
+}
+
+/// The topic about rules that lie in a place of a conversation.
+pub fn rules(talk: &Conversation, place: Option<&Computer>, rules: &Rules) -> (String, String) {
+    let (topic, text) = folder::rules_of_a_project(rules);
+    let is_main = |place: &&Computer| talk.computer.as_ref().is_some_and(|main| main.device_id == place.device_id);
+    (place.filter(|place| !is_main(place)).map_or(topic.clone(), |place| on(&place.name, &topic)), text)
 }
 
 const CHOOSING: &str = "\

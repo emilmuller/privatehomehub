@@ -12,7 +12,7 @@ use hub_protocol::{
     ai::{
         AiEffort, AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Effects, Made,
         Notification, WaitsFor,
-        computer::{FileChange, Picture},
+        computer::{FileChange, Picture, Rules},
         handling::CameFrom,
         record::{Kept, Record},
     },
@@ -96,6 +96,10 @@ pub struct Extras {
     /// Only people see these. The AI knows what it did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// What a project wants for the file that it was about. They become a part of the conversation with the result, unless
+    /// they are in there already.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<Rules>,
     /// Where those files are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_on: Option<Computer>,
@@ -1002,6 +1006,16 @@ impl Books {
             .await
     }
 
+    /// How the latest work on it ended, if it is over.
+    pub async fn last_run(&self, talk: Uuid) -> Result<Option<RunState>> {
+        let state: Option<String> =
+            sqlx::query_scalar("select state from runs where conversation_id = $1 order by id desc limit 1")
+                .bind(talk)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(state.and_then(|state| from_word(&state)))
+    }
+
     pub async fn start_run(&self, talk: Uuid, origin: Origin) -> Result<Run> {
         sqlx::query_as("insert into runs (conversation_id, origin) values ($1, $2) returning *")
             .bind(talk)
@@ -1162,6 +1176,27 @@ impl Books {
         let planned: Option<Option<Json<Planned>>> =
             sqlx::query_scalar("select planned from calls where id = $1").bind(id).fetch_optional(&self.pool).await?;
         Ok(planned.flatten().map(|planned| planned.0))
+    }
+
+    /// A call has stopped in the middle, because a connector needs something from somebody. `kept` is how it goes on.
+    pub async fn call_stops(&self, id: Uuid, waits_for: &WaitsFor, kept: Option<&hub_connectors::Kept>) -> Result<()> {
+        sqlx::query(
+            "update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null, began_at = null
+             where id = $1",
+        )
+        .bind(id)
+        .bind(Json(waits_for))
+        .bind(kept.map(Json))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// How a call goes on that has stopped in the middle.
+    pub async fn goes_on_with(&self, id: Uuid) -> Result<Option<hub_connectors::Kept>> {
+        let kept: Option<Option<Json<hub_connectors::Kept>>> =
+            sqlx::query_scalar("select planned from calls where id = $1").bind(id).fetch_optional(&self.pool).await?;
+        Ok(kept.flatten().map(|kept| kept.0))
     }
 
     pub async fn call_done(&self, id: Uuid, output: &str, failed: bool, extras: &Extras) -> Result<()> {

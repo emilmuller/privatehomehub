@@ -98,10 +98,11 @@ impl Account {
     /// None where nobody has projects, such as in a chat between people.
     async fn shelf(&self) -> Result<Option<(Projects, Uuid)>> {
         let WorksFor::Person { person, .. } = &self.works_for else { return Ok(None) };
-        let mut places = vec![(Audience::Home, self.home.home.clone()), (Audience::Private, self.private.home.clone())];
+        let mut places = vec![(Audience::Private, self.private.home.clone())];
         for group in self.groups.all() {
             places.push((Audience::Circle(group.id), self.groups.open(group.id).await?.home));
         }
+        places.push((Audience::Home, self.home.home.clone()));
         Ok(Some((Projects::open(places).await?, *person)))
     }
 

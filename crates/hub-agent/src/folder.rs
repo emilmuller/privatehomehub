@@ -1,7 +1,11 @@
 //! What the AI is told when it works in a folder on somebody's computer: how to do that well, what lies there, and what
 //! it may do.
 
-use hub_protocol::ai::{Computer, Freedom, computer::Surroundings, computers::AboutComputer};
+use hub_protocol::ai::{
+    Computer, Freedom,
+    computer::{Rules, Surroundings},
+    computers::AboutComputer,
+};
 
 use crate::tools;
 
@@ -96,15 +100,27 @@ pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surrou
     topics.push(("The computer".into(), format!("{computer}\n{git}")));
     let files = if around.files.is_empty() { "Nothing yet.".into() } else { around.files.join("\n") };
     topics.push((FILES.into(), files));
-    for rules in &around.rules {
-        topics.push((format!("Rules of the project, from {}", rules.path), tools::cut(&rules.text, 40_000)));
+    topics.extend(around.rules.iter().map(rules_of_a_project));
+    if !around.later.is_empty() {
+        let later = around.later.iter().map(|rules| format!("- {}: {}", rules.path, rules.files.join(", ")));
+        let later = later.collect::<Vec<_>>().join("\n");
+        topics.push((
+            "Rules for some files of the project".into(),
+            format!("You get them when you open such a file. Read them yourself before you make a new one.\n{later}"),
+        ));
     }
     if !around.skills.is_empty() {
-        let skills = around.skills.iter().map(|skill| format!("- {}: {} ({})", skill.name, skill.about, skill.path));
+        let skills = around.skills.iter().map(|skill| {
+            let when = if skill.is_only_on_request { ". Only when the person asks for it by name" } else { "" };
+            format!("- {}: {} ({}){when}", skill.name, skill.about, skill.path)
+        });
         let skills = skills.collect::<Vec<_>>().join("\n");
         topics.push((
             "Skills of the project".into(),
-            format!("Read the file of a skill before you do what it is about.\n{skills}"),
+            format!(
+                "Read the file of a skill before you do what it is about. With /name at the start of a message, the \
+                 person asks for the one with that name, and what follows is what it is for.\n{skills}"
+            ),
         ));
     }
     topics
@@ -112,6 +128,12 @@ pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surrou
 
 /// The topic about how commands run, which is the same on every computer that has it.
 pub const THE_SANDBOX: &str = "The sandbox";
+
+/// Rules that apply to everything in a folder, or to a file that the AI has opened.
+pub fn rules_of_a_project(rules: &Rules) -> (String, String) {
+    (format!("Rules of the project, from {}", rules.path), tools::cut(&rules.text, 40_000))
+}
+
 /// The topic that says what lies there.
 pub const FILES: &str = "What lies in the folder";
 

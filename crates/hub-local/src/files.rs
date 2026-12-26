@@ -20,7 +20,6 @@ use crate::{
     desk::Desk,
     diff::{self, Hunk},
     edit::apply,
-    folder::rules_in,
     history::History,
     lock, pictures,
     place::{inside, name, to_change, walk},
@@ -187,22 +186,7 @@ pub fn read(here: &Place, input: &FileAt) -> Outcome {
     if last < all {
         let _ = writeln!(out, "[{} more lines. Continue with from_line {}]", all - last, last + 1);
     }
-    out.push_str(&rules_on_the_way(here, &place));
     said(out.trim_end())
-}
-
-/// What the project wants for this part of it. The rules of the folder itself are known from the beginning.
-fn rules_on_the_way(here: &Place, place: &Path) -> String {
-    let Ok(root) = inside(here.folder, "") else { return String::new() };
-    let mut out = String::new();
-    for folder in place.ancestors().skip(1).take_while(|folder| *folder != root) {
-        let Some((file, text)) = rules_in(folder) else { continue };
-        if here.desk.is_news(&file) && file != place {
-            let (file, folder) = (name(&root, &file), name(&root, folder));
-            let _ = write!(out, "\n[Rules for everything in {folder}, from {file}:]\n{text}\n");
-        }
-    }
-    out
 }
 
 /// What was found in one file.

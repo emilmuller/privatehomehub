@@ -264,6 +264,23 @@ pub fn let_others_come_to_front() {
     }
 }
 
+/// Brings a window back to the front when somebody is done with what the app sent them to another program for, such as a
+/// sign-in in the browser. Only for that: nobody wants a window to jump in front of what they are doing.
+pub fn come_back_to_front(window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+        // Windows lets a program to the front if the last input came from it. This one moves and presses nothing.
+        let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        // SAFETY: it reads one value, which lives until it returns.
+        #[allow(unsafe_code)]
+        unsafe {
+            SendInput(&[nothing], size_of::<INPUT>() as i32);
+        }
+    }
+    window.activate_window();
+}
+
 /// What every window says next to its buttons, and first in its title, if this is not the app that somebody lives with.
 static MARK: OnceLock<SharedString> = OnceLock::new();
 

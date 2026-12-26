@@ -312,6 +312,7 @@ async fn remove_account(
     app.agents.let_go(user);
     app.mail.let_go(user);
     app.sources.set_resting(user, true);
+    app.connectors.set_resting(user, true);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -323,6 +324,7 @@ async fn restore_account(
     let user = app.vault.restore_account(&me, person).await?;
     app.mail.take_up(user).await;
     app.sources.set_resting(user, false);
+    app.connectors.set_resting(user, false);
     app.agents.clone().resume(vec![(user, person)]).await;
     Ok(StatusCode::NO_CONTENT)
 }
