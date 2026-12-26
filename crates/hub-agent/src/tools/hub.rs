@@ -82,12 +82,12 @@ impl<const PART: usize> Job for Use<PART> {
             (Effect::Final, _) => true,
         };
         let what = input.what.trim_end_matches(['.', '?', '!']);
-        let seen_by = match &to {
-            Some(to) => Some(to.who(account).await?),
+        let seen_by = match &told {
+            Some(told) => Some(told.who(account).await?),
             None => None,
         };
         let question = match &seen_by {
-            Some(who) if deed.effect == Effect::Shared => format!("Share this with {who}? {what}"),
+            Some(who) if to.is_some() && deed.effect == Effect::Shared => format!("Share this with {who}? {what}"),
             _ => format!("{what}?"),
         };
         let Exactly { details, code } = exactly(work, deed, &input.input, seen_by).await?;
@@ -120,32 +120,50 @@ impl<const PART: usize> Job for Use<PART> {
         Ok(if is_sent { vec![sent()] } else { vec![] })
     }
 
-    async fn run(work: &Work, mut input: Self::Input) -> Result<Output, Failure> {
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let deed = deed(&input)?;
-        if let Some((name, spot)) = audience(work, &input.input).await? {
-            input.input.insert(name.into(), spot.made(&work.account).await?.to_string().into());
-        }
-        let WorksFor::Person { user, .. } = &work.account.works_for else { return Err(Failure("Not here".into())) };
-        let zone = work.account.time_zone().await?;
-        if let Some(path) = deed.onto {
-            let now = look(work, deed, path, &input.input).await?.ok_or("There is no such thing")?;
-            let Value::Object(now) = now else { return Err(did_not_work(&now)) };
-            input.input = now.into_iter().chain(input.input).collect();
-        }
-        let request = deed.request(input.input, &zone).map_err(Failure)?;
-        let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
-        let (status, answer) = hands.ask(*user, request).await?;
-        if !(200..300).contains(&status) {
-            return Err(did_not_work(&answer));
-        }
-        let secrecy = match deed.private {
-            true if deed.says_who => known_to(&answer),
-            private => private.into(),
-        };
-        let answer = deed.shorten.map_or_else(|| answer.clone(), |shorten| shorten(answer.clone()));
+        let (answer, secrecy) = answer(work, deed, input.input).await?;
         let text = if answer.is_null() && deed.effect != Effect::Looks { "Done.".into() } else { answer.to_string() };
         Ok(Output::new(cut(&text, LONGEST_ANSWER), secrecy))
     }
+}
+
+/// Does it, and returns what the hub answers with who may know that.
+pub async fn answer(work: &Work, deed: &Deed, mut input: Map<String, Value>) -> Result<(Value, Secrecy), Failure> {
+    if let Some((name, spot)) = audience(work, &input).await? {
+        input.insert(name.into(), spot.made(&work.account).await?.to_string().into());
+    }
+    let WorksFor::Person { user, .. } = &work.account.works_for else { return Err(Failure("Not here".into())) };
+    let zone = work.account.time_zone().await?;
+    if let Some(path) = deed.onto {
+        let now = look(work, deed, path, &input).await?.ok_or("There is no such thing")?;
+        let Value::Object(now) = now else { return Err(did_not_work(&now)) };
+        input = now.into_iter().chain(input).collect();
+    }
+    let request = deed.request(input, &zone).map_err(Failure)?;
+    let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
+    let (status, answer) = hands.ask(*user, request).await?;
+    if !(200..300).contains(&status) {
+        return Err(did_not_work(&answer));
+    }
+    let secrecy = match deed.private {
+        true if deed.says_who => known_to(&answer),
+        private => private.into(),
+    };
+    Ok((deed.shorten.map_or_else(|| answer.clone(), |shorten| shorten(answer.clone())), secrecy))
+}
+
+/// What it would do, in the words of the hub, for whoever has to say yes.
+pub async fn described(work: &Work, deed: &Deed, input: &Map<String, Value>) -> Result<Exactly, Failure> {
+    let seen_by = match audience(work, input).await? {
+        Some((_, spot)) => Some(spot),
+        None => told(work, deed, input).await?,
+    };
+    let seen_by = match seen_by {
+        Some(spot) => Some(spot.who(&work.account).await?),
+        None => None,
+    };
+    exactly(work, deed, input, seen_by).await
 }
 
 /// Who gets to see what a deed is about, if it says so. The AI can name people and groups here as everywhere else.

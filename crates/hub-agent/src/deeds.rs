@@ -1762,6 +1762,16 @@ pub fn find(name: &str) -> Option<&'static Deed> {
 }
 
 impl Deed {
+    /// The tool that it belongs to.
+    pub fn part(&self) -> &'static Part {
+        PARTS.iter().find(|part| part.has(self)).expect("a test makes sure that every deed has a part")
+    }
+
+    /// Whether it changes nothing. It can still ask a service on the internet for something.
+    pub fn only_gets(&self) -> bool {
+        self.effect == Effect::Looks || self.method == "GET"
+    }
+
     /// The request that does it. An error says what is missing, for the AI.
     pub fn request(&self, mut input: Map<String, Value>, time_zone: &str) -> Result<HubRequest, String> {
         let (path, asked) = self.path.split_once('?').unwrap_or((self.path, ""));

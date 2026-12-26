@@ -19,7 +19,7 @@ use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 use crate::{
-    Asking, Reach, ScreenError, Screens, Task, Viewer, bring_libraries, cells, outline, programs,
+    Asking, OnThePage, Reach, ScreenError, Screens, Task, Viewer, bring_libraries, cells, outline, programs,
     run::{self, open, run, still_works},
 };
 
@@ -38,6 +38,13 @@ pub struct PageFor {
     /// Nobody if the hub itself looks.
     pub person: Option<Uuid>,
     pub time_zone: Option<String>,
+}
+
+/// The page that somebody is on, and what they do there.
+pub struct OnWiki<'a> {
+    pub asking: Asking,
+    pub page: Uuid,
+    pub name: &'a str,
 }
 
 /// Where the rows for a page come from.
@@ -67,11 +74,11 @@ impl Screens {
     }
 
     /// What a block shows now, after doing something if there is something to do. What its programs keep is for whoever asks
-    /// and the page with this id.
+    /// and this page.
     pub async fn look_on_page(
         &self,
         page: &PageFor,
-        (asking, id): (Asking, Uuid),
+        OnWiki { asking, page: id, name }: OnWiki<'_>,
         block: LiveBlock<'_>,
         mut touch: Touch,
     ) -> Result<Look, ScreenError> {
@@ -84,6 +91,11 @@ impl Screens {
             let table = rows(reach, block.code, &viewer.zone, MOST_ROWS).await?;
             return Ok(Look { parts: drawn(&table, block.shows)?, ..Look::default() });
         }
+        let uses = self.personal.get().map(|personal| {
+            let (version, name) = (format!("{id} {}", block.code), name.to_owned());
+            personal.uses(Some(asking), OnThePage { version, name, audience, agreed: touch.agreed, is_preview: false })
+        });
+        let reach = Reach { uses: uses.as_deref(), ..reach };
         let task = touch.act.map_or(Task::Look, Task::Act);
         let mut ran = run(reach, block.code, &viewer, touch.state, task).await?;
         let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
@@ -103,8 +115,16 @@ impl Screens {
             drawn(&table, block.shows)?;
             return Ok(cells::as_markdown(&table));
         }
+        // Nobody can press anything here, but the hub has to know what there would be to press.
+        let page = OnThePage { version: String::new(), name: String::new(), audience, agreed: None, is_preview: true };
+        let uses = self.personal.get().map(|personal| personal.uses(None, page));
+        let reach = Reach { uses: uses.as_deref(), ..reach };
         let task = if new { Task::Try(vec![]) } else { Task::Look };
-        let ran = run(reach, block.code, &viewer, Map::new(), task).await?;
+        let ran = match run(reach, block.code, &viewer, Map::new(), task).await {
+            // It looks up something for whoever opens the page, and that is not the hub.
+            Err(ScreenError::Refused(_)) if new => return Ok(String::new()),
+            ran => ran?,
+        };
         if new && !ran.doubts.is_empty() {
             return Err(ScreenError::Broken(ran.doubts.join("\n")));
         }

@@ -8,7 +8,7 @@ use hub_protocol::{
     wiki::{WikiPage, WikiSource},
     wiki_data::{LiveBlock, fence},
 };
-use hub_screens::Task;
+use hub_screens::{Reach, Task};
 use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write, has_id};
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
@@ -25,6 +25,7 @@ use crate::{
     account::{Account, WorksFor},
     clock,
     knowledge::{self, Shelf},
+    presses::Presses,
     secrecy::Secrecy,
     skills,
 };
@@ -499,7 +500,9 @@ async fn try_out(work: &Work, audience: Audience, steps: &[Step]) -> Result<(), 
         let (Step::Add { text, .. } | Step::Replace { text, .. }) = step else { continue };
         let Some(block) = LiveBlock::read(text).filter(|block| !block.is_query()) else { continue };
         let home = account.space(audience).await?.home;
-        let (reach, viewer) = (screen::reach(account, audience, &home), screen::viewer(account).await?);
+        let uses = Presses::trial_for(work, "This page", audience);
+        let reach = Reach { uses: Some(&uses), ..screen::reach(account, audience, &home) };
+        let viewer = screen::viewer(account).await?;
         let ran = hub_screens::run(reach, block.code, &viewer, Map::new(), Task::Look).await;
         if let Some(look) = ran.ok().and_then(|mut ran| ran.looks.pop()) {
             let eyes = element::eyes(work, &look).await;

@@ -384,7 +384,7 @@ impl FormView {
 
     /// The dialog stays until the hub has it, so that nothing that was typed is lost.
     fn save(&mut self, doing: Doing, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(answer) = self.page.update(cx, |page, cx| page.run(doing, cx)) else {
+        let Ok(answer) = self.page.update(cx, |page, cx| page.run(doing, window, cx)) else {
             return close_dialog(window, cx);
         };
         self.is_sending = true;
@@ -401,7 +401,7 @@ impl FormView {
                             let _ = page.update(cx, |page, cx| page.say(words, Tone::Success, cx));
                         }
                     }
-                    Err(trouble) => this.trouble = Some(trouble.words),
+                    Err(trouble) => this.trouble = trouble.is_news(),
                 }
             });
         })
@@ -410,7 +410,7 @@ impl FormView {
 
     /// The next one can be typed right away. If the hub does not take this one, it comes back.
     fn add(&mut self, doing: Doing, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(answer) = self.page.update(cx, |page, cx| page.run(doing, cx)) else { return };
+        let Ok(answer) = self.page.update(cx, |page, cx| page.run(doing, window, cx)) else { return };
         let filled = self.start_over(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = answer.await;
@@ -422,7 +422,7 @@ impl FormView {
                         let _ = this.page.update(cx, |page, cx| page.say(words, Tone::Success, cx));
                     }
                     Err(trouble) => {
-                        this.trouble = Some(trouble.words);
+                        this.trouble = trouble.is_news();
                         if this.fields.len() == filled.len() && this.is_untouched(cx) {
                             this.fields = filled;
                             if let Some(focus) = this.focus(cx) {

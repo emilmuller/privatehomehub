@@ -23,7 +23,7 @@ use hub_protocol::{
     Audience,
     customize::{SPOTS, built_in, is_spot},
     house::Command,
-    screens::{Dated, Doing, Glance, Look, Noticed, OfElement},
+    screens::{Dated, Doing, Glance, Look, Noticed, OfElement, Question},
 };
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Runtime, context::EvalOptions};
@@ -38,6 +38,7 @@ use crate::{
     elements::{self, is_element},
     handed::{There, ask_before_telling, texts_in},
     homes::only_harmless,
+    uses::{Asked, Found, Use, Uses},
 };
 
 /// People wait for it, so a screen that takes longer is broken.
@@ -71,6 +72,8 @@ pub struct Reach<'a> {
     pub elsewhere: &'a [Elsewhere],
     /// What the program gets to instead of all this, if another home has made it.
     pub guest: Option<&'a Guest>,
+    /// What it can do with the app, for whoever looks. Nothing where nobody in particular does, or somebody from another home.
+    pub uses: Option<&'a dyn Uses>,
 }
 
 /// Another database with a program of the same name.
@@ -87,7 +90,7 @@ impl<'a> Reach<'a> {
     /// What a program gets to that is kept in `own`, the database of this audience.
     pub fn new(audience: Audience, own: &'a Home, family: &'a Home, house: Option<&'a Plugins>) -> Self {
         let family = (audience != Audience::Home).then_some(family);
-        Self { audience, own, family, house, knows: audience, elsewhere: &[], guest: None }
+        Self { audience, own, family, house, knows: audience, elsewhere: &[], guest: None, uses: None }
     }
 
     /// The database that it works with, the way it gets to it.
@@ -103,6 +106,10 @@ impl<'a> Reach<'a> {
     /// A guest has no devices.
     fn house(&self) -> Option<&'a Plugins> {
         self.house.filter(|_| self.guest.is_none())
+    }
+
+    fn uses(&self) -> Option<&'a dyn Uses> {
+        self.uses.filter(|_| self.guest.is_none())
     }
 }
 
@@ -230,8 +237,25 @@ async fn go(
                     slow => slow,
                 });
             }
+            Ok(Seen { question: Some(question), .. }) => {
+                let look = Look { state: state.clone(), asks: Some(question), ..Look::default() };
+                return Ok(Result { looks: vec![look], ..Result::default() });
+            }
             Ok(seen) => {
-                let ran = check::read(seen, matches!(*task, Task::Try(_)))?;
+                let has_used = seen.has_used;
+                let mut ran = check::read(seen, matches!(*task, Task::Try(_)))?;
+                if has_used {
+                    // It was drawn before the app did anything.
+                    let state = ran.looks.first().map(|look| look.state.clone()).unwrap_or_default();
+                    let now = Box::pin(go(reach, code, viewer, state, task.only_looks(), watched)).await;
+                    if let Ok(mut now) = now {
+                        for (now, then) in now.looks.iter_mut().zip(&mut ran.looks) {
+                            now.say = then.say.take();
+                        }
+                        now.used.append(&mut ran.used);
+                        ran = now;
+                    }
+                }
                 return Ok(match reach.guest {
                     Some(guest) => only_harmless(ran, guest),
                     None => ran,
@@ -266,6 +290,8 @@ pub struct Seen {
     pub said: Option<String>,
     /// Why the program did not do what somebody asked for, in its own words for them.
     pub refused: Option<String>,
+    /// Somebody has to say yes to this first, so nothing has happened.
+    pub question: Option<Question>,
     /// What is behind the tabs. It only has to work.
     pub behind: Vec<Value>,
     /// Events, photos and files that it shows and that are not there.
@@ -280,9 +306,19 @@ pub struct Seen {
     pub unshown: Option<String>,
     pub used: BTreeSet<String>,
     pub asks: bool,
+    /// The app has done something for it, see [`Uses::go`].
+    pub has_used: bool,
 }
 
 impl Task {
+    /// What somebody looks at after this, without doing it again.
+    fn only_looks(&self) -> Self {
+        match self {
+            Self::Add(on, _) => Self::Add(on.clone(), None),
+            _ => Self::Look,
+        }
+    }
+
     fn changes(&self) -> bool {
         matches!(self, Self::Act(_) | Self::Try(_) | Self::Rule | Self::Add(_, Some(_)))
     }
@@ -302,7 +338,7 @@ async fn once(
     task: &Arc<Task>,
     watched: bool,
 ) -> std::result::Result<Seen, Failure> {
-    let changes = task.changes();
+    let (changes, is_trial) = (task.changes(), matches!(**task, Task::Try(_)));
     let clocks = zone.iana_name().unwrap_or("UTC");
     let mut own = open(reach.runs_in(), clocks).await?;
     let mut family = match reach.reads_in() {
@@ -331,18 +367,44 @@ async fn once(
     }
     let mut links = Links::new(&mut own_tx, family_tx.as_deref_mut(), reach, changes);
     let others = reach.elsewhere.iter().enumerate().filter(|(_, one)| one.audience != Audience::Home);
+    links.is_trial = is_trial;
     links.elsewhere = others.map(|(index, _)| index).zip(others_tx.iter_mut().map(|other| &mut **other)).collect();
-    let mut seen = serve(&mut links, reach, code, about, zone, task).await?;
-    let orders = links.orders;
+    let mut seen = match serve(&mut links, reach, code, about, zone, task).await {
+        // Whatever it could not look up is no mistake of the program, so it is no reason to go back to an earlier one.
+        Err(Failure::Program(_)) if !is_trial && links.unanswered.is_some() => {
+            return Err(Failure::Refused(links.unanswered.unwrap_or_default()));
+        }
+        seen => seen?,
+    };
+    let (orders, asked) = (links.orders, links.asked);
     let used_by = std::iter::once(&mut *own_tx).chain(family_tx.as_deref_mut());
     for (connection, before) in used_by.zip(&before) {
         seen.used.extend(used(connection, before).await?);
     }
-    if changes && !matches!(**task, Task::Try(_)) && seen.refused.is_none() && seen.unshown.is_none() {
+    let is_through = seen.refused.is_none() && seen.unshown.is_none();
+    if let Some(uses) = reach.uses().filter(|_| is_through && !asked.is_empty()) {
+        let question = uses.question(&asked).await;
+        if is_trial {
+            question.map_err(Failure::Program)?;
+        } else if let Some(question) = question.map_err(Failure::Refused)? {
+            return Ok(Seen { question: Some(question), ..Seen::default() });
+        }
+    }
+    if changes && !is_trial && is_through {
         // First, because if a door is blocked nothing else should look as if it were open.
         for (device, command) in orders {
             let Some(house) = reach.house() else { continue };
             house.use_device(device, command, false).await.map_err(|error| Failure::Refused(error.to_string()))?;
+        }
+        for asked in &asked {
+            let Some(uses) = reach.uses() else { continue };
+            uses.go(asked).await.map_err(|problem| match seen.has_used {
+                true => Failure::Refused(format!("Part of this is done already. {problem}")),
+                false => Failure::Refused(problem),
+            })?;
+            seen.has_used = true;
+            // Somebody who has pressed something wants to know that it is done.
+            seen.said.get_or_insert_with(|| "Done".into());
         }
         own_tx.commit().await?;
         if let Some(family) = family_tx.filter(|_| can_change_family) {
@@ -377,7 +439,9 @@ pub(crate) async fn still_works(
     attempt.rollback().await?;
     match answer {
         Ok(seen) => check::read(seen, false).map(drop),
-        Err(Failure::Program(problem) | Failure::Refused(problem)) => Err(trouble(problem)),
+        // Something outside of the database did not answer.
+        Err(Failure::Refused(_)) => Ok(()),
+        Err(Failure::Program(problem)) => Err(trouble(problem)),
         Err(Failure::Home(Trouble::Database(error))) => Err(ScreenError::Database(error)),
         Err(Failure::Home(problem)) => Err(trouble(problem.to_string())),
     }
@@ -419,10 +483,17 @@ pub(crate) struct Links<'c> {
     pub own: &'c mut PgConnection,
     pub family: Option<&'c mut PgConnection>,
     house: Option<&'c Plugins>,
-    /// Whether devices can be asked for something.
+    uses: Option<&'c dyn Uses>,
+    /// Who has the program that runs now, or the element, see [`Asked::by`].
+    pub written_by: Audience,
+    /// Whether devices and the app can be asked for something.
     changes: bool,
     /// What devices are to do in the end.
     orders: Vec<(Uuid, Command)>,
+    /// What is to be done with the app in the end.
+    asked: Vec<Asked>,
+    /// Why something could not be looked up.
+    unanswered: Option<String>,
     /// Whether `own` is what everybody at home sees, although not everybody may know what the program says.
     is_own_known: bool,
     /// The ids that the program has read where everybody at home could, unless everybody knows all of it anyway.
@@ -437,6 +508,8 @@ pub(crate) struct Links<'c> {
     others: &'c [Elsewhere],
     /// Elements are drawn, which changes nothing.
     drawing: Option<Drawing>,
+    /// Whether the assistant tries it out, and wants to hear of everything that is wrong.
+    is_trial: bool,
 }
 
 /// What elements read. Many of the same kind often want the same.
@@ -455,6 +528,9 @@ const HAS_DRAWN: &str = "release savepoint drawing";
 /// How the hub itself says from the thread of a program that an element is drawn. Programs have no way to say it.
 const DRAWING: &str = "drawing";
 
+/// How a program asks for something of the app. Who has the element that asks follows after a colon, if it is one.
+pub(crate) const USES: &str = "use";
+
 /// What a program has read where it has read nothing.
 static NOTHING: LazyLock<HashSet<String>> = LazyLock::new(HashSet::new);
 
@@ -467,8 +543,12 @@ impl<'c> Links<'c> {
             own,
             family,
             house: reach.house(),
+            uses: reach.uses(),
+            written_by: reach.knows,
             changes,
             orders: vec![],
+            asked: vec![],
+            unanswered: None,
             is_own_known: reach.audience == Audience::Home && reach.knows != Audience::Home,
             known_at_home: HashSet::new(),
             seen_at_home: HashSet::new(),
@@ -476,6 +556,7 @@ impl<'c> Links<'c> {
             texts: HashMap::new(),
             others: reach.elsewhere,
             drawing: None,
+            is_trial: false,
         }
     }
 
@@ -518,6 +599,9 @@ impl<'c> Links<'c> {
             }
             self.orders.push(order(self.house, &query.input).await.map_err(Trouble::Other)?);
             return Ok("null".into());
+        }
+        if let Some(place) = query.place.strip_prefix(USES) {
+            return self.use_app(place, &query.input).await.map_err(Trouble::Other);
         }
         if query.place == DRAWING {
             match &*query.input {
@@ -579,6 +663,48 @@ impl<'c> Links<'c> {
                 Err(trouble)
             }
         }
+    }
+
+    /// Looks something up in the app, or notes what is to be done with it. `place` says who has the element that asks, if it
+    /// is one.
+    async fn use_app(&mut self, place: &str, input: &str) -> std::result::Result<String, String> {
+        #[derive(Deserialize)]
+        struct Using {
+            /// Whether it is in an action. Everywhere else a program only says what a press will do.
+            now: bool,
+            #[serde(flatten)]
+            what: Use,
+        }
+        const NOBODY: &str = "use(…) only works where somebody looks, on a page or in an answer, and not in a rule, a glance or \
+                              the calendar";
+        let Using { now, what } = serde_json::from_str(input).map_err(|error| format!("use: {error}"))?;
+        let by = place.trim_start_matches(':').parse().unwrap_or(self.written_by);
+        let uses = self.uses.ok_or(NOBODY)?;
+        let key = (false, format!("{USES}{place}{input}"));
+        if let Some(answer) = self.drawing.as_ref().and_then(|drawing| drawing.known.get(&key)) {
+            return Ok(answer.clone());
+        }
+        let asked = Asked { by, what };
+        let found = uses.look(&asked).await.inspect_err(|problem| self.unanswered = Some(problem.clone()))?;
+        let said = match found {
+            Found::Answer(answer) => json!({ "answer": answer }),
+            Found::Nothing(problem) if self.is_trial || now => {
+                self.unanswered = Some(problem.clone());
+                return Err(problem);
+            }
+            // It can be back tomorrow, such as a service that somebody has to sign in to again, and the rest still works.
+            Found::Nothing(_) | Found::Changes if !now => json!({ "changes": true }),
+            Found::Nothing(_) | Found::Changes if !self.changes || self.drawing.is_some() => return Err(NOBODY.into()),
+            Found::Nothing(_) | Found::Changes => {
+                self.asked.push(asked);
+                json!({})
+            }
+        };
+        let said = said.to_string();
+        if let Some(drawing) = &mut self.drawing {
+            drawing.known.insert(key, said.clone());
+        }
+        Ok(said)
     }
 
     /// Until [`Self::end_drawing`], nothing can change, whatever runs.

@@ -42,6 +42,7 @@ mod parcels;
 mod people;
 mod plans;
 mod post;
+mod presses;
 mod previews;
 mod programs;
 mod projects;

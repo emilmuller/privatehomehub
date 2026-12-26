@@ -128,7 +128,41 @@ pub struct Touch {
     pub always: Option<Uuid>,
     /// Only remembers this. The answer shows nothing.
     pub keep: Option<Keep>,
+    /// The answer to [`Look::asks`], with the same act once more. Only for the own hub.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agreed: Option<Agreed>,
 }
+
+/// Somebody said yes to a [`Question`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agreed {
+    /// The [`Question::mark`] that they saw.
+    pub mark: String,
+    /// They do not want to be asked again.
+    #[serde(default)]
+    pub always: bool,
+}
+
+/// What somebody has to say yes to before a program does something with the app itself, such as sending an email. Whatever
+/// the program says about it, the hub writes what would happen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// Another one as soon as anything in it is different, so that nobody says yes to something else.
+    pub mark: String,
+    /// The question, such as “Send this email?”.
+    pub title: String,
+    /// What would happen, a line for each thing.
+    pub what: String,
+    /// What is on the button for it, such as “Send”.
+    pub yes: String,
+    /// Whether they can say that they do not want to be asked again.
+    #[serde(default)]
+    pub can_always: bool,
+}
+
+/// The action that is there without a program defining it: it does what the assistant or the app can do. What that is stands
+/// in [`Act::Run`] as `name`, `input` and `title`.
+pub const USE: &str = "hub.use";
 
 impl Touch {
     /// Whether nothing changes by it, so that an answer from earlier will do if the hub can't be reached.
@@ -183,6 +217,9 @@ pub struct Look {
     /// The versions of elements that nobody wants to be asked about any more, see [`Shares`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub may_share: Vec<Uuid>,
+    /// Nothing has happened yet, because somebody has to say yes first. Then the rest of this is empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Question>,
 }
 
 /// What somebody has to agree to first, because an element saves what it was handed where more people can see it.

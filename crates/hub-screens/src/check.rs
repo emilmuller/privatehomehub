@@ -32,6 +32,8 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
             compare(&value["parts"], &serde_json::to_value(&look.parts).unwrap_or_default(), "", &mut doubts);
         }
         let mut look = look;
+        // Only the hub asks this.
+        look.asks = None;
         drawings(&look.parts)?;
         programs(&mut look.parts)?;
         Ok(look)
