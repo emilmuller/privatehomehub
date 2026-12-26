@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare, WhoPicked, add_to_do,
-    add_to_do_button, can_have_widgets, failure, on_change, online, share, show, words,
+    add_to_do_button, failure, on_change, online, share, show, show_on_desktop_words, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -979,10 +979,8 @@ impl Viewer {
         if !self.photos[self.index].video && !fixed {
             let behind = Picked::from("Set as background").icon(Icon::Named("wallpaper"));
             all.push((behind, |this, _, cx| HomeBackground::choose_photo(this.current(), cx)));
-            if can_have_widgets(cx) {
-                let show = Picked::from("Show on desktop").icon(Icon::Named("computer"));
-                all.push((show, |this, _, cx| show_on_desktop(this.current(), cx)));
-            }
+            let show = Picked::from(show_on_desktop_words(cx)).icon(Icon::Named("computer"));
+            all.push((show, |this, _, cx| show_on_desktop(this.current(), cx)));
         }
         if self.outside.is_none() && self.photos[self.index].alike > 0 {
             let look: Does = |this, _, cx| this.show_alike(cx);

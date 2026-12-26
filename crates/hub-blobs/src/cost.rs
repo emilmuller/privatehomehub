@@ -1,10 +1,8 @@
 //! What a place costs, so nobody finds out from the invoice.
 //!
-//! Prices change. They were looked up on [`CHECKED`] and exclude VAT.
+//! Prices change. They were looked up on 22 December 2026 and exclude VAT.
 
 use serde::Serialize;
-
-pub const CHECKED: &str = "2026-12-22";
 
 const GB: f64 = 1e9;
 

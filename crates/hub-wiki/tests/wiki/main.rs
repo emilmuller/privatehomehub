@@ -6,6 +6,7 @@ mod instructions;
 mod mentions;
 mod overtaken;
 mod share;
+mod skills;
 mod sources;
 
 use std::{
@@ -123,7 +124,7 @@ impl Kit {
         groups.ensure(&administrator).await.unwrap();
         administrator.close().await;
         let accounts = AccountDatabases::new(admin.clone(), |role| Ok(role.to_owned()));
-        let index = Index::new(folder.path().join("index"));
+        let index = Index::new();
         let live = Live::default();
         let circles = Circles::open(groups.pool(&admin), live.clone()).await.unwrap();
         let internet = Internet::new(false).unwrap();
@@ -179,6 +180,7 @@ fn write(page: Option<Uuid>, steps: Vec<Step>) -> Write {
         always: None,
         applies_to: None,
         about: None,
+        text: None,
         steps,
         why: "Something new came in".into(),
         private: false,

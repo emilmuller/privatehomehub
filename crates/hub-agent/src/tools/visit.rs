@@ -5,6 +5,7 @@
 //! work waits for as long as it takes, and goes on by itself once they are in, see [`websites`](crate::websites).
 
 use hub_protocol::ai::{Answer, SignIn, WaitsFor, WebsiteRight};
+use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -12,7 +13,7 @@ use super::{
     Failure, Job, Output, Request, Work,
     browser::{self, can_be_them, go_to},
     consent::SAID_NO,
-    first_words, is_helper, stranger,
+    is_helper, stranger,
 };
 use crate::{
     books::Talk,
@@ -76,7 +77,7 @@ impl Job for VisitSite {
 
     fn title(input: &Self::Input) -> String {
         let site = Some(&*input.site).filter(|site| site.contains(['.', ':'])).and_then(hub_sites::host);
-        first_words(&format!("Going to {}", site.as_deref().unwrap_or(input.site.trim())), 80)
+        shortened(&format!("Going to {}", site.as_deref().unwrap_or(input.site.trim())), 80)
     }
 
     fn is_offered(talk: &Talk) -> bool {

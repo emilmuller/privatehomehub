@@ -353,6 +353,23 @@ pub fn quote(memo: &WikiMemo) -> Option<String> {
     (!memo.quote.is_empty() && memo.quote != memo.text).then(|| format!("“{}”", short(&memo.quote)))
 }
 
+/// `[[name]]` and `[[name|words]]` as emphasised words.
+pub fn plain_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("[[") {
+        out.push_str(before);
+        let Some((link, more)) = after.split_once("]]") else {
+            out.push_str("[[");
+            rest = after;
+            continue;
+        };
+        out.push_str(&format!("**{}**", link.rsplit('|').next().unwrap_or(link).trim()));
+        rest = more;
+    }
+    out + rest
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use hub_protocol::wiki::{WikiCard, WikiCite, WikiLink, WikiMention, WikiValue};
@@ -402,6 +419,8 @@ pub(crate) mod tests {
             text: String::new(),
             links: vec![WikiLink { name: "Football".into(), of: Audience::Private, page: Uuid::max() }],
             linked_from: vec![],
+            files: vec![],
+            origin: None,
             values: vec![],
         }
     }
@@ -547,5 +566,10 @@ pub(crate) mod tests {
             [next(Some(1)), next(Some(2)), next(Some(3)), next(Some(4)), next(None)],
             ["* [ ] ", "* [ ] ", "- ", "", ""]
         );
+    }
+
+    #[test]
+    fn links_become_words() {
+        assert_eq!(plain_links("The [[garden]] and [[Anna|her]] plants [["), "The **garden** and **her** plants [[");
     }
 }

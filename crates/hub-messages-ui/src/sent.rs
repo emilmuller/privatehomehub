@@ -18,6 +18,7 @@ use hub_ui::{
     motion::{Appears, Opener},
     over_window, progress_ring, progress_ring_on,
 };
+use hub_words::cut;
 use uuid::Uuid;
 
 use crate::{photo, pictures::Pictures, voices::Voices};
@@ -137,7 +138,7 @@ impl Files {
         let is_whole = !is_long || self.unfolded.contains(&id);
         let shown = match is_whole {
             true => text.to_owned(),
-            false => format!("{}…", text.chars().take(SHORT).collect::<String>().trim_end()),
+            false => cut(text, SHORT),
         };
         let more = is_long.then(|| {
             div()

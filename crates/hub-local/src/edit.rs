@@ -157,7 +157,7 @@ fn find(lines: &[&str], body: &str, seen: &Seen, change: &Edit) -> Result<Range<
             let is_there = |line: usize, quote: &str| lines.get(line - 1).is_some_and(|line| says_there(line, quote));
             let (line, quote) = if is_there(from, &change.first) { (to, last) } else { (from, &change.first) };
             let quote = plain(without_number(quote).unwrap_or(quote));
-            Err(wrong(&format!("Line {line} isn't “{}”", crate::files::cut(&quote, 80))))
+            Err(wrong(&format!("Line {line} isn't “{}”", hub_words::cut(&quote, 80))))
         }
         _ => {
             let several: Vec<String> = places.iter().take(8).map(|place| (place + 1).to_string()).collect();

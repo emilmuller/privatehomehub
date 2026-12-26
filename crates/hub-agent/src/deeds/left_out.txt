@@ -4,7 +4,6 @@ feature decides here how the AI can use it: with a deed, with a tool, or not at 
 # With the tool agenda
 POST /calendar/agenda
 GET /calendar/events/{id}
-POST /calendar/preview
 GET /calendar/search
 GET /day
 
@@ -31,6 +30,7 @@ GET,POST /ai/conversations/{id}/browser
 
 # With the tool change_data
 POST /calendars/{id}/touch
+POST /wiki/{of}/table
 
 # With the tool change_files
 DELETE /files/{id}
@@ -78,7 +78,6 @@ GET /ai/conversations/{id}
 GET /ai/projects
 GET /ai/projects/{id}/things
 GET /ai/schedules
-GET /ai/skills
 GET /albums
 GET /albums/{id}
 GET /chats
@@ -126,7 +125,12 @@ GET /wiki/memos
 GET /wiki/questions
 GET /wiki/topics
 GET /wiki/{of}/pages/{id}
+GET /wiki/{of}/pages/{id}/file
 GET /wiki/{of}/pages/{id}/history
+
+# With the tool query
+GET /wiki/tables
+GET /wiki/{of}/table
 
 # With the tool read_letter
 POST /papers
@@ -134,9 +138,6 @@ GET /papers/at
 GET /papers/{id}
 POST /papers/{id}/accept
 GET /papers/{id}/pages
-
-# With the tool remove_skill
-POST /ai/skills/remove
 
 # With the tool request_feature
 POST /features
@@ -169,10 +170,6 @@ DELETE /ai/projects/{id}/things/{thing}
 
 # With the tool save_screen
 POST,DELETE /screens/{id}
-
-# With the tool save_skill
-POST /ai/skills/go-back
-POST /ai/skills/history
 
 # With the tool search
 GET,POST /search
@@ -342,6 +339,7 @@ PUT /search/models
 POST /setup/backups
 POST /setup/restore
 POST /sources
+POST /wiki/{of}/questions/{id}
 
 # Only the apps: the chats are end-to-end encrypted, and the keys are on the devices of the people
 POST /chats

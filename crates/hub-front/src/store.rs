@@ -4,13 +4,14 @@ use std::collections::HashMap;
 
 use hub_home::{Home, HomeConnection, Part as Column};
 use hub_notice::Asked;
-use hub_protocol::front::{HomeThing, HomeWish, Wish};
+use hub_protocol::front::{HomeSize, HomeThing, HomeWish, Wish};
 use jiff::{Timestamp, ToSpan, civil::Date};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::{AssertSqlSafe, migrate::Migrator, types::Json};
 
 use crate::{
     Result,
+    ask::name as size_name,
     choose::{Last, Pick},
     offer::{Offer, Worth, key, kind_name},
     part::Part,
@@ -25,6 +26,7 @@ const NEEDED: &[Column] = &[
     ("home_wishes", "kind", "text"),
     ("home_wishes", "id", "text"),
     ("home_wishes", "show", "boolean"),
+    ("home_wishes", "size", "text"),
     ("home_wishes", "at", "timestamp with time zone"),
     ("home_looks", "only_one", "boolean"),
     ("home_looks", "looked_at", "timestamp with time zone"),
@@ -177,13 +179,14 @@ impl Store {
 
     /// By the name of the thing, and when they said so.
     pub async fn wishes(&self) -> Result<HashMap<String, (Wish, Timestamp)>> {
-        type Row = (String, String, Option<bool>, SqlTimestamp);
-        let rows: Vec<Row> = sqlx::query_as("select kind, id, show, at from home_wishes")
+        type Row = (String, String, Option<bool>, Option<String>, SqlTimestamp);
+        let rows: Vec<Row> = sqlx::query_as("select kind, id, show, size, at from home_wishes")
             .fetch_all(&mut *self.connection().await?)
             .await?;
-        let wish = |(kind, id, show, at): Row| {
+        let wish = |(kind, id, show, size, at): Row| {
             let name = if id.is_empty() { kind } else { format!("{kind}:{id}") };
-            (name, (Wish { show }, at.to_jiff()))
+            let size = size.and_then(|size| HomeSize::ALL.into_iter().find(|known| size_name(*known) == size));
+            (name, (Wish { show, size }, at.to_jiff()))
         };
         Ok(rows.into_iter().map(wish).collect())
     }
@@ -193,12 +196,13 @@ impl Store {
     pub async fn want(&self, new: &HomeWish) -> Result<Wish> {
         let before = self.wishes().await?.remove(&key(&new.thing)).map(|(wish, _)| wish).unwrap_or_default();
         sqlx::query(
-            "insert into home_wishes (kind, id, show) values ($1, $2, $3)
-             on conflict (kind, id) do update set show = excluded.show, at = excluded.at",
+            "insert into home_wishes (kind, id, show, size) values ($1, $2, $3, $4)
+             on conflict (kind, id) do update set show = excluded.show, size = excluded.size, at = excluded.at",
         )
         .bind(kind_name(new.thing.kind))
         .bind(&new.thing.id)
         .bind(new.wish.show)
+        .bind(new.wish.size.map(size_name))
         .execute(&mut *self.connection().await?)
         .await?;
         Ok(before)

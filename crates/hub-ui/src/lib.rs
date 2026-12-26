@@ -127,8 +127,8 @@ pub use colors::{Colors, contrast, hue, legible};
 pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
-    Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content, dialog_room,
-    open_beside, open_dialog, open_one_beside, waits_for_a_dialog,
+    AROUND_DIALOG, Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content,
+    dialog_room, expect_height, open_beside, open_dialog, open_one_beside, waits_for_a_dialog,
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{
@@ -217,8 +217,8 @@ pub use style::{
 pub use swatches::{Swatch, Swatches};
 pub use system::{AccentColor, lets_through};
 pub use taskbar::{
-    Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
-    set_taskbar_marks, set_taskbar_tasks,
+    Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, is_opened_by_another, program,
+    set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
 };
 pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
 pub use tick::Tick;

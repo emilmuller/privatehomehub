@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use hub_words::cut;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use rquickjs::{CatchResultExt, Context, Ctx, Function, Runtime, context::EvalOptions};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -44,11 +45,8 @@ impl Log {
         if notes.len() == NOTES {
             notes.pop_front();
         }
-        let mut short: String = words.chars().take(LONGEST_NOTE).collect();
-        if short.len() < words.len() {
-            short.push('…');
-        }
-        notes.push_back(format!("{} {short}", Timestamp::now().strftime("%H:%M:%S")));
+        let words = cut(words, LONGEST_NOTE);
+        notes.push_back(format!("{} {words}", Timestamp::now().strftime("%H:%M:%S")));
     }
 
     pub fn read(&self) -> Vec<String> {

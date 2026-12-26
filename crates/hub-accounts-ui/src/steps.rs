@@ -99,6 +99,17 @@ pub fn add_account_at(service: Service, wants: Option<Part>, window: &mut Window
     open(title(wants), make, false, window, cx);
 }
 
+/// The same with an email address or another name that somebody typed.
+pub fn add_account_called(name: String, window: &mut Window, cx: &mut App) {
+    let make = move |window: &mut Window, cx: &mut Context<Steps>| {
+        let mut this = Steps::new(None, window, cx);
+        this.name.update(cx, |field, cx| field.set_value(name, window, cx));
+        this.find(window, cx);
+        this
+    };
+    open(title(None), make, false, window, cx);
+}
+
 /// Goes on with an account that is here already.
 pub fn look_at(account: Uuid, look: Look, window: &mut Window, cx: &mut App) {
     let title = match look {

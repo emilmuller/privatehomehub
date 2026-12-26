@@ -8,11 +8,12 @@
 use base64::{Engine, prelude::BASE64_STANDARD};
 use hub_files::Shows;
 use hub_protocol::ai::{ConversationKind, computer::Picture};
+use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, first_words,
+    Failure, Job, Output, Request, Sent, Work,
     library::{self, Part},
     loose::{self, FileId},
     mail::{self, Where},
@@ -37,7 +38,7 @@ const AT_LEAST: usize = 4_000;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct OpenInput {
-    /// Up to 24 ids that another tool shows, addresses of web pages, names of wiki pages or skills, or places.
+    /// Up to 24 ids that another tool shows, addresses of web pages, names of wiki pages and skills, or places.
     what: Vec<String>,
     /// Only the parts with one of these words. Give all that could stand there, in the language it is written in. In mail,
     /// write it the way mail programs do: from: and to: with an address, a name or who it is to them, such as from:mother,
@@ -255,7 +256,7 @@ enum What<'a> {
     Web(&'a str),
     Id(FileId),
     Place(Place<'a>),
-    /// Of a page or a skill.
+    /// Of a page, or a file that belongs to one.
     Name(&'a str),
 }
 
@@ -277,7 +278,7 @@ impl<'a> What<'a> {
             Self::Id(FileId::Mail { .. }) => "Opening a file from an email".into(),
             Self::Id(FileId::Id(_)) => "Opening an item".into(),
             Self::Place(place) => place.title(),
-            Self::Name(name) => format!("Reading the page “{}”", first_words(name, 80)),
+            Self::Name(name) => format!("Reading the page “{}”", shortened(name, 80)),
         }
     }
 }
@@ -314,7 +315,7 @@ impl Job for Open {
             [what] => What::of(what).title(),
             all => return format!("Opening {} items", all.len()),
         };
-        let find = input.find.as_deref().map(|find| format!(", “{}”", first_words(find, 60))).unwrap_or_default();
+        let find = input.find.as_deref().map(|find| format!(", “{}”", shortened(find, 60))).unwrap_or_default();
         what + &find
     }
 

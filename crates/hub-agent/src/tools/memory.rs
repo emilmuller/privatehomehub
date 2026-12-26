@@ -80,11 +80,6 @@ impl Job for Remember {
                 )
             })?
         };
-        let applies_to = match input.applies_to {
-            Some(words) => Some(instructions::may_add(work, &words, &said).await?),
-            None => None,
-        };
-        let memo = NewMemo { text: input.text, ..said };
         let place = match &input.visible_to {
             Some(place) if !work.is_tidying() => Some(place.find(account).await?.made(account).await?),
             _ => None,
@@ -94,19 +89,26 @@ impl Job for Remember {
             Some(Audience::Circle(group)) => vec![For { whose: hub_index::Audience::Own(group), private: false }],
             _ => account.who_keeps_it(is_private),
         };
+        let instruction = match input.applies_to {
+            Some(words) => {
+                let shelf = match place {
+                    Some(Audience::Home) => account.shelf_of_the_home(),
+                    Some(Audience::Circle(group)) => Some(account.shelf_of_a_group(group).await?),
+                    _ => None,
+                };
+                let shelf = match shelf {
+                    Some(shelf) => shelf,
+                    None => account.own_shelf(is_private).await?,
+                };
+                Some((instructions::may_add(work, &shelf, &words, &said).await?, shelf))
+            }
+            None => None,
+        };
+        let memo = NewMemo { text: input.text, ..said };
         let words = memo.text.clone();
         let kept = account.hub.wikis.remember(memo, &whose, &account.zone().await?).await?;
-        if let Some(applies_to) = applies_to {
-            let shelf = match place {
-                Some(Audience::Home) => account.shelf_of_the_home(),
-                Some(Audience::Circle(group)) => Some(account.shelf_of_a_group(group).await?),
-                _ => None,
-            };
-            let wiki = match shelf {
-                Some(shelf) => shelf.wiki,
-                None => account.own_shelf(is_private).await?.wiki,
-            };
-            wiki.instruct_as_said(&applies_to, &words, kept.id).await?;
+        if let Some((applies_to, shelf)) = instruction {
+            shelf.wiki.instruct_as_said(&applies_to, &words, kept.id).await?;
         }
         if let Some(question) = input.answers {
             for shelf in account.shelves(&work.secrecy()).await? {

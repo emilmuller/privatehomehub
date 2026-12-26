@@ -17,7 +17,7 @@ use hub_protocol::{
     wiki_data::{LiveBlock, live_values},
 };
 use hub_screens::{Asked, Broken, OnPage, Reach, ScreenError, Viewer, Watch};
-use hub_words::listed;
+use hub_words::{listed, shortened};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -25,12 +25,14 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use super::{
     Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
     elsewhere::{Elsewhere, Reached},
-    first_words, news, reaching_homes, screen, sharing,
+    news, reaching_homes, screen, sharing,
 };
 use crate::{
     account::Space,
     backs::Back,
     context,
+    notes::{self, Used},
+    presses::Presses,
     previews::{Planned, consequences},
     secrecy::Secrecy,
 };
@@ -91,8 +93,23 @@ impl Job for DescribeData {
             None => context::map(tables, MOST_OF_A_SHAPE),
         };
         // Names and comments can say as much as the data itself.
-        Ok(Output::new(text, database))
+        let output = Output::new(text, database);
+        let Some(names) = wanted else { return Ok(output) };
+        let notes = notes::all_about(work, Used::Tables(database, &names.join(" "))).await?;
+        Ok(match notes {
+            Some(notes) => notes.before(work, output),
+            None => output,
+        })
     }
+}
+
+/// The tables that people and the AI made, by name.
+pub async fn tables(space: &Space) -> Result<BTreeSet<String>, Trouble> {
+    const TABLES: &str = "select relname::text from pg_class
+        where relnamespace = 'public'::regnamespace and relkind in ('r', 'v', 'm', 'p')
+            and relname not in ('pages', 'screens', 'customizations') and relname !~ '_migrations$'";
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, "UTC").await?;
+    Ok(sqlx::query_scalar(TABLES).fetch_all(&mut *connection).await?.into_iter().collect())
 }
 
 /// Every table with its columns, rules and comments, straight from the database, so it cannot be out of date.
@@ -143,7 +160,11 @@ impl Job for Query {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let Spot::There(database) = input.database.find(&work.account).await? else { return Ok(NOTHING_YET.into()) };
         let text = look(&work.account.space(database).await?, &input.sql, &work.account.time_zone().await?).await?;
-        Ok(Output::new(text, database))
+        let output = Output::new(text, database);
+        Ok(match notes::about(work, Used::Tables(database, &input.sql)).await? {
+            Some(notes) => notes.before(work, output),
+            None => output,
+        })
     }
 }
 
@@ -229,7 +250,7 @@ impl Job for ChangeData {
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
         let shape = input.statements.iter().find(|statement| !undo::can_undo(statement))?;
-        Some(format!("Only rows and new tables can be undone, and not “{}”", first_words(shape, 60)))
+        Some(format!("Only rows and new tables can be undone, and not “{}”", shortened(shape, 60)))
     }
 
     fn title(input: &Self::Input) -> String {
@@ -240,7 +261,11 @@ impl Job for ChangeData {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        change_of(work, input).await?.permission(work).await
+        let change = change_of(work, input).await?;
+        if let Spot::There(database) = change.spot {
+            notes::before_a_change(work, Used::Tables(database, &input.statements.join("\n"))).await?;
+        }
+        change.permission(work).await
     }
 
     async fn preview(work: &Work, input: &Self::Input) -> Result<Option<Shown>, Failure> {
@@ -248,7 +273,20 @@ impl Job for ChangeData {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        change_of(work, &input).await?.run(work).await
+        let change = change_of(work, &input).await?;
+        let (spot, sql, is_made) = (change.spot.clone(), input.statements.join("\n"), change.mode == Mode::Now);
+        let mut output = change.run(work).await?;
+        let Spot::There(database) = spot else { return Ok(output) };
+        // Only another shape can leave a page behind.
+        if is_made && input.statements.iter().any(|statement| !undo::can_undo(statement)) {
+            if let Some(line) = notes::left_behind(work, database).await? {
+                output.text += &format!("\n{line}");
+            }
+        }
+        Ok(match notes::about(work, Used::Tables(database, &sql)).await? {
+            Some(notes) => notes.before(work, output),
+            None => output,
+        })
     }
 }
 
@@ -483,7 +521,7 @@ async fn try_out(work: &Work, place: Audience, statements: &[String]) -> Result<
     for statement in statements {
         check(statement)?;
         if !undo::can_undo(statement) {
-            return Err(Failure(format!("{ONLY_ROWS}, and not “{}”", first_words(statement, 60))));
+            return Err(Failure(format!("{ONLY_ROWS}, and not “{}”", shortened(statement, 60))));
         }
     }
     let home = work.account.space(place).await?.home;
@@ -552,7 +590,8 @@ async fn change(
     let zone = work.account.time_zone().await?;
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, &zone).await?;
     let mut tx = connection.begin().await?;
-    let screens = Screens::begin(work, (place, space), statements, &mut tx).await?;
+    let uses = Presses::trial_for(work, "This page", place);
+    let screens = Screens::begin(work, &uses, (place, space), statements, &mut tx).await?;
     let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
     let mut results = execute(&mut tx, statements).await?;
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
@@ -603,6 +642,7 @@ impl<'a> Screens<'a> {
     /// Nothing if the statements leave the shape as it is.
     async fn begin(
         work: &'a Work,
+        uses: &'a Presses<'a>,
         (place, space): (Audience, &'a Space),
         statements: &[String],
         connection: &mut PgConnection,
@@ -614,7 +654,7 @@ impl<'a> Screens<'a> {
         if !statements.iter().any(words) {
             return Ok(None);
         }
-        let reach = screen::reach(&work.account, place, &space.home);
+        let reach = Reach { uses: Some(uses), ..screen::reach(&work.account, place, &space.home) };
         let viewer = screen::viewer(&work.account).await.map_err(|failure| Trouble::Other(failure.0))?;
         let pages = on_pages(work, place).await;
         let watch = Watch::begin(connection, reach, &viewer, pages).await.map_err(unclear)?;

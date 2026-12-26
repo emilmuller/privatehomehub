@@ -15,6 +15,7 @@ use hub_protocol::{
     },
     wiki::Topic,
 };
+use hub_words::shortened;
 use jiff::{Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -22,7 +23,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, cut, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, cut, is_helper,
     loose::FileId,
     mail_care, mail_invitation,
     open::{As, Asked, Opened},
@@ -202,8 +203,8 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
         thread.id,
         clock::written(thread.at, zone),
         names(&thread.people),
-        first_words(&thread.subject, 150),
-        first_words(thread.gist.as_ref().unwrap_or(&thread.beginning), 200),
+        shortened(&thread.subject, 150),
+        shortened(thread.gist.as_ref().unwrap_or(&thread.beginning), 200),
     )
 }
 
@@ -296,18 +297,18 @@ fn happened(deed: &Happened, zone: &TimeZone) -> String {
         Author::ToDo => "whoever changed the task on the page To-do".into(),
     };
     let did: Vec<_> = deed.did.iter().map(|did| did.in_words(|at| clock::written(at, zone))).collect();
-    let why = deed.why.as_ref().map(|why| format!(". Reason: {}", first_words(why, 300))).unwrap_or_default();
-    format!("- [{}] {} by {by}{why}\n", clock::written(deed.at, zone), first_words(&did.join(", "), 400))
+    let why = deed.why.as_ref().map(|why| format!(". Reason: {}", shortened(why, 300))).unwrap_or_default();
+    format!("- [{}] {} by {by}{why}\n", clock::written(deed.at, zone), shortened(&did.join(", "), 400))
 }
 
 /// A mail as the AI reads it. Whatever is written in one, only the hub can begin a line without a space.
 fn show(mail: &Mail, zone: &TimeZone, longest: usize, with_quoted: bool) -> String {
     let inside = |text: &str| text.trim().lines().map(|line| format!("    {}\n", line.trim_end())).collect::<String>();
-    let who = if mail.is_mine { "the person".into() } else { first_words(&mail.from.to_string(), 200) };
+    let who = if mail.is_mine { "the person".into() } else { shortened(&mail.from.to_string(), 200) };
     let mut text = format!("Mail {} from {who} [{}]\n", mail.id, clock::written(mail.at, zone));
-    text += &format!("To: {}\n", first_words(&names(&mail.to), 1000));
+    text += &format!("To: {}\n", shortened(&names(&mail.to), 1000));
     if !mail.cc.is_empty() {
-        text += &format!("Copy to: {}\n", first_words(&names(&mail.cc), 1000));
+        text += &format!("Copy to: {}\n", shortened(&names(&mail.cc), 1000));
     }
     if !mail.doubts.is_empty() {
         let doubts: Vec<_> = mail.doubts.iter().map(Doubt::in_words).collect();
@@ -315,7 +316,7 @@ fn show(mail: &Mail, zone: &TimeZone, longest: usize, with_quoted: bool) -> Stri
     }
     for file in &mail.files {
         let id = FileId::Mail { mail: mail.id, file: file.index };
-        text += &format!("File {id}: {} ({} kB)\n", first_words(&file.name, 200), file.size.div_ceil(1000));
+        text += &format!("File {id}: {} ({} kB)\n", shortened(&file.name, 200), file.size.div_ceil(1000));
     }
     text += &mail.invitation.as_deref().map(mail_invitation::show).unwrap_or_default();
     text += &inside(&cut(&mail.text, longest));
@@ -378,7 +379,7 @@ pub(super) async fn read(work: &Work, id: Uuid, asked: &Asked<'_>, zone: &TimeZo
             false => format!("What happened to it, the newest first:\n{lines}"),
         });
     }
-    let subject = first_words(&thread.line.subject, 300);
+    let subject = shortened(&thread.line.subject, 300);
     let text = format!("# “{subject}” (email conversation, id {})\n\n{}", thread.line.id, texts.join("\n"));
     Ok(Some(Opened::new(text, Secrecy::Own).titled("Reading an email", thread.line.subject)))
 }
@@ -744,7 +745,7 @@ fn whole(draft: &Draft, from: &str, quoted: Option<&Mail>) -> String {
     let lines: Vec<_> = lines.iter().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
     let mut text = format!("{}\n\n{}", lines.join("\n"), content.text);
     if let Some(mail) = quoted {
-        let beginning: Vec<_> = first_words(&mail.text, 300).lines().map(|line| format!("> {line}")).collect();
+        let beginning: Vec<_> = shortened(&mail.text, 300).lines().map(|line| format!("> {line}")).collect();
         text += &format!("\n\nIncludes the email from {}:\n{}", mail.from, beginning.join("\n"));
     }
     text
@@ -822,7 +823,7 @@ impl Job for WriteMail {
     fn title(input: &Self::Input) -> String {
         match (&input.draft, input.to.first()) {
             (Some(_), _) => "Editing an email".into(),
-            (None, Some(to)) => format!("Writing an email to {}", first_words(to, 60)),
+            (None, Some(to)) => format!("Writing an email to {}", shortened(to, 60)),
             (None, None) => "Writing an email".into(),
         }
     }
@@ -990,7 +991,7 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
     let answer = chat::ask(account, &line, job, &occasion, SAYS_TOO_MUCH, question).await;
     Ok(match answer {
         Ok(answer) if answer.trim_matches(['.', '*', '"', ' ']).eq_ignore_ascii_case("fine") => None,
-        Ok(answer) if !answer.is_empty() => Some(first_words(&answer, 200)),
+        Ok(answer) if !answer.is_empty() => Some(shortened(&answer, 200)),
         Ok(_) => Some("It may contain something private.".into()),
         Err(error) => {
             tracing::info!("Nobody knows whether an email says too much: {error:#}");

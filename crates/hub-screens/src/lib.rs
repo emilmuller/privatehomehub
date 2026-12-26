@@ -11,7 +11,6 @@
 mod allowed;
 mod arrange;
 mod brings;
-mod cells;
 mod check;
 mod dates;
 mod elements;
@@ -31,11 +30,12 @@ mod rules;
 mod run;
 mod showing;
 mod things;
+mod uses;
 mod versions;
 
 pub use allowed::{
-    Personal, Programs, elements as allowed_elements, hand_back, has_programs, is_short_enough, key as permission,
-    programs, start as permissions_on, words as about_permission,
+    OnThePage, Personal, Programs, elements as allowed_elements, hand_back, has_programs, is_short_enough,
+    key as permission, programs, start as permissions_on, words as about_permission,
 };
 pub use brings::{Brings, Every, Rules};
 pub use elements::{Acting, Element, acting_in, is_element, is_tag, sharing, uses};
@@ -44,12 +44,13 @@ pub use heal::{Broken, OnPage, Watch};
 pub use homes::{SeenPage, between_homes};
 pub use hub_design::{is_icon, no_icon};
 pub use libraries::bring_libraries;
-pub use on_page::{Asked, PageFor};
+pub use on_page::{Asked, OnWiki, PageFor};
 pub use outline::outline;
 pub use routes::router;
 use run::On;
 pub use run::{Attempt, Elsewhere, Reach, Result as Ran, Task, Viewer, run};
 pub use things::Things;
+pub use uses::{Asked as AskedOfApp, Found, Use, Uses};
 pub use versions::{
     Change, Maker, ONLY_ADMINISTRATORS_REPLACE, Row, Version, code_of, furnish, history, list, remove, save, undo,
 };
@@ -57,14 +58,14 @@ pub use versions::{
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use futures::future::try_join_all;
-use hub_home::{Asking, Home, HomeError, PrivateHomes};
+use hub_home::{Asking, Home, HomeError, Journal, PrivateHomes};
 use hub_homes::{Homes, HomesError};
 use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_plugins::Plugins;
 use hub_protocol::{
     Audience, ProblemCode, customize,
-    screens::{Dated, Doing, Glances, Keep, Look, Screen, Subject, Touch, Twin, Widget},
+    screens::{Agreed, Dated, Doing, Glances, Keep, Look, Screen, Subject, Touch, Twin, Widget},
 };
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
@@ -305,6 +306,7 @@ pub struct Screens {
     homes: Homes,
     live: Live,
     libraries: Libraries,
+    journal: Journal,
     personal: Arc<OnceLock<Arc<dyn Personal>>>,
     trials: Arc<OnceLock<Arc<dyn Trials>>>,
 }
@@ -351,8 +353,19 @@ impl Screens {
         homes: Homes,
         live: Live,
         libraries: Libraries,
+        journal: Journal,
     ) -> Self {
-        Self { family, private, plugins, homes, live, libraries, personal: Arc::default(), trials: Arc::default() }
+        Self {
+            family,
+            private,
+            plugins,
+            homes,
+            live,
+            libraries,
+            journal,
+            personal: Arc::default(),
+            trials: Arc::default(),
+        }
     }
 
     /// Where the pages are that somebody tries out. For when the hub starts.
@@ -511,12 +524,15 @@ impl Screens {
             Err(ScreenError::NotFound) if touch.widget.is_none() => return self.visit(asking, id, touch).await,
             found => found?,
         };
-        let Touch { mut state, mut act, on, widget, always, .. } = touch;
+        let Touch { mut state, mut act, on, widget, always, agreed, .. } = touch;
         if let Some(element) = always {
             self.always_share(asking, &kept, element).await?;
         }
         let elsewhere = self.everywhere(asking, &kept).await?;
-        let (reach, row) = (Reach { elsewhere: &elsewhere, ..kept.reach(self) }, &kept.row);
+        let is_preview = self.trials.get().is_some_and(|trials| trials.copy(asking, id).is_some());
+        let uses = |of: &Kept| self.uses(asking, of, agreed.clone(), is_preview);
+        let (own, row) = (uses(&kept), &kept.row);
+        let reach = Reach { elsewhere: &elsewhere, uses: own.as_deref(), ..kept.reach(self) };
         let guest = Guest::of(&reach, row).await?;
         let reach = Reach { guest: guest.as_ref(), ..reach };
         let mut said = None;
@@ -525,8 +541,13 @@ impl Screens {
             let there = self.all(asking).await?.into_iter().find(|other| other.is_like(row, doing.at));
             let there = there.ok_or(ScreenError::NotFound)?;
             let act = || Task::Act(doing.clone());
-            let ran = heal::show(there.reach(self), &there.row, &viewer, &state, act).await?;
+            let uses = uses(&there);
+            let reach = Reach { uses: uses.as_deref(), ..there.reach(self) };
+            let ran = heal::show(reach, &there.row, &viewer, &state, act).await?;
             if let Some(look) = ran.looks.into_iter().next() {
+                if look.asks.is_some() {
+                    return Ok(look);
+                }
                 (state, said) = (look.state, look.say);
             }
         }
@@ -556,6 +577,13 @@ impl Screens {
         }
         bring_libraries(&self.libraries, &mut look).await;
         Ok(look)
+    }
+
+    /// What a page can do with the app, for whoever uses it.
+    fn uses(&self, asking: Asking, of: &Kept, agreed: Option<Agreed>, is_preview: bool) -> Option<Box<dyn Uses>> {
+        let (version, name) = (of.row.id.to_string(), of.row.name.clone());
+        let page = OnThePage { version, name, audience: of.audience, agreed, is_preview };
+        Some(self.personal.get()?.uses(Some(asking), page))
     }
 
     /// The screens that put something into the calendar, for somebody with this account.
@@ -588,7 +616,11 @@ impl Screens {
         zone: Option<&str>,
     ) -> Result<Look, ScreenError> {
         let touch = Touch { act: Some(doing), time_zone: zone.map(str::to_owned), ..Touch::default() };
-        self.touch(Asking { user, person }, screen, touch).await
+        let look = self.touch(Asking { user, person }, screen, touch).await?;
+        match look.asks {
+            Some(question) => Err(ScreenError::Refused(format!("{} Open the page to answer", question.title))),
+            None => Ok(look),
+        }
     }
 
     /// What there is to say on Home. Anybody in the room can read it there, so the private screens say nothing. Neither
@@ -616,7 +648,9 @@ impl Screens {
         let mut widgets = Vec::new();
         for kept in all {
             let elsewhere = self.everywhere(asking, &kept).await?;
-            let (reach, row) = (Reach { elsewhere: &elsewhere, ..kept.reach(self) }, &kept.row);
+            let uses = self.uses(asking, &kept, None, false);
+            let reach = Reach { elsewhere: &elsewhere, uses: uses.as_deref(), ..kept.reach(self) };
+            let row = &kept.row;
             match heal::show(reach, row, &viewer, &Map::new(), || Task::Widgets).await {
                 Ok(ran) => widgets.extend(ran.offers.into_iter().take(MOST_WIDGETS).map(|offered| Widget {
                     screen: row.screen,

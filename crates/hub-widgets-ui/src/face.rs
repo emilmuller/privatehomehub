@@ -1,4 +1,5 @@
-//! What stands on a widget, drawn by the part of the app that it is about.
+//! What stands on a widget, drawn by the part of the app that it is about. It is the same wherever the widget is: on the
+//! desktop, on Home and where somebody chooses one.
 
 use std::rc::Rc;
 
@@ -17,15 +18,13 @@ use hub_ui::{
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{
-    all_that_needs_attention,
-    for_you::ForYou,
-    kinds::{Extent, Kind},
-};
+use crate::{all_that_needs_attention, for_you::ForYou, kinds::Kind};
+
+type Opens = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct Face {
     kind: Kind,
-    extent: Extent,
+    room: Size<Pixels>,
     today: Entity<Today>,
     photo: Entity<PhotoOfTheDay>,
     screens: Entity<Screens>,
@@ -37,10 +36,13 @@ pub struct Face {
     /// What needs attention, so that a row closes when it is settled.
     rows: Columns,
     moves: Option<Task<()>>,
+    /// What shows everything that needs attention, where that is not a page of its own. There, a warning about danger has
+    /// a place of its own too.
+    opens: Option<Opens>,
 }
 
 impl Face {
-    pub fn new(kind: Kind, extent: Extent, cx: &mut Context<Self>) -> Self {
+    pub fn new(kind: Kind, room: Size<Pixels>, cx: &mut Context<Self>) -> Self {
         let today = Today::of(cx);
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
         let photo = keep(cx, PhotoOfTheDay::new);
@@ -56,7 +58,7 @@ impl Face {
         }
         Self {
             kind,
-            extent,
+            room,
             today,
             photo,
             screens,
@@ -65,12 +67,14 @@ impl Face {
             for_you,
             rows: Columns::default(),
             moves: None,
+            opens: None,
         }
     }
 
-    /// What, and how large.
-    pub fn shows(&self) -> (Kind, Extent) {
-        (self.kind.clone(), self.extent)
+    /// For Home, which shows everything that needs attention over its page, and danger above everything else.
+    pub fn on_home(mut self, opens: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.opens = Some(Rc::new(opens));
+        self
     }
 
     /// What there is to do with what it shows, for the menu of its widget.
@@ -88,9 +92,12 @@ impl Face {
         (options, Rc::new(act))
     }
 
-    pub fn set_extent(&mut self, extent: Extent, cx: &mut Context<Self>) {
-        self.extent = extent;
-        cx.notify();
+    /// It is as large as this from now on.
+    pub fn fit(&mut self, room: Size<Pixels>, cx: &mut Context<Self>) {
+        if self.room != room {
+            self.room = room;
+            cx.notify();
+        }
     }
 
     /// None for as long as there is nothing to show, or if there never is.
@@ -146,9 +153,13 @@ impl Face {
     /// Everything that somebody can do something about, one below the other. Of what is private it only says that there
     /// is something.
     fn attention(&mut self, room: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        /// With this much room, its name takes none away.
+        const HIGH: Pixels = px(240.);
         let today = &self.today;
-        let all = today.read(cx).for_all_eyes();
-        if let Some(notice) = all.iter().find(|notice| notice.weight == Weight::Danger) {
+        let mut all = today.read(cx).for_all_eyes();
+        if self.opens.is_some() {
+            all.retain(|notice| notice.weight < Weight::Danger);
+        } else if let Some(notice) = all.iter().find(|notice| notice.weight == Weight::Danger) {
             return div().size_full().child(danger(today, notice, TILE_RADIUS, cx)).into_any_element();
         }
         let private = today.read(cx).private();
@@ -157,7 +168,11 @@ impl Face {
             1 => Some("1 private item".to_owned()),
             count => Some(format!("{count} private items")),
         };
-        let open = |_: &ClickEvent, _: &mut Window, cx: &mut App| all_that_needs_attention(cx);
+        let opens = self.opens.clone();
+        let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| match &opens {
+            Some(opens) => opens(window, cx),
+            None => all_that_needs_attention(cx),
+        };
         let tile = HomeTile::new("attention", "Needs attention", open);
         let name = |more| tile_name("Needs attention", more, cx);
         if all.is_empty() {
@@ -169,7 +184,7 @@ impl Face {
         }
         // Without a name there is room for one more. The rows say what they are about themselves.
         let without_name = ((room.height - HomeTile::around().height + px(1.)) / high(TILE_ROW)).floor() as usize;
-        let has_name = self.extent == Extent::Large || all.len() > without_name || private > 0 || all.len() == 1;
+        let has_name = room.height > HIGH || all.len() > without_name || private > 0 || all.len() == 1;
         let most = if has_name { HomeTile::rows(room) } else { without_name };
         let shown: Vec<Notice> = all.iter().take(most).cloned().collect();
         let more = tile_more(all.len() - shown.len())
@@ -216,7 +231,7 @@ impl Face {
 
 impl Render for Face {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = self.extent.room();
+        let room = self.room;
         let drawn = self.draw(room, window, cx).unwrap_or_else(|| self.empty(cx));
         // The window may still be on its way to this size.
         div().w(room.width).h(room.height).text_body(&cx.style()).child(drawn)

@@ -7,13 +7,14 @@
 use std::time::Duration;
 
 use hub_protocol::ai::{SearchEngine, WebSearch, record::WebPage};
+use hub_words::shortened;
 use reqwest::{
     Client, RequestBuilder, StatusCode, Url,
     header::{ACCEPT, CONTENT_TYPE},
 };
 use serde_json::{Value, json};
 
-use crate::tools::{Failure, cut, first_words};
+use crate::tools::{Failure, cut};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -48,8 +49,8 @@ impl Hit {
         let url = Url::parse(address).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
         Some(Self {
             address: url.into(),
-            title: first_words(&plain(title), 120),
-            date: date.map(|date| first_words(&plain(date), 40)).filter(|date| !date.is_empty()),
+            title: shortened(&plain(title), 120),
+            date: date.map(|date| shortened(&plain(date), 40)).filter(|date| !date.is_empty()),
             about: cut(&about, LONGEST_PIECE),
         })
     }
@@ -213,7 +214,7 @@ fn in_parallel(answer: &str) -> Result<Vec<Hit>, Failure> {
     let result = &answer["result"];
     let text = result["content"][0]["text"].as_str();
     if let Some(problem) = answer["error"]["message"].as_str().or(text.filter(|_| result["isError"] == true)) {
-        return Err(Failure(format!("Parallel returned an error: {}", first_words(problem, 200))));
+        return Err(Failure(format!("Parallel returned an error: {}", shortened(problem, 200))));
     }
     let found: Value = text.and_then(|text| serde_json::from_str(text).ok()).ok_or_else(unreadable)?;
     let results = found["results"].as_array().ok_or_else(unreadable)?;

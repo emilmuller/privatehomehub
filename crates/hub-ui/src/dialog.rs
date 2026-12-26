@@ -218,6 +218,12 @@ pub fn open_one_beside<A: Into<Asked>>(
     open(title.into(), width, Look::Beside, make, window, cx);
 }
 
+/// Says how high a dialog gets before it opens for the first time. Without that, there is only sure to be room for one of a
+/// usual height, because it opens where whatever it belongs to is and stays there.
+pub fn expect_height(title: impl Into<SharedString>, height: Pixels, cx: &mut App) {
+    cx.default_global::<Heights>().0.entry(title.into()).or_insert(height);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
     Dialog,
@@ -444,10 +450,12 @@ impl Render for DialogWindow {
     }
 }
 
+/// The title, the buttons and a line that says what went wrong.
+pub const AROUND_DIALOG: Pixels = px(170.);
+
 /// How much room there is for what a dialog asks: as wide as it is, and as high as the screen lets it grow.
 pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
-    // The title, the buttons and a line that says what went wrong.
-    let height = most(window, cx) - px(170.);
+    let height = most(window, cx) - AROUND_DIALOG;
     let line = if cfg!(any(target_os = "windows", target_os = "macos")) { px(0.) } else { px(1.) };
     size(window.viewport_size().width - (SIDE + line) * 2., height)
 }
