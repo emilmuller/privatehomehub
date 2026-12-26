@@ -14,8 +14,8 @@ use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerStat
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, ExternalPaths, Focusable, FontWeight, Hsla, ListAlignment,
-    MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Window, anchored,
-    deferred, div, point, px,
+    MouseButton, MouseDownEvent, Pixels, Point, Pose, Role, SharedString, StyleRefinement, Subscription, Window,
+    anchored, deferred, div, point, posed, px,
 };
 use hub_app::{Account, DraggedFiles, TasksOf, add_to_do, did_not_work, failure, gone, online, words::listed};
 use hub_chat_ui::{
@@ -39,8 +39,8 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Mood, OnGlass, PickedEmoji, StyledText, cheer,
-    floats_below, glass, high, messages,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, MenuRows, Mood, OnGlass, Picked, PickedEmoji, Picture,
+    StyledText, cheer, emoji_row, floats_below, glass, high, messages,
     motion::{Appears, Moves as _, USUAL, pop},
     pt, region, smooth,
 };
@@ -68,6 +68,8 @@ pub const FACE: Pixels = px(32.);
 const GAP: Pixels = px(10.);
 /// How long a message shines after somebody was led to it.
 const SHINING: Duration = Duration::from_millis(1600);
+/// How large an emoji is that somebody sent alone.
+pub const LONE_EMOJI: f32 = 54.;
 /// How long an emoji takes to come out of a message.
 const POP: Duration = Duration::from_millis(420);
 
@@ -120,6 +122,8 @@ struct Popup {
     place: Point<Pixels>,
     picker: Option<Entity<EmojiPicker>>,
     only_emoji: bool,
+    /// The one of [`QUICK`] that the pointer is on.
+    pointed: Option<usize>,
 }
 
 fn key(row: &Row) -> Option<Key> {
@@ -405,7 +409,7 @@ impl Conversation {
     fn open_popup(&mut self, message: &Message, place: Point<Pixels>, only_emoji: bool, cx: &mut Context<Self>) {
         // Nobody can answer something that is not there yet, or not any more.
         if message.number.is_some() && matches!(message.body, Body::Text { .. }) && !self.is_gone() {
-            self.popup = Some(Popup { message: message.clone(), place, picker: None, only_emoji });
+            self.popup = Some(Popup { message: message.clone(), place, picker: None, only_emoji, pointed: None });
             cx.notify();
         }
     }
@@ -815,13 +819,11 @@ impl Conversation {
                     .into_any_element();
             }
         };
-        if files.is_empty() && answers.is_none() && only_emoji(text).is_some() {
-            return frame
-                .text_emoji(pt(46.))
-                .px(px(4.))
-                .on_click(love)
-                .child(text.trim().to_owned())
-                .into_any_element();
+        if files.is_empty()
+            && answers.is_none()
+            && let Some(emoji) = only_emoji(text)
+        {
+            return frame.p(px(4.)).on_click(love).child(emoji_row(emoji, pt(LONE_EMOJI))).into_any_element();
         }
 
         let is_on_its_way = message.number.is_none();
@@ -968,7 +970,9 @@ impl Conversation {
                 .items_center()
                 .justify_center()
                 .size(pt(18.))
-                .child(div().text_emoji(pt(15.) * pop(t.min(1.))).child(emoji.clone()))
+                .child(
+                    Picture::as_sent(emoji).size(pt(16.)).grown(pop(t.min(1.))).flex().items_center().justify_center(),
+                )
                 .children(cheers);
             let (message, chosen) = (message.clone(), emoji.clone());
             let names = people.iter().filter_map(|person| Some(first_name(&self.chat.as_ref()?.member(*person)?.name)));
@@ -1108,7 +1112,7 @@ impl Conversation {
     }
 
     fn popup(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Popup { message, place, picker, only_emoji } = self.popup.as_ref()?;
+        let Popup { message, place, picker, only_emoji, pointed } = self.popup.as_ref()?;
         let style = cx.style();
         let c = &style.colors;
         let radius = px(20.);
@@ -1124,11 +1128,21 @@ impl Conversation {
                 .justify_center()
                 .size(px(42.))
                 .rounded_full()
-                .text_emoji(pt(25.))
-                .hover(|this| this.bg(c.subtle_hover).text_emoji(pt(30.)))
-                .active(|this| this.bg(c.subtle_pressed))
+                .hover(|this| this.bg(c.subtle_hover))
+                .on_hover(cx.listener(move |this, is_on_it: &bool, _, cx| {
+                    let Some(popup) = &mut this.popup else { return };
+                    if *is_on_it {
+                        popup.pointed = Some(index);
+                    } else if popup.pointed == Some(index) {
+                        popup.pointed = None;
+                    }
+                    cx.notify();
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| this.react(&message, emoji, cx)))
-                .child(*emoji)
+                .child(
+                    posed(("quick-emoji", index), Picture::as_sent(emoji).size(pt(28.)))
+                        .at(if *pointed == Some(index) { Pose::REST.scaled(1.18) } else { Pose::REST }, USUAL),
+                )
         });
         let bar = surface()
             .rounded_full()
@@ -1154,29 +1168,28 @@ impl Conversation {
             .into_any_element();
 
         type Act = fn(&mut Conversation, &Message, &mut Window, &mut Context<Conversation>);
-        let mut acts: Vec<(Icon, &str, bool, Act)> =
-            vec![(Icon::Reply, "Reply", false, |this, message, window, cx| this.answer(message, window, cx))];
+        let mut acts: Vec<(&str, Act)> = vec![("Reply", |this, message, window, cx| this.answer(message, window, cx))];
         if let Body::Text { text, files, .. } = &message.body {
             if !text.is_empty() {
-                acts.push((Icon::Copy, "Copy", false, |this, message, _, cx| {
+                acts.push(("Copy", |this, message, _, cx| {
                     if let Body::Text { text, .. } = &message.body {
                         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                     }
                     this.close_popup(cx);
                 }));
-                acts.push((Icon::Named("book"), "Add to memories", false, |this, message, _, cx| {
+                acts.push(("Add to memories", |this, message, _, cx| {
                     if let Body::Text { text, .. } = &message.body {
                         add_to_memories(text.clone(), cx);
                     }
                     this.close_popup(cx);
                 }));
             }
-            acts.push((Icon::Named("chores"), "Add to To-do", false, |this, message, window, cx| {
+            acts.push(("Add to To-do", |this, message, window, cx| {
                 this.close_popup(cx);
                 this.add_to_do(message, window, cx);
             }));
             if !files.is_empty() {
-                acts.push((Icon::Download, "Save", false, |this, message, _, cx| {
+                acts.push(("Save", |this, message, _, cx| {
                     if let Body::Text { files, .. } = &message.body {
                         this.files.update(cx, |all, cx| files.iter().for_each(|file| all.save(file, cx)));
                     }
@@ -1184,33 +1197,25 @@ impl Conversation {
                 }));
             }
             if message.is_mine && !text.is_empty() {
-                acts.push((Icon::Edit, "Edit", false, |this, message, window, cx| this.edit(message, window, cx)));
+                acts.push(("Edit", |this, message, window, cx| this.edit(message, window, cx)));
             }
         }
         if message.is_mine {
-            acts.push((Icon::Undo, "Delete for everyone", true, |this, message, _, cx| this.take_back(message, cx)));
+            acts.push(("Delete for everyone", |this, message, _, cx| this.take_back(message, cx)));
         }
-        let acts = acts.into_iter().map(|(icon, name, is_critical, act)| {
-            let message = message.clone();
-            div()
-                .id(name)
-                .role(Role::MenuItem)
-                .aria_label(name)
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .h(high(38.))
-                .px(px(13.))
-                .rounded(px(14.))
-                .text_body(&style)
-                .when(is_critical, |this| this.text_color(c.critical))
-                .hover(|this| this.bg(c.subtle_hover))
-                .active(|this| this.bg(c.subtle_pressed))
-                .on_click(cx.listener(move |this, _, window, cx| act(this, &message, window, cx)))
-                .child(icon.size(px(16.)))
-                .child(name)
+        let (rows, acts): (Vec<_>, Vec<Act>) = acts.into_iter().map(|(name, act)| (Picked::from(name), act)).unzip();
+        let last = rows.len() - 1;
+        let rows = rows.into_iter().enumerate().map(|(index, row)| match message.is_mine && index == last {
+            true => row.divided(),
+            false => row,
         });
-        let menu = surface().w(px(196.)).p(px(5.)).flex().flex_col().children(acts.collect::<Vec<_>>());
+        let (this, about) = (cx.weak_entity(), message.clone());
+        let rows = MenuRows::new(rows.collect(), move |index, window, cx| {
+            let _ = this.update(cx, |this, cx| acts[index](this, &about, window, cx));
+        });
+        // As round as every menu, and with the same room around its rows.
+        let menu = div().rounded(px(12.)).on_glass(glass(px(12.)).thick(0.6)).occlude().min_w(px(196.)).p(px(5.));
+        let menu = menu.child(rows);
         let content = div()
             .id("message-popup")
             .role(Role::Menu)

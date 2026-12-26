@@ -13,7 +13,8 @@ use hub_app::tint::Tint;
 use hub_client::protocol::Post;
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, HomeTile, Icon, Kind, Letters, Style, StyledText, TILE_RADIUS, high, region, wide,
+    ActiveStyle, Avatar, Button, HomeTile, Icon, Kind, Letters, Style, StyledText, TILE_RADIUS, emoji_row, high,
+    region, wide,
 };
 use hub_views::{
     emoji::only_emoji,
@@ -42,7 +43,7 @@ enum Voice {
 
 impl Voice {
     fn of(words: &str, room: Size<Pixels>, from_afar: bool, style: &Style) -> Self {
-        if let Some(count) = only_emoji(words) {
+        if let Some(count) = only_emoji(words).map(|all| all.len()) {
             return Self::Picture((room.width / count as f32 * 0.7).min(room.height * 0.7).min(px(96.)));
         }
         let metrics = &style.metrics;
@@ -137,7 +138,7 @@ pub fn paper_with(
     let voice = Voice::of(&words, inside, from_afar, &style);
     let text = div().text_color(ink).child(words.clone());
     let text = match voice {
-        Voice::Picture(size) => div().text_emoji(size).child(words.clone()),
+        Voice::Picture(size) => emoji_row(only_emoji(&words).unwrap_or_default(), size),
         Voice::Large(size) => text.heading(&style, size).text_color(ink),
         Voice::Subtitle => text.text_subtitle(&style).text_color(ink),
         Voice::Reading(lines) => {

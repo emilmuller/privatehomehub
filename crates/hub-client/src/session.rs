@@ -11,9 +11,9 @@ use futures::{
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces,
-    FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson,
-    NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode,
-    RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName, NewInvite,
+    NewPerson, NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown,
+    ProblemCode, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
     emergency::EMERGENCY_HEADER, weather::Forecast,
 };
 use jiff::Timestamp;
@@ -386,6 +386,12 @@ impl Session {
 
     pub async fn devices(&self) -> Result<Vec<Device>, Error> {
         self.get("/devices").await
+    }
+
+    /// The name stays when that device signs in again.
+    pub async fn rename_device(&self, id: Uuid, name: &str) -> Result<(), Error> {
+        let name = NewDeviceName { name: name.into() };
+        self.send(Method::PUT, &format!("/devices/{id}/name"), |request| request.json(&name)).await.map(drop)
     }
 
     pub async fn sign_out_device(&self, id: Uuid) -> Result<(), Error> {

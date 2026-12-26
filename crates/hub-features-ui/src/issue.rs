@@ -7,8 +7,8 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, failure, online, open_address};
 use hub_client::protocol::features::{FeatureRequest, KnownIssue, NewIssue, PrivateWord, private_in};
 use hub_ui::{
-    ActiveStyle, Button, Field, Kind, Link, LongField, Notice, Style, StyledText, Tone, close_dialog, dialog_buttons,
-    open_dialog, progress_ring, smooth,
+    ActiveStyle, Button, Field, FormGroup, Kind, Link, LongField, Notice, Style, StyledText, Tone, close_dialog,
+    dialog_buttons, intro, open_dialog, progress_ring, smooth,
 };
 use uuid::Uuid;
 
@@ -184,9 +184,12 @@ impl Render for Issue {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(div().text_note(&style).text_color(style.colors.text_secondary).child(about))
-            .child(Field::new(&self.title, "Title"))
-            .child(LongField::new(&self.body, "Description").height(px(220.)))
+            .child(intro(about, cx))
+            .child(
+                FormGroup::new()
+                    .child(Field::new(&self.title, "Title"))
+                    .child(LongField::new(&self.body, "Description").height(px(220.))),
+            )
             .child(smooth("warning").in_gap(px(16.)).children(self.warning(cx)))
             .child(smooth("similar").in_gap(px(16.)).children(similar))
             .child(

@@ -525,9 +525,9 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
         _ => "everyone at home".into(),
     };
 
-    let mut news: Vec<(SqlTimestamp, String)> = sqlx::query_as(
+    let mut news: Vec<(SqlTimestamp, String, Option<Uuid>)> = sqlx::query_as(
         // What came in and is handled needs no second look.
-        "select at, text from happenings, settings
+        "select at, text, thing from happenings, settings
          where (looked_at is null or at > looked_at)
              and not exists (select from arrivals a where a.id = happenings.thing)
          order by happenings.id desc limit $1",
@@ -536,7 +536,10 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     .fetch_all(pool)
     .await?;
     news.reverse();
-    let news = news.iter().map(|(at, text)| {
+    // Somebody can have taken it back since.
+    let seen = account.still_sees(news.iter().filter_map(|(.., thing)| *thing)).await;
+    news.retain(|(.., thing)| thing.is_none_or(|thing| seen.contains(&thing)));
+    let news = news.iter().map(|(at, text, _)| {
         format!("- {}: {}\n", clock::written(at.to_jiff(), &zone), tools::cut(text, LONGEST_NEWS).replace('\n', "\n  "))
     });
 

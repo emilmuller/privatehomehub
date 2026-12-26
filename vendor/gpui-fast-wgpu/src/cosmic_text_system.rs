@@ -217,7 +217,7 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
+        let font_system = crate::fast::emoji::with_emoji_first(FontSystem::new());
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
@@ -390,6 +390,8 @@ impl CosmicTextSystemState {
         let allowed_bad_font_names = [
             "SegoeFluentIcons", // NOTE: Segoe fluent icons postscript name is inconsistent
             "Segoe Fluent Icons",
+            // For emoji on their own, see `fast::emoji` in gpui-fast.
+            "NotoColorEmoji",
         ];
         let LoadedFont { font, charmap, .. } = self.loaded_font(font_id);
         charmap.and_then(|charmap| charmap.map(font, 'm')).is_some()

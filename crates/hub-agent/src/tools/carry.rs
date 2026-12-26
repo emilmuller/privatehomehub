@@ -3,16 +3,13 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hub_files::FilesError;
-use hub_protocol::{
-    Audience, Destination, File, FileKind,
-    ai::{Computer, Content},
-};
+use hub_protocol::{Audience, Destination, File, FileKind, ai::Content};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{
     Failure, Job, Output, Request, Work,
-    computer::{to_change, works_with_files},
+    computer::{There, to_change, works_with_files},
     loose::{self, FileId, Found},
     reading::viewer,
 };
@@ -23,11 +20,6 @@ use crate::{
     recorder,
     secrecy::Secrecy,
 };
-
-/// The folder in which this conversation works. The hub gives it one before it calls these tools.
-fn place(work: &Work) -> Result<&Computer, Failure> {
-    work.talk.shown.computer.as_ref().ok_or_else(|| Failure("Call this directly, not from a script".into()))
-}
 
 fn how_many(count: usize) -> String {
     match count {
@@ -49,7 +41,7 @@ pub struct BringFilesInput {
 pub struct BringFiles;
 
 impl Job for BringFiles {
-    type Input = BringFilesInput;
+    type Input = There<BringFilesInput>;
     const NAME: &'static str = "bring_files";
     const ABOUT: &'static str = "Copies photos, videos and files from the hub, a chat or an email into the folder where you work, so that \
         Python and commands can use them. The originals stay as they are. search finds their ids.";
@@ -57,7 +49,7 @@ impl Job for BringFiles {
     const IS_ON_THE_COMPUTER: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        match (input.ids.len(), input.pictures) {
+        match (input.what.ids.len(), input.what.pictures) {
             (0, _) => "Copying the picture to the folder".into(),
             (count, _) => format!("Copying {} to the folder", how_many(count)),
         }
@@ -68,21 +60,16 @@ impl Job for BringFiles {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let mut names = vec![];
-        for file in files(work, &input.ids).await? {
+        let (place, mut names) = (input.place(work)?, vec![]);
+        for file in files(work, &input.what.ids).await? {
             names.push(file.name().to_owned());
         }
-        let name = &place(work)?.name;
-        to_change(
-            work,
-            "",
-            format!("Copy {} to this folder on {name}?", how_many(names.len().max(1))),
-            names.join("\n"),
-        )
+        let question = format!("Copy {} to this folder on {}?", how_many(names.len().max(1)), place.name);
+        to_change(place, "", question, names.join("\n"))
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let (computer, viewer) = (place(work)?, viewer(work).await?);
+        let (computer, viewer, input) = (input.place(work)?, viewer(work).await?, &input.what);
         let files = files(work, &input.ids).await?;
         // Whoever may not know about the file may not see either what becomes of it.
         let secrecy = files.iter().map(Carried::secrecy).fold(Secrecy::Open, Secrecy::and);
@@ -197,7 +184,7 @@ pub struct SaveToHubInput {
 pub struct SaveToHub;
 
 impl Job for SaveToHub {
-    type Input = SaveToHubInput;
+    type Input = There<SaveToHubInput>;
     const NAME: &'static str = "save_to_hub";
     const ABOUT: &'static str = "Saves files from the folder where you work to the hub, among the person's own photos and \
         files, where they find them on all of their devices and nobody else sees them. With the ids, change_files can \
@@ -207,7 +194,7 @@ impl Job for SaveToHub {
     const IS_ON_THE_COMPUTER: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        match &input.paths[..] {
+        match &input.what.paths[..] {
             [path] => format!("Saving {} to the hub", path.rsplit(['/', '\\']).next().unwrap_or(path)),
             paths => format!("Saving {} to the hub", how_many(paths.len())),
         }
@@ -218,9 +205,9 @@ impl Job for SaveToHub {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let (computer, viewer) = (place(work)?, viewer(work).await?);
+        let (computer, viewer) = (input.place(work)?, viewer(work).await?);
         let mut kept = vec![];
-        for path in &input.paths {
+        for path in &input.what.paths {
             let to = Destination { space: Audience::Private, parent: None };
             let file = work.account.keep_from(computer.device_id, &computer.folder, path, &viewer, to).await?;
             recorder::about([&*file.name]);
