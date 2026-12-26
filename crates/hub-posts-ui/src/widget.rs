@@ -99,7 +99,7 @@ impl WallWidget {
             .zip(spots)
             .enumerate()
             .map(|(at, (note, spot))| {
-                let foot = Foot { more: if at == last { more } else { 0 }, adds: at == 0 };
+                let foot = Foot { more: if at == last { more } else { 0 }, adds: at == 0, offer: None };
                 let place = div().absolute().left(spot.left).top(spot.top);
                 place.child(self.one(note, spot.room, radius, foot, window, cx)).into_any_element()
             })

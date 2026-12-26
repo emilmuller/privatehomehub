@@ -122,7 +122,9 @@ impl Posts {
         .await?;
         touched(id, Touch::Added);
         self.wall_is_different();
-        self.post(me, id).await
+        let note = self.post(me, id).await?;
+        self.tell_of(&note);
+        Ok(note)
     }
 
     /// Only whoever wrote it can do that.
@@ -172,7 +174,11 @@ impl Posts {
         }
         touched(id, Touch::Changed);
         self.wall_is_different();
-        self.post(me, id).await
+        let note = self.post(me, id).await?;
+        if note.text != before.text {
+            self.tell_of(&note);
+        }
+        Ok(note)
     }
 
     /// Everybody at home can do that. It is not gone, see [`put_on_wall`](Self::put_on_wall).
@@ -193,6 +199,7 @@ impl Posts {
         }
         if done.rows_affected() > 0 {
             gone(POSTS, id, ("note", &title(&note.text)), Some(Shelf::Home));
+            (self.0.tell)(News::Over(id));
         }
         Ok(())
     }
@@ -261,9 +268,12 @@ impl Posts {
     /// Says how long it takes until the next one ends.
     async fn clear_wall(&self) -> Result<Option<Duration>> {
         // The trigger of the table tells the apps, so nothing is written if nothing is over.
-        sqlx::query("update posts set removed_at = until where is_note and removed_at is null and until <= now()")
-            .execute(&self.0.pool)
-            .await?;
+        let over: Vec<Uuid> = sqlx::query_scalar(
+            "update posts set removed_at = until where is_note and removed_at is null and until <= now() returning id",
+        )
+        .fetch_all(&self.0.pool)
+        .await?;
+        over.into_iter().for_each(|id| (self.0.tell)(News::Over(id)));
         let old: Vec<(Uuid, String)> = sqlx::query_as(
             "select id, text from posts where is_note and removed_at < now() - make_interval(days => $1)",
         )

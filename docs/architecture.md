@@ -89,10 +89,12 @@ flowchart LR
     papersui --> calendarui
     server --> posts[hub-posts]
     posts --> files
+    posts --> wiki
     files --> talk[hub-talk]
     talk --> homes
     desktop --> postsui[hub-posts-ui]
     postsui --> filesui
+    postsui --> dayui
     filesui --> talkui[hub-talk-ui]
     calendarui --> filesui
     files --> calendar

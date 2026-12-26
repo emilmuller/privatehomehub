@@ -366,11 +366,14 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("Decide whether there is one thing it should") {
         return ideas::noticed(&question);
     }
+    if is_told("Decide whether something follows from it") {
+        return ideas::follows(&question);
+    }
     if is_told("# Nobody has asked for this") {
         return ideas::look_into(&question, turn, is_told("You may also act here"));
     }
     if is_told("They want it. You can do everything") {
-        return ideas::wanted(turn);
+        return ideas::wanted(turn, is_told("oat milk"));
     }
     if is_told("Here you set up a task") {
         return tasks::set_up(&question, turn);

@@ -20,7 +20,7 @@ use self::{
     computer::{FileChange, Picture, RunningCommand},
     record::Record,
 };
-use crate::{Audience, access::Saved, activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
+use crate::{Audience, access::Saved, activity::Sent, changes::ChangedThing, notices::{Notice, Thing}, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -533,6 +533,9 @@ pub struct Idea {
     pub saved: Vec<Saved>,
     /// None as long as it is open.
     pub outcome: Option<IdeaOutcome>,
+    /// What somebody wrote that it follows from, such as a note on the wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Thing>,
     pub at: Timestamp,
 }
 

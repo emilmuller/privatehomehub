@@ -5,13 +5,15 @@
 
 use std::collections::HashSet;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, Pixels, Role, SharedString, Size,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Pixels, Role, SharedString, Size,
     Subscription, Window, black, div, px, relative, size, white,
 };
 use hub_app::{AccessChip, Fact, tint::Tint};
 use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
+use hub_day_ui::{Today, offered_about};
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
     ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high, page_width,
@@ -20,7 +22,7 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    alone,
+    alone::{self, thing_of},
     composer::Composer,
     feed::WIDTH,
     history,
@@ -36,12 +38,18 @@ const RADIUS: Pixels = px(18.);
 const HEIGHT: f32 = 148.;
 /// With less than this for each, there are fewer columns, for [`wide`].
 const LEAST: f32 = 170.;
+/// How high the button is with what the assistant offers, for [`high`].
+const OFFER: f32 = 26.;
+/// What the hub calls a notice that waits for a yes.
+const SUGGESTION: &str = "suggestion";
 /// So many rows are in view, and the others behind a click.
 const ROWS: usize = 3;
 
 pub struct WallView {
     notes: Entity<Notes>,
     outbox: Entity<Outbox>,
+    /// Knows what the assistant offers to do about them.
+    today: Entity<Today>,
     shelf: Shelf,
     /// Those that came since somebody last looked. Marked until they come back the next time.
     new: HashSet<Uuid>,
@@ -49,7 +57,7 @@ pub struct WallView {
     /// moment ago.
     seen: HashSet<Uuid>,
     shows_all: bool,
-    _changes: [Subscription; 2],
+    _changes: [Subscription; 3],
 }
 
 /// Somebody wants to do something in the field above.
@@ -71,17 +79,19 @@ struct Hanging {
 
 impl WallView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (notes, outbox) = (Notes::of(cx), Outbox::of(cx));
+        let (notes, outbox, today) = (Notes::of(cx), Outbox::of(cx), Today::of(cx));
         let changes = [
             cx.observe(&notes, |this, notes, cx| {
                 this.look(notes.read(cx).all());
                 cx.notify();
             }),
             cx.observe(&outbox, |_, _, cx| cx.notify()),
+            cx.observe(&today, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
             notes: notes.clone(),
             outbox,
+            today,
             shelf: Shelf::new(cx),
             new: HashSet::new(),
             seen: HashSet::new(),
@@ -123,7 +133,10 @@ impl WallView {
         let is_there = it.leaves.is_none();
         let place = Place { room, radius: RADIUS, from_afar: false };
         let paper = match &it.leaves {
-            None => paper(&it.post, &it.shots, place, Foot::default(), &self.shelf, window, cx),
+            None => {
+                let foot = Foot { offer: self.offer(&it.post, !it.shots.is_empty(), cx), ..Foot::default() };
+                paper(&it.post, &it.shots, place, foot, &self.shelf, window, cx)
+            }
             Some(state) => {
                 let foot = self.leaving(id, state, !it.shots.is_empty(), window, cx);
                 paper_with(&it.post, &it.shots, place, |_, _| foot, &self.shelf, window, cx)
@@ -165,6 +178,48 @@ impl WallView {
             })
             .children(focus.ring(RADIUS, &style))
             .into_any_element()
+    }
+
+    /// What the assistant can do about it with one press. If it has done that already, this says so, and the rest is behind
+    /// a click on the note.
+    fn offer(&self, note: &Post, is_on_photo: bool, cx: &App) -> Option<AnyElement> {
+        let notice = offered_about(&self.today, &thing_of(note.id), cx).into_iter().next()?;
+        let style = cx.style();
+        let color = note.note.as_ref().map(|note| note.color.as_str()).unwrap_or_default();
+        let tint = Tint::of(color, &style);
+        let ink = if is_on_photo { white() } else { tint.text };
+        let press = notice.presses.first().filter(|_| notice.kind == SUGGESTION).cloned();
+        let (icon, words) = match &press {
+            Some(press) => (Icon::Assistant, press.label.clone()),
+            None => (Icon::Check, notice.title.clone()),
+        };
+        let all = SharedString::from(format!("{}\n{}", notice.title, notice.text).trim().to_owned());
+        let ground = if is_on_photo { white().opacity(0.24) } else { tint.solid.opacity(0.16) };
+        let pill = div()
+            .id(("offer", note.id.as_u64_pair().1))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .min_w_0()
+            .h(high(OFFER))
+            // It is higher than the line that it stands in.
+            .my(px(-4.))
+            .px(px(10.))
+            .rounded_full()
+            .text_color(ink)
+            .bg(ground)
+            .child(icon.size(px(13.)).plain().text_color(ink))
+            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(words.clone()))
+            .tooltip(move |window, cx| Tooltip::new(all.clone()).build(window, cx));
+        let Some(press) = press else { return Some(pill.into_any_element()) };
+        let today = self.today.clone();
+        let hover = if is_on_photo { white().opacity(0.34) } else { tint.solid.opacity(0.26) };
+        let pill = pill.role(Role::Button).aria_label(words).cursor_pointer().hover(move |this| this.bg(hover));
+        let pill = pill.on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            today.update(cx, |today, cx| today.press(&notice, &press, cx));
+        });
+        Some(pill.into_any_element())
     }
 
     /// What happens with one that the hub does not have, in place of from whom it is.

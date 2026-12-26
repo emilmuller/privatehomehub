@@ -10,7 +10,7 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Audience;
+use crate::{Audience, posts::POSTS};
 
 /// A page in a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +73,11 @@ impl Topic {
     /// `id` is the one of the mailbox.
     pub fn mail_account(id: Uuid) -> Self {
         Self { part: MAIL.into(), thing: Some(id) }
+    }
+
+    /// Everything that people at home write for everyone there.
+    pub fn posts() -> Self {
+        Self { part: POSTS.into(), thing: None }
     }
 
     pub fn project(id: Uuid) -> Self {

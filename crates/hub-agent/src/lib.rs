@@ -66,6 +66,7 @@ pub use chat::{Kind, Member, OtherAi, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use handling::Arrival;
 pub use happenings::Happening;
+pub use initiative::Heard;
 pub use journal::Occasion;
 pub use mcp::AREA;
 pub use minutes::{Amends, Minute, Shown};
@@ -633,6 +634,27 @@ impl Agents {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
         let cell = lock(&self.0.accounts).entry(user).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(user, WorksFor::Person { user, person })).await?.clone())
+    }
+
+    /// Somebody who lives here has written this for everyone at home, or changed the words. The AI of the household does
+    /// what follows from it, as far as people let it. Only for what comes from people at home: what others write is not
+    /// theirs to decide.
+    pub async fn heard(&self, heard: &Heard) -> anyhow::Result<()> {
+        if self.is_ready() {
+            let keeper = self.keeper().await?;
+            // What it suggested because of the words before is not true any more.
+            ideas::are_over(&keeper, heard.thing.id).await?;
+            initiative::heard(&keeper, heard).await?;
+        }
+        Ok(())
+    }
+
+    /// This is over or gone, and so is what the AI suggested because of it.
+    pub async fn is_over(&self, thing: Uuid) -> anyhow::Result<()> {
+        if self.is_ready() {
+            ideas::are_over(&*self.keeper().await?, thing).await?;
+        }
+        Ok(())
     }
 
     /// The AI as the one who looks after the wiki of the family. It works for nobody in particular.

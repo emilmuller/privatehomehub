@@ -17,6 +17,7 @@ use hub_client::{
     Topic,
     protocol::{Audience, ChangeNote, Note, NoteEnd, NoteStays, Post, WallPhoto, search::Named},
 };
+use hub_day_ui::{Today, offered, offered_about};
 use hub_elements_ui::written::Writings;
 use hub_files_ui::{Room, Shelf, Shot, show_photos};
 use hub_talk_ui::Conversation;
@@ -25,6 +26,7 @@ use hub_ui::{
 };
 
 use crate::{
+    alone::thing_of,
     audience::{Friends, in_words},
     composer::Composer,
     ends::{self, Ends},
@@ -51,8 +53,10 @@ pub struct PostCard {
     shelf: Shelf,
     friends: Entity<Friends>,
     conversation: Entity<Conversation>,
+    /// Knows what the assistant offers to do about it.
+    today: Entity<Today>,
     trouble: Option<SharedString>,
-    _changes: Subscription,
+    _changes: [Subscription; 2],
 }
 
 enum Leaves {
@@ -83,7 +87,9 @@ impl PostCard {
 
     fn with(post: Post, conversation: Entity<Conversation>, cx: &mut Context<Self>) -> Self {
         // It can be higher now.
-        let changes = cx.observe(&conversation, |_, _, cx| cx.notify());
+        let today = Today::of(cx);
+        let changes =
+            [cx.observe(&conversation, |_, _, cx| cx.notify()), cx.observe(&today, |_, _, cx| cx.notify())];
         let friends = Friends::of(cx);
         cx.observe(&friends, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
@@ -95,6 +101,7 @@ impl PostCard {
             shelf: Shelf::new(cx),
             friends,
             conversation,
+            today,
             trouble: None,
             post,
             _changes: changes,
@@ -482,6 +489,8 @@ impl Render for PostCard {
         let photos = self.photos(window, cx);
         let leaving = self.leaving(window, cx);
         let talk = leaving.is_none().then(|| self.conversation.clone());
+        let offers = offered_about(&self.today, &thing_of(self.post.id), cx);
+        let offers: Vec<_> = offers.iter().map(|notice| offered(&self.today, notice, cx)).collect();
         let trouble = self.trouble.clone();
         let note = self.post.note.clone();
         let end = note.as_ref().map(|note| self.end(note, cx));
@@ -496,6 +505,7 @@ impl Render for PostCard {
             .children(words)
             .children(photos)
             .children(end)
+            .child(smooth("offers").in_gap(px(12.)).children(offers))
             // Glides from the one to the other when the post has arrived.
             .child(smooth("below").children(leaving).children(talk))
             .child(smooth("trouble").in_gap(px(12.)).children(

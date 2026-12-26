@@ -22,7 +22,7 @@ use hub_protocol::{
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde_json::{Value, json};
-use sqlx::FromRow;
+use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use crate::{
@@ -283,6 +283,19 @@ pub async fn forget_old_ones(account: &Arc<Account>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What these were about is over or gone, so nobody has to answer them any more.
+pub async fn are_over(account: &Arc<Account>, about: Uuid) -> anyhow::Result<()> {
+    let done = sqlx::query("update ideas set until = now() where about->>'id' = $1::uuid::text and outcome is null and title <> ''")
+        .bind(about)
+        .execute(&account.books.pool)
+        .await?;
+    if done.rows_affected() > 0 {
+        forget_old_ones(account).await?;
+        changed(account);
+    }
+    Ok(())
+}
+
 /// Undoes what the AI did in one of its ideas. None if there is no such idea.
 pub async fn undo(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Option<Undone>> {
     let talk: Option<Uuid> = sqlx::query_scalar(
@@ -345,6 +358,7 @@ struct Row {
     ended_at: Option<SqlTimestamp>,
     call: Option<Uuid>,
     can_undo: bool,
+    about: Option<Json<Thing>>,
 }
 
 impl Row {
@@ -375,6 +389,7 @@ impl Row {
             }),
             saved,
             outcome,
+            about: self.about.map(|about| about.0),
             at: self.created_at.to_jiff(),
         }
     }
@@ -523,7 +538,7 @@ impl Latest {
 
 fn notice(row: Row, is_shared: bool, now: Timestamp) -> Option<Notice> {
     let is_new = row.ended_at.is_some_and(|ended| now.duration_since(ended.to_jiff()) < IS_NEWS);
-    let Idea { id, conversation, suggestion, report, outcome, .. } = row.shown(is_shared, Vec::new());
+    let Idea { id, conversation, suggestion, report, outcome, about, .. } = row.shown(is_shared, Vec::new());
     let (kind, title, text, press) = match (suggestion, report) {
         (Some(Suggestion { title, text, button, call: Some(_) }), _) => {
             ("suggestion", title, text, Some(Press { label: button, does: Does::Touch(json!({ "yes": id })) }))
@@ -544,7 +559,7 @@ fn notice(row: Row, is_shared: bool, now: Timestamp) -> Option<Notice> {
         at: None,
         people: vec![],
         private: !is_shared,
-        about: None,
+        about,
         // The one about the household belongs to nobody in particular.
         opens: (!is_shared).then(|| Thing::new(ThingKind::Chat, conversation)),
         presses: press.into_iter().collect(),

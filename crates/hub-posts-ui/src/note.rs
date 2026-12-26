@@ -168,6 +168,8 @@ pub struct Foot {
     pub more: usize,
     /// Whether somebody can write another one there.
     pub adds: bool,
+    /// What the assistant offers to do about it, or did. There is no room for much else then.
+    pub offer: Option<AnyElement>,
 }
 
 /// Where a note is, which it fills.
@@ -262,11 +264,12 @@ pub fn paper_with(
 }
 
 /// From whom it is, when it is over, and that people said something about it.
-fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds }: Foot, cx: &App) -> AnyElement {
+fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot, cx: &App) -> AnyElement {
     let style = cx.style();
+    let is_free = offer.is_none();
     // With little room, the name says enough.
     let has_face = width >= wide(170.);
-    let has_talk = more == 0 || !has_face || width >= wide(290.);
+    let has_talk = (more == 0 && is_free) || !has_face || width >= wide(290.);
     let sign = |icon: Icon, count: usize| {
         (count > 0 && has_talk).then(|| {
             div()
@@ -290,10 +293,13 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds }: Foot, cx: &A
         .h(high(FOOT))
         .text_caption(&style)
         .text_color(ink.opacity(0.86))
-        .when(has_face, |this| {
+        .when(has_face || !is_free, |this| {
             this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(px(20.)))
         })
-        .child(div().flex_1().min_w_0().truncate().child(words))
+        .child(match offer {
+            None => div().flex_1().min_w_0().truncate().child(words),
+            Some(offer) => div().flex().flex_1().min_w_0().justify_end().child(offer),
+        })
         .children(sign(Icon::Loved, note.talk.hearts.len()))
         .children(sign(Icon::Comment, note.talk.comments.len()))
         .when(more > 0, |this| {
