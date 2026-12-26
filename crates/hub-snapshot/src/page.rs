@@ -185,11 +185,8 @@ impl Writer<'_> {
             Node { icon: Some(name), .. } => {
                 let size = self.pixels(node, 16.);
                 let is_turned = node.turned != 0. || node.moves == Some(Moves::Spin);
-                let layer = if is_plain_icon(&on, inner.ink, size / SCALE, is_turned) {
-                    Layer::Shape
-                } else {
-                    Layer::Colors(hub_icons::Lead::default())
-                };
+                let is_plain = is_plain_icon(&on, inner.ink, size / SCALE, is_turned);
+                let layer = if is_plain { Layer::Shape } else { Layer::Colors };
                 let svg = hub_icons::svg(name, size as u32, layer).unwrap_or_default();
                 // Lines are drawn in black, and nothing in the painted ones is.
                 let mut svg = svg.replace("\"#000\"", &format!("\"{ink}\""));

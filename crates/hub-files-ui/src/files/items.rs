@@ -721,7 +721,7 @@ impl Explorer {
             let after = deeds.iter().take_while(|deed| opens.contains(deed)).count();
             deeds.insert(after, Deed::Preview);
         }
-        let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked()).collect();
+        let options: Vec<Picked> = deeds.iter().map(|deed| deed.picked(cx)).collect();
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.act(deeds[index], &files, window, cx));

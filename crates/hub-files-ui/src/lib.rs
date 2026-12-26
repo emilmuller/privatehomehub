@@ -41,6 +41,7 @@ pub use designed::designed_photo;
 pub use element::{Shown, element, photos_of};
 pub use files::FILES;
 pub use mosaic::Room;
+pub use on_home::photo_widget;
 pub use photos::{PHOTOS, show_only};
 pub use pictures::Pictures;
 pub use portrait::{choose_photo, choose_picture};

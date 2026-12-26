@@ -4,7 +4,7 @@ use gpui_kit::{
     App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
     StyleRefinement, Styled, TimedTransformation, Transformation, Window, div, img, prelude::*, px, radians, svg,
 };
-use hub_icons::{Layer, Lead};
+use hub_icons::Layer;
 
 use crate::{ActiveStyle, Style, motion::moves_in_lists};
 
@@ -369,8 +369,7 @@ impl RenderOnce for SizedIcon {
             return place;
         }
         if is_painted {
-            let lead = cx.style().lead;
-            let image = painted(name, pixels, lead, false, || hub_icons::svg(name, pixels, Layer::Colors(lead)), cx);
+            let image = painted(name, pixels, false, || hub_icons::svg(name, pixels, Layer::Colors), cx);
             return place.children(image.map(|image| img(image).size(exact)));
         }
         let ink = given.unwrap_or_else(|| window.text_style().color);
@@ -393,7 +392,7 @@ impl RenderOnce for SizedIcon {
 
 /// What was painted already. It stays, because an app only shows so many icons in so many sizes.
 #[derive(Default)]
-struct Painted(HashMap<(&'static str, u32, Lead, bool), Arc<RenderImage>>);
+struct Painted(HashMap<(&'static str, u32, bool), Arc<RenderImage>>);
 
 impl Global for Painted {}
 
@@ -401,12 +400,11 @@ impl Global for Painted {}
 pub(crate) fn painted(
     name: &'static str,
     pixels: u32,
-    lead: Lead,
     on_dark: bool,
     draw: impl FnOnce() -> Option<String>,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
-    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels, lead, on_dark)) {
+    if let Some(image) = cx.default_global::<Painted>().0.get(&(name, pixels, on_dark)) {
         return Some(image.clone());
     }
     let svg = draw()?;
@@ -417,7 +415,7 @@ pub(crate) fn painted(
             return None;
         }
     };
-    cx.default_global::<Painted>().0.insert((name, pixels, lead, on_dark), image.clone());
+    cx.default_global::<Painted>().0.insert((name, pixels, on_dark), image.clone());
     Some(image)
 }
 
@@ -426,7 +424,7 @@ pub(crate) fn path(name: &str, pixels: u32, layer: Layer) -> SharedString {
     let layer = match layer {
         Layer::Ink => "ink",
         Layer::Accent => "accent",
-        Layer::Shape | Layer::Colors(_) => "shape",
+        Layer::Shape | Layer::Colors => "shape",
         Layer::Part(number) => &format!("part-{number}"),
         Layer::PartLight(number) => &format!("part-light-{number}"),
     };
@@ -477,11 +475,8 @@ impl RenderOnce for Logo {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scale = window.scale_factor();
         let pixels = (f32::from(self.0) * scale).round().max(1.) as u32;
-        // The same in every theme, because it is also the one on the taskbar and the desktop.
-        let lead = Lead::default();
-        let image =
-            painted("homehub", pixels, lead, false, || hub_icons::svg("homehub", pixels, Layer::Colors(lead)), cx)
-                .map(|image| img(image).size(px(pixels as f32 / scale)));
+        let image = painted("homehub", pixels, false, || hub_icons::svg("homehub", pixels, Layer::Colors), cx)
+            .map(|image| img(image).size(px(pixels as f32 / scale)));
         div().flex_none().size(self.0).children(image)
     }
 }
@@ -494,7 +489,6 @@ pub fn logo(size: Pixels) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use gpui_kit::rgb;
-    use hub_themes::themes;
 
     use super::*;
     use crate::{Platform, system::Accent};
@@ -502,8 +496,7 @@ mod tests {
     #[test]
     fn only_the_accent_color_has_a_shade() {
         for dark in [false, true] {
-            let style =
-                Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], None, &[]);
+            let style = Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), None, &[]);
             let c = &style.colors;
             assert_eq!(Lines::of(c.accent_text, &style), Lines::Two(c.accent_text), "dark: {dark}");
             for ink in [c.text, c.text_secondary, c.text_tertiary, c.on_accent, c.text_disabled, c.critical] {

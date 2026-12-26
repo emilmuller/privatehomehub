@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::{
     Result, Wiki, WikiError,
     edit::{Draft, MOST_LINES, NewLine, Why},
-    page::{Cited, LINE, Line, Sight},
+    page::{COVER, Cited, Cover, LINE, Line, Sight},
     refused, sources,
     text::{self, Change, Written, difference, heading},
 };
@@ -27,7 +27,7 @@ const LONGEST: usize = 400_000;
 struct Base {
     lines: Vec<Line>,
     about: Option<Line>,
-    page: Option<(String, String, bool)>,
+    cover: Option<Cover>,
 }
 
 /// What a person made of it.
@@ -60,15 +60,13 @@ impl Wiki {
             return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
         let about = change.about.split_whitespace().collect::<Vec<_>>().join(" ");
+        let cover = Cover::new(&change.folder, &change.name).with(change.always, change.applies_to.as_ref());
         let (base, draft) = match change.id {
             Some(page) => {
                 let base = self.base(page, change).await?;
                 (base, Draft::of(&self.pool, page).await?)
             }
-            None => (
-                Base::default(),
-                Draft::new(&self.pool, &change.folder, &change.name, change.always, Some(who.id)).await?,
-            ),
+            None => (Base::default(), Draft::new(&self.pool, &cover, Some(who.id)).await?),
         };
         let private = change.private && !self.is_shared;
         let mut work = Work {
@@ -100,15 +98,9 @@ impl Wiki {
         text::begin(&mut after);
         work.apply(&base, difference(&before, &after)).await?;
         work.tell(&base, about).await?;
-        if let Some((folder, name, always)) = &base.page {
+        if let Some(before) = &base.cover {
             // Only what this person changed. Somebody else may have moved the page meanwhile.
-            work.draft
-                .move_to(
-                    (change.folder != *folder).then_some(&change.folder),
-                    (change.name != *name).then_some(&change.name),
-                    (change.always != *always).then_some(change.always),
-                )
-                .await?;
+            work.draft.cover_with(work.draft.page.cover.clone().changed(before, cover)).await?;
         }
         if work.draft.lines.is_empty() {
             return Err(refused(match change.id {
@@ -136,13 +128,11 @@ impl Wiki {
         let version = change.version as i32;
         let told: Vec<Line> = self.lines_of(page, Some(version)).await?.into_iter().filter(|line| line.about).collect();
         let about = self.seen(told, Sight::All, false).await?.lines.into_iter().next();
-        let page = sqlx::query_as("select folder, name, always from edits where page = $1 and version = $2")
-            .bind(page)
-            .bind(version)
-            .fetch_optional(&self.pool)
-            .await?;
+        let query = format!("select {COVER} from edits where page = $1 and version = $2");
+        let cover =
+            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page).bind(version).fetch_optional(&self.pool).await?;
         // Without it, nobody could tell what somebody changed.
-        Ok(Base { lines, about, page: Some(page.ok_or(WikiError::NotFound)?) })
+        Ok(Base { lines, about, cover: Some(cover.ok_or(WikiError::NotFound)?) })
     }
 
     /// Takes a page away. Whoever wants it back finds it among the changes.
@@ -158,14 +148,10 @@ impl Wiki {
     /// Makes an earlier version the current one again, also of a page that was taken away. That is a change like any other.
     pub async fn go_back(&self, who: &Person, page: Uuid, version: u32) -> Result<WikiPage> {
         let version = version as i32;
-        type Then = (String, String, bool);
-        let then: Option<Then> =
-            sqlx::query_as("select folder, name, always from edits where page = $1 and version = $2")
-                .bind(page)
-                .bind(version)
-                .fetch_optional(&self.pool)
-                .await?;
-        let (folder, name, always) = then.ok_or(WikiError::NotFound)?;
+        let query = format!("select {COVER} from edits where page = $1 and version = $2");
+        let then: Option<Cover> =
+            sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page).bind(version).fetch_optional(&self.pool).await?;
+        let cover = then.ok_or(WikiError::NotFound)?;
         let wanted = self.seen(self.lines_of(page, Some(version)).await?, Sight::All, false).await?;
         if wanted.lines.is_empty() {
             return Err(refused("This version is no longer available"));
@@ -186,7 +172,7 @@ impl Wiki {
                 draft.add(line.place.clone(), line_again).await?;
             }
         }
-        draft.move_to(Some(&folder), Some(&name), Some(always)).await?;
+        draft.cover_with(cover).await?;
         let private = wanted.lines.iter().any(|line| line.private);
         let says = format!("Restored version {version}");
         draft.finish(self, Some(who), Why { says: &says, private, sources: &[] }).await?;

@@ -52,17 +52,6 @@ pub fn face(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
     several(&names_in(chat), &chat.title, size, cx)
 }
 
-/// The same at the top of a chat. The picture of somebody comes there from where it was clicked.
-pub fn face_at_top(chat: &ChatView, size: Pixels, cx: &App) -> AnyElement {
-    let is_person = chat.kind == ChatKind::Direct && !Faces::knows(chat.id, cx);
-    match others(chat).next() {
-        Some(other) if is_person => {
-            Avatar::new(chat.title.clone()).of(other.person).size(size).travels().into_any_element()
-        }
-        _ => face(chat, size, cx),
-    }
-}
-
 /// Those in a chat who can stand for it.
 pub fn names_in(chat: &ChatView) -> Vec<(String, Option<Uuid>)> {
     others(chat).map(|member| (member.name.clone(), member.person)).collect()

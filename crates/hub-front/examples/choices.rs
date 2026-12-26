@@ -20,7 +20,7 @@ use hub_protocol::front::{ChosenBy, HomeKind, HomeSize, HomeThing, Wish};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
-use HomeKind::{Day, House, Photo, Schedule, Screen, SetUp, Theme, Upcoming, Weather};
+use HomeKind::{Day, Earth, House, Photo, Schedule, Screen, SetUp, Upcoming, Weather};
 use HomeSize::{Background, Large, Medium, Small};
 use Worth::{Little, Matters, Useful, Usual};
 
@@ -92,8 +92,8 @@ fn photo(worth: Worth) -> Offer {
     offer(Photo, "Photo", &[Background, Medium, Large], worth, why)
 }
 
-fn theme(worth: Worth, facts: &str) -> Offer {
-    offer(Theme, "Theme background", &[Background], worth, facts)
+fn earth() -> Offer {
+    offer(Earth, "Earth", &[Background], Little, "The earth from space, as it looks right now")
 }
 
 fn screen(name: &str, facts: &str) -> Offer {
@@ -282,9 +282,9 @@ fn situations() -> Vec<Situation> {
                 upcoming(Little, "No events this week"),
                 offer(SetUp, "Set your home's location", &[Medium], Useful, "For weather, sunrise and holidays"),
                 offer(SetUp, "Invite your family", &[Medium], Useful, "You're the only one here"),
-                theme(Usual, "The Earth theme: The earth as it is right now"),
+                earth(),
             ],
-            has: vec!["Set your home's location", "Invite your family", "Theme background"],
+            has: vec!["Set your home's location", "Invite your family", "Earth"],
             has_not: vec!["Upcoming events"],
             ..Default::default()
         },
@@ -311,13 +311,13 @@ fn situations() -> Vec<Situation> {
                 upcoming(Useful, "17:00: Dinner at grandma's; Christmas Day tomorrow"),
                 schedule(Useful, "today. Bob, Alice, Emma, Leo: Dinner at grandma's, 17:00 to 22:00"),
                 weather(Usual, "Now -2°C, fair. Today -4°C to 0°C, fair. Tomorrow -5°C to -1°C, cloudy"),
-                theme(Useful, "The Christmas theme: A snowy evening with lit windows"),
+                earth(),
                 photo(Usual),
                 house(Usual, "4 lights are on. Music is playing"),
                 screen("Wish lists", "2 gifts left to wrap"),
             ],
-            has: vec!["Theme background"],
-            has_not: vec!["Photo"],
+            has: vec!["Photo"],
+            has_not: vec!["Earth"],
             ..Default::default()
         },
         Situation {

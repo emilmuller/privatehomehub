@@ -1,5 +1,7 @@
 //! What stands on a widget, drawn by the part of the app that it is about.
 
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Size, Task, Window, div, px};
 use hub_app::{go_to_screen, keep};
@@ -8,7 +10,8 @@ use hub_day_ui::{Columns, Today, danger, in_words, notice_alone, notice_row};
 use hub_files_ui::PhotoOfTheDay;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, HomeTile, Icon, StyledText, TILE_RADIUS, TILE_ROW, high, tile_figure, tile_icon, tile_more, tile_name,
+    ActiveStyle, HomeTile, Icon, Picked, StyledText, TILE_RADIUS, TILE_ROW, high, tile_figure, tile_icon, tile_more,
+    tile_name,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -39,6 +42,20 @@ impl Face {
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
         hub_house_ui::follow_house(cx);
         Self { kind, extent, today, photo, screens, rows: Columns::default(), moves: None }
+    }
+
+    /// What, and how large.
+    pub fn shows(&self) -> (Kind, Extent) {
+        (self.kind, self.extent)
+    }
+
+    /// What there is to do with what it shows, for the menu of its widget.
+    pub fn offers(&self, cx: &App) -> (Vec<Picked>, Rc<dyn Fn(usize, &mut App)>) {
+        if self.kind != Kind::Photo {
+            return (Vec::new(), Rc::new(|_, _| {}));
+        }
+        let (options, act) = PhotoOfTheDay::offers(&self.photo, cx);
+        (options, Rc::new(act))
     }
 
     pub fn set_extent(&mut self, extent: Extent, cx: &mut Context<Self>) {

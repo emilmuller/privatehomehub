@@ -3,7 +3,7 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, Hsla, KeyBinding, SharedString, Window, actions, div, px, rgb,
+    Anchor, AnyElement, AnyView, App, Context, Entity, Hsla, KeyBinding, SharedString, Window, actions, div, px, rgb,
 };
 use hub_app::{ASSISTANT_MAY, Account, BRING, InTab, Part, Section, show};
 use hub_ui::{
@@ -198,7 +198,7 @@ impl Settings {
                     .child(div().text_strong(&style).truncate().child(me.name.clone()))
                     .child(div().text_caption(&style).truncate().child("Your profile")),
             );
-        let more = account_menu(&self.known, more, cx);
+        let more = account_menu(&self.known, more, Anchor::TopRight, |_, _| {}, cx);
         div().flex().flex_none().items_center().gap(px(2.)).mt(px(4.)).child(profile).child(more)
     }
 }

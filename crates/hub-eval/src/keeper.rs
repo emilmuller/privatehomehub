@@ -141,6 +141,7 @@ fn by_hand(name: &str, text: &str) -> SaveWikiPage {
         name: name.into(),
         about: format!("What to know about {name}"),
         always: false,
+        applies_to: None,
         private: false,
         text: text.into(),
         version: 0,

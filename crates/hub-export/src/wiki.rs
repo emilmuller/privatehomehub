@@ -328,6 +328,7 @@ mod tests {
             changed_at: "2026-12-24T12:00:00Z".parse().unwrap(),
             changed_by: None,
             always: false,
+            applies_to: None,
             lines: 0,
             open: 0,
         }

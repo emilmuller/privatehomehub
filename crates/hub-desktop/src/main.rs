@@ -16,7 +16,6 @@ mod handing;
 mod home;
 mod hub_details;
 mod installing;
-mod intro;
 mod locate;
 mod lock;
 mod look;
@@ -101,9 +100,9 @@ fn main() {
         only = again;
     }
     hub_extras::keep_in(extras());
-    // Whoever has to say first who they are sees the scene of the theme meanwhile.
+    // Whoever has to say first who they are sees the earth meanwhile.
     if ask.is_some() && !matches!(&remember::people()[..], [person] if person.way_in == remember::WayIn::Open) {
-        hub_ui::expect_scene(look::first_scene());
+        hub_ui::expect_earth();
     }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
     // A click on the icon in the Dock.

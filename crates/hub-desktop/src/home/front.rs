@@ -282,7 +282,7 @@ fn meanwhile(shown: &HomePage, gone: &[(usize, HomePlaced)], new: &HomePage) -> 
             things.insert(at.min(things.len()), back);
         }
     }
-    // Such as a theme that they chose in another window.
+    // Such as a photo that they chose in another window.
     for (at, placed) in new.things.iter().enumerate().filter(|(_, placed)| placed.wish.show == Some(true)) {
         let before = shown.others.iter().find(|other| other.thing == placed.thing);
         let is_there = things.iter().any(|there| there.thing == placed.thing);
@@ -369,7 +369,7 @@ mod tests {
         page.things.iter().map(|placed| placed.thing.kind).collect()
     }
 
-    use HomeKind::{Day, House, Notice, Photo, Theme, Upcoming, Weather};
+    use HomeKind::{Day, Earth, House, Notice, Photo, Upcoming, Weather};
     use HomeSize::{Background, Large, Medium, Small};
 
     #[test]
@@ -394,15 +394,15 @@ mod tests {
 
     #[test]
     fn what_somebody_asks_for_elsewhere_comes_at_once() {
-        let shown = page(vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)], &[Theme, Weather]);
+        let shown = page(vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)], &[Earth, Weather]);
         let always = |kind, size| HomePlaced { wish: Wish { show: Some(true) }, ..placed(kind, size) };
-        let theme = always(Theme, Background);
-        let new = page(vec![placed(Day, Large), theme.clone()], &[House, Photo, Weather]);
+        let earth = always(Earth, Background);
+        let new = page(vec![placed(Day, Large), earth.clone()], &[House, Photo, Weather]);
         let now = meanwhile(&shown, &[], &new);
-        assert_eq!(kinds(&now), [Day, House, Theme]);
-        let new = page(vec![placed(Day, Large), always(Weather, Small), theme], &[House, Photo]);
+        assert_eq!(kinds(&now), [Day, House, Earth]);
+        let new = page(vec![placed(Day, Large), always(Weather, Small), earth], &[House, Photo]);
         let now = meanwhile(&now, &[(2, placed(Photo, Background))], &new);
-        assert_eq!(kinds(&now), [Day, Weather, House, Theme]);
+        assert_eq!(kinds(&now), [Day, Weather, House, Earth]);
     }
 
     #[test]

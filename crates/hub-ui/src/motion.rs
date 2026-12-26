@@ -153,13 +153,12 @@ pub(crate) fn hovered(id: &ElementId, window: &mut Window, cx: &mut App) -> Enti
 pub(crate) type Surface = (Hsla, Hsla);
 
 pub(crate) trait Lights: InteractiveElement + Styled {
-    /// Lets a control go softly from the first look to the second while the pointer is over it. One that `is_held` has the
-    /// second anyway. Only its colors are drawn again, not the page around it, so it can be used for everything.
+    /// Gives a control the second look instead of the first while the pointer is over it. One that `is_held` has it anyway.
     fn lights(self, is_held: bool, [rest, lit]: [Surface; 2]) -> Self {
         let paint = |(color, border): Surface| move |style: StyleRefinement| style.bg(color).border_color(border);
         let (color, border) = if is_held { lit } else { rest };
         let this = self.bg(color).border_color(border);
-        if is_held { this } else { this.hover(paint(lit)).hover_glides(TOUCH) }
+        if is_held { this } else { this.hover(paint(lit)) }
     }
 }
 

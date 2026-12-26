@@ -118,6 +118,7 @@ async fn nobody_else_notices_a_surprise() {
         name: "What Leo wants".into(),
         about: "Ideas for presents".into(),
         always: false,
+        applies_to: None,
         private: false,
         text: "A telescope, the red one.".into(),
         version: 0,

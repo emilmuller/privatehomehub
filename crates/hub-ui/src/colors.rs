@@ -1,20 +1,18 @@
 //! The colour system. Every colour in the app has one meaning, and it is the same in every window:
 //!
-//! - **Neutral** is the rule: text, surfaces, lines and controls. It follows the greys of the system, with a
-//!   hint of the theme that somebody chose.
-//! - **Accent** is the colour of the theme, or the one somebody chose for their computer. It says "this is you": what you
-//!   can press, what you have selected, what you said, and today.
+//! - **Neutral** is the rule: text, surfaces, lines and controls. Its greys are those of the system.
+//! - **Accent** is the colour that somebody chose for their computer. It says "this is you": what you can press, what you
+//!   have selected, what you said, and today.
 //! - **Waiting** is the only orange. Something is new, or needs you.
 //! - **Critical** is the only red. It is about to be gone, or it went wrong.
 //!
-//! The last two are the same in every theme, and a theme has no say in how well anything can be read.
+//! The last two are the same for everybody, and no accent has a say in how well anything can be read.
 //!
 //! No page has colours of its own. Only what belongs to something carries another one: the colour somebody gave a
 //! calendar, a face, a photo, an icon.
 
 use gpui_kit::{Hsla, Rgba, rgba};
 use hub_glass::Through;
-use hub_themes::Tones;
 
 use crate::{
     motion::blend,
@@ -119,8 +117,7 @@ fn hardest(tone: Hsla, dark: bool, through: Option<Transparency>) -> Hsla {
     worst(tone, dark, &through)
 }
 
-/// The tone of a window that one sees through. A theme that is very light at night or very dark by day covers a little more
-/// than people have chosen, so that black and white words still read well on it.
+/// The tone of a window that one sees through. It covers a little more than people have chosen where that is needed, so that black and white words still read well on it.
 pub(crate) fn clear_tone(tone: Hsla, dark: bool, much: Transparency) -> (Hsla, Through) {
     let words = rgb(if dark { WHITE } else { BLACK });
     let (mut covers, through) = much.of_glass(dark);
@@ -141,7 +138,7 @@ fn worst(tone: Hsla, dark: bool, through: &Through) -> Hsla {
     if dark { seen.max_by(by_light) } else { seen.min_by(by_light) }.unwrap_or(tone)
 }
 
-/// What words stand on, at its worst. A theme can have a tone that is even harder than the ground.
+/// What words stand on, at its worst.
 fn words_stand_on(pane: Hsla, hardest: Hsla, dark: bool) -> Hsla {
     if (luminance(pane) > luminance(hardest)) == dark { pane } else { hardest }
 }
@@ -164,13 +161,6 @@ impl Greys {
         .map(rgb);
         Self { window, flyout }
     }
-
-    /// The same greys with a hint of the tone of a theme, as macOS takes one from the picture on the desktop. More of it
-    /// would compete with what is in a window: photos, the accent and what others have written.
-    fn toned(self, tone: Hsla) -> Self {
-        let hint = |grey: Hsla| Hsla { h: tone.h, s: (tone.s * 0.2).min(0.12), ..grey };
-        Self { window: hint(self.window), flyout: hint(self.flyout) }
-    }
 }
 
 impl Colors {
@@ -187,22 +177,9 @@ impl Colors {
         over(color, self.pane)
     }
 
-    /// `accent` is the one of the system. The tones of a theme bring another one.
-    pub(crate) fn new(
-        platform: Platform,
-        dark: bool,
-        accent: Accent,
-        tones: Option<&Tones>,
-        through: Option<Transparency>,
-    ) -> Self {
+    /// `accent` is the one of the system.
+    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, through: Option<Transparency>) -> Self {
         let greys = Greys::of(platform, dark);
-        let (greys, accent) = match tones {
-            Some(tones) => {
-                let tone = if dark { tones.night } else { tones.day };
-                (greys.toned(rgb(tone.0)), Accent::from_one(rgb(tones.accent.0)))
-            }
-            None => (greys, accent),
-        };
         // Darker than what is around it, as in the apps of macOS, and by day lighter.
         let page = if dark { blend(greys.window, rgb(BLACK), 0.2) } else { rgb(WHITE) };
         let page = page.opacity(through.unwrap_or(Transparency::Off).of_page());
@@ -396,8 +373,6 @@ pub fn legible(color: Hsla, with: Hsla, least: f32) -> Hsla {
 
 #[cfg(test)]
 mod tests {
-    use hub_themes::{Color, themes};
-
     use super::*;
 
     const THROUGH: [Option<Transparency>; 4] =
@@ -443,27 +418,12 @@ mod tests {
         for accent in [0x0078d4, 0xffb900, 0xe81123, 0x00cc6a, 0x000000, 0xffffff, 0x767676, 0xff8cff] {
             for platform in [Platform::Windows, Platform::MacOs, Platform::Gnome] {
                 for (dark, through) in [false, true].into_iter().flat_map(|dark| THROUGH.map(|it| (dark, it))) {
-                    let colors = Colors::new(platform, dark, Accent::from_one(rgb(accent)), None, through);
+                    let colors = Colors::new(platform, dark, Accent::from_one(rgb(accent)), through);
                     reads_well(
                         &colors,
                         &format!("with {accent:06x} on {platform:?}, dark {dark}, through {through:?}"),
                     );
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn everything_reads_well_with_any_theme() {
-        let accent = Accent::from_one(rgb(0x0078d4));
-        let odd = [[0xffffff, 0x000000, 0xffff00], [0x804020, 0x804020, 0x804020], [0xff0000, 0x00ff00, 0x0000ff]];
-        let odd = odd
-            .map(|[night, day, accent]| ("odd", Tones { night: Color(night), day: Color(day), accent: Color(accent) }));
-        let own = themes().iter().filter_map(|theme| Some((theme.id, theme.tones?)));
-        for (id, tones) in own.chain(odd) {
-            for (dark, through) in [false, true].into_iter().flat_map(|dark| THROUGH.map(|it| (dark, it))) {
-                let colors = Colors::new(Platform::Windows, dark, accent, Some(&tones), through);
-                reads_well(&colors, &format!("in {id}, dark {dark}, through {through:?}"));
             }
         }
     }
