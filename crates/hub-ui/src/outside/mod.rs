@@ -10,8 +10,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, Context, Entity, Global, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription, Task,
-    Window, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Animation, AnimationExt, App, Context, Entity, Global, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription,
+    Task, Window, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
 use hub_protocol::background::Scene;
 use hub_scenes::Stage;

@@ -82,13 +82,7 @@ fn ask(
 }
 
 impl Choose {
-    fn new(
-        chosen: Vec<WallPhoto>,
-        done: Done,
-        only_one: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new(chosen: Vec<WallPhoto>, done: Done, only_one: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(
             cx,
             &["files"],

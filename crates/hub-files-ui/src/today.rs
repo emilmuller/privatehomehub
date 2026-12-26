@@ -7,9 +7,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, Pixels, SharedString, Size, Task, Window,
     black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
 };
-use hub_app::{
-    Account, HomeBackground, Loaded, can_undo, did_not_work, failure, gone, keep, on_change, online, show,
-};
+use hub_app::{Account, HomeBackground, Loaded, can_undo, did_not_work, failure, gone, keep, on_change, online, show};
 use hub_client::{
     Session,
     protocol::{HomePhoto, HomePhotos, HomeReason, PreviewSize, WallPhoto, background::Background},
@@ -259,8 +257,7 @@ impl PhotoOfTheDay {
             let answer = answer.await;
             cx.update(|cx| match answer {
                 Ok(()) => {
-                    let back =
-                        move |session: Session| async move { session.never_on_home(id, false).await };
+                    let back = move |session: Session| async move { session.never_on_home(id, false).await };
                     gone("This photo won't be shown again", back, cx);
                 }
                 Err(error) => drop(failure(&error, cx)),

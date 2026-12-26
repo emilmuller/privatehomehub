@@ -148,7 +148,9 @@ impl BackgroundPage {
     /// Who else sees it.
     fn who_sees_it(cx: &App) -> Option<&'static str> {
         match HomeBackground::get(cx) {
-            Background::PhotoOfTheDay => Some("The sign-in screen shows the Earth instead, so your photos stay private."),
+            Background::PhotoOfTheDay => {
+                Some("The sign-in screen shows the Earth instead, so your photos stay private.")
+            }
             Background::Photo(_) => {
                 Some("The sign-in screen shows this photo too. Anyone who uses this computer can see it.")
             }

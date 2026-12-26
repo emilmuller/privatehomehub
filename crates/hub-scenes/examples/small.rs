@@ -28,8 +28,7 @@ fn main() -> Result<()> {
         down: 0.,
     };
     for scene in Scene::ALL {
-        let Picture { size: (width, height), bytes, stride } =
-            Stage::new(scene, shot.moment, None)?.picture(&shot)?;
+        let Picture { size: (width, height), bytes, stride } = Stage::new(scene, shot.moment, None)?.picture(&shot)?;
         let pixel = |x, y| {
             let at = (y * stride + x * 4) as usize;
             Rgb([bytes[at + 2], bytes[at + 1], bytes[at]])

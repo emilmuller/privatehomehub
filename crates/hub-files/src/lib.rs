@@ -6,8 +6,8 @@
 
 mod access;
 mod albums;
-mod contacts;
 mod background;
+mod contacts;
 mod drive;
 mod edits;
 mod elsewhere;

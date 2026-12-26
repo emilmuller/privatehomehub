@@ -57,7 +57,16 @@ async fn extras_come_when_somebody_needs_them() {
     assert!(files.read("moon.jpg").unwrap().starts_with(&[0xff, 0xd8]));
     assert!(now.wait_for(Vec::is_empty).await.is_ok());
 
-    for name in ["mars", "northern-lights", "snowy-church", "winter-forest", "cherry-blossoms", "lofoten", "beech-forest", "udaipur"] {
+    for name in [
+        "mars",
+        "northern-lights",
+        "snowy-church",
+        "winter-forest",
+        "cherry-blossoms",
+        "lofoten",
+        "beech-forest",
+        "udaipur",
+    ] {
         assert!(Extra::named(name).unwrap().get().await.unwrap().has(&format!("{name}.jpg")), "{name}");
     }
     for (extra, file) in [

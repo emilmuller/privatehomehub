@@ -14,8 +14,8 @@ use gpui_kit::{
     black, canvas, deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{
-    Account, AddWho, FindWho, HomeBackground, InTab, Loaded, OtherHomes, Thing, ToShare, WhoPicked, failure, on_change, online,
-    seen_by_icon, seen_by_whom, share, show, words,
+    Account, AddWho, FindWho, HomeBackground, InTab, Loaded, OtherHomes, Thing, ToShare, WhoPicked, failure, on_change,
+    online, seen_by_icon, seen_by_whom, share, show, words,
 };
 use hub_client::{
     Error, Session, Topic,

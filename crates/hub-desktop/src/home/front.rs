@@ -394,7 +394,10 @@ mod tests {
 
     #[test]
     fn what_somebody_asks_for_elsewhere_comes_at_once() {
-        let shown = page(vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)], &[HomeKind::Background, Weather]);
+        let shown = page(
+            vec![placed(Day, Large), placed(House, Small), placed(Photo, Background)],
+            &[HomeKind::Background, Weather],
+        );
         let always = |kind, size| HomePlaced { wish: Wish { show: Some(true) }, ..placed(kind, size) };
         let scene = always(HomeKind::Background, Background);
         let new = page(vec![placed(Day, Large), scene.clone()], &[House, Photo, Weather]);

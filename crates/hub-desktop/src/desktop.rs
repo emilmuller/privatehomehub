@@ -1,8 +1,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, App, Context, Entity, Subscription, Task, Window, div};
 use hub_app::{
-    Account, HomeBackground, HomeLocation, HubIs, StaysOn, connection_line, follow_window, frame_on, keep_screen_on, online,
-    remember_window,
+    Account, HomeBackground, HomeLocation, HubIs, StaysOn, connection_line, follow_window, frame_on, keep_screen_on,
+    online, remember_window,
 };
 use hub_client::protocol::background::Background;
 use hub_ui::{

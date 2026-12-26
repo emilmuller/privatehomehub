@@ -83,7 +83,8 @@ impl Ball {
         const LENS: f32 = 0.2126;
         let [right, up] = shot.lean;
         // Back and forth very slowly, and at first from the side.
-        let sway = 7. * (shot.life / 480. * std::f64::consts::TAU).sin() as f32 - 30. * (1. - shot.arrived) - 3. * right;
+        let sway =
+            7. * (shot.life / 480. * std::f64::consts::TAU).sin() as f32 - 30. * (1. - shot.arrived) - 3. * right;
         let grows = 0.88 + 0.12 * shot.arrived;
         let over = |north: f64, west: f64, sway: f32| Spot {
             latitude: (north + f64::from(1.6 * up)).clamp(-70., 70.),

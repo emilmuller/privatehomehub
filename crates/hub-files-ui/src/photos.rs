@@ -17,8 +17,8 @@ use gpui_kit::{
     div, point, px, size,
 };
 use hub_app::{
-    Account, AddWho, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo,
-    could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
+    Account, AddWho, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section, ToShare, ask_hub,
+    can_undo, could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
     offer_access, on_change, online, seen_by, seen_by_icon, seen_by_whom, share, show, soon, who_can_see, words,
 };
 use hub_client::{

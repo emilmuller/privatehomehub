@@ -116,8 +116,7 @@ impl Hung {
         let [photo, sky, parts] = [0, 1, 2].map(|map| wgpu::BindingResource::TextureView(&self.maps[map]));
         let (air, in_the_air) = &self.in_the_air;
         let (wind, in_the_wind) = &self.in_the_wind;
-        let [on_air, on_wind, bumps] =
-            [in_the_air, in_the_wind, &self.bumps].map(wgpu::BindingResource::TextureView);
+        let [on_air, on_wind, bumps] = [in_the_air, in_the_wind, &self.bumps].map(wgpu::BindingResource::TextureView);
         let mut steps: Vec<hub_gpu::Step<'_>> = Vec::new();
         let picture = [shown.clone(), edge.clone(), again, photo, sky.clone(), parts, on_air, on_wind, bumps];
         steps.push((&self.picture, &picture));

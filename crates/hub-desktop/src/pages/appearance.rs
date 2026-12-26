@@ -281,7 +281,6 @@ impl AppearancePage {
             cx,
         )
     }
-
 }
 
 /// Why something stands still. Otherwise it looks as if it was broken.

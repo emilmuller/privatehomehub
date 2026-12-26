@@ -8,7 +8,10 @@ use gpui_kit::{
     App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, WeakEntity, Window, div,
     px,
 };
-use hub_app::{Account, DraggedFiles, HomeBackground, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open, share};
+use hub_app::{
+    Account, DraggedFiles, HomeBackground, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open,
+    share,
+};
 use hub_client::{
     Error, Session,
     protocol::{ChangeFile, Destination, File, FileKind, NewFolder, homes::FILES},

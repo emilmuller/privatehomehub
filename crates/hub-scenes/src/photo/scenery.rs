@@ -56,11 +56,9 @@ impl Photo {
                 ..still([0.68, 0.36])
             },
             Scene::BeechForest => Self { air: Some(Air::Mist), moves: Some(Moves::Twigs), ..still([0.60, 0.42]) },
-            Scene::Udaipur => Self {
-                moves: Some(Moves::Water { from: 0.465, waves: 0.9 }),
-                lamps: 0.35,
-                ..still([0.65, 0.38])
-            },
+            Scene::Udaipur => {
+                Self { moves: Some(Moves::Water { from: 0.465, waves: 0.9 }), lamps: 0.35, ..still([0.65, 0.38]) }
+            }
         })
     }
 }

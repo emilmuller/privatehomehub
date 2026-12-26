@@ -27,16 +27,16 @@ use windows::{
         System::{
             LibraryLoader::GetModuleHandleW,
             Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
-            Power::{GetSystemPowerStatus, POWERBROADCAST_SETTING, RegisterPowerSettingNotification, SYSTEM_POWER_STATUS},
+            Power::{
+                GetSystemPowerStatus, POWERBROADCAST_SETTING, RegisterPowerSettingNotification, SYSTEM_POWER_STATUS,
+            },
             RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
             SystemServices::GUID_SESSION_DISPLAY_STATUS,
             Threading::GetCurrentThreadId,
         },
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
-            Shell::{
-                QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
-            },
+            Shell::{QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
             WindowsAndMessaging::*,
         },
     },
@@ -146,23 +146,12 @@ fn helper() -> Result<HWND> {
     // SAFETY: the names are texts that never go, and the function is there as long as the program is.
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
-        let class = WNDCLASSW { lpfnWndProc: Some(hear), hInstance: instance, lpszClassName: NAME, ..Default::default() };
+        let class =
+            WNDCLASSW { lpfnWndProc: Some(hear), hInstance: instance, lpszClassName: NAME, ..Default::default() };
         // It is there already the second time.
         RegisterClassW(&class);
-        let window = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
-            NAME,
-            None,
-            WS_POPUP,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(instance),
-            None,
-        )?;
+        let window =
+            CreateWindowExW(WS_EX_TOOLWINDOW, NAME, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)?;
         let is_told = RegisterPowerSettingNotification(
             HANDLE(window.0),
             &GUID_SESSION_DISPLAY_STATUS,
@@ -304,9 +293,9 @@ impl Windows {
 
     fn open(&mut self) {
         self.stop_timer(OPEN);
-        let all = Place::find().context("the desktop isn't there").and_then(|place| {
-            screens().into_iter().map(|screen| place.open(screen)).collect::<Result<Vec<_>>>()
-        });
+        let all = Place::find()
+            .context("the desktop isn't there")
+            .and_then(|place| screens().into_iter().map(|screen| place.open(screen)).collect::<Result<Vec<_>>>());
         match all {
             Ok(panes) if !panes.is_empty() => {
                 self.open.clone_from(&panes);
@@ -366,9 +355,8 @@ impl Windows {
         // Without any screen, such as when a laptop is closed, there is no better place either.
         let fits = screens.len() == self.open.len() && self.open.iter().all(is_right);
         // SAFETY: only asks.
-        let is_inside = |pane: &Pane, place: &Place| unsafe {
-            GetAncestor(HWND(pane.window as *mut _), GA_PARENT) == place.parent
-        };
+        let is_inside =
+            |pane: &Pane, place: &Place| unsafe { GetAncestor(HWND(pane.window as *mut _), GA_PARENT) == place.parent };
         match place {
             Some(place) if fits && self.open.iter().all(|pane| is_inside(pane, &place)) => {
                 place.put_in_order(&self.open);
@@ -551,7 +539,8 @@ pub fn beat_of_screen() -> Option<(Instant, Duration)> {
     // It can also be the one that comes next.
     let ago = ((now - began) as f64 / second as f64).rem_euclid(length);
     let is_likely = (1. / 1000. ..1. / 10.).contains(&length) && ago.is_finite();
-    is_likely.then(|| Some((Instant::now().checked_sub(Duration::from_secs_f64(ago))?, Duration::from_secs_f64(length))))?
+    is_likely
+        .then(|| Some((Instant::now().checked_sub(Duration::from_secs_f64(ago))?, Duration::from_secs_f64(length))))?
 }
 
 /// Whether somebody looks at this computer from another one.

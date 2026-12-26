@@ -34,7 +34,11 @@ impl Files {
         };
         let photo = Offer::new(HomeKind::Photo, "Photo", &[HomeSize::Medium, HomeSize::Large]);
         let kept = self.kept_on_home(viewer.user).await?.map(|(_, at)| {
-            photo.clone().chosen_at(Some(at)).facts("A photo that they chose").worth(Worth::Usual, "You chose this photo")
+            photo
+                .clone()
+                .chosen_at(Some(at))
+                .facts("A photo that they chose")
+                .worth(Worth::Usual, "You chose this photo")
         });
         let best = self.best_photo(&viewer, asked.today()).await?;
         // One photo is enough, unless they keep one themselves.
@@ -47,9 +51,10 @@ impl Files {
                 (behind(Worth::Usual, "You chose this background", "A photo that they chose"), None)
             }
             (Background::PhotoOfTheDay, Some((worth, why))) => (behind(worth, why, why), None),
-            (Background::PhotoOfTheDay, None) => {
-                (behind(Worth::Little, "Shown when there's no photo", "The earth from space, as it looks right now"), None)
-            }
+            (Background::PhotoOfTheDay, None) => (
+                behind(Worth::Little, "Shown when there's no photo", "The earth from space, as it looks right now"),
+                None,
+            ),
         };
         Ok([Some(behind), kept.or(photo)].into_iter().flatten().collect())
     }

@@ -196,7 +196,8 @@ impl OnDesktop {
             return "Couldn't show your background on the desktop. Turn this off and on to try again.".into();
         }
         if !self.is_on {
-            return "Shows this background on the desktop too. Your own wallpaper comes back when you turn it off.".into();
+            return "Shows this background on the desktop too. Your own wallpaper comes back when you turn it off."
+                .into();
         }
         if let Some(What::Scene(scene, _)) = self.shows
             && let Some(awaited) = awaited(For::Background(scene), cx)

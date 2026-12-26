@@ -990,7 +990,10 @@ async fn everybody_has_a_background_of_their_own() {
     let church = Background::Scene(Scene::SnowyChurch);
     emil.choose_background(church).await.unwrap();
     assert!(hears(&mut news, "background").await);
-    assert_eq!((emil.background().await.unwrap(), anna.background().await.unwrap()), (church, Background::PhotoOfTheDay));
+    assert_eq!(
+        (emil.background().await.unwrap(), anna.background().await.unwrap()),
+        (church, Background::PhotoOfTheDay)
+    );
 
     // Also a photo that nobody else may see, and which is not among the photos of the day.
     emil.choose_background(Background::Photo(secret)).await.unwrap();

@@ -140,12 +140,7 @@ impl Files {
     }
 
     /// Only the photo that they keep somewhere, or else the best ones for this day.
-    pub async fn photos_of_the_day(
-        &self,
-        viewer: &Viewer,
-        kept: Option<Uuid>,
-        today: Date,
-    ) -> Result<HomePhotos> {
+    pub async fn photos_of_the_day(&self, viewer: &Viewer, kept: Option<Uuid>, today: Date) -> Result<HomePhotos> {
         let mut photos = match kept {
             // It may be private, because this person picked it.
             Some(_) => self.candidates(viewer, &viewer.audiences(), kept, today).await?,
