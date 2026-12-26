@@ -20,6 +20,8 @@ use crate::look;
 
 /// How long the widgets wait for a picture of what is behind them. Meanwhile they show what they showed before.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// Stands behind what it does right now, so that the switch stays where it is when somebody turns it on.
+const COMES_BACK: &str = "Your own wallpaper comes back when you turn it off.";
 
 /// Shows the wallpaper of whoever has just signed in.
 pub fn start(cx: &mut App) {
@@ -231,15 +233,14 @@ impl OnDesktop {
             return "Couldn't show your background on the desktop. Turn this off and on to try again.".into();
         }
         if !self.is_on {
-            return "Shows this background on the desktop too. Your own wallpaper comes back when you turn it off."
-                .into();
+            return format!("Shows this background on the desktop too. {COMES_BACK}").into();
         }
         if let Some(What::Scene(scene, _)) = self.shows
             && let Some(awaited) = awaited(For::Background(scene), cx)
         {
             return awaited.short;
         }
-        match self.rests {
+        let does = match self.rests {
             None => "Pauses when windows cover it, during games and on battery.",
             Some(Rests::Hidden | Rests::Away) => "Paused while windows cover the desktop.",
             Some(Rests::FullScreen) => "Paused while an app is in full screen.",
@@ -247,7 +248,7 @@ impl OnDesktop {
             Some(Rests::Remote) => "Paused while you use this computer remotely.",
             Some(Rests::NoMotion) => "Doesn't move because animations are turned off.",
             Some(Rests::TooSlow) => "Doesn't move because the graphics card is too slow or busy.",
-        }
-        .into()
+        };
+        format!("{does} {COMES_BACK}").into()
     }
 }
