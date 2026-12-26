@@ -234,14 +234,16 @@ impl Wiki {
             draft.end(line.id).await?;
         }
         for line in gone {
-            let is_changed_since = replaced.get(&line.id).is_some_and(|after| stays.contains(after));
-            if is_changed_since || !line.cites.iter().all(|cite| there.contains_key(&cite.source)) {
+            let after = replaced.get(&line.id).copied();
+            if after.is_some_and(|after| stays.contains(&after)) || !line.cites.iter().all(|cite| there.contains_key(&cite.source)) {
                 continue;
             }
             // Somebody wants it like that, so the keeper leaves it alone from now on.
             let by = line.by_person.map(|id| Person { id, name: line.by_name.clone() });
             let by = by.or_else(|| (!is_again && sight() == Sight::All).then(|| who.clone()));
-            draft.add(line.place.clone(), NewLine { by, against: None, ..again(&line) }).await?;
+            // It takes the place of what goes, so that the next turn finds the two together as well.
+            let instead_of = after.or(Some(line.id));
+            draft.add(line.place.clone(), NewLine { by, instead_of, against: None, ..again(&line) }).await?;
         }
         let covers =
             format!("select {COVER} from edits where page = $1 and version in ($2, $2 - 1) order by version desc");
