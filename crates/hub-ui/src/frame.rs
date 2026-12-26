@@ -730,10 +730,7 @@ const SIDE_FRONT: f32 = 20.;
 
 /// An icon in front of the name of such a row.
 pub fn side_icon(icon: Icon, cx: &App) -> SizedIcon {
-    let style = cx.style();
-    // By night the accent itself is too dark for thin lines.
-    let color = if style.dark { style.colors.accent_text } else { style.colors.accent };
-    icon.size(wide(SIDE_ICON)).flex_none().text_color(color)
+    icon.size(wide(SIDE_ICON)).flex_none().text_color(cx.style().colors.accent_sign)
 }
 
 /// The same with anything of up to 20 pixels in front of the name, such as the color of a label.

@@ -524,12 +524,12 @@ pub fn fold_arrow(is_open: bool, size: Pixels, cx: &App) -> AnyElement {
 }
 
 /// A name and a value, for people who like to know exactly.
-pub fn details_row(label: impl Into<SharedString>, value: impl Into<SharedString>, style: &Style) -> impl IntoElement {
+pub fn details_row(label: impl Into<SharedString>, value: impl IntoElement, style: &Style) -> impl IntoElement {
     div()
         .flex()
         .gap(px(16.))
         .child(div().flex_none().w(px(112.)).text_caption(style).child(label.into()))
-        .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value.into()))
+        .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value))
 }
 
 /// A ground of its own for words, as wide as the longest of their lines. The box around words that wrap would be as wide

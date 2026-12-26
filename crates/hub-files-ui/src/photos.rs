@@ -9,7 +9,6 @@ use std::{
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
@@ -17,9 +16,9 @@ use gpui_kit::{
     div, point, px, size,
 };
 use hub_app::{
-    Account, AddWho, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo,
+    AccessChip, Account, AddWho, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo,
     could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
-    offer_access, on_change, online, seen_by, seen_by_icon, seen_by_whom, share, show, soon, who_can_see, words,
+    offer_access, on_change, online, seen_by, seen_by_icon, share, show, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -28,6 +27,7 @@ use hub_client::{
         PersonSummary, PhotoSort, PhotosApart, Tagged, WallPhoto,
         contacts::CONTACTS,
         homes::{ALBUMS, FILES},
+        search::Named,
     },
 };
 use hub_talk_ui::Listener;
@@ -1082,6 +1082,8 @@ impl Photos {
         if let Showing::Album(id) = self.showing
             && let Some(album) = self.album(id).filter(|album| album.home.is_none())
         {
+            let access = AccessChip::new(("album-access", id.as_u64_pair().1), Named::file(id), album.space);
+            toolbar = toolbar.right(if is_narrow { access.icon_only() } else { access });
             let name = SharedString::from(album.name.clone());
             let button = Button::new("share-album", "Share").icon(Icon::Named("share")).kind(Kind::Subtle);
             let button =
@@ -1663,13 +1665,7 @@ impl Photos {
     ) -> AnyElement {
         let style = cx.style();
         let portrait = self.face(id, &name, portrait, seen_by.is_none());
-        let seen_by = seen_by.map(|audience| {
-            let words = format!("Visible to: {}", seen_by_whom(audience, cx));
-            div()
-                .id("seen-by")
-                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
-                .child(seen_by_icon(audience).size(px(13.)).text_color(style.colors.text_secondary))
-        });
+        let seen_by = seen_by.map(|audience| AccessChip::new("contact-access", Named::thing(id), audience).icon_only());
         div()
             .id(id)
             .role(Role::Button)

@@ -23,7 +23,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Scrolls, Side,
-    Style, StyledText, Sure, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading,
+    Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading,
     side_item, side_title, smooth,
 };
 use jiff::ZonedDateTime;
@@ -160,7 +160,7 @@ impl Page {
             ListKey::Open(_) => self.write(window, cx),
             ListKey::Rename(Row::Chat(id)) => self.rename(*id, window, cx),
             ListKey::Rename(Row::Project(id)) => self.rename_project(*id, window, cx),
-            ListKey::Delete(Row::Chat(id)) => self.delete(*id, window, cx),
+            ListKey::Delete(Row::Chat(id)) => self.assistant.update(cx, |assistant, cx| assistant.delete(*id, cx)),
             ListKey::Delete(Row::Project(id)) => self.delete_project(*id, window, cx),
             ListKey::Unfold(Row::Project(id)) => {
                 self.list.unfolded.insert(*id);
@@ -594,7 +594,7 @@ impl Page {
                 Deed::Move => this.choose_project(id, projects.clone(), at, window, cx),
                 Deed::TakeOut => this.move_chat(id, None, cx),
                 Deed::Archive(archived) => this.archive(id, archived, cx),
-                Deed::Delete => this.delete(id, window, cx),
+                Deed::Delete => this.assistant.update(cx, |assistant, cx| assistant.delete(id, cx)),
             });
         };
         open_menu(at, options, on_pick, window, cx);
@@ -700,17 +700,6 @@ impl Page {
             let change = ConversationChange { title: Some(name), ..Default::default() };
             self.assistant.update(cx, |assistant, cx| assistant.change(id, change, cx));
         }
-    }
-
-    fn delete(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let name = title(&self.assistant.read(cx).title_of(id).unwrap_or_default());
-        let assistant = self.assistant.clone();
-        let delete = move |cx: &mut App| assistant.update(cx, |assistant, cx| assistant.delete(id, cx));
-        let words = format!(
-            "This permanently deletes the messages and tasks in “{name}”. Anything the assistant created or \
-             remembered stays."
-        );
-        Sure::ask("Delete this chat?", words, "Delete", "Cancel", delete, window, cx);
     }
 
     // Finding something

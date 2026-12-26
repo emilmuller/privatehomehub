@@ -7419,6 +7419,7 @@ dependencies = [
  "futures",
  "hub-dates",
  "hub-home",
+ "hub-postgres",
  "hub-protocol",
  "hub-vault",
  "hub-web",
@@ -7427,6 +7428,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
+ "tracing",
  "uuid",
 ]
 
@@ -8452,6 +8454,7 @@ dependencies = [
  "hub-papers-ui",
  "hub-sites",
  "hub-ui",
+ "hub-wiki-ui",
  "image",
  "jiff 1.1.1",
  "percent-encoding",

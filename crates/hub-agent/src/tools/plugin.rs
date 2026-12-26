@@ -283,7 +283,7 @@ impl Job for UsePlugin {
         let ability = ability(&work.account, input)?;
         let careful = ability.actions[&input.action].careful;
         // What it is given leaves the home.
-        Ok((careful || work.is_private()).then(|| Request {
+        Ok((careful || work.keeps_to_itself()).then(|| Request {
             keys: vec![format!("plugin:{}:{}", ability.plugin, input.action)],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
             details: format!(
