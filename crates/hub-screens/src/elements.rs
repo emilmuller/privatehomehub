@@ -219,6 +219,7 @@ fn about_for(about: &Value, audience: Audience) -> Value {
     let mut about = about.clone();
     about["shared"] = (audience == Audience::Home).into();
     about["audience"] = crate::run::whose(audience).into();
+    about["everywhere"] = json!([]);
     about
 }
 

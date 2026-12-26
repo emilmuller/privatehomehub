@@ -1191,14 +1191,16 @@ impl StepKind {
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
             | "browser_sites" => Self::Browser,
             "search" => Self::Search,
-            "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember"
-            | "forget" | "use_people" | "use_history" => Self::Knowledge,
+            "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember" | "forget"
+            | "use_people" | "use_history" => Self::Knowledge,
             "create_schedule" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,
             "delegate" | "ask_home" | "ask_person" => Self::Helper,
             "send_message" => Self::Chats,
-            "change_files" | "arrange_photos" | "keep_file" | "read_letter" | "use_letters" | "use_photos" => Self::Files,
+            "change_files" | "arrange_photos" | "keep_file" | "read_letter" | "use_letters" | "use_photos" => {
+                Self::Files
+            }
             "find_places" | "whereabouts" | "use_places" => Self::Places,
             "use_devices" | "use_house" => Self::Devices,
             "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,

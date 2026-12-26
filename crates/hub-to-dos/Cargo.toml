@@ -1,0 +1,23 @@
+[package]
+name = "hub-to-dos"
+description = "One place for whatever the hub finds that somebody has to do, wherever it finds it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-home.workspace = true
+hub-live.workspace = true
+hub-protocol.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
