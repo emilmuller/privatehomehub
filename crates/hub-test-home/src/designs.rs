@@ -1,5 +1,5 @@
 //! What the pretend AI designs itself, to see that a design looks right in the app: a ticket and a week to tick off, which
-//! it saves, a timer, times that count down, sliders, shapes to press and words on a photo.
+//! it saves, a timer, times that count down, sliders, shapes to press, words on a photo, and buttons that do things in the app.
 
 use hub_client::{
     Session,
@@ -28,6 +28,7 @@ pub async fn fill(owner: &Session) -> anyhow::Result<()> {
         "How long does the bread need?",
         "When is the next bus?",
         "What would the mortgage cost us each month?",
+        "What do we need for pancakes for eight on Sunday?",
         "Who sits where on Saturday?",
         "Write a postcard to Grandma",
         "Can you help Emma keep up her reading?",
@@ -71,6 +72,11 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
             "It depends most on how long you take. Move the sliders to compare.",
             "The mortgage",
             include_str!("designs/mortgage.js"),
+        ),
+        () if about("pancakes") => (
+            "This is enough for eight. Tick what you have, and add the rest to the list or ask Alice.",
+            "Pancakes on Sunday",
+            include_str!("designs/pancakes.js"),
         ),
         () if about("sits where") => {
             ("Here's a first plan, with the children next to each other.", "Who sits where", {
