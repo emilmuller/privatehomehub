@@ -31,7 +31,6 @@ use hub_chat_ui::{
     handling::Arrivals,
     links::{is_meant, safe_links},
     look,
-    made::name_of,
 };
 use hub_client::{
     Error, Session,
@@ -52,7 +51,7 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, Peek, Picked, Scrolls, StyledText,
     Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
 };
-use hub_views::{mail, moments::to_hear_back};
+use hub_views::{conversation::made::name_of, mail, moments::to_hear_back};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 

@@ -3,17 +3,17 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Window, div};
-use hub_app::{Account, failure, go_to, go_to_part, online, words::and};
+use hub_app::{Account, failure, go_to, go_to_part, online};
 use hub_client::{
     Error,
     protocol::ai::{AiChoice, AiEffort},
 };
 use hub_ui::{Button, Icon, Kind, Picked, Tools, menu};
+use hub_views::models::{self, EFFORTS, effort_name, sources::OWN_COMPUTER, where_it_runs};
 
 use crate::{
     assistant::Assistant,
-    made::{EFFORTS, effort_name},
-    setup::{MODELS, OWN_COMPUTER, OWN_MODELS},
+    setup::{MODELS, OWN_MODELS},
 };
 
 /// What somebody can choose there.
@@ -57,25 +57,16 @@ impl ModelInUse {
     }
 }
 
-fn place(choice: &AiChoice) -> (Icon, String) {
-    match (choice.at_home, choice.own) {
-        (true, false) => (Icon::Home, "Runs on your hub".into()),
-        (_, true) if choice.plan => (Icon::Cloud, format!("Uses your {} plan", choice.provider)),
-        _ if choice.provider == OWN_COMPUTER => (Icon::Home, "Runs on your own computer".into()),
-        (true, true) => (Icon::Home, format!("Runs on {}", choice.provider)),
-        (false, _) => (Icon::Cloud, format!("Runs at {}", choice.provider)),
-    }
+fn icon(choice: &AiChoice) -> Icon {
+    let is_near = choice.provider == OWN_COMPUTER || (choice.at_home && !choice.plan);
+    if is_near { Icon::Home } else { Icon::Cloud }
 }
 
 /// Who gets to read `what` when the assistant does, in a sentence.
 pub fn where_it_goes(what: &str, cx: &mut App) -> String {
     let assistant = Assistant::listening(cx);
     let status = assistant.read(cx).status();
-    let Some(status) = status else { return format!("{what} is sent to the assistant's models.") };
-    match and(status.sends_to.iter().filter(|one| *one != OWN_COMPUTER)) {
-        Some(outside) => format!("{what} is sent to {outside}, where the assistant's models run."),
-        None => format!("{what} stays at home, because the assistant's models run there."),
-    }
+    models::where_it_goes(what, status.map(|status| status.sends_to.as_slice()))
 }
 
 impl Render for ModelInUse {
@@ -85,16 +76,16 @@ impl Render for ModelInUse {
         let choice =
             status.and_then(|status| status.models.iter().find(|one| Some(&one.name) == status.model.as_ref()));
         let (Some(status), Some(now)) = (status, choice) else { return div().into_any_element() };
-        let (icon, _) = place(now);
+        let icon = icon(now);
         let first_own = status.models.iter().position(|choice| choice.own);
         let mut options: Vec<Picked> = status
             .models
             .iter()
             .enumerate()
             .map(|(index, choice)| {
-                let picked = Picked::from(choice.name.clone()).note(place(choice).1);
+                let picked = Picked::from(choice.name.clone()).note(where_it_runs(choice));
                 let picked = if first_own == Some(index) { picked.heading(OWN_MODELS).divided() } else { picked };
-                picked.icon(place(choice).0).chosen(choice.name == now.name)
+                picked.icon(self::icon(choice)).chosen(choice.name == now.name)
             })
             .collect();
         let mut choices: Vec<What> = status.models.iter().map(|choice| What::Model(choice.name.clone())).collect();

@@ -1,7 +1,7 @@
 //! What stands beside the chat in the window of the assistant: a button for a new chat, the projects with their chats, all
 //! other chats, and the tasks. The field at the top finds chats by their names and by what was said in them.
 
-use std::{cell::RefCell, collections::HashSet, ops::Range, time::Duration};
+use std::{cell::RefCell, collections::HashSet, time::Duration};
 
 use gpui_kit::component::{
     input::{InputEvent, InputState},
@@ -27,6 +27,7 @@ use hub_ui::{
     Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading, side_item,
     side_title, smooth,
 };
+use hub_views::search::{around, plain};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -51,7 +52,6 @@ const AT_FIRST: usize = 30;
 const IN_A_PROJECT: usize = 6;
 
 /// Letters shown around a word that was found.
-const BEFORE: usize = 14;
 const SHOWN: usize = 62;
 
 /// A row of the list that somebody can select.
@@ -775,7 +775,7 @@ impl Page {
         // As they stand below each other.
         let projects: Vec<_> = projects.iter().map(|project| self.project_lines(project, cx)).collect();
         let chats: Vec<_> = chats.iter().map(|one| self.line(one, cx)).collect();
-        let places: Vec<_> = self.list.found.iter().map(|found| self.found_place(found, words, cx)).collect();
+        let places: Vec<_> = self.list.found.iter().map(|found| self.found_place(found, cx)).collect();
         let style = cx.style();
         let nothing = chats.is_empty() && projects.is_empty() && places.is_empty() && self.list.is_done;
         div()
@@ -805,10 +805,11 @@ impl Page {
     }
 
     /// Something that was said, with the words that were searched for lit up.
-    fn found_place(&self, found: &Found, words: &[String], cx: &Context<Self>) -> AnyElement {
+    fn found_place(&self, found: &Found, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let (text, lit) = excerpt(&found.text, words);
+        let (text, lit) = plain(&found.text, &found.marks);
+        let (text, lit) = around(&text, &lit, SHOWN);
         let light = HighlightStyle {
             color: Some(c.accent_text),
             font_weight: Some(FontWeight::SEMIBOLD),
@@ -886,84 +887,4 @@ pub(crate) fn title(title: &str) -> SharedString {
 
 fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_lowercase).collect()
-}
-
-/// A line or two around the first of the words, and where the words are in it.
-fn excerpt(text: &str, words: &[String]) -> (String, Vec<Range<usize>>) {
-    // Only the words matter here, not how the answer looked.
-    let plain: String = text.chars().filter(|letter| !matches!(letter, '*' | '#' | '`' | '|')).collect();
-    let plain = plain.split_whitespace().filter(|word| *word != "-").collect::<Vec<_>>().join(" ");
-    let first = matches(&plain, words).first().map_or(0, |range| range.start);
-    let mut start = plain[..first].char_indices().rev().nth(BEFORE).map_or(0, |(at, _)| at);
-    if start > 0 {
-        // Begins with a whole word.
-        start = plain[start..first].find(' ').map_or(first, |space| start + space + 1);
-    }
-    let end = plain[start..].char_indices().nth(SHOWN).map_or(plain.len(), |(at, _)| start + at);
-    let mut shown = String::new();
-    if start > 0 {
-        shown.push('…');
-    }
-    shown.push_str(plain[start..end].trim_end());
-    if end < plain.len() {
-        shown.push('…');
-    }
-    let lit = matches(&shown, words);
-    (shown, lit)
-}
-
-/// Where words begin with one of these, from first to last and without overlaps.
-fn matches(text: &str, words: &[String]) -> Vec<Range<usize>> {
-    let mut found = Vec::new();
-    let mut is_start = true;
-    let mut until = 0;
-    for (at, letter) in text.char_indices() {
-        let begins = is_start && letter.is_alphanumeric() && at >= until;
-        is_start = !letter.is_alphanumeric();
-        if !begins {
-            continue;
-        }
-        let longest = words.iter().filter_map(|word| begins_with(&text[at..], word)).max();
-        if let Some(length) = longest {
-            until = at + length;
-            found.push(at..until);
-        }
-    }
-    found
-}
-
-/// How long the beginning is that is the same as `word`, which is in small letters.
-fn begins_with(text: &str, word: &str) -> Option<usize> {
-    let mut wanted = word.chars().peekable();
-    for (at, letter) in text.char_indices() {
-        if wanted.peek().is_none() {
-            return Some(at);
-        }
-        if !letter.to_lowercase().all(|letter| wanted.next() == Some(letter)) {
-            return None;
-        }
-    }
-    wanted.peek().is_none().then_some(text.len())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shows_the_words_that_were_found() {
-        let (text, lit) = excerpt("**Leo's** dentist\nis on Tuesday.", &words("TUES dent"));
-        assert_eq!(text, "Leo's dentist is on Tuesday.");
-        assert_eq!(lit.into_iter().map(|range| &text[range]).collect::<Vec<_>>(), ["dent", "Tues"]);
-    }
-
-    #[test]
-    fn long_texts_begin_near_the_word() {
-        let long = format!("{}æøå the blåbær are ripe {}", "one two three ".repeat(30), "and more ".repeat(40));
-        let (text, lit) = excerpt(&long, &words("Blåbær"));
-        assert!(text.starts_with('…') && text.ends_with('…') && text.chars().count() < SHOWN + 3, "{text}");
-        assert_eq!(&text[lit[0].clone()], "blåbær");
-        assert_eq!(excerpt("", &words("a")), (String::new(), vec![]));
-        assert_eq!(excerpt("İstanbul", &words("ist")).0, "İstanbul");
-    }
 }

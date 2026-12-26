@@ -6,11 +6,11 @@ use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div,
 use hub_app::{Account, HomeAssistant, open_thing_from_afar, words::ago};
 use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification, handling::CameFrom};
 use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
-use hub_views::conversation::listening;
+use hub_views::{conversation::listening, notices::beginning};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{assistant::InView, composer::WIDEST, news::beginning, page::Page, signs::mood};
+use crate::{assistant::InView, composer::WIDEST, page::Page, signs::mood};
 
 /// The icon of the assistant over the greeting.
 pub(crate) const GREETING: &str = "greeting";

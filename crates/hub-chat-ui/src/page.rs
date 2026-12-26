@@ -32,13 +32,13 @@ use hub_ui::{
     motion::{MOVES, Moves as _, USUAL},
     on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
 };
-use hub_views::conversation::{Doing, Talk};
+use hub_views::conversation::{Doing, Talk, conversation_of};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use crate::{
     ASSISTANT, access,
-    assistant::{Assistant, InView, Trouble, conversation_of},
+    assistant::{Assistant, InView, Trouble},
     composer::{self, Composer, Said, WIDEST},
     details::Details,
     hands::{self, Where},

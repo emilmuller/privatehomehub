@@ -11,7 +11,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, Div, Entity, Focusable, Hsla, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, HomeAssistant, Loaded, failure, gone, online, open_thing_from_afar, words::ago};
+use hub_app::{
+    Account, HomeAssistant, Loaded, failure, gone, online, open_thing_from_afar,
+    words::{ago, capital, dollars},
+};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -28,10 +31,10 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Card, DetailRows, Details, Icon, Kind, StyledText, go_on_with, on_off,
     progress_ring, row, smooth,
 };
-use hub_views::tasks::changes;
+use hub_views::{conversation::made::name_of, tasks::changes};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::edges, made::name_of, model_input, page};
+use crate::{assistant::Assistant, jobs::edges, model_input, page};
 
 /// More of it only shows on request.
 const AT_FIRST: usize = 6;
@@ -603,11 +606,7 @@ impl Arrivals {
         if sent.is_empty() {
             sent.push("Nothing leaves your home".into());
         }
-        let cost = match all.dollars {
-            ..=0. => None,
-            ..0.01 => Some("Less than $0.01 in the last 30 days".to_owned()),
-            dollars => Some(format!("${dollars:.2} in the last 30 days")),
-        };
+        let cost = (all.dollars > 0.).then(|| capital(&format!("{} in the last 30 days", dollars(all.dollars))));
         let rows = DetailRows::new()
             .model(models)
             .cost(cost)

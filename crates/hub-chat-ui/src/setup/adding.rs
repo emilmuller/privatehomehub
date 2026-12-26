@@ -4,35 +4,24 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, px};
 use hub_app::{Account, Loaded, online};
-use hub_client::protocol::ai::{AiOffer, AiPrice, AiProtocol, AiProvider};
+use hub_client::protocol::ai::{AiOffer, AiProtocol, AiProvider};
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Link, Notice, Picked, Scrolls, StyledText, Tone,
     close_dialog, dialog_buttons, dialog_content, motion::Appears, open_dialog, progress_ring,
 };
-use hub_views::models::{self, Purpose};
-
-use super::{
-    OWN_COMPUTER, Place, Setup, explain,
-    source::{LANGUAGES, SERVICES, Source},
+use hub_views::models::{
+    self, OWN_PURPOSES, PURPOSES, Purpose,
+    costs::price,
+    sources::{self, LANGUAGES, SERVICES, Service, Source, Typed, source_of},
 };
+
+use super::{Place, Setup, explain, icon_of};
 
 /// How much a model can read at once, when nobody else says so.
 const ROOMS: [u32; 5] = [16_000, 32_000, 64_000, 128_000, 256_000];
 
 /// More models than this are searched and not listed in a menu.
 const MANY: usize = 12;
-
-const PURPOSES: [(Purpose, &str, &str); 3] = [
-    (Purpose::Standin, "Fallback", "Used when the default model isn't available"),
-    (Purpose::First, "Default", "The current default becomes a fallback"),
-    (Purpose::Choice, "Optional", "Anyone can choose it above the chat"),
-];
-
-/// The same for a model that somebody brings for themselves.
-const OWN_PURPOSES: [(Purpose, &str, &str); 2] = [
-    (Purpose::First, "Default", "Answers you unless you choose another model"),
-    (Purpose::Choice, "Optional", "You can choose it above the chat"),
-];
 
 /// What somebody is doing.
 #[derive(Debug, Clone)]
@@ -80,7 +69,7 @@ impl Adding {
     }
 
     /// The service that somebody picked from the list of known ones.
-    fn known_service(&self) -> Option<&'static super::source::Service> {
+    fn known_service(&self) -> Option<&'static Service> {
         SERVICES.get(self.service).filter(|_| self.source == Source::Other)
     }
 
@@ -91,7 +80,7 @@ impl Adding {
 
     fn needs_address(&self) -> bool {
         match &self.task {
-            Task::Connect => self.source == Source::Home || self.is_something_else(),
+            Task::Connect => sources::needs_address(self.source, self.known_service()),
             Task::Renew(provider) => provider.address.is_some(),
             Task::AnotherModel(_) => false,
         }
@@ -105,43 +94,12 @@ impl Adding {
     fn provider(&self, at_home: &[AiProvider], cx: &App) -> Option<AiProvider> {
         let typed =
             |field: &Entity<InputState>| Some(field.read(cx).value().trim().to_owned()).filter(|it| !it.is_empty());
-        let key = typed(&self.key);
-        let has_key = key.is_some();
+        let typed = Typed { name: typed(&self.name), address: typed(&self.address), key: typed(&self.key) };
         match &self.task {
             Task::AnotherModel(provider) => Some(provider.clone()),
-            Task::Renew(provider) => {
-                let address = match &provider.address {
-                    Some(_) => Some(complete(&typed(&self.address)?)),
-                    None => None,
-                };
-                // A key only ever goes to the address it was entered for.
-                let keeps_key = provider.has_key && address == provider.address;
-                let is_same = address == provider.address && !has_key;
-                let provider = AiProvider { address, key, has_key: has_key || keeps_key, ..provider.clone() };
-                Some(provider).filter(|_| !is_same)
-            }
+            Task::Renew(provider) => sources::renew(provider, typed),
             Task::Connect => {
-                let (name, protocol, address) = match (self.source, self.known_service()) {
-                    (Source::Home, _) => {
-                        let address = complete(&typed(&self.address)?);
-                        let known = at_home.iter().find(|known| known.address.as_ref() == Some(&address));
-                        let name = known.map_or_else(|| OWN_COMPUTER.to_owned(), |known| known.name.clone());
-                        (name, self.source.protocol(), Some(address))
-                    }
-                    (Source::Other, Some(service)) => {
-                        (service.name.to_owned(), self.source.protocol(), Some(service.address.to_owned()))
-                    }
-                    (Source::Other, None) => {
-                        let address = complete(&typed(&self.address)?);
-                        let host = address.split("://").nth(1).and_then(|rest| rest.split(['/', ':']).next());
-                        let name = typed(&self.name).or(host.map(str::to_owned))?;
-                        (name, LANGUAGES[self.language].0, Some(address))
-                    }
-                    _ => (self.source.name().to_owned(), self.source.protocol(), None),
-                };
-                let may_lack_key = self.source == Source::Home || self.is_something_else();
-                Some(AiProvider { name, protocol, address, key, has_key, account: None })
-                    .filter(|_| has_key || may_lack_key)
+                sources::connect(self.source, self.known_service(), LANGUAGES[self.language].0, typed, at_home)
             }
         }
     }
@@ -384,7 +342,7 @@ impl Setup {
                         .on_click(cx.listener(|this, _, _, cx| this.step_back(cx))),
                 )
                 .child(div().flex_1().text_subtitle(&style).child(title))
-                .child(adding.source.icon().size(px(20.)).text_color(c.accent_text)),
+                .child(icon_of(adding.source).size(px(20.)).text_color(c.accent_text)),
         );
         let (content, next) = self.step(adding, cx);
         card.child(content).child(next.large().wide()).into_any_element()
@@ -682,35 +640,4 @@ impl Render for AddingDialog {
             .child(dialog_content(content, window, cx))
             .child(dialog_buttons(next, cancel, back, cx))
     }
-}
-
-/// What a million tokens cost.
-pub(super) fn price(price: AiPrice) -> String {
-    if price.output == 0. && price.input == 0. {
-        return "Free".into();
-    }
-    format!("${} input, ${} output per million tokens", short(price.input), short(price.output))
-}
-
-/// Without zeros that say nothing.
-pub(super) fn short(dollars: f64) -> String {
-    let text = format!("{dollars:.3}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-fn source_of(provider: &AiProvider) -> Source {
-    match (provider.protocol, &provider.address) {
-        (AiProtocol::Claude, None) => Source::Claude,
-        (AiProtocol::OpenAi, None) => Source::OpenAi,
-        (_, Some(address)) if address.starts_with("http://") => Source::Home,
-        _ => Source::Other,
-    }
-}
-
-/// People leave out the parts of an address that are always the same.
-fn complete(address: &str) -> String {
-    let address = address.trim_end_matches('/');
-    let address = if address.contains("://") { address.to_owned() } else { format!("http://{address}") };
-    let has_path = address.split_once("://").is_some_and(|(_, rest)| rest.contains('/'));
-    if has_path { address } else { format!("{address}/v1") }
 }

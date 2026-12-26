@@ -15,14 +15,11 @@ use hub_client::{
     },
 };
 use hub_ui::{ActiveStyle, Button, Choice, Icon, Picked, Segmented, StyledText, open_beside, region};
+use hub_views::conversation::{code::Code, made::in_full};
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{
-    code::Code,
-    exactly::{draw, editor, height},
-    made::in_full,
-};
+use crate::exactly::{draw, editor, height};
 
 /// Whose answer it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
