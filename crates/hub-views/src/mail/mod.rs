@@ -9,7 +9,6 @@ mod lines;
 mod link;
 mod people;
 mod places;
-mod rules;
 
 pub use changes::{and_tasks, change_line, does, done, erases, labeled, leaves, next_of};
 pub use filter::Filter;
@@ -18,4 +17,3 @@ pub use lines::{about_to_do, checked, named, overview, sent, subject, warning, w
 pub use link::Email;
 pub use people::{all_with, between, first_name, guests, is_mine, parties, people, receivers};
 pub use places::{KINDS, nothing, place_name, service, stays};
-pub use rules::fitting;

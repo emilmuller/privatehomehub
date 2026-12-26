@@ -435,7 +435,11 @@ impl MailPage {
                 add_to_do(source, line.subject, window, cx);
             }
             Deed::Rule(who) => RuleForm::begin(&who, window, cx),
-            Deed::Activity => self.show_activity(threads.first().copied(), window, cx),
+            Deed::Activity => {
+                if let Some(thread) = threads.first() {
+                    self.show_activity(*thread, window, cx);
+                }
+            }
         }
     }
 

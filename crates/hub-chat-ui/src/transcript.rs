@@ -18,7 +18,7 @@ use gpui_kit::{
     Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
 use hub_app::{
-    ASSISTANT_MAY, Account, Loaded, changed_things, failure, go_to_part, go_to_screen_called, kept, online, show,
+    AI_MODELS, Account, Loaded, changed_things, failure, go_to_part, go_to_screen_called, kept, online, show,
 };
 use hub_client::{
     Session,
@@ -61,7 +61,7 @@ use crate::{
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     saved::{self, SavedCard},
-    setup::OWN_MODELS,
+    setup::{LIMITS, OWN_MODELS},
     signs::{icon_of, picture},
     take_over, terminal,
     watch::{self, Watch},
@@ -1938,7 +1938,7 @@ impl Transcript {
                             hub_accounts_ui::look_at(account.id, hub_accounts_ui::Look::SignIn, window, cx);
                         }
                         // It has been removed since, and can be added there.
-                        None => go_to_part(ASSISTANT_MAY, OWN_MODELS, cx),
+                        None => go_to_part(AI_MODELS, OWN_MODELS, cx),
                     }
                 }
                 Err(error) => {
@@ -1963,8 +1963,7 @@ impl Transcript {
             true => format!("{problem}. If you switch models, this chat is sent to a cloud provider."),
             false => problem.to_string(),
         };
-        let raise = Button::new("raise", "Raise the limit")
-            .on_click(|_, _, cx| go_to_part("ai-models", "Usage and limits", cx));
+        let raise = Button::new("raise", "Raise the limit").on_click(|_, _, cx| go_to_part(AI_MODELS, LIMITS, cx));
         let sign_in = is_signed_out_of(&problem).map(|provider| {
             let provider = provider.to_owned();
             Button::new("sign-in", "Sign in again")
