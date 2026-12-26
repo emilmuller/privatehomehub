@@ -493,7 +493,7 @@ pub(crate) fn right_click(on: Bounds<Pixels>, window: &mut Window, cx: &mut App)
             && let Some(menu) = cx.global_mut::<OpenMenus>().open.get_mut(&id)
         {
             menu.stand.at = Some(0);
-            window.refresh();
+            window.draw_changed();
         }
     });
 }
@@ -589,7 +589,7 @@ fn point_at(index: usize, is_over: bool, window: &mut Window, cx: &mut App) {
     let at = &mut menu.stand.at;
     if is_over || *at == Some(index) {
         *at = is_over.then_some(index);
-        window.refresh();
+        window.draw_changed();
     }
 }
 
@@ -793,7 +793,11 @@ fn pick(index: usize, window: &mut Window, cx: &mut App) {
         let blinks = window.spawn(cx, async move |cx| {
             for wait in [GOES_OUT, COMES_ON - GOES_OUT, GOES - COMES_ON] {
                 cx.background_executor().timer(wait).await;
-                let _ = cx.update(|window, _| window.refresh());
+                let _ = cx.update(|window, cx| {
+                    // What is seen of it goes by the time.
+                    cx.default_global::<OpenMenus>();
+                    window.draw_changed();
+                });
             }
             let _ = cx.update(|_, cx| {
                 let picked = &mut cx.default_global::<OpenMenus>().picked;
@@ -804,7 +808,7 @@ fn pick(index: usize, window: &mut Window, cx: &mut App) {
         });
         blinks.detach();
     }
-    window.refresh();
+    window.draw_changed();
     on_pick(index, window, cx);
 }
 
@@ -865,7 +869,7 @@ fn put_up(menu: OpenMenu, window: &mut Window, cx: &mut App) {
         // The one before it leaves at the same time.
         menus.close(id);
         menus.open.insert(id, OpenMenu { turn: menus.turns, ..menu });
-        window.refresh();
+        window.draw_changed();
     }
 }
 
@@ -924,7 +928,7 @@ pub(crate) fn init(cx: &mut App) {
                 }
             }
         }
-        window.refresh();
+        window.draw_changed();
         cx.stop_propagation();
     })
     .detach();
@@ -945,7 +949,7 @@ fn let_go(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         None if when.elapsed() > HOLDS => menus.close(id),
         None => return,
     }
-    window.refresh();
+    window.draw_changed();
 }
 
 /// Hears where the button is let go, see [`let_go`].
@@ -982,7 +986,7 @@ pub fn menu_layer(window: &Window, cx: &App) -> Vec<AnyElement> {
             let menus = cx.default_global::<OpenMenus>();
             menus.close(id);
             menus.closed = from.map(|from| (from, Instant::now()));
-            window.refresh();
+            window.draw_changed();
         };
         list_at(&menu.place, &menu.options, &menu.stand, menu.turn, Stage::Open, pick, close, window, cx)
     });
