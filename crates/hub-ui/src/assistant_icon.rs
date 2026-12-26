@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, Bounds, DevicePixels, DynamicTexture, ElementId, Entity, ObjectFit, Pixels, Rgba,
-    SpringAnimation, Window, canvas, deferred, div, img, point, px, size, svg,
+    SpringAnimation, Window, canvas, div, img, point, px, size, svg,
 };
 use hub_glass::spark::{self, Look, Mood, PICTURE, REACH, Spark};
 use hub_icons::Layer;
@@ -21,6 +21,7 @@ use crate::{
     ActiveStyle, Colors,
     faces::face,
     icon,
+    in_front::foremost,
     motion::{USUAL_SPRING, mix, moves_in_lists},
 };
 
@@ -157,7 +158,7 @@ impl RenderOnce for AssistantIcon {
                 },
                 |_, mut whole, window, cx| whole.paint(window, cx),
             );
-            return place.child(deferred(flies.absolute().inset_0()));
+            return place.child(foremost(flies.absolute().inset_0(), 0));
         }
         let whole = whole(size, window);
         if !is_shared {

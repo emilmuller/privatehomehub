@@ -194,7 +194,7 @@ pub fn draw(marker: &Marker, radius: Pixels, cx: &App) -> AnyElement {
     let circle = div().flex().items_center().justify_center().size(radius * 2.).rounded_full().shadow(shadow);
     match &marker.looks {
         Looks::Home => circle
-            .bg(style.colors.accent)
+            .bg(style.colors.accent_ground)
             .border_2()
             .border_color(gpui_kit::white())
             .child(Icon::Home.size(radius).plain().text_color(style.colors.on_accent))

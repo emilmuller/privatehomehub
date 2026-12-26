@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels, SharedString, Task, Window, div, px};
 use hub_client::protocol::notices::{Notice, Thing, Weight};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, menu, open_menu, over_photo,
+    ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, in_danger, menu, open_menu,
     smooth, tile_picture, tile_row,
 };
 use hub_views::notices::in_short;
@@ -53,15 +53,14 @@ pub fn notice_alone(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElem
 
 /// That somebody may get hurt, across all of Home. It is red with white words, whatever is behind it.
 pub fn danger<V>(today: &Entity<Today>, notice: &Notice, radius: Pixels, cx: &mut Context<V>) -> AnyElement {
-    let red = cx.style().colors.danger;
     let draw = |cx: &mut Context<V>| {
         let style = cx.style();
         let (text, _) = text_of(today, notice, &notice.text, cx);
         let end = ends(today, notice, 2);
         let row = tile_row(sign_of(notice, cx), notice.title.clone(), text, style.colors.text, Some(end), cx);
-        leads_on(row.min_h(high(DANGER)).px(px(16.)).rounded(radius).bg(red), today, notice)
+        leads_on(row.min_h(high(DANGER)).px(px(16.)).rounded(radius).bg(style.colors.danger), today, notice)
     };
-    over_photo(cx, draw).into_any_element()
+    in_danger(cx, draw).into_any_element()
 }
 
 /// What it says, or why something that somebody tried has not worked.
