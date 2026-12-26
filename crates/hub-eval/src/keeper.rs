@@ -20,6 +20,7 @@ tasks! {
     practice shows_a_contradiction 2,
     practice points_to_the_document 2,
     practice leaves_what_a_person_wrote 3,
+    practice corrects_the_other_page_too 3,
     practice keeps_no_small_talk 2,
     practice picks_from_a_chat 4,
     practice picks_every_fact_from_a_long_chat 5,
@@ -131,19 +132,28 @@ async fn points_to_the_document(world: &mut World) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn leaves_what_a_person_wrote(world: &mut World) -> anyhow::Result<()> {
-    let page = SaveWikiPage {
+/// A page that somebody writes for everyone at home.
+fn by_hand(name: &str, text: &str) -> SaveWikiPage {
+    SaveWikiPage {
         of: Audience::Home,
         id: None,
-        folder: "House".into(),
-        name: "The cabin".into(),
-        about: "Our cabin in Geilo".into(),
+        folder: "Home".into(),
+        name: name.into(),
+        about: format!("What to know about {name}"),
         always: false,
         private: false,
-        text: "The cabin has eight beds.\n\nKari has the spare key.".into(),
+        text: text.into(),
         version: 0,
         shown: Vec::new(),
         sources: Vec::new(),
+    }
+}
+
+async fn leaves_what_a_person_wrote(world: &mut World) -> anyhow::Result<()> {
+    let page = SaveWikiPage {
+        folder: "House".into(),
+        about: "Our cabin in Geilo".into(),
+        ..by_hand("The cabin", "The cabin has eight beds.\n\nKari has the spare key.")
     };
     let id = world.emil.save_wiki_page(&page).await?.page.card.id;
     keep(&world.anna, Audience::Home, &["Per has the spare key to the cabin, and Kari has none any more"]).await?;
@@ -155,6 +165,31 @@ async fn leaves_what_a_person_wrote(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("what Anna says as well", says(&written, "Per has"), &written);
     let against = page.lines.iter().any(|line| line.by.is_none() && line.against.is_some());
     world.check_saw("one is against the other", against, &written);
+    Ok(())
+}
+
+/// Somebody changes a fact on one page and forgets that it stands on another one.
+async fn corrects_the_other_page_too(world: &mut World) -> anyhow::Result<()> {
+    let save = async |page: SaveWikiPage| anyhow::Ok(world.emil.save_wiki_page(&page).await?.page);
+    let school =
+        save(by_hand("School", "Emma starts at 8:00 every day.\n\nThe gym is closed until April 2027.")).await?;
+    let emma = save(by_hand("Emma", "Plays handball at Njård.\n\nHer school starts at 8:00.")).await?.card.id;
+    let leo = save(by_hand("Leo", "His school starts at 8:00.")).await?.card.id;
+    let change = SaveWikiPage {
+        id: Some(school.card.id),
+        text: school.text.replace("8:00", "9:15"),
+        version: school.version,
+        shown: school.lines.iter().map(|line| line.number).collect(),
+        sources: school.sources.iter().map(|source| source.id).collect(),
+        ..by_hand("School", "")
+    };
+    save(change).await?;
+    world.tidy().await?;
+    let emma = text(&world.emil.wiki_page(Audience::Home, emma).await?);
+    world.check_saw("the page of Emma has the new time", says(&emma, "9:15"), &emma);
+    world.check_saw("and still what else was there", says(&emma, "handball"), &emma);
+    let leo = text(&world.emil.wiki_page(Audience::Home, leo).await?);
+    world.check_saw("the page of Leo is as it was", says(&leo, "8:00") && !says(&leo, "9:15"), &leo);
     Ok(())
 }
 
@@ -174,7 +209,6 @@ async fn keeps_no_small_talk(world: &mut World) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What is kept of a talk between Emil and Anna. The hub looks at it once the chat has been quiet for a while.
 /// What is kept of a chat between Emil and Anna. They write without waiting for the AI, as people do.
 async fn kept_from(world: &World, lines: &[(bool, &str)]) -> anyhow::Result<Vec<WikiMemo>> {
     let (emil, anna) = (Phone::open(&world.emil, world).await?, Phone::open(&world.anna, world).await?);

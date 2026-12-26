@@ -540,10 +540,16 @@ impl Visit {
         self.enter(path).await?;
         let mut new: Vec<i64> = self.numbers().await?.difference(&before).copied().collect();
         new.sort_unstable();
-        let mut found = self.heads(&new).await?.concat();
-        // A few services give mails an id of their own.
-        let at = found.iter().position(|(_, there)| there.as_deref() == Some(id)).or(found.len().checked_sub(1));
-        Ok(at.map(|at| found.swap_remove(at)).map(|(uid, there)| (uid, there.unwrap_or_else(|| id.to_owned()))))
+        let found = self.heads(&new).await?.concat();
+        if let Some((uid, _)) = found.iter().find(|(_, there)| there.as_deref() == Some(id)) {
+            return Ok(Some((*uid, id.to_owned())));
+        }
+        // A few services give mails an id of their own. But another program can put one there at the same moment, and
+        // nobody may take that for this one, or what somebody wrote in it is lost.
+        let Some(ours) = crate::content::read(raw) else { return Ok(None) };
+        let is_ours = |one: &&Found| one.typed.about.at == ours.at && one.typed.about.subject == ours.subject;
+        let new = self.typed(&new).await?;
+        Ok(new.iter().find(is_ours).map(|one| (one.uid, one.message_id.clone())))
     }
 
     /// Has the service let go of drafts, for good.
