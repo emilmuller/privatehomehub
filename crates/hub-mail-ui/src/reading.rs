@@ -20,7 +20,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Pixels, Role, ScrollHandle, SharedString,
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Account, Loaded, failure, on_change, online, open, words::ago};
+use hub_app::{Account, Loaded, failure, on_change, online, online_aside, open, words::ago};
 use hub_chat_ui::{
     days::short_time,
     links::{is_meant, safe_links},
@@ -76,8 +76,11 @@ pub struct Reading {
     /// What it is about, as far as anybody knows before it is here.
     subject: Option<SharedString>,
     pub thread: Loaded<Thread>,
-    /// Nobody has opened it yet.
+    /// Nobody has it open: not yet, or not any more.
     is_ahead: bool,
+    /// Something may have changed since it was asked for.
+    is_old: bool,
+    is_loading: bool,
     /// Until it is here, for whoever opens it.
     coming: Option<Coming>,
     post: Entity<Post>,
@@ -164,13 +167,21 @@ pub fn make_room(width: Pixels, scale: f32, cx: &mut App) {
 impl Reading {
     /// Gets it ready for whoever may open it, who then calls [`Self::come`].
     pub fn new(id: Uuid, subject: Option<SharedString>, cx: &mut Context<Self>) -> Self {
-        on_change(cx, &[hub_client::protocol::mail::MAIL, CONTACTS, KNOWN], |this, cx| this.load(cx));
+        on_change(cx, &[hub_client::protocol::mail::MAIL, CONTACTS, KNOWN], |this, cx| {
+            this.is_old = true;
+            // What nobody has open can wait until somebody does.
+            if !this.is_ahead {
+                this.load(cx);
+            }
+        });
         on_change(cx, &["papers"], |this, cx| this.find_letter(cx));
         let mut this = Self {
             id,
             subject,
             thread: Loaded::Loading,
             is_ahead: true,
+            is_old: false,
+            is_loading: false,
             coming: None,
             post: Post::of(cx),
             texts: HashMap::new(),
@@ -211,8 +222,15 @@ impl Reading {
         self.is_ahead = false;
         match &self.thread {
             Loaded::Ready(thread) if thread.line.unread => cx.emit(Wants::Seen),
+            Loaded::Ready(_) => {}
             Loaded::Loading => self.coming = Some(Coming::new(cx)),
-            _ => {}
+            // It may work now.
+            Loaded::Failed(_) => {
+                (self.thread, self.coming, self.is_old) = (Loaded::Loading, Some(Coming::new(cx)), true);
+            }
+        }
+        if self.is_old {
+            self.load(cx);
         }
         for designed in self.designed.values() {
             designed.update(cx, Designed::come);
@@ -224,12 +242,19 @@ impl Reading {
         }
     }
 
+    /// Asks for it, one time after the other. What is there already stays until the answer comes.
     fn load(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.is_loading, true) {
+            self.is_old = true;
+            return;
+        }
+        self.is_old = false;
         let (session, id) = (Account::session(cx), self.id);
-        let answer = online(cx, async move { session.mail_thread(id).await });
+        let answer = online_aside(cx, async move { session.mail_thread(id).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
+                this.is_loading = false;
                 match answer {
                     Ok(thread) => {
                         let new = thread.mails.iter().filter(|mail| mail.unread).map(|mail| mail.id);
@@ -249,6 +274,9 @@ impl Reading {
                     }
                 }
                 this.coming = None;
+                if this.is_old && !this.is_ahead {
+                    this.load(cx);
+                }
                 cx.notify();
             });
         })
@@ -461,7 +489,13 @@ impl Reading {
         .detach();
     }
 
-    /// Somebody goes to another conversation.
+    /// Somebody goes to another conversation. They see this one until that is there.
+    pub fn go(&mut self, cx: &mut App) {
+        self.leave(cx);
+        self.is_ahead = true;
+    }
+
+    /// Lets go of what somebody was writing.
     pub fn leave(&mut self, cx: &mut App) {
         if let Some(answer) = &self.answer {
             answer.update(cx, Composer::leave);

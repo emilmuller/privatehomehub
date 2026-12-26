@@ -5,7 +5,7 @@ use std::{collections::HashSet, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, Role, SharedString, Window, div, px};
-use hub_app::{Account, HomeAssistant, Loaded, failure, on_change, online, words::many};
+use hub_app::{Account, HomeAssistant, Loaded, failure, on_change, online, online_aside, words::many};
 use hub_chat_ui::days::short_time;
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
@@ -96,7 +96,8 @@ impl Overview {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.asked += 1;
         let (asked, session) = (self.asked, Account::session(cx));
-        let answer = online(cx, async move { session.mail_overview().await });
+        let call = async move { session.mail_overview().await };
+        let answer = if self.found.ready().is_some() { online_aside(cx, call) } else { online(cx, call) };
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
