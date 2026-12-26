@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, Asks, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare, WhoPicked,
-    add_to_do, add_to_do_button, did_not_work, failure, on_change, online, online_aside, open_window, share, show,
+    add_to_do, add_to_do_button, did_not_work, failure, keep_clear, on_change, online, online_aside, open_window, share, show,
     show_on_desktop_words, words,
 };
 use hub_client::{
@@ -36,7 +36,7 @@ use hub_ui::{
     on_glass, open_menu, over_photo, progress_ring_on, region, smooth, tools_height,
 };
 use hub_viewer_ui::{
-    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, room as dark_room, strip, tool, top_shade,
+    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, go_on, room as dark_room, strip, tool, top_shade,
 };
 use hub_views::{files::size_of, photos};
 use jiff::tz::TimeZone;
@@ -53,7 +53,7 @@ use crate::{
     pick,
     pictures::{Pictures, open_elsewhere},
     portrait::choose_picture,
-    roll::{Roll, Turned, go_on},
+    roll::{Roll, Turned},
     slides::{Slides, can_show, is_ready},
     when_where,
 };
@@ -252,7 +252,7 @@ impl Viewer {
         // Those that show nearly the same go on by themselves until somebody leaves them.
         if let Some((photos, index)) = &mut self.outside {
             if !Arc::ptr_eq(photos, &now)
-                && let Some(at) = go_on(photos, *index, &now)
+                && let Some(at) = go_on(photos, *index, &now, |photo| photo.id)
             {
                 (*photos, *index) = (now, at);
             }
@@ -261,7 +261,7 @@ impl Viewer {
         if Arc::ptr_eq(&self.photos, &now) {
             return;
         }
-        let Some(at) = go_on(&self.photos, self.index, &now) else { return self.close(cx) };
+        let Some(at) = go_on(&self.photos, self.index, &now, |photo| photo.id) else { return self.close(cx) };
         let is_same = now[at].id == self.current();
         // The small ones are where they were, although there are more or fewer before them.
         self.along = Moving::at_rest(at as f32);
@@ -807,14 +807,9 @@ impl Viewer {
                 let Some(then) = then.take() else { return };
                 let _ = place.update(cx, |_, window, cx| then(window, cx));
             };
-            Sure::either(
-                "Save your changes?",
-                "You edited this photo and haven't saved it yet.",
-                ("Save", save),
-                ("Don't save", leave),
-                window,
-                cx,
-            );
+            let words = "You edited this photo and haven't saved it yet.";
+            let act = move |way, cx: &mut App| if way == 0 { save(cx) } else { leave(cx) };
+            Sure::which("Save your changes?", words, (&["Save", "Don't save"], false), act, window, cx);
         })
     }
 
@@ -1092,7 +1087,13 @@ impl Viewer {
         let answer = online_aside(cx, async move { session.move_photo_to_trash(id).await });
         // The next one takes its place at once. With the last one the window closes, so this is said in another.
         roll.update(cx, |roll, cx| roll.take_out(id, cx));
-        let again = move |cx: &mut App| roll.update(cx, |roll, cx| roll.put_back(id, cx));
+        let this = cx.weak_entity();
+        let again = move |cx: &mut App| {
+            roll.update(cx, |roll, cx| roll.put_back(id, cx));
+            // Whoever wants it back wants to see it. The viewer hears of it first.
+            let this = this.clone();
+            cx.defer(move |cx| drop(this.update(cx, |this, cx| this.turn_back_to(id, cx))));
+        };
         cx.spawn(async move |_, cx| {
             let answer = answer.await;
             cx.update(|cx| match answer {
@@ -1104,6 +1105,12 @@ impl Viewer {
             });
         })
         .detach();
+    }
+
+    fn turn_back_to(&mut self, photo: Uuid, cx: &mut Context<Self>) {
+        if let Some(index) = self.photos.iter().position(|other| other.id == photo).filter(|_| self.outside.is_none()) {
+            self.turn_to(index, cx);
+        }
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1760,6 +1767,7 @@ impl Viewer {
         let full = self.screen.full(window, cx);
         let style = cx.style();
         let whole = window.viewport_size();
+        keep_clear(px(STRIP + 10.), window, cx);
         let sheet = self.sheet.at(window, cx) * (1. - full);
         let top = tools_height(window, cx);
         let side = px(SHEET * sheet);
