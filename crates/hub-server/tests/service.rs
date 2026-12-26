@@ -17,6 +17,7 @@ use hub_client::{
 };
 use hub_keeper::{KEEPER, SERVER, file_name, files_of_hub};
 use hub_service::State;
+use hub_setup::{Computer, Done, Place, Stage};
 use jiff::Timestamp;
 
 /// The first two were built for this.
@@ -34,7 +35,7 @@ struct Trial {
     releases: PathBuf,
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "installs a hub on this computer"]
 async fn the_installed_hub_belongs_to_nobody_and_takes_care_of_itself() {
     let folder = PathBuf::from(env::var_os("HOMEHUB_TRY_SERVICE").expect("HOMEHUB_TRY_SERVICE names a folder"));
@@ -155,6 +156,14 @@ async fn the_installed_hub_belongs_to_nobody_and_takes_care_of_itself() {
     assert_eq!(read(&session, diary, &trial).await, "Today I moved in.");
     trial.installed(&["uninstall"]);
     step("all of it was still there");
+
+    trial.forget();
+    trial.publish(NEW, &trial.folder.join(NEW));
+    let link = trial.install_with_the_app().await;
+    let hub = Hub::from_link(&link).await.unwrap();
+    assert_eq!((Some(hub.key()), hub_service::starts_automatically()), (hub_client::local_hub(), Some(true)));
+    trial.installed(&["uninstall"]);
+    step("installed by the app");
 }
 
 impl Trial {
@@ -186,6 +195,37 @@ impl Trial {
             &["sign", &releases, "--key", &key],
         ] {
             done(Command::new(self.release_maker()).args(words).output().unwrap());
+        }
+    }
+
+    /// The way people do it: on Windows on this very computer, and on a small one with Linux from another computer. The
+    /// workflow has made somebody there who has to type their password to become an administrator.
+    async fn install_with_the_app(&self) -> HubLink {
+        let place = match cfg!(windows) {
+            true => Place::Here,
+            false => {
+                Place::There(Computer { address: "127.0.0.1".into(), user: "pi".into(), password: "raspberry".into() })
+            }
+        };
+        let heard = |stage| {
+            if let Stage::Doing(words) = stage {
+                println!("  {words}");
+            }
+        };
+        match hub_setup::set_up_hub(place, Some(self.releases.clone()), true, heard).await {
+            Ok(Done::New(link)) => link,
+            Ok(Done::Known) => panic!("the hub knows somebody"),
+            Err(error) => panic!("{error}\n{}", logs()),
+        }
+    }
+
+    /// Deletes the data of the hub that was here.
+    fn forget(&self) {
+        let data = hub_service::data_folder().unwrap();
+        if cfg!(windows) {
+            fs::remove_dir_all(data).unwrap();
+        } else {
+            administrator(Path::new("rm"), &["-r", data.to_str().unwrap()]);
         }
     }
 

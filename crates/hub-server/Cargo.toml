@@ -115,6 +115,7 @@ hub-local.workspace = true
 hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
 hub-pretend-storage.workspace = true
+hub-setup.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }

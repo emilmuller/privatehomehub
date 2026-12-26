@@ -9315,6 +9315,7 @@ dependencies = [
  "hub-screens",
  "hub-search-models",
  "hub-service",
+ "hub-setup",
  "hub-sources",
  "hub-stamp",
  "hub-sync",
