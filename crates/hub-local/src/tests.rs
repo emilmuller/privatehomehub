@@ -760,7 +760,7 @@ async fn heavy_commands_wait_for_their_turn() {
     };
     let run = |conversation, id, command, heavy| here.tools.perform(call(conversation, id, command, heavy));
     // They come one after another.
-    let later = |tenths| tokio::time::sleep(Duration::from_millis(100 * tenths));
+    let later = |tenths: u64| tokio::time::sleep(Duration::from_millis(100 * tenths));
     let [one, other] = [Uuid::from_u128(1), Uuid::from_u128(2)];
     let began = std::time::Instant::now();
     let light = async {
