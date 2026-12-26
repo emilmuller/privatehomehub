@@ -274,9 +274,9 @@ impl Kind {
             Self::Events | Self::Weather | Self::Wall | Self::Photo | Self::Brought { .. } | Self::Screen(_) => {
                 &[Small, Medium, Large]
             }
-            Self::Attention => &[Medium, Large],
+            Self::Attention | Self::Schedule => &[Medium, Large],
             Self::House => &[Small, Medium],
-            Self::ForYou | Self::Today | Self::Schedule => &[Medium],
+            Self::ForYou | Self::Today => &[Medium],
         }
     }
 }

@@ -34,6 +34,10 @@ pub struct Avatar {
     round: f32,
 }
 
+/// How wide the face of somebody is at least. A smaller one only shows that there is somebody, but not who. Where there is no
+/// room for it, a row gets higher, or shows fewer faces and how many more there are.
+pub const LEAST_FACE: Pixels = px(28.);
+
 /// How round a group is, as a share of its width, which tells it apart from a person at a glance.
 pub const GROUP: f32 = 0.34;
 

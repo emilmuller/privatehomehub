@@ -8,7 +8,7 @@ use axum::body::{Body, Bytes};
 use futures::StreamExt;
 use hub_files::{FilesError, Viewer};
 use hub_protocol::{
-    Destination, File, NewUpload, UploadState,
+    Audience, Kept, NewUpload, UploadState,
     ai::{
         Computer,
         computers::{Ask, FileKnown, FileToTake, FilesTaken, Step},
@@ -128,21 +128,24 @@ impl Account {
         Ok(understood(self.ask_computer(computer.device_id, ask).await?)?)
     }
 
-    /// Takes a file from a folder on a computer and puts it among the files of the hub.
+    /// Takes a file from a folder on a computer and keeps it among the files of the hub, see [`hub_files::Files::keep`].
     pub async fn keep_from(
         self: &Arc<Self>,
         device: Uuid,
         folder: &str,
         path: &str,
         viewer: &Viewer,
-        to: Destination,
-    ) -> Result<File, NotDone> {
+    ) -> Result<Kept, NotDone> {
         let files = &self.hub.files;
         let ask = Ask::Measure { folder: folder.into(), path: path.into() };
         let FileKnown { name, size, content } = understood(self.ask_computer(device, ask).await?)?;
+        if let Some(file) = files.with_content(viewer, &content.0).await.map_err(refused)? {
+            return Ok(Kept { file, was_there: true });
+        }
+        let is_new = |file| Kept { file, was_there: false };
         let new = NewUpload {
-            space: to.space,
-            parent: to.parent,
+            space: Audience::Private,
+            parent: None,
             name,
             mime: "application/octet-stream".into(),
             size,
@@ -150,10 +153,10 @@ impl Account {
             modified_at: None,
             replaces: None,
             history: None,
-            unsorted: false,
+            unsorted: true,
         };
         let upload = match files.begin_upload(viewer, new).await.map_err(refused)? {
-            UploadState::Done(file) => return Ok(*file),
+            UploadState::Done(file) => return Ok(is_new(*file)),
             UploadState::Send { upload, .. } => upload,
             UploadState::Deleted => return Err(NotDone::Wrong(FilesError::NotFound.to_string())),
         };
@@ -164,7 +167,7 @@ impl Account {
             let _ = files.cancel_upload(viewer, upload).await;
             return Err(error);
         }
-        files.finish_upload(viewer, upload).await.map_err(refused)
+        files.finish_upload(viewer, upload).await.map(is_new).map_err(refused)
     }
 
     /// What is in a parcel for this computer. None if there is no such parcel for it.

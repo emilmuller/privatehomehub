@@ -14,6 +14,7 @@ These rules decide how text looks in the app: messages, emails, the assistant, d
 8. **Everything follows the text size** that someone chose in Settings or in Windows. Use `letters` for text, `pt` for icons beside it, and `high` and `wide` for rows and lists with text in them. A fixed height cuts off larger text. A limit such as "with less room there is only one column" is `wide` too, because large text needs that room sooner.
 9. **The reading font is a choice.** It is the font of the app until someone picks another one in Settings, Appearance. Every font gets the size at which it looks as large as Inter, because people read by the height of the small letters and not by the size. `Style::matched` does that. For a size that isn't in the ramp, use `for_reading`.
 10. **The app has one look on every system,** which is that of macOS. Its font is San Francisco on a Mac and Inter everywhere else, which looks most like it. Large words and numbers use the display cut of the same font.
+11. **A face is at least 28 px wide,** `LEAST_FACE`. A smaller one only shows that there is someone, but not who. Where a row has no room for that, make the row higher, or show fewer faces and how many more there are, as `tile_faces` does. The same goes for initials.
 
 ## The type ramp
 

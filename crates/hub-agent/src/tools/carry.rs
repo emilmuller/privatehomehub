@@ -4,7 +4,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hub_files::FilesError;
 use hub_protocol::{
-    Audience, Destination, File, FileKind,
+    File, FileKind,
     ai::{
         Content,
         computers::{COPIES_STAY, THE_HUB},
@@ -225,8 +225,8 @@ impl Job for SaveToHub {
     type Input = There<SaveToHubInput>;
     const NAME: &'static str = "save_to_hub";
     const ABOUT: &'static str = "Saves files from the folder where you work to the hub, among the person's own photos and \
-        files, where they find them on all of their devices and nobody else sees them. With the ids, change_files can \
-        share them and arrange_photos can put them into an album. People see what you make in the conversation \
+        files, where they find them on all of their devices and nobody else sees them. The hub chooses the folder. With \
+        the ids, change_files can share them and arrange_photos can put them into an album. People see what you make in the conversation \
         already, so only do this when they want to keep, share or use it elsewhere.";
     const CHANGES: bool = true;
     const IS_ON_THE_COMPUTER: bool = true;
@@ -245,13 +245,12 @@ impl Job for SaveToHub {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let (computer, viewer) = (input.place(work)?, viewer(work).await?);
-        let mut kept = vec![];
+        let mut all = vec![];
         for path in &input.what.paths {
-            let to = Destination { space: Audience::Private, parent: None };
-            let file = work.account.keep_from(computer.device_id, &computer.folder, path, &viewer, to).await?;
-            recorder::about([&*file.name]);
-            kept.push(format!("- “{}”, id {}", file.name, file.id));
+            let kept = work.account.keep_from(computer.device_id, &computer.folder, path, &viewer).await?;
+            recorder::about([&*kept.file.name]);
+            all.push(loose::said_of(path.rsplit(['/', '\\']).next().unwrap_or(path), &kept));
         }
-        Ok(Output::new(format!("Among the person's own files now:\n{}", kept.join("\n")), Secrecy::Own))
+        Ok(Output::new(all.join("\n"), Secrecy::Own))
     }
 }

@@ -6,7 +6,7 @@ use hub_app::{Account, ask_folder, ask_where_to, open, show, words::size};
 use hub_client::{
     Error,
     protocol::{
-        Audience, Destination,
+        Keep, Kept,
         mail::{Mail, MailFile},
     },
 };
@@ -71,15 +71,14 @@ impl Reading {
 
     fn keep(&mut self, mail: Uuid, files: Vec<MailFile>, window: &mut Window, cx: &mut Context<Self>) {
         let call = async move |session: hub_client::Session| {
-            let to = Destination { space: Audience::Private, parent: None };
-            let mut names = Vec::new();
+            let mut kept = Vec::new();
             for file in files {
-                names.push(session.keep_mail_file(mail, file.index, &to).await?.name);
+                kept.push(session.keep_mail_file(mail, file.index, &Keep::UNSORTED).await?);
             }
-            Ok(names)
+            Ok(kept)
         };
-        let done = |this: &mut Self, names: Vec<String>, _: &mut Window, _: &mut Context<Self>| {
-            this.said = Some((Tone::Success, format!("Saved {} to your files.", said_of(&names)).into()));
+        let done = |this: &mut Self, kept: Vec<Kept>, _: &mut Window, _: &mut Context<Self>| {
+            this.said = Some((Tone::Success, said_of_kept(&kept).into()));
         };
         self.ask(Busy::Opening, call, done, window, cx);
     }
@@ -285,6 +284,18 @@ impl Reading {
             .child(more)
             .into_any_element()
     }
+}
+
+/// Somebody may have had some of them already, maybe with another name.
+fn said_of_kept(kept: &[Kept]) -> String {
+    let names = |was_there: bool| -> Vec<String> {
+        kept.iter().filter(|kept| kept.was_there == was_there).map(|kept| kept.file.name.clone()).collect()
+    };
+    let (new, known) = (names(false), names(true));
+    let new = (!new.is_empty()).then(|| format!("Saved {} to your files.", said_of(&new)));
+    let are = if known.len() == 1 { "is" } else { "are" };
+    let known = (!known.is_empty()).then(|| format!("{} {are} already in your files.", said_of(&known)));
+    new.into_iter().chain(known).collect::<Vec<_>>().join(" ")
 }
 
 fn said_of(names: &[String]) -> String {
