@@ -1,5 +1,7 @@
 //! One photo, as large as its window. The arrows turn to the ones around it.
 
+mod view;
+
 use std::{
     cell::Cell,
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
@@ -13,32 +15,30 @@ use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Size, Window, anchored,
-    black, canvas, div, hsla, point, px, size, white,
+    Focusable, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Size, Window, anchored, black, div,
+    hsla, point, px, size, white,
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskHub, Asks, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare,
-    WhoPicked, add_to_do, add_to_do_button, ask_where_to, did_not_work, failure, keep_clear, on_change, online,
-    online_aside, open_window, share, show, show_on_desktop_words, words,
+    WhoPicked, add_to_do, add_to_do_button, ask_where_to, did_not_work, failure, on_change, online, online_aside,
+    open_window, share, show, show_on_desktop_words, words,
 };
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, PreviewSize, Tag, Tagged, WallPhoto,
-        Within, contacts::CONTACTS, homes::FILES, search::Named,
+        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, Tag, Tagged, WallPhoto, Within,
+        contacts::CONTACTS, homes::FILES, search::Named,
     },
 };
 use hub_talk_ui::Conversation;
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, OnGlass, Picked, Scrolls, Style, StyledText, Sure, TitleBar, details_row,
-    floats, foremost, glass, high, menu_at,
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Scrolls, Style, StyledText, Sure, TitleBar, details_row, floats,
+    foremost, high, menu_at,
     motion::{INSPECTOR, Moving, USUAL, follow, mix},
-    on_glass, open_menu, over_photo, progress_ring_on, region, smooth, tools_height,
+    on_glass, open_menu, over_photo, progress_ring_on, region, smooth,
 };
-use hub_viewer_ui::{
-    Bar, Fills, STRIP, Screen, Zoom, NARROW, arrows, between, faint, foot, go_on, room as dark_room, strip, tool, top_shade,
-};
+use hub_viewer_ui::{Bar, Fills, NARROW, Screen, Zoom, faint, go_on, strip, tool};
 use hub_views::{files::size_of, photos};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -1746,264 +1746,6 @@ impl Render for Viewer {
         self.window = Some(window.window_handle());
         // It is dark behind all of it, whether the app is light or dark.
         over_photo(cx, |cx| self.view(window, cx))
-    }
-}
-
-impl Viewer {
-    fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let full = self.screen.full(window, cx);
-        let style = cx.style();
-        let whole = window.viewport_size();
-        // The small pictures, and the tools in a narrow window.
-        let foot = foot(window);
-        let below = STRIP + foot;
-        keep_clear(px(below + 10.), window, cx);
-        let sheet = self.sheet.at(window, cx) * (1. - full);
-        let top = tools_height(window, cx);
-        // On a phone the details lie over the photo, because nothing would be left of it beside them.
-        let is_over = foot > 0.;
-        let side = if is_over { px(0.) } else { px(SHEET * sheet) };
-        let wide = if is_over { whole.width - px(24.) } else { px(SHEET - 20.) };
-        let alike = follow("alike", f32::from(self.outside.is_some()), USUAL, window, cx).clamp(0., 1.);
-        let room = Bounds::new(
-            point(px(12.), top + px(6.)),
-            size(whole.width - px(24.) - side, whole.height - top - px(below + 12. + ALIKE * alike)),
-        );
-        let room = between(room, Bounds::new(Point::default(), whole), full);
-        let current = self.photos[self.index].clone();
-        let (resting, zoom) = self.zoom.place(Self::fit(&current, room), room, window, cx);
-        // How much of it may be behind what lies around it.
-        let covered = ((zoom - 1.) * 5.).clamp(0., 1.);
-        let absent = self.pictures.read(cx).absent(current.id);
-        let screen = Bounds::new(Point::default(), whole);
-        let slide = self.slides.as_mut().filter(|_| zoom == 1.);
-        let (place, fading) = match slide {
-            Some(slides) => {
-                let slide = slides.place(&current, screen, window, cx);
-                (between(resting, slide, full), slides.fade(window, cx))
-            }
-            None => (resting, None),
-        };
-        // A film has straight corners, and they are straight before it begins.
-        let round = 1. - follow("film", f32::from(self.film.is_some()), USUAL, window, cx).clamp(0., 1.);
-        let radius = px(if zoom > 1. { 0. } else { 6. * (1. - full) * round });
-
-        let mut frames: Vec<AnyElement> = Vec::new();
-        let mut frame = |photo_: &WallPhoto, place: Bounds<Pixels>, opacity: f32, window: &mut Window, cx: &mut App| {
-            frames.push(
-                div()
-                    .absolute()
-                    .left(place.origin.x)
-                    .top(place.origin.y)
-                    .w(place.size.width)
-                    .h(place.size.height)
-                    .opacity(opacity)
-                    .child(photo(photo_, true, radius, &self.pictures, window, cx))
-                    .into_any_element(),
-            );
-        };
-        let is_video = current.video;
-        let mut arriving = 1.;
-        if let Some((before, share)) = fading {
-            let before = &self.photos[before];
-            // The old one only goes when the new one covers most of it, so that it never gets dark in between.
-            frame(before, crate::slides::resting(before, screen), ((1. - share) * 2.).min(1.), window, cx);
-            frame(&current, place, share, window, cx);
-            arriving = share;
-        } else {
-            frame(&current, place, 1., window, cx);
-        }
-        let film = self.film.clone();
-        if let Some(picture) = film.as_ref().and_then(|film| film.read(cx).picture()) {
-            let there = div().absolute().left(place.origin.x).top(place.origin.y);
-            frames.push(there.w(place.size.width).h(place.size.height).child(picture).into_any_element());
-        }
-        // The next ones are there before anybody asks.
-        for next in [self.index + 1, self.index.wrapping_sub(1)] {
-            if let Some(next) = self.photos.get(next).filter(|next| next.glimpse.is_some()) {
-                let id = next.id;
-                self.pictures.update(cx, |pictures, cx| drop(pictures.get(id, PreviewSize::Large, cx)));
-            }
-        }
-        // The room takes on the colours of the photo.
-        let mut lights = Vec::new();
-        let before = fading.map(|(before, _)| self.photos[before].clone());
-        for (photo, strength) in [(before, 1.), (Some(current), arriving)] {
-            let Some(photo) = photo else { continue };
-            let glimpse = photo.glimpse.as_ref().and_then(|glimpse| {
-                self.pictures.update(cx, |pictures, _| pictures.glimpse(photo.id, glimpse.as_ref()))
-            });
-            lights.extend(glimpse.map(|glimpse| (glimpse, strength)));
-        }
-
-        let rings = self.rings(place, window, cx);
-        let face_menu = self.face_menu(window, cx);
-        let center = room.center();
-        let width = (whole.width - side).as_f32() + 20. * sheet;
-        let tools = self.screen.tools(window, cx);
-        // What cannot be seen should not take clicks.
-        let has_tools = tools > 0.02;
-        let has_slides = self.slides.is_some();
-        let page_of_pointer = cx.entity();
-        // Also over the buttons, which keep the pointer for themselves.
-        let pointer = (full > 0. || film.is_some()).then(|| {
-            let hear = move |_, (), window: &mut Window, _: &mut App| {
-                window.on_mouse_event(move |event: &gpui_kit::MouseMoveEvent, phase, _, cx| {
-                    if phase.capture() {
-                        page_of_pointer.update(cx, |this, cx| {
-                            this.with_film(cx, |film, cx| film.point(event.position, cx));
-                            Screen::wake(this, event.position, cx);
-                        });
-                    }
-                });
-            };
-            canvas(|_, _, _| {}, hear).absolute().size_0()
-        });
-        let film_bar = film.as_ref().filter(|_| has_tools).map(|film| {
-            let above = Bounds::new(Point::default(), size(px(width), whole.height - px(below)));
-            let (at, wide) = film::place_of_bar(place, above);
-            let bar = film.update(cx, |film, cx| film.bar(wide, window, cx));
-            div().absolute().left(at.x).top(at.y).opacity(tools).child(bar)
-        });
-        let film_waits = film.as_ref().and_then(|film| film.read(cx).waits());
-        let film_waits = film_waits.map(|ring| {
-            let (left, wide) = (place.center().x - px(200.), px(400.));
-            div().absolute().left(left).top(place.center().y - px(19.)).w(wide).flex().justify_center().child(ring)
-        });
-        // Not while something else in the window has a place there.
-        let sides =
-            (has_tools && self.editor.is_none()).then(|| arrows(self.index, self.photos.len(), Self::turn_to, cx));
-        div()
-            .id("viewer")
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .cursor(self.zoom.cursor())
-            .child(dark_room(lights, mix(0.5, if has_slides { 0.62 } else { 1. }, full)))
-            .child(
-                div()
-                    .id("photo")
-                    .absolute()
-                    .inset_0()
-                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
-                        if this.zoom.follow_wheel(event, center, cx) {
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                            window.focus(&this.focus, cx);
-                            // Somebody who opened it with two clicks meant nothing else with the second.
-                            if this.opened.elapsed() < Duration::from_millis(500) {
-                                return;
-                            }
-                            if event.click_count == 2 {
-                                // Back to all of it, or the whole screen for it.
-                                if this.zoom.is_near() {
-                                    this.zoom.leave(cx);
-                                } else {
-                                    // The first click was not meant for the film.
-                                    if place.contains(&event.position) {
-                                        this.with_film(cx, Film::toggle);
-                                    }
-                                    window.toggle_fullscreen();
-                                }
-                            } else if this.zoom.is_near() {
-                                this.zoom.hold(event.position);
-                            } else if place.contains(&event.position) {
-                                this.with_film(cx, Film::toggle);
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(move |this, event: &gpui_kit::MouseMoveEvent, _, cx| {
-                        let over = place.contains(&event.position);
-                        if this.over != over {
-                            this.over = over;
-                            cx.notify();
-                        }
-                        if this.zoom.drag(event.position, event.pressed_button == Some(MouseButton::Left)) {
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
-                            this.menu(event.position, window, cx);
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.zoom.let_go();
-                            cx.notify();
-                        }),
-                    )
-                    .children(frames)
-                    .children(rings),
-            )
-            .children(film_waits)
-            .children(film_bar)
-            .when(is_video && film.is_none(), |this| {
-                this.child(div().opacity(tools * arriving).child(self.play_button(place.center(), cx)))
-            })
-            .children(pointer)
-            .when(covered.max(full) > 0. && has_tools, |this| {
-                this.child(top_shade().opacity(covered.max(full) * tools))
-            })
-            .children(sides.map(|sides| {
-                let room = div().absolute().left_0().top_0().bottom_0().w(px(width));
-                room.opacity(tools).children(sides)
-            }))
-            .when(has_tools, |this| {
-                this.child(div().absolute().inset_0().opacity(tools).child(self.bar(window, cx)))
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .bottom(px(foot))
-                            .w(px(width))
-                            .opacity(tools)
-                            .child(self.strip(width, window, cx)),
-                    )
-                    .when(alike > 0.01 && self.outside.is_some(), |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .bottom(px(below + 2.))
-                                .w(px(width))
-                                .flex()
-                                .justify_center()
-                                .opacity(tools * alike)
-                                .child(self.alike_bar(cx)),
-                        )
-                    })
-            })
-            // Otherwise it stands in the sheet.
-            .children(self.trouble.clone().filter(|_| sheet < 0.5).or(absent).map(|words| {
-                let words = div().px(px(14.)).py(px(8.)).rounded(px(12.)).on_glass(glass(px(12.))).child(words);
-                let color = if self.trouble.is_some() { style.colors.critical } else { style.colors.text };
-                let words = words.text_body(&style).text_color(color);
-                div().absolute().bottom(px(below + 14.)).left_0().right_0().flex().justify_center().child(words)
-            }))
-            .when(sheet > 0.01, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top(top + px(6.))
-                        .bottom(px(foot + 12.))
-                        .right(px(12.) - (wide + px(20.)) * (1. - sheet))
-                        .w(wide)
-                        .child(self.sheet(if is_over { 1. } else { covered }, cx)),
-                )
-            })
-            .children(face_menu)
-            .children(self.editor.clone())
-            .into_any_element()
     }
 }
 

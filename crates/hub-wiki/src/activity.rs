@@ -13,6 +13,7 @@ use hub_protocol::{
     changes::{Change, ChangedThing, Field, How, Said, UndoneBy},
     wiki::WikiChange,
 };
+use hub_vault::Vault;
 use uuid::Uuid;
 
 use crate::{
@@ -34,6 +35,8 @@ pub struct Edited {
     pub wikis: Wikis,
     /// Knows what people are called.
     pub family: Home,
+    /// Knows whose account it is.
+    pub vault: Vault,
 }
 
 /// An edit that somebody wants to undo or to do again.
@@ -98,6 +101,7 @@ impl Edited {
         let sight = sight();
         let mut changes = Vec::new();
         let mut people: Option<Vec<Known>> = None;
+        let mut owners: Option<HashMap<Uuid, Uuid>> = None;
         for wiki in self.all(viewer).await? {
             let edits = wiki.edits(which, most, sight).await?;
             if edits.is_empty() {
@@ -107,6 +111,10 @@ impl Edited {
                 Some(people) => people,
                 None => people.insert(self.family.people().await?),
             };
+            // Older edits only know the account.
+            if owners.is_none() && edits.iter().any(|edit| edit.person.is_none() && edit.by_person.is_some()) {
+                owners = Some(self.vault.owners().await?.into_iter().collect());
+            }
             let mut lines = wiki.what_changed(&edits, sight).await?;
             let mut deeds: BTreeMap<Uuid, Vec<Edit>> = BTreeMap::new();
             for edit in edits {
@@ -116,9 +124,8 @@ impl Edited {
             }
             let who = |id: Option<Uuid>| people.iter().find(|person| Some(person.id) == id).cloned();
             let by = |edit: &Edit| {
-                // Older edits only know the account.
-                let is_viewer = edit.by_person == Some(viewer.user);
-                who(edit.person.or(is_viewer.then_some(viewer.person))).or_else(|| edit.signed())
+                let owner = || owners.as_ref()?.get(&edit.by_person?).copied();
+                who(edit.person.or_else(owner)).or_else(|| edit.signed())
             };
             changes.extend(deeds.into_iter().filter_map(|(id, edits)| {
                 let last = edits.first()?;

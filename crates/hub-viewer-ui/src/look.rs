@@ -19,7 +19,8 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, filling, foot, go_on, light_of, room, strip, tool, top_shade,
+    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, filling, foot, go_on, light_of, room, strip, tool,
+    top_shade,
 };
 
 /// Lines on paper are easy to read at this width.
@@ -710,6 +711,8 @@ impl<S: Source> Looker<S> {
                 let bar = self.bar(page, window, cx);
                 this.child(div().absolute().inset_0().opacity(tools).child(bar))
             })
-            .children(strip.map(|strip| div().absolute().left_0().right_0().bottom(px(foot)).opacity(tools).child(strip)))
+            .children(
+                strip.map(|strip| div().absolute().left_0().right_0().bottom(px(foot)).opacity(tools).child(strip)),
+            )
     }
 }

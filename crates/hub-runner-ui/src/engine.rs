@@ -8,8 +8,8 @@ use std::{
 use futures::future::BoxFuture;
 use gpui_kit::{App, RenderImage};
 use hub_app::own_folder;
-use hub_browser::{Files, Reach, Sight, View};
 pub(crate) use hub_browser::{BrowserError, Browsers, Held, MouseButton, Press, Sealed, Size, in_browsers};
+use hub_browser::{Files, Reach, Sight, View};
 use hub_sealed::{Begin, FILES, FONTS, LETTERS, LIBRARIES, Said};
 use hub_ui::{TEXT_FONTS, blue_first, region};
 use image::ImageReader;

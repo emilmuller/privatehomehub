@@ -19,8 +19,6 @@ mod release;
 #[cfg(not(target_family = "wasm"))]
 mod source;
 
-pub use place::Source;
-pub use semver::Version;
 #[cfg(not(target_family = "wasm"))]
 pub use self::{
     error::{Error, Result},
@@ -29,6 +27,8 @@ pub use self::{
     release::{Release, Sealed},
     source::{RELEASE_FILE, Saving, save},
 };
+pub use place::Source;
+pub use semver::Version;
 
 /// The version of this program. The computer that builds a release sets it. Every release is newer than what somebody
 /// builds from source, so its installer can replace that.
