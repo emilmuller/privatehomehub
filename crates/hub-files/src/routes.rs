@@ -84,6 +84,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/photos/apart/{sort}", get(set_apart))
         .route("/photos/order", get(deeds))
         .route("/photos/order/spaces", get(orders).put(set_orders))
+        .route("/photos/order/waiting/{space}", post(show_waiting))
         .route("/photos/order/{id}", put(do_again).delete(undo))
         .route("/photos/order/{id}/copies", axum::routing::delete(clear_copies))
         .route("/files/{id}/sort", put(sort_by_hand))
@@ -100,6 +101,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/albums", get(albums).post(create_album))
         .route("/albums/{id}", get(album).patch(rename_album).delete(delete_album))
         .route("/albums/{id}/files/{file}", put(add_to_album).delete(remove_from_album))
+        .route("/albums/{id}/cover/{file}", put(choose_cover))
         .merge(hub_talk::router::<Files, RouterState>("/files"))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .merge(sending)
@@ -663,8 +665,18 @@ async fn orders(As(files, me): As) -> Reply<Vec<KeepsOrder>> {
 }
 
 async fn set_orders(As(files, me): As, body: Sent<KeepsOrder>) -> Result<StatusCode, ApiError> {
-    let KeepsOrder { space, on } = body?.0;
+    let KeepsOrder { space, on, .. } = body?.0;
     files.set_orders(&me, space, on).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn show_waiting(As(files, me): As, Path(space): Path<Audience>) -> Result<StatusCode, ApiError> {
+    files.show_waiting(&me, space).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn choose_cover(As(files, me): As, Path((album, file)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
+    files.choose_cover(&me, album, file).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -8,14 +8,14 @@ use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Nearby, OnGlass, Reachable, Scrolls, Style, StyledText, Tick, glass, in_order,
-    together, up_and_down,
+    page_width, together, up_and_down, wide,
 };
 use serde_json::{Map, Value};
 
 use crate::{
     draw::Draw,
     icon,
-    live::Live,
+    live::{Live, Room},
     paint::{ink, paint},
 };
 
@@ -146,7 +146,14 @@ impl Draw<'_, '_, '_> {
         let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
         let done = checked == Some(true);
         let group = SharedString::from(format!("{key} row"));
-        let buttons = self.small_buttons(item, key, &group);
+        let tags = item.tags.iter().map(|one| tag(one, &style).into_any_element());
+        let end = item.end.clone().map(|end| div().text_body(&style).text_color(c.text_secondary).child(end));
+        let mut ends: Vec<_> = tags.chain(end.map(IntoElement::into_any_element)).collect();
+        // Where there is little room, the buttons take the place of what stands there otherwise, not of the title.
+        let is_narrow = self.page.room() != Room::Page || page_width(self.window, self.cx) < wide(560.);
+        let at_rest = (is_narrow && !item.buttons.is_empty() && !ends.is_empty())
+            .then(|| div().flex().items_center().gap(px(14.)).children(ends.drain(..)));
+        let buttons = self.small_buttons(item, key, &group, at_rest);
         let row = div()
             .id(SharedString::from(key.to_owned()))
             .group(group)
@@ -171,10 +178,7 @@ impl Draw<'_, '_, '_> {
                     .children(item.text.clone().map(|text| div().text_caption(&style).truncate().child(text))),
             )
             .children(buttons)
-            .children(item.tags.iter().map(|one| tag(one, &style)).collect::<Vec<_>>())
-            .children(
-                item.end.clone().map(|end| div().flex_none().text_body(&style).text_color(c.text_secondary).child(end)),
-            );
+            .children(ends.into_iter().map(|end| div().flex_none().child(end)));
         self.pressable(row, &item.title, item.press.as_ref()).into_any_element()
     }
 
@@ -200,8 +204,14 @@ impl Draw<'_, '_, '_> {
         Some(tick.on_change(move |on, window, cx| change(&on, window, cx)))
     }
 
-    /// They stay out of the way until somebody is there.
-    fn small_buttons(&mut self, item: &Item, key: &str, group: &SharedString) -> Option<AnyElement> {
+    /// They stay out of the way until somebody is there. `at_rest` stands in their place until then.
+    fn small_buttons(
+        &mut self,
+        item: &Item,
+        key: &str,
+        group: &SharedString,
+        at_rest: Option<Div>,
+    ) -> Option<AnyElement> {
         if item.buttons.is_empty() {
             return None;
         }
@@ -219,7 +229,8 @@ impl Draw<'_, '_, '_> {
             });
         }
         let id = SharedString::from(format!("{key} buttons"));
-        Some(div().my(px(-4.)).child(Nearby::new(id, group.clone()).children(drawn)).into_any_element())
+        let buttons = Nearby::new(id, group.clone()).instead_of(at_rest).children(drawn);
+        Some(div().flex_none().my(px(-4.)).child(buttons).into_any_element())
     }
 
     pub fn board(&mut self, columns: &[Column], path: &str) -> AnyElement {
@@ -314,7 +325,7 @@ impl Draw<'_, '_, '_> {
         let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
         let done = checked == Some(true);
         let group = SharedString::from(format!("{key} card"));
-        let buttons = self.small_buttons(item, key, &group);
+        let buttons = self.small_buttons(item, key, &group, None);
         let foot = (!item.tags.is_empty() || item.end.is_some() || buttons.is_some()).then(|| {
             div()
                 .flex()

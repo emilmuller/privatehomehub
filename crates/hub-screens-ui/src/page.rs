@@ -100,7 +100,7 @@ impl ScreenPage {
         };
         let names = all.iter().map(|one| seen_by(one.audience, cx));
         if all.len() <= SIDE_BY_SIDE {
-            return toolbar.right(Segmented::of("whose", names.collect(), now, pick));
+            return toolbar.right(Segmented::of("whose", names.collect(), now, pick).folds_below(640.));
         }
         let icons = all.iter().map(|one| seen_by_icon(one.audience));
         let options: Vec<_> = names.zip(icons).map(|(name, icon)| Picked::from(name).icon(icon)).collect();

@@ -193,7 +193,7 @@ async fn choose_model(mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
     let model = choice?.0.model.filter(|model| !model.is_empty());
     is_known(&mine.account, model.as_deref())?;
     mine.account.books.set_model(model.as_deref()).await?;
-    mine.account.emit(AiEvent::ModelChosen { model });
+    mine.account.models_changed(AiEvent::ModelChosen { model });
     Ok(Json(()))
 }
 
@@ -218,6 +218,7 @@ async fn choose_for_use(mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses>
     if what == AiUse::Assistant {
         mine.account.emit(AiEvent::ModelChosen { model });
     }
+    mine.account.hub.files.judge_changed();
     uses(mine).await
 }
 
@@ -263,7 +264,7 @@ async fn change_own_settings(mine: Mine, new: Sent<AiSettings>) -> Reply<AiSetti
     own.sign_out_of_the_rest().await;
     shared.standins.forget(Some(own.person()));
     mine.account.go_on().await?;
-    mine.account.emit(AiEvent::Reload);
+    mine.account.models_changed(AiEvent::Reload);
     Ok(Json(own.settings.shown()))
 }
 
@@ -306,6 +307,7 @@ async fn change_settings(State(agents): State<Agents>, _: Administrator, new: Se
         // Open apps may have a choice more now, or one less.
         account.emit(AiEvent::Reload);
     }
+    agents.0.shared.files.judge_changed();
     Ok(Json(agents.0.shared.settings.shown()))
 }
 

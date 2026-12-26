@@ -128,11 +128,30 @@ impl Interactivity {
         button: MouseButton,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) {
+        self.takes_press |= button == MouseButton::Left;
         self.mouse_down_listeners
             .push(Box::new(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble
                     && event.button == button
                     && hitbox.is_hovered(window)
+                {
+                    (listener)(event, window, cx)
+                }
+            }));
+    }
+
+    /// Bind the given callback to a press of the main button on what is empty of this element.
+    /// The imperative API equivalent of [`InteractiveElement::on_background_mouse_down`].
+    pub fn on_background_mouse_down(
+        &mut self,
+        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) {
+        self.takes_press = true;
+        self.mouse_down_listeners
+            .push(Box::new(move |event, phase, hitbox, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.button == MouseButton::Left
+                    && window.takes_press_at_pointer() == Some(hitbox.id)
                 {
                     (listener)(event, window, cx)
                 }
@@ -163,6 +182,7 @@ impl Interactivity {
         &mut self,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) {
+        self.takes_press = true;
         self.mouse_down_listeners
             .push(Box::new(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
@@ -616,6 +636,7 @@ impl Interactivity {
     where
         Self: Sized,
     {
+        self.takes_press = true;
         self.click_listeners.push(Rc::new(listener));
     }
 
@@ -649,6 +670,7 @@ impl Interactivity {
             self.drag_listener.is_none(),
             "calling on_drag more than once on the same element is not supported"
         );
+        self.takes_press = true;
         self.drag_listener = crate::fast::interactivity::rare(DragListener {
             value: Arc::new(value),
             render: Box::new(move |value, offset, window, cx| {
@@ -1017,6 +1039,20 @@ pub trait InteractiveElement: Sized {
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.interactivity().on_mouse_down_out(listener);
+        self
+    }
+
+    /// Bind the given callback to a press of the main button on what is empty of this element. It
+    /// is not called where something in front of it does something with a press itself, whether
+    /// that lies in this element or on top of it: a button, a scrollbar, a file or text that can
+    /// be selected. For what begins on empty ground, such as moving the window, or drawing a
+    /// frame around many things to select them.
+    /// The fluent API equivalent to [`Interactivity::on_background_mouse_down`].
+    fn on_background_mouse_down(
+        mut self,
+        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.interactivity().on_background_mouse_down(listener);
         self
     }
 
@@ -2331,6 +2367,9 @@ pub struct Interactivity {
     pub(crate) tooltip_builder: crate::fast::interactivity::Rare<TooltipBuilder>,
     pub(crate) tooltip_show_delay: Option<Duration>,
     pub(crate) window_control: Option<WindowControlArea>,
+    /// Whether something listens to presses of the main button here, see [`Hitbox::takes_press`]
+    /// and [`Interactivity::is_control`].
+    pub(crate) takes_press: bool,
     pub(crate) hitbox_behavior: HitboxBehavior,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
@@ -2379,6 +2418,8 @@ impl Interactivity {
                 }
             },
         );
+
+        crate::fast::press_look::fill_in(self);
 
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,
@@ -2551,7 +2592,14 @@ impl Interactivity {
                         style.overflow_mask(bounds, window.rem_size()),
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+                                let mut hitbox = window.insert_hitbox(bounds, self.hitbox_behavior);
+                                if (self.takes_press || self.is_control())
+                                    && let Some(inserted) = window.next_frame.hitboxes.last_mut()
+                                {
+                                    inserted.takes_press = true;
+                                    hitbox.takes_press = true;
+                                }
+                                Some(hitbox)
                             } else {
                                 None
                             };
@@ -2582,9 +2630,39 @@ impl Interactivity {
         )
     }
 
+    /// Whether this is something to use, going by its role. It keeps presses to itself also while
+    /// it can't be used and listens to nothing, as a button that is disabled.
+    pub(crate) fn is_control(&self) -> bool {
+        use accesskit::Role;
+        matches!(
+            self.override_role,
+            Some(
+                Role::Button
+                    | Role::Link
+                    | Role::CheckBox
+                    | Role::Switch
+                    | Role::RadioButton
+                    | Role::Tab
+                    | Role::Slider
+                    | Role::SpinButton
+                    | Role::ComboBox
+                    | Role::TextInput
+                    | Role::MultilineTextInput
+                    | Role::SearchInput
+                    | Role::PasswordInput
+                    | Role::MenuItem
+                    | Role::MenuItemCheckBox
+                    | Role::MenuItemRadio
+                    | Role::ListBoxOption
+                    | Role::ScrollBar
+            )
+        )
+    }
+
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
         self.hitbox_behavior != HitboxBehavior::Normal
             || self.window_control.is_some()
+            || self.is_control()
             || style.mouse_cursor.is_some()
             || self.group.is_some()
             || self.scroll_offset.is_some()
@@ -3513,7 +3591,7 @@ impl Interactivity {
                     if phase == DispatchPhase::Bubble && !window.default_prevented() {
                         let group_hovered = active_group_hitbox
                             .is_some_and(|group_hitbox_id| group_hitbox_id.is_hovered(window));
-                        let element_hovered = hitbox.is_hovered(window);
+                        let element_hovered = crate::fast::press_look::is_pressed(&hitbox, window);
                         if group_hovered || element_hovered {
                             *active_state.borrow_mut() = ElementClickedState {
                                 group: group_hovered,

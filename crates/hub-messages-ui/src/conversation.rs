@@ -781,6 +781,7 @@ impl Conversation {
         let room = self.room;
         let files = self.files.update(cx, |all, cx| all.of(files, id, side, room, window, cx));
         let quote = answers.as_ref().map(|quote| self.quote(quote, id, side, cx));
+        self.writings.hug(bubble::room_for_words(room, &style));
         let words = has_words.then(|| self.writings.draw(id, text, ink, side == Side::Mine, cx));
         frame
             .relative()
@@ -864,7 +865,7 @@ impl Conversation {
             .text_color(style.colors.text_secondary)
             .when(!is_open, |this| this.opacity(0.).group_hover(group, |this| this.opacity(1.)))
             // The menu has both of them, too.
-            .when(self.room >= px(560.), |this| {
+            .when(self.room >= bubble::ROOM_FOR_TOOLS, |this| {
                 this.child(Button::icon_only(("react", id), Icon::Named("react"), "React").on_click(popup(true)))
                     .child(Button::icon_only(("answer", id), Icon::Reply, "Reply").on_click(answer))
             })
