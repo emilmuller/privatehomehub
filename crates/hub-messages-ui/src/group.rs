@@ -296,13 +296,21 @@ impl GroupDialog {
         };
         let named = group.as_ref().and_then(|group| group.name.clone()).unwrap_or_default();
         let name = cx.new(|cx| InputState::new(window, cx).default_value(named));
-        let emblem =
-            cx.new(|_| chat.map_or_else(EmblemChoice::default, |chat| EmblemChoice::of(chat.id, &chat.emblem)));
+        let emblem = cx.new(|cx| {
+            let mut emblem = chat.map_or_else(EmblemChoice::new, |chat| EmblemChoice::of(chat.id, &chat.emblem));
+            emblem.set_name(name.read(cx).value().trim(), cx);
+            emblem
+        });
         let _changes = [
             cx.observe(&chats, |_, _, cx| cx.notify()),
             cx.subscribe_in(&name, window, |this: &mut Self, _, event, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.save(window, cx);
+                match event {
+                    InputEvent::PressEnter { .. } => this.save(window, cx),
+                    InputEvent::Change => {
+                        let name = this.name.read(cx).value();
+                        this.emblem.update(cx, |emblem, cx| emblem.set_name(name.trim(), cx));
+                    }
+                    _ => {}
                 }
                 this.trouble = None;
                 cx.notify();

@@ -3,10 +3,13 @@
 use bytes::Bytes;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Pixels, SharedString, Subscription, Window, div, px};
-use hub_app::several_faces;
+use hub_app::{HomePeople, several_faces};
 use hub_client::messenger::Emblem;
+use hub_emoji::Emoji;
 use hub_files_ui::choose_photo;
-use hub_ui::{Avatar, Button, Changeable, EmojiPicker, Face, GROUP, Icon, Kind, PickedEmoji, emoji_face, flyout};
+use hub_ui::{
+    Avatar, Button, Changeable, EmojiPicker, Face, GROUP, Icon, Kind, PickedEmoji, emoji_face, flyout, languages,
+};
 use uuid::Uuid;
 
 use crate::chats::Chats;
@@ -14,9 +17,8 @@ use crate::chats::Chats;
 const SIZE: Pixels = px(92.);
 
 /// What a group shows, while somebody decides.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 enum Shown {
-    #[default]
     Members,
     Emoji(SharedString),
     /// The photo that this chat has.
@@ -26,15 +28,23 @@ enum Shown {
 }
 
 /// What a new group shows, or one that is there already. Observe it to draw it again.
-#[derive(Default)]
 pub struct EmblemChoice {
     shown: Shown,
     is_changed: bool,
+    /// It shows the emoji that fits its name best, until somebody chooses something.
+    takes_guess: bool,
+    /// What fits the name, the best first.
+    suggested: Vec<&'static Emoji>,
     /// While somebody looks for an emoji.
     picker: Option<(Entity<EmojiPicker>, Subscription)>,
 }
 
 impl EmblemChoice {
+    /// For a new group.
+    pub fn new() -> Self {
+        Self { shown: Shown::Members, is_changed: false, takes_guess: true, suggested: Vec::new(), picker: None }
+    }
+
     /// For a group that has one.
     pub fn of(chat: Uuid, emblem: &Emblem) -> Self {
         let shown = match emblem {
@@ -42,7 +52,19 @@ impl EmblemChoice {
             Emblem::Emoji(emoji) => Shown::Emoji(emoji.clone().into()),
             Emblem::Photo(_) => Shown::Kept(chat),
         };
-        Self { shown, is_changed: false, picker: None }
+        Self { shown, takes_guess: false, ..Self::new() }
+    }
+
+    /// Call when the name changes.
+    pub fn set_name(&mut self, name: &str, cx: &mut Context<Self>) {
+        // Somebody can be called Rose.
+        let people: Vec<_> = HomePeople::all(cx).iter().map(|person| person.name.as_str()).collect();
+        self.suggested = hub_emoji::suggest(name, &people, languages());
+        if self.takes_guess {
+            let best = self.suggested.first();
+            self.shown = best.map_or(Shown::Members, |emoji| Shown::Emoji(emoji.as_str().into()));
+        }
+        cx.notify();
     }
 
     /// The emoji that was chosen, or an empty text.
@@ -52,14 +74,19 @@ impl EmblemChoice {
 
     fn show(&mut self, shown: Shown, cx: &mut Context<Self>) {
         self.shown = shown;
-        self.is_changed = true;
+        (self.is_changed, self.takes_guess) = (true, false);
         self.picker = None;
         cx.notify();
     }
 
     fn offer_emoji(&mut self, is_open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.picker = is_open.then(|| {
-            let picker = cx.new(|cx| EmojiPicker::new(window, cx));
+            let suggested = self.suggested.clone();
+            let picker = cx.new(|cx| {
+                let mut picker = EmojiPicker::new(window, cx);
+                picker.start_with(suggested, window, cx);
+                picker
+            });
             let picked = cx.subscribe(&picker, |this, _, PickedEmoji(emoji), cx| {
                 this.show(Shown::Emoji((*emoji).into()), cx);
             });

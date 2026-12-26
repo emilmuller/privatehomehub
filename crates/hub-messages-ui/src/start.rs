@@ -542,11 +542,20 @@ impl Describe {
             let chats = Chats::of(cx);
             let before = title.clone();
             let name = cx.new(|cx| InputState::new(window, cx).placeholder("(No name)").default_value(before));
-            let emblem = cx.new(|_| EmblemChoice::of(chat.id, &chat.emblem));
+            let emblem = cx.new(|cx| {
+                let mut emblem = EmblemChoice::of(chat.id, &chat.emblem);
+                emblem.set_name(name.read(cx).value().trim(), cx);
+                emblem
+            });
             let changes = [
                 cx.subscribe_in(&name, window, |this: &mut Self, _, event, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.save(window, cx);
+                    match event {
+                        InputEvent::PressEnter { .. } => this.save(window, cx),
+                        InputEvent::Change => {
+                            let name = this.name.read(cx).value();
+                            this.emblem.update(cx, |emblem, cx| emblem.set_name(name.trim(), cx));
+                        }
+                        _ => {}
                     }
                     cx.notify();
                 }),
