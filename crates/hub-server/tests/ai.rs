@@ -5149,6 +5149,14 @@ async fn it_finds_what_is_written_in_files() {
     assert!(place.len() < 1_000 && !place.contains("more places"), "{place}");
     let part = ask(&emil, "open", json!({ "what": [ids[1]], "line": 901 })).await;
     assert!(part.contains("From line 901\nKjøleskapet har fem"), "{part}");
+    let behind = ask(&emil, "open", json!({ "what": [ids[1]], "line": 9_000 })).await;
+    assert!(behind.contains("There is no line 9000. The last one is line "), "{behind}");
+    let behind = ask(&emil, "open", json!({ "what": [boiler], "page": 2 })).await;
+    assert!(behind.contains("There is no page 2, because all of it is one page"), "{behind}");
+    // What is too much at once is named, and nothing breaks off in the middle.
+    let many = ask(&emil, "open", json!({ "what": vec![ids[1]; 24] })).await;
+    assert!(many.contains(&format!("so open them next: {}", ids[1])) && !many.contains("cut off here"), "{many}");
+    assert!(many.len() > 40_000, "{}", many.len());
     let refused = ask(&emil, "open", json!({ "what": [ids[2]], "find": "garanti" })).await;
     assert!(!refused.contains("hemmelighet"), "{refused}");
     // And so does everything else that has an id, for whoever may see it.
