@@ -1,0 +1,25 @@
+
+Name      Id StartTime                CPU
+----      -- ---------                ---
+homehub 7992 12/26/2026 6:40:55 PM 20.625
+
+
+
+--- errors
+Error: D:\home\postgres\data-19 cannot be removed. Is the test home still running?
+
+Caused by:
+    The process cannot access the file because it is being used by another process. (os error 32)
+--- page
+2556 1920x48 at 0,1032 [Shell_TrayWnd] 
+7992 996x708 at 0,324 [GpuiFast::Window] Test copy: Settings   <- in front
+7992 656x748 at 632,117 [GpuiFast::Window] Test copy: Private Home Hub
+5080 420x192 at 589,449 [#32770] System Properties
+2556 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10028 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10028 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+7992 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+7992 362x172 at 1548,200 [GpuiFast::Window] Weather
+7992 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+7992 362x172 at 1548,564 [GpuiFast::Window] For you
+2556 1920x1080 at 0,0 [Progman] Program Manager
