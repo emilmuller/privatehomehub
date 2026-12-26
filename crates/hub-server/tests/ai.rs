@@ -4434,6 +4434,61 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
     hub.running.stop().await.unwrap();
 }
 
+/// Kari signs in for something of her own, while an email waits for the same website. She has not seen that it does.
+#[tokio::test]
+async fn what_an_email_wants_from_a_website_asks_for_itself() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let clinic = Clinic::open().await;
+    let hub = TestHub::start().await;
+    let kari = owner(&hub).await;
+    model(&kari, 100_000, at_the_clinic(&clinic.address)).await;
+    let ai = kari.ai();
+    let user = kari.me().await.unwrap().user_id;
+    let begins = async |wish: &str, is_from_outside: bool| {
+        let chat = new_chat(&ai).await;
+        let mut books = common::books(&hub, user).await;
+        let from = sqlx::query("update conversations set from_outside = $2 where id = $1").bind(chat);
+        from.bind(is_from_outside).execute(&mut books).await.unwrap();
+        ai.say(chat, wish).await.unwrap();
+        let asked = until(&ai, chat, "a sign-in", |details| sign_in(details).is_some()).await;
+        (chat, sign_in(&asked).unwrap())
+    };
+    let opens = |details: &ConversationDetails| match waits_for(details) {
+        Some((call, WaitsFor::Approval { question, details, .. })) => Some((call, question, details)),
+        _ => None,
+    };
+
+    // An email can't say where she signs in. Once she has done it, the hub knows which website this is about, and all that
+    // is left is her yes.
+    let (own, (call, _)) = begins("Read the letter at the clinic", false).await;
+    let (mail, (_, asked)) = begins("Say hello at the clinic", true).await;
+    assert_eq!((&*asked.site, &*asked.address), ("", ""));
+    clinic.sign_in(&ai, Some(call)).await;
+    assert!(results(&until_idle(&ai, own).await).last().unwrap().0.contains("Knee"));
+    let asks = until(&ai, mail, "a yes", |details| opens(details).is_some()).await;
+    let (call, question, details) = opens(&asks).unwrap();
+    assert_eq!(question, "Open clinic.localhost as you?");
+    assert!(details.contains("Say hello at the clinic") && details.contains("someone else sent"), "{details}");
+    ai.answer(call, &Answer::AllowOnce).await.unwrap();
+    assert!(answers(&until_idle(&ai, mail).await).last().unwrap().contains("Hello Kari"));
+    assert_eq!(clinic.requests.load(Ordering::SeqCst), 1);
+
+    // The one that she signs in for has her yes, and the other one still needs it.
+    clinic.signs_everyone_out();
+    let (first, (call, asked)) = begins("Say hello at the clinic", true).await;
+    let (second, _) = begins("Read the letter at the clinic", true).await;
+    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    clinic.asks_on_the_phone(2).await;
+    clinic.is_approved();
+    assert!(answers(&until_idle(&ai, first).await).last().unwrap().contains("Hello Kari"));
+    let asks = until(&ai, second, "a yes", |details| opens(details).is_some()).await;
+    ai.answer(opens(&asks).unwrap().0, &Answer::Deny { text: String::new() }).await.unwrap();
+    let end = until_idle(&ai, second).await;
+    assert!(results(&end)[0].1 && results(&end).len() == 1, "{:?}", results(&end));
+}
+
 /// What the AI outside gets to see, with everything that the hub asks on the side.
 #[tokio::test]
 async fn only_the_ai_that_was_chosen_for_a_website_reads_it() {
