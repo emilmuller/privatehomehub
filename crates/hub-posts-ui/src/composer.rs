@@ -13,9 +13,7 @@ use hub_app::{
 };
 use hub_client::{
     Source,
-    protocol::{
-        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
-    },
+    protocol::{ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto},
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{

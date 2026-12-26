@@ -685,6 +685,9 @@ mod tests {
         };
         assert_eq!(parts("Oat milk is on the shopping list."), "Oat milk is on the shopping list|");
         assert_eq!(parts("It's on the list. Anna is at the store."), "It's on the list|Anna is at the store.");
-        assert_eq!(parts("Done\n\nThere were two lists. I took the first."), "Done|There were two lists. I took the first.");
+        assert_eq!(
+            parts("Done\n\nThere were two lists. I took the first."),
+            "Done|There were two lists. I took the first."
+        );
     }
 }

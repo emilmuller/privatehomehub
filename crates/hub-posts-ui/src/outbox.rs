@@ -121,9 +121,10 @@ fn about(text: &str, shots: &[Shot], homes: &[Uuid], is_new: bool) -> AboutToSha
     let wall = Instead {
         id: "wall".into(),
         label: "Add to wall instead".into(),
-        about: "as a short note that only the people at home see, such as where somebody is or what is missing, and that \
+        about:
+            "as a short note that only the people at home see, such as where somebody is or what is missing, and that \
                 is taken down once it is of no more use"
-            .into(),
+                .into(),
     };
     AboutToShare {
         kind: "post".into(),
@@ -347,7 +348,8 @@ impl Outbox {
             return cx.emit(BackTo(id));
         };
         let becomes_note = settled.instead.is_some();
-        let note = becomes_note.then(|| NewLook { color: Notes::of(cx).read(cx).free_paper(), stays: NoteStays::default() });
+        let note =
+            becomes_note.then(|| NewLook { color: Notes::of(cx).read(cx).free_paper(), stays: NoteStays::default() });
         if let Some((Leaving { draft, .. }, _)) = self.find_mut(id) {
             draft.homes = if becomes_note { Vec::new() } else { settled.reach.homes };
             draft.note = note;

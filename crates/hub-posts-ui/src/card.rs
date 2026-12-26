@@ -88,8 +88,7 @@ impl PostCard {
     fn with(post: Post, conversation: Entity<Conversation>, cx: &mut Context<Self>) -> Self {
         // It can be higher now.
         let today = Today::of(cx);
-        let changes =
-            [cx.observe(&conversation, |_, _, cx| cx.notify()), cx.observe(&today, |_, _, cx| cx.notify())];
+        let changes = [cx.observe(&conversation, |_, _, cx| cx.notify()), cx.observe(&today, |_, _, cx| cx.notify())];
         let friends = Friends::of(cx);
         cx.observe(&friends, |_, _, cx| cx.notify()).detach();
         let mut this = Self {

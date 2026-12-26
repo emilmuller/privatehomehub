@@ -393,7 +393,9 @@ async fn find_something(account: &Arc<Account>) -> anyhow::Result<bool> {
     let occasion = account.occasion("initiative", "Looked for something to help with").because(why(account.autonomy()));
     let job = "whether there is something to do";
     let question = question(account, IS_THERE_SOMETHING);
-    let answer = chat::ask(account, &line, job, &occasion, &question, facts + "\nIs there something to get ready for them?").await?;
+    let answer =
+        chat::ask(account, &line, job, &occasion, &question, facts + "\nIs there something to get ready for them?")
+            .await?;
     sqlx::query("update settings set looked_at = $1").bind(now.to_sqlx()).execute(&account.books.pool).await?;
     let Some(lead) = lead(&answer) else { return Ok(false) };
     tracing::info!("The AI looks into something by itself");
@@ -448,7 +450,8 @@ pub async fn heard(account: &Arc<Account>, heard: &Heard) -> anyhow::Result<bool
     };
     let facts = format!("{}\n{wishes}{written}\n\nDoes something follow from it?", facts(account, now).await?);
     let line = account.line_for(AiUse::Suggestions).await?;
-    let occasion = account.occasion("initiative", format!("Read a new {}", heard.kind)).because(why(account.autonomy()));
+    let occasion =
+        account.occasion("initiative", format!("Read a new {}", heard.kind)).because(why(account.autonomy()));
     let question = question(account, DOES_SOMETHING_FOLLOW);
     let answer = chat::ask(account, &line, "whether something follows from it", &occasion, &question, facts).await?;
     drop(one_at_a_time);

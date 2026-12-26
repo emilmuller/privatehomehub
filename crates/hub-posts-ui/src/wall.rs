@@ -8,8 +8,8 @@ use std::collections::HashSet;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Pixels, Role, SharedString, Size,
-    Subscription, Window, black, div, px, relative, size, white,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Pixels, Role, SharedString,
+    Size, Subscription, Window, black, div, px, relative, size, white,
 };
 use hub_app::{AccessChip, Fact, tint::Tint};
 use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
