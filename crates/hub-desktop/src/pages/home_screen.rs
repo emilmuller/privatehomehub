@@ -160,6 +160,7 @@ fn looks(kind: HomeKind) -> (Icon, &'static str) {
         HomeKind::Schedule => (Icon::People, "When everyone is busy"),
         HomeKind::Weather => (Icon::Named("weather"), "Current weather and forecast"),
         HomeKind::House => (Icon::Home, "Lights, doors and temperature"),
+        HomeKind::Wall => (Icon::Named("pin"), "Notes for everyone at home"),
         HomeKind::Photo => (Icon::Photos, "One of your best photos"),
         HomeKind::Background => (Icon::Named("wallpaper"), "What you chose in Background"),
         HomeKind::SetUp => (Icon::Settings, "Suggestions for setting up your hub"),

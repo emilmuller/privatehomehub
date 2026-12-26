@@ -200,13 +200,13 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut
                 .rounded_full()
                 .text_fine(&style)
                 .text_color(match (is_today, outside) {
-                    (true, _) => c.on_accent,
+                    (true, _) => c.on_today,
                     (_, true) => c.text_disabled,
                     _ => c.text,
                 })
                 .border_1()
                 .border_color(if picked && !is_today { c.accent } else { transparent_black() })
-                .when(is_today, |this| this.bg(c.accent_ground).font_weight(FontWeight::SEMIBOLD))
+                .when(is_today, |this| this.bg(c.today).font_weight(FontWeight::SEMIBOLD))
                 .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(day, cx)))
                 .child(day.day().to_string()),

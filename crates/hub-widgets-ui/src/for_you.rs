@@ -13,6 +13,7 @@ use gpui_kit::{App, Context, Entity, ScrollEvent, Window, div, px};
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeThing};
 use hub_day_ui::{Front, Today, why_and_who};
 use hub_files_ui::PhotoOfTheDay;
+use hub_posts_ui::WallWidget;
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Icon, Picked, Turn};
 use jiff::Timestamp;
@@ -77,6 +78,9 @@ impl ForYou {
         if kind == Kind::House {
             return hub_house_ui::has_devices(cx);
         }
+        if kind == Kind::Wall {
+            return WallWidget::has_notes(cx);
+        }
         let photo = (kind == Kind::Photo).then(|| hub_app::keep(cx, PhotoOfTheDay::new));
         let screens = Screens::all(cx);
         let today = self.today.read(cx);
@@ -88,7 +92,7 @@ impl ForYou {
             Kind::Photo => photo.is_some_and(|photo| photo.read(cx).words().is_some()),
             Kind::Screen(id) => screens.read(cx).glances().iter().any(|(screen, _)| screen.id == id),
             Kind::Today => true,
-            Kind::House | Kind::ForYou => false,
+            Kind::House | Kind::Wall | Kind::ForYou => false,
         }
     }
 
@@ -155,6 +159,7 @@ fn kind_of(thing: &HomeThing) -> Option<Kind> {
         HomeKind::House => Kind::House,
         HomeKind::Photo => Kind::Photo,
         HomeKind::Notice => Kind::Attention,
+        HomeKind::Wall => Kind::Wall,
         HomeKind::Screen => Kind::Screen(Uuid::parse_str(&thing.id).ok()?),
         HomeKind::Day | HomeKind::SetUp | HomeKind::Background | HomeKind::Other => return None,
     })

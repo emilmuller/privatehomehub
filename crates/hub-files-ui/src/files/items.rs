@@ -355,7 +355,7 @@ impl Explorer {
             let (width, height) = ((width * fits).max(least), (height * fits).max(least));
             let picture = div().relative().w(px(width)).h(px(height)).child(picture);
             // Paper is white, and so is what it lies on.
-            let line = cx.style().colors.card_border;
+            let line = cx.style().colors.edge;
             let edge = div().absolute().inset_0().rounded(radius).border_1().border_color(line);
             let on_paper = |this: Div| this.rounded(radius).shadow_sm().child(edge);
             return picture.when(is_page, on_paper).into_any_element();

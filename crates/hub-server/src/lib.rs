@@ -418,14 +418,30 @@ impl Hub {
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
-        let posts = Posts::open(
-            databases.posts.clone(),
-            databases.home.clone(),
-            homes.clone(),
-            files.clone(),
-            index.clone(),
-            live.clone(),
-        )
+        let posts = Posts::open(hub_posts::Setup {
+            pool: databases.posts.clone(),
+            home: databases.home.clone(),
+            homes: homes.clone(),
+            files: files.clone(),
+            index: index.clone(),
+            live: live.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
+            ask: Box::new({
+                let (agents, vault) = (agents.clone(), databases.vault.clone());
+                move |person, system, facts| {
+                    let (agents, vault) = (agents.clone(), vault.clone());
+                    Box::pin(async move {
+                        let owner = vault.owners().await.ok()?.into_iter().find(|(_, known)| *known == person)?;
+                        let occasion = Occasion::new(Some(owner.0), "wall", "Read a note on the wall")
+                            .because("To remove it automatically when it's over");
+                        agents.ask_briefly_for(owner, &occasion, system, facts).await
+                    })
+                }
+            }),
+        })
         .await?;
         index.add(Arc::new(files.clone()));
         index.add(Arc::new(posts.clone()));
@@ -545,6 +561,7 @@ impl Hub {
         fronts.add(plugins.clone());
         fronts.add(screens.clone());
         fronts.add(files.clone());
+        fronts.add(posts.clone());
         fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
