@@ -1,3 +1,4 @@
 22:03:58 began on 10.0.26100.0
 23:02:06 built 067d727: 0
 23:06:53 the desktop
+23:07:59 did 1-start.ps1: 0 after 63 s

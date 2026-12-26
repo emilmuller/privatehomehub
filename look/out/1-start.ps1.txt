@@ -1,2 +1,25 @@
 --- notifications may come up
 nothing called disturb
+field: 
+670-715 Start (StartButton)
+717-937 Search (SearchButton)
+939-983 Task View (TaskViewButton)
+983-1027 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+1027-1071 Microsoft Edge pinned (Appid: MSEdge)
+1071-1251 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x2014c)
+1742-1774 Show Hidden Icons (SystemTrayIcon)
+1774-1802 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1802-1830 Volume No audio device is installed (SystemTrayIcon)
+1830-1908 Clock 11:07 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+[2m2026-12-26T23:07:55.323526Z[0m [32m INFO[0m The AI looks into what somebody has written
+[2m2026-12-26T23:07:55.401716Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"whether something follows from it" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m0 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m1932 [3mtools_size[0m[2m=[0m0 [3mmessages_size[0m[2m=[0m19737 [3mread[0m[2m=[0m5411 [3mremembered[0m[2m=[0m2705 [3mwritten[0m[2m=[0m1 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m1 [3mbits[0m[2m=[0m1 [3mall_ms[0m[2m=[0m1 [3mhas_ended[0m[2m=[0mtrue
+[2m2026-12-26T23:07:55.422370Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"idea" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m13 [3mmessages[0m[2m=[0m2 [3minstructions[0m[2m=[0m5466 [3mtools_size[0m[2m=[0m9159 [3mmessages_size[0m[2m=[0m5724 [3mread[0m[2m=[0m2783 [3mremembered[0m[2m=[0m1391 [3mwritten[0m[2m=[0m60 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m1 [3mbits[0m[2m=[0m2 [3mall_ms[0m[2m=[0m2 [3mhas_ended[0m[2m=[0mtrue
+[2m2026-12-26T23:07:55.491094Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"idea" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m13 [3mmessages[0m[2m=[0m4 [3minstructions[0m[2m=[0m5466 [3mtools_size[0m[2m=[0m9159 [3mmessages_size[0m[2m=[0m5931 [3mread[0m[2m=[0m2785 [3mremembered[0m[2m=[0m1392 [3mwritten[0m[2m=[0m60 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m1 [3mbits[0m[2m=[0m2 [3mall_ms[0m[2m=[0m2 [3mhas_ended[0m[2m=[0mtrue
+[2m2026-12-26T23:07:58.650914Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"answer" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m78 [3mmessages[0m[2m=[0m2 [3minstructions[0m[2m=[0m6043 [3mtools_size[0m[2m=[0m9897 [3mmessages_size[0m[2m=[0m501 [3mread[0m[2m=[0m1621 [3mremembered[0m[2m=[0m810 [3mwritten[0m[2m=[0m60 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m1 [3mbits[0m[2m=[0m2 [3mall_ms[0m[2m=[0m1 [3mhas_ended[0m[2m=[0mtrue
+[2m2026-12-26T23:07:58.803190Z[0m [32m INFO[0m Asked a model [3mjob[0m[2m=[0m"part of the hub" [3mmodel[0m[2m=[0m"pretend" [3mtools[0m[2m=[0m1 [3mmessages[0m[2m=[0m1 [3minstructions[0m[2m=[0m2273 [3mtools_size[0m[2m=[0m7377 [3mmessages_size[0m[2m=[0m744 [3mread[0m[2m=[0m747 [3mremembered[0m[2m=[0m373 [3mwritten[0m[2m=[0m60 [3msearches[0m[2m=[0m0 [3mcents[0m[2m=[0m0.00 [3mfirst_word_ms[0m[2m=[0m1 [3mbits[0m[2m=[0m2 [3mall_ms[0m[2m=[0m2 [3mhas_ended[0m[2m=[0mtrue
