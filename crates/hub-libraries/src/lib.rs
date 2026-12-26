@@ -114,18 +114,35 @@ impl Libraries {
     /// What this page gets for its imports, from npm if the hub doesn't have it yet. Only for while the AI writes it: a
     /// program that could make the hub ask for something would have a way to tell somebody something.
     pub async fn get(&self, page: &str) -> Result<About> {
-        let wanted = imports(page);
+        self.get_all(&imports(page)).await
+    }
+
+    /// The same for a page that another home has sent as a copy, with what [`Self::used_in`] found there. Only for once
+    /// somebody has said that they want the page.
+    pub async fn get_sent(&self, written: &[String]) -> Result<About> {
+        self.get_all(&written.iter().filter_map(|written| Import::read(written)).collect()).await
+    }
+
+    /// What the programs in this code import, one list for each of them. Only of what the hub has already got for a program.
+    pub async fn used_in(&self, code: &str) -> Result<Vec<Vec<String>>> {
+        let known = sqlx::query_scalar::<_, String>("select wanted from uses order by wanted");
+        let known = known.fetch_all(&self.0.pool).await?;
+        let lists = known.iter().map(|wanted| wanted.lines().map(ToOwned::to_owned).collect::<Vec<_>>());
+        Ok(lists.filter(|list| list.iter().all(|written| is_written_in(code, written))).collect())
+    }
+
+    async fn get_all(&self, wanted: &BTreeSet<Import>) -> Result<About> {
         if wanted.is_empty() {
             return Ok(About::default());
         }
         let _turn = self.0.turn.lock().await;
-        if let Some(known) = self.known(&wanted).await? {
+        if let Some(known) = self.known(wanted).await? {
             return Ok(known);
         }
-        let (bundle, about) = make(&self.0.web, &self.0.folder, &wanted).await?;
+        let (bundle, about) = make(&self.0.web, &self.0.folder, wanted).await?;
         self.add(&bundle).await?;
         let keep = "insert into uses (wanted, bundle, about) values ($1, $2, $3) on conflict do nothing";
-        sqlx::query(keep).bind(key(&wanted)).bind(&bundle.id).bind(Json(&about)).execute(&self.0.pool).await?;
+        sqlx::query(keep).bind(key(wanted)).bind(&bundle.id).bind(Json(&about)).execute(&self.0.pool).await?;
         Ok(about)
     }
 
@@ -187,6 +204,20 @@ impl Libraries {
     }
 }
 
+/// Whether this stands in quotes somewhere. The program can itself be a text in the code, with a `\` before each quote.
+fn is_written_in(code: &str, written: &str) -> bool {
+    code.match_indices(written).any(|(at, _)| {
+        let is_quote = |letter: Option<char>| letter.is_some_and(|letter| "\"'`\\".contains(letter));
+        is_quote(code[..at].chars().next_back()) && is_quote(code[at + written.len()..].chars().next())
+    })
+}
+
+/// The name of a library as a program writes it, such as `three` for `three/addons/controls/OrbitControls.js`. `None` if no
+/// library can be called that.
+pub fn library_name(written: &str) -> Option<String> {
+    Import::read(written).map(|import| import.name)
+}
+
 /// Everything that a program imports, in one line for each.
 fn key(wanted: &BTreeSet<Import>) -> String {
     wanted.iter().map(|import| &*import.written).collect::<Vec<_>>().join("\n")
@@ -210,6 +241,19 @@ async fn make(web: &reqwest::Client, folder: &Path, wanted: &BTreeSet<Import>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn libraries_are_found_in_the_code_of_a_page() {
+        let code = r#"const view = () => [on_device({ page: `<script type="module">import * as THREE from 'three';
+            import "tone@15.1.22"</script>` }), on_device({ page: "<script>import \"chart.js\"</script>" }), text("d3")];
+            // three/addons is not here"#;
+        for written in ["three", "tone@15.1.22", "chart.js", "d3"] {
+            assert!(is_written_in(code, written), "{written}");
+        }
+        assert!(!is_written_in(code, "tone") && !is_written_in(code, "three/addons") && !is_written_in(code, "view"));
+        assert_eq!(library_name("three/addons/controls/OrbitControls.js").as_deref(), Some("three"));
+        assert_eq!(library_name("../secret"), None);
+    }
 
     fn wanted(all: &[&str]) -> BTreeSet<Import> {
         all.iter().filter_map(|written| Import::read(written)).collect()

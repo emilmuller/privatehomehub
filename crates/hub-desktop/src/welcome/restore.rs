@@ -7,8 +7,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, Task, Window, div, px, relative};
 use hub_app::{online, words};
 use hub_client::protocol::{Folder, FoundBackup, PlaceConfig, Secret};
-use hub_files_ui::{Question, SERVICES, Service};
 use hub_ui::{ActiveStyle, Door, Field, Icon, Notice, StyledText, Tone, high, motion::Appears, progress_ring};
+use hub_views::backups::services::{Question, SERVICES, Service};
 
 use super::{
     Ask, Step, Welcome,

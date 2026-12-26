@@ -38,8 +38,8 @@ use hub_client::{
         Audience,
         contacts::{CONTACTS, KNOWN},
         mail::{
-            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, MailAccess,
-            NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
+            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, NewDraft,
+            ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
         },
         notices::{Thing, ThingKind},
         papers::Paper,
@@ -48,8 +48,8 @@ use hub_client::{
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, Peek, Picked, Scrolls, StyledText,
-    Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, PAGE_EDGE, Peek, Picked, Scrolls,
+    StyledText, Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
 };
 use hub_views::{conversation::made::name_of, mail, moments::to_hear_back};
 use jiff::{Timestamp, ZonedDateTime};
@@ -72,8 +72,6 @@ use crate::{
 
 /// Lines of text are easier to follow when they are not longer than this.
 const WIDEST: f32 = 780.;
-/// How much is free at each side.
-const SIDE: f32 = 28.;
 /// What a mail says stands to the right of the face of whoever wrote it.
 const INDENT: f32 = 50.;
 /// More earlier mails than this are behind one line.
@@ -179,7 +177,7 @@ fn begins_of(thread: &Thread) -> Option<Begins> {
 
 /// Tells the pages of the mails how much room they will have in a place of this width.
 pub fn make_room(width: Pixels, scale: f32, cx: &mut App) {
-    let sheet = width.min(px(WIDEST)) - px(2. * SIDE);
+    let sheet = width.min(px(WIDEST)) - PAGE_EDGE * 2.;
     expect(width, sheet, sheet - px(INDENT), scale, cx);
 }
 
@@ -861,8 +859,8 @@ impl Reading {
 
     /// Whether the assistant may read it and write about it.
     fn helps_with(&self, line: &ThreadLine, cx: &App) -> bool {
-        let access = self.post.read(cx).mailbox(line.mailbox).map(|mailbox| mailbox.details.access);
-        !line.is_doubtful && access.is_some_and(|access| access != MailAccess::Off)
+        let mailbox = self.post.read(cx).mailbox(line.mailbox);
+        !line.is_doubtful && mailbox.is_some_and(|mailbox| mailbox.details.assistant)
     }
 
     fn summarize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1358,7 +1356,7 @@ impl Render for Reading {
                     .size_full()
                     .max_w(px(WIDEST))
                     .mx_auto()
-                    .px(px(SIDE))
+                    .px(PAGE_EDGE)
                     .pt(px(4.))
                     .children(subject)
                     .child(waiting);
@@ -1419,7 +1417,7 @@ impl Render for Reading {
                         .w_full()
                         .max_w(px(WIDEST))
                         .mx_auto()
-                        .px(px(SIDE))
+                        .px(PAGE_EDGE)
                         .pt(px(4.))
                         .pb(px(40.))
                         .child(

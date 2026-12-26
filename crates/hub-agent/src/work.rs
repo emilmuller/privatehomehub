@@ -13,8 +13,8 @@ use hub_ai::{Error, Message, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_connectors::{Said, Then};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
-    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, STOPPED,
-    WaitsFor,
+    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Effects, Instead, LIMIT_REACHED, Made,
+    STOPPED, WaitsFor,
     computers::{ComputerCall, ComputerEvent, ComputerResult},
     record::Record,
     signed_out_of,
@@ -47,7 +47,8 @@ use crate::{
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{
-        self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work, consent::SAID_NO, served::is_served,
+        self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work, consent::SAID_NO,
+        served::is_served,
     },
 };
 
@@ -183,7 +184,7 @@ impl Thread {
         }
         if !is_my_turn {
             if let Some(text) = claims::remark(&self.account, &talk, self.path()).await {
-                let remark = Body::Notice { text, note: String::new() };
+                let remark = Body::Notice { text, note: String::new(), effects: Effects::default() };
                 self.append(&talk, vec![remark], async |_| Ok(())).await?;
                 return Ok(Next::Again);
             }
@@ -272,7 +273,7 @@ impl Thread {
         self.told = Some((secrecy.clone(), in_use));
         let note = context::note(Timestamp::now(), &account.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
-            true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
+            true => Body::Notice { text: text_of(&letter.content), note: note.clone(), effects: letter.effects() },
             false => {
                 Body::Person { content: letter.content.clone(), note: note.clone(), pressed: letter.pressed.clone() }
             }
@@ -528,7 +529,7 @@ impl Thread {
             _ => None,
         };
         if let Some(text) = remark {
-            bodies.push(Body::Notice { text: text.into(), note: String::new() });
+            bodies.push(Body::Notice { text: text.into(), note: String::new(), effects: Effects::default() });
         }
         let id = talk.shown.id;
         self.append(talk, bodies, async |tx| {
@@ -806,7 +807,8 @@ impl Thread {
         let text = show::report(&talk.shown.title, ending, &said);
         let secrecy = self.account.books.talk(talk.shown.id).await?.map_or(Secrecy::Own, |talk| talk.secrecy);
         self.account.books.mark(parent, &secrecy).await?;
-        let letter = NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own);
+        let effects = saved::effects(&self.account.books, run.id).await?;
+        let letter = NewLetter { effects, ..NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own) };
         Books::post(&mut *self.account.books.pool.acquire().await?, parent, &letter).await?;
         self.account.nudge(parent);
         Ok(())
@@ -1063,8 +1065,11 @@ impl Thread {
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_in_view(talk.shown.id) && !for_another;
         // One sign-in is enough for everything that waits for it, so they hear of it once.
-        let is_asked = match sign_in {
-            Some(sign_in) => books.waiting_sign_ins(std::slice::from_ref(&sign_in.site)).await?.len() > 1,
+        let is_asked = match sign_in.filter(|sign_in| !sign_in.site.is_empty()) {
+            Some(sign_in) => {
+                let waiting = books.waiting_sign_ins().await?;
+                waiting.iter().filter(|call| call.site == sign_in.site).count() > 1
+            }
             None => false,
         };
         if let Some(question) = question.as_deref().filter(|_| !is_seen && !is_asked) {

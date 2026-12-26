@@ -105,6 +105,8 @@ pub struct Account {
     pub open_calls: Mutex<HashMap<Uuid, hub_connectors::Open>>,
     /// Whether somebody asked for what a connector is about to send, by what was asked about it.
     pub judged_requests: Mutex<HashMap<String, bool>>,
+    /// The calls for which somebody signs in to a website right now, by the website.
+    pub signing_in: Mutex<HashMap<Uuid, Uuid>>,
     /// Which steps on websites need a yes, by what was asked about them.
     pub judged_steps: Mutex<HashMap<String, crate::tools::Counts>>,
     /// Commands that run on people's computers, with the device they run on.
@@ -167,6 +169,7 @@ impl Account {
             running: Running::default(),
             open_calls: Mutex::default(),
             judged_requests: Mutex::default(),
+            signing_in: Mutex::default(),
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),

@@ -86,13 +86,7 @@ pub fn kind(file: &File) -> String {
 
 /// Whether the first lines of it can be shown as they are.
 pub fn is_text(file: &File) -> bool {
-    const TEXTS: [&str; 17] = [
-        "txt", "md", "log", "csv", "json", "xml", "yaml", "yml", "toml", "ini", "html", "css", "js", "ts", "rs", "py",
-        "sh",
-    ];
-    let ending = file.name.rsplit_once('.').map_or("", |(_, ending)| ending);
-    file.kind == FileKind::File
-        && (file.mime.starts_with("text/") || TEXTS.iter().any(|text| ending.eq_ignore_ascii_case(text)))
+    file.kind == FileKind::File && (file.mime.starts_with("text/") || hub_words::is_text(&file.name))
 }
 
 #[cfg(test)]

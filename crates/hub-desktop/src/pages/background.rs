@@ -10,7 +10,8 @@ use hub_client::{
 };
 use hub_files_ui::{Pictures, choose_one_photo, photo_filling};
 use hub_ui::{
-    ActiveStyle, Icon, KeyboardFocus, PAGE_WIDTH, ScenePreview, StyledText, heading, live::Trouble, page, page_width,
+    ActiveStyle, CARD_EDGE, Icon, KeyboardFocus, PAGE_WIDTH, ScenePreview, StyledText, heading, live::Trouble, page,
+    page_width,
 };
 
 use crate::desk;
@@ -220,7 +221,7 @@ impl Render for BackgroundPage {
         let grid = |tiles: Vec<AnyElement>| div().mx(px(-RING)).grid().grid_cols(columns).gap(px(GAP)).children(tiles);
         let photos = grid(self.photos(window, cx).into());
         let scenes = grid(self.scenes(window, cx));
-        let who = div().text_note(&cx.style()).child(Self::who_sees_it(cx));
+        let who = div().px(CARD_EDGE).text_note(&cx.style()).child(Self::who_sees_it(cx));
         let words = match desk::has_home(cx) {
             true => "What you see behind Home and when you sign in, on all your devices.",
             false => "What you see when you sign in, on all your devices.",

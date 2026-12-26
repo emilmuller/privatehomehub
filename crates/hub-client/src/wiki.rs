@@ -134,3 +134,96 @@ impl Session {
         self.send(Method::DELETE, path, |request| request).await.map(drop)
     }
 }
+
+/// A page before and after a change, to take it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WikiChange {
+    pub before: SaveWikiPage,
+    pub after: SaveWikiPage,
+}
+
+/// What takes several steps on the hub.
+impl Session {
+    /// Changes pages as they are on the hub now. All of them are changed, or none.
+    pub async fn change_wiki_pages(
+        &self,
+        cards: &[WikiCard],
+        change: impl Fn(&mut SaveWikiPage),
+    ) -> Result<Vec<WikiChange>, Error> {
+        let mut changed = Vec::with_capacity(cards.len());
+        for card in cards {
+            match self.change_wiki_page(card, &change).await {
+                Ok(one) => changed.push(one),
+                Err(error) => {
+                    self.undo_in_wiki(changed).await?;
+                    return Err(error);
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    async fn change_wiki_page(&self, card: &WikiCard, change: impl Fn(&mut SaveWikiPage)) -> Result<WikiChange, Error> {
+        let before = self.wiki_page(card.of, card.id).await?.unchanged();
+        let mut wanted = before.clone();
+        change(&mut wanted);
+        let after = self.save_wiki_page(&wanted).await?.page.unchanged();
+        Ok(WikiChange { before, after })
+    }
+
+    /// Makes pages what they were before. What others have changed since then stays.
+    pub async fn undo_in_wiki(&self, changes: impl IntoIterator<Item = WikiChange>) -> Result<(), Error> {
+        for WikiChange { before, after } in changes {
+            let Some(id) = after.id else { continue };
+            if self.wiki_page(after.of, id).await?.version == after.version {
+                self.go_back_in_wiki(after.of, id, before.version).await?;
+            } else {
+                // For whoever had the page in front of them as it was after the change, the earlier text is a change of its
+                // own.
+                let back = SaveWikiPage { version: after.version, shown: after.shown, ..before };
+                self.save_wiki_page(&back).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Says that one line is right and all of these are wrong. Gives back the page as it is then.
+    pub async fn settle_all_in_wiki(
+        &self,
+        of: Audience,
+        page: Uuid,
+        mut right: u32,
+        wrong: &[u32],
+    ) -> Result<WikiPage, Error> {
+        let mut last = None;
+        for wrong in wrong {
+            let settled = self.settle_in_wiki(&SettleWiki { of, page, right, wrong: *wrong }).await?;
+            // It is another line after every step, and the last one of the page.
+            right = settled.lines.iter().map(|line| line.number).max().unwrap_or(right);
+            last = Some(settled);
+        }
+        last.ok_or(Error::Protocol)
+    }
+
+    /// Deletes these pages. Gives back which version each of them had, for
+    /// [`bring_back_wiki_pages`](Self::bring_back_wiki_pages).
+    pub async fn remove_wiki_pages(
+        &self,
+        pages: impl IntoIterator<Item = (Audience, Uuid)>,
+    ) -> Result<Vec<(Audience, Uuid, u32)>, Error> {
+        let mut gone = Vec::new();
+        for (of, id) in pages {
+            let version = self.wiki_page(of, id).await?.version;
+            self.remove_wiki_page(of, id).await?;
+            gone.push((of, id, version));
+        }
+        Ok(gone)
+    }
+
+    pub async fn bring_back_wiki_pages(&self, pages: Vec<(Audience, Uuid, u32)>) -> Result<(), Error> {
+        for (of, id, version) in pages {
+            self.go_back_in_wiki(of, id, version).await?;
+        }
+        Ok(())
+    }
+}

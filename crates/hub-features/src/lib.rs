@@ -77,6 +77,9 @@ pub type Ask = dyn Fn(Asking, &'static str, String) -> BoxFuture<'static, Option
 /// Everybody with an account, those who take care of the hub first.
 pub type Accounts = dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<Asking>>> + Send + Sync;
 
+/// The names of the homes that this one is connected with.
+pub type Friends = dyn Fn() -> Vec<String> + Send + Sync;
+
 /// The version that this hub runs.
 #[derive(Debug, Clone)]
 pub struct Version {
@@ -96,6 +99,7 @@ pub struct Setup {
     pub repository: Option<Repository>,
     pub version: Version,
     pub accounts: Box<Accounts>,
+    pub friends: Box<Friends>,
     pub ask: Box<Ask>,
 }
 
@@ -278,11 +282,10 @@ impl Features {
         Self(Arc::new(Inner { setup, look: Notify::new() }))
     }
 
-    /// Every database that somebody may see, the family's first.
+    /// Every database that somebody may see, the family's last.
     async fn homes(&self, me: Asking) -> Result<Vec<(Audience, Home)>> {
         let setup = &self.0.setup;
-        let mut all = vec![(Audience::Home, setup.home.clone())];
-        all.extend(setup.private.reach(me.user, me.person).await?.into_iter().map(|(of, own)| (of, own.home)));
+        let all = setup.private.everywhere(&setup.home, me.user, me.person).await?;
         for (_, home) in &all {
             furnish(home).await?;
         }

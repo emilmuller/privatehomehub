@@ -112,7 +112,7 @@ pub use live::{
     when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
-pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
+pub use news::{HubIs, Turns, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
 pub use nudge::{
     About, Earlier, GoesOn, Line, Nudge, Or, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal,
     is_screen_locked, is_watched, line, nudge, nudge_all, nudges, others_watch, reveals, take_back, tell_about,
@@ -128,8 +128,8 @@ pub use saved_places::{
 };
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
-    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, access_rows, app_settings, go_to, go_to_and, go_to_part, go_to_screen,
-    go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
+    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
+    go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use takes::Taker;

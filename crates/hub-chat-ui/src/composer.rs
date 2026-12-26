@@ -21,7 +21,7 @@ use hub_app::{
 };
 use hub_client::protocol::{
     Audience, FileKind,
-    ai::{Computer, Content, Freedom, computers::Ask},
+    ai::{Autonomy, Computer, Content, Freedom, computers::Ask},
 };
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
@@ -751,24 +751,32 @@ fn throw_away(file: Uuid, cx: &mut gpui_kit::App) {
     .detach();
 }
 
-/// How freely the AI may work in a folder.
+/// How freely the AI may work in a folder, in the words that say how much it does everywhere else.
 const LEVELS: [Freedom; 4] = [Freedom::Look, Freedom::Ask, Freedom::Files, Freedom::Everything];
 
 /// In a sandbox, a command can do no more than change files, so it needs no question of its own there.
 fn level(freedom: Freedom, has_sandbox: bool) -> (Icon, &'static str, &'static str) {
     match freedom {
         Freedom::Look => (Icon::Eye, "Read only", "Reads files and makes a plan, but changes nothing"),
-        Freedom::Ask => (Icon::Shield, "Ask before changes", "Asks before each change and each command"),
-        Freedom::Files if has_sandbox => {
-            (Icon::Edit, "Edit and run", "Edits files and runs commands in a sandbox, asks if it needs more access")
+        Freedom::Ask => (Icon::Shield, Autonomy::Suggests.name(), "Asks before each change and each command"),
+        Freedom::Files if has_sandbox => (
+            Icon::Edit,
+            Autonomy::HelpsOut.name(),
+            "Edits files and runs commands in a sandbox, asks if it needs more access",
+        ),
+        Freedom::Files => {
+            (Icon::Edit, Autonomy::HelpsOut.name(), "Edits files without asking, asks before running commands")
         }
-        Freedom::Files => (Icon::Edit, "Edit files", "Edits files without asking, asks before running commands"),
-        Freedom::Everything if has_sandbox => {
-            (Icon::Laptop, "Full access", "Runs commands without a sandbox, asks before leaving this folder")
-        }
-        Freedom::Everything => {
-            (Icon::Laptop, "Full access", "Edits files and runs commands, asks before leaving this folder")
-        }
+        Freedom::Everything if has_sandbox => (
+            Icon::Laptop,
+            Autonomy::WorksFreely.name(),
+            "Runs commands without a sandbox, asks before leaving this folder",
+        ),
+        Freedom::Everything => (
+            Icon::Laptop,
+            Autonomy::WorksFreely.name(),
+            "Edits files and runs commands, asks before leaving this folder",
+        ),
     }
 }
 
@@ -874,6 +882,7 @@ impl Render for Composer {
         let there = 1. - bare;
         let field = writing_field(there, cx)
             .id("composer")
+            .block_mouse_except_scroll()
             .children(self.light(window, cx))
             .gap(px(10.))
             .cursor_text()

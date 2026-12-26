@@ -234,7 +234,6 @@ impl MailPage {
         time.into_iter().fold(toolbar, Toolbar::right).right(delete)
     }
 
-    /// An email that begins a conversation, as long as it waits for its time.
     /// Something that goes out later, if it is open.
     pub(super) fn waiting_draft(&self, cx: &App) -> Option<Box<Draft>> {
         let id = self.waiting?;
@@ -260,7 +259,7 @@ impl MailPage {
                     .w_full()
                     .max_w(px(780.))
                     .mx_auto()
-                    .px(px(28.))
+                    .px(PAGE_EDGE)
                     .pt(px(4.))
                     .pb(px(40.))
                     .child(div().text_title(&style).child(mail::subject(&draft.content.subject)))

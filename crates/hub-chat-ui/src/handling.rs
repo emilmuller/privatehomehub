@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, Context, Div, Entity, Focusable, Hsla, SharedString, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    Account, HomeAssistant, Loaded, failure, gone, online, open_thing_from_afar,
+    Account, Loaded, failure, gone, online, open_thing_from_afar,
     words::{ago, capital, dollars},
 };
 use hub_client::{
@@ -28,8 +28,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, LineAbove, StyledText, edges,
-    go_on_with, on_off, progress_ring, row, section, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, LineAbove, StyledText, edges, go_on_with,
+    progress_ring, row, section, smooth,
 };
 use hub_views::{conversation::made::name_of, tasks::changes};
 use uuid::Uuid;
@@ -48,13 +48,6 @@ enum Of {
     Thing(Thing),
 }
 
-/// What has to be different before the assistant can handle anything there, such as that it may read it.
-pub struct Needs {
-    /// For whoever is about to turn it on.
-    pub words: SharedString,
-    pub see_to: Rc<dyn Fn(&mut App) -> Task<Result<(), Error>>>,
-}
-
 /// Marks one of them as unread where it came in.
 type MarksUnread = Rc<dyn Fn(Uuid, &mut App) -> Task<Result<(), Error>>>;
 
@@ -63,11 +56,10 @@ pub struct Arrivals {
     /// What people call one thing that comes in there, such as `email`.
     noun: &'static str,
     all: Loaded<Handling>,
-    needs: Option<Needs>,
+    head: Option<AnyView>,
     /// Where people write down how they want it.
     instructions: Option<AnyView>,
     marks_unread: Option<MarksUnread>,
-    is_turning: bool,
     /// The one that shows its details.
     opened: Option<Uuid>,
     shows_all: bool,
@@ -94,8 +86,9 @@ struct Said {
 }
 
 impl Arrivals {
-    pub fn at(topic: Topic, noun: &'static str, cx: &mut Context<Self>) -> Self {
-        Self::new(Of::Place(topic), noun, cx)
+    /// `head` is where people choose how much the assistant does there by itself.
+    pub fn at(topic: Topic, noun: &'static str, head: impl Into<AnyView>, cx: &mut Context<Self>) -> Self {
+        Self { head: Some(head.into()), ..Self::new(Of::Place(topic), noun, cx) }
     }
 
     pub fn about(thing: Thing, noun: &'static str, cx: &mut Context<Self>) -> Self {
@@ -114,10 +107,9 @@ impl Arrivals {
             of,
             noun,
             all: Loaded::Loading,
-            needs: None,
+            head: None,
             instructions: None,
             marks_unread: None,
-            is_turning: false,
             opened: None,
             shows_all: false,
             instructing: None,
@@ -128,7 +120,7 @@ impl Arrivals {
         this
     }
 
-    /// Puts what the person wants between the switch and what came of it.
+    /// Puts what the person wants between how much it does and what came of it.
     pub fn set_instructions(&mut self, instructions: impl Into<AnyView>, cx: &mut Context<Self>) {
         self.instructions = Some(instructions.into());
         cx.notify();
@@ -138,11 +130,6 @@ impl Arrivals {
     pub fn marks_unread(mut self, how: impl Fn(Uuid, &mut App) -> Task<Result<(), Error>> + 'static) -> Self {
         self.marks_unread = Some(Rc::new(how));
         self
-    }
-
-    pub fn set_needs(&mut self, needs: Option<Needs>, cx: &mut Context<Self>) {
-        self.needs = needs;
-        cx.notify();
     }
 
     pub fn is_on(&self) -> bool {
@@ -163,39 +150,6 @@ impl Arrivals {
                 Of::Thing(thing) => Ok(Handling { handled: ai.handled(&thing).await?, ..Handling::default() }),
             }
         });
-    }
-
-    fn turn(&mut self, is_on: bool, cx: &mut Context<Self>) {
-        let Of::Place(topic) = self.of.clone() else { return };
-        // It moves at once, and back if the hub could not do it.
-        if let Some(all) = self.all.ready_mut() {
-            (all.is_on, all.problem) = (is_on, None);
-        }
-        (self.is_turning, self.trouble) = (true, None);
-        let first = self.needs.as_ref().filter(|_| is_on).map(|needs| needs.see_to.clone()).map(|see_to| see_to(cx));
-        let ai = Account::session(cx).ai();
-        let turned = online(cx, async move {
-            if let Some(first) = first {
-                first.await?;
-            }
-            ai.turn_handling(&topic, is_on).await
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = turned.await;
-            this.update(cx, |this, cx| {
-                this.is_turning = false;
-                match answer {
-                    Ok(all) => this.all = Loaded::Ready(all),
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        this.load(cx);
-                    }
-                }
-                cx.notify();
-            })
-        })
-        .detach();
-        cx.notify();
     }
 
     fn undo(&mut self, chat: Uuid, cx: &mut Context<Self>) {
@@ -552,39 +506,12 @@ impl Arrivals {
             .into_any_element()
     }
 
-    /// The switch for the place, with what it means.
-    fn head(&self, all: &Handling, cx: &Context<Self>) -> Div {
-        let style = cx.style();
-        let c = &style.colors;
-        let noun = self.noun;
-        let words = match (&all.problem, all.is_on) {
-            (Some(problem), _) => problem.clone(),
-            (None, true) => {
-                format!("{} reads each new {noun} and notifies you only when it matters.", HomeAssistant::begins(cx))
-            }
-            (None, false) => {
-                let does = format!(
-                    "{} reads each new {noun}, does what needs to be done and notifies you only when it matters. It always \
-                     asks before it sends or shares something.",
-                    HomeAssistant::begins(cx)
-                );
-                [Some(does), self.needs.as_ref().map(|needs| needs.words.to_string())]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }
-        };
-        let icon = match all.problem {
-            Some(_) => Icon::Warning.size(px(20.)).text_color(c.waiting_text).into_any_element(),
-            None => AssistantIcon::new("handling", px(20.)).working(self.is_turning).into_any_element(),
-        };
-        let name = format!("Handle new {noun}s automatically");
-        let this = cx.weak_entity();
-        let turn = on_off("handle", name.clone(), all.is_on, cx, move |on, _, cx| {
-            let _ = this.update(cx, |this, cx| this.turn(on, cx));
-        });
-        row(icon, name, words, vec![turn.into_any_element()], true, cx)
+    /// Why it has stopped by itself.
+    fn problem(&self, all: &Handling, cx: &Context<Self>) -> Option<Div> {
+        let words = all.problem.clone()?;
+        let icon = Icon::Warning.size(px(20.)).text_color(cx.style().colors.waiting_text);
+        let title = format!("New {}s aren't handled automatically", self.noun);
+        Some(row(icon, title, words, Vec::new(), false, cx))
     }
 
     /// Who gets to read what comes in, where it goes for that and what it costs. None without an AI.
@@ -655,7 +582,8 @@ impl Arrivals {
             .child(
                 Card::new()
                     .flush()
-                    .child(self.head(all, cx))
+                    .children(self.head.clone())
+                    .children(self.problem(all, cx))
                     .child(smooth("handling-trouble").children(trouble))
                     .children(self.about_it(all)),
             )

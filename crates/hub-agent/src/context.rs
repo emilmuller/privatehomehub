@@ -672,7 +672,12 @@ async fn screens(space: &Space) -> String {
         vec![]
     });
     let all = all.iter().filter(|screen| tools::element_tag(screen).is_none());
-    let lines: Vec<_> = all.map(|screen| format!("- {}: {}", screen.name, screen.about)).collect();
+    let line = |screen: &hub_screens::Row| match screen.add_on() {
+        // What is said about it was written there, and this is where the AI finds what it should do.
+        Some(_) => format!("- {}: an add-on from another home", screen.name),
+        None => format!("- {}: {}", screen.name, screen.about),
+    };
+    let lines: Vec<_> = all.map(line).collect();
     if lines.is_empty() { NONE.into() } else { short(lines, 4000) }
 }
 
@@ -964,7 +969,7 @@ fn message(body: &Body) -> Option<Message> {
             });
             Some(Message::User { content: std::iter::once(note).chain(content).collect() })
         }
-        Body::Notice { text, note } => Some(Message::user(format!("{note}\n[Message from the hub]\n{text}"))),
+        Body::Notice { text, note, .. } => Some(Message::user(format!("{note}\n[Message from the hub]\n{text}"))),
         Body::Ai { reply, .. } => Some(Message::Assistant(reply.clone())),
         Body::Result { call, name, output, failed, extras } => Some(Message::Tool {
             call_id: call.clone(),
@@ -1128,7 +1133,7 @@ pub async fn summarise(
 fn told(body: &Body, in_short: bool) -> Option<String> {
     Some(match body {
         Body::Person { content, note, .. } => format!("{note} Person: {}", text_of(content)),
-        Body::Notice { text, note } => format!("{note} Hub: {}", tools::cut(text, 4000)),
+        Body::Notice { text, note, .. } => format!("{note} Hub: {}", tools::cut(text, 4000)),
         Body::Ai { reply, .. } => {
             let calls = reply
                 .calls()

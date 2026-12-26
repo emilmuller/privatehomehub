@@ -159,6 +159,8 @@ pub struct Setup {
     pub atlas: Atlas,
     /// Whether an account has a mailbox on the hub.
     pub has_mail: HasMail,
+    /// Hears of an account whose owner has chosen how much the AI does by itself, in everything or somewhere.
+    pub on_levels: OnLevels,
     /// The devices that an account is signed in on.
     pub devices: Devices,
     /// Everybody whom the home knows, and who looks after whom.
@@ -187,6 +189,8 @@ pub struct Setup {
 const FAMILY: Uuid = Uuid::from_bytes(*b"the family's hub");
 
 pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
+
+pub type OnLevels = Box<dyn Fn(Uuid) + Send + Sync>;
 
 pub type Devices = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Vec<Device>>> + Send + Sync>;
 
@@ -223,6 +227,8 @@ pub struct Shared {
     ties: hub_calendar::Ties,
     files: Files,
     has_mail: HasMail,
+    /// Hears when somebody has chosen how much the AI does by itself.
+    on_levels: OnLevels,
     devices: Devices,
     people: People,
     atlas: Atlas,
@@ -454,6 +460,7 @@ impl Agents {
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
+            on_levels: setup.on_levels,
             devices: setup.devices,
             people: setup.people,
             plugins: setup.plugins,

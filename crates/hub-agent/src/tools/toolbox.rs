@@ -114,6 +114,13 @@ const GROUPS: &[Group] = &[
         kinds: &["event"],
     },
     Group {
+        name: "to_dos",
+        about: "their lists on the page To-do, such as chores and shopping: add, assign, change and tick off",
+        tools: &[of(deeds::TO_DOS)],
+        guides: &[],
+        kinds: &["to_dos"],
+    },
+    Group {
         name: "calendars",
         about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there already",
         tools: &[of(deeds::CALENDARS)],

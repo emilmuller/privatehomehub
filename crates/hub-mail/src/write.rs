@@ -10,8 +10,7 @@ use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
     calendar::{EventDetails, When},
     mail::{
-        Author, Begins, Did, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, MailAccess, NewDraft, Party,
-        SendDraft, Wish,
+        Author, Begins, Did, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, NewDraft, Party, SendDraft, Wish,
     },
 };
 use jiff::{SignedDuration, Timestamp, ToSpan, tz::TimeZone};
@@ -171,7 +170,7 @@ impl Mail {
         let store = self.open(reader).await?;
         let mut all = store.mailboxes().await?;
         // Where the assistant may write comes first for it.
-        all.sort_by_key(|mailbox| reader.is_assistant && mailbox.access() < MailAccess::Organize);
+        all.sort_by_key(|mailbox| reader.is_assistant && !mailbox.assistant);
         let Some(first) = all.into_iter().next() else { return invalid("Connect a mailbox first") };
         let begins_with = match new.begins {
             Some(Begins::Answer(mail) | Begins::AnswerAll(mail) | Begins::PassOn(mail)) => {
@@ -184,7 +183,7 @@ impl Mail {
             (None, Some(mail)) => store.mailbox(mail.mailbox).await?,
             (None, None) => first,
         };
-        self.allow(reader, &store, &[mailbox.id], MailAccess::Organize).await?;
+        self.allow(reader, &store, &[mailbox.id]).await?;
         let mut content = DraftContent::new(mailbox.id);
         let (mut answers, mut passes_on, mut files) = (None, None, vec![]);
         if let (Some(mail), Some(begins)) = (begins_with, new.begins) {
@@ -222,7 +221,7 @@ impl Mail {
         let row = store.draft_row(id).await?;
         let before = row.content();
         store.mailbox(content.mailbox).await?;
-        self.allow(reader, &store, &[before.mailbox, content.mailbox], MailAccess::Organize).await?;
+        self.allow(reader, &store, &[before.mailbox, content.mailbox]).await?;
         if reader.is_assistant {
             // It could put what stands in a private mail into a calendar of the family.
             content.event = before.event;
@@ -243,7 +242,7 @@ impl Mail {
     pub async fn remove_draft(&self, reader: Reader, id: Uuid) -> Result<()> {
         let store = self.open(reader).await?;
         let row = store.draft_row(id).await?;
-        self.allow(reader, &store, &[row.mailbox], MailAccess::Organize).await?;
+        self.allow(reader, &store, &[row.mailbox]).await?;
         store.remove_draft(id).await?;
         self.takes_over(reader.user, &row).await;
         self.drafts_changed(reader.user);
@@ -274,7 +273,7 @@ impl Mail {
     pub async fn attach(&self, reader: Reader, id: Uuid, name: &str, mime: &str, content: &[u8]) -> Result<Draft> {
         let store = self.open(reader).await?;
         let draft = store.draft(id).await?;
-        self.allow(reader, &store, &[draft.content.mailbox], MailAccess::Organize).await?;
+        self.allow(reader, &store, &[draft.content.mailbox]).await?;
         if !matches!(draft.state, DraftState::Writing | DraftState::Failed { .. }) {
             return invalid("This message is already being sent");
         }
@@ -302,7 +301,7 @@ impl Mail {
 
     pub async fn detach(&self, reader: Reader, id: Uuid, index: u32) -> Result<Draft> {
         let store = self.open(reader).await?;
-        self.allow(reader, &store, &[store.draft_row(id).await?.mailbox], MailAccess::Organize).await?;
+        self.allow(reader, &store, &[store.draft_row(id).await?.mailbox]).await?;
         store.remove_draft_file(id, index.into()).await?;
         self.drafts_changed(reader.user);
         self.shown(reader, &store, id).await
@@ -314,7 +313,7 @@ impl Mail {
         let store = self.open(reader).await?;
         let row = store.draft_row(id).await?;
         let content = row.content();
-        self.allow(reader, &store, &[content.mailbox], MailAccess::Send).await?;
+        self.allow(reader, &store, &[content.mailbox]).await?;
         let everybody: Vec<_> = content.to.iter().chain(&content.cc).chain(&content.bcc).collect();
         if everybody.is_empty() {
             return invalid("Add a recipient");
@@ -701,9 +700,9 @@ impl Mail {
         let store = self.open(reader).await?;
         let row = store.draft_row(id).await?;
         let mailbox = store.mailbox(row.mailbox).await?;
-        self.allow(reader, &store, &[mailbox.id], MailAccess::Organize).await?;
+        self.allow(reader, &store, &[mailbox.id]).await?;
         // Whoever presses the button, the AI reads what it answers, and that can be from another mailbox.
-        mailbox.allow(MailAccess::Read)?;
+        mailbox.allow()?;
         let store = store.for_the_assistant().await?;
         let mut content = row.content();
         let zone = self.zone().await;

@@ -7,6 +7,7 @@ use axum::{
     routing::get,
 };
 use hub_accounts::Connections;
+use hub_add_ons::AddOns;
 use hub_agent::Agents;
 use hub_apps::Apps;
 use hub_atlas::Atlas;
@@ -34,6 +35,7 @@ use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{
     HubInfo, HubKey, HubLink, Me, POSTS, TALK,
+    add_ons::ADD_ONS,
     chats::{CALLS, CHATS},
     homes::{ALBUMS, CALENDARS, FILES, Feature, PEOPLE, SCREENS, Software},
     meet::GUESTS,
@@ -77,6 +79,7 @@ pub struct App {
     pub contacts: Contacts,
     pub facts: Facts,
     pub features: Features,
+    pub add_ons: AddOns,
     pub history: History,
     pub screens: Screens,
     pub agents: Agents,
@@ -192,6 +195,7 @@ pub fn router(app: &App) -> Router {
     let small_requests = own
         .merge(hub_contacts::router(gate.clone(), app.contacts.clone()))
         .merge(hub_features::router(gate.clone(), app.features.clone()))
+        .merge(hub_add_ons::router(gate.clone(), app.add_ons.clone()))
         .merge(hub_facts::router(gate.clone(), app.facts.clone()))
         .merge(hub_changes::router(gate.clone(), app.history.clone()))
         .merge(hub_weather::router(
@@ -267,6 +271,7 @@ pub fn between_homes(app: &App) -> (Router, hub_homes::About) {
         (vec![POSTS], hub_posts::between_homes(app.posts.clone(), homes.clone())),
         (vec![CALENDARS], hub_calendar::between_homes(app.calendars.clone(), homes.clone())),
         (vec![SCREENS], hub_screens::between_homes(homes.clone(), app.screens.clone())),
+        (vec![ADD_ONS], hub_add_ons::between_homes(app.add_ons.clone(), homes.clone())),
     ];
     let (mut routes, mut features) = (Router::new(), Vec::new());
     for (names, its) in known {

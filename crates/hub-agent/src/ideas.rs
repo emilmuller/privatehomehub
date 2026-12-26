@@ -14,8 +14,8 @@ use hub_notice::{Answer as Noticed, Asked, Lookout, Reaction};
 use hub_protocol::{
     access::Saved,
     ai::{
-        AiEvent, Answer, Autonomy, AutonomySettings, HouseholdAutonomy, Idea, IdeaOutcome, Ideas, NOT_NOW, Report,
-        Suggestion, Undone,
+        AiEvent, Answer, Autonomy, AutonomySettings, ChooseLevel, HouseholdAutonomy, Idea, IdeaOutcome, Ideas, NOT_NOW,
+        Report, Suggestion, Undone,
     },
     notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
@@ -443,7 +443,8 @@ fn has_earned_more(account: &Account, latest: &[Row]) -> bool {
     let (wanted, of) = EARNED;
     let answered = latest.iter().filter(|row| !row.title.is_empty()).filter_map(Row::outcome);
     let is_welcome = |outcome: IdeaOutcome| outcome == IdeaOutcome::Wanted;
-    account.autonomy() == Autonomy::Suggests && answered.take(of).filter(|one| is_welcome(*one)).count() >= wanted
+    account.chosen_autonomy().level == Autonomy::Suggests
+        && answered.take(of).filter(|one| is_welcome(*one)).count() >= wanted
 }
 
 /// What this person sees: what is about their own things, and what is about the household.
@@ -482,15 +483,22 @@ pub async fn look_around(account: &Arc<Account>) -> anyhow::Result<bool> {
 }
 
 pub async fn choose(account: &Account, settings: &AutonomySettings) -> sqlx::Result<()> {
-    account.choose_autonomy(settings).await?;
-    account.emit(AiEvent::IdeasChanged);
-    Ok(())
+    account.choose_autonomy(settings).await
+}
+
+/// The same for one area or mailbox.
+pub async fn choose_level(account: &Account, ChooseLevel { topic, level }: ChooseLevel) -> sqlx::Result<()> {
+    let mut settings = account.chosen_autonomy();
+    settings.choose(topic, level);
+    account.choose_autonomy(&settings).await
 }
 
 /// The owner decides for everyone.
 pub fn choose_for_the_household(hub: &Shared, household: HouseholdAutonomy) -> Result<(), String> {
     hub.settings.set_household(household)?;
     hub.post.emit_to_everyone(&AiEvent::IdeasChanged);
+    // The most that people can choose may be another one now.
+    hub.post.people().iter().for_each(|account| account.levels_changed());
     Ok(())
 }
 
