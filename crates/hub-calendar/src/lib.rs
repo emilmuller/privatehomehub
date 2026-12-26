@@ -278,9 +278,9 @@ impl Calendars {
         (providers, ties): (Providers, Ties),
         accounts: Accounts,
         live: Live,
+        journal: Journal,
     ) -> Self {
         let (undos, worker) = Default::default();
-        let journal = Journal::new(family.clone(), private.clone());
         Self { family, private, homes, internet, providers, ties, undos, accounts, live, journal, worker }
     }
 

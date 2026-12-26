@@ -97,7 +97,9 @@ impl App {
         let door = Door::new(&config.apps_addresses, ground.apps_address)?;
         let era = hub_backup::era(data)?;
         let homes = ground.homes(about.listen.port()).await?;
-        let index = Index::new(data.join("index"));
+        // What earlier versions kept outside of PostgreSQL to search in.
+        let _ = tokio::fs::remove_dir_all(data.join("index")).await;
+        let index = Index::new();
         let ties = Ties::open(databases.contacts.clone()).await?;
         let contacts = Contacts::new(databases.home.clone(), databases.private_homes.clone(), ties);
         let files = ground.files(&era, &homes, &contacts, &index).await?;
@@ -131,6 +133,7 @@ impl App {
             homes.clone(),
             live.clone(),
             libraries.clone(),
+            journal.clone(),
         );
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
@@ -167,6 +170,7 @@ impl App {
             databases: databases.accounts.clone(),
             private_homes: databases.private_homes.clone(),
             live: live.clone(),
+            journal: journal.clone(),
             only_public_web: only_public,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
@@ -261,6 +265,7 @@ impl App {
             (calendar_providers, contacts.ties().clone()),
             accounts.clone(),
             live.clone(),
+            journal.clone(),
         );
         let papers = Papers::new(
             databases.home.clone(),
@@ -500,6 +505,7 @@ impl Ground<'_> {
             },
             index.clone(),
             self.live.clone(),
+            self.journal.clone(),
             era.id,
         );
         Ok(files.await?)

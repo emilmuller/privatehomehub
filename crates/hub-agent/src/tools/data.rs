@@ -31,6 +31,7 @@ use crate::{
     account::Space,
     backs::Back,
     context,
+    notes::{self, Used},
     previews::{Planned, consequences},
     secrecy::Secrecy,
 };
@@ -91,8 +92,23 @@ impl Job for DescribeData {
             None => context::map(tables, MOST_OF_A_SHAPE),
         };
         // Names and comments can say as much as the data itself.
-        Ok(Output::new(text, database))
+        let output = Output::new(text, database);
+        let Some(names) = wanted else { return Ok(output) };
+        let notes = notes::all_about(work, Used::Tables(database, &names.join(" "))).await?;
+        Ok(match notes {
+            Some(notes) => notes.before(work, output),
+            None => output,
+        })
     }
+}
+
+/// The tables that people and the AI made, by name.
+pub async fn tables(space: &Space) -> Result<BTreeSet<String>, Trouble> {
+    const TABLES: &str = "select relname::text from pg_class
+        where relnamespace = 'public'::regnamespace and relkind in ('r', 'v', 'm', 'p')
+            and relname not in ('pages', 'screens', 'customizations') and relname !~ '_migrations$'";
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, "UTC").await?;
+    Ok(sqlx::query_scalar(TABLES).fetch_all(&mut *connection).await?.into_iter().collect())
 }
 
 /// Every table with its columns, rules and comments, straight from the database, so it cannot be out of date.
@@ -143,7 +159,11 @@ impl Job for Query {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let Spot::There(database) = input.database.find(&work.account).await? else { return Ok(NOTHING_YET.into()) };
         let text = look(&work.account.space(database).await?, &input.sql, &work.account.time_zone().await?).await?;
-        Ok(Output::new(text, database))
+        let output = Output::new(text, database);
+        Ok(match notes::about(work, Used::Tables(database, &input.sql)).await? {
+            Some(notes) => notes.before(work, output),
+            None => output,
+        })
     }
 }
 
@@ -240,7 +260,11 @@ impl Job for ChangeData {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        change_of(work, input).await?.permission(work).await
+        let change = change_of(work, input).await?;
+        if let Spot::There(database) = change.spot {
+            notes::before_a_change(work, Used::Tables(database, &input.statements.join("\n"))).await?;
+        }
+        change.permission(work).await
     }
 
     async fn preview(work: &Work, input: &Self::Input) -> Result<Option<Shown>, Failure> {
@@ -248,7 +272,20 @@ impl Job for ChangeData {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        change_of(work, &input).await?.run(work).await
+        let change = change_of(work, &input).await?;
+        let (spot, sql, is_made) = (change.spot.clone(), input.statements.join("\n"), change.mode == Mode::Now);
+        let mut output = change.run(work).await?;
+        let Spot::There(database) = spot else { return Ok(output) };
+        // Only another shape can leave a page behind.
+        if is_made && input.statements.iter().any(|statement| !undo::can_undo(statement)) {
+            if let Some(line) = notes::left_behind(work, database).await? {
+                output.text += &format!("\n{line}");
+            }
+        }
+        Ok(match notes::about(work, Used::Tables(database, &sql)).await? {
+            Some(notes) => notes.before(work, output),
+            None => output,
+        })
     }
 }
 

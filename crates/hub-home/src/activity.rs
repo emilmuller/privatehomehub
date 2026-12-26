@@ -21,6 +21,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Connection, FromRow, PgConnection, types::Json};
+use tokio::time::timeout;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 use crate::{Doer, Home, PartOf, Preview, PrivateHomes, Result};
@@ -30,6 +32,8 @@ const MOST: usize = 40;
 const MOST_DEEDS: usize = 400;
 /// What [`Journal::add`] hears within this time is written down together.
 const TOGETHER: Duration = Duration::from_secs(10);
+/// How long the hub waits for it when it stops. By then a database that does not answer never will.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 const TABLES: &str = "
     create table if not exists hub.activity (
@@ -315,43 +319,68 @@ impl From<KeptRow> for Kept {
     }
 }
 
-/// Where every part of the hub writes down what it does. Cheap to clone.
+/// Where every part of the hub writes down what it does. There is one, so that nothing is lost when the hub stops. Cheap
+/// to clone.
 #[derive(Clone)]
 pub struct Journal {
     family: Home,
     private: PrivateHomes,
     /// What waits to be written down, by whom it is for and its key.
     waiting: Arc<Mutex<HashMap<(Option<Uuid>, String), Entry>>>,
+    /// Everything that is being written down, or waits for it.
+    tasks: TaskTracker,
+    stopping: CancellationToken,
 }
 
 impl Journal {
     pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private, waiting: Arc::default() }
+        let (waiting, tasks, stopping) = Default::default();
+        Self { family, private, waiting, tasks, stopping }
     }
 
     /// Writes down what happened. `owner` is the account or the group that it is about, and nobody else sees it. `None` is
     /// for everyone at home. A problem with this is no reason not to go on, so nobody hears of it.
     pub async fn write(&self, owner: Option<Uuid>, entry: Entry) {
         let (family, private) = (self.family.clone(), self.private.clone());
-        // It happened, whatever the one who writes it is trying out.
-        let written = Doer::nobody(Preview::none(async move {
+        self.keep(async move {
             let day = family.today().await?;
             match owner {
                 None => family.write_activity(&entry, day).await,
                 Some(owner) => private.open(owner).await?.home.write_activity(&entry, day).await,
             }
-        }));
-        said(written.await);
+        })
+        .await;
     }
 
     /// The same for whoever has the database that it is about, and not its owner.
     pub async fn write_into(&self, home: &Home, entry: Entry) {
         let (family, home) = (self.family.clone(), home.clone());
-        let written = Doer::nobody(Preview::none(async move {
+        self.keep(async move {
             let day = family.today().await?;
             home.write_activity(&entry, day).await
-        }));
-        said(written.await);
+        })
+        .await;
+    }
+
+    /// In a task of its own, because it happened, whatever the one who writes it is trying out, and also if that one is
+    /// stopped before it is written down.
+    async fn keep(&self, written: impl Future<Output = Result<()>> + Send + 'static) {
+        let task = self.tasks.spawn(async move {
+            if let Err(error) = written.await {
+                tracing::error!("What happened could not be written down: {error}");
+            }
+        });
+        // It only fails if it panics, and that is in the log.
+        let _ = task.await;
+    }
+
+    /// Writes down what still waits for it. Call it when the hub stops, before the databases close.
+    pub async fn finish(&self) {
+        self.stopping.cancel();
+        self.tasks.close();
+        if timeout(PATIENCE, self.tasks.wait()).await.is_err() {
+            tracing::error!("The hub stops before everything that happened is written down");
+        }
     }
 
     /// The same for what happens many times in a row, such as looking at each of a thousand new photos. It becomes a single
@@ -371,8 +400,8 @@ impl Journal {
             }
         }
         let this = self.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(TOGETHER).await;
+        self.tasks.spawn(async move {
+            let _ = timeout(TOGETHER, this.stopping.cancelled()).await;
             let entry = this.waiting.lock().remove(&key);
             if let Some(entry) = entry {
                 this.write(owner, entry).await;
@@ -654,12 +683,6 @@ fn began(request: &ModelRequest) -> Timestamp {
 fn made_at(id: Uuid) -> Option<Timestamp> {
     let (seconds, nanoseconds) = id.get_timestamp()?.to_unix();
     Timestamp::new(seconds.try_into().ok()?, nanoseconds.try_into().ok()?).ok()
-}
-
-fn said(written: Result<()>) {
-    if let Err(error) = written {
-        tracing::error!("What happened could not be written down: {error}");
-    }
 }
 
 /// Lets the apps know.

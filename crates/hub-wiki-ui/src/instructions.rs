@@ -67,7 +67,12 @@ impl Instructions {
         Self::of(applies_to.into_iter().collect(), vec![Audience::Private], window, cx)
     }
 
-    fn of(applies_to: Vec<AppliesTo>, whose: Vec<Audience>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn of(
+        applies_to: Vec<AppliesTo>,
+        whose: Vec<Audience>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let new = cx.new(|cx| InputState::new(window, cx).placeholder("Add an instruction"));
         let typing = cx.subscribe_in(&new, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => this.add(window, cx),
@@ -330,32 +335,27 @@ impl AllInstructions {
         new
     }
 
-    /// Pages that say how to do something, which the assistant reads when it does that.
-    fn skills(&self, cards: &[WikiCard], cx: &mut Context<Self>) -> AnyElement {
-        let skills = cards.iter().filter(|card| card.applies_to == Some(AppliesTo::WhenItFits));
-        let rows: Vec<AnyElement> = skills
+    /// Pages that the assistant reads when it does something. Nothing if there are none.
+    fn read_when_needed(
+        &self,
+        id: &'static str,
+        cards: &[WikiCard],
+        is_wanted: impl Fn(&AppliesTo) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let wanted = cards.iter().filter(|card| card.applies_to.as_ref().is_some_and(&is_wanted));
+        let rows: Vec<AnyElement> = wanted
             .enumerate()
             .map(|(at, card)| {
-                let (of, id) = (card.of, card.id);
-                let open = Button::new(("open-skill", at), "Open")
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, id))));
-                row(
-                    sign(card, px(20.), cx),
-                    card.name.clone(),
-                    card.about.clone(),
-                    vec![open.into_any_element()],
-                    at == 0,
-                    cx,
-                )
-                .into_any_element()
+                let (of, page) = (card.of, card.id);
+                let open = Button::new((id, at), "Open")
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, page))));
+                let about = if card.about.is_empty() { seen_by(of, cx) } else { card.about.clone().into() };
+                row(sign(card, px(20.), cx), card.name.clone(), about, vec![open.into_any_element()], at == 0, cx)
+                    .into_any_element()
             })
             .collect();
-        if rows.is_empty() {
-            let style = cx.style();
-            let nothing = div().px(CARD_EDGE).py(px(12.)).text_note(&style).child("No skills yet");
-            return Card::new().flush().child(nothing).into_any_element();
-        }
-        Card::new().flush().children(rows).into_any_element()
+        (!rows.is_empty()).then(|| Card::new().flush().children(rows).into_any_element())
     }
 }
 
@@ -369,11 +369,18 @@ impl Render for AllInstructions {
             parts.push(section(topic.name, "", cx).child(about));
         }
         let cards = self.pages.read(cx).cards().to_vec();
-        let skills = self.skills(&cards, cx);
-        parts.push(
-            section("Skills", "How your assistant does something. It reads a skill when it needs it.", cx)
-                .child(skills),
-        );
+        let is_skill = |about: &AppliesTo| *about == AppliesTo::WhenItFits;
+        let skills = self.read_when_needed("open-skill", &cards, is_skill, cx).unwrap_or_else(|| {
+            let nothing = div().px(CARD_EDGE).py(px(12.)).text_note(&cx.style()).child("No skills yet");
+            Card::new().flush().child(nothing).into_any_element()
+        });
+        let about = "How your assistant does something. It reads a skill when it needs it.";
+        parts.push(section("Skills", about, cx).child(skills));
+        let is_used = |about: &AppliesTo| matches!(about, AppliesTo::Topic(topic) if topic.is_used());
+        if let Some(used) = self.read_when_needed("open-used", &cards, is_used, cx) {
+            let about = "How to use them. Your assistant adds what it learns.";
+            parts.push(section("Websites and tables", about, cx).child(used));
+        }
         let about = "What you want your assistant to do, and how. You can also tell it in a chat.";
         let content = div()
             .id("wiki-instructions")

@@ -247,11 +247,11 @@ async fn keeps_for_themselves(who: &Somebody, word: &str, mail: &PretendMail) {
     who.does("POST", "/customizations", page).await;
 }
 
-/// A model that does what somebody writes, such as `call save_skill {…}`.
+/// A model that does what somebody writes, such as `call write_page {…}`.
 fn obeys(last: &str) -> &'static str {
     let last: Value = serde_json::from_str(last).unwrap_or_default();
     let parts = last.as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
-    let call = parts.chain(last.as_str()).flat_map(str::lines).find(|line| line.starts_with("call save_"));
+    let call = parts.chain(last.as_str()).flat_map(str::lines).find(|line| line.starts_with("call "));
     call.map_or("Done.", |call| call.to_owned().leak())
 }
 
@@ -273,18 +273,19 @@ async fn has_things_made(hub: &TestHub, who: &Somebody, word: &str) {
     );
     let page = json!({ "name": format!("Screen {word}"), "place": "private", "icon": "book", "about": "A list", "code": code, "why": format!("For {word}") });
     let skill = json!({
-        "name": format!("Skill {word}"), "about": format!("How to do {word}"), "text": format!("Do {word} twice."),
-        "shared": false, "why": "It helps",
+        "name": format!("Skill {word}"), "folder": "Skills", "about": { "text": format!("How to do {word}") },
+        "how_to": format!("Do {word} twice."), "why": "It helps",
     });
     let answer = app.tool("change_data", made).await;
     assert!(!answer.contains(r#""isError":true"#), "{answer}");
-    for (tool, input, all) in [("save_screen", page, "/screens"), ("save_skill", skill, "/ai/skills")] {
+    for (tool, input, all) in [("save_screen", page, "/screens"), ("write_page", skill, "/wiki")] {
+        let name = input["name"].as_str().unwrap().to_lowercase();
         let chat = id(&who.does("POST", "/ai/conversations", json!({ "title": format!("Make {word}") })).await);
         let words = json!({ "content": [{ "type": "text", "text": format!("call {tool} {input}") }] });
         who.does("POST", &format!("/ai/conversations/{chat}/messages"), words).await;
         let look = async |path: &str| String::from_utf8_lossy(&who.ask("GET", path, None).await.unwrap()).into_owned();
         for wait in 0.. {
-            if says(&look(all).await, word) {
+            if says(&look(all).await, &name) {
                 break;
             }
             assert!(wait < 200, "{tool} made nothing: {}", look(&format!("/ai/conversations/{chat}")).await);
@@ -357,7 +358,8 @@ fn queries(who: &Somebody, child: &str) -> Vec<String> {
     let all = |space: &str, word: &str| {
         format!(
             "space={space}&of={space}&time_zone={ZONE}&today={today}&person={child}&text={word}&q={word}&words={word}\
-             &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example&apart=1&beginning={word}"
+             &search={word}&south=-90&north=90&west=-180&east=180&latitude=59.9&longitude=10.7&is_check=true&applies_to=everything&address={word}@friends.example&apart=1&beginning={word}\
+             &name=list_{word}"
         )
     };
     let words = who.words.iter().copied().chain(["a"]);
@@ -383,7 +385,6 @@ fn questions(who: &Somebody) -> Vec<(&'static str, Value)> {
         ("/mail/threads/find", json!({})),
         ("/calendar/agenda", json!({ "from": from, "to": to, "time_zone": ZONE })),
         ("/search", json!({ "text": "", "most": 100 })),
-        ("/ai/skills/history", json!({ "name": "any", "shared": true })),
     ];
     for word in who.words.iter().copied().chain(["diary", "letter", "appointment"]) {
         all.push(("/search", json!({ "text": word, "most": 100, "is_long": true })));
@@ -699,6 +700,12 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ),
     ("POST", "/wiki/{of}/sources", &["files"], r#"{"thing":{"source":"files","id":"$id"}}"#),
     ("POST", "/wiki/{of}/sources", &["mail/threads"], r#"{"thing":{"source":"mail","id":"$id"}}"#),
+    (
+        "POST",
+        "/wiki/{of}/table?name=entities",
+        &["calendar/events", "contacts"],
+        r#"{"change":"remove","key":["$id"]}"#,
+    ),
     ("POST", "/mail/drafts", &["mail/threads"], r#"{"begins":{"answer":"$id"}}"#),
     ("POST", "/mail/drafts", &["mail/threads"], r#"{"begins":{"pass_on":"$id"}}"#),
     ("POST", "/mail/drafts", &["mail/mailboxes"], r#"{"mailbox":"$id"}"#),
@@ -1437,10 +1444,6 @@ const WITHOUT_IDS: &[&str] = &[
     "/search/models",
     "/search/models/offers",
     "/sources",
-    // Skills have names, and everybody has their own.
-    "/ai/skills/go-back",
-    "/ai/skills/history",
-    "/ai/skills/remove",
     // Text and files that come along with the request.
     "/ai/conversations/bring",
     "/ai/schedules",

@@ -291,7 +291,6 @@ impl Store {
     /// Gets a database ready. Cheap after the first time, so it is done for every request: going back to an old
     /// restore point can take the tables away while the hub runs.
     pub async fn open(home: Home, audience: Audience) -> Result<Self> {
-        home.brings(&["offered_calendars"]);
         let store = Self { home, audience };
         Preview::none(async {
             if let Some(missing) = TABLES.missing(&store.home).await? {

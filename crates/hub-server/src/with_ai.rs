@@ -8,10 +8,10 @@ use hub_protocol::{
     Audience,
     ai::{Absence, Autonomy},
     notices::{Thing, ThingKind},
-    wiki::Topic,
+    wiki::{Topic, WikiSuggestion},
 };
 use hub_vault::Vault;
-use hub_wiki::Wikis;
+use hub_wiki::{Ask, Wikis};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -82,6 +82,9 @@ pub fn person(vault: Vault) -> Box<hub_mail::AskPerson> {
     })
 }
 
+/// Of an address that the hub puts into a sentence.
+const LONGEST_ADDRESS: usize = 100;
+
 /// Lets the AI handle new mail, where people have turned that on.
 pub struct MailHandler {
     pub agents: Agents,
@@ -137,6 +140,27 @@ impl hub_mail::Handler for MailHandler {
         Box::pin(async move {
             let (user, person) = self.owner(user).await?;
             self.agents.marked(user, person, &mails, is_read).await
+        })
+    }
+
+    fn wants_unread(&self, user: Uuid, mailbox: Uuid, address: String) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            // Whoever sends mail chooses the address, and a real one has no room for more than that.
+            let is_plain = |c: char| c.is_alphanumeric() || ".-_+@".contains(c);
+            if address.len() > LONGEST_ADDRESS || !address.chars().all(is_plain) {
+                return Ok(());
+            }
+            let (user, person) = self.owner(user).await?;
+            let question = format!(
+                "You marked several emails from {address} as unread again. Do you want the assistant to leave them unread?"
+            );
+            let instruction = WikiSuggestion {
+                applies_to: Topic::mail_account(mailbox).into(),
+                text: format!("Leave emails from {address} unread."),
+            };
+            let ask = Ask { question, instruction: Some(instruction), private: true, ..Ask::default() };
+            self.wikis.of(Audience::Private, user, person).await?.ask(&ask).await?;
+            Ok(())
         })
     }
 

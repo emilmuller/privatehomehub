@@ -26,7 +26,7 @@ const WORK: &str = "restoring";
 /// Lies in the work folder once everything is there.
 const COMPLETE: &str = "complete";
 /// What a hub makes for itself and what does not go with the databases of another one.
-const OF_THIS_HUB: &[&str] = &["files", "uploads", "cache", "index", "ai-chats", "weather", "backup", "setup-link.txt"];
+const OF_THIS_HUB: &[&str] = &["files", "uploads", "cache", "ai-chats", "weather", "backup", "setup-link.txt"];
 
 /// Gathers the hub of a backup next to the one in `data`. Until [`finish`], nothing changes for that one.
 ///

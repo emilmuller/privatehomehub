@@ -62,7 +62,7 @@ pub(crate) fn join(key: &str, window: &mut Window, cx: &mut App) {
     }
     let Some(whole) = thing(key, cx) else { return };
     let Sign::Icon(icon) = whole.sign else { return };
-    let (path, command) = match (icon_path(icon), std::env::current_exe()) {
+    let (path, command) = match (icon_path(icon), hub_ui::program()) {
         (Ok(path), Ok(program)) => (path, format!("\"{}\" {OPEN} {key}", program.display())),
         (Err(error), _) | (_, Err(error)) => {
             return tracing::warn!(%error, "a window has no place of its own on the taskbar");

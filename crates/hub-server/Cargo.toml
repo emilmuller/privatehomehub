@@ -69,6 +69,7 @@ hub-screens.workspace = true
 hub-service.workspace = true
 hub-skills.workspace = true
 hub-sources.workspace = true
+hub-tables.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true
 hub-weather.workspace = true

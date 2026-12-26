@@ -66,6 +66,8 @@ pub struct Welcome {
     trouble: Option<Trouble>,
     /// How often a code was wrong.
     wrong: usize,
+    /// The passkey of whoever is coming in was refused, so they may pick another one.
+    is_passkey_refused: bool,
     strength: Option<Strength>,
     shows_details: bool,
     shows_help: bool,
@@ -229,6 +231,7 @@ impl Welcome {
             busy: false,
             trouble: None,
             wrong: 0,
+            is_passkey_refused: false,
             strength: None,
             shows_details: false,
             shows_help: false,
@@ -426,12 +429,16 @@ impl Welcome {
             Step::NewCode { choose, .. } => choose.focus_handle(cx).focus(window, cx),
             _ => {}
         }
-        // The first thing that still has to be filled in.
+        self.focus_next(window, cx);
+        cx.notify();
+    }
+
+    /// To the first thing that still has to be filled in.
+    fn focus_next(&self, window: &mut Window, cx: &mut Context<Self>) {
         let asks = self.asks();
         if let Some(ask) = asks.iter().find(|ask| self.form.is_empty(**ask, cx)).or(asks.first()) {
             self.form.focus(*ask, window, cx);
         }
-        cx.notify();
     }
 
     fn show_sign_in(&mut self, hub: Hub, window: &mut Window, cx: &mut Context<Self>) {
@@ -440,6 +447,7 @@ impl Welcome {
         let who = self.who.take().filter(|known| known.person.hub.key == hub.key());
         self.form.set(Ask::Username, "", window, cx);
         let is_expected = std::mem::take(&mut self.is_expected);
+        self.is_passkey_refused = false;
         match who {
             Some(who) if who.has_code() => self.go_to(Step::Code { hub, who }, window, cx),
             Some(who) if who.person.way_in == WayIn::Passkey && passkeys::are_possible() => {
@@ -836,11 +844,9 @@ impl Welcome {
     /// The system asks for the passkey of whoever this page is for. Where that is nobody in particular, or their own did
     /// not work, they pick one, and that says who they are.
     fn submit_passkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (hub, who) = match &self.step {
-            Step::Passkey { hub, who } => (hub.clone(), who.person.id),
-            Step::SignIn { hub, .. } => (hub.clone(), None),
-            _ => return,
-        };
+        let (Step::Passkey { hub, .. } | Step::SignIn { hub, .. }) = &self.step else { return };
+        let hub = hub.clone();
+        let who = self.who.as_ref().filter(|_| !self.is_passkey_refused).and_then(|who| who.person.id);
         let Some(keeper) = passkeys::keeper(window).filter(|_| !self.busy) else { return };
         self.trouble = None;
         let of_hub = |known: &&Known| known.person.hub.key == hub.key();
@@ -900,13 +906,17 @@ impl Welcome {
                 self.complain(Ask::Password, words, window, cx);
             }
             (error, _) if passkeys::is_cancelled(error) => {}
-            // It was removed, so nothing should ask for it again.
-            (Error::NoPasskey, Step::Passkey { who, .. }) => {
-                if let Some(known) = self.people.iter_mut().find(|known| known.person.is_same(&who.person)) {
-                    known.saved = known.saved.take().map(SavedSession::without_passkey);
+            (Error::NoPasskey | Error::NoPasskeyHere, _) => {
+                if matches!(error, Error::NoPasskey) {
+                    self.forget_passkey();
                 }
                 self.use_password(window, cx);
-                self.complain(Ask::Password, words, window, cx);
+                // With the password they are in, and get to make a passkey that works here.
+                if self.way_in == WayIn::Password {
+                    self.way_in = WayIn::Passkey;
+                }
+                self.focus_next(window, cx);
+                self.trouble = Some(words.into());
             }
             (Error::WrongPassword, _) => {
                 self.form.set(Ask::Password, "", window, cx);
@@ -926,6 +936,16 @@ impl Welcome {
                 self.complain(Ask::Place, words, window, cx);
             }
             _ => self.trouble = Some(words.into()),
+        }
+    }
+
+    /// It was removed or is not theirs, so nothing should ask for it again.
+    fn forget_passkey(&mut self) {
+        self.is_passkey_refused = true;
+        if let Some(who) = &self.who
+            && let Some(known) = self.people.iter_mut().find(|known| known.person.is_same(&who.person))
+        {
+            known.saved = known.saved.take().map(SavedSession::without_passkey);
         }
     }
 

@@ -72,10 +72,19 @@ impl Parcels {
 }
 
 impl Account {
-    /// Puts a file into a folder on a computer. Returns what it is called there.
-    pub async fn bring(&self, computer: &Computer, name: &str, size: u64, load: Load) -> Result<String, NotDone> {
+    /// Puts a file into a folder on a computer, or into one below that, such as `Weekly menu/scripts`. Returns the way to it
+    /// from there.
+    pub async fn bring(
+        &self,
+        computer: &Computer,
+        within: &str,
+        name: &str,
+        size: u64,
+        load: Load,
+    ) -> Result<String, NotDone> {
         let parcel = self.computers.parcels.pack(computer.device_id, size, load);
-        let ask = Ask::Fetch { folder: computer.folder.clone(), name: name.into(), parcel: parcel.1 };
+        let ask =
+            Ask::Fetch { folder: computer.folder.clone(), within: within.into(), name: name.into(), parcel: parcel.1 };
         Ok(understood(self.ask_computer(computer.device_id, ask).await?)?)
     }
 

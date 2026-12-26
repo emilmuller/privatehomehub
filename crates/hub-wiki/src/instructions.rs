@@ -8,7 +8,8 @@
 //!   somebody's own wiki, that is only this person. A letter, a file, a web page and a guest cannot be a source, whoever
 //!   asks for it. That is looked at when a line is written, and once more when the AI gets it.
 //! - **The AI notes what it finds out about its work.** Such a line has no source, and the AI hears apart from the rest that
-//!   nobody has asked for it. Pages about a [topic](Topic) have no such lines.
+//!   nobody has asked for it. Pages about somebody's mail and projects have no such lines, see
+//!   [`AppliesTo::is_only_by_people`].
 
 use futures::future::{BoxFuture, join_all};
 use hub_index::Audience;
@@ -42,6 +43,7 @@ pub trait Topics: Send + Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Told {
     pub card: WikiCard,
+    pub version: u32,
     /// What people want.
     pub asked: String,
     /// What the AI found out itself.
@@ -100,6 +102,14 @@ impl Wiki {
         self.page(row.id, None, sight).await
     }
 
+    /// Everything of this part that there is a page about, such as all websites that the AI knows its way around.
+    pub async fn topics_with_a_page(&self, part: &Topic) -> Result<Vec<Topic>> {
+        let query = "select distinct applies_to from pages where gone_at is null and starts_with(applies_to, $1)";
+        let words: Vec<String> =
+            sqlx::query_scalar(query).bind(format!("{}/", part.part)).fetch_all(&self.pool).await?;
+        Ok(words.into_iter().filter_map(|word| Topic::try_from(word).ok()).collect())
+    }
+
     fn told(&self, row: &PageRow, seen: &Seen) -> Told {
         let lines = seen.lines.iter().filter(|line| line.page == row.id);
         let about = lines.clone().find(|line| line.about).map(|line| line.text.clone()).unwrap_or_default();
@@ -123,7 +133,12 @@ impl Wiki {
             }
         }
         let in_one_text = |lines: Vec<Line>| in_one_text(&without_empty_headings(lines));
-        Told { card: WikiCard { about, ..self.empty_card(row) }, asked: in_one_text(asked), noted: in_one_text(noted) }
+        Told {
+            card: WikiCard { about, ..self.empty_card(row) },
+            version: row.version as u32,
+            asked: in_one_text(asked),
+            noted: in_one_text(noted),
+        }
     }
 
     /// Whether somebody wants this who can tell the AI what to do. A page can have said what is known before.
@@ -227,6 +242,9 @@ impl Wiki {
     }
 
     async fn name_of(&self, user: Uuid, topic: &Topic) -> Result<String> {
+        if let Some(name) = topic.name() {
+            return Ok(name);
+        }
         let topics = self.all.topics(user, self.person.unwrap_or_default()).await;
         let known = topics.into_iter().find(|known| known.applies_to == AppliesTo::Topic(topic.clone()));
         known.map(|known| known.name).ok_or(WikiError::NotFound)

@@ -101,6 +101,7 @@ pub struct Hub {
     first_jobs: Jobs,
     jobs: Jobs,
     app: App,
+    journal: Journal,
     databases: Databases,
     inside: Arc<Inside>,
     /// Taken down when the hub stops.
@@ -173,7 +174,6 @@ impl Hub {
         // Up to here nobody has used this hub, and none of its own work has begun. So this is the last moment at which
         // nothing would be lost if the version before had to come back.
         prove(&data, programs, &inside, &databases, &journal).await?;
-        app.index.take_away_others(&audiences).await;
         app.open_to_homes(config);
         app.agents.give_hands(inside.clone());
         app.away.start(router.clone()).await?;
@@ -194,7 +194,7 @@ impl Hub {
                 .inspect_err(|error| tracing::warn!(%error, "apps on this network cannot find the hub by themselves"))
                 .ok()
         };
-        let (first_jobs, jobs) = work::begin(app.clone(), &databases, journal, audiences).await?;
+        let (first_jobs, jobs) = work::begin(app.clone(), &databases, journal.clone(), audiences).await?;
         Ok(Self {
             address,
             apps_address,
@@ -206,6 +206,7 @@ impl Hub {
             first_jobs,
             jobs,
             app,
+            journal,
             databases,
             inside,
             _sign: sign,
@@ -257,6 +258,7 @@ impl Hub {
         self.app.away.stop().await;
         let served = self.server.await?.and(self.outside.await?);
         self.app.wikis.close().await;
+        self.journal.finish().await;
         self.databases.close().await?;
         served.context("the web server stopped with an error")
     }

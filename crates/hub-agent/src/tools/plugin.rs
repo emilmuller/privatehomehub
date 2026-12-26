@@ -13,8 +13,8 @@ use serde_json::{Map, Value};
 
 use super::{
     Failure, Job, Output, Request, Sent, Work, cut,
+    edits::{Edit, edited},
     given::in_words,
-    skill::{Edit, edited},
 };
 use crate::{
     account::{Account, WorksFor},

@@ -361,7 +361,8 @@ impl Agents {
         self.0.books.remove(memory).await?;
         self.0.private_homes.remove(memory).await?;
         self.0.shared.wikis.remove(memory).await?;
-        self.0.shared.index.forget(Audience::Own(memory)).await
+        self.0.shared.index.forget(Audience::Own(memory)).await;
+        Ok(())
     }
 
     /// What went into a step of an answer in this chat and what came out. Whoever calls this has made sure that the

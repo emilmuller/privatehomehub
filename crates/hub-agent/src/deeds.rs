@@ -86,6 +86,10 @@ pub struct Deed {
     pub shorten: Option<fn(Value) -> Value>,
     /// It changes nothing that anybody would want to undo, so the AI may also do it without being asked.
     pub is_harmless: bool,
+    /// It only adds something if this is true of what it takes. The hub can undo that, whatever is there already stays as
+    /// it is, and nothing comes in from the internet later because of it. So the AI may also do it when nobody asked for
+    /// exactly this, such as because of a mail. Whether others may see it is a question of its own.
+    pub adds: Option<fn(&Map<String, Value>) -> bool>,
 }
 
 const fn deed(
@@ -111,6 +115,7 @@ const fn deed(
         onto: None,
         shorten: None,
         is_harmless,
+        adds: None,
     }
 }
 
@@ -143,9 +148,30 @@ impl Deed {
     const fn harmless(self) -> Self {
         Self { is_harmless: true, ..self }
     }
+
+    const fn adds(self) -> Self {
+        self.adds_if(|_| true)
+    }
+
+    const fn adds_if(self, adds: fn(&Map<String, Value>) -> bool) -> Self {
+        Self { adds: Some(adds), ..self }
+    }
+
+    pub fn only_adds(&self, input: &Map<String, Value>) -> bool {
+        self.adds.is_some_and(|adds| adds(input))
+    }
 }
 
 use Effect::{Final, Looks, Mine, Shared};
+
+/// Whether what is in a new calendar comes from people here or from the hub, and not from an address that somebody else
+/// could have chosen.
+fn is_filled_at_home(calendar: &Map<String, Value>) -> bool {
+    let content = calendar.get("content").filter(|content| !content.is_null());
+    content.is_none_or(|content| {
+        matches!(content["type"].as_str(), Some("events" | "combined" | "special_days" | "holidays"))
+    })
+}
 
 /// The deeds about one thing, which are a tool of their own.
 pub struct Part {
@@ -774,7 +800,8 @@ pub static DEEDS: &[Deed] = &[
          { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
          { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
         "Undo it with calendars.delete.",
-    ),
+    )
+    .adds_if(is_filled_at_home),
     deed(
         "calendars.change",
         "PUT",
@@ -912,7 +939,8 @@ pub static DEEDS: &[Deed] = &[
         "Adds a task that leads back to its source, and shows it there too. Whoever can't open the source doesn't hear of \
          it. Undo it with to_dos.remove.",
     )
-    .tells(Tells::WhoeverSeesIt("/to-dos/lists/{list}")),
+    .tells(Tells::WhoeverSeesIt("/to-dos/lists/{list}"))
+    .adds(),
     deed(
         "to_dos.tick",
         "POST",
@@ -1363,7 +1391,8 @@ pub static DEEDS: &[Deed] = &[
         "{ audience: \"private\" | \"home\" | names of the others, name: \"School\", address?: string, latitude: number, longitude: number, icon?: one emoji }",
         "Gives a place a name. places.find knows where an address is. Undo it with places.remove.",
     )
-    .says_who(),
+    .says_who()
+    .adds(),
     deed(
         "places.change",
         "PUT",
