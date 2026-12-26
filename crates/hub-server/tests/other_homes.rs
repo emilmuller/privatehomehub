@@ -8,6 +8,7 @@ use common::{
     TestHub, family, form,
     model::model,
     people::{Person, look_of, photo, texts},
+    program::OtherHub,
 };
 use hub_client::{
     Hub as FoundHub, Prepared, SentFile, Session, Source,
@@ -28,8 +29,8 @@ async fn sees<T>(session: &Session, what: &str, look: impl Fn(&Homes) -> Option<
 }
 
 /// Somebody who lives alone and can be found by a home that invites them.
-async fn neighbour(username: &str, name: &str, host: &Session, find: Vec<Uuid>) -> (TestHub, Session, Uuid) {
-    let hub = TestHub::start().await;
+async fn neighbour(username: &str, name: &str, host: &Session, find: Vec<Uuid>) -> (OtherHub, Session, Uuid) {
+    let hub = OtherHub::start().await;
     let link = hub.setup_link();
     let form =
         hub_client::SignUp { hub_name: Some(format!("{name}'s place")), ..form(username, name, "horse correct") };
@@ -59,7 +60,7 @@ async fn sends_file(who: &Person, chat: Uuid, text: &str, content: Vec<u8>) {
     let source = Source::Memory { name: "photo.bin".into(), content: content.into() };
     let prepared = Prepared::new(&source).unwrap();
     let file = who.session.attach(chat, source, prepared, |_| ()).await.unwrap();
-    who.chats.say(chat, Content::Text(Text { text: text.into(), answers: None, files: vec![file] })).unwrap();
+    who.chats.say(chat, Content::Text(Text { text: text.into(), files: vec![file], ..Text::default() })).unwrap();
 }
 
 async fn opens_file(who: &Person, chat: Uuid, said: &str) -> Vec<u8> {
@@ -80,7 +81,7 @@ async fn people_of_two_homes_talk() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let emil_person = emil.me().await.unwrap().person.id;
-    let (other, kari, _) = neighbour("kari", "Kari", &emil, vec![emil_person]).await;
+    let (mut other, kari, _) = neighbour("kari", "Kari", &emil, vec![emil_person]).await;
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
     let kari = Person::open(&kari, folder.path()).await;
@@ -161,10 +162,7 @@ async fn people_of_two_homes_talk() {
     assert_eq!(look_of(&anna.session.photo_of_chat(group, &second).await.unwrap()).1, [0, 200, 0]);
 
     // Kari's hub is switched off. What is said waits for it, and Emil sees why nobody answers.
-    let address = other.running.address;
-    let TestHub { mut config, running, folder: other_folder } = other;
-    config.listen = address;
-    running.stop().await.unwrap();
+    other.switch_off().await;
     is_away(&emil.session).await;
     emil.sees("that Kari is away", |view| {
         view.chat(chat)?.members.iter().find(|member| member.reach == Reach::Away).map(drop)
@@ -175,15 +173,14 @@ async fn people_of_two_homes_talk() {
     emil.chats.say(chat, "Only for you").unwrap();
     kari.chats.say(group, "Back soon").unwrap();
     assert!(opens_file(&emil, chat, "The dog").await == b"The dog".repeat(400_000));
-    let running = hub_server::Hub::start(&config).await.unwrap();
-    let other = TestHub { config, running, folder: other_folder };
+    other.switch_on().await;
     kari.reads(group, "Are you there, Kari?").await;
     kari.reads(chat, "Only for you").await;
     anna.reads(group, "Back soon").await;
     emil.reads(group, "Back soon").await;
 
     // Kari's new computer has everything, also from before it.
-    let found = FoundHub::find(&other.running.address.to_string()).await.unwrap();
+    let found = FoundHub::find(&other.address().to_string()).await.unwrap();
     let laptop = found.sign_in("kari", "horse correct").await.unwrap();
     let laptop = Person::open(&laptop, folder.path()).await;
     laptop.reads(chat, "Hello neighbour!").await;
@@ -233,7 +230,7 @@ async fn people_of_two_homes_talk() {
     emil.chats.say(chat, "To you too").unwrap();
     kari.reads(chat, "To you too").await;
     drop((emil, anna, kari));
-    tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
+    tokio::join!(async { hub.running.stop().await.unwrap() }, other.stop());
 }
 
 /// What AIs said in this chat, with the home of each of them if it is not that of whoever looks.
@@ -390,5 +387,5 @@ async fn the_ais_of_two_homes_take_turns() {
 
     drop((emil, kari));
     hub.running.stop().await.unwrap();
-    other.running.stop().await.unwrap();
+    other.stop().await;
 }

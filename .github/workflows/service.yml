@@ -58,7 +58,7 @@ jobs:
 
       - name: Build two versions
         run: |
-          for version in 0.0.1 0.0.2; do
+          for version in 0.1.1 0.1.2; do
             export HOMEHUB_VERSION=$version
             cargo build --release --locked --bin homehub-server --bin homehub-background
             mkdir "$HOMEHUB_TRY_SERVICE/$version"
@@ -68,7 +68,7 @@ jobs:
           done
 
       - name: Build the test
-        run: HOMEHUB_VERSION=0.0.2 cargo test --release --locked -p hub-server --test service --no-run
+        run: HOMEHUB_VERSION=0.1.2 cargo test --release --locked -p hub-server --test service --no-run
 
       # As if somebody plugged it in: by default, udisks takes it for one that belongs to the computer.
       - name: Add a disk
@@ -82,8 +82,16 @@ jobs:
           sudo losetup -f "$RUNNER_TEMP/disk"
           systemctl status udisks2 polkit --no-pager | head -20 || true
 
+      - name: Let somebody in with a password, as on a small computer
+        if: runner.os == 'Linux'
+        run: |
+          sudo useradd --create-home --shell /bin/bash --groups sudo pi
+          echo pi:raspberry | sudo chpasswd
+          echo 'PasswordAuthentication yes' | sudo tee /etc/ssh/sshd_config.d/00-try.conf
+          sudo systemctl restart ssh
+
       - name: Install, update, break and remove the hub
-        run: HOMEHUB_VERSION=0.0.2 cargo test --release --locked -p hub-server --test service -- --ignored --nocapture
+        run: HOMEHUB_VERSION=0.1.2 cargo test --release --locked -p hub-server --test service -- --ignored --nocapture
 
       # Nobody is signed in there, and it has no screen.
       - name: Use web pages from such an account

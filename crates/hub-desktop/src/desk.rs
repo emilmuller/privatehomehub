@@ -24,9 +24,7 @@ use hub_ui::{close_dialogs, on_desktop, scroll_to_place};
 use crate::{
     NAME, as_apps, assistant_panel, at_taskbar,
     desktop::{self, Desktop},
-    floating, handing,
-    home::front::opened,
-    look, menus,
+    floating, handing, look, menus,
     pages::CUSTOMIZE,
     quick_add,
     remember::{self, Known, Person, WayIn},
@@ -83,7 +81,7 @@ pub fn init(cx: &mut App) {
     on_desktop::keep_free(is_on_wall, cx);
     cx.set_global(Things(sections::thing));
     cx.set_global(Ways(sections::way));
-    cx.set_global(Opens(hub_day_ui::open));
+    cx.set_global(Opens { here: hub_day_ui::open, from_afar: hub_day_ui::open_from_afar });
     cx.set_global(Openers(handing::opener));
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {
@@ -136,6 +134,18 @@ pub fn open_hub(cx: &mut App) {
     if has_home(cx) { show_home(cx) } else { when_in(show_front, cx) }
 }
 
+/// The app was away for a moment, for a new version. Whoever uses it finds the same windows, and nothing over them.
+pub fn go_on(cx: &mut App) {
+    if has_home(cx) {
+        return show_home(cx);
+    }
+    let bring_back = |cx: &mut App| {
+        cx.global_mut::<Desk>().is_quiet = false;
+        reopen_windows(cx);
+    };
+    when_in(bring_back, cx);
+}
+
 /// Brings Home to the front, or opens it. Until somebody is in, it is the door.
 fn show_home(cx: &mut App) {
     cx.global_mut::<Desk>().wants_home = true;
@@ -144,7 +154,8 @@ fn show_home(cx: &mut App) {
 
 /// What there is without Home: the windows that somebody had, and over them the search with everything that can be opened.
 fn show_front(cx: &mut App) {
-    const LONGEST: Duration = Duration::from_secs(5);
+    /// Many windows take a while on a slow computer.
+    const LONGEST: Duration = Duration::from_secs(20);
 
     let has_windows = std::mem::take(&mut cx.global_mut::<Desk>().is_quiet) && reopen_windows(cx);
     if !has_windows {
@@ -360,7 +371,7 @@ pub fn open(key: &str, cx: &mut App) {
     if let Some(section) = section(key).filter(|section| section.setting || section.within.is_some()) {
         go(Goal::Section(section.id), None, cx);
     } else if let Some(thing) = thing(key, cx) {
-        opened(key, cx);
+        hub_day_ui::opened(key, cx);
         show(thing, cx);
     } else {
         open_hub(cx);
@@ -405,7 +416,7 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
         }
     };
     if let Some(thing) = thing {
-        opened(&thing.key, cx);
+        hub_day_ui::opened(&thing.key, cx);
         show_and(thing, then, cx);
     }
 }
@@ -549,7 +560,9 @@ pub fn switch_user(to: Option<Person>, cx: &mut App) {
 /// The same when nobody is there. They come back with their code or their passkey.
 pub fn lock(cx: &mut App) {
     let Some(person) = remember::known(&Account::session(cx)) else { return };
-    let had_windows = !cx.windows().is_empty();
+    let had_windows = on_desktop::other_windows(cx) > 0;
+    // They stay on the desktop, without anything in them, and are a way back, too.
+    hub_widgets_ui::lock(show_door, cx);
     let ready = desktop::sign_out(cx);
     go_out(Arrival::Locked(person), ready, cx);
     if cx.global::<Desk>().home.is_none() && had_windows {

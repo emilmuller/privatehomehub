@@ -109,7 +109,7 @@ pub async fn plain_day(who: &Session, days: i32) -> anyhow::Result<Date> {
 }
 
 /// What the AI has let this person know, without the answers in conversations that were not open.
-async fn told(who: &Session, before: &[Uuid]) -> anyhow::Result<Vec<Notification>> {
+pub async fn told(who: &Session, before: &[Uuid]) -> anyhow::Result<Vec<Notification>> {
     let mut told = who.ai().notifications().await?;
     told.retain(|one| !before.contains(&one.id));
     Ok(told)

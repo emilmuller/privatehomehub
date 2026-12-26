@@ -202,16 +202,22 @@ impl Assistant {
 
     /// Puts a conversation where it belongs by its time.
     pub(crate) fn put(&mut self, conversation: Conversation, cx: &mut Context<Self>) {
-        let is_seen = self.is_seen(InView::Chat(conversation.id), cx);
+        let about = conversation.id;
+        let is_seen = self.is_seen(InView::Chat(about), cx);
         let Loaded::Ready(all) = &mut self.conversations else { return };
         let before = all.iter().position(|other| other.id == conversation.id).map(|at| all.remove(at).state);
-        let is_done = before == Some(ConversationState::Working)
-            && matches!(conversation.state, ConversationState::Idle | ConversationState::Failed);
-        if is_done && !is_seen && conversation.kind == ConversationKind::Chat {
+        let is_news = before == Some(ConversationState::Working)
+            && conversation.state != ConversationState::Working
+            && !is_seen
+            && conversation.kind == ConversationKind::Chat;
+        if is_news && conversation.state != ConversationState::Waiting {
             self.unseen.insert(conversation.id);
         }
         let place = all.partition_point(|other| other.updated_at > conversation.updated_at);
         all.insert(place, conversation);
+        if let Some(chat) = self.looked_at.filter(|id| is_news && *id == about) {
+            self.nudge_about_chat(chat, cx);
+        }
         cx.notify();
     }
 
@@ -252,7 +258,8 @@ impl Assistant {
         self.conversations.ready().is_none_or(|all| all.iter().any(|one| one.id == id))
     }
 
-    /// What people can find again, newest first: the chats, and the tasks that had something to say.
+    /// What people can find again, newest first: the chats, and the tasks that had something to say. What came in is with
+    /// the other things of its kind, such as mail, so it is only here as long as it waits for an answer.
     pub(crate) fn chats(&self) -> impl Iterator<Item = &Conversation> + Clone {
         self.conversations().iter().filter(|one| !one.archived && self.is_chat(one))
     }
@@ -262,10 +269,10 @@ impl Assistant {
     }
 
     fn is_chat(&self, one: &Conversation) -> bool {
-        let has_spoken = || self.news.iter().any(|news| news.conversation == Some(one.id));
+        let has_spoken = || self.news.iter().any(|news| news.conversation == Some(one.id) && news.about.is_none());
         match one.kind {
             ConversationKind::Chat => true,
-            ConversationKind::Task => has_spoken(),
+            ConversationKind::Task => one.asks.is_some() || has_spoken(),
             _ => false,
         }
     }

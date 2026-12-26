@@ -35,7 +35,7 @@ use crate::{
     claims,
     context::{self, Scene, Seen},
     finds::CONVERSATIONS,
-    hidden, ideas, initiative, journal,
+    handling, hidden, ideas, initiative, journal,
     previews::consequences,
     recorder::Recorder,
     saved,
@@ -169,8 +169,8 @@ impl Thread {
             return Ok(Next::Again);
         }
         if !is_my_turn {
-            if claims::is_untrue(&self.account, &talk, self.path()).await {
-                let remark = Body::Notice { text: show::nothing_changed(), note: String::new() };
+            if let Some(text) = claims::remark(&self.account, &talk, self.path()).await {
+                let remark = Body::Notice { text, note: String::new() };
                 self.append(&talk, vec![remark], async |_| Ok(())).await?;
                 return Ok(Next::Again);
             }
@@ -658,9 +658,12 @@ impl Thread {
         account.hub.browsers.take_back(talk.shown.id).await;
         // Whoever waits for an answer stops waiting as soon as the work is over, so this has to be known before.
         let is_awaited = account.chat().is_some_and(|chat| chat.is_awaited());
+        let answer = context::answer(self.path());
+        if talk.shown.task.is_some() {
+            tasks::sum_up(&account, talk, &answer).await?;
+        }
         account.books.set_run_state(run.id, RunState::Done).await?;
         account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
-        let answer = context::answer(self.path());
         let mut entry = account.work_in(&talk.shown);
         if let Some(chat) = account.chat().filter(|_| answer.trim() == crate::chat::QUIET) {
             entry.title = format!("Read new messages in {}", chat.called());
@@ -671,7 +674,7 @@ impl Thread {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
         if talk.shown.task.is_some() {
-            tasks::finished(&account, talk, &answer).await?;
+            tasks::finished(&account, talk).await?;
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&account, talk.shown.id, true).await?;
@@ -715,6 +718,10 @@ impl Thread {
         }
         if talk.shown.task.is_some() {
             self.account.emit(AiEvent::SchedulesChanged);
+        }
+        if talk.source.is_some() {
+            handling::finished(&self.account, talk.shown.id, Some(problem)).await?;
+            return Ok(Next::Again);
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&self.account, talk.shown.id, false).await?;
@@ -987,6 +994,9 @@ impl Thread {
         if talk.shown.task.is_some() {
             account.emit(AiEvent::SchedulesChanged);
         }
+        if talk.source.is_some() {
+            handling::may_go_on(account);
+        }
         if account.chat().is_some() {
             return Ok(()); // The question is what the AI says next, see `chat`.
         }
@@ -1121,11 +1131,8 @@ impl Thread {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
         };
-        // Whoever steps in has to be able to read it as well.
-        let line = self.account.line(&work.talk.shown).await?;
-        let room = line.iter().map(|one| context::room(&one.model) * 3 / 4).min();
-        let longest = room.map_or(LONGEST_RESULT, |room| LONGEST_RESULT.min(room));
-        let cut = tools::cut(&output, longest);
+        let longest = self.tool(work, call).map_or(LONGEST_RESULT, |tool| tool.longest());
+        let cut = tools::cut(&output, work.room(longest).await?);
         if cut != output {
             // People can still read all of it.
             let whole = hidden::text(&output);
@@ -1329,12 +1336,14 @@ impl Thread {
             return Ok(());
         }
         let Some(tool) = tools::find(&call.call.name) else { return Ok(()) };
-        let request = tool.permission(work, &call.call.input).await.ok().flatten();
+        let request = tools::permission(tool, work, &call.call.input).await.ok().flatten();
         let Some(request) = request else { return Ok(()) };
         let counts_for = match answer {
             // Each time that a task does its work is a conversation of its own, and people mean the task.
             Answer::AllowInConversation => {
-                Some(work.talk.shown.parent.filter(|_| work.talk.is_run()).unwrap_or(work.talk.shown.id))
+                // What comes in next can be from somebody else, so that counts only here.
+                let is_task = work.talk.is_run() && !work.talk.from_outside;
+                Some(work.talk.shown.parent.filter(|_| is_task).unwrap_or(work.talk.shown.id))
             }
             Answer::AllowAlways if request.can_always => None,
             _ => return Ok(()),

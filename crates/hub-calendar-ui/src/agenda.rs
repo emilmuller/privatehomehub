@@ -112,7 +112,7 @@ fn draw_day(
                         .size(pt(32.))
                         .rounded_full()
                         .text_subtitle(&style)
-                        .when(is_today, |this| this.bg(c.accent_ground).text_color(c.on_accent))
+                        .when(is_today, |this| this.bg(c.today).text_color(c.on_today))
                         .child(day.day().to_string()),
                 )
                 .child(

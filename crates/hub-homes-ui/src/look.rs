@@ -5,14 +5,26 @@ use std::{collections::HashSet, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div, px};
 use hub_app::HomePeople;
-use hub_client::protocol::homes::PEOPLE;
+use hub_client::protocol::homes::{Feature, PEOPLE};
 use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, switch};
 use uuid::Uuid;
+
+/// What to call something that homes can do with each other. What this app has never heard of brings its own name.
+pub fn feature(feature: &Feature) -> String {
+    match (feature.title.as_deref(), area(&feature.name)) {
+        (Some(title), _) => title.to_owned(),
+        (None, (_, "Shared")) => feature.name.clone(),
+        (None, (_, name)) => name.to_owned(),
+    }
+}
 
 /// The icon and the name of a part of the hub that homes share something of.
 pub fn area(id: &str) -> (Icon, &'static str) {
     match id {
         PEOPLE => (Icon::People, "People"),
+        "talk" => (Icon::Comment, "Comments"),
+        "calls" => (Icon::Named("call"), "Calls"),
+        "guests" => (Icon::Link, "Meeting links"),
         "calendar" | "calendars" => (Icon::Calendar, "Calendar"),
         "photos" => (Icon::Photos, "Photos"),
         "files" => (Icon::Folder, "Files"),

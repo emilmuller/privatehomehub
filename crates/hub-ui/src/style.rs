@@ -555,8 +555,12 @@ impl Style {
 
     /// The same style when it is dark.
     pub(crate) fn by_night(&self, cx: &App) -> Self {
-        let colors = Colors::new(self.platform, true, AccentColor::now(cx), self.through);
-        Self { dark: true, colors, ..self.clone() }
+        self.when(true, cx)
+    }
+
+    fn when(&self, dark: bool, cx: &App) -> Self {
+        let colors = Colors::new(self.platform, dark, AccentColor::now(cx), self.through);
+        Self { dark, colors, ..self.clone() }
     }
 }
 
@@ -574,21 +578,32 @@ pub fn set_night(is_night: bool, cx: &mut App) {
     }
 }
 
-fn apply(system: WindowAppearance, cx: &mut App) {
-    cx.set_reduce_motion(!system::wants_motion());
+/// The style that people chose, if the app is dark for another reason right now, see [`set_night`]. For whatever is not on
+/// the way to the earth, such as what stays on the desktop.
+pub(crate) fn beside_night(cx: &App) -> Option<Arc<Style>> {
+    let is_other = cx.global::<Night>().0 && !wants_dark(cx.window_appearance(), cx);
+    is_other.then(|| Arc::new(own(cx).when(false, cx)))
+}
+
+/// Whether the app is dark because of what people chose here or in the system.
+fn wants_dark(system: WindowAppearance, cx: &App) -> bool {
     let wanted = match std::env::var("HUB_THEME").as_deref() {
         Ok("dark") => Appearance::Dark,
         Ok("light") => Appearance::Light,
         _ => *cx.global::<Appearance>(),
     };
     let is_dark = matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark);
-    let dark = match wanted {
-        _ if cx.global::<Night>().0 => true,
+    match wanted {
         Appearance::Dark => true,
         Appearance::Light => false,
         Appearance::System => is_dark,
         Appearance::Sky => is_dark || Sky::at(&jiff::ZonedDateTime::now(), Outside::get(cx).place).is_dark(),
-    };
+    }
+}
+
+fn apply(system: WindowAppearance, cx: &mut App) {
+    cx.set_reduce_motion(!system::wants_motion());
+    let dark = cx.global::<Night>().0 || wants_dark(system, cx);
     let accent = AccentColor::now(cx);
     let scale = cx.global::<TextSize>().scale(cx);
     TEXT_SCALE.store(scale.to_bits(), Relaxed);

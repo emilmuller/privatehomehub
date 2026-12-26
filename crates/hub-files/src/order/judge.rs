@@ -4,7 +4,8 @@
 //!
 //! The hub decides everything by itself first, so nothing waits for the AI, and nothing is missing without one. What it
 //! shows are the small previews. Those are pictures of their own, which know neither the camera nor the place. Private
-//! photos are only shown to the AI that their owner has chosen, and what it says about them stays with them.
+//! photos are only shown to the AI that their owner has chosen, and what it says about them stays with them. Unless it runs
+//! at home, whoever the photos belong to has to allow it first. Until then, it is as if there were none.
 
 use std::{sync::Arc, time::Instant};
 
@@ -20,9 +21,9 @@ use uuid::Uuid;
 use super::{DAY, DiaryDay, lock, note, occasions::Occasion, pick_up, sorts};
 use crate::{Files, Result, Viewer, items::blob_id};
 
-/// So much may be spent on the photos of an audience in a month, in dollars, before somebody is asked. It is plenty for
-/// new photos. A whole life of photos that somebody brings along can cost more with a large model.
-const FREELY: f64 = 2.;
+/// So much may be spent on photos in a month, in dollars, before somebody is asked: for each person who has private ones,
+/// and for all that the home pays for, which are those of everybody and of groups together. It is plenty for new photos. A whole life of photos that somebody brings along can cost more with a large model.
+pub const FREELY: f64 = 2.;
 /// What a small preview is to a model, in tokens: about one for each 28 × 28 pixels.
 const PICTURE: f64 = 300.;
 /// The words around the pictures, and the answer.
@@ -54,6 +55,8 @@ pub struct Judging {
     /// Dollars for a token that it reads, and for one that it writes.
     pub reading: f64,
     pub writing: f64,
+    /// Whether the home pays for it, and not a person for their own.
+    pub is_shared: bool,
 }
 
 /// A question about photos.
@@ -171,6 +174,8 @@ a name on it. If you are unsure, it is a photo.";
 pub(super) struct Asking<'a> {
     files: &'a Files,
     audience: Uuid,
+    /// The audience that it counts for.
+    pays: Uuid,
     owner: Option<Uuid>,
     judge: Arc<dyn Judge>,
     pub judging: Judging,
@@ -247,7 +252,7 @@ impl Asking<'_> {
             }
         };
         self.room -= dollars;
-        self.files.note_cost(self.audience, dollars, FREELY).await?;
+        self.files.note_cost(self.pays, dollars, FREELY).await?;
         Ok(said)
     }
 
@@ -532,7 +537,8 @@ impl Files {
     pub(super) async fn asking(&self, audience: Uuid, owner: Option<Uuid>) -> Result<Option<Asking<'_>>> {
         let Some(judge) = self.0.order.judge.get().cloned() else { return Ok(None) };
         let Some(judging) = judge.who(owner).await else { return Ok(None) };
-        let (dollars, most) = self.shown_this_month(audience).await?;
+        let pays = if judging.is_shared { self.audience_of(None).await? } else { audience };
+        let (dollars, most) = self.shown_this_month(pays).await?;
         let room = most - dollars;
         // Somebody may have replaced the model behind the name since.
         let is_known = |(sees, at): &(bool, Instant)| *sees || at.elapsed() < DAY;
@@ -540,6 +546,7 @@ impl Files {
         Ok(Some(Asking {
             files: self,
             audience,
+            pays,
             owner,
             judge,
             judging,
@@ -576,7 +583,7 @@ impl Files {
     }
 
     /// What waits because it would cost more than what is spent without asking.
-    async fn now_waiting(&self, audience: Uuid, waits: Option<PhotosWaiting>) -> Result<()> {
+    pub(super) async fn now_waiting(&self, audience: Uuid, waits: Option<PhotosWaiting>) -> Result<()> {
         let before = {
             let mut all = lock(&self.0.order.waits);
             match waits {
@@ -594,21 +601,22 @@ impl Files {
     pub async fn show_waiting(&self, viewer: &Viewer, space: Audience) -> Result<()> {
         let audience = viewer.audience(space)?;
         let Some(waits) = lock(&self.0.order.waits).get(&audience).copied() else { return Ok(()) };
-        let (dollars, _) = self.shown_this_month(audience).await?;
+        let pays = if space == Audience::Private { audience } else { self.audience_of(None).await? };
+        let (dollars, _) = self.shown_this_month(pays).await?;
         // It is only an estimate, and photos may still arrive.
-        self.note_cost(audience, 0., dollars + 1.5 * waits.dollars + FREELY).await?;
+        self.note_cost(pays, 0., dollars + 1.5 * waits.dollars + FREELY).await?;
         self.now_waiting(audience, None).await?;
         self.0.new_order.notify_one();
         Ok(())
     }
 
     /// What it has cost this month, and how much it may cost.
-    async fn shown_this_month(&self, audience: Uuid) -> Result<(f64, f64)> {
+    async fn shown_this_month(&self, pays: Uuid) -> Result<(f64, f64)> {
         let known = sqlx::query_as("select dollars, most from shown_to_ai where audience = $1 and month = $2");
-        Ok(known.bind(audience).bind(month()).fetch_optional(&self.0.pool).await?.unwrap_or((0., FREELY)))
+        Ok(known.bind(pays).bind(month()).fetch_optional(&self.0.pool).await?.unwrap_or((0., FREELY)))
     }
 
-    async fn note_cost(&self, audience: Uuid, dollars: f64, most: f64) -> Result<()> {
+    async fn note_cost(&self, pays: Uuid, dollars: f64, most: f64) -> Result<()> {
         sqlx::query(
             "insert into shown_to_ai as known (audience, month, dollars, most) values ($1, $2, $3, $4)
              on conflict (audience) do update set month = excluded.month,
@@ -616,13 +624,22 @@ impl Files {
                  most = case when known.month = excluded.month then greatest(known.most, excluded.most)
                         else excluded.most end",
         )
-        .bind(audience)
+        .bind(pays)
         .bind(month())
         .bind(dollars)
         .bind(most)
         .execute(&self.0.pool)
         .await?;
         Ok(())
+    }
+
+    /// Whether there is any photo or video of this account or circle.
+    pub async fn has_photos(&self, owner: Uuid) -> Result<bool> {
+        let any = sqlx::query_scalar(
+            "select exists (select from items i join audiences a on a.id = i.audience
+                 where a.owner = $1 and i.kind in ('photo', 'video') and i.trashed_at is null)",
+        );
+        Ok(any.bind(owner).fetch_one(&self.0.pool).await?)
     }
 
     /// Whether some of them have only just come and get their previews in a moment.

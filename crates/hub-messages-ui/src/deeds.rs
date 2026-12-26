@@ -9,7 +9,7 @@ use hub_client::{
         chats::{ChatOptions, Mute},
     },
 };
-use hub_ui::{Icon, Picked, Sure};
+use hub_ui::{Icon, Picked, Sure, region};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -51,11 +51,13 @@ pub fn deeds(
         all.extend(options.iter().take(2).cloned().enumerate().map(|(index, option)| (option, Deed::Group(index))));
     }
     if !chat.gone {
-        if is_group {
+        if is_group && chat.can_be_changed() {
             all.push((Picked::from("Add people").icon(Icon::PersonAdd), Deed::Add));
             all.push((Picked::from("Edit name and picture").icon(Icon::Edit), Deed::Describe));
         }
         match chat.homes.as_slice() {
+            // Removing it is always possible.
+            [_] if !chat.can_be_changed() && !chat.has_ai() => {}
             [home] => {
                 let has_ai = chat.has_ai();
                 let words = format!("{} {}", if has_ai { "Remove" } else { "Add" }, HomeAssistant::called(cx));
@@ -124,8 +126,8 @@ fn options_of(chat: &ChatView, divided: bool) -> Vec<(Picked, Deed)> {
 /// Such as `18:30`, or `Friday at 18:30` on another day.
 fn until(end: Timestamp, now: &ZonedDateTime) -> String {
     let end = now.time_zone().to_datetime(end);
-    let format = if end.date() == now.date() { "%H:%M" } else { "%A at %H:%M" };
-    end.strftime(format).to_string()
+    let time = region().time(end.time());
+    if end.date() == now.date() { time } else { format!("{} at {time}", end.strftime("%A")) }
 }
 
 /// What there is to see in the [`Details`].

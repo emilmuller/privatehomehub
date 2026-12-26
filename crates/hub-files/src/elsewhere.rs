@@ -13,11 +13,11 @@ use axum::{
     response::Response,
 };
 use futures::{FutureExt, TryStreamExt, future::BoxFuture};
-use hub_homes::{Got, HomeNews, HomesError};
+use hub_homes::{Got, HomeNews, Homes, HomesError};
 use hub_live::To;
 use hub_protocol::{
     Album, Audience, ChangeFile, Destination, File, FileKind, FolderPlace, HomeOf, NewFolder, NewUpload, PreviewSize,
-    WallPhoto, clean_name,
+    ProblemCode, WallPhoto, clean_name,
     homes::{ALBUMS, Access, FILES},
 };
 use jiff::Timestamp;
@@ -34,6 +34,7 @@ use crate::{
 };
 
 /// What one home can make another one remember.
+const MOST_ALBUMS: usize = 5000;
 const MOST_PHOTOS: usize = 100_000;
 
 /// How far folders are followed into each other. Nobody has that many, but another hub could say so.
@@ -52,9 +53,13 @@ pub(crate) struct Lent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LentPhoto {
     pub(crate) id: Uuid,
+    #[serde(default = "anything")]
     kind: FileKind,
+    #[serde(default)]
     name: String,
+    #[serde(default)]
     mime: String,
+    #[serde(default)]
     size: u64,
     width: Option<u32>,
     height: Option<u32>,
@@ -62,13 +67,21 @@ pub struct LentPhoto {
     taken_at: Timestamp,
     added_at: Timestamp,
     glimpse: Option<hub_protocol::Bytes>,
+    #[serde(default)]
     has_preview: bool,
+    #[serde(default)]
     moves: bool,
     /// How many things are in a folder.
     #[serde(default)]
     inside: Option<u64>,
     /// Another one whenever the picture is another one.
+    #[serde(default)]
     picture: String,
+}
+
+/// What kind of file something is that this version does not know.
+fn anything() -> FileKind {
+    FileKind::File
 }
 
 impl LentPhoto {
@@ -265,36 +278,33 @@ impl Files {
         if got.is_empty() {
             return Ok(());
         }
-        let lent: Vec<Lent> = self.0.homes.get(home, "/albums").await?;
+        let lent: Vec<Lent> = self.0.homes.list(home, "/albums", MOST_ALBUMS).await?;
         for got in got {
             let Some(album) = lent.iter().find(|album| album.id.to_string() == got.item) else { continue };
             let name = clean_name(&album.name).unwrap_or_else(|_| "Album".into());
             let can_edit = got.access() == Access::Edit;
+            let version = self.0.homes.as_read_here(&album.version);
             let known: Option<(String, String, bool)> =
                 sqlx::query_as("select name, version, can_edit from albums_elsewhere where id = $1")
                     .bind(got.id)
                     .fetch_optional(&self.0.pool)
                     .await?;
-            if known.is_some_and(|known| known == (name.clone(), album.version.clone(), can_edit)) {
+            if known.is_some_and(|known| known == (name.clone(), version.clone(), can_edit)) {
                 continue;
             }
-            let mut photos: Vec<LentPhoto> = Vec::new();
-            while photos.len() < MOST_PHOTOS {
-                let path = format!("/lent/{}?after={}", album.id, photos.len());
-                let page: Vec<LentPhoto> = self.0.homes.get(home, &path).await?;
-                let is_last = page.len() < PAGE as usize;
-                photos.extend(page.into_iter().map(LentPhoto::checked));
-                if is_last {
-                    break;
-                }
-            }
-            // The list can move while it is read.
-            let mut seen = HashSet::new();
-            photos.retain(|photo| seen.insert(photo.id));
+            let photos = self.photos_there(home, &format!("/lent/{}", album.id), []).await?;
             let theirs = Theirs { id: got.id, home, area: ALBUMS, theirs: album.id, name: &name, can_edit };
-            self.keep_album(theirs, &album.version, photos).await?;
+            self.keep_album(theirs, &version, photos).await?;
         }
         Ok(())
+    }
+
+    /// Everything on a list of another home, each of them once. `without` are ids that cannot be on it.
+    async fn photos_there<const N: usize>(&self, home: Uuid, path: &str, without: [Uuid; N]) -> Result<Vec<LentPhoto>> {
+        let there: Vec<LentPhoto> = self.0.homes.list(home, path, MOST_PHOTOS).await?;
+        // The list can move while it is read.
+        let mut seen = HashSet::from(without);
+        Ok(there.into_iter().filter(|photo| seen.insert(photo.id)).map(LentPhoto::checked).collect())
     }
 
     /// Shared folders and files themselves. What is in a folder is asked when somebody opens it.
@@ -304,8 +314,8 @@ impl Files {
             let about: LentPhoto = match self.0.homes.get(home, &format!("/lent/{theirs}/files/{theirs}")).await {
                 Ok(about) => LentPhoto::checked(about),
                 // It was shared a moment ago, and there is news of that on its way.
-                Err(HomesError::Answered(problem)) => {
-                    tracing::debug!(title = problem.title, "a file of another home is not there");
+                Err(error) if error.is_final() => {
+                    tracing::debug!(%error, "a file of another home is not there");
                     continue;
                 }
                 Err(error) => return Err(error.into()),
@@ -435,11 +445,14 @@ impl Files {
         if away.about.kind != FileKind::Folder {
             return Err(FilesError::NotFound);
         }
-        if self.0.homes.is_here(away.home) {
-            let path = format!("/lent/{}/files/{}/inside?after={after}", away.album, away.theirs);
-            match self.0.homes.get::<Vec<LentPhoto>>(away.home, &path).await {
-                Ok(page) => self.keep_inside(&away, after, page).await?,
-                Err(HomesError::Answered(_)) => return Err(FilesError::NotFound),
+        // Whoever asks for the rest has just heard how it begins.
+        if after == 0 && self.0.homes.is_here(away.home) {
+            let path = format!("/lent/{}/files/{}/inside", away.album, away.theirs);
+            match self.photos_there(away.home, &path, [away.theirs, away.album]).await {
+                Ok(inside) => self.keep_inside(&away, inside).await?,
+                Err(FilesError::Homes(HomesError::Answered(problem))) if problem.code == ProblemCode::NotFound => {
+                    return Err(FilesError::NotFound);
+                }
                 Err(error) => tracing::debug!(%error, "a folder of another home is shown as it was the last time"),
             }
         }
@@ -452,42 +465,34 @@ impl Files {
         Ok(inside.into_iter().filter_map(|away| self.show_away(away)).collect())
     }
 
-    /// Writes down one page of what is in a folder.
-    async fn keep_inside(&self, folder: &Away, after: i64, page: Vec<LentPhoto>) -> Result<()> {
-        let mut page: Vec<LentPhoto> = page.into_iter().take(PAGE as usize).map(LentPhoto::checked).collect();
-        let is_last = page.len() < PAGE as usize;
-        let mut seen = HashSet::from([folder.theirs, folder.album]);
-        page.retain(|file| seen.insert(file.id));
+    /// Writes down what is in a folder.
+    async fn keep_inside(&self, folder: &Away, inside: Vec<LentPhoto>) -> Result<()> {
         let mut tx = self.0.pool.begin().await?;
         // Apps keep what a photo looks like by its id, so another picture gets another id.
         sqlx::query(
             "delete from items_elsewhere e
-             where (parent = $1 and place >= $2 and ($3 or place < $2 + $4) and theirs <> all($5))
-                or (album = $6 and about ->> 'kind' in ('photo', 'video') and exists (
-                        select from unnest($5::uuid[], $7::text[]) now (theirs, picture)
+             where (parent = $1 and theirs <> all($2))
+                or (album = $3 and about ->> 'kind' in ('photo', 'video') and exists (
+                        select from unnest($2::uuid[], $4::text[]) now (theirs, picture)
                         where now.theirs = e.theirs and now.picture <> e.about ->> 'picture'))",
         )
         .bind(folder.id)
-        .bind(after as i32)
-        .bind(is_last)
-        .bind(PAGE as i32)
-        .bind(page.iter().map(|file| file.id).collect::<Vec<_>>())
+        .bind(inside.iter().map(|file| file.id).collect::<Vec<_>>())
         .bind(folder.share)
-        .bind(page.iter().map(|file| file.picture.as_str()).collect::<Vec<_>>())
+        .bind(inside.iter().map(|file| file.picture.as_str()).collect::<Vec<_>>())
         .execute(&mut *tx)
         .await?;
         sqlx::query(
             "insert into items_elsewhere (album, parent, theirs, place, about)
-             select $1, $2, theirs, $3 + place - 1, about
-             from unnest($4::uuid[], $5::jsonb[]) with ordinality as now (theirs, about, place)
+             select $1, $2, theirs, place - 1, about
+             from unnest($3::uuid[], $4::jsonb[]) with ordinality as now (theirs, about, place)
              on conflict (album, theirs) do update
                  set parent = excluded.parent, place = excluded.place, about = excluded.about",
         )
         .bind(folder.share)
         .bind(folder.id)
-        .bind(after as i32)
-        .bind(page.iter().map(|file| file.id).collect::<Vec<_>>())
-        .bind(page.into_iter().map(Json).collect::<Vec<_>>())
+        .bind(inside.iter().map(|file| file.id).collect::<Vec<_>>())
+        .bind(inside.into_iter().map(Json).collect::<Vec<_>>())
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -647,7 +652,7 @@ impl Files {
             Request::post(format!("/lent/{thing}/files?about={}", utf8_percent_encode(&about, NON_ALPHANUMERIC)))
                 .body(content)
                 .map_err(|_| FilesError::NotFound)?;
-        let there = hub_homes::Homes::read(self.0.homes.hand_over(home, request).await?).await?;
+        let there = Homes::read(self.0.homes.hand_over(home, request).await?).await?;
         self.0.homes.changed_theirs(home, area, &thing.to_string(), Some(kind));
         Ok(there)
     }
@@ -804,7 +809,7 @@ impl Files {
                     "The other home only shares a small version, because the original may include the location",
                 ));
             }
-            _ => return Err(HomesError::Nonsense.into()),
+            _ => return Err(Homes::read::<()>(answer).await.err().unwrap_or(HomesError::Nonsense).into()),
         }
         // What kind of file it is was checked already. The other home does not get to say anything else.
         let mime = match want {

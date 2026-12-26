@@ -676,7 +676,10 @@ impl Talk {
                     talk.results.insert(id.clone(), Came::default());
                     talk.pieces.push(call(id, StepKind::Showing, title, Some(shown)));
                 }
-                AnswerPart::Unknown(_) => {}
+                AnswerPart::Unknown(all) => {
+                    let words = all["text"].as_str().map(str::trim).filter(|words| !words.is_empty());
+                    talk.pieces.extend(words.map(|words| Piece::Text(words.to_owned().into())));
+                }
             }
         }
         talk.pieces.extend(answer.made.clone().map(|made| Piece::Made(made, answer.entry)));
@@ -949,11 +952,12 @@ impl Talk {
                     let kind = match () {
                         () if text.starts_with("Task “") => StepKind::Time,
                         () if text.starts_with("Helper “") => StepKind::Helper,
+                        () if text.starts_with("New email from ") => StepKind::Mail,
                         () => StepKind::Computer,
                     };
                     rows.step(Step { kind, title: text.clone(), output: report.clone(), ..Step::default() });
                     // Why it does something is not a part of what it does.
-                    rows.has_begun = kind == StepKind::Time;
+                    rows.has_begun = matches!(kind, StepKind::Time | StepKind::Mail);
                 }
                 Piece::Notice(text, None) => {
                     rows.finish();
