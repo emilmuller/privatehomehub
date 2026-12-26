@@ -1,19 +1,22 @@
 //! What people want the AI to do, from the pages of the wiki that say so. See `hub_wiki::instructions` for who can write
 //! there.
 
+use futures::future::BoxFuture;
 use hub_protocol::ai::ConversationKind;
 use hub_protocol::{
     Audience,
     wiki::{AppliesTo, Topic, WikiTopic},
 };
-use hub_wiki::{NewMemo, Told};
+use hub_wiki::{NewMemo, Told, Topics};
 use uuid::Uuid;
 
 use crate::{
+    Agents,
     account::{Account, WorksFor},
     knowledge::Shelf,
     notes,
-    projects::Here,
+    projects::{self, Here},
+    put_away,
     secrecy::Secrecy,
     standing,
     tools::{Failure, Work},
@@ -28,6 +31,17 @@ const BY_OTHERS: &str = "Everyone who sees this can write here. It says how to d
 
 const NOTED: &str =
     "What you found out about your work yourself. Nobody asked for it, so what people want comes first:";
+
+/// Everything that the assistant does for somebody and that they can give instructions for.
+impl Topics for Agents {
+    fn topics(&self, user: Uuid, person: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<WikiTopic>>> {
+        Box::pin(async move {
+            let mut topics = projects::topics(&*self.account(user, person).await?).await?;
+            topics.push(put_away::topic());
+            Ok(topics)
+        })
+    }
+}
 
 impl Account {
     /// What this person wants to be done about something such as their mail: what they want in general comes first, then
