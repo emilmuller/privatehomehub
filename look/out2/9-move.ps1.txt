@@ -1,0 +1,20 @@
+before 632,117,656,748
+moved by the top 232,177,656,748
+moved between the apps 432,217,656,748
+closed: 
+opened 432,217,656,748
+--- end
+3028 1920x48 at 0,1032 [Shell_TrayWnd] 
+11220 476x628 at 1080,404 [GpuiFast::Window] Test copy: Needs attention   <- in front
+11220 656x748 at 432,217 [GpuiFast::Window] Test copy: Private Home Hub
+11220 996x728 at 924,8 [GpuiFast::Window] Test copy: Messages
+11220 1096x748 at 0,284 [GpuiFast::Window] Test copy: Calendar
+2888 420x192 at 589,449 [#32770] System Properties
+3028 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+10176 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+11220 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11220 362x172 at 1548,200 [GpuiFast::Window] Weather
+11220 362x172 at 1548,564 [GpuiFast::Window] For you
+11220 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+3028 1920x1080 at 0,0 [Progman] Program Manager

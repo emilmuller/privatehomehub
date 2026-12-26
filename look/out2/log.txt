@@ -10,3 +10,4 @@
 17:31:44 did 6-cross.ps1: 0
 17:31:47 did 7-flush.sh: 0
 17:32:26 did 8-cross.ps1: 0
+17:32:48 did 9-move.ps1: 0
