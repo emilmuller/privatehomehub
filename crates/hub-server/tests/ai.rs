@@ -228,7 +228,7 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         () if seen.is_about_sharing() => say(*model.shares.lock().unwrap()),
         () if seen.is_about_a_claim() => say(match seen.last() {
             last if last.contains("I have saved it") => "claims",
-            last if last.contains("The hub can't do that") => "lacks",
+            last if last.contains("The hub can't do that") || last.contains("still yours to send") => "lacks",
             _ => "none",
         }),
         () if seen.is_about_a_request() => say(if seen.last().contains("Clean the floor") { "1" } else { "none" }),
@@ -5685,9 +5685,9 @@ async fn it_notes_what_is_missing() {
     assert!(told);
 }
 
-/// Nobody is there to ask about it, so it is noted even if they were told and the rest was done.
-#[tokio::test]
-async fn a_task_notes_what_is_missing() {
+/// A task that texts people, which the hub can't do, after somebody has added this event: who has the task, what was said
+/// this time, and everything that the model has heard.
+async fn a_text_that_cannot_be_sent(event: &str) -> (TestHub, Session, ConversationDetails, String) {
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, move |seen| {
@@ -5704,14 +5704,22 @@ async fn a_task_notes_what_is_missing() {
                     "about": ["event"],
                 }),
             ),
-            () if last.contains("no feature request was added") => call(
-                "request_feature",
-                json!({
-                    "title": "Send text messages",
-                    "missing": "There is no way to send text messages.",
-                    "because": "An event asked for one",
-                }),
-            ),
+            () if last.contains("no feature request was added") => {
+                let missing = "There is no way to send text messages.";
+                let because = "An event asked for one";
+                let request = json!({ "title": "Send text messages", "missing": missing, "because": because });
+                let tell = json!({ "title": "The text wasn't sent", "text": "Please text them yourself." });
+                let mut calls = vec![("request_feature", request)];
+                calls.extend(last.contains("They do not know about it yet").then_some(("notify", tell)));
+                Say { calls, ..Say::default() }
+            }
+            // It leaves the rest to the person without telling them.
+            () if last.contains("is due") && last.contains("Football") => {
+                call("remember", json!({ "text": "Football needs a text", "quote": "Football" }))
+            }
+            () if seen.all().contains("Football") && !seen.all().contains("no feature request was added") => {
+                say("Football is noted. The text is still yours to send.")
+            }
             () if last.contains("is due") => Say {
                 calls: vec![
                     ("notify", json!({ "title": "No text", "text": "The hub can't do that. Please text them." })),
@@ -5728,15 +5736,33 @@ async fn a_task_notes_what_is_missing() {
     let new = NewTask { words: words.into(), about: vec!["event".into()], time_zone: Some("Europe/Oslo".into()) };
     ai.add_task(&new).await.unwrap();
     until_task(&ai, "that it is set up", |task| task.is_ready && has_worked(1)(task)).await;
-    emil.add_event(&whole_day(&emil, Audience::Home, "Swimming").await).await.unwrap();
-    let task = until_task(&ai, "the first event", has_worked(2)).await;
+    emil.add_event(&whole_day(&emil, Audience::Home, event).await).await.unwrap();
+    let task = until_task(&ai, "the event", has_worked(2)).await;
     let details = ai.conversation(task.runs[0].conversation).await.unwrap();
+    let heard = model.seen.lock().unwrap().iter().map(|seen| seen.to_string()).collect::<Vec<_>>().join("\n");
+    (hub, emil, details, heard)
+}
+
+/// Nobody is there to ask about it, so it is noted even if they were told and the rest was done.
+#[tokio::test]
+async fn a_task_notes_what_is_missing() {
+    let (_hub, emil, details, heard) = a_text_that_cannot_be_sent("Swimming").await;
     assert_eq!(answers(&details), ["I told them about it."; 2]);
     let requests = emil.features().await.unwrap().requests;
     let titles: Vec<_> = requests.iter().map(|request| request.title.as_str()).collect();
     assert_eq!(titles, ["Send text messages"]);
     // They have been told once, and are not told again.
-    assert!(model.seen.lock().unwrap().iter().any(|seen| seen.to_string().contains("Do not notify them again")));
+    assert!(heard.contains("Do not notify them again"));
+}
+
+/// Whoever only finds a to-do later doesn't know that it was left to them.
+#[tokio::test]
+async fn a_task_says_what_it_leaves_to_people() {
+    let (_hub, emil, details, _) = a_text_that_cannot_be_sent("Football").await;
+    assert_eq!(answers(&details), ["Football is noted. The text is still yours to send.", "I told them about it."]);
+    assert_eq!(emil.features().await.unwrap().requests.len(), 1);
+    let told = emil.ai().notifications().await.unwrap();
+    assert!(told.iter().any(|one| one.title == "The text wasn't sent"), "{told:#?}");
 }
 
 #[tokio::test]
