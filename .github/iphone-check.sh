@@ -22,7 +22,8 @@ echo "::group::all together"
 if cargo check --locked --keep-going "${packages[@]}" --target aarch64-apple-ios; then all=yes; else all=no; fi
 echo "::endgroup::"
 if [ $all = yes ]; then
-  note "works   all of them: ${packages[*]//-p/}"
+  names="${packages[*]}"
+  note "works   all of them: ${names//-p /}"
 else
   for crate in "${packages[@]}"; do
     [ "$crate" = -p ] && continue
