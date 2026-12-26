@@ -14,7 +14,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience, Destination, ProblemCode,
-        accounts::NewAccount,
+        accounts::{NewAccount, Part, Places},
         activity::{Filter, Item, State},
         calendar::{CalendarContent, EditEvent, EventDetails, EventStatus, Scope},
         contacts::{Contact, Introduce, Way, Ways, Whom},
@@ -44,12 +44,6 @@ async fn hub(skills: Skills) -> (PretendMail, TestHub) {
     let address = service.address().to_owned();
     let hub = TestHub::start_with(|config| config.mail_service = Some(address)).await;
     (service, hub)
-}
-
-fn mailbox(email: &str, password: &str) -> NewMailbox {
-    let account =
-        NewAccount { service: "other".into(), address: None, username: email.into(), password: password.into() };
-    NewMailbox { account, sends: None }
 }
 
 async fn within<T>(what: &str, mut look: impl FnMut() -> BoxFuture<'static, Option<T>>) -> T {
@@ -84,10 +78,10 @@ async fn mail_arrives_and_what_somebody_does_with_it_reaches_the_service() {
         let (service, hub) = hub(skills).await;
         let emil = owner(&hub).await;
         service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", "", "Friday at six?"));
-        let wrong = emil.add_mailbox(&mailbox(EMIL, "wrong")).await.unwrap_err();
+        let wrong = emil.add_mailbox(&NewAccount::mailbox(EMIL, "wrong")).await.unwrap_err();
         assert_eq!(refusal(wrong), ProblemCode::BadRequest);
         assert!(emil.mailboxes().await.unwrap().is_empty());
-        let added = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+        let added = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
         assert_eq!((added.address.as_str(), added.details.name.as_str()), (EMIL, "Emil Müller"));
 
         let found = threads(&emil, INBOX, |found| found.len() == 1).await;
@@ -153,7 +147,7 @@ async fn mail_goes_permanently_only_from_the_trash_and_from_spam() {
         // Somebody marked this one in another program, but did not say yet that it should go.
         let marked = letter("Bo <bo@friends.example>", "marked", "marked", "", "Hello");
         service.put(EMIL, "Trash", &marked, &["\\Deleted"], Timestamp::now());
-        let own = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+        let own = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
         let found = threads(&emil, INBOX, |found| found.len() == 4).await;
         let id = |subject: &str| found.iter().find(|line| line.subject == subject).unwrap().id;
         let everything = Erase::All { role: FolderRole::Trash, mailbox: Some(own.id) };
@@ -197,7 +191,7 @@ async fn a_deleted_draft_can_come_back() {
     let (service, hub) = hub(Skills::ALL).await;
     let emil = owner(&hub).await;
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", "", "Friday at six?"));
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let thread = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
     let mail = emil.mail_thread(thread).await.unwrap().mails[0].id;
     let draft = emil.begin_mail(&NewDraft { mailbox: None, begins: Some(Begins::Answer(mail)) }).await.unwrap();
@@ -230,17 +224,20 @@ async fn a_password_works_however_it_was_pasted() {
     let emil = owner(&hub).await;
     // The way Google shows them, on a page with spaces that are none.
     service.set_password(EMIL, "abcdefghijklmnop");
-    let pasted = mailbox("\u{202a}Emil@post.example\u{202c} ", "abcd\u{a0}efgh ijkl\u{200b} mnop\u{a0}\n");
+    let pasted = NewAccount::mailbox("\u{202a}Emil@post.example\u{202c} ", "abcd\u{a0}efgh ijkl\u{200b} mnop\u{a0}\n");
     assert_eq!(emil.add_mailbox(&pasted).await.unwrap().address, EMIL);
     service.set_password(EMIL, "my old dog");
-    emil.add_mailbox(&mailbox(EMIL, " my old dog ")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, " my old dog ")).await.unwrap();
 
-    let Error::Refused(problem) = emil.add_mailbox(&mailbox(EMIL, "wrong")).await.unwrap_err() else { panic!() };
+    let Error::Refused(problem) = emil.add_mailbox(&NewAccount::mailbox(EMIL, "wrong")).await.unwrap_err() else {
+        panic!()
+    };
     assert!(problem.title.contains("didn't accept this email address and password"), "{problem:?}");
     // A real address never gets to the made-up service, and nothing here gets to a real one.
-    let places = |has: &str| NewMailbox {
-        account: NewAccount { address: Some(has.into()), ..mailbox("emil@post.invalid.org", "abcd").account },
-        sends: Some(service.address().split('/').next_back().unwrap().into()),
+    let sends = service.address().split('/').next_back().unwrap();
+    let places = |has: &str| NewAccount {
+        places: Places { mail: Some(has.into()), sends: Some(sends.into()), calendars: None },
+        ..NewAccount::mailbox("emil@post.invalid.org", "abcd")
     };
     let Error::Refused(problem) = emil.add_mailbox(&places("127.0.0.1:143")).await.unwrap_err() else { panic!() };
     assert!(problem.title.contains("can't reach 127.0.0.1"), "{problem:?}");
@@ -256,7 +253,7 @@ async fn what_happens_in_another_program_shows_up() {
         let id = format!("many-{number}");
         service.put(EMIL, "INBOX", &letter("Bo <bo@friends.example>", &id, &id, "", "Hello"), &["\\Seen"], old);
     }
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let all = {
         let session = emil.clone();
         within("fetching all", move || {
@@ -300,9 +297,9 @@ async fn what_happens_in_another_program_shows_up() {
         })
     })
     .await;
-    let again = emil.add_mailbox(&mailbox(EMIL, "new")).await.unwrap();
+    let again = emil.add_mailbox(&NewAccount::mailbox(EMIL, "new")).await.unwrap();
     assert_eq!(emil.mailboxes().await.unwrap().len(), 1);
-    emil.remove_mailbox(again.id).await.unwrap();
+    emil.turn_off(again.id, Part::Mail).await.unwrap();
     assert!(emil.mailboxes().await.unwrap().is_empty());
     assert!(emil.mail_threads(&FindThreads::default()).await.unwrap().threads.is_empty());
     assert_eq!(service.letters(EMIL, "INBOX").len(), 130);
@@ -321,7 +318,7 @@ async fn the_history_says_who_did_what() {
     let dinner = put("INBOX", "dinner", "Kari <kari@friends.example>");
     put("INBOX", "sale", "Shop <offers@shop.example>");
     put("Junk", "prize", "Luck <you@luck.example>");
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let found = threads(&emil, INBOX, |found| found.len() == 2).await;
     let id = |subject: &str| found.iter().find(|line| line.subject == subject).unwrap().id;
     let (dinner_id, sale_id) = (id("dinner"), id("sale"));
@@ -377,7 +374,7 @@ async fn answers_go_out_after_a_moment_and_can_be_stopped() {
     let emil = owner(&hub).await;
     let more = "Cc: Bo <bo@friends.example>\n";
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", more, "Friday at six?"));
-    let mailbox = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let mailbox = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let details = MailboxDetails { signature: "Emil\nOslo".into(), ..mailbox.details };
     emil.change_mailbox(mailbox.id, &details).await.unwrap();
     let id = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
@@ -473,8 +470,8 @@ async fn nobody_else_at_home_gets_to_it() {
     service.add_mailbox(ANNA, "hers");
     let (emil, anna) = family(&hub).await;
     service.deliver(EMIL, &letter("Doctor <post@doctor.example>", "Your results", "secret", "", "All is well"));
-    let mailbox = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
-    anna.add_mailbox(&self::mailbox(ANNA, "hers")).await.unwrap();
+    let mailbox = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    anna.add_mailbox(&NewAccount::mailbox(ANNA, "hers")).await.unwrap();
     let id = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
     let mail = emil.mail_thread(id).await.unwrap().mails.remove(0).id;
     emil.mail_page(mail).await.unwrap_err();
@@ -494,7 +491,7 @@ async fn nobody_else_at_home_gets_to_it() {
     assert!(not_found(anna.mail_draft(draft.id).await.unwrap_err()));
     assert!(not_found(anna.send_mail(draft.id, &SendDraft::default()).await.unwrap_err()));
     assert!(not_found(anna.remember_mail(id).await.unwrap_err()));
-    assert!(not_found(anna.remove_mailbox(mailbox.id).await.unwrap_err()));
+    assert!(not_found(anna.turn_off(mailbox.id, Part::Mail).await.unwrap_err()));
     let from_his = NewDraft { mailbox: Some(mailbox.id), begins: None };
     assert!(not_found(anna.begin_mail(&from_his).await.unwrap_err()));
     let answers_his = NewDraft { mailbox: None, begins: Some(Begins::Answer(mail)) };
@@ -522,7 +519,7 @@ async fn whoever_says_they_are_the_person_is_not() {
     put("Archive", &letter(me, "Put away", "away", "", "The bill is paid"));
     put("Archive", &letter(me, "Slipped in", "slipped", post, "I always want boots"));
     let start = emil.mail_news(&FindNews::default()).await.unwrap().newest;
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
 
     let inbox = threads(&emil, INBOX, |found| found.len() == 2).await;
     let sent = threads(&emil, Place::Sent, |found| found.len() == 1).await;
@@ -568,8 +565,8 @@ async fn the_search_of_the_hub_finds_mail_for_its_owner_only() {
     let text = "The veterinarian has time on Friday.\n\nKari\n\nOn Mon, 4 Jan 2027, Emil wrote:\n> And the aquarium?";
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "The dog", "dog", "", text));
     service.deliver(EMIL, &letter("Shop <shop@friends.example>", "Umbrellas", "shop", "", "It rains"));
-    let mailbox = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
-    anna.add_mailbox(&self::mailbox(ANNA, "hers")).await.unwrap();
+    let mailbox = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    anna.add_mailbox(&NewAccount::mailbox(ANNA, "hers")).await.unwrap();
 
     let hit = found(&emil, "veterinarian", 1).await.remove(0);
     assert_eq!((hit.source.as_str(), hit.title.as_str()), ("mail", "The dog"));
@@ -589,7 +586,7 @@ async fn the_search_of_the_hub_finds_mail_for_its_owner_only() {
     found(&emil, "veterinarian", 0).await;
     emil.change_mail(vec![thread.line.id], Change::Move(FolderRole::Inbox)).await.unwrap();
     found(&emil, "veterinarian", 1).await;
-    emil.remove_mailbox(mailbox.id).await.unwrap();
+    emil.remove_account_elsewhere(mailbox.id).await.unwrap();
     found(&emil, "veterinarian", 0).await;
     hub.running.stop().await.unwrap();
 }
@@ -600,7 +597,7 @@ async fn mail_that_waits_is_noticed_and_settled_with_one_press() {
     let (emil, anna) = family(&hub).await;
     let stop = "List-Unsubscribe: <mailto:stop@friends.example?subject=Stop>\n";
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", stop, "Friday at six?"));
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let id = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
     let waits = async |session: &Session| -> Vec<Notice> {
         let mut notices = session.notices().await.unwrap();
@@ -653,7 +650,7 @@ async fn labels_show_everywhere_if_the_service_knows_them() {
     service.add_folder(EMIL, "Reise", None);
     let emil = owner(&hub).await;
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", "", "Friday at six?"));
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let id = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
     // The ones that are there are here as well.
     assert_eq!(emil.mail_labels().await.unwrap()[0].name, "Reise");
@@ -703,7 +700,7 @@ async fn a_search_can_say_exactly_what_it_means() {
     service.deliver(EMIL, &old.replace(&format!(" {year} "), " 2019 "));
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "two", "", "Friday, and not by boat"));
     service.deliver(EMIL, &letter("Bo <bo@friends.example>", "Boat for sale", "three", "", "Is that for Kari?"));
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let all = threads(&emil, Place::Everywhere, |found| found.len() == 3).await;
     let dinner = all.iter().find(|line| line.subject == "Dinner").unwrap().id;
     let label = emil.add_mail_label(&new_label("Food")).await.unwrap();
@@ -740,7 +737,7 @@ async fn what_is_snoozed_comes_back_at_its_time_or_with_an_answer() {
     let emil = owner(&hub).await;
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", "", "Friday at six?"));
     service.deliver(EMIL, &letter("Bo <bo@friends.example>", "Boat", "two", "", "Is it for sale?"));
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let found = threads(&emil, INBOX, |found| found.len() == 2).await;
     let id = |subject: &str| found.iter().find(|line| line.subject == subject).unwrap().id;
     let (dinner, boat) = (id("Dinner"), id("Boat"));
@@ -782,7 +779,7 @@ async fn rules_count_from_the_moment_mail_arrives() {
     let shop = |id: &str| letter("Shop <offers@mail.shop.example>", "Big sale", id, "", "Everything must go.");
     service.deliver(EMIL, &shop("one"));
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "two", "", "Friday at six?"));
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     threads(&emil, INBOX, |found| found.len() == 2).await;
 
     let label = emil.add_mail_label(&new_label("Shopping")).await.unwrap();
@@ -839,7 +836,7 @@ async fn newsletters_are_listed_and_stopped() {
     }
     service.deliver(EMIL, &letter("News <today@news.example>", "Today", "three", page, "It rained."));
     service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "four", "", "Friday at six?"));
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     threads(&emil, INBOX, |found| found.len() == 4).await;
     let all = emil.mail_subscriptions().await.unwrap();
     let shown: Vec<_> = all.iter().map(|one| (one.from.address.as_str(), one.mails, one.read)).collect();
@@ -864,7 +861,7 @@ async fn newsletters_are_listed_and_stopped() {
 async fn whoever_writes_while_somebody_is_away_hears_it_once() {
     let (service, hub) = hub(Skills::ALL).await;
     let emil = owner(&hub).await;
-    let added = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let added = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let away =
         Away { from: Timestamp::now() - 1.hour(), until: None, text: "Back on Monday.".into(), only_known: false };
     let set = emil.set_mail_away(added.id, Some(&away)).await.unwrap();
@@ -905,7 +902,7 @@ async fn whoever_writes_while_somebody_is_away_hears_it_once() {
 async fn mail_goes_out_later_and_comes_back_without_an_answer() {
     let (service, hub) = hub(Skills::ALL).await;
     let emil = owner(&hub).await;
-    let added = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let added = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let draft = emil.begin_mail(&NewDraft::default()).await.unwrap();
     let content = DraftContent {
         mailbox: added.id,
@@ -958,7 +955,7 @@ async fn what_cannot_be_sent_is_tried_again_and_said() {
     let (service, hub) = hub(Skills::ALL).await;
     let (emil, anna) = family(&hub).await;
     service.deliver(EMIL, &letter("Kari <kari@friends.example>", "Hello", "one", "", "Is it still for sale?"));
-    let added = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let added = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let write = async |subject: &str| {
         let draft = emil.begin_mail(&NewDraft::default()).await.unwrap();
         let content = DraftContent {
@@ -1062,7 +1059,7 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     let shop = site(asked.clone()).await;
     let (service, hub) = hub(Skills::ALL).await;
     let (emil, anna) = family(&hub).await;
-    let mailbox = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let mailbox = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let sale = |id: &str| {
         let html = format!(
             "<body bgcolor=red><table><tr><td><img src='{shop}/{id}.png'><img src='{shop}/{id}/open.gif'>
@@ -1135,7 +1132,7 @@ async fn old_mail_is_read_again_when_the_hub_sees_more_in_it() {
     let now = Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000").to_string();
     service.deliver(EMIL, &photo("now", &now));
     service.deliver(EMIL, &photo("then", "Mon, 14 Mar 2022 10:00:00 +0000"));
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let found = threads(&emil, INBOX, |found| found.len() == 2).await;
     assert!(found.iter().all(|line| line.has_files));
 
@@ -1172,7 +1169,7 @@ fn pdf() -> String {
 async fn photos_and_letters_show_without_another_program() {
     let (service, hub) = hub(Skills::ALL).await;
     let (emil, anna) = family(&hub).await;
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let part = |name: &str, mime: &str, content: &str| {
         format!(
             "--x\nContent-Type: {mime}; name={name}\nContent-Disposition: attachment; filename={name}\n\
@@ -1245,7 +1242,7 @@ async fn whoever_pretends_to_be_somebody_else_is_noticed() {
     let kari = "Kari Berg <kari.berg@elsewhere.example>";
     post("Bo <bo@boats.example>", "A stranger", "pass");
     post(kari, "New address", "pass");
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let (id, doubts) = warned("New address").await;
     assert_eq!(doubts, new);
     post("Kari Berg <kari@friends.example>", "Forged", "fail");
@@ -1285,7 +1282,7 @@ async fn mail_says_who_somebody_is_to_the_person_who_reads_it() {
     let rose = "Rose Berg <rose@bergs.example>";
     post(rose, "Dinner", "pass");
     post("Bo <bo@boats.example>", "The boat", "pass");
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let all = threads(&emil, INBOX, |found| found.len() == 2).await;
     assert!(all.iter().all(|line| line.people[0].known.is_none()));
 
@@ -1436,7 +1433,7 @@ async fn sent(service: &PretendMail, count: usize) -> String {
 async fn invitations_are_answered_and_followed() {
     let (service, hub) = hub(Skills::ALL).await;
     let (emil, anna) = family(&hub).await;
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let day = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date().checked_add(20.days()).unwrap();
     service.deliver(EMIL, &invitation("one", "REQUEST", 0, day, 16));
     let (mail, boat) = invited(&emil, "an invitation", |one| one.state == InvitationState::Asks).await;
@@ -1518,7 +1515,7 @@ async fn invitations_are_answered_and_followed() {
 async fn nobody_else_can_change_what_somebody_has_agreed_to() {
     let (service, hub) = hub(Skills::ALL).await;
     let (emil, anna) = family(&hub).await;
-    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let day = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date().checked_add(20.days()).unwrap();
     service.deliver(EMIL, &invitation("one", "REQUEST", 0, day, 16));
     let (mail, _) = invited(&emil, "an invitation", |one| one.state == InvitationState::Asks).await;

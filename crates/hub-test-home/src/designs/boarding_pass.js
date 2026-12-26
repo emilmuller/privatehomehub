@@ -3,7 +3,7 @@ function draw({ from, from_city, to, to_city, departs, arrives, boards, flight, 
     const time = at => at.slice(11, 16);
     const fact = (label, value) => value && html`<div>
         <div class="text-xs text-white/70">${label}</div>
-        <div class="text-lg font-semibold tabular-nums">${value}</div>
+        <div class="text-lg font-semibold">${value}</div>
     </div>`;
     return html`<div class="overflow-hidden rounded-3xl bg-gradient-to-br from-sky-500 via-blue-600 to-indigo-700 text-white" press=${press}>
         <div class="p-6">
@@ -30,7 +30,7 @@ function draw({ from, from_city, to, to_city, departs, arrives, boards, flight, 
             ${fact("Flight", flight)}${fact("Gate", gate)}${fact("Seat", seat)}
             <div class="ml-auto text-right">
                 <div class="text-xs text-white/70">Boarding in</div>
-                <div class="text-2xl font-semibold tabular-nums">${countdown(boards)}</div>
+                <div class="text-2xl font-semibold">${countdown(boards)}</div>
             </div>
         </div>
     </div>`;

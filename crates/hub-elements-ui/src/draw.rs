@@ -247,7 +247,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     let _ = page.update(cx, |page, cx| page.slide(key.clone(), value, cx));
                 };
                 let title = label.clone().unwrap_or_else(|| name.clone());
-                let words = chart::number(value, unit.as_deref());
+                let words = hub_design::number(value, unit.as_deref());
                 let slider = Slider::new(SharedString::from(path.to_owned()), title, share, slide).words(words);
                 if self.on_card { div().w_full().child(slider).into_any_element() } else { self.surface(slider, path) }
             }

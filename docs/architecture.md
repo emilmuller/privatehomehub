@@ -78,6 +78,8 @@ flowchart LR
     papers --> dates
     desktop --> dayui[hub-day-ui]
     dayui --> calendarui
+    dayui --> accountsui
+    desktop --> accountsui
     server --> mail[hub-mail]
     mail --> accounts
     mail --> papers
@@ -127,6 +129,7 @@ flowchart LR
     calendar --> internet
     calendar --> accounts[hub-accounts]
     accounts --> safe[hub-safe]
+    accounts --> notice
     dates --> protocol
     files --> vision[hub-vision]
     vision --> models[hub-models]
@@ -186,7 +189,7 @@ flowchart LR
 | `hub-crypto` | Sign-in protocol, device keys, account key |
 | `hub-passkey` | Asks the system for passkeys: Windows Hello, a phone or a security key |
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
-| `hub-accounts` | The accounts people have at other services, which services there are, and what each account is used for |
+| `hub-accounts` | The accounts people have at other services: which services there are, one sign-in for everything the hub does with an account, and how that goes |
 | `hub-tls` | The hub's identity and encrypted connections pinned to it |
 | `hub-bridge` | Connects this hub with those of other homes, wherever they are: finding, sealing, requests and packets |
 | `hub-away` | The way between a device that is not at home and its hub: the door on the hub, the address on the device |
@@ -297,7 +300,7 @@ flowchart LR
 | `hub-find-ui` | What the hub has found, for every page that shows it: a line for each hit, the dialog that chooses a source, and an entry of the database that no page shows |
 | `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. `blocks` turns the lines of a page into paragraphs and lists, and draws nothing. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
-| `hub-accounts-ui` | The form with which people let the hub into an account at another service, whatever it is for |
+| `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars or both, and the page **Accounts** in the settings |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts, and the place to write one |
 | `hub-chat-ui` | The screens for talking to the AI, for projects, and for choosing the AI |
@@ -821,7 +824,7 @@ An occurrence can carry a `sky`, which says from where to look, when and at what
 - When most events of a calendar disappear here at once, they come back instead of being deleted there. What the other service refuses stays here and is reported as a problem of that calendar. A wrong password is not tried again and again.
 - Events that came in through an import and turn out to live in a connected calendar are there only once.
 - Logins only go to the service they belong to, over an encrypted connection. Neither links nor accounts can lead the hub to devices at home, which `hub-internet` sees to.
-- Google only lets people sign in on its own page (`hub-accounts/src/web.rs`). The app opens it in a browser and waits on the device for the answer (`hub_client::PageSignIn`), and the hub swaps that for a key of its own. For that Google has to know the hub, and every home gets a name of its own there instead of one that we give out and could lose for everybody.
+- How the hub gets into an account, and what else it does with it, is under [accounts elsewhere](#accounts-elsewhere).
 - Another service is a line in `hub-accounts/src/services.rs` if it speaks CalDAV.
 
 **Taking something back.** An app makes up a name for a change it sends (`undo`), and can take the change back with it for ten minutes. The hub keeps what was there before in memory only, for the account that made the change, and refuses if somebody changed the same events since.
@@ -870,6 +873,18 @@ Somebody gives the assistant a letter: photos, a file, an email or pasted text. 
 The originals are ordinary files, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars somebody can see, because both parents get the same letter.
 
 `crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
+
+## Accounts elsewhere
+
+People have one account at Google or iCloud and not one for mail and another for calendars. So somebody signs in once (`hub-accounts`), and the account is then good for as many **parts** as they want: `Mail` and `Calendars`. Each can be turned on and off at any time without signing in again. **Settings > Accounts** shows all of them, what the hub does with each, which servers it asks and how that goes.
+
+- `Connections` has everything that is the same for all parts: finding the service, signing in, keeping the password or the key in the safe, and letting go again. A part of the hub that does something with accounts implements `PartOfHub` (`hub-mail/src/account.rs` and `hub-calendar/src/outside/account.rs`), and `hub-server` hands all of them over. A third part, such as contacts, would be one more of these.
+- What a part has to know about an account, such as its servers, is with the account in the safe under a name of its own (`Account::used_for`). When the last part is turned off, the hub forgets the account.
+- Trying comes before keeping. A new password has to work for everything the account is already used for, or nothing changes. When it is good for one of two parts, that one begins, and the person hears why the other one does not and what may help (`Helps`). Some people have one password for mail and another one for calendars, and then the hub keeps both.
+- **With a password.** Most services want one that was made for one program, and `services.rs` knows where to get it. For Google it opens the mail and, at the address that Google had before OAuth, the calendars as well. Google may turn that address off. Then the calendar still comes in with its secret link.
+- **On the page of the service** (`web.rs`). Microsoft lets nobody in otherwise, and Google can. The app opens the page in a browser and waits on the device for the answer (`hub_client::PageSignIn`), and the hub swaps that for a key of its own. It only asks for the permissions of the parts that somebody wants. When they turn on another part later, the page opens once more and asks for both. The service has to know the hub for that, and every home gets a name of its own there instead of one that we give out and could lose for everybody.
+- Nobody else at home sees any of it, administrators included, and the assistant has no way in. When a service does not let the hub in any more, that is a `Notice` for the person whose account it is.
+- In the apps, `hub-accounts-ui` has the steps from an email address to an account in use (`Steps`). Mail and the calendar only say what people can choose about their part (`offer_part`), such as which calendars they see.
 
 ## Mail
 
@@ -974,7 +989,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
-**Signing in.** `hub-accounts` knows which services take a password made for one program, and which want people to sign in on their own page. Google takes both: a password for one program works at once, and its page once the owner has made the hub known to Google. Microsoft only takes its page, and needs to know the hub as well. For everything else, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
+**Signing in** is the same for mail and calendars, see [accounts elsewhere](#accounts-elsewhere). At a service that nobody knows, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 
 `hub-pretend-mail` speaks IMAP and SMTP for made-up mailboxes. The tests and the test home use it, so no real mailbox is ever needed to work on this. Mail to `later@…` is refused for now, and mail to `nobody@…` for good.
 
@@ -1094,9 +1109,10 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - Whatever an app could not draw is a doubt, in words that say what to write instead. The AI reads all of them before it goes on, so nothing is left out silently.
 - Colors are names, and the app decides what they are (`colors.rs`): `sky-600` is another blue in the dark. Words get as much contrast as they need for what they stand on, also on a gradient or on a shape in a drawing. On a photo nobody can know, so words there are solid.
+- What decides how a design looks stands once, in `rules.rs`: the sizes, how narrow a part of a row may get, whether digits are even, which icons take a color. The app and the picture for the AI both ask there, each with its own way to measure words (`Measure`), so the AI checks what people will see.
 - What changes with the time is a value of its own (`countdown`, `time_ago`, `clock`, `during`). The app works it out with every frame, and the hub is not asked. A press, a slider or new data gives a new tree, and the app moves from one to the other.
 - An element is a design that was saved with a tag, such as `<boarding-pass>`, for the whole home, a group or one person. It gets what the program around it hands over and has no database, no `me` and no actions (`NO_DATA`), so an element that somebody else made learns nothing and does nothing by itself. Whoever changes one sees which programs use it and whether they still work. Settings > Customize shows all of them with their examples.
-- How to design is only told once the AI opens the tools `design` (`designing.md`), because an answer with a chart does without. `preview_design` and `save_element` give it a picture (`hub-snapshot`), on a computer by day and on a phone by night. When it asks whether it may add an element or a screen for others, the card shows how that looks (`Job::look`), above the code.
+- How to design is only told once the AI opens the tools `design` (`designing.md`), because an answer with a chart does without. `preview_design` and `save_element` give it a picture (`hub-snapshot`), on a computer by day and on a phone by night. The picture has the ready-made parts in it as well, such as a real slider (`ready_made.rs`). When it asks whether it may add an element or a screen for others, the card shows how that looks (`Job::look`), above the code.
 - A press can say something to the AI (`ask`). Those are the words of whoever wrote the program and not of the person, so they come with what stood on the button (`NewMessage::pressed`), and in a design with nothing. They never count as what somebody asked for in so many words, which matters for everything that reaches others.
 
 **In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. `assistant.rs` has everything the app knows about chats and projects, once for all windows, and `page.rs` is what one window shows of it: a chat, a project, or the page where something new begins. The window of the assistant has a list beside it (`list.rs`), and a chat can have a window of its own. Messages is only for people, and the AI is there as a member of their chats. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.

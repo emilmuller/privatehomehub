@@ -46,6 +46,8 @@ struct Pace {
     state: Option<(i64, i64)>,
     failures: u32,
     wait_until: Option<Instant>,
+    /// What the other side said, as long as it goes wrong.
+    trouble: Option<Trouble>,
 }
 
 /// Cheap to clone.
@@ -114,8 +116,31 @@ impl Worker {
         is_due.then_some(look)
     }
 
-    fn done(&self, calendar: Uuid, look: bool, state: Option<(i64, i64)>, went: &std::result::Result<(), Failed>) {
+    /// How the last look at a calendar went, and when it was. `None` if there was none yet.
+    pub fn last_look(&self, calendar: Uuid) -> Option<std::result::Result<Instant, Trouble>> {
+        let paces = lock(&self.0.paces);
+        let pace = paces.get(&calendar)?;
+        pace.trouble.clone().map(Err).or(pace.looked.map(Ok))
+    }
+
+    /// Returns whether it goes wrong in another way than before, or not any more.
+    fn done(
+        &self,
+        calendar: Uuid,
+        look: bool,
+        state: Option<(i64, i64)>,
+        went: &std::result::Result<(), Failed>,
+    ) -> bool {
+        let mut is_news = false;
         if let Some(pace) = lock(&self.0.paces).get_mut(&calendar) {
+            let trouble = match went {
+                Err(Failed::There(trouble)) => Some(trouble.clone()),
+                // Without a look, nobody knows whether the other side is there.
+                Ok(()) if !look => pace.trouble.clone(),
+                _ => None,
+            };
+            is_news = pace.trouble != trouble || look && pace.looked.is_none();
+            pace.trouble = trouble;
             pace.is_busy = false;
             let is_behind = std::mem::take(&mut pace.is_behind);
             match went {
@@ -138,6 +163,7 @@ impl Worker {
         }
         // Something can have changed while it was busy.
         self.wake();
+        is_news
     }
 }
 
@@ -192,7 +218,9 @@ impl Calendars {
                         Err(Failed::Here(CalendarError::Conflict)) | Ok(()) => {}
                         Err(why) => tracing::info!("A connected calendar is not up to date: {why}"),
                     }
-                    calendars.worker.done(calendar, look, state, &went);
+                    if calendars.worker.done(calendar, look, state, &went) {
+                        hub_accounts::tell(&calendars.live, account.user);
+                    }
                 });
             }
         }
