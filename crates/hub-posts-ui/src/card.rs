@@ -9,7 +9,7 @@ use gpui_kit::{
     relative,
 };
 use hub_app::{
-    Account, did_not_work, failure, online,
+    Account, can_restore, did_not_work, failure, online,
     tint::Tint,
     words::{ago, and, capital},
 };
@@ -20,7 +20,7 @@ use hub_client::{
 use hub_elements_ui::written::Writings;
 use hub_files_ui::{Room, Shelf, Shot, show_photos};
 use hub_talk_ui::Conversation;
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, menu, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, Sure, menu, smooth};
 
 use crate::{
     audience::{Friends, in_words},

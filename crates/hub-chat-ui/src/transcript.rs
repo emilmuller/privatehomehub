@@ -1600,14 +1600,13 @@ impl Transcript {
         let c = &style.colors;
         let is_thought = step.kind == StepKind::Thinking;
         let (added, removed) = Changed::by(std::iter::once(step)).lines();
-        let place = match fold {
-            Fold::Work(place) | Fold::Step(_, place) | Fold::Turn(place) | Fold::TurnStep(_, place) => place,
-            Fold::Pages((.., place), _) => place,
-        };
-        let at = match fold {
+        let at @ (.., place) = match fold {
             Fold::TurnStep(number, place) => (true, number, place),
-            Fold::Step(number, _) | Fold::Work(number) | Fold::Turn(number) => (false, number, place),
+            Fold::Step(number, place) => (false, number, place),
+            Fold::Work(number) | Fold::Turn(number) => (false, number, number),
             Fold::Pages(at, _) => at,
+            // A question is not among the steps.
+            Fold::Asked(_) => (false, index, 0),
         };
         let is_open = self.opened.contains(&fold);
         let has_more = self.has_more(step);
