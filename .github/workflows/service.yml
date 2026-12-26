@@ -4,6 +4,8 @@ name: Installed hub
 # two builds of the hub, so it is for whoever changes how a hub is installed, kept running or updated.
 on:
   workflow_dispatch:
+  push:
+    branches: [claude/project-thread-nn0f3v]
 
 permissions:
   contents: read
