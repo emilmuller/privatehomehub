@@ -1,8 +1,12 @@
-# What the effects for calls are made of
+# Licenses
 
-## The model that finds people
+## Longpipe
 
-`background-effects*/*.bin` in `hub-extras/files` are the trained models of [Longpipe](https://github.com/sb2702/longpipe), as their author publishes them. `src/people.rs` describes the same network, and the first three shaders for it (`mix`, `each` and `resize`) are written anew. The code and the models have this license:
+- License: MIT
+- By: Sam Bhattacharyya
+- Source: https://github.com/sb2702/longpipe
+
+The effects for calls. `background-effects*/*.bin` in `hub-extras/files` are its trained models, as their author publishes them. `src/people.rs` describes the same network, and the first three shaders for it (`mix`, `each` and `resize`) are written anew.
 
 > MIT License
 >
@@ -26,7 +30,7 @@
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
-And for the models:
+The models have a license of their own:
 
 > Longpipe Model Weights License
 > ==============================
@@ -65,7 +69,3 @@ And for the models:
 > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE WEIGHTS OR THE USE OR OTHER DEALINGS IN THE
 > WEIGHTS.
-
-## The painted backgrounds
-
-They are painted by `src/shaders/scenes`, which is our own. The pictures in `thumbnails` are made with `examples/look.rs`.

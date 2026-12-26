@@ -867,11 +867,13 @@ impl Mail {
             .map(|invite| (invite.says.uid.clone(), invite.says.occurrence.clone().unwrap_or_default()));
         let name = name.unwrap_or_else(|| (telling.says.uid.clone(), String::new()));
         let ends_at = telling.says.ends_at(Timestamp::now(), &self.zone().await);
-        store.hosts(event, row.mailbox, None).await?;
-        store.have_heard(telling, &name, ends_at, &to).await?;
+        // Whatever they said was about another time. That has to be gone before the list says that they know the new one, and
+        // before the first of them answers.
         let is_moved = telling.changed.contains(&Changed::Time);
         let asked = contacts(&mut to.iter().filter(|guest| is_moved || !guest.is_invited));
-        self.note_reply(viewer, event, &asked, Some(calendar::Reply::Waiting), Some(viewer.person)).await
+        self.note_reply(viewer, event, &asked, Some(calendar::Reply::Waiting), Some(viewer.person)).await?;
+        store.hosts(event, row.mailbox, None).await?;
+        store.have_heard(telling, &name, ends_at, &to).await
     }
 
     /// What came in new mails from guests.

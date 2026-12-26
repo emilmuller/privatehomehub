@@ -533,7 +533,7 @@ fn wishes(look: &Look) -> Vec<&str> {
 /// Presses what runs this action, as an app does.
 fn press(act: &Act) -> Touch {
     let Act::Run { action, with, .. } = act else { panic!("{act:?}") };
-    let doing = Doing { action: action.clone(), with: with.clone(), values: serde_json::Map::new(), of: None };
+    let doing = Doing { action: action.clone(), with: with.clone(), ..Doing::default() };
     Touch { act: Some(doing), ..Touch::default() }
 }
 

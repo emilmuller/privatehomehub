@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, WeakEntity, Window, div, px};
 use hub_app::names;
 use hub_client::protocol::{
+    Audience,
     calendar::{Meaning, ReadText, TaskRepeat, When},
     screens::{Act, Doing, Field, FieldKind, Form},
 };
@@ -311,10 +312,20 @@ impl FormView {
     /// What the button does. The form has said already who sees what they enter, so nobody asks them that again.
     fn done(&self) -> Act {
         let mut done = self.form.done.clone();
-        if let Act::Run { shares, .. } = &mut done {
+        if let Act::Run { shares, at, .. } = &mut done {
             *shares = None;
+            *at = self.place().unwrap_or(*at);
         }
         done
+    }
+
+    /// Where it is saved, if that is something to choose in the form, such as the list that a task goes on.
+    fn place(&self) -> Option<Option<Audience>> {
+        self.form.fields.iter().zip(&self.fields).find_map(|(field, entry)| {
+            let Entry::Choice(picked) = entry else { return None };
+            field.options.iter().any(|option| option.at.is_some()).then_some(())?;
+            Some(field.options.get((*picked)?)?.at)
+        })
     }
 
     /// Who sees what they enter, for an element that saves it where not only they can see it.
@@ -352,8 +363,8 @@ impl FormView {
             return;
         }
         match done {
-            Act::Run { action, with, confirm: None, of, shares: None } => {
-                let doing = Doing { action, with, values, of };
+            Act::Run { action, with, confirm: None, of, shares: None, at } => {
+                let doing = Doing { action, with, values, of, at };
                 if self.in_dialog { self.save(doing, window, cx) } else { self.add(doing, window, cx) }
             }
             done => {
@@ -704,7 +715,7 @@ impl Render for FormView {
                 .items_center()
                 .gap(px(10.))
                 .children(fields.map(|field| div().flex_1().min_w_0().child(field)))
-                .child(self.button(cx).large().disabled(is_empty));
+                .child(self.button(cx).large().needs(is_empty.then_some("Enter what you want to add")));
             return div()
                 .flex()
                 .flex_col()

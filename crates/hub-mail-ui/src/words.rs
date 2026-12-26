@@ -124,20 +124,19 @@ pub fn due(due: Date, today: Date) -> (String, Urgency) {
     }
 }
 
-/// What it means that something to do stands with a conversation, and what a tick does. `place` is the page of the
-/// assistant, which lists it as long as the conversation `is_in_inbox`.
-///
-/// `finder` is the assistant at the beginning of a sentence.
-pub fn about_to_do(to_do: &ToDo, is_in_inbox: bool, finder: &str, place: &str, today: Date) -> String {
+/// What it means that something to do stands with a conversation, and what a tick does. `finder` is the assistant at the
+/// beginning of a sentence.
+pub fn about_to_do(to_do: &ToDo, finder: &str, today: Date) -> String {
+    let is_listed = to_do.task.is_some();
     if to_do.is_done {
-        return format!("Marked as done and removed from the to-dos under {place}. Uncheck it to add it back.");
+        let place = if is_listed { "Marked as done here and in To-do." } else { "Marked as done." };
+        return format!("{place} Uncheck it if there's still something to do.");
     }
-    let found = format!("{finder} found this to-do in the email.");
-    if !is_in_inbox {
-        return format!("{found} It isn't listed under {place}, because the email isn't in your inbox.");
+    if !is_listed {
+        return format!("{finder} found this in the email.");
     }
-    let listed = format!("{found} It's listed under {place} until you mark it as done or archive the email.");
-    // The hub says so on the last day before, see `noticing.rs` of `hub-mail`.
+    let listed = format!("{finder} found this in the email and added it to your tasks in To-do. Only you can see it.");
+    // To-do says so on the last day before, see `to_do.js` of `hub-screens`.
     match to_do.due {
         Some(due) if (due - today).get_days() > 1 => format!("{listed} You'll get a reminder the day before it's due."),
         _ => listed,
@@ -287,12 +286,29 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         Change::Mute(false) => Some(what("Unmuted")),
         Change::Vouch(true) => Some(what("Marked as safe")),
         Change::Done(true) => Some(what("Marked as done")),
+        Change::NoToDo(true) => Some(what("To-do removed")),
         Change::Read(_)
         | Change::Flag(_)
         | Change::ToAnswer(_)
         | Change::Done(false)
+        | Change::NoToDo(false)
         | Change::Vouch(false)
         | Change::Label { .. } => None,
+    }
+}
+
+/// Adds what happens to so many tasks that these conversations have in To-do.
+pub fn and_tasks(done: String, change: Change, tasks: usize) -> String {
+    let what = if tasks == 1 { "The to-do".to_owned() } else { format!("{tasks} to-dos") };
+    match change {
+        _ if tasks == 0 => done,
+        Change::Move(FolderRole::Archive) => {
+            format!("{done}. {what} {} in To-do", if tasks == 1 { "stays" } else { "stay" })
+        }
+        Change::Move(FolderRole::Trash | FolderRole::Spam) => {
+            format!("{done}. {what} {} removed too", if tasks == 1 { "was" } else { "were" })
+        }
+        _ => done,
     }
 }
 
@@ -408,7 +424,7 @@ pub fn leaves(place: Place, change: Change) -> bool {
         (Place::Inbox(_) | Place::Archive | Place::Spam | Place::Trash, Change::MoveTo(_)) => true,
         (Place::Inbox(Some(here)), Change::Sort(to)) => here != to,
         (Place::Flagged, Change::Flag(on)) | (Place::ToAnswer, Change::ToAnswer(on)) => !on,
-        (Place::ToAnswer | Place::ToDo, Change::Done(on)) => on,
+        (Place::ToAnswer | Place::ToDo, Change::Done(on) | Change::NoToDo(on)) => on,
         _ => false,
     }
 }
@@ -462,18 +478,24 @@ mod tests {
     #[test]
     fn a_to_do_says_where_it_is_listed_and_when_it_reminds() {
         let today = jiff::civil::date(2027, 1, 12);
-        let said = |days: Option<i32>, is_done, is_in_inbox| {
+        let said = |days: Option<i32>, is_done, task| {
             let due = days.map(|days| today.checked_add(jiff::Span::new().days(days)).unwrap());
-            let to_do = ToDo { text: "Pay the bill".into(), due, is_done };
-            about_to_do(&to_do, is_in_inbox, "The assistant", "Assistant", today)
+            about_to_do(&ToDo { text: "Pay the bill".into(), due, is_done, task }, "The assistant", today)
         };
-        assert!(
-            said(None, false, true).ends_with("listed under Assistant until you mark it as done or archive the email.")
-        );
-        assert!(said(Some(4), false, true).ends_with("You'll get a reminder the day before it's due."));
-        assert!(!said(Some(1), false, true).contains("reminder"), "that day has come");
-        assert!(said(Some(4), false, false).ends_with("because the email isn't in your inbox."));
-        assert!(said(Some(4), true, true).starts_with("Marked as done"));
+        let task = Some(Uuid::nil());
+        assert!(said(None, false, task).ends_with("added it to your tasks in To-do. Only you can see it."));
+        assert!(said(Some(4), false, task).ends_with("You'll get a reminder the day before it's due."));
+        assert!(!said(Some(1), false, task).contains("reminder"), "that day has come");
+        assert!(!said(Some(4), false, None).contains("To-do"), "it isn't there");
+        assert!(said(Some(4), true, task).starts_with("Marked as done here and in To-do."));
+    }
+
+    #[test]
+    fn whoever_moves_an_email_hears_what_becomes_of_the_task() {
+        let said = |to, tasks| and_tasks("Archived".into(), Change::Move(to), tasks);
+        assert_eq!(said(FolderRole::Archive, 0), "Archived");
+        assert_eq!(said(FolderRole::Archive, 1), "Archived. The to-do stays in To-do");
+        assert_eq!(said(FolderRole::Trash, 2), "Archived. 2 to-dos were removed too");
     }
 
     #[test]

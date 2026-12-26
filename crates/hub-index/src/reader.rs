@@ -16,6 +16,8 @@ pub struct Reader {
     audiences: Vec<Audience>,
     /// Also opens the shelves of the circles that this person is in at that moment.
     pub(crate) person: Option<Uuid>,
+    /// Also opens the shelf of this circle, for as long as it is there.
+    pub(crate) circle: Option<Uuid>,
     pub(crate) only_open: bool,
     pub(crate) except: Vec<Key>,
     pub(crate) with_hidden: bool,
@@ -39,13 +41,18 @@ impl Reader {
         Self::of(if sees_the_home { vec![Audience::Home, own] } else { vec![own] })
     }
 
+    /// Those who are in the chat of a circle with the AI, and all of them are in the circle.
+    pub fn chat_of_a_circle(memory: Uuid, circle: Uuid) -> Self {
+        Self { circle: Some(circle), ..Self::chat(memory, true) }
+    }
+
     /// Nobody in particular, for work that everybody in this circle can see.
     pub fn circle(id: Uuid) -> Self {
         Self::of(vec![Audience::Home, Audience::Own(id)])
     }
 
     fn of(audiences: Vec<Audience>) -> Self {
-        Self { audiences, person: None, only_open: false, except: Vec::new(), with_hidden: false }
+        Self { audiences, person: None, circle: None, only_open: false, except: Vec::new(), with_hidden: false }
     }
 
     /// For work that others will see: leaves out what is private to this person.

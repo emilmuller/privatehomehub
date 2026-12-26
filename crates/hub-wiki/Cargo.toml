@@ -22,6 +22,7 @@ hub-search.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
+markdown.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true

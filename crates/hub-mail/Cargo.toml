@@ -34,6 +34,7 @@ hub-protocol.workspace = true
 hub-reader.workspace = true
 hub-sites.workspace = true
 hub-search.workspace = true
+hub-to-dos.workspace = true
 hub-web.workspace = true
 hub-wiki.workspace = true
 image.workspace = true
