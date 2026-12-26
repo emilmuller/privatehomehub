@@ -171,6 +171,7 @@ impl Assistant {
                 id: card(news.id),
                 about,
                 says: Says { everything, ..Says::from(from, "", what) },
+                thing: Some(thing.clone()),
                 open: Rc::new(move |cx| open_thing_from_afar(&thing, cx)),
                 or: None,
             };
@@ -195,6 +196,7 @@ impl Assistant {
                 None => page::begin(None, cx),
             }),
             or: None,
+            thing: about.map(|about| Thing::new(ThingKind::Chat, about)),
         }
     }
 

@@ -3,13 +3,17 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use gpui_kit::{App, Context, SharedString, Task};
+use gpui_kit::{App, Context, Task};
 use hub_app::{
-    About, Account, Deed, Front, Live, LiveAbout, Nudge, Says, all_live, end_live, keep, line, nudge, nudges,
+    About, Account, Deed, Front, Live, LiveAbout, Nudge, Or, Says, all_live, end_live, keep, line, nudge, nudges,
     on_change, online, show_live, take_back,
 };
 use hub_calls_ui::can_join;
-use hub_client::protocol::{Audience, calendar::*};
+use hub_client::protocol::{
+    Audience,
+    calendar::*,
+    notices::{Thing, ThingKind},
+};
 use hub_ui::Icon;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -255,9 +259,9 @@ impl Reminders {
             })
         };
         // Joining is what somebody wants to do then.
-        let or: (SharedString, Rc<dyn Fn(&mut App)>) = match occurrence.meeting.filter(|chat| can_join(*chat, cx)) {
-            Some(chat) => ("Join".into(), Rc::new(move |cx: &mut App| hub_calls_ui::meet(chat, true, cx))),
-            None => ("Snooze for 10 minutes".into(), again),
+        let or = match occurrence.meeting.filter(|chat| can_join(*chat, cx)) {
+            Some(chat) => Or::Press("Join".into(), Rc::new(move |cx| hub_calls_ui::meet(chat, true, cx))),
+            None => Or::Press("Snooze for 10 minutes".into(), again),
         };
         let calendar = self.calendars.as_ref().and_then(|calendars| calendars.get(&occurrence.calendar));
         let icon = occurrence.icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
@@ -269,6 +273,10 @@ impl Reminders {
                 says: says(occurrence, calendar, "Reminder", icon.map_or("", String::as_str), &when),
                 open,
                 or: Some(or),
+                thing: occurrence.event.map(|event| {
+                    let day = occurrence.starts_at.to_zoned_datetime(TimeZone::system()).date();
+                    Thing::new(ThingKind::Event, format!("{event}@{day}"))
+                }),
             },
             cx,
         );

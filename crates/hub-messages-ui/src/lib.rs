@@ -47,6 +47,12 @@ use gpui_kit::App;
 use hub_app::{Create, Section};
 use hub_client::messenger::ChatView;
 use hub_ui::Icon;
+use uuid::Uuid;
+
+/// Says something in a chat without opening it, as somebody does in a notification. The app may only be starting.
+pub fn reply(chat: Uuid, words: String, cx: &mut App) {
+    chats::Chats::of(cx).update(cx, |chats, _| chats.say_once_open(chat, words));
+}
 
 /// Every chat as this device knows it, for whoever makes a copy. `None` while something may still be missing.
 pub fn all_chats(cx: &mut App) -> Option<Vec<Arc<ChatView>>> {
