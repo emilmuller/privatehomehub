@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online, words::ago};
 use hub_client::protocol::{AWAY, Device, RemoteAccess};
-use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section_with, smooth};
 use uuid::Uuid;
 
 use super::browser::sign_in_on_browser;
@@ -126,20 +126,19 @@ impl Render for Devices {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let words = "Sign out devices you don't recognize or no longer use.";
-        section("Your devices", words, cx)
+        let browser = self.access.ready().filter(|access| access.is_in_browsers()).map(|access| {
+            let page: SharedString = access.page_to_type().to_owned().into();
+            Button::new("browser", "Sign in on a browser")
+                .icon(Icon::Globe)
+                .on_click(move |_, window, cx| sign_in_on_browser(page.clone(), window, cx))
+        });
+        section_with("Your devices", words, browser, cx)
             .child(
                 smooth("trouble")
                     .in_gap(px(10.))
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(list)
-            .children(self.access.ready().filter(|access| access.is_in_browsers()).map(|access| {
-                let page: SharedString = access.page_to_type().to_owned().into();
-                let sign_in = Button::new("browser", "Sign in on a browser")
-                    .icon(Icon::Globe)
-                    .on_click(move |_, window, cx| sign_in_on_browser(page.clone(), window, cx));
-                div().flex().child(sign_in)
-            }))
             // About the hub itself, not one more device.
             .child(div().pt(px(8.)).child(self.hub(cx)))
     }

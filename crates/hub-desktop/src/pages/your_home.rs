@@ -167,10 +167,9 @@ impl YourHome {
             this.change(async move { session.set_from_anywhere(who).await }, cx);
         });
         // Both take as much room, so that nothing moves when it is switched.
-        let at = if who.browsers { access.page_to_type() } else { "a page in the browser" };
+        let at = if who.browsers { access.page_to_type() } else { "a web page from any computer" };
         let words = format!(
-            "On a computer without the app, people in your home can sign in at {at}, with a passkey or by approving the \
-             sign-in on another device."
+            "People in your home can sign in at {at} with a passkey, or by approving the sign-in on another device."
         );
         let copy = who.browsers.then(|| {
             let copy = Button::new("copy-page", "Copy link").on_click(move |_, _, cx| {

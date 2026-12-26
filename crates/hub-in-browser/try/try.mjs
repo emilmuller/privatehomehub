@@ -122,6 +122,17 @@ const steps = {
     await shot("6-inside");
     console.log(await asks("devices"));
   },
+  async app() {
+    // The same with the app as the other device, which somebody has to use.
+    await clicks("device");
+    await pause(4);
+    await shot("4-code");
+    await reads("Enter the code in 4-code.png in the app, then press Enter here.");
+    await shot("5-digits");
+    await reads("Allow it there, then press Enter here.");
+    await pause(4);
+    await shot("6-inside");
+  },
   async out() {
     const loaded = page.waitForEvent("load");
     await clicks("signOut");

@@ -32,7 +32,6 @@ use rustls::ServerConfig;
 use tokio::{sync::Mutex, sync::mpsc, task::JoinSet};
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
-use url::form_urlencoded;
 
 use crate::app::App;
 
@@ -122,9 +121,8 @@ impl Away {
     /// Where browsers sign in. The page only has to be told of relays that are not the usual ones.
     fn page(&self) -> String {
         let Reach::Internet { relays: Relays::Own(relays), .. } = &self.0.reach else { return PAGE.into() };
-        let relays =
-            form_urlencoded::Serializer::new(String::new()).extend_pairs(relays.iter().map(|it| ("relay", it)));
-        format!("{PAGE}#{}", relays.finish())
+        let relays: Vec<String> = relays.iter().map(|relay| format!("relay={relay}")).collect();
+        format!("{PAGE}#{}", relays.join("&"))
     }
 
     /// Opens the door if the owner wants that.
