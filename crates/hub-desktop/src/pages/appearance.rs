@@ -6,7 +6,7 @@ use hub_ui::{
     AboutEffects, ActiveStyle, Appearance, Button, Card, Choice as Dropdown, Effects, EffectsChoice, Icon, Notice,
     PAGE_WIDTH, Picked, Pictured, Place, ReadingFont, Segmented, StyledText, TextSize, ThemePreview, Tick, Tone,
     Transparency, about_effects, can_see_through_windows, effects_choice, has_scene, home_place, live::Trouble, page,
-    page_width, pt, row, smooth, switch, worn,
+    page_width, row, smooth, switch, worn,
 };
 use jiff::ZonedDateTime;
 
@@ -226,7 +226,7 @@ impl AppearancePage {
             _ if !hub_ui::lets_through(cx) => "Transparency effects are turned off in the settings of this computer.",
             Transparency::Off => "Windows have a solid background.",
             Transparency::High => "Pages and side lists show what's behind the window.",
-            Transparency::Medium => "Side lists show a hint of the colors behind the window, as on a Mac.",
+            Transparency::Medium => "Side lists show a hint of the colors behind the window.",
             Transparency::Low => "Side lists show very little of the colors behind the window.",
         };
         let pick = Segmented::new("transparency", &["High", "Medium", "Low", "Off"], selected, |index, _, cx| {
@@ -272,6 +272,7 @@ impl AppearancePage {
         // Its longer name takes two lines, and the samples would no longer be equally high.
         let own = ReadingFont::OWN.map(|(name, _)| (SharedString::from(name), name.trim_end_matches(" Next")));
         let samples = [(style.own_font.clone(), "Standard")].into_iter().chain(own).map(|(font, name)| {
+            let letters = style.reading_in(&font, cx);
             let sample = div()
                 .flex_1()
                 .flex()
@@ -282,7 +283,8 @@ impl AppearancePage {
                 .rounded(px(8.))
                 .bg(style.colors.subtle_hover)
                 .text_reading(&style)
-                .child(div().heading(&style, pt(29.)).font_family(font.clone()).child("Aa"))
+                .letters(letters)
+                .child(div().heading(&style, letters.size * 1.8).font_family(font.clone()).child("Aa"))
                 .child(div().font_family(font).child("We could go on Saturday if it stays dry."));
             (SharedString::from(name), sample.into_any_element())
         });

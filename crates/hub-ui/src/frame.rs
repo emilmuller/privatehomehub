@@ -604,7 +604,10 @@ pub fn side_item(
 
 /// An icon in front of the name of such a row.
 pub fn side_icon(icon: Icon, cx: &App) -> SizedIcon {
-    icon.size(wide(18.)).flex_none().text_color(cx.style().colors.accent)
+    let style = cx.style();
+    // By night the accent itself is too dark for thin lines.
+    let color = if style.dark { style.colors.accent_text } else { style.colors.accent };
+    icon.size(wide(18.)).flex_none().text_color(color)
 }
 
 /// The same with anything of 16 pixels in front of the name, such as the icon of a folder.
@@ -826,6 +829,20 @@ pub(crate) fn goes_behind(at: Bounds<Pixels>, window: &Window, cx: &App) -> Opti
     let around = around(window, cx);
     let height = cx.style().metrics.title_bar_height;
     (around.is_beneath && (at.top() - around.strip - height).abs() < px(1.5)).then_some(height)
+}
+
+/// The part of a box where its bar can be: below the tools of the window, and not in its round corners.
+pub(crate) fn clear_of_frame(at: Bounds<Pixels>, window: &Window, cx: &App) -> Bounds<Pixels> {
+    // How far the curve of a corner reaches into the strip that the bar has at the edge.
+    const CORNER: Pixels = px(window_glass::RADIUS * 0.6);
+    let id = window.window_handle().window_id();
+    let Some(around) = cx.try_global::<Windows>().and_then(|windows| windows.0.get(&id)) else { return at };
+    let whole = window.viewport_size();
+    let (starts_at_top, is_at_side) = (at.top() < around.strip + px(1.5), at.right() > whole.width - CORNER);
+    let top = if starts_at_top { around.strip + cx.style().metrics.title_bar_height } else { at.top() };
+    let bottom = if is_at_side { at.bottom().min(whole.height - CORNER) } else { at.bottom() };
+    let top = top.min(bottom);
+    Bounds::from_corners(point(at.left(), top), point(at.right(), bottom))
 }
 
 /// Says how much of such a box has scrolled away behind the tools.

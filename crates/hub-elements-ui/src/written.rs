@@ -56,7 +56,7 @@ impl Writings {
             });
             self.laid.insert(id, Laid { text: text.to_owned(), shown });
         }
-        let letters = if self.is_small { style.metrics.body } else { style.metrics.reading };
+        let letters = if self.is_small { style.for_reading(style.metrics.body) } else { style.metrics.reading };
         let links = links(text);
         let pages: Vec<AnyElement> =
             links.iter().take(3).enumerate().map(|(at, link)| page(at, &text[link.clone()], ink, &style)).collect();

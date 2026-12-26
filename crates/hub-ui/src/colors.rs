@@ -41,7 +41,7 @@ pub struct Colors {
     /// A breath of it, behind what is selected.
     pub selected: Hsla,
     pub selected_border: Hsla,
-    /// Behind what you said yourself. There may be a lot of it, so in the dark it is calmer than the accent.
+    /// Behind what you said yourself. There may be a lot of it, so in the dark it is a little calmer than the accent.
     pub said: Hsla,
     pub on_said: Hsla,
 
@@ -213,7 +213,7 @@ impl Colors {
         let Shades { fill, text } = if dark { accent.dark } else { accent.light };
         // White where it reads well, because that is what people know from buttons.
         let on_accent = rgb(if contrast(rgb(WHITE), fill) >= 4.4 { WHITE } else { BLACK });
-        let said = if dark { legible(blend(ground, fill, 0.52), rgb(WHITE), 5.) } else { fill };
+        let said = if dark { legible(fill, rgb(WHITE), 5.5) } else { fill };
         Self {
             // Pure white glows on a dark page, and a little less of it is read just as fast.
             text: ink(either_f(dark, 0.9, 0.93)),
@@ -272,6 +272,8 @@ impl Colors {
     /// For what lies on the accent color, such as the selected row of a list.
     pub fn on_selected(&self) -> Self {
         let ink = |opacity| self.on_accent.opacity(opacity);
+        // Away from the ink, so that words on it are easier to read than those beside it.
+        let shade = clear(if self.on_accent.l > 0.5 { BLACK } else { WHITE }, 0.2);
         Self {
             text: ink(1.),
             text_secondary: ink(0.86),
@@ -283,6 +285,9 @@ impl Colors {
             accent_pressed: ink(0.8),
             on_accent: self.accent,
             critical: ink(1.),
+            critical_background: shade,
+            waiting_text: ink(1.),
+            waiting_background: shade,
             control: ink(0.2),
             control_hover: ink(0.28),
             control_pressed: ink(0.34),
@@ -315,7 +320,7 @@ impl Colors {
             control: white(0.14),
             control_hover: white(0.22),
             control_pressed: white(0.3),
-            control_border: white(0.12),
+            control_border: white(0.),
             field: white(0.1),
             field_focused: clear(BLACK, 0.4),
             field_edge: white(0.22),
@@ -323,6 +328,9 @@ impl Colors {
             subtle_pressed: white(0.18),
             here: white(0.18),
             divider: white(0.12),
+            // What lies there is a part of the picture that got lighter. It has no edge.
+            card: white(0.12),
+            card_border: white(0.),
             focus_outer: white(0.95),
             focus_inner: clear(BLACK, 0.6),
             ..self.clone()
@@ -415,7 +423,13 @@ mod tests {
             (c.of_name("Kari"), ground, 4.95),
             (c.of_name("The Bergs"), ground, 4.95),
         ];
-        for (i, (front, back, least)) in pairs.into_iter().enumerate() {
+        let selected = c.on_selected();
+        let tags = [
+            (selected.text, c.accent, 4.4),
+            (selected.waiting_text, over(selected.waiting_background, c.accent), 4.4),
+            (selected.critical, over(selected.critical_background, c.accent), 4.4),
+        ];
+        for (i, (front, back, least)) in pairs.into_iter().chain(tags).enumerate() {
             let is = contrast(front, back);
             assert!(is >= least, "pair {i} {what}: {is}");
         }

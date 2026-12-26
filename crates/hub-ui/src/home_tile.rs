@@ -1,20 +1,28 @@
-//! What a tile on Home is made of. Each part of the app draws its own, in as much room as there is, and all of them have
-//! the same edges, names and large numbers.
+//! What a pane on Home is made of, like a widget on a Mac. Each part of the app draws its own, and all of them have the same
+//! edges, names, rows and large numbers. On a photo everything on them is white, as on clear glass there.
 
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, Role, SharedString, Size, Window, div, px, size};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Pixels, Role, SharedString, Size, Window, div, px,
+    size,
+};
 
-use crate::{ActiveStyle, Icon, StyledText, button::OnClick, focus::KeyboardFocus, high};
+use crate::{ActiveStyle, Icon, StyledText, button::OnClick, focus::KeyboardFocus, high, icon::SizedIcon};
 
-/// The corners of a tile.
-pub const TILE_RADIUS: Pixels = px(22.);
+/// The corners of a pane.
+pub const TILE_RADIUS: Pixels = px(26.);
 /// From its edges to what is in it.
-const ASIDE: Pixels = px(16.);
-const ABOVE: Pixels = px(13.);
+const ASIDE: Pixels = px(18.);
+const ABOVE: Pixels = px(16.);
+/// Below its name.
+const UNDER_NAME: Pixels = px(8.);
 
-/// All of a tile leads somewhere, and lights up under the pointer. What is in it can still have buttons of its own.
+/// How high a row with two lines is in every pane, for [`high`]. So the rows of all panes beside each other line up.
+pub const TILE_ROW: f32 = 43.;
+
+/// All of a pane leads somewhere. What is in it can still have rows and buttons of its own.
 #[derive(IntoElement)]
 pub struct HomeTile {
     id: ElementId,
@@ -33,14 +41,14 @@ impl HomeTile {
         Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click) }
     }
 
-    /// How much of a tile is for what it shows.
+    /// How much of a pane is for what it shows below its name.
     pub fn inside(room: Size<Pixels>) -> Size<Pixels> {
-        size(room.width - ASIDE * 2., room.height - ABOVE * 2.)
+        size(room.width - ASIDE * 2., room.height - ABOVE * 2. - high(TILE_NAME) - UNDER_NAME)
     }
 
-    /// Whether it is as high as two tiles or more, with room for a name above what it shows.
-    pub fn is_tall(room: Size<Pixels>) -> bool {
-        room.height >= high(170.)
+    /// How many rows fit below its name, see [`TILE_ROW`].
+    pub fn rows(room: Size<Pixels>) -> usize {
+        ((Self::inside(room).height + px(1.)) / high(TILE_ROW)).floor().max(1.) as usize
     }
 }
 
@@ -53,7 +61,6 @@ impl ParentElement for HomeTile {
 impl RenderOnce for HomeTile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let on_click = self.on_click;
         div()
@@ -67,8 +74,7 @@ impl RenderOnce for HomeTile {
             .px(ASIDE)
             .py(ABOVE)
             .rounded(TILE_RADIUS)
-            .hover(|this| this.bg(c.subtle_hover))
-            .active(|this| this.bg(c.subtle_pressed))
+            .active(|this| this.bg(style.colors.subtle_pressed))
             .track_focus(&focus.handle)
             .on_click(move |event, window, cx| on_click(event, window, cx))
             .children(self.children)
@@ -76,59 +82,125 @@ impl RenderOnce for HomeTile {
     }
 }
 
-/// The name of a tall tile, above what it shows. `more` stands at the end of the line.
-pub fn tile_name(icon: Icon, name: impl Into<SharedString>, more: Option<AnyElement>, cx: &App) -> Div {
-    let style = cx.style();
-    let name = div().text_strong(&style).text_color(style.colors.text_secondary).truncate().child(name.into());
+/// How high the name of a pane is, for [`high`].
+const TILE_NAME: f32 = 18.;
+
+/// The name of a pane, above what it shows. `more` stands at the end of the line.
+pub fn tile_name(name: impl Into<SharedString>, more: Option<AnyElement>, cx: &App) -> Div {
+    let name = div().flex_1().min_w_0().truncate().child(name.into());
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(8.))
-        .h(TILE_NAME)
-        .mb(px(8.))
-        .child(icon.size(px(18.)).painted())
-        .child(div().flex_1().min_w_0().child(name))
+        .h(high(TILE_NAME))
+        .mb(UNDER_NAME)
+        .text_caption(&cx.style())
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(name)
         .children(more)
 }
 
-/// How high [`tile_name`] is. There are 8 pixels below it.
-pub const TILE_NAME: Pixels = px(20.);
+/// How many of something are in a pane that shows the first ones, for the end of [`tile_name`].
+pub fn tile_more(count: usize) -> Option<AnyElement> {
+    (count > 0).then(|| div().flex_none().child(format!("{count} more")).into_any_element())
+}
 
-/// A large number with a line of words below it, and a picture at the end. In the middle of a low tile.
+/// A large number with a line or two of words below it, at the bottom of a pane, and its picture above. Of a figure such as
+/// `3 to pack for the cabin`, only the number is large.
 pub fn tile_figure(
+    picture: impl IntoElement,
     figure: impl Into<SharedString>,
     words: impl Into<SharedString>,
-    picture: impl IntoElement,
     cx: &App,
 ) -> Div {
-    let style = cx.style();
-    let words = div().text_caption(&style).line_clamp(2).text_ellipsis().child(words.into());
-    let said = div().flex_1().min_w_0().child(large_number(figure, px(30.), cx)).child(words);
-    div().size_full().flex().items_center().gap(px(12.)).child(said).child(picture)
+    let (style, figure, words) = (cx.style(), figure.into(), words.into());
+    let (large, rest) = number_and_words(&figure);
+    let letters = match large.chars().count() {
+        ..=5 => 36.,
+        6..=8 => 26.,
+        _ => 20.,
+    };
+    let large = large_number(large.to_owned(), px(letters), cx).flex_shrink(1.).line_clamp(2).text_ellipsis();
+    let line = |words: String| div().text_caption(&style).line_clamp(2).text_ellipsis().child(words);
+    let rest = (!rest.is_empty())
+        .then(|| line(rest.to_owned()).font_weight(FontWeight::SEMIBOLD).text_color(style.colors.text));
+    let words = (!words.is_empty()).then(|| line(words.to_string()));
+    let picture = div().flex().flex_1().min_h_0().child(picture);
+    div().flex().flex_col().flex_1().min_h_0().child(picture).child(large).children(rest).children(words)
 }
 
-/// A number that is what a tile is about, such as how warm it is.
+/// Takes the number from the beginning of a few words. What is short already stays as it is, such as `12 July`.
+fn number_and_words(figure: &str) -> (&str, &str) {
+    let is_number = |word: &str| word.chars().any(|letter| letter.is_ascii_digit());
+    match figure.trim().split_once(' ') {
+        Some((number, rest))
+            if is_number(number) && rest.contains(' ') && !is_number(rest.split(' ').next().unwrap_or("")) =>
+        {
+            (number, rest)
+        }
+        _ => (figure.trim(), ""),
+    }
+}
+
+/// A number that is what a pane is about, such as how warm it is.
 pub fn large_number(figure: impl Into<SharedString>, letters: Pixels, cx: &App) -> Div {
-    div().flex_none().heading(&cx.style(), letters).child(figure.into())
+    // Its first digit begins where the words below it do.
+    div().flex_none().ml(letters * -0.04).heading(&cx.style(), letters).child(figure.into())
 }
 
-/// What is the matter, with a picture before it and a sentence below it. In the middle of a tile with this much `room`.
-pub fn tile_message(
+/// One of several things in a pane: a picture, what is the matter, a line about it, and what somebody can do.
+pub fn tile_row(
     picture: impl IntoElement,
     title: impl Into<SharedString>,
     words: impl Into<SharedString>,
-    room: Size<Pixels>,
+    color: Hsla,
+    end: Option<AnyElement>,
     cx: &App,
 ) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(12.))
+        .child(tile_picture(picture))
+        .child(tile_words(title, words, cx).text_color(color))
+        .children(end)
+}
+
+/// What a row says: its title, and a line about it. A title that is too long for one line takes the other one as well,
+/// because half of a name says less than all of it and nothing about it.
+pub fn tile_words(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
+    let (style, words) = (cx.style(), words.into());
+    let title = div().w_full().line_clamp(2).text_ellipsis().text_strong(&style).child(title.into());
+    let words = (!words.is_empty()).then(|| div().w_full().truncate().text_caption(&style).child(words));
+    // The line that has no room any more goes to a second column, which is out of sight.
+    let both = div().flex().flex_col().flex_wrap().justify_center().h(high(TILE_ROW - 2.)).overflow_hidden();
+    both.flex_1().min_w_0().child(title).children(words)
+}
+
+/// The picture of something in a pane. On a photo it is white, so that the glass stays calm, and in its own colors
+/// elsewhere.
+pub fn tile_icon(icon: Icon, size: Pixels, cx: &App) -> SizedIcon {
     let style = cx.style();
-    let words = words.into();
-    let title = div().text_strong(&style).line_clamp(2).text_ellipsis().child(title.into());
-    let words = (!words.is_empty()).then(|| {
-        let words = div().line_clamp(2).text_ellipsis().child(words);
-        // In a small tile there is room for two lines of each then.
-        if room.width < px(320.) { words.text_caption(&style) } else { words.text_note(&style) }
-    });
-    let said = div().flex_1().min_w_0().child(title).children(words);
-    div().size_full().flex().items_center().gap(px(12.)).child(picture).child(said)
+    if style.on_photo { icon.size(size).plain() } else { icon.size(size).painted() }
+}
+
+/// Room for a picture, so that everything beside pictures of any shape begins at the same place.
+pub fn tile_picture(picture: impl IntoElement) -> Div {
+    div().flex().flex_none().size(px(28.)).items_center().justify_center().child(picture)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_number_is_large() {
+        assert_eq!(number_and_words("3 to pack for the cabin"), ("3", "to pack for the cabin"));
+        assert_eq!(number_and_words("2/5 to buy"), ("2/5", "to buy"));
+        for whole in ["12 July", "1 250 kr", "21°", "All of it is done"] {
+            assert_eq!(number_and_words(whole), (whole, ""));
+        }
+    }
 }

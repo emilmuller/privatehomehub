@@ -60,7 +60,6 @@ mod known_folder;
 mod lasso;
 mod list_keys;
 pub mod live;
-mod mosaic;
 pub mod motion;
 mod moving;
 mod name;
@@ -81,6 +80,7 @@ mod scene;
 mod scroll;
 mod search;
 mod settle;
+mod shelf;
 mod shortcuts;
 mod sign;
 mod slider;
@@ -144,7 +144,10 @@ pub use glass::{
 pub use glide::{glides, takes_steps};
 pub use ground::{ground, ground_for};
 pub use halo::halo;
-pub use home_tile::{HomeTile, TILE_NAME, TILE_RADIUS, large_number, tile_figure, tile_message, tile_name};
+pub use home_tile::{
+    HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_picture,
+    tile_row, tile_words,
+};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use icon_tile::icon_tile;
@@ -154,7 +157,6 @@ pub use in_view::InView;
 pub use known_folder::screenshots_folder;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use list_keys::{ListKey, ListKeys, Rows};
-pub use mosaic::{Cell, Filled, Grid, MOST_COLUMNS, Mosaic, Shape, fill_page, mosaic, shape};
 pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
@@ -165,7 +167,7 @@ pub use page::{PAGE_WIDTH, heading, note_width, page, page_column, row};
 pub use painting::Painting;
 pub use parts::{
     Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, details_row, fold_arrow, front, head, icon_badge,
-    name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, sign, two_lines, words_below,
+    name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines, words_below,
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
@@ -177,15 +179,16 @@ pub use scene::expect_scene;
 pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
 pub use settle::{Settles, Settling, settling};
+pub use shelf::{Shelf, Wide, shelf, stand};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{JustClosed, Smooth, smooth};
 pub use spring::{Spring, Springs};
 pub use style::{
-    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
-    StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,
-    set_weather, wear, wide, worn,
+    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TEXT_FONTS,
+    TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather,
+    small_letters, wear, wide, worn,
 };
 pub use system::lets_through;
 pub use taskbar::{

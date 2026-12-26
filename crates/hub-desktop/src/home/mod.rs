@@ -1,12 +1,13 @@
 //! Where you start: what the hub chose for this person and this moment, and every page there is.
 //!
-//! [`front`] knows what the hub chose, and keeps it still while somebody looks. [`tiles`] finds a place for each thing,
-//! [`things`] draws them, and [`by_hand`] is what somebody can change about them. [`bar`] is the top of the window, and
-//! [`dock`] the row with every page at the bottom, which is the only thing that has a place of its own.
-//! A photo is one of the things too: it can be behind all the others, a tile among them, or not there.
+//! It is made like the desktop of a Mac: a whole and sharp picture, with panes of clear glass on it. From top to bottom there
+//! are the greeting with the day in a sentence, one row of panes, and the [`dock`] with every page.
 //!
-//! Anybody in the room can look at it. So it shows nothing that somebody wrote, and of what is private only that there is
-//! something.
+//! [`front`] knows what the hub chose, and keeps it still while somebody looks. [`tiles`] says which panes that makes,
+//! [`things`] draws them, and [`by_hand`] is what somebody can do with them. [`bar`] is the top of the window. A photo is
+//! one of the things too: it can be behind all the others, on a pane, or not there.
+//!
+//! Anybody in the room can look at it. So it shows nothing that somebody wrote, and nothing private.
 
 mod bar;
 mod by_hand;
@@ -15,29 +16,24 @@ pub mod front;
 mod things;
 mod tiles;
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, BoxShadow, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    Pixels, Point, ScrollHandle, SharedString, Size, SpringAnimation, Task, Window, black, div, linear_color_stop,
-    linear_gradient, px, size,
+    AnimationExt, AnyElement, App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels,
+    ScrollHandle, Size, SpringAnimation, Task, Window, black, div, px, size,
 };
 use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize};
-use hub_day_ui::{Closed, Today, Whole};
+use hub_day_ui::{Closed, Columns, Today, Whole};
 use hub_files_ui::PhotoOfTheDay;
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Backdrop, Grid, RightClickMenu, Scrolls, TILE_RADIUS, glass, has_scene, high, mark, mosaic,
+    ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, has_scene, high, mark,
     motion::{ARRIVE, GLIDE, Rise},
-    over_photo, paper, raised,
+    over_photo, paper, raised, shelf, stand,
 };
 
 use crate::{
@@ -46,35 +42,27 @@ use crate::{
     remember::{self, Person},
     updates,
 };
-use by_hand::Held;
 use dock::{Dock, Stands};
 use front::Front;
-use tiles::{CLOSES, Laid, Spread};
+use tiles::Pane;
 
-/// Between the tiles and the edges, in a narrow window that has no room to give away, and in a wide one with plenty.
-const EDGE: Pixels = px(28.);
+/// Between the panes and the edges, in a narrow window that has no room to give away, and in a wide one with plenty.
+const EDGE: Pixels = px(24.);
 const CLOSE: Pixels = px(14.);
 /// Narrower than this, it is a window at the edge of the screen.
 const NARROW: Pixels = px(620.);
 /// The page and the bar get as wide as this. In a wider window they stand in the middle.
-const WIDEST: Pixels = px(1240.);
-/// So many tiles are side by side at most.
-const COLUMNS: usize = 4;
-/// Between two tiles.
-const GAP: Pixels = px(12.);
-/// The least that a tile is wide, and in a narrow window.
-const COLUMN: Pixels = px(226.);
-const SLIM: Pixels = px(165.);
-/// How high a tile is, and how many rows there are where they fit.
-const LOWEST: f32 = 100.;
-const HIGHEST: f32 = 128.;
-const ROWS: f32 = 3.;
-/// How high the top of the window is, and what is above the tiles.
+const WIDEST: Pixels = px(1480.);
+/// Between two panes.
+const GAP: Pixels = px(16.);
+/// How high all of them are: three rows of two lines each.
+const PANE: f32 = 188.;
+/// How high the top of the window is, and the greeting with some of the picture above it.
 const BAR: f32 = 48.;
-const HEADLINE: f32 = 150.;
+const HEADLINE: f32 = 200.;
 /// What the bar has below and above it.
-const UNDER: Pixels = px(16.);
-const OVER: Pixels = px(14.);
+const UNDER: Pixels = px(12.);
+const OVER: Pixels = px(16.);
 /// How wide the notifications are.
 const NOTICES: Pixels = px(420.);
 
@@ -103,19 +91,14 @@ pub struct Home {
     patient_until: Option<Instant>,
     /// Whether they were all there since somebody came here.
     is_there: bool,
-    /// Where the tiles are.
-    laid: Laid,
     /// Whether everything that needs somebody is over the page.
     has_notices: bool,
     /// While that goes away.
     glides: Option<Task<()>>,
-    /// Until the tiles close the hole that another one has left.
-    closes: Option<Task<()>>,
-    spread: Spread,
-    /// Where in the tile the pointer took hold of it.
-    held_by: Rc<Cell<Point<Pixels>>>,
-    /// A tile that somebody has just let go of, and where.
-    lands: Option<(SharedString, Point<Pixels>)>,
+    /// What needs somebody, on the page.
+    rows: Columns,
+    /// While something among that comes or goes.
+    moves: Option<Task<()>>,
     focus: FocusHandle,
     scroll: ScrollHandle,
     /// Everybody who uses this computer.
@@ -174,13 +157,10 @@ impl Home {
             is_set: false,
             patient_until: None,
             is_there: false,
-            laid: Laid::default(),
             has_notices: false,
             glides: None,
-            closes: None,
-            spread: Spread::default(),
-            held_by: Rc::default(),
-            lands: None,
+            rows: Columns::default(),
+            moves: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             known: remember::people(),
@@ -257,13 +237,13 @@ impl Home {
         self.is_on_picture
     }
 
-    /// Everything that was chosen. `room` is how much there is for it, of which the tiles take as many rows as they need.
+    /// Everything that was chosen, in the room that there is for it. In a narrow window it can be longer than that.
     fn things(&mut self, room: Size<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let placed = self.front.read(cx).things();
-        let on_page = placed.iter().enumerate().filter(|(_, placed)| placed.size != HomeSize::Background);
-        let (there, missing): (Vec<_>, Vec<_>) = on_page.partition(|(_, placed)| self.has(&placed.thing, cx));
+        let on_page = placed.into_iter().filter(|placed| placed.size != HomeSize::Background);
+        let (there, missing): (Vec<_>, Vec<_>) = on_page.partition(|placed| self.has(&placed.thing, cx));
         // What a later hub knows about never comes.
-        let is_all = missing.iter().all(|(_, placed)| placed.thing.kind == HomeKind::Other);
+        let is_all = missing.iter().all(|placed| placed.thing.kind == HomeKind::Other);
         let is_all = is_all && self.is_set && self.today.read(cx).has_day();
         let was_there = self.is_there;
         self.is_there |= self.patient_until.is_some_and(|until| is_all || Instant::now() >= until);
@@ -273,41 +253,43 @@ impl Home {
         if !was_there {
             mark("Home has its first page");
         }
-        let (headline, tiles): (Vec<(usize, &HomePlaced)>, Vec<_>) =
-            there.into_iter().partition(|(_, placed)| placed.thing.kind == HomeKind::Day);
-        let columns = columns(room.width, window);
-        let height = room.height - high(HEADLINE) + GAP;
-        let grid = grid(size(room.width, height), columns);
-        let rows = (height / (grid.cell.height + GAP)).floor().max(2.) as usize;
-        let shapes = tiles.iter().map(|(_, placed)| (things::name(&placed.thing), self.shapes(placed, cx)));
-        let filled = self.laid.lay((columns, rows), shapes.collect());
-        if !self.laid.has_hole() {
-            self.closes = None;
-        } else if self.closes.is_none() {
-            self.closes = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(CLOSES).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            }));
+        let (headline, there): (Vec<HomePlaced>, Vec<_>) =
+            there.into_iter().partition(|placed| placed.thing.kind == HomeKind::Day);
+        let danger = there.iter().find_map(|placed| Some((placed, self.danger(placed, cx)?)));
+        let danger = danger.map(|(placed, content)| {
+            let content = self.by_hand(placed, content).h_auto();
+            div().pb(GAP).child(content).rise_for(ARRIVE, 14., "danger", 0)
+        });
+        let panes = Pane::of(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
+        let wide: Vec<_> = panes.iter().map(|pane| pane.wide(self.is_list(pane, cx))).collect();
+        let mut places = stand(&wide, room.width, high(PANE), GAP);
+        if room.width >= NARROW {
+            // A row that would only be there after scrolling is left out. The most important things come first.
+            let rows = ((room.height - high(HEADLINE) + GAP) / (high(PANE) + GAP)).floor().max(1.);
+            places.retain(|place| place.top() < (high(PANE) + GAP) * rows - px(1.));
         }
-        self.spread.grid = Some(grid);
-        self.spread.places = tiles.iter().map(|(index, _)| *index).collect();
-        let mut page = mosaic("things", grid, &filled).from_bottom(self.is_on_picture);
-        page = page.lands(self.lands.take(), |cx| ground(TILE_RADIUS, true, cx)).tells_origin(&self.spread.origin);
-        page = page.leaves(|cx| ground(TILE_RADIUS, false, cx));
-        for ((_, placed), cell) in tiles.into_iter().zip(&filled.cells) {
-            let room = grid.size(cell.across, cell.down);
-            let content = self.draw_thing(placed, room, window, cx).unwrap_or_else(|| div().into_any_element());
-            let content = self.by_hand(placed, Some(room), content, window, cx);
-            page = page.tile(things::name(&placed.thing), *cell, self.ground_of(placed, cx), content.size_full());
+        let mut row = shelf("things").from_bottom(self.is_on_picture).leaves(|cx| ground(TILE_RADIUS, false, cx));
+        for (pane, place) in panes.iter().zip(places) {
+            let content = self.pane(pane, place.size, window, cx);
+            row = row.pane(pane.key(), place, ground(TILE_RADIUS, false, cx), content);
         }
-        let headline = headline.into_iter().next().map(|(_, placed)| {
-            let corner = self.corner(placed, cx);
-            let content = self.headline(placed.size, corner, window.viewport_size().width, cx);
-            let content = self.by_hand(placed, None, content, window, cx);
+        let headline = headline.first().map(|placed| {
+            let content = self.headline(placed.size, window.viewport_size().width, cx);
+            let content = self.by_hand(placed, content).size_auto();
             let content = div().relative().min_w_0().children(self.is_on_picture.then(dusk)).child(content);
             div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
         });
-        Some(div().flex().flex_col().children(headline).child(page).into_any_element())
+        Some(div().flex().flex_col().children(headline).children(danger).child(row).into_any_element())
+    }
+
+    fn pane(&mut self, pane: &Pane, room: Size<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match pane {
+            Pane::ToDo(all) => self.to_do(all, room, cx),
+            Pane::One(placed) => {
+                let content = self.draw_thing(placed, room, window, cx).unwrap_or_else(|| div().into_any_element());
+                self.by_hand(placed, content).into_any_element()
+            }
+        }
     }
 
     /// Everything that needs somebody, at the upper right, where the bell is.
@@ -342,12 +324,11 @@ impl Home {
     fn draw(&mut self, edge: Pixels, dock: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let whole = window.viewport_size();
         let is_on_picture = self.is_on_picture;
-        self.let_go(window, cx);
         // The page goes on behind the bar if it is longer than the window.
         let room = size(whole.width - edge * 2., whole.height - high(BAR) - dock);
         let things = self.things(room, window, cx);
         // Some of the picture is always to be seen. Without one, the page stands a little above the middle.
-        let above = div().flex_none().min_h(px(if is_on_picture { 24. } else { 8. })).flex_grow(1.);
+        let above = div().flex_none().min_h(px(if is_on_picture { 40. } else { 8. })).flex_grow(1.);
         let below = (!is_on_picture).then(|| div().flex_grow(1.6));
         let shelf = div().flex_none().px(edge).children(things);
         let page = div().flex().flex_col().min_h_full().pb(dock).child(above).child(shelf).children(below);
@@ -366,18 +347,11 @@ impl Home {
             // Whoever moves the pointer is looking.
             .on_mouse_move(cx.listener(|this, _, _, cx| this.front.update(cx, |front, _| front.touch())))
             .right_click_menu(move |window, cx| by_hand::page_menu(&hands, window, cx))
-            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Held>, _, cx| {
-                let held = event.drag(cx);
-                let (thing, middle) = (held.thing(), held.middle(event.event.position));
-                this.hold_over(thing, middle, cx);
-            }))
-            .on_drop(cx.listener(|this, held: &Held, window, cx| this.drop_it(held, window, cx)))
             .relative()
             .flex()
             .flex_col()
             .size_full()
             .text_color(cx.style().colors.text)
-            .when(is_on_picture, |this| this.child(shade()))
             .child(div().relative().flex_none().child(self.bar(window, cx)))
             .child(page)
             .children(self.notices(size(room.width, room.height - GAP), edge, cx))
@@ -405,42 +379,20 @@ impl Render for Home {
     }
 }
 
-/// What a tile, the bar and everything else on Home lies on: glass where there is a picture to see through it, and paper
-/// otherwise. It is `thick` where words can be behind it.
+/// What a pane, the bar and everything else on Home lies on: clear glass where there is a picture to see through it, and
+/// paper otherwise. It is `thick` for what comes up over the words of the page.
 fn ground(radius: Pixels, is_thick: bool, cx: &App) -> AnyElement {
     match cx.style().on_photo {
         _ if is_thick => raised(radius).into_any_element(),
-        true => glass(radius).into_any_element(),
+        true => clear_glass(radius).into_any_element(),
         false => paper(radius).into_any_element(),
     }
 }
 
-/// The picture gets a little darker where words stand on it, at the top and from the greeting on down.
-fn shade() -> impl IntoElement {
-    let dark = |to: f32, from: f32, until: f32| {
-        linear_gradient(to, linear_color_stop(black().opacity(0.), from), linear_color_stop(black().opacity(until), 1.))
-    };
-    let top = div().absolute().top_0().left_0().right_0().h(px(150.)).bg(dark(0., 0., 0.34));
-    div().absolute().inset_0().child(top).child(div().absolute().inset_0().bg(dark(180., 0.2, 0.42)))
-}
-
-/// And a little more right behind the greeting, for pictures with small lights or branches there. It has no edge that
+/// The picture is a little darker behind the greeting, for those with small lights or branches there. It has no edge that
 /// anybody could see.
 fn dusk() -> impl IntoElement {
-    let dark = BoxShadow::new(px(0.), px(0.), black().opacity(0.34)).blur_radius(px(56.));
-    div().absolute().top(px(20.)).bottom(px(4.)).left(px(-20.)).right(px(8.)).rounded(px(40.)).shadow(vec![dark])
-}
-
-/// How many tiles fit beside each other.
-fn columns(room: Pixels, window: &Window) -> usize {
-    let least = if window.viewport_size().width < NARROW { SLIM } else { COLUMN };
-    (((room + GAP) / (hub_ui::wide(least.as_f32()) + GAP)).floor() as usize).clamp(1, COLUMNS)
-}
-
-fn grid(room: Size<Pixels>, columns: usize) -> Grid {
-    let width = ((room.width + GAP) / columns as f32 - GAP).floor();
-    let height = high((width.as_f32() * 0.42).clamp(LOWEST, HIGHEST));
-    // A little lower, if one more row is there without scrolling then.
-    let height = height.min((room.height / ROWS - GAP).floor()).max(high(LOWEST));
-    Grid { cell: size(width, height), gap: GAP }
+    let dark = BoxShadow::new(px(0.), px(0.), black().opacity(0.48)).blur_radius(px(70.));
+    // Its middle reaches beyond the words, because it gets lighter toward its edge.
+    div().absolute().top(px(-16.)).bottom(px(-8.)).left(px(-64.)).right(px(-24.)).rounded(px(60.)).shadow(vec![dark])
 }

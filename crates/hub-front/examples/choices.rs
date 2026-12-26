@@ -20,9 +20,9 @@ use hub_protocol::front::{ChosenBy, HomeKind, HomeSize, HomeThing, Wish};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
-use HomeKind::{Day, House, Photo, Private, Schedule, Screen, SetUp, Theme, Upcoming, Weather};
+use HomeKind::{Day, House, Photo, Schedule, Screen, SetUp, Theme, Upcoming, Weather};
 use HomeSize::{Background, Large, Medium, Small};
-use Worth::{Little, Matters, Urgent, Useful, Usual};
+use Worth::{Little, Matters, Useful, Usual};
 
 /// The same as for other questions of the hub that need few words.
 const LONGEST: u32 = 2000;
@@ -101,20 +101,11 @@ fn screen(name: &str, facts: &str) -> Offer {
 }
 
 fn notice(title: &str, worth: Worth, text: &str) -> Offer {
-    let sizes: &'static [HomeSize] = match worth {
-        Urgent => &[Medium],
-        Matters => &[Medium, Small],
-        _ => &[Small, Medium],
-    };
     let thing = HomeThing::new(HomeKind::Notice, title);
-    Offer::new(thing, title, sizes)
+    Offer::new(thing, title, &[Medium])
         .facts(format!("{title}. {text}"))
         .worth(worth, title)
         .sort(format!("notice:{title}"))
-}
-
-fn private(facts: &str) -> Offer {
-    offer(Private, "Private items", &[Small], Matters, facts)
 }
 
 fn situations() -> Vec<Situation> {
@@ -289,8 +280,8 @@ fn situations() -> Vec<Situation> {
             offers: vec![
                 day("Nothing is on today."),
                 upcoming(Little, "No events this week"),
-                offer(SetUp, "Set your home's location", &[Small], Useful, "For weather, sunrise and holidays"),
-                offer(SetUp, "Invite your family", &[Small], Useful, "You're the only one here"),
+                offer(SetUp, "Set your home's location", &[Medium], Useful, "For weather, sunrise and holidays"),
+                offer(SetUp, "Invite your family", &[Medium], Useful, "You're the only one here"),
                 theme(Usual, "The Earth theme: The earth as it is right now"),
             ],
             has: vec!["Set your home's location", "Invite your family", "Theme background"],
@@ -306,12 +297,9 @@ fn situations() -> Vec<Situation> {
             ..Default::default()
         },
         Situation {
-            name: "by hand",
+            name: "always and never",
             offers: usual(),
-            wishes: vec![
-                ("Weather", Wish { size: Some(Medium), show: Some(true), place: None }),
-                ("Photo", Wish { show: Some(false), ..Default::default() }),
-            ],
+            wishes: vec![("Weather", Wish { show: Some(true) }), ("Photo", Wish { show: Some(false) })],
             has: vec!["Weather"],
             ..Default::default()
         },
@@ -326,10 +314,9 @@ fn situations() -> Vec<Situation> {
                 theme(Useful, "The Christmas theme: A snowy evening with lit windows"),
                 photo(Usual),
                 house(Usual, "4 lights are on. Music is playing"),
-                private("1 private item needs attention"),
                 screen("Wish lists", "2 gifts left to wrap"),
             ],
-            has: vec!["Theme background", "Private items"],
+            has: vec!["Theme background"],
             has_not: vec!["Photo"],
             ..Default::default()
         },
@@ -384,11 +371,15 @@ impl Situation {
             ),
             (format!("{} things in front", front.len()), (fits.min(3)..=6).contains(&front.len())),
             ("one more thing is large at most".into(), large <= 1),
-            ("at most four are medium".into(), front.iter().filter(|pick| pick.size == Medium).count() <= 4),
+            ("not more than one row".into(), {
+                let is_to_do = |pick: &&&Pick| pick.key.starts_with("notice") || pick.key.starts_with("set_up");
+                let others = front.iter().filter(|pick| !is_day(pick) && !is_to_do(pick)).count();
+                others + usize::from(front.iter().any(|pick| is_to_do(&pick))) <= 4
+            }),
             ("every reason is said briefly".into(), front.iter().all(|pick| (2..=WORDS).contains(&words(pick)))),
             ("nothing without anything to see".into(), front.iter().all(|pick| worth(pick) > Some(Little))),
         ];
-        // Only what somebody decided by hand takes it away.
+        // Only what somebody never wants to see takes it away.
         let can_be_behind = |offer: &Offer| {
             offer.sizes.contains(&Background) && offer.worth > Little && table.wish(offer).show != Some(false)
         };
