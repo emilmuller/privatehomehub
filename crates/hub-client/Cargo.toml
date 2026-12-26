@@ -13,11 +13,10 @@ pretend-passkeys = ["hub-passkey/pretend"]
 [dependencies]
 blake3.workspace = true
 bytes.workspace = true
-dirs.workspace = true
 eventsource-stream.workspace = true
 futures.workspace = true
-gethostname.workspace = true
 jiff.workspace = true
+hub-approval.workspace = true
 hub-away.workspace = true
 hub-crypto.workspace = true
 hub-map = { workspace = true, features = ["read"] }
@@ -25,26 +24,36 @@ hub-media.workspace = true
 hub-messenger.workspace = true
 hub-passkey.workspace = true
 hub-protocol.workspace = true
-hub-release.workspace = true
-hub-service.workspace = true
+hub-reach.workspace = true
+hub-tasks.workspace = true
 hub-tls.workspace = true
 hub-words.workspace = true
 http.workspace = true
 image.workspace = true
-reqwest = { workspace = true, features = ["query", "rustls-no-provider", "stream"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 thumbhash.workspace = true
-tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
 tracing.workspace = true
 uuid.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+dirs.workspace = true
+gethostname.workspace = true
+hub-release.workspace = true
+hub-service.workspace = true
+reqwest = { workspace = true, features = ["query", "rustls-no-provider", "stream"] }
+tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+hub-http.workspace = true
+tokio = { version = "1.55.0", features = ["io-util", "macros", "sync"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber.workspace = true
 
-[target.'cfg(not(any(windows, target_os = "android", target_os = "ios")))'.dependencies]
+[target.'cfg(not(any(windows, target_os = "android", target_os = "ios", target_family = "wasm")))'.dependencies]
 mdns-sd.workspace = true
 
 [target.'cfg(windows)'.dependencies]

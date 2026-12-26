@@ -4,36 +4,154 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, SharedString, Window, div, px};
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Card, Icon, StyledText};
+use gpui_kit::{AnyElement, Context, EventEmitter, SharedString, Task, Window, div, px};
+use hub_client::{
+    Error, Session,
+    approval::GOOD_FOR,
+    browser::{Approval, sign_in_with_passkey},
+};
+use hub_tasks::timeout;
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Card, Icon, Notice, StyledText, Tone, progress_ring, smooth};
 
-type GoOn = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+use crate::Here;
 
 pub struct SignIn {
-    go_on: GoOn,
+    here: Rc<Here>,
+    step: Step,
+    trouble: Option<SharedString>,
+    /// Ends when somebody chooses another way.
+    _tries: Option<Task<()>>,
 }
 
+enum Step {
+    Choose,
+    /// The browser asks for a passkey, and then the hub.
+    Passkey,
+    /// Shows a code, once there is one.
+    Code(Option<SharedString>),
+    /// Shows the digits that the other device shows too.
+    Digits(SharedString),
+}
+
+impl EventEmitter<Session> for SignIn {}
+
 impl SignIn {
-    pub fn new(go_on: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> Self {
-        Self { go_on: Rc::new(go_on) }
+    pub fn new(here: Rc<Here>) -> Self {
+        Self { here, step: Step::Choose, trouble: None, _tries: None }
     }
 
-    fn way(&self, id: &'static str, icon: Icon, name: &'static str) -> Button {
-        let go_on = self.go_on.clone();
-        Button::new(id, name).icon(icon).large().wide().on_click(move |_, window, cx| go_on(id.into(), window, cx))
+    /// Nothing is wrong if nobody has signed in without a trouble: they changed their mind.
+    fn ended(&mut self, answer: Result<Option<Session>, Error>, cx: &mut Context<Self>) {
+        self.step = Step::Choose;
+        match answer {
+            Ok(Some(session)) => cx.emit(session),
+            Ok(None) => self.trouble = Some("Sign-in was denied on the other device.".into()),
+            Err(error) => self.trouble = Some(error.explain().into()),
+        }
+        cx.notify();
+    }
+
+    fn with_passkey(&mut self, cx: &mut Context<Self>) {
+        (self.step, self.trouble) = (Step::Passkey, None);
+        let here = self.here.clone();
+        self._tries = Some(cx.spawn(async move |this, cx| {
+            let answer = sign_in_with_passkey(here.now(), &here.reach).await;
+            _ = this.update(cx, |this, cx| this.ended(answer.map(Some), cx));
+        }));
+        cx.notify();
+    }
+
+    fn with_code(&mut self, cx: &mut Context<Self>) {
+        (self.step, self.trouble) = (Step::Code(None), None);
+        let here = self.here.clone();
+        self._tries = Some(cx.spawn(async move |this, cx| {
+            let shows = |step: Step| {
+                _ = this.update(cx, |this, cx| {
+                    this.step = step;
+                    cx.notify();
+                })
+            };
+            let approval = async {
+                let approval = Approval::start(&here.reach).await?;
+                shows(Step::Code(Some(approval.code().to_owned().into())));
+                let deciding = approval.asked().await?;
+                shows(Step::Digits(deciding.digits().to_owned().into()));
+                deciding.answer().await
+            };
+            let answer = timeout(GOOD_FOR, approval).await;
+            _ = this.update(cx, |this, cx| match answer {
+                Ok(answer) => this.ended(answer, cx),
+                Err(_) => this.with_code(cx),
+            });
+        }));
+        cx.notify();
+    }
+
+    fn choices(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let style = cx.style();
+        let passkey = Button::new("passkey", "Use a passkey")
+            .icon(Icon::Key)
+            .large()
+            .wide()
+            .primary()
+            .busy(matches!(self.step, Step::Passkey))
+            .on_click(cx.listener(|this, _, _, cx| this.with_passkey(cx)));
+        let device = Button::new("device", "Approve on another device")
+            .icon(Icon::Devices)
+            .large()
+            .wide()
+            .on_click(cx.listener(|this, _, _, cx| this.with_code(cx)));
+        let note = "When you close this tab, you're signed out. Nothing is stored on this computer.";
+        vec![
+            passkey.into_any_element(),
+            device.into_any_element(),
+            div().text_note(&style).child(note).into_any_element(),
+        ]
+    }
+
+    fn code(&self, code: Option<&SharedString>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let style = cx.style();
+        let words = "On a device where you're signed in, open Settings, then Sign-in and security. Select “Sign in on a \
+                     browser” and enter this code:";
+        let code = match code {
+            Some(code) => div().text_display(&style).child(code.clone()).into_any_element(),
+            None => progress_ring("code", px(28.), cx).into_any_element(),
+        };
+        let place = div().h(px(56.)).flex().items_center().justify_center().child(code);
+        vec![div().text_body(&style).child(words).into_any_element(), place.into_any_element(), self.cancel(cx)]
+    }
+
+    fn digits(&self, digits: &SharedString, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let style = cx.style();
+        let words = "Check that your other device shows the same number, then select “Allow” there.";
+        let digits = div().text_display(&style).child(digits.clone());
+        let place = div().h(px(56.)).flex().items_center().justify_center().child(digits);
+        vec![div().text_body(&style).child(words).into_any_element(), place.into_any_element(), self.cancel(cx)]
+    }
+
+    fn cancel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let cancel = Button::cancel("cancel").large().wide().on_click(cx.listener(|this, _, _, cx| {
+            (this.step, this._tries) = (Step::Choose, None);
+            cx.notify();
+        }));
+        cancel.into_any_element()
     }
 }
 
 impl Render for SignIn {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let note = "When you close this tab, you are signed out and nothing stays on this computer.";
+        let rest = match &self.step {
+            Step::Choose | Step::Passkey => self.choices(cx),
+            Step::Code(code) => self.code(code.as_ref(), cx),
+            Step::Digits(digits) => self.digits(digits, cx),
+        };
+        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let card = Card::new()
             .child(div().flex().justify_center().child(AssistantIcon::new("light", px(72.))))
             .child(div().flex().justify_center().text_title(&style).child("Sign in to your home"))
-            .child(self.way("passkey", Icon::Key, "Use a passkey").primary())
-            .child(self.way("device", Icon::Devices, "Approve on another device"))
-            .child(div().text_note(&style).child(note));
+            .child(smooth("trouble").children(trouble))
+            .children(rest);
         div().size_full().flex().items_center().justify_center().p(px(16.)).child(div().w(px(380.)).child(card))
     }
 }

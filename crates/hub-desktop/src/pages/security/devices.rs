@@ -1,15 +1,18 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online, words::ago};
-use hub_client::protocol::Device;
+use hub_client::protocol::{AWAY, Device};
 use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Tone, heading, in_order, row, smooth};
 use uuid::Uuid;
 
+use super::browser::sign_in_on_browser;
 use crate::hub_details::hub_details;
 
 /// Every place where the user is signed in, and a way to end it.
 pub(super) struct Devices {
     devices: Loaded<Vec<Device>>,
+    /// Whether people sign in on browsers here, too.
+    browsers: Loaded<bool>,
     leaving: Option<Uuid>,
     trouble: Option<SharedString>,
 }
@@ -22,7 +25,13 @@ impl Devices {
             |this: &mut Self| &mut this.devices,
             |session| async move { session.devices().await },
         );
-        Self { devices: Loaded::Loading, leaving: None, trouble: None }
+        Loaded::follow(
+            cx,
+            &[AWAY],
+            |this: &mut Self| &mut this.browsers,
+            |session| async move { session.from_anywhere().await.map(|who| who.on && who.browsers) },
+        );
+        Self { devices: Loaded::Loading, browsers: Loaded::Loading, leaving: None, trouble: None }
     }
 
     fn sign_out(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -76,6 +85,7 @@ impl Devices {
 pub fn device_row(device: &Device, actions: Vec<AnyElement>, first: bool, cx: &App) -> Div {
     let icon = match device.platform.as_str() {
         "ios" | "android" => Icon::Phone,
+        "browser" => Icon::Globe,
         _ => Icon::Laptop,
     };
     let system = match device.platform.as_str() {
@@ -84,6 +94,7 @@ pub fn device_row(device: &Device, actions: Vec<AnyElement>, first: bool, cx: &A
         "linux" => "Linux",
         "ios" => "iPhone",
         "android" => "Android",
+        "browser" => "Browser",
         other => other,
     };
     let seen = if device.current {
@@ -117,6 +128,12 @@ impl Render for Devices {
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(list)
+            .children(self.browsers.ready().filter(|there| **there).map(|_| {
+                let sign_in = Button::new("browser", "Sign in on a browser")
+                    .icon(Icon::Globe)
+                    .on_click(|_, window, cx| sign_in_on_browser(window, cx));
+                div().flex().child(sign_in)
+            }))
             // About the hub itself, not one more device.
             .child(div().pt(px(8.)).child(self.hub(cx)))
     }

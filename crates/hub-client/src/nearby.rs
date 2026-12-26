@@ -38,7 +38,7 @@ pub fn nearby() -> impl Stream<Item = Hub> + Send {
 /// Where the hub with this key is on this network now.
 pub(crate) async fn whereabouts(key: HubKey, patience: Duration) -> Option<Vec<String>> {
     let mut sightings = std::pin::pin!(sightings().filter(|sighting| std::future::ready(sighting.key == key)));
-    let sighting = tokio::time::timeout(patience, sightings.next()).await.ok()??;
+    let sighting = hub_tasks::timeout(patience, sightings.next()).await.ok()??;
     Some(sighting.addresses)
 }
 
@@ -50,8 +50,9 @@ fn sightings() -> impl Stream<Item = Sighting> + Send {
     })
 }
 
-/// A phone does not let a program look around on its own, so the app says what its system has found, see [`Phone`].
-#[cfg(any(target_os = "android", target_os = "ios"))]
+/// Phones and browsers do not let a program look around on its own, so the app says what its system has found, see
+/// [`Phone`].
+#[cfg(any(target_os = "android", target_os = "ios", target_family = "wasm"))]
 mod system {
     use futures::stream::BoxStream;
 
@@ -60,7 +61,7 @@ mod system {
     }
 }
 
-#[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
+#[cfg(not(any(windows, target_os = "android", target_os = "ios", target_family = "wasm")))]
 mod system {
     use futures::{StreamExt, stream::BoxStream};
     use hub_protocol::{NEARBY, NEARBY_KEY};

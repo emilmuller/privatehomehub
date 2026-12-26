@@ -46,7 +46,7 @@ impl Session {
         let address = Address { home: self.hub().key(), account: me.user_id };
         let file = folder.join(format!("{}.{LETTERS}", me.device_id));
         let (session, key) = (self.clone(), self.account_key().clone());
-        let opened = tokio::task::spawn_blocking(move || {
+        let opened = hub_tasks::spawn_blocking(move || {
             let chats = Messenger::open(HubPost(session), &file, address, me.device_id, &key)?;
             remove_others(&file);
             Ok::<_, hub_messenger::Error>(chats)

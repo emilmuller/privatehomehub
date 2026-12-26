@@ -8,7 +8,7 @@ use common::{TestHub, family, form, owner, refusal};
 use futures::{Stream, StreamExt};
 use hub_client::{
     Error, Hub as FoundHub, SavedSession, Session,
-    protocol::{Changed, HubLink, ProblemCode},
+    protocol::{Changed, FromAnywhere, HubLink, ProblemCode},
 };
 use serde_json::json;
 
@@ -46,13 +46,16 @@ async fn a_device_finds_its_hub_from_elsewhere_and_only_if_the_owner_wants_that(
     let (emil, anna) = family(&hub).await;
     let _apps = (open(&emil), open(&anna));
 
-    assert!(!emil.is_open_from_anywhere().await.unwrap());
+    assert!(!emil.from_anywhere().await.unwrap().on);
     let nowhere = elsewhere(told(&anna, false).await);
     assert!(matches!(Session::restore(nowhere).await, Err(Error::Unreachable)));
-    assert_eq!(refusal(anna.open_from_anywhere(true).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(
+        refusal(anna.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await.unwrap_err()),
+        ProblemCode::NotAllowed
+    );
 
-    emil.open_from_anywhere(true).await.unwrap();
-    assert!(emil.is_open_from_anywhere().await.unwrap());
+    emil.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await.unwrap();
+    assert!(emil.from_anywhere().await.unwrap().on);
     let saved = elsewhere(told(&anna, true).await);
     assert!(serde_json::to_string(&saved).unwrap().len() < 2000, "a credential store takes it");
     drop(anna);
@@ -95,7 +98,7 @@ async fn a_device_finds_its_hub_from_elsewhere_and_only_if_the_owner_wants_that(
     // And the owner can close it again, for those who are inside as well.
     let _phone = open(&phone);
     let away = Session::restore(elsewhere(told(&phone, true).await)).await.unwrap();
-    emil.open_from_anywhere(false).await.unwrap();
+    emil.set_from_anywhere(FromAnywhere { on: false, browsers: false }).await.unwrap();
     told(&phone, false).await;
     assert!(matches!(away.people().await, Err(Error::Unreachable)));
     hub.running.stop().await.unwrap();
@@ -105,7 +108,7 @@ async fn a_device_finds_its_hub_from_elsewhere_and_only_if_the_owner_wants_that(
 async fn somebody_who_lives_elsewhere_can_use_an_invitation() {
     let hub = TestHub::start_with(|config| config.unlisted = true).await;
     let emil = owner(&hub).await;
-    emil.open_from_anywhere(true).await.unwrap();
+    emil.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await.unwrap();
     let kari = emil.add_person("Kari").await.unwrap();
     let link: HubLink = emil.invite(kari.id, false).await.unwrap().link.parse().unwrap();
     let link = HubLink { addresses: vec!["127.0.0.1:1".into()], ..link };
@@ -127,7 +130,7 @@ async fn somebody_who_lives_elsewhere_can_use_an_invitation() {
 async fn a_hub_that_was_off_is_found_again_from_elsewhere() {
     let hub = TestHub::start_with(|config| config.unlisted = true).await;
     let emil = owner(&hub).await;
-    emil.open_from_anywhere(true).await.unwrap();
+    emil.set_from_anywhere(FromAnywhere { on: true, browsers: false }).await.unwrap();
     let app = open(&emil);
     let away = Session::restore(elsewhere(told(&emil, true).await)).await.unwrap();
     app.abort();
@@ -137,14 +140,14 @@ async fn a_hub_that_was_off_is_found_again_from_elsewhere() {
     assert!(changes.next().await.unwrap().is_ok());
     let hub = hub.restart().await;
     everything(&mut changes).await;
-    assert!(away.is_open_from_anywhere().await.unwrap());
+    assert!(away.from_anywhere().await.unwrap().on);
     assert!(away.hub().address().is_none());
 
     // This device is at home again, and hears where the hub is there. It takes the short way as soon as it notices.
     away.me().await.unwrap();
     everything(&mut changes).await;
     assert_eq!(away.hub().address(), Some(hub.running.address.to_string()));
-    assert!(away.is_open_from_anywhere().await.unwrap());
+    assert!(away.from_anywhere().await.unwrap().on);
     hub.running.stop().await.unwrap();
 }
 

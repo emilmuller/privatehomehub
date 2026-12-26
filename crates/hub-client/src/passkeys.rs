@@ -8,8 +8,8 @@ use hub_passkey::{Ask, Authenticator, Error as Trouble, KeptBy, New};
 use hub_protocol::{
     Bytes, HubKey, SignedIn,
     passkeys::{
-        NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID, RP_NAME,
-        RenamePasskey, SECRET_FOR, origin,
+        NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyAnswer, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID,
+        RP_NAME, RenamePasskey, SECRET_FOR, Whose, origin,
     },
 };
 use reqwest::Method;
@@ -35,7 +35,7 @@ impl Session {
             let mut created = keeper.create(&New {
                 rp_id: RP_ID,
                 rp_name: RP_NAME,
-                user: started.person.as_bytes(),
+                user: &started.user.0,
                 username: &started.username,
                 name: &started.name,
                 client_data: &signed,
@@ -109,7 +109,8 @@ impl Hub {
             keeper.ask(&Ask { rp_id: RP_ID, client_data: &signed, only: &only, secret_for: SECRET_FOR })
         })
         .await?;
-        let person = answer.user.and_then(|user| Uuid::from_slice(&user).ok()).or(who).ok_or(Error::NoPasskey)?;
+        let whose = answer.user.and_then(|user| Whose::read(&user)).map(|whose| whose.person);
+        let person = whose.or(who).ok_or(Error::NoPasskey)?;
         let secret = answer.secret.ok_or(Trouble::NoSecret)?;
 
         let saved = saved_of(person);
@@ -117,12 +118,14 @@ impl Hub {
         let credential_id = Bytes(answer.credential_id);
         let finish = PasskeyLoginFinish {
             login_id: started.login_id,
-            credential_id: credential_id.clone(),
-            person,
-            client_data: client_data.into(),
-            authenticator_data: answer.authenticator_data.into(),
-            signature: answer.signature.into(),
-            device: this_device(&device_key, &AwayKey::of_device(&device_key)),
+            answer: PasskeyAnswer {
+                credential_id: credential_id.clone(),
+                person,
+                client_data: client_data.into(),
+                authenticator_data: answer.authenticator_data.into(),
+                signature: answer.signature.into(),
+                device: this_device(&device_key, &AwayKey::of_device(&device_key)),
+            },
         };
         let signed_in: SignedIn = self.post("/auth/passkey/finish", &finish).await?;
         let account_key = AccountKey::unwrap(&signed_in.wrapped_account_key.0, &export_key(&secret, &self.key()))
@@ -142,7 +145,7 @@ fn client_data(kind: &str, challenge: &Bytes, hub: &HubKey) -> Vec<u8> {
 
 /// People take their time, so this gets a thread of its own.
 async fn with_person<T: Send + 'static>(ask: impl FnOnce() -> Result<T, Trouble> + Send + 'static) -> Result<T, Error> {
-    Ok(tokio::task::spawn_blocking(ask).await.map_err(|_| Error::Protocol)??)
+    Ok(hub_tasks::spawn_blocking(ask).await.map_err(|_| Error::Protocol)??)
 }
 
 /// Until somebody finds a better one.

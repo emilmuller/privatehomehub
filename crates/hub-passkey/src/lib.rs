@@ -1,8 +1,11 @@
-//! Asks whatever keeps somebody's passkeys: Windows Hello, a phone nearby or a security key.
+//! Asks whatever keeps somebody's passkeys: Windows Hello, a phone nearby or a security key. A page asks its
+//! [`browser`] for that.
 //!
 //! This is only the conversation with the system, which shows its own windows for it. What a hub makes of the answers is
 //! in `hub-server`, and why all of this works without a website in `hub_protocol::passkeys`.
 
+#[cfg(target_family = "wasm")]
+pub mod browser;
 #[cfg(feature = "pretend")]
 pub mod pretend;
 #[cfg(windows)]

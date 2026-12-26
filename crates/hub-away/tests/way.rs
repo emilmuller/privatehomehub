@@ -147,3 +147,35 @@ async fn soon(flow: &mut Flow) -> Vec<u8> {
     let packet = tokio::time::timeout(Duration::from_secs(5), flow.receive()).await.expect("nothing came");
     packet.unwrap().into()
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stranger_may_only_sign_in_and_only_while_that_is_allowed() {
+    const STRANGER: [u8; 32] = [3; 32];
+    let known = Known::default();
+    let (door, mut visits) = Door::open(&HUB, Reach::ThisComputer { port: 0 }, Arc::new(known)).await.unwrap();
+    assert!(matches!(Way::to_sign_in(&STRANGER, door.place()).await, Err(AwayError::Unreachable)));
+
+    door.lets_strangers_sign_in(true);
+    let way = Way::to_sign_in(&STRANGER, door.place()).await.unwrap();
+    let (heard, visit) = tokio::join!(says(&way, b"hello"), async {
+        let mut visit = visits.recv().await.unwrap();
+        let mut words = [0; 5];
+        visit.stream.read_exact(&mut words).await.unwrap();
+        visit.stream.write_all(&words).await.unwrap();
+        visit.stream.shutdown().await.unwrap();
+        visit
+    });
+    assert_eq!(heard.unwrap(), b"hello");
+    assert!(!visit.is_known);
+    // The other door stays shut.
+    let way = Way::open(&STRANGER, door.place()).await;
+    assert!(match way {
+        Err(AwayError::TurnedAway | AwayError::Unreachable) => true,
+        // The hub may need a moment to find out who that is.
+        Ok(way) => says(&way, b"hello").await.is_ok_and(|heard| heard.is_empty()),
+        Err(_) => false,
+    });
+
+    door.lets_strangers_sign_in(false);
+    assert!(matches!(Way::to_sign_in(&[4; 32], door.place()).await, Err(AwayError::Unreachable)));
+}

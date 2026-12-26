@@ -6,25 +6,39 @@
 //!
 //! - The hub opens a [`Door`]. Only devices that a [`Porter`] knows get as far as sending bytes, so strangers on the
 //!   internet do not even see a sign-in.
+//! - A browser on somebody else's computer is a stranger too. While people of the home may sign in with one, the hub has
+//!   a door of its own for them, and what comes in there can do nothing else.
 //! - The device opens a [`Way`], which looks like an address on the device itself. A [`Network`] tells it when it is
 //!   somewhere else.
 //! - For calls, both can open a [`Flow`] of packets that may get lost.
 
+#[cfg(not(target_family = "wasm"))]
 mod door;
+mod line;
+#[cfg(not(target_family = "wasm"))]
+mod local;
+#[cfg_attr(target_family = "wasm", path = "network_in_browser.rs")]
 mod network;
 mod way;
 
 use std::{fmt, time::Duration};
 
-use iroh::endpoint::{QuicTransportConfig, RecvStream, SendStream, VarInt};
+use iroh::{
+    Endpoint,
+    endpoint::{QuicTransportConfig, RecvStream, SendStream, VarInt},
+};
 use tokio::io::Join;
 
+#[cfg(not(target_family = "wasm"))]
 pub use door::{Door, Porter, Visit};
 pub use hub_reach::{Flow, FlowsWith, Reach, Relays, stand_in};
 pub use network::Network;
 pub use way::Way;
 
+/// What devices speak that the hub knows.
 const PROTOCOL: &[u8] = b"homehub/device/1";
+/// What browsers speak that nobody knows yet.
+const SIGN_IN: &[u8] = b"homehub/sign-in/1";
 
 /// What the network layer calls a device.
 pub type DeviceName = [u8; 32];
@@ -56,6 +70,18 @@ impl AwayError {
 }
 
 pub type Result<T, E = AwayError> = std::result::Result<T, E>;
+
+/// Says goodbye to everybody.
+fn close(endpoint: &Endpoint) {
+    let endpoint = endpoint.clone();
+    let closed = async move { endpoint.close().await };
+    #[cfg(target_family = "wasm")]
+    n0_future::task::spawn(closed);
+    #[cfg(not(target_family = "wasm"))]
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(closed);
+    }
+}
 
 /// Why a connection was ended.
 const GOODBYE: u32 = 0;

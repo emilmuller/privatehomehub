@@ -4,7 +4,7 @@ use gpui_kit::{Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Part, Section, failure, online};
 use hub_client::{
     Error,
-    protocol::{AWAY, HubKey, StartByItself, clean_name},
+    protocol::{AWAY, FromAnywhere, HubKey, StartByItself, clean_name},
 };
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth};
 
@@ -15,6 +15,7 @@ pub const YOUR_HOME: Section =
         .setting()
         .parts(&[
             Part::of("Remote access", Icon::Home),
+            Part::of("Browser access", Icon::Home),
             Part::of("Weather", Icon::Home),
             Part::of("Start with the computer", Icon::Home),
         ]);
@@ -27,8 +28,8 @@ pub struct YourHome {
     starts: Loaded<Option<StartByItself>>,
     /// The same for a hub that this very computer runs as a service.
     starts_here: Option<bool>,
-    /// Whether devices find the hub when they are not at home. Administrators decide that.
-    from_anywhere: Loaded<bool>,
+    /// Who gets to the hub when they are not at home. Administrators decide that.
+    from_anywhere: Loaded<FromAnywhere>,
     trouble: Option<SharedString>,
 }
 
@@ -56,7 +57,7 @@ impl YourHome {
                 cx,
                 &[AWAY],
                 |this: &mut Self| &mut this.from_anywhere,
-                |session| async move { session.is_open_from_anywhere().await },
+                |session| async move { session.from_anywhere().await },
             );
         }
         let starts_here = Self::look_here(Account::session(cx).hub().key());
@@ -139,14 +140,16 @@ impl YourHome {
                 cx,
             ))
             .when(is_in_charge && known, |this| this.child(self.weather(cx)))
-            .children(self.from_anywhere.ready().map(|on| self.away_from_home(*on, cx)))
+            .children(self.from_anywhere.ready().map(|who| self.away_from_home(*who, cx)))
+            .children(self.from_anywhere.ready().filter(|who| who.on).map(|who| self.in_browsers(*who, cx)))
             .children(self.starts_automatically().map(|starts| self.starts_by_itself(starts, cx)))
     }
 
-    fn away_from_home(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let turn = cx.listener(|this, on: &bool, _, cx| {
-            let (session, on) = (Account::session(cx), *on);
-            this.change(async move { session.open_from_anywhere(on).await }, cx);
+    fn away_from_home(&self, who: FromAnywhere, cx: &mut Context<Self>) -> impl IntoElement {
+        let on = who.on;
+        let turn = cx.listener(move |this, on: &bool, _, cx| {
+            let (session, who) = (Account::session(cx), FromAnywhere { on: *on, ..who });
+            this.change(async move { session.set_from_anywhere(who).await }, cx);
         });
         // Both take as much room, so that nothing moves when it is switched.
         let words = if on {
@@ -159,6 +162,26 @@ impl YourHome {
         row(
             Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Remote access",
+            words,
+            vec![pick.into_any_element()],
+            false,
+            cx,
+        )
+    }
+
+    /// Whether people get in with a browser on any computer.
+    fn in_browsers(&self, who: FromAnywhere, cx: &mut Context<Self>) -> impl IntoElement {
+        let turn = cx.listener(move |this, browsers: &bool, _, cx| {
+            let (session, who) = (Account::session(cx), FromAnywhere { browsers: *browsers, ..who });
+            this.change(async move { session.set_from_anywhere(who).await }, cx);
+        });
+        let words = "People in your home can sign in from a browser on any computer, with a passkey or by approving the \
+                     sign-in on another device.";
+        let pick =
+            on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| turn(&on, window, cx));
+        row(
+            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            "Browser access",
             words,
             vec![pick.into_any_element()],
             false,

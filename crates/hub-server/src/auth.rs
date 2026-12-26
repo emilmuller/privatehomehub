@@ -14,9 +14,9 @@ use axum::{
 use hub_crypto::{device::DevicePublicKey, password::PendingLogin, secret::hash_secret};
 use hub_live::To;
 use hub_protocol::{
-    CodeFinish, CodeLoginStarted, CodeStart, CodeStarted, InspectLink, LinkDetails, LinkPurpose, LoginFinish,
-    LoginStart, LoginStarted, Me, NewDevice, ProblemCode, RegisterFinish, RegisterStart, RegisterStarted, Role,
-    SignedIn as SignedInReply, clean_name, normalize_username,
+    CodeFinish, CodeLoginStarted, CodeStart, CodeStarted, DeviceKind, InspectLink, LinkDetails, LinkPurpose,
+    LoginFinish, LoginStart, LoginStarted, Me, NewDevice, ProblemCode, RegisterFinish, RegisterStart, RegisterStarted,
+    Role, SignedIn as SignedInReply, clean_name, normalize_username,
 };
 use hub_vault::NewAccount;
 use hub_web::{ApiError, SignedIn};
@@ -41,6 +41,7 @@ pub fn router() -> Router<App> {
         .route("/auth/code/start", post(choose_code))
         .route("/auth/code/finish", post(code_chosen))
         .route("/auth/lock", post(lock))
+        .route("/auth/browser", post(allow_browser))
         .route("/auth/sign-out", post(sign_out))
         .route("/me", get(me))
 }
@@ -111,12 +112,21 @@ impl CheckedDevice {
 
     pub(crate) fn as_new(&self) -> hub_vault::NewDevice<'_> {
         let (name, platform) = (&self.name, &self.platform);
-        hub_vault::NewDevice { name, platform, key: &self.key, away: self.away, is_helper: false }
+        hub_vault::NewDevice { name, platform, key: &self.key, away: self.away, kind: DeviceKind::App }
     }
 
     /// The same for the helper, which gets into nothing but its work.
     pub(crate) fn as_helper(&self) -> hub_vault::NewDevice<'_> {
-        hub_vault::NewDevice { is_helper: true, ..self.as_new() }
+        hub_vault::NewDevice { kind: DeviceKind::Helper, ..self.as_new() }
+    }
+
+    /// The same for a browser, which does not stay signed in.
+    pub(crate) fn as_browser(&self) -> hub_vault::NewDevice<'_> {
+        hub_vault::NewDevice { kind: DeviceKind::Browser, ..self.as_new() }
+    }
+
+    pub(crate) fn key(&self) -> &DevicePublicKey {
+        &self.key
     }
 }
 
@@ -279,6 +289,20 @@ async fn login_finish(State(app): State<App>, Json(body): Json<LoginFinish>) -> 
     app.logins.by_account.succeeded(&waiting.username);
     app.logins.by_place.succeeded(&(waiting.place, waiting.username));
     let token = app.vault.sign_in(user_id, waiting.device.as_new()).await?;
+    signed_in(&app, token).await
+}
+
+/// Signs in a browser that somebody has allowed on this device. See `hub_approval` for how the two found each other.
+async fn allow_browser(
+    State(app): State<App>,
+    device: SignedIn,
+    Json(browser): Json<NewDevice>,
+) -> Result<Json<SignedInReply>, ApiError> {
+    let from_anywhere = app.vault.from_anywhere().await?;
+    if device.is_assistant || !(from_anywhere.on && from_anywhere.browsers) {
+        return Err(ApiError::new(ProblemCode::NotAllowed, "Browser access is off. An administrator can turn it on"));
+    }
+    let token = app.vault.sign_in(device.user_id, CheckedDevice::new(browser)?.as_browser()).await?;
     signed_in(&app, token).await
 }
 

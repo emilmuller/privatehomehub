@@ -33,10 +33,14 @@ pub struct WayHome {
     pub place: Option<Place>,
 }
 
-/// Whether devices find the hub from everywhere. Only administrators decide that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Who gets to the hub from everywhere. Only administrators decide that.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FromAnywhere {
+    /// Devices that were at home before, and people with an invitation.
     pub on: bool,
+    /// People of the home with any browser as well, if `on` is.
+    #[serde(default)]
+    pub browsers: bool,
 }
 
 mod bytes32 {

@@ -1,5 +1,6 @@
 //! Everything about getting in: on this computer, with passkeys, and where else somebody is signed in.
 
+mod browser;
 mod devices;
 mod emergency;
 mod here;
@@ -23,6 +24,7 @@ pub const SECURITY: Section =
             Part::of("Auto-lock", Icon::Lock),
             Part::of("Passkeys", Icon::Key),
             Part::of("Your devices", Icon::Devices),
+            Part::of("Sign in on a browser", Icon::Globe),
             Part::of("Emergency access", Icon::Key),
         ]);
 

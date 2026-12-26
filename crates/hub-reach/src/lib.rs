@@ -7,25 +7,25 @@
 //! This crate only decides how such an endpoint is set up here. What goes over it is up to `hub-bridge`, for hubs of
 //! different homes, and `hub-away`, for devices that are not at home. Both can carry a [`Flow`].
 
+#[cfg_attr(target_family = "wasm", path = "bind_in_browser.rs")]
+mod bind;
 mod flow;
 mod room;
 
 use std::{
     fmt,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{Ipv4Addr, SocketAddr},
     sync::Arc,
-    time::Duration,
 };
 
+pub use bind::bind;
 pub use flow::{Flow, FlowSender, Flows, FlowsWith};
 use hub_protocol::Place;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr,
-    endpoint::{BindOpts, PortmapperConfig, QuicTransportConfig, QuicTransportConfigBuilder, presets::Empty},
-    tls::CaTlsConfig,
+    endpoint::{Builder, QuicTransportConfig, QuicTransportConfigBuilder, presets::Empty},
 };
 use noq_proto::congestion::CubicConfig;
-use rustls::crypto::{CryptoProvider, aws_lc_rs};
 
 /// How far an endpoint may go to be found. `port` is the UDP port to use if it is free: others look there first, and
 /// people can open it in their router.
@@ -58,10 +58,6 @@ impl ReachError {
 /// More would only be there to make somebody knock on many doors.
 const MOST: usize = 24;
 
-/// An endpoint that was closed a moment ago lets go of its port only when everything that used it is done.
-const TRIES: usize = 6;
-const BETWEEN_TRIES: Duration = Duration::from_millis(50);
-
 impl Reach {
     /// For a device that wants to get to this place, and nowhere else.
     pub fn to(place: &Place) -> Self {
@@ -89,13 +85,26 @@ impl Reach {
     pub fn place(&self, endpoint: &Endpoint) -> Place {
         let address = endpoint.addr();
         let mut relays: Vec<_> = address.relay_urls().map(ToString::to_string).collect();
-        let others: Vec<RelayUrl> = self.relays().map(|mode| mode.relay_map().urls()).unwrap_or_default();
-        for relay in others.iter().map(ToString::to_string) {
+        for relay in self.relay_names() {
             if !relays.contains(&relay) {
                 relays.push(relay);
             }
         }
         Place { endpoint: *address.id.as_bytes(), relays, addresses: address.ip_addrs().copied().collect() }
+    }
+
+    /// Where to look for an endpoint that has the same reach, if nothing is known of it but its name.
+    pub fn place_of(&self, endpoint: [u8; 32]) -> Place {
+        let addresses = match self {
+            Self::ThisComputer { port } => vec![(Ipv4Addr::LOCALHOST, *port).into()],
+            Self::Internet { .. } => vec![],
+        };
+        Place { endpoint, relays: self.relay_names(), addresses }
+    }
+
+    fn relay_names(&self) -> Vec<String> {
+        let relays: Vec<RelayUrl> = self.relays().map(|mode| mode.relay_map().urls()).unwrap_or_default();
+        relays.iter().map(ToString::to_string).collect()
     }
 }
 
@@ -107,59 +116,26 @@ pub fn with_calls(transport: QuicTransportConfigBuilder) -> QuicTransportConfigB
         .datagram_send_buffer_size(128 * 1024)
 }
 
-/// Opens an endpoint. `secret` is what others know it by, so it has to stay the same for them to find it again.
-pub async fn bind(
+/// What is the same wherever it runs.
+fn builder(
     secret: &[u8; 32],
     reach: &Reach,
     protocol: &[u8],
     transport: QuicTransportConfig,
-) -> Result<Endpoint, ReachError> {
-    let (Reach::Internet { port, .. } | Reach::ThisComputer { port }) = *reach;
-    for _ in 0..if port == 0 { 0 } else { TRIES } {
-        match bind_to(port, secret, reach, protocol, transport.clone()).await {
-            Ok(endpoint) => return Ok(endpoint),
-            Err(error) => tracing::debug!(%error, port, "the port is not free"),
-        }
-        tokio::time::sleep(BETWEEN_TRIES).await;
-    }
-    // Something else uses the port. Any other works as well.
-    bind_to(0, secret, reach, protocol, transport).await
-}
-
-async fn bind_to(
-    port: u16,
-    secret: &[u8; 32],
-    reach: &Reach,
-    protocol: &[u8],
-    transport: QuicTransportConfig,
-) -> Result<Endpoint, ReachError> {
-    let builder = Endpoint::builder(Empty)
-        .crypto_provider(cryptography())
+) -> Result<Builder, ReachError> {
+    Ok(Endpoint::builder(Empty)
+        // Prefers what is safe from quantum computers. The other kind is there for relays, which pass on nothing but
+        // what both ends have sealed.
+        .crypto_provider(hub_primitives::tls())
         .secret_key(SecretKey::from_bytes(secret))
         .alpns(vec![protocol.to_vec()])
         .transport_config(transport)
-        .clear_ip_transports()
-        .relay_mode(reach.relays()?);
-    let builder = match reach {
-        Reach::ThisComputer { .. } => {
-            builder.portmapper_config(PortmapperConfig::Disabled).bind_addr((Ipv4Addr::LOCALHOST, port))
-        }
-        Reach::Internet { .. } => {
-            // Whoever runs a relay with a certificate of their own makes the computer trust that.
-            let builder = builder.ca_tls_config(CaTlsConfig::system()).bind_addr((Ipv4Addr::UNSPECIFIED, port));
-            // Not every home has IPv6.
-            let if_possible = BindOpts::default().set_is_required(false);
-            builder.and_then(|builder| builder.bind_addr_with_opts((Ipv6Addr::UNSPECIFIED, port), if_possible))
-        }
-    };
-    builder.map_err(ReachError::new)?.bind().await.map_err(ReachError::new)
+        .relay_mode(reach.relays()?))
 }
 
-/// Prefers what is safe from quantum computers. The other kind is there for relays, which pass on nothing but what both
-/// ends have sealed.
-fn cryptography() -> Arc<CryptoProvider> {
-    let kinds = vec![aws_lc_rs::kx_group::X25519MLKEM768, aws_lc_rs::kx_group::X25519];
-    Arc::new(CryptoProvider { kx_groups: kinds, ..aws_lc_rs::default_provider() })
+/// The relays that everybody may use, for whoever knows nothing else of a hub.
+pub fn public_relays() -> Vec<String> {
+    Reach::Internet { relays: Relays::Public, port: 0 }.relay_names()
 }
 
 /// Where to call. Nothing if that is not a place on the internet.
