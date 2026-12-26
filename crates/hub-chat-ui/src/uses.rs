@@ -1,5 +1,4 @@
-//! Which model does which kind of work: for the home on the page with the models, and for each person next to what the
-//! assistant may do.
+//! Which model does which kind of work, for everyone at home and for each person. Both are on the page with the models.
 
 use std::{collections::BTreeMap, rc::Rc};
 

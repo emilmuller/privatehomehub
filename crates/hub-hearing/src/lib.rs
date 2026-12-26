@@ -78,7 +78,7 @@ macro_rules! kind {
 /// by itself which one it hears. Norwegian is not among them.
 pub const EUROPEAN: Kind = kind!(
     "parakeet-tdt-0.6b-v3",
-    "istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+    "istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/676e7dfc730a954fba4463b3c03611ab513fa273",
     670_619_706,
     "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
     "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
@@ -137,8 +137,14 @@ impl Kind {
     }
 }
 
-/// How sure a model is on average of what it understands well. Below that, another one may know the language better.
-const CLEAR: f32 = 0.8;
+/// How sure a model is of nearly everything in the language that it knows best. Below that, another one may know the language
+/// better. Of 25 sentences each from FLEURS, the Norwegian model was less sure of no Norwegian one, of 14 in English and of
+/// 21 in Swedish. With this and [`SURER`], 5% of the Norwegian words are wrong, 8% of the English and 23% of the Swedish
+/// ones, and with only the Norwegian model it is 58% of the Swedish ones (`examples/score.rs`).
+const CLEAR: f32 = 0.95;
+/// So much surer another model has to be. The one for Europe takes Norwegian for bad Swedish and is quite sure of it, so
+/// for somebody who mumbles in Norwegian, the one for Norwegian still has to win.
+const SURER: f32 = 0.02;
 /// As many parts are listened to before somebody else gets their turn. Two minutes of sound.
 const AT_A_TIME: usize = 4;
 
@@ -198,8 +204,9 @@ impl Hearing {
     pub async fn listen(&self, sound: Sound, seconds: f32) -> Result<Heard> {
         let mut parts = sound.parts();
         let mut heard = Heard::default();
-        // Whoever understood the last words is asked first.
-        let (mut first, mut other) = (&self.0.first, self.0.other.as_ref());
+        // The one for home always comes first, also after a minute in another language: the other one would be sure enough
+        // of what it takes for Swedish.
+        let first = &self.0.first;
         loop {
             let _turn = self.0.turn.acquire().await;
             let next: Vec<Part>;
@@ -212,23 +219,18 @@ impl Hearing {
             let next: Vec<_> = next.into_iter().take_while(|part| part.own.start < seconds).map(Arc::new).collect();
             heard.is_cut = next.len() < all;
             let mut said = self.0.hear(first, next.clone()).await?;
-            if let Some(another) = other {
+            if let Some(another) = &self.0.other {
                 let is_unclear = |said: &[Word]| sure(said) < CLEAR;
                 let unclear: Vec<usize> = (0..said.len()).filter(|part| is_unclear(&said[*part])).collect();
                 if !unclear.is_empty() {
                     first.network.release(Duration::ZERO);
                     let again = unclear.iter().map(|part| next[*part].clone()).collect();
-                    let mut better = 0;
                     for (part, again) in unclear.into_iter().zip(self.0.hear(another, again).await?) {
-                        if sure(&again) > sure(&said[part]) {
+                        if sure(&again) > sure(&said[part]) + SURER {
                             said[part] = again;
-                            better += 1;
                         }
                     }
                     another.network.release(Duration::ZERO);
-                    if better * 2 > said.len() {
-                        (first, other) = (another, Some(first));
-                    }
                 }
             }
             heard.words.extend(said.into_iter().flatten());

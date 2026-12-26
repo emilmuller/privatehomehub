@@ -45,9 +45,10 @@ use hub_ui::{
     pt, region, smooth,
 };
 use hub_views::chat::{
-    self, QUICK, Row, Said, Writer, call_in_words, cut_off, first_name, in_short, is_only_emoji, others, readers, rows,
-    same_memos, silence, writer_of,
+    self, QUICK, Row, Said, Writer, call_in_words, cut_off, first_name, in_short, others, readers, rows, same_memos,
+    silence, writer_of,
 };
+use hub_views::emoji::only_emoji;
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -814,7 +815,7 @@ impl Conversation {
                     .into_any_element();
             }
         };
-        if files.is_empty() && answers.is_none() && is_only_emoji(text) {
+        if files.is_empty() && answers.is_none() && only_emoji(text).is_some() {
             return frame
                 .text_emoji(pt(46.))
                 .px(px(4.))
@@ -1306,7 +1307,7 @@ impl Render for Conversation {
             self.measure(message, cx);
             window.request_animation_frame();
         }
-        self.held.keep(&self.scroller, cx);
+        self.held.keep(&self.scroller, window, cx);
         let popup = self.popup(window, cx);
         let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
         let photo_trouble = self.photo_trouble(cx);

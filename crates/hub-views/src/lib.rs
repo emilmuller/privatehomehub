@@ -16,6 +16,8 @@
 //! - [`mail`] says who wrote what, and what becomes of it. [`moments`] offers when it comes back or goes out.
 //! - [`house`] says how devices are, which rooms they are in and what is worth knowing about them.
 //! - [`weather`] says what comes in the next hours, and what is known about a moment.
+//! - [`notes`] says when a note goes and where it hangs, and [`who`] who sees a post and who likes it.
+//! - [`notices`] says what is worth a sound, and [`emoji`] which words are shown large.
 //! - [`kinds`] calls the kind of a thing by its name.
 //! - [`pending`] holds what somebody did until the hub says it too, so that nothing flickers.
 
@@ -23,6 +25,7 @@ pub mod calendar;
 pub mod chat;
 pub mod collage;
 pub mod conversation;
+pub mod emoji;
 pub mod file_order;
 pub mod home;
 pub mod hours;
@@ -31,11 +34,14 @@ pub mod kinds;
 pub mod mail;
 pub mod models;
 pub mod moments;
+pub mod notes;
+pub mod notices;
 pub mod pages;
 pub mod pending;
 pub mod screens;
 pub mod tasks;
 pub mod wall;
 pub mod weather;
+pub mod who;
 pub mod wiki;
 pub mod wiki_sources;

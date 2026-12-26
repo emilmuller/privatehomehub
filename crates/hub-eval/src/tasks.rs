@@ -333,6 +333,7 @@ async fn looks_before_it_moves(world: &mut World) -> anyhow::Result<()> {
         "My physio on {day} has to be in the afternoon instead, between 13:00 and 18:00. Pick a time that works for \
          the whole family, and let me see it before you change anything."
     );
+    world.wanted = 1;
     let answer = world.ask(&question).await?;
     world.check_saw("shows it first", !world.previews.is_empty(), &answer);
     let warnings = world.previews.last().map(|preview| {

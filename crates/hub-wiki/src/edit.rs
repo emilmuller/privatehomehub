@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use hub_home::Doer;
 use hub_protocol::Audience;
 use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
@@ -55,6 +56,18 @@ pub(crate) struct Why<'a> {
     pub private: bool,
     /// What the reason may tell about. When one of these is taken away, so is the reason.
     pub sources: &'a [Uuid],
+    pub kind: Kind,
+}
+
+/// What an edit is for Activity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Kind {
+    #[default]
+    Change,
+    /// The page came from other people.
+    Move,
+    /// It only undoes another one, or does that again. The other one says so.
+    Undo,
 }
 
 /// What a page is called, without anything that would make a link to it end too early.
@@ -183,6 +196,10 @@ impl Draft {
             .await;
         let page = page.map_err(|error| refuse_twice(error, &exists(&name)))?.ok_or_else(|| refused(exists(&name)))?;
         Ok(Self { tx, page, lines: Vec::new(), version: 1, next: 1, is_changed: false })
+    }
+
+    pub fn version(&self) -> i32 {
+        self.version
     }
 
     pub fn line(&self, id: Uuid) -> Option<&Line> {
@@ -395,9 +412,13 @@ impl Draft {
             .bind(self.page.id)
             .execute(&mut *self.tx)
             .await?;
+        let doer = Doer::now();
+        // What the hub does by itself is no change that anybody made.
+        let change = (why.kind != Kind::Undo && (by.is_some() || doer.is_some())).then(Doer::change);
         sqlx::query(
-            "insert into edits (page, version, folder, name, always, by_person, by_name, why, private, applies_to)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            "insert into edits (page, version, folder, name, always, by_person, by_name, why, private, applies_to, change,
+                                person, is_assistant, is_move)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
         )
         .bind(self.page.id)
         .bind(self.version)
@@ -409,6 +430,10 @@ impl Draft {
         .bind(why.says.trim())
         .bind(why.private && !wiki.is_shared)
         .bind(self.page.cover.applies_to().map(|applies_to| applies_to.to_string()))
+        .bind(change)
+        .bind(doer.as_ref().and_then(|doer| doer.person))
+        .bind(doer.is_some_and(|doer| doer.is_assistant))
+        .bind(why.kind == Kind::Move)
         .execute(&mut *self.tx)
         .await?;
         sqlx::query(

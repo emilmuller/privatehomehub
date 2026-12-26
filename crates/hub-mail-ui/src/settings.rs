@@ -1,13 +1,39 @@
-//! Everything that somebody sets up once: rules, subscriptions, templates and automatic replies.
+//! What somebody sets up once for their email, on the page of Mail under Settings: the mailboxes, rules, subscriptions,
+//! templates and automatic replies.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, Context, Entity, EventEmitter, SharedString, Window, div, px};
-use hub_ui::{PAGE_WIDTH, Scrolls, Segmented, Toolbar, motion::Appears, screen};
+use gpui_kit::{AnyElement, AnyView, App, Context, Entity, SharedString, Window, div, px};
+use hub_app::{Part, Section, go_to_and, go_to_part, keep_in};
+use hub_client::protocol::mail::MailboxState;
+use hub_ui::{Button, Card, Icon, Segmented, motion::Appears, page, row};
+use hub_views::mail::service;
 
-use crate::{away::Replies, rules::Rules, subscriptions::Subscriptions, templates::Templates};
+use crate::{
+    ENVELOPE, MAIL,
+    away::Replies,
+    mailbox::{add_mailbox, look_at_mailbox},
+    page::MailPage,
+    post::Post,
+    rules::Rules,
+    subscriptions::Subscriptions,
+    templates::Templates,
+};
+
+pub const MAIL_SETTINGS: Section =
+    Section::new("mail-settings", "Mail", ENVELOPE, |window, cx| Settings::of(window, cx).into()).setting().parts(&[
+        Part::of(Topic::Mailboxes.name(), ENVELOPE).entered(|window, cx| Settings::enter(Topic::Mailboxes, window, cx)),
+        Part::of(Topic::Rules.name(), Icon::Named("filter"))
+            .entered(|window, cx| Settings::enter(Topic::Rules, window, cx)),
+        Part::of(Topic::Subscriptions.name(), ENVELOPE)
+            .entered(|window, cx| Settings::enter(Topic::Subscriptions, window, cx)),
+        Part::of(Topic::Templates.name(), Icon::Notes)
+            .entered(|window, cx| Settings::enter(Topic::Templates, window, cx)),
+        Part::of(Topic::Replies.name(), ENVELOPE).entered(|window, cx| Settings::enter(Topic::Replies, window, cx)),
+    ]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Topic {
+    Mailboxes,
     Rules,
     Subscriptions,
     Templates,
@@ -15,72 +41,113 @@ pub enum Topic {
 }
 
 impl Topic {
-    const ALL: [Self; 4] = [Self::Rules, Self::Subscriptions, Self::Templates, Self::Replies];
+    const ALL: [Self; 5] = [Self::Mailboxes, Self::Rules, Self::Subscriptions, Self::Templates, Self::Replies];
 
-    fn name(self) -> &'static str {
+    const fn name(self) -> &'static str {
         match self {
+            Self::Mailboxes => "Mailboxes",
             Self::Rules => "Rules",
             Self::Subscriptions => "Subscriptions",
             Self::Templates => "Templates",
             Self::Replies => "Automatic replies",
         }
     }
-}
 
-/// Where somebody wants to go from here.
-pub enum Went {
-    To(Topic),
-    /// To everything that a search finds.
-    Find(SharedString),
+    /// Opens it, from anywhere in the app.
+    pub fn open(self, cx: &mut App) {
+        go_to_part(MAIL_SETTINGS.id, self.name(), cx);
+    }
 }
 
 pub struct Settings {
-    pub topic: Topic,
+    topic: Topic,
+    post: Entity<Post>,
     rules: Entity<Rules>,
     subscriptions: Entity<Subscriptions>,
     templates: Entity<Templates>,
     replies: Entity<Replies>,
 }
 
-impl EventEmitter<Went> for Settings {}
-
 impl Settings {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        keep_in(window, cx, Self::new)
+    }
+
+    fn enter(topic: Topic, window: &mut Window, cx: &mut App) {
+        Self::of(window, cx).update(cx, |this, cx| this.show(topic, cx));
+    }
+
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = cx.new(Subscriptions::new);
-        cx.subscribe(&subscriptions, |_, _, found: &SharedString, cx| cx.emit(Went::Find(found.clone()))).detach();
+        cx.subscribe(&subscriptions, |_, _, found: &SharedString, cx| {
+            let words = found.clone();
+            let find = move |window: &mut Window, cx: &mut App| {
+                MailPage::of(window, cx).update(cx, |page, cx| page.look_for(words, window, cx));
+            };
+            go_to_and(MAIL.id, find, cx);
+        })
+        .detach();
+        let post = Post::of(cx);
+        cx.observe(&post, |_, _, cx| cx.notify()).detach();
         Self {
-            topic: Topic::Rules,
+            topic: Topic::Mailboxes,
+            post,
             rules: cx.new(Rules::new),
             subscriptions,
             templates: cx.new(Templates::new),
             replies: cx.new(|cx| Replies::new(window, cx)),
         }
     }
+
+    fn show(&mut self, topic: Topic, cx: &mut Context<Self>) {
+        self.topic = topic;
+        cx.notify();
+    }
+
+    fn mailboxes(&self, cx: &Context<Self>) -> AnyElement {
+        let mailboxes = self.post.read(cx).mailboxes.show(cx, |all| {
+            let rows = all.iter().enumerate().map(|(index, mailbox)| {
+                let id = mailbox.id;
+                let open = Button::new(("mailbox", index), "Open").on_click(move |_, window, cx| {
+                    look_at_mailbox(id, window, cx);
+                });
+                let front = hub_accounts_ui::service_tile(&mailbox.service, px(20.), cx);
+                let words = match &mailbox.state {
+                    MailboxState::SignIn { .. } => "Sign in again to continue syncing",
+                    MailboxState::Trouble { .. } => "Can't sync right now",
+                    MailboxState::Current | MailboxState::Fetching { .. } => service(mailbox),
+                };
+                row(front, mailbox.address.clone(), words.to_owned(), vec![open.into_any_element()], index == 0, cx)
+            });
+            Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
+        });
+        let add = Button::new("add", "Add mailbox").icon(Icon::Add).on_click(|_, window, cx| add_mailbox(window, cx));
+        div().flex().flex_col().gap(px(12.)).child(mailboxes).child(div().flex().child(add)).into_any_element()
+    }
 }
 
 impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view: AnyView = match self.topic {
-            Topic::Rules => self.rules.clone().into(),
-            Topic::Subscriptions => self.subscriptions.clone().into(),
-            Topic::Templates => self.templates.clone().into(),
-            Topic::Replies => self.replies.clone().into(),
+        let view: Option<AnyView> = match self.topic {
+            Topic::Mailboxes => None,
+            Topic::Rules => Some(self.rules.clone().into()),
+            Topic::Subscriptions => Some(self.subscriptions.clone().into()),
+            Topic::Templates => Some(self.templates.clone().into()),
+            Topic::Replies => Some(self.replies.clone().into()),
         };
+        let view = view.map_or_else(|| self.mailboxes(cx), IntoElement::into_any_element);
         let names = Topic::ALL.map(|topic| topic.name().into()).into();
         let here = Topic::ALL.iter().position(|topic| *topic == self.topic).unwrap_or(0);
         let this = cx.weak_entity();
         let topics = Segmented::of("mail-topics", names, here, move |index, _, cx| {
-            let _ = this.update(cx, |_, cx| cx.emit(Went::To(Topic::ALL[index])));
+            let _ = this.update(cx, |this, cx| this.show(Topic::ALL[index], cx));
         });
-        let content = div().id("mail-settings-page").size_full().scrolls().px(px(28.)).pt(px(6.)).pb(px(36.)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(20.))
-                .max_w(PAGE_WIDTH)
-                .child(div().flex().child(topics))
-                .child(div().child(view).appears(self.topic.name())),
-        );
-        screen(Toolbar::new("Mail settings").inner(), content, cx)
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(div().flex().child(topics))
+            .child(div().child(view).appears(self.topic.name()));
+        page("mail-settings", "Mail", "Your mailboxes, and what happens with email automatically.", body, cx)
     }
 }

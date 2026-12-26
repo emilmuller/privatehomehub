@@ -8,7 +8,8 @@ use hub_app::{
     Account, HomePeople, InTab, Loaded, Sign, Thing, failure, online,
     words::{capital, until},
 };
-use hub_calendar_ui::{Birthday, With, birthdays, next_with};
+use hub_calendar_ui::{With, next_with};
+use hub_client::Birthday;
 use hub_client::protocol::{InviteCreated, PersonSummary, Role, about::Fact, contacts::Contacts, wiki::WikiCard};
 use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
@@ -76,7 +77,12 @@ pub struct Person {
 impl Person {
     pub fn new(id: Uuid, is_inner: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
-        Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
+        Loaded::follow(
+            cx,
+            &["people", "calendars"],
+            |this: &mut Self| &mut this.birthdays,
+            async |session| session.birthdays().await,
+        );
         ways::follow(cx, |this: &mut Self| &mut this.contacts);
         facts::follow(id, cx, |this: &mut Self| &mut this.facts);
         Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.wiki, |session| async move { session.wiki().await });
