@@ -27,6 +27,7 @@ use hub_client::{
 };
 use hub_position::Problem;
 use hub_tasks::Instant;
+use hub_ui::{Notice, Tone};
 use hub_views::chat::{self, Writer, in_short, newest, title_of_news};
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -55,10 +56,33 @@ pub struct Chats {
     missed: HashSet<Uuid>,
     /// The assistants that this home is asked for, each by its chat and its home.
     asked: HashSet<(Uuid, HubKey)>,
-    trouble: Option<SharedString>,
+    closed: Option<Closed>,
     /// What somebody has said before the chats were open.
     waiting: Vec<(Uuid, String)>,
     pub(crate) photos: GroupPhotos,
+}
+
+/// Why nobody can open the chats here.
+#[derive(Clone)]
+struct Closed {
+    tone: Tone,
+    title: &'static str,
+    text: SharedString,
+}
+
+impl Closed {
+    fn why(error: &Error, cx: &mut App) -> Self {
+        let text = match error {
+            Error::Protocol => "Your chats are open in another window of this app. Close it and try again.".into(),
+            // A page keeps nothing, and the chats are only on the devices of the people in them.
+            Error::Disk(why) if why.kind() == ErrorKind::Unsupported => {
+                let title = "Chats aren't available in a browser yet";
+                return Self { tone: Tone::Info, title, text: "Open them in the app.".into() };
+            }
+            error => hub_app::failure(error, cx),
+        };
+        Self { tone: Tone::Critical, title: "Couldn't open your chats", text }
+    }
 }
 
 enum News {
@@ -83,18 +107,8 @@ impl Chats {
             let client = match opened.await {
                 Ok(client) => client,
                 Err(error) => {
-                    let words = cx.update(|cx| match &error {
-                        Error::Protocol => {
-                            "Your chats are open in another window of this app. Close it and try again.".into()
-                        }
-                        // A page keeps nothing, and the chats are only on the devices of the people in them.
-                        Error::Disk(why) if why.kind() == ErrorKind::Unsupported => {
-                            "Private chats aren't available in a browser yet. Open them in the app.".into()
-                        }
-                        error => hub_app::failure(error, cx),
-                    });
                     return this.update(cx, |this, cx| {
-                        this.trouble = Some(words);
+                        this.closed = Some(Closed::why(&error, cx));
                         cx.notify();
                     });
                 }
@@ -135,7 +149,7 @@ impl Chats {
             knows: false,
             missed: HashSet::new(),
             asked: HashSet::new(),
-            trouble: None,
+            closed: None,
             waiting: Vec::new(),
             photos: GroupPhotos::default(),
         }
@@ -281,8 +295,10 @@ impl Chats {
         self.online_since.is_none_or(|since| since.elapsed() < CATCH_UP)
     }
 
-    pub fn trouble(&self) -> Option<SharedString> {
-        self.trouble.clone()
+    /// Why the chats cannot be opened, if so.
+    pub fn closed(&self) -> Option<Notice> {
+        let Closed { tone, title, text } = self.closed.clone()?;
+        Some(Notice::new(tone, title).text(text))
     }
 
     pub fn me(&self) -> Option<Address> {

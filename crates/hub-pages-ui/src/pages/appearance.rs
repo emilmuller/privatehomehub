@@ -374,7 +374,10 @@ impl Render for AppearancePage {
         page(
             "appearance",
             "Appearance",
-            "How the app looks on this computer.",
+            match cfg!(target_family = "wasm") {
+                true => "How the app looks in this browser until you sign out.",
+                false => "How the app looks on this computer.",
+            },
             div()
                 .flex()
                 .flex_col()

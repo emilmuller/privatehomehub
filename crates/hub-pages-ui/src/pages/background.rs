@@ -12,7 +12,8 @@ use hub_client::{
 use hub_day_ui::Front;
 use hub_files_ui::{Pictures, choose_one_photo, photo_filling};
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Icon, KeyboardFocus, PAGE_WIDTH, ScenePreview, StyledText, heading, live::Trouble,
+    ActiveStyle, Button, CARD_EDGE, Icon, KeyboardFocus, PAGE_WIDTH, ScenePreview, StyledText, heading,
+    live::{self, Trouble},
     page, page_width,
 };
 
@@ -188,6 +189,9 @@ impl BackgroundPage {
         if cx.reduce_motion() {
             return "Scenes don't move because animation effects are turned off in the settings of this computer."
                 .into();
+        }
+        if !live::MOVES {
+            return "Scenes don't move in a browser yet.".into();
         }
         Trouble::now(cx).map_or("Point at one to see it move.".into(), |trouble| trouble.text)
     }

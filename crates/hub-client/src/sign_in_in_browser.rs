@@ -15,13 +15,7 @@ use crate::{ConnectorPage, Error, Session};
 pub struct PageSignIn(Infallible);
 
 impl PageSignIn {
-    pub async fn begin(
-        _: &Session,
-        _: &str,
-        _: Vec<Part>,
-        _: Option<String>,
-        _: Option<Uuid>,
-    ) -> Result<Self, Error> {
+    pub async fn begin(_: &Session, _: &str, _: Vec<Part>, _: Option<String>, _: Option<Uuid>) -> Result<Self, Error> {
         Err(only_in_the_app())
     }
 

@@ -21,7 +21,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
-    StyledText, Tone, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
+    StyledText, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
     motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
 };
 use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others};
@@ -198,7 +198,7 @@ impl Messages {
         let chats = self.chats.read(cx);
         let (is_there, may_come) = match spot {
             // A device that is new here gets them one after the other.
-            Spot::Chat(id) => (chats.view().chat(id).is_some(), !chats.view().online && chats.trouble().is_none()),
+            Spot::Chat(id) => (chats.view().chat(id).is_some(), !chats.view().online && chats.closed().is_none()),
             Spot::Old(id) => (self.old_chats.read(cx).has(id), self.old_chats.read(cx).is_loading()),
         };
         if !is_there && may_come {
@@ -375,6 +375,10 @@ impl Messages {
                     .flex()
                     .flex_col()
                     .gap(px(1.))
+                    // In a wider window it is next to the list.
+                    .children(
+                        self.chats.read(cx).closed().filter(|_| self.is_narrow).map(|why| div().p(px(8.)).child(why)),
+                    )
                     // The chat with the newest message goes to the top.
                     .child(in_order("in-order", px(1.), lines))
                     .children(old)
@@ -684,11 +688,8 @@ impl Messages {
     fn welcome(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let chats = self.chats.read(cx);
-        if let Some(words) = chats.trouble() {
-            return div()
-                .p(px(40.))
-                .child(Notice::new(Tone::Critical, "Couldn't open your chats").text(words))
-                .into_any_element();
+        if let Some(why) = chats.closed() {
+            return div().p(px(40.)).child(why).into_any_element();
         }
         if !chats.is_open() || self.back_to.is_some() {
             return div()
