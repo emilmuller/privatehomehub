@@ -114,8 +114,7 @@ pub fn outline(pages: &[TextPage], room: usize) -> Vec<Section> {
 /// How pages begin that have no headings. What stands at the top of all of them says nothing, and what stands at the top of
 /// some in a row is the name of that part.
 fn tops(pages: &[TextPage]) -> Vec<Section> {
-    let plain =
-        |line: &str| -> String { line.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect() };
+    let plain = |line: &str| -> String { line.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect() };
     let firsts = |page: &TextPage| -> Vec<(usize, String, String)> {
         let lines = (1..).zip(lines(&page.text)).map(|(nr, line)| (nr, line.trim(), plain(line)));
         let lines = lines.filter(|(_, _, plain)| plain.chars().count() > 2).take(TOP);
@@ -375,12 +374,10 @@ mod tests {
     fn papers_that_somebody_has_put_together() {
         let mut papers = vec!["Bjørkåsen 12\nFor sale: a house with a garden".to_owned()];
         let about = ["Summary", "The roof", "The bathroom", "The drains"];
-        papers
-            .extend((1..).zip(about).map(|(nr, about)| format!("Bjørkåsen 12\nSurvey, page {nr} of 4\n{about}\nold")));
+        papers.extend((1..).zip(about).map(|(nr, about)| format!("Bjørkåsen 12\nSurvey, page {nr} of 4\n{about}\nold")));
         papers.extend(["Bjørkåsen 12\n7", "Bjørkåsen 12\nBylaws\nold", "Bjørkåsen 12\nMap"].map(Into::into));
         let all = text(&papers.iter().map(|text| (None, text.as_str())).collect::<Vec<_>>());
-        let names: Vec<_> =
-            shown(&all).into_iter().map(|(page, line, level, title, _)| (page, line, level, title)).collect();
+        let names: Vec<_> = shown(&all).into_iter().map(|(page, line, level, title, _)| (page, line, level, title)).collect();
         let of = |page, line, level, title: &str| (page, line, level, title.to_owned());
         let expected = [
             of(1, 2, 1, "For sale: a house with a garden"),

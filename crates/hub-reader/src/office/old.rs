@@ -1,7 +1,10 @@
 //! What Office saved before 2007, and rich text. The first is turned into what Office saves today, so that nothing else has
 //! to know of it. Programs also give the old endings to newer files, so what counts is how the content begins.
 
-use std::{borrow::Cow, io::Cursor};
+use std::{
+    borrow::Cow,
+    io::Cursor,
+};
 
 use office_oxide::{Document, DocumentFormat, create::create_from_ir_to_writer};
 use rtf_parser_tt::RtfDocument;
