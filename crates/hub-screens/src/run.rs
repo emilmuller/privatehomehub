@@ -34,7 +34,9 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::{
-    Brings, ScreenError, check, dates,
+    Brings, ScreenError,
+    brings::Offered,
+    check, dates,
     elements::{self, is_element},
     handed::{There, ask_before_telling, texts_in},
 };
@@ -116,6 +118,10 @@ pub enum Task {
     Calendar(Date, Date),
     /// What it points out to whoever looks.
     Notices,
+    /// Which widgets it has.
+    Widgets,
+    /// Looks at one of them, after doing something if there is something to do.
+    Widget(String, Option<Doing>),
     Act(Doing),
     /// Does these one after another, looks after each of them, and takes everything back.
     Try(Vec<Attempt>),
@@ -138,6 +144,9 @@ pub struct Result {
     pub doubts: Vec<String>,
     /// What it adds to things of the home, with words for what that is, for each of `looks`. Only for [`Task::Try`].
     pub additions: Vec<Vec<(String, Look)>>,
+    pub offers: Vec<Offered>,
+    /// What is on its widgets, by their names. Only for [`Task::Try`].
+    pub on_widgets: Vec<(String, Look)>,
     /// Everything the program is for. Only for [`Task::Try`].
     pub brings: Brings,
     /// Whether [`Task::Rule`] had anything to put right.
@@ -250,6 +259,8 @@ pub struct Seen {
     pub doubts: Vec<String>,
     /// What it adds to things of the home, for each of `looks`.
     pub additions: Vec<Vec<(String, Value)>>,
+    pub offers: Option<Value>,
+    pub on_widgets: Vec<(String, Value)>,
     pub brings: Brings,
     pub has_changed: bool,
     /// What somebody did went well, but showing how things are after it did not. Then nothing is kept of it.
@@ -260,12 +271,12 @@ pub struct Seen {
 
 impl Task {
     fn changes(&self) -> bool {
-        matches!(self, Self::Act(_) | Self::Try(_) | Self::Rule | Self::Add(_, Some(_)))
+        matches!(self, Self::Act(_) | Self::Try(_) | Self::Rule | Self::Add(_, Some(_)) | Self::Widget(_, Some(_)))
     }
 
     /// What somebody does with an element in the program and not with the program itself.
     fn with_element(&self) -> Option<(&Doing, &OfElement)> {
-        let (Self::Act(doing) | Self::Add(_, Some(doing))) = self else { return None };
+        let (Self::Act(doing) | Self::Add(_, Some(doing)) | Self::Widget(_, Some(doing))) = self else { return None };
         Some((doing, doing.of.as_ref()?))
     }
 }
@@ -663,7 +674,7 @@ async fn serve(
     let run = links.run(move |ask| execute(&program, &told, &given, &samples, acted, ask));
     let mut seen = run.await?.map_err(Failure::Program)?;
     let is_trial = matches!(**task, Task::Try(_));
-    let added = seen.additions.iter_mut().flatten().map(|(_, look)| look);
+    let added = seen.additions.iter_mut().flatten().chain(&mut seen.on_widgets).map(|(_, look)| look);
     let mut looks: Vec<_> = seen.looks.iter_mut().chain(&mut seen.behind).chain(added).collect();
     let dressed = elements::dress(&mut looks, links, reach, &about, zone, is_trial).await?;
     (seen.doubts, seen.asks) = dressed.map(|dressed| (dressed.doubts, dressed.asks)).map_err(Failure::Program)?;
@@ -688,7 +699,7 @@ async fn serve(
             return Err(Failure::Program(format!("rules: there is no table called “{table}” to wait for")));
         }
         let mut things = Vec::new();
-        let added = seen.additions.iter().flatten().map(|(_, look)| look);
+        let added = seen.additions.iter().flatten().chain(&seen.on_widgets).map(|(_, look)| look);
         seen.looks.iter().chain(&seen.behind).chain(added).for_each(|look| referred_to(&look["parts"], &mut things));
         for connection in std::iter::once(&mut *links.own).chain(links.family.as_deref_mut()) {
             if things.is_empty() {
@@ -969,6 +980,16 @@ fn start<'js>(
         let seen: String = evaluate(ctx, "hub", &ask)?;
         Ok(serde_json::from_str(&seen).unwrap_or_default())
     };
+    let widgets = || -> rquickjs::Result<Option<Value>> {
+        let ask =
+            "typeof widget === 'function' ? __hub.widgets(typeof widgets === 'function' ? widgets : null) : 'null'";
+        let offered: String = evaluate(ctx, "hub", ask)?;
+        Ok(serde_json::from_str(&offered).ok().filter(|offered: &Value| !offered.is_null()))
+    };
+    let widget = |id: &str| -> rquickjs::Result<Value> {
+        let seen: String = evaluate(ctx, "hub", &format!("__hub.widget(widget, {})", json!(id)))?;
+        Ok(serde_json::from_str(&seen).unwrap_or_default())
+    };
     let rule = || -> rquickjs::Result<Option<String>> {
         let said: String = evaluate(ctx, "hub", "__hub.rule(typeof rules === 'undefined' ? null : rules)")?;
         Ok(serde_json::from_str(&said).unwrap_or_default())
@@ -992,6 +1013,16 @@ fn start<'js>(
         }
         Task::Calendar(from, to) => seen.dated = calendar(*from, *to)?,
         Task::Notices => seen.noticed = notices()?,
+        Task::Widgets => seen.offers = widgets()?,
+        Task::Widget(id, doing) => {
+            if let Some(doing) = doing {
+                let answer = act(doing)?;
+                (seen.said, seen.refused) = (answer.said, answer.refused);
+            }
+            if seen.refused.is_none() {
+                seen.show(ctx, doing.is_some(), widget(id))?;
+            }
+        }
         Task::Look => seen.looks.push(look()?),
         Task::Glance => {
             let glance: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
@@ -1063,6 +1094,14 @@ fn start<'js>(
             seen.dated = calendar(today.saturating_sub(1.year()), today.saturating_add(1.year()))?;
             seen.noticed = notices()?;
             let _: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
+            seen.offers = widgets()?;
+            for one in seen.offers.iter().filter_map(Value::as_array).flatten().take(MOST_TABS) {
+                let id = one["id"].as_str().unwrap_or_default();
+                let name = one["name"].as_str().map(|name| format!("“{name}”")).unwrap_or_default();
+                let shown = widget(id).catch(ctx);
+                let shown = shown.map_err(|error| no(&format!("The widget {name}: {error}")))?;
+                seen.on_widgets.push((name, shown));
+            }
         }
     }
     Ok(seen)
@@ -1087,7 +1126,7 @@ impl Seen {
 const BRINGS: &str = "__hub.brings({
     page: typeof view === 'function', glance: typeof glance === 'function', calendar: typeof calendar === 'function',
     plans: typeof calendar === 'function' && typeof actions !== 'undefined' && typeof actions?.plan === 'function',
-    notices: typeof notices === 'function',
+    notices: typeof notices === 'function', widget: typeof widget === 'function',
 }, typeof adds === 'undefined' ? null : adds, typeof replaces === 'undefined' ? null : replaces,
     typeof rules === 'undefined' ? null : rules,
     typeof draw === 'function' && typeof view === 'undefined' && typeof example === 'object' ? example : null,
@@ -1112,8 +1151,9 @@ fn makes_sense(brings: &Brings) -> std::result::Result<(), String> {
     if brings.rules.as_ref().is_some_and(|rules| rules.when.is_empty() && rules.every.is_none()) {
         return Err("rules: say with when or every when it has to run".into());
     }
-    if !brings.page && brings.adds.is_empty() && brings.rules.is_none() && brings.element.is_none() {
-        return Err("It needs a view, adds or rules. Otherwise nobody gets anything from it".into());
+    let has_place = brings.page || brings.widget || !brings.adds.is_empty();
+    if !has_place && brings.rules.is_none() && brings.element.is_none() {
+        return Err("It needs a view, a widget, adds or rules. Otherwise nobody gets anything from it".into());
     }
     Ok(())
 }
@@ -1139,7 +1179,8 @@ fn places_of(brings: &Brings, samples: &[On]) -> Vec<(String, On)> {
 fn complete(code: &str) -> Cow<'_, str> {
     let has_view =
         code.contains("function view") || code.split("view").skip(1).any(|rest| rest.trim_start().starts_with('='));
-    if has_view || crate::defines(code, "adds") || crate::defines(code, "rules") || is_element(code) {
+    let is_whole = ["adds", "rules", "widget"].into_iter().any(|name| crate::defines(code, name));
+    if has_view || is_whole || is_element(code) {
         return code.into();
     }
     let is_statement = ["const ", "let ", "var ", "return ", "if ", "function "];
@@ -1259,6 +1300,32 @@ mod tests {
         let (parts, read, doubts) = all_parts(code)?;
         assert_eq!(serde_json::to_value(read).unwrap(), parts, "nothing gets lost on the way to an app");
         Ok((parts[0].clone(), doubts))
+    }
+
+    #[test]
+    fn a_program_can_have_one_widget_or_many() {
+        let seen = |code: &str, task: Task| alone(code, r#"{"state":{}}"#, &task).unwrap();
+        let one = "function widget() { return stat('Steps', 4200); }";
+        assert_eq!(seen(one, Task::Widgets).offers, Some(json!([{ "id": "", "open": {} }])));
+        let shown = seen(one, Task::Widget(String::new(), None)).looks;
+        assert_eq!(shown[0]["parts"][0]["label"], "Steps");
+        assert_eq!(seen("function view() { return []; }", Task::Widgets).offers, None);
+
+        let many = "const widgets = () => [{ id: 7, name: 'Emma', open: set({ who: 7 }) }, null && {}];
+            const widget = id => id === '7' ? list([{ title: 'Read', check: 'read', uncheck: act('read', { undo: true }) }]) : nobody;";
+        let offers = json!([{ "id": "7", "name": "Emma", "open": { "who": 7 } }]);
+        assert_eq!(seen(many, Task::Widgets).offers, Some(offers));
+        let trial = seen(many, Task::Try(vec![]));
+        assert!(trial.brings.widget && !trial.brings.page);
+        let (name, look) = &trial.on_widgets[0];
+        assert_eq!(
+            (name.as_str(), &look["parts"][0]["items"][0]["uncheck"]["run"]["with"]["undo"]),
+            ("“Emma”", &json!(true))
+        );
+        // Whoever makes it hears which one doesn't work.
+        let broken = many.replace("id: 7", "id: 8");
+        let error = alone(&broken, r#"{"state":{}}"#, &Task::Try(vec![])).err().unwrap();
+        assert!(error.contains("The widget “Emma”") && error.contains("nobody"), "{error}");
     }
 
     /// Everything it shows, as the hub writes it and as an app reads it.

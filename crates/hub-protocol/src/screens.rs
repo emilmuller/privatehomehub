@@ -119,6 +119,9 @@ pub struct Touch {
     pub act: Option<Doing>,
     /// Shows what it adds there instead of its own page.
     pub on: Option<Subject>,
+    /// Shows this [`Widget`] of it instead of its own page. A hub that doesn't know this shows the page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widget: Option<String>,
     /// Where this device is, such as `Europe/Copenhagen`.
     pub time_zone: Option<String>,
     /// From now on this version of an element may share what the screen hands it, without asking again. See [`Shares`].
@@ -203,6 +206,26 @@ pub struct Glance {
     pub big: String,
     #[serde(deserialize_with = "words")]
     pub small: String,
+}
+
+/// A widget for the desktop that a screen brings, such as one for each of its lists. [`Touch::widget`] shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Widget {
+    pub screen: Uuid,
+    /// Which one of that screen. Empty if it has only one.
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    /// The name of an icon, like that of a screen.
+    pub icon: String,
+    /// What it is for, in a sentence or two.
+    #[serde(default)]
+    pub about: String,
+    /// Who else can see what is on it.
+    pub audience: Audience,
+    /// What the screen remembers from the start when somebody opens it from there, such as which list they want to see.
+    #[serde(default)]
+    pub open: Map<String, Value>,
 }
 
 /// What happens when somebody presses something.
@@ -532,6 +555,9 @@ pub struct Item {
     pub checked: Option<bool>,
     /// What ticking the box does.
     pub check: Option<Act>,
+    /// What takes that back, for where the item is gone once it is ticked, such as on a widget.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncheck: Option<Act>,
     /// Words at the end of the line, such as an amount or a time.
     #[serde(deserialize_with = "maybe_words")]
     pub end: Option<String>,

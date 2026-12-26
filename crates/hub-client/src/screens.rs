@@ -1,6 +1,6 @@
 use hub_protocol::{
     customize::{Arrangement, Customization, Customize},
-    screens::{Glances, Look, Screen, ShowProgram, Touch},
+    screens::{Glances, Look, Screen, ShowProgram, Touch, Widget},
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -43,6 +43,12 @@ impl Session {
     pub async fn glances(&self) -> Result<Glances, Error> {
         let here = [("time_zone", time_zone())];
         read(self.send(Method::GET, "/screens/glances", |request| request.query(&here)).await?).await
+    }
+
+    /// The widgets that the screens bring, in the order in which people should find them.
+    pub async fn widgets(&self) -> Result<Vec<Widget>, Error> {
+        let here = [("time_zone", time_zone())];
+        read(self.send(Method::GET, "/screens/widgets", |request| request.query(&here)).await?).await
     }
 
     /// How the pages of the app are for this person.

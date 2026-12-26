@@ -432,6 +432,7 @@ impl Guest {
             person: None,
             people: vec![],
             check: self.press(item.check),
+            uncheck: self.press(item.uncheck),
             press: self.press(item.press),
             buttons: item.buttons.into_iter().filter_map(|button| self.button(button)).collect(),
             drag: item.drag.filter(|_| self.can_edit),

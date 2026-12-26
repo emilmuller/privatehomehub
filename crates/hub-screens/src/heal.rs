@@ -31,7 +31,7 @@ pub(crate) async fn show(
     task: impl Fn() -> Task,
 ) -> Result<Ran, ScreenError> {
     let attempt = async |code: &str| run(reach, code, viewer, state.clone(), task()).await;
-    let is_done_by_someone = matches!(task(), Task::Act(_) | Task::Add(_, Some(_)));
+    let is_done_by_someone = matches!(task(), Task::Act(_) | Task::Add(_, Some(_)) | Task::Widget(_, Some(_)));
     let blames_program = |error: &ScreenError| match error {
         ScreenError::Broken(_) => !is_done_by_someone,
         ScreenError::Unshown(_) => true,
