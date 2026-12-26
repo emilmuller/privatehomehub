@@ -40,7 +40,6 @@ use hub_ui::{
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use self::front::RING;
 use crate::{
     cover::{portrait, with_missing},
     files::as_photo,
@@ -811,6 +810,10 @@ impl Photos {
                 }
                 this.leave_album(album, cx);
             });
+            if self.chosen.len() <= 1 {
+                let cover: Does = Box::new(move |this, _, cx| this.choose_cover(album, photo, cx));
+                all.push((Picked::from("Set as album cover").icon(Icon::Photos), cover));
+            }
             all.push((Picked::from("Remove from album").icon(Icon::Album), leave));
         }
         all.push((Picked::from("Share").icon(Icon::Named("share")), with_all(Self::share_chosen)));
@@ -874,6 +877,23 @@ impl Photos {
         let back = move |session: Session, id| async move { session.add_to_album(album, id).await };
         let then = move |ids, cx: &mut App| gone("Removed from album", move |session| each(session, ids, back), cx);
         self.with_chosen("Couldn't remove everything from the album.", leave, then, cx);
+    }
+
+    fn choose_cover(&mut self, album: Uuid, photo: Uuid, cx: &mut Context<Self>) {
+        let before = self.album(album).and_then(|album| album.cover);
+        let session = Account::session(cx);
+        let change = online(cx, async move { session.choose_cover(album, photo).await });
+        cx.spawn(async move |_, cx| {
+            let answer = change.await;
+            cx.update(|cx| match (answer, before) {
+                (Ok(()), Some(before)) => {
+                    can_undo(async move |session: Session| session.choose_cover(album, before).await, cx);
+                }
+                (Ok(()), None) => {}
+                (Err(error), _) => did_not_work("Couldn't change the album cover.", &error, cx),
+            });
+        })
+        .detach();
     }
 
     /// Asks who can see them. They stay chosen, for whatever comes next.

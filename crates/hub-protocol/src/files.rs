@@ -372,10 +372,21 @@ pub enum DeedKind {
 }
 
 /// Whether the hub keeps photos in order by itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct KeepsOrder {
     pub space: Audience,
     pub on: bool,
+    /// What the AI has not seen, because that would cost more than what is spent without asking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<PhotosWaiting>,
+}
+
+/// Photos that wait until somebody wants the AI to see them.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PhotosWaiting {
+    pub photos: u32,
+    /// About what it costs.
+    pub dollars: f64,
 }
 
 /// All photos, or what has changed since an app last asked.
@@ -503,7 +514,7 @@ pub struct Album {
     pub space: Audience,
     pub name: String,
     pub count: u64,
-    /// The newest photo.
+    /// The photo that stands for it, or else the newest.
     pub cover: Option<Uuid>,
     /// The same with everything about it, if the photo is not on the wall of this home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
