@@ -68,7 +68,9 @@ const WORK: &str = "\
 file went and who can see it, and they can undo all of it at once. The first message has the files, with a glance at what is in \
 them, and the folders that are there.
 - Work out what each file is. The glance is usually enough. If it is not, look closer with open, and only at as much as you need: a \
-page, some rows, or a scan as pictures. Never read all of something large.
+page, some rows, or a scan as pictures. For a kind of file that neither can read, copy it with bring_files and work it out with \
+run_python, both in the group python. Do that only if its name and the files around it don't say enough, and never read all of \
+something large.
 - Put each file where {person} would look for it first. Use a folder that is there if it fits, and go by what is in it and not only \
 by its name. Create one only if there is more than one file for it or more will come, such as bills, with a short name like those of \
 the others and no more than two folders deep. A file that fits nowhere stays in no folder. That is better than a folder for one file, or \

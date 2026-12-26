@@ -750,6 +750,7 @@ const FOR_PEOPLE: &[&str] = &[<memory::Remember as Job>::NAME];
 /// What the AI of the household does without, because it takes somebody whom it is for.
 const ONLY_OF_SOMEBODY: &[&str] = &[
     <loose::KeepFile as Job>::NAME,
+    <carry::SaveToHub as Job>::NAME,
     <schedule::CreateSchedule as Job>::NAME,
     <schedule::ChangeSchedule as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
@@ -834,6 +835,19 @@ pub const ASK_WHO_SEES: &str = <ask::AskWhoSees as Job>::NAME;
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
 pub const USE_COMPUTER: &str = <computer::UseComputer as Job>::NAME;
+
+/// What the AI can do on the hub itself, and not only on a computer of a person. They all stay within the folder of a
+/// conversation.
+pub const ON_THE_HUB: &[&str] = &[
+    <computer::RunPython as Job>::NAME,
+    <computer::ListFiles as Job>::NAME,
+    <computer::ReadFile as Job>::NAME,
+    <computer::SearchFiles as Job>::NAME,
+    <computer::WriteFile as Job>::NAME,
+    <computer::EditFile as Job>::NAME,
+    <carry::BringFiles as Job>::NAME,
+    <carry::SaveToHub as Job>::NAME,
+];
 pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
@@ -876,6 +890,10 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_in_a_folder = talk.is_in_a_folder;
     let is_for_a_person = matches!(account.works_for, WorksFor::Person { .. });
     let is_idea = talk.shown.kind == ConversationKind::Idea;
+    let needs_a_computer = tool.is_on_the_computer() || tool.name() == USE_COMPUTER;
+    let is_on_the_hub = ON_THE_HUB.contains(&tool.name())
+        && account.the_hub().is_some()
+        && account.chat().is_none_or(|chat| !chat.has_guests());
     // In a chat, a question is simply something to say.
     let is_screen = tool.name().ends_with("_screen") || tool.name() == <element::SaveElement as Job>::NAME;
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
@@ -911,7 +929,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
             || tool.is_on_the_computer()
             || IN_A_FOLDER.contains(&tool.name())
             || tool.served().is_some())
-        && (is_for_a_person || !tool.is_on_the_computer() && tool.name() != USE_COMPUTER)
+        && (is_for_a_person || !needs_a_computer || is_on_the_hub)
         && (!matches!(account.works_for, WorksFor::Home | WorksFor::Group(_))
             || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !is_deed && !ONLY_OF_SOMEBODY.contains(&tool.name())))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
