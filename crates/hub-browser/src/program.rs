@@ -6,10 +6,11 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
+use parking_lot::Mutex;
 use serde_json::json;
 use tokio::process::{Child, Command};
 use uuid::Uuid;
@@ -31,7 +32,7 @@ pub fn find() -> impl Iterator<Item = PathBuf> {
     let found = if given.is_some() { Vec::new() } else { usual_places() };
     let mut found: Vec<PathBuf> =
         given.into_iter().chain(found.into_iter().filter(|program| program.is_file())).collect();
-    let works = WORKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let works = WORKS.lock();
     found.sort_by_key(|program| Some(program) != works.as_ref());
     found.into_iter()
 }
@@ -130,7 +131,7 @@ impl Program {
             match &result {
                 Err(error) => tracing::warn!("{}: {error}", program.display()),
                 Ok(_) => {
-                    *WORKS.lock().unwrap_or_else(PoisonError::into_inner) = Some(program);
+                    *WORKS.lock() = Some(program);
                     break;
                 }
             }

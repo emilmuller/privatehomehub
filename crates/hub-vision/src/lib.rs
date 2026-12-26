@@ -14,12 +14,13 @@ mod words;
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
 use hub_models::{Download, Loaded, ModelError};
 use image::{DynamicImage, imageops::FilterType};
+use parking_lot::Mutex;
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 
 pub use faces::{Faces, Seen};
@@ -196,7 +197,7 @@ impl Vision {
         let (this, text) = (self.0.clone(), text.to_lowercase());
         // Somebody who looks in several places at once asks the same several times. The first one does the work.
         let _turn = self.0.turn.lock().await;
-        let recent = || self.0.recent.lock().unwrap_or_else(|e| e.into_inner());
+        let recent = || self.0.recent.lock();
         if let Some((_, vector)) = recent().iter().find(|(known, _)| *known == text) {
             return Ok(vector.clone());
         }

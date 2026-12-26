@@ -4,7 +4,7 @@
 use std::{
     io,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -19,6 +19,7 @@ use axum::{
 };
 use futures::future::BoxFuture;
 use hub_browser::{Browsers, Does, Held, Internet, Keep, Press, Profile, Progress, Reach, View, WayIn};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
@@ -114,12 +115,12 @@ struct Shelf(Mutex<Option<Vec<u8>>>);
 
 impl Keep for Shelf {
     fn read(&self) -> BoxFuture<'_, io::Result<Option<Vec<u8>>>> {
-        Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
+        Box::pin(async { Ok(self.0.lock().clone()) })
     }
 
     fn write(&self, encrypted: Vec<u8>) -> BoxFuture<'_, io::Result<()>> {
         Box::pin(async {
-            *self.0.lock().unwrap() = Some(encrypted);
+            *self.0.lock() = Some(encrypted);
             Ok(())
         })
     }

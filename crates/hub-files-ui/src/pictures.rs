@@ -11,7 +11,7 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EntityId, EventEmitter, Global, RenderImage, SharedString, Task};
-use hub_app::{Account, online, open, words};
+use hub_app::{Account, AskHub, open, words};
 use hub_client::{
     Error,
     protocol::{File, PreviewSize},
@@ -177,16 +177,15 @@ impl Pictures {
         {
             self.loading.insert(key);
             let session = Account::session(cx);
-            let answer = online(cx, async move {
-                let jpeg = session.preview(key.0, key.1).await?;
-                let decoded = hub_tasks::spawn_blocking(move || {
-                    image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
-                });
-                Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))
-            });
-            cx.spawn(async move |this, cx| {
-                let answer = answer.await;
-                this.update(cx, |this, cx| {
+            cx.ask(
+                async move {
+                    let jpeg = session.preview(key.0, key.1).await?;
+                    let decoded = hub_tasks::spawn_blocking(move || {
+                        image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
+                    });
+                    Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))
+                },
+                move |this, answer, cx| {
                     this.loading.remove(&key);
                     match answer {
                         Ok(Ok(image)) => this.keep(key, image, cx),
@@ -218,8 +217,8 @@ impl Pictures {
                     }
                     this.load_more(cx);
                     this.changed(key.0, cx);
-                })
-            })
+                },
+            )
             .detach();
         }
     }

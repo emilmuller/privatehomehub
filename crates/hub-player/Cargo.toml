@@ -14,6 +14,7 @@ hub-audio.workspace = true
 hub-media.workspace = true
 hub-sound.workspace = true
 hub-soundtrack.workspace = true
+parking_lot.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]

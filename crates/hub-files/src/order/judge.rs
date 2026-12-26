@@ -18,7 +18,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{DAY, DiaryDay, lock, note, occasions::Occasion, pick_up, sorts};
+use super::{DAY, DiaryDay, note, occasions::Occasion, pick_up, sorts};
 use crate::{Files, Result, Viewer, items::blob_id};
 
 /// So much may be spent on photos in a month, in dollars, before somebody is asked: for each person who has private ones,
@@ -224,7 +224,7 @@ impl Asking<'_> {
         let (said, dollars) = match self.judge.look(self.owner, look).await {
             Verdict::Is(form, dollars) => {
                 if has_photos {
-                    lock(sees).insert(self.judging.name.clone(), (true, Instant::now()));
+                    sees.lock().insert(self.judging.name.clone(), (true, Instant::now()));
                 }
                 match serde_json::from_value(form) {
                     Ok(form) => (Said::Is(form), dollars),
@@ -237,12 +237,12 @@ impl Asking<'_> {
             Verdict::Never(dollars) => (Said::Never, dollars),
             Verdict::Rejected => {
                 // Whoever has looked at others has something against these.
-                let has_seen = lock(sees).get(&self.judging.name).is_some_and(|(sees, _)| *sees);
+                let has_seen = sees.lock().get(&self.judging.name).is_some_and(|(sees, _)| *sees);
                 if !has_photos || has_seen {
                     return Ok(Said::Never);
                 }
                 tracing::info!("{} cannot look at photos", self.judging.name);
-                lock(sees).insert(self.judging.name.clone(), (false, Instant::now()));
+                sees.lock().insert(self.judging.name.clone(), (false, Instant::now()));
                 self.sees = false;
                 return Ok(Said::Later);
             }
@@ -542,7 +542,7 @@ impl Files {
         let room = most - dollars;
         // Somebody may have replaced the model behind the name since.
         let is_known = |(sees, at): &(bool, Instant)| *sees || at.elapsed() < DAY;
-        let sees = lock(&self.0.order.sees).get(&judging.name).filter(|it| is_known(it)).is_none_or(|(sees, _)| *sees);
+        let sees = self.0.order.sees.lock().get(&judging.name).filter(|it| is_known(it)).is_none_or(|(sees, _)| *sees);
         Ok(Some(Asking {
             files: self,
             audience,
@@ -585,7 +585,7 @@ impl Files {
     /// What waits because it would cost more than what is spent without asking.
     pub(super) async fn now_waiting(&self, audience: Uuid, waits: Option<PhotosWaiting>) -> Result<()> {
         let before = {
-            let mut all = lock(&self.0.order.waits);
+            let mut all = self.0.order.waits.lock();
             match waits {
                 Some(waits) => all.insert(audience, waits),
                 None => all.remove(&audience),
@@ -600,7 +600,7 @@ impl Files {
     /// Somebody wants the AI to see all that waits, whatever that costs.
     pub async fn show_waiting(&self, viewer: &Viewer, space: Audience) -> Result<()> {
         let audience = viewer.audience(space)?;
-        let Some(waits) = lock(&self.0.order.waits).get(&audience).copied() else { return Ok(()) };
+        let Some(waits) = self.0.order.waits.lock().get(&audience).copied() else { return Ok(()) };
         let pays = if space == Audience::Private { audience } else { self.audience_of(None).await? };
         let (dollars, _) = self.shown_this_month(pays).await?;
         // It is only an estimate, and photos may still arrive.

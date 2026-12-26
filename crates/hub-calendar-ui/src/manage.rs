@@ -2,7 +2,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, Role, SharedString, Toggled, Window, div, px};
 use hub_app::{
-    Account, Loaded, Offer, OtherHomes, ToShare, ask_file, ask_where_to, can_restore, failure, online, share, visible_to, who, words,
+    Account, AskHub, Loaded, Offer, OtherHomes, ToShare, ask_file, ask_where_to, can_restore, failure, share, visible_to, who, words,
 };
 use hub_client::{
     Session,
@@ -195,19 +195,15 @@ impl CalendarEditor {
         self.busy = true;
         self.trouble = None;
         self.good = None;
-        let call = online(cx, call);
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(value) => {
-                        done(this, value, window, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask_in(window, call, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(value) => {
+                    done(this, value, window, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

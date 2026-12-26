@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{AccessChip, Account, Connected, Fact, IsFor, Loaded, ToConnect, failure, icon_on_plate, online};
+use hub_app::{AccessChip, Account, AskHub, Connected, Fact, IsFor, Loaded, ToConnect, failure, icon_on_plate};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -51,13 +51,9 @@ impl PhotoSources {
     where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
     }
@@ -235,23 +231,25 @@ impl Form {
         let session = Account::session(cx);
         let stay_connected = self.stay_connected;
         let again = self.again.as_ref().map(|again| again.id);
-        let answer = online(cx, async move {
-            match again {
-                Some(id) => session.change_source(id, &ChangeSource { key: Some(key), ..Default::default() }).await,
-                None => session.add_source(&NewSource { service: Service::Immich, address, key, stay_connected }).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
+        cx.ask_in(
+            window,
+            async move {
+                match again {
+                    Some(id) => session.change_source(id, &ChangeSource { key: Some(key), ..Default::default() }).await,
+                    None => {
+                        session.add_source(&NewSource { service: Service::Immich, address, key, stay_connected }).await
+                    }
+                }
+            },
+            |this, answer, window, cx| match answer {
                 Ok(_) => close_dialog(window, cx),
                 Err(error) => {
                     this.busy = false;
                     this.trouble = Some(failure(&error, cx));
                     cx.notify();
                 }
-            })
-        })
+            },
+        )
         .detach();
     }
 }

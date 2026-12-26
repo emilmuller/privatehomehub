@@ -1,9 +1,6 @@
 //! Plays with threads of its own, which end when the player is dropped.
 
-use std::{
-    sync::{Arc, Mutex, MutexGuard},
-    thread,
-};
+use std::{sync::Arc, thread};
 
 use tokio::sync::watch;
 
@@ -77,8 +74,4 @@ pub(crate) fn begin(name: &str, work: impl FnOnce() + Send + 'static) {
     if let Err(error) = thread::Builder::new().name(name.into()).spawn(work) {
         tracing::error!(%error, "a video cannot be played");
     }
-}
-
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|broken| broken.into_inner())
 }

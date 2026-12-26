@@ -3,7 +3,7 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui_kit::{Context, Task};
-use hub_app::{Account, Loaded, on_change, online};
+use hub_app::{Account, AskHub, Loaded, on_change};
 use hub_client::protocol::Posts;
 
 use crate::TOPICS;
@@ -72,17 +72,13 @@ impl Newest {
         }
         self.is_telling = true;
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.saw_posts().await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_telling = false;
-                if let (Ok(()), Loaded::Ready(posts)) = (answer, &mut this.posts) {
-                    posts.unseen = 0;
-                    posts.posts.iter_mut().for_each(|post| post.is_new = false);
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.saw_posts().await }, |this, answer, cx| {
+            this.is_telling = false;
+            if let (Ok(()), Loaded::Ready(posts)) = (answer, &mut this.posts) {
+                posts.unseen = 0;
+                posts.posts.iter_mut().for_each(|post| post.is_new = false);
+            }
+            cx.notify();
         })
         .detach();
     }

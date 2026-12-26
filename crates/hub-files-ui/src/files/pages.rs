@@ -7,7 +7,7 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Pixels, RenderImage, ScrollHandle, Size, Window, div, px};
-use hub_app::{Account, online};
+use hub_app::{Account, AskHub};
 use hub_client::protocol::{File, WallPhoto};
 use hub_ui::{ActiveStyle, Scrolls, for_screen};
 
@@ -36,18 +36,14 @@ pub struct Pages {
 impl Pages {
     pub fn new(file: &File, pictures: &Entity<Pictures>, cx: &mut Context<Self>) -> Self {
         let (session, id) = (Account::session(cx), file.id);
-        let shapes = online(cx, async move { session.file_pages(id).await });
-        cx.spawn(async move |this, cx| {
-            let shapes = shapes.await;
-            this.update(cx, |this, cx| match shapes {
-                Ok(shapes) if !shapes.is_empty() => {
-                    this.shapes = shapes;
-                    cx.notify();
-                }
-                Ok(_) => {}
-                // Its first page is there, and says more than an error would.
-                Err(error) => tracing::debug!(%error, "the pages of a file did not arrive"),
-            })
+        cx.ask(async move { session.file_pages(id).await }, |this, shapes, cx| match shapes {
+            Ok(shapes) if !shapes.is_empty() => {
+                this.shapes = shapes;
+                cx.notify();
+            }
+            Ok(_) => {}
+            // Its first page is there, and says more than an error would.
+            Err(error) => tracing::debug!(%error, "the pages of a file did not arrive"),
         })
         .detach();
         cx.on_release(|this, cx| this.drawn.drain().for_each(|(_, page)| cx.drop_image(page, None))).detach();
@@ -87,16 +83,15 @@ impl Pages {
             return;
         }
         let (session, id) = (Account::session(cx), self.file.id);
-        let answer = online(cx, async move {
-            let jpeg = session.file_page(id, page).await?;
-            let decoded = hub_tasks::spawn_blocking(move || {
-                image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
-            });
-            Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                let jpeg = session.file_page(id, page).await?;
+                let decoded = hub_tasks::spawn_blocking(move || {
+                    image::load_from_memory(&jpeg).map(|picture| for_screen(picture.into_rgba8()))
+                });
+                Ok::<_, hub_client::Error>(decoded.await.expect("decoding does not panic"))
+            },
+            move |this, answer, cx| {
                 // Somebody may have gone on far from it in the meantime.
                 if let Ok(Ok(image)) = answer
                     && this.asked.contains(&page)
@@ -104,8 +99,8 @@ impl Pages {
                     this.drawn.insert(page, image);
                     cx.notify();
                 }
-            })
-        })
+            },
+        )
         .detach();
     }
 

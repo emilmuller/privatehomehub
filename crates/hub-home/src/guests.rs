@@ -10,10 +10,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, btree_map, hash_map::Entry},
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, OnceLock},
 };
 
 use hub_postgres::{AccountDatabases, quote_name, quote_text};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
@@ -255,7 +256,7 @@ impl Home {
 
     /// Takes everything away from a guest that is not needed any more. What it brought stays where it is.
     pub async fn show_out(&self, id: Uuid) -> Result<()> {
-        let inside = self.guests.inside.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        let inside = self.guests.inside.lock().remove(&id);
         if let Some(pool) = inside {
             pool.close().await;
         }
@@ -276,14 +277,14 @@ impl Home {
     }
 
     async fn pool_of(&self, id: Uuid) -> Result<PgPool> {
-        let find = || self.guests.inside.lock().unwrap_or_else(PoisonError::into_inner).get(&id).cloned();
+        let find = || self.guests.inside.lock().get(&id).cloned();
         if let Some(pool) = find() {
             return Ok(pool);
         }
         let door = self.guests.door.get().ok_or(HomeError::NoGuests)?;
         let role = role_of(id);
         let pool = door.guest(&role, &self.database(), &format!("{role}, public")).await?;
-        Ok(match self.guests.inside.lock().unwrap_or_else(PoisonError::into_inner).entry(id) {
+        Ok(match self.guests.inside.lock().entry(id) {
             Entry::Occupied(there) => there.get().clone(),
             Entry::Vacant(place) => place.insert(pool).clone(),
         })
