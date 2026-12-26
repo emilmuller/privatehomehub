@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use hub_protocol::{Audience, Location, calendar::*};
+use hub_protocol::{Audience, Location, calendar::*, changes::DeletedBy};
 use jiff::{ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -77,9 +77,10 @@ impl Session {
         self.post(&format!("/calendar/accounts/{account}/calendars"), wanted).await
     }
 
-    /// Deletes a calendar with everything in it.
-    pub async fn delete_calendar(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/calendars/{id}"), |request| request).await.map(drop)
+    /// Deletes a calendar with everything in it. Undoing the change that comes back restores it, unless it was connected
+    /// to an account or belongs to another home. Then somebody has to connect or add it again.
+    pub async fn delete_calendar(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/calendars/{id}"), |request| request).await?).await
     }
 
     pub async fn agenda(&self, request: &AgendaRequest) -> Result<Agenda, Error> {

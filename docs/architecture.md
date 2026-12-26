@@ -145,6 +145,7 @@ flowchart LR
     searchmodels --> ai
     server --> searchmodels
     files --> reader[hub-reader]
+    files --> hearing[hub-hearing]
     files --> search[hub-search]
     server --> index[hub-index]
     agent --> index
@@ -211,6 +212,7 @@ flowchart LR
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
 | `hub-accounts` | The accounts people have at other services: which services there are, one sign-in for everything the hub does with an account, and how that goes |
 | `hub-tls` | The hub's identity and encrypted connections pinned to it |
+| `hub-conformance` | Checks whether a hub follows [the rules between homes](between-homes.md), and lets hubs in tests sound like newer versions |
 | `hub-bridge` | Connects this hub with those of other homes, wherever they are: finding, sealing, requests and packets |
 | `hub-away` | The way between a device that is not at home and its hub: the door on the hub, the address on the device |
 | `hub-call-in` | Takes a device into the calls of its hub, at home and elsewhere, and joins chats, hub and the engine for calls |
@@ -249,6 +251,7 @@ flowchart LR
 | `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
+| `hub-hearing` | Writes down what people say in recordings and videos, with a model that runs on the hub |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos, and draws the pages of PDFs |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-page` | Draws an email with the formatting of its sender, light or dark, without a browser and without any way into the internet |
@@ -398,7 +401,7 @@ The app for Windows, Mac and Linux draws with GPUI, an iPhone with SwiftUI and A
 - `hub-words` has times, amounts, sizes and distances, and `Error::explain` in `hub-client` says what went wrong.
 - `hub-views` has what a page works out: which rows a chat has, where an event goes in the week, how photos fill the wall.
 
-So a page has two halves. Whatever it works out goes into `hub-views`, as a function that takes what the hub says and gives back plain values: no colors, no GPUI, no lifetimes, and the time and the `Region` come from whoever calls. Its tests are beside it and need no window. The user interface crate only draws the result, in the way of its system. Whoever writes a page for a second app then has nothing to work out again, and both always say the same.
+So a page has two halves. Whatever it works out goes into `hub-views`, as a function that takes what the hub says and gives back plain values: no colors, no GPUI, no lifetimes, and the time and the `Region` come from whoever calls. A browser runs it too, so it has no `Instant`, no thread, no file and no tokio. Its tests are beside it and need no window. The user interface crate only draws the result, in the way of its system. Whoever writes a page for a second app then has nothing to work out again, and both always say the same.
 
 ### Adding a screen
 
@@ -515,6 +518,7 @@ Restore points are for emergencies: going back takes everything along. For every
 - **In words.** `hub-changes` makes "Anna changed the event Dentist, Start: 14:15 → 15:00" of the rows, for any table (`words.rs`). What everyone sees comes from `home`, and what is private or in a group only from the databases of whoever asks.
 - **Undo** puts back only what nobody has changed since, and says how many rows stayed. It is written down as well, so it can be redone. People undo what they or their assistant did, administrators also what others did where everyone sees it, and in a group all grown-ups who are in it.
 - **Elsewhere.** Files, albums, mail and devices are not in these databases. Whatever keeps the history of such things implements `hub_changes::Elsewhere`, and people see and undo both in the same place. The assistant does (`backs.rs` in `hub-agent`): before it changes one, it writes down the way back in `backs`, in its own books. So everything that it changed for one answer is a single change with a single Undo, also if it moved hundreds of files. A list names the first things of each change, and `/changes/{id}` all of them.
+- **Deleted things** can be restored for 30 days, whatever they are. In the databases of the home, the changes do that. A feature with a database of its own calls `hub_postgres::trash::throw_away` instead of `delete`. That takes the row out with all rows that PostgreSQL deletes with it, and keeps them as JSON in the table `trash_rows` of the same database. So a deleted thing is really gone from every list, the search and the assistant, and no feature has to remember to leave it out. The feature implements `hub_changes::Trash`, and `hub-server` puts it into the `History` as `Deleted { trash, family }`: then there is a line in Activity, with Undo and Redo, only for whoever deleted it. The app offers the same right after deleting (`can_restore` in `hub-app`, with the change that the hub answers), so it does not ask first.
 
 It keeps 30 days. A restore point brings back the list of its own time.
 
@@ -935,6 +939,8 @@ What is written in documents, scans and photos is read once in the background (`
 - Triggers in the database `files` tell `news.rs` about every change, which passes it on to the apps that may know.
 - Search first shows what has all words in its name, folder, albums or people, then pictures that show what the text describes. The names of people in the text must be tagged in the picture. Only the audiences of the person asking are ever compared, and vectors are as private as the picture they describe.
 - Pictures are understood by SigLIP 2, which runs on the hub's processor. It is downloaded once there is a picture (checked against a known SHA-256). Computers with 24 GB of memory and 8 cores get the large size (4.5 GB), others the base size (1.5 GB). Among 800 photos, the right one is one of the first five for 92% of Norwegian descriptions with the large one and 80% with the base one; for English there is no difference. It uses half of the processor's cores, and leaves memory when idle. Vectors carry the name of their model, so a better one can take over by looking at everything again. They are compared one by one, which is fast enough for a home and needs no extension in PostgreSQL.
+- **Speech** (`heard.rs`, `hub-hearing`) in recordings and videos is transcribed on the hub, one after the other, with a break after each that is as long as the work. The text is kept like that of a document, in pages of five minutes with the time of each paragraph, so the search and the AI find it. The model is Parakeet by NVIDIA, which knows 25 languages of Europe and finds out which one it hears. It doesn't know Norwegian, so homes in Norway, Sweden and Denmark also get Pianissimo by Klang AI, which is made from it. The country comes from the address of the home. Where that model is unsure, the European one listens as well, and the surer one counts. A model is a download of about 650 MB once there is a recording, needs 1 GB of memory while it listens, and is let go after five minutes. Two cores need about 10 seconds for a minute of speech.
+- **Voice messages** in chats are end-to-end encrypted, so the hub only hears them where an AI is in the chat (`voices.rs` in `hub-chat-ai`). It adds the transcript to the message for everyone in the chat, and answers what was said. Apps show a transcript only if it comes from an AI in the chat, so nobody can put words into the message of someone else.
 - **Faces** (`faces.rs` in `hub-vision` and `hub-files`) are found by YuNet and compared by SFace, on the hub. Nobody is recognised until they say so: everybody with an account decides for themselves, the owner for people without one. The hub keeps what a face looks like only for those who said yes, and learns it only from photos in which somebody named them. A face that matches nobody is forgotten at once. What it learns from private photos is used for the same person's private photos and nowhere else. A match is a guess (`confirmed` is false on the tag) until somebody agrees, and a wrong one is not made again. Changing one's mind deletes what was learned and all guesses.
 - **Order among the photos** (`order/` in `hub-files`) is kept by the hub and the AI together. The hub decides first, from times, places, names and what SigLIP sees: which photos make an album, which are nearly the same, and which are screenshots or documents. So nothing waits for the AI, and all of it works without one. Then the AI looks (`judge.rs`): whether something is worth an album, its name and cover, which photo of a burst is the best, and what a photo is that the hub is not sure about. It is asked once for each thing. What people choose always counts, and everything can be undone on the page **Auto-organize**.
   - It gets the small previews with the date, the place, the names of people that somebody tagged, and what is in the calendar. The previews are pictures of their own, without the data of the camera. Private photos go to the model that their owner chose for photos (`AiUse::Photos`), and shared ones to that of the home. If nobody can say whose photos they are, no AI sees them (`PhotoJudge` in `hub-server/src/diary.rs`).
@@ -975,6 +981,14 @@ With **Settings**, then **File Explorer**, everything from Files is a folder in 
 - Everything is private until the person shares it.
 - What belongs to a photo is a `part` below it: the original of an edited one, or the clip of a live photo. It moves, is copied and is deleted with the photo.
 - **Old chats** are not chats of ours, because nobody can prove who wrote what. They can be read and do not go on. The device seals them in pages with a key made from the account key, so only the person's own devices can open them, and neither the hub nor the AI can. Messages are recognised by their minute and text, so exports from different phones, with and without pictures, become one chat.
+
+**Taking everything along** (`hub-export`). An export has everything twice: as files that people and other programs open, and in the folder `For another hub` the way the hub knows it, because most formats leave something out. The `Hub` reader of `hub-import` only reads that folder and the files. The types for it are in `hub_protocol::data`.
+
+- **Tables** come along by themselves, also those that the assistant has made: a copy says how each table is made (`hub_home::take`), and the other hub makes what it does not have (`hub_home::bring`). Rows keep their ids, so doing it again adds nothing, and what is there stays as it is. It only runs statements that make tables, rules and views. `hub-server/src/data.rs` knows what stays behind and who is who: whoever brings a copy is whoever took it, people with the same name are the same, and the others become contacts.
+- **Files** get new ids, and the importer puts those into everything that refers to them. So files come first.
+- **Chats with the assistant** (`hub-agent/src/moving.rs`) go on in the other hub. Their instructions stay behind, and so do the thoughts that only the account of the provider can read. They count as private, because nobody there knows what was read in them.
+- **Wiki pages and posts** are written again. A post keeps its date, and posts only come along if somebody wants that, because everyone at home sees them. Notes that are on the wall come along with them.
+- **A new feature is only finished when its things are in the export.** What is in a table of `home` or of a private database is there by itself. Everything else needs a part in `hub-export` and in `hub-import`. The page in the app says what is still missing.
 
 The page for all of it is in Settings (`hub-import-ui`). What it does goes on whichever page people are on, and after the app was closed. Anything else that takes long can show itself in the same quiet way: `hub_app::now_doing` puts a small ring in the title bar of Home for as long as it goes on, and `done_doing` only tells people who have gone on to something else.
 
@@ -1637,6 +1651,13 @@ Photos and other large things have a connection of their own while the device is
 ## Other homes
 
 People connect their home with those of friends. Everything between homes builds on this: messages, calls, shared albums and calendars, and questions from one AI to another. `hub-bridge` moves bytes between two hubs and knows nothing about people. `hub-homes` knows which homes belong together and what each may see.
+
+**Homes have different versions**, and some run a fork. What they say to each other is written down in [between-homes.md](between-homes.md), with the rules for adding something. Read it before you change anything that leaves the home. In the code:
+
+- `Told` reads what another home says about something and leaves out what this version doesn't know. `Body` reads what it wants done, exactly or not at all. `Homes::get`, `post` and `list` read answers like `Told`. All three are built on `known.rs` in `hub-protocol`.
+- `between_homes` in `hub-server` lists every feature next to its routes. `Homes::knows(home, feature)` says whether the other home has one, and `OtherHome::only` what only one of the two has.
+- Copies of things from another home are compared with `Homes::as_read_here`. After an update of this hub, everything is asked for once more, because the new version may understand more of it.
+- `hub-conformance` checks any running hub, and every test with two homes makes both of them sound like newer versions (`hub_conformance::newer`). With `HOMEHUB_OTHER_VERSION`, the second home in these tests is another program.
 
 **The way.** Most homes cannot be called from the internet, because their router lets nobody in. So both hubs go out and meet at a relay, and from there look for a direct way through their routers. [iroh](https://github.com/n0-computer/iroh) does that, over QUIC. If there is no direct way, the relay goes on passing packets on. It cannot open them, but it sees which addresses talk to each other, when, and how much. The page of each home says which way it is right now, and names the relay (`Bridge::way`).
 

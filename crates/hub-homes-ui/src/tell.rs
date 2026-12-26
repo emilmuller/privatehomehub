@@ -4,11 +4,11 @@ use std::{
 };
 
 use gpui_kit::Context;
-use hub_app::{About, Account, Loaded, Nudge, Says, access_words, go_to, is_looked_at, line, nudge};
+use hub_app::{About, Account, Loaded, Nudge, Says, go_to, is_looked_at, line, nudge};
 use hub_client::protocol::homes::{ALBUMS, CALENDARS, FILES, HomeState, Homes, OtherHome, Received};
 use uuid::Uuid;
 
-use crate::{OTHER_HOMES, TOPICS, look::area};
+use crate::{OTHER_HOMES, TOPICS, look::shared_with_us};
 
 /// One or several things that a home began to share.
 fn shared(home: &OtherHome, new: &[&Received]) -> Nudge {
@@ -17,7 +17,7 @@ fn shared(home: &OtherHome, new: &[&Received]) -> Nudge {
         many => (format!("{} shared {} items", home.name, many.len()), OTHER_HOMES.id),
     };
     let words = match new {
-        [one] => format!("{}, {}", area(&one.area).1, access_words(one.access).to_lowercase()),
+        [one] => shared_with_us(home, one).1,
         many => many.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(", "),
     };
     Nudge {

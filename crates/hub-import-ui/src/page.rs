@@ -89,14 +89,10 @@ impl Bring {
                     })
                     .child(AppIcon::new(BRING.icon, px(56.)))
                     .child(div().pt(px(6.)).text_title(&style).child("Drop files here"))
-                    .child(
-                        div()
-                            .max_w(px(500.))
-                            .text_center()
-                            .text_body(&style)
-                            .text_color(c.text_secondary)
-                            .child("Photo folders, downloaded zip files, calendars and chats. Duplicates are skipped."),
-                    )
+                    .child(div().max_w(px(500.)).text_center().text_body(&style).text_color(c.text_secondary).child(
+                        "Photo folders, downloaded zip files, calendars, chats and the export of another hub. \
+                                    Duplicates are skipped.",
+                    ))
                     .child(buttons),
             )
             .into_any_element()

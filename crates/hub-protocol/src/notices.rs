@@ -84,6 +84,8 @@ pub enum ThingKind {
     Paper,
     /// A conversation by mail.
     Mail,
+    /// Several conversations by mail. The id is the name of a [`Place`](crate::mail::Place), such as `to_answer`.
+    MailList,
     /// An email that somebody writes, or that could not be sent.
     Draft,
     /// A file or a photo.
@@ -110,6 +112,8 @@ pub enum ThingKind {
     ///
     /// [`ConnectedAccount`]: crate::accounts::ConnectedAccount
     Account,
+    /// A page of the wiki, such as `home/…` with its id. Without an id, it is the whole wiki.
+    Wiki,
     /// Something that is missing in the hub. The id is the one of a [`FeatureRequest`](crate::features::FeatureRequest).
     FeatureRequest,
     /// Something that a later hub knows about.

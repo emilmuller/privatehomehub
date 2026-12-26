@@ -125,6 +125,7 @@ impl World {
             models: Some(models.at_home.clone()),
             no_photo_search: true,
             no_photo_reading: false,
+            no_transcription: false,
             no_search_model: models.no_search_model,
             allow_local_web: true,
             updates_from: None,
@@ -330,8 +331,8 @@ impl World {
     async fn answer(&mut self, details: &ConversationDetails) -> anyhow::Result<()> {
         for call in &details.calls {
             let answer = match &call.waits_for {
-                Some(WaitsFor::Approval { question, details, .. }) => {
-                    self.asked.push(format!("{question} {details}"));
+                Some(WaitsFor::Approval { question, details, code, .. }) => {
+                    self.asked.push(format!("{question} {details} {code}"));
                     Answer::AllowOnce
                 }
                 Some(WaitsFor::Preview { preview, .. }) => {

@@ -15,8 +15,8 @@ use hub_protocol::{
     contacts::Contact,
 };
 use jiff::{
-    ToSpan,
-    civil::{Date, DateTime},
+    Timestamp, ToSpan,
+    civil::{Date, DateTime, Time},
     tz::TimeZone,
 };
 use schemars::JsonSchema;
@@ -347,8 +347,22 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
     let mut plan = Plan::new(work, (planner, planned), (summary, input.mode), SAVED).await?;
     if let Some(says) = &mut plan.change.says {
         says.push_str(&later);
+        // Models get the year wrong, and then tell people the wrong date.
+        let now = Timestamp::now();
+        if input.start.is_some() && is_over(&plan.planned.details, zone.to_datetime(now)) {
+            says.push_str(&format!("\nIt is over already: now it is {}.", clock::written(now, &zone)));
+        }
     }
     Ok(plan)
+}
+
+/// Whether all of it was before now, as clocks show it. What repeats goes on.
+fn is_over(event: &EventDetails, now: DateTime) -> bool {
+    let ends = match event.when {
+        When::Days { last, .. } => last.to_datetime(Time::MAX),
+        When::Times { end, .. } => end,
+    };
+    event.repeat.is_none() && ends < now
 }
 
 async fn delete(work: &Work, input: &DeleteInput) -> Result<Plan, Failure> {

@@ -373,7 +373,7 @@ impl<'a> Board<'a> {
             .h(px(bar_high()))
             .flex()
             .gap(px(4.))
-            .tooltip(about(plan, self.now.date()))
+            .tooltip(about(plan))
             .when(place.words == Side::Before, |this| this.child(beside(false)))
             .child(bar)
             .when(place.words == Side::After, |this| this.child(beside(true)))
@@ -520,9 +520,9 @@ fn words_width(plan: &Plan, time: Option<&str>) -> f32 {
     18. + icon + letters(&plan.title) + time.map_or(0., |time| letters(time) + 5.)
 }
 
-pub fn about(plan: &Plan, today: Date) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
+pub fn about(plan: &Plan) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
     let it = &plan.occurrence;
-    let mut lines = vec![plan.title.clone(), when(&it.when, today)];
+    let mut lines = vec![plan.title.clone(), when(&it.when)];
     lines.extend(Some(plan.place.clone()).filter(|place| !place.is_empty()));
     let words = SharedString::from(lines.join("\n"));
     move |window, cx| Tooltip::new(words.clone()).build(window, cx)

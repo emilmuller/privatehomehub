@@ -8,7 +8,7 @@ use gpui_kit::{
     Focusable, Pixels, Role, SharedString, Subscription, Window, black, div, px, white,
 };
 use hub_app::{
-    Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, moments, online,
+    Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online,
     tint::{Tint, swatches},
 };
 use hub_client::{
@@ -586,7 +586,7 @@ impl Composer {
     /// When the note is removed from the wall.
     fn end(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_assistant = self.notes.read(cx).has_assistant();
-        let (ends, now) = (self.ends(cx), moments::now());
+        let ends = self.ends(cx);
         let this = cx.weak_entity();
         let pick = move |stays: NoteStays, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -594,7 +594,7 @@ impl Composer {
                 cx.notify();
             });
         };
-        let button = Button::new("ends", ends.in_words(now)).icon(ends.icon()).opens_menu();
+        let button = Button::new("ends", ends.in_words()).icon(ends.icon()).opens_menu();
         ends::menu(button, ends, has_assistant, pick).into_any_element()
     }
 

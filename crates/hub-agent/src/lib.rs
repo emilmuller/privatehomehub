@@ -18,6 +18,7 @@ mod computers;
 mod consents;
 mod context;
 mod deeds;
+mod deleted;
 mod doubts;
 mod engines;
 mod finds;
@@ -35,6 +36,7 @@ mod journal;
 mod knowledge;
 mod mcp;
 mod minutes;
+mod moving;
 mod own;
 mod parcels;
 mod people;
@@ -43,6 +45,7 @@ mod post;
 mod previews;
 mod programs;
 mod projects;
+mod questions;
 mod recorder;
 mod routes;
 mod saved;
@@ -471,6 +474,7 @@ impl Agents {
         }));
         finds::add_to(&agents.0.shared.index, &agents);
         ideas::add_to(&agents);
+        questions::add_to(&agents);
         Ok(agents)
     }
 

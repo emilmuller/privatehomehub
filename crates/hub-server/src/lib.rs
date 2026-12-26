@@ -10,6 +10,7 @@ mod away;
 mod circles;
 mod config;
 mod control;
+mod data;
 mod databases;
 mod diary;
 mod emergency;
@@ -47,7 +48,7 @@ use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_calendar::{Calendars, Viewer};
-use hub_changes::History;
+use hub_changes::{Deleted, History};
 use hub_chat_ai::ChatAi;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
@@ -228,6 +229,7 @@ impl Hub {
                 folder: models.clone(),
                 search: !config.no_photo_search,
                 read: !config.no_photo_reading,
+                hear: !config.no_transcription,
             },
             index.clone(),
             live.clone(),
@@ -505,6 +507,7 @@ impl Hub {
         notices.add(papers.clone());
         notices.add(mail.clone());
         notices.add(contacts.clone());
+        notices.add(wikis.clone());
         notices.add(plugins.clone());
         notices.add(weather.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
@@ -613,7 +616,12 @@ impl Hub {
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
-                vec![Arc::new(agents.clone())],
+                vec![
+                    Arc::new(agents.clone()),
+                    Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
+                ],
             ),
             screens: screens.clone(),
             agents: agents.clone(),
@@ -648,9 +656,9 @@ impl Hub {
             about,
         };
         let (between_homes, about_this_hub) = app::between_homes(&app);
-        let between_homes = match config.between_homes {
-            Some(put_in_front) => put_in_front(between_homes),
-            None => between_homes,
+        let (between_homes, about_this_hub) = match config.between_homes {
+            Some(change) => change(between_homes, about_this_hub),
+            None => (between_homes, about_this_hub),
         };
         let outside = app::outside(&app).into_make_service();
         let router = app::router(&app);

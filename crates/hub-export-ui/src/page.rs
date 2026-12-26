@@ -14,13 +14,15 @@ use crate::{
 const GAP: Pixels = px(16.);
 
 /// What is in the copy, and as what.
-const WHAT: [(Icon, &str, &str); 6] = [
+const WHAT: [(Icon, &str, &str); 8] = [
     (Icon::Photos, "Photos, videos and files", "In the same folders as here"),
     (Icon::Calendar, "Calendars", "Calendar files (.ics)"),
     (Icon::Phone, "Contacts", "vCard files (.vcf)"),
+    (Icon::Named("list"), "Lists, projects and other data", "Tables for any spreadsheet (.csv)"),
     (Icon::Named("messages"), "Messages", "Text files, with the photos and files that were sent"),
     (Icon::Assistant, "Chats with the assistant", "Text files (.md)"),
     (Icon::Named("book"), "Wiki", "Text files (.md), with links and sources"),
+    (Icon::Named("posts"), "Posts and notes", "Text files (.md), with photos, hearts and comments"),
 ];
 
 pub struct Page {
@@ -66,8 +68,9 @@ impl Page {
             .child(Card::new().flush().children(rows))
             .child(Card::new().flush().child(everyone))
             .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(
-                "Email stays with your email provider. The files aren't encrypted, so save them somewhere safe. You \
-                 can import the photos, calendars, contacts and messages into another hub.",
+                "You can import the export into another hub. Not included yet: scheduled tasks, skills, connected \
+                 accounts and settings. Email stays with your email provider. The files aren't encrypted, so save \
+                 them somewhere safe.",
             ))
             .child(div().flex().child(save))
             .into_any_element()

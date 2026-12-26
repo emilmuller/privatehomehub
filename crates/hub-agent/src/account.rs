@@ -92,6 +92,8 @@ pub struct Account {
     events: broadcast::Sender<AiEvent>,
     /// The conversation that somebody has in front of them, for each device with one.
     in_view: Mutex<HashMap<Uuid, Uuid>>,
+    /// What conversations wait for, as the apps have heard it.
+    pub questions: Mutex<HashMap<Uuid, Option<String>>>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
     pub computers: Computers,
@@ -151,6 +153,7 @@ impl Account {
             autonomy: RwLock::default(),
             events: broadcast::channel(1024).0,
             in_view: Mutex::default(),
+            questions: Mutex::default(),
             workers: Mutex::default(),
             drafts: Mutex::default(),
             computers: Computers::default(),
@@ -307,6 +310,7 @@ impl Account {
     }
 
     pub fn show(&self, conversation: Conversation) {
+        self.asks(&conversation);
         self.emit(AiEvent::Conversation { conversation });
     }
 
