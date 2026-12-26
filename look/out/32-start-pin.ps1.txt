@@ -21,3 +21,37 @@ No internet access (SystemTrayIcon)
 ‎12/‎26/‎2026 (SystemTrayIcon)
 1908-1920 Show Desktop (SystemTrayIcon)
 button: 
+--- from the pin
+12576 1920x48 at 0,1032 [Shell_TrayWnd] 
+12576 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+12256 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+11972 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+10764 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+11488 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11488 362x172 at 1548,200 [GpuiFast::Window] Weather
+11488 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11488 362x172 at 1548,564 [GpuiFast::Window] For you
+12576 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+field: 1556 1040 1732 1072
+475-520 Start (StartButton)
+522-742 Search (SearchButton)
+744-788 Task View (TaskViewButton)
+788-832 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+832-876 Microsoft Edge pinned (Appid: MSEdge)
+876-920 Messages pinned (Appid: PrivateHomeHub.Test.messages)
+920-1100 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x20176)
+1100-1215 Pick an app - 3 running windows (Window: 0x1302fe)
+1215-1330 Pick an app - 3 running windows (Window: 0xc0144)
+1330-1445 Pick an app - 3 running windows (Window: 0xd0328)
+1742-1774 Show Hidden Icons (SystemTrayIcon)
+1774-1802 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1802-1830 Volume No audio device is installed (SystemTrayIcon)
+1830-1908 Clock 5:21 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+closed: 
