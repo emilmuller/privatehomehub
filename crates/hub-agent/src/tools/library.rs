@@ -20,7 +20,7 @@ use super::{
     Failure, Job, Output, Place, Request, Spot, Work, capital, cut,
     open::{Asked, Opened},
     reaching_homes,
-    reading::{about, viewer},
+    reading::{self, about, viewer},
     sharing,
 };
 use crate::{account::WorksFor, backs::Back, clock, groups::Names, recorder, secrecy::Secrecy};
@@ -117,6 +117,23 @@ pub(super) async fn folder(
     opened.text.insert_str(0, &format!("# {}\n", about(folder, names, zone)));
     opened.secrecy = opened.secrecy.and(folder.space.into());
     Ok(opened.titled("Opening a folder", &*folder.name))
+}
+
+/// A file or folder by its name. If several have the same, the AI has to say which one.
+pub(super) async fn called(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Option<Opened>, Failure> {
+    let zone = zone(work).await?;
+    let files = work.account.hub.files.called(&viewer(work).await?, name).await?;
+    match &files[..] {
+        [] => Ok(None),
+        [one] => reading::file(work, one.id, asked, &zone).await,
+        several => {
+            let shown = &several[..several.len().min(MOST_LISTED)];
+            let lines = lines(shown, &work.account.groups.names().await?, &zone);
+            let text =
+                format!("There are {} with this name, so open the one you need by its id:\n{lines}", several.len());
+            Ok(Some(Opened::new(text, secrecy(shown)).titled("Checking the files", name)))
+        }
+    }
 }
 
 /// What is in an album.

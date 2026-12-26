@@ -153,9 +153,10 @@ impl Wiki {
         }
     }
 
+    /// The page that new instructions go to. What somebody else has written stays as it came.
     async fn row_about(&self, applies_to: &AppliesTo) -> Result<Option<PageRow>> {
         let query = format!(
-            "select {PAGE} from pages where gone_at is null and applies_to = $1
+            "select {PAGE} from pages where gone_at is null and applies_to = $1 and origin is null
              order by known_as = $2 desc, made_at limit 1"
         );
         let row = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(applies_to.to_string()).bind(GENERAL.to_lowercase());
