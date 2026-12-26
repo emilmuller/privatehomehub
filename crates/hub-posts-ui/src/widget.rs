@@ -27,6 +27,7 @@ use crate::{
     note::{FOOT, Foot, OnPress, Place, paper, paper_with},
     notes::Notes,
     outbox::{Outbox, State},
+    outcomes::Outcomes,
 };
 
 /// Between several notes, and from them to the edges.
@@ -42,6 +43,8 @@ const FRAME: f32 = 64.;
 pub struct WallWidget {
     notes: Entity<Notes>,
     outbox: Entity<Outbox>,
+    /// Knows what the hub made of them by itself.
+    outcomes: Entity<Outcomes>,
     /// Those that the hub had once. What it has no more is gone, although it was sent from here a moment ago.
     seen: HashSet<Uuid>,
     shelf: Shelf,
@@ -110,16 +113,18 @@ fn spots(count: usize, room: Size<Pixels>, least: Size<Pixels>) -> Vec<Spot> {
 
 impl WallWidget {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (notes, outbox) = (Notes::of(cx), Outbox::of(cx));
+        let (notes, outbox, outcomes) = (Notes::of(cx), Outbox::of(cx), Outcomes::of(cx));
         cx.observe(&notes, |this, notes, cx| {
             this.seen.extend(notes.read(cx).all().iter().map(|note| note.id));
             cx.notify();
         })
         .detach();
         cx.observe(&outbox, |_, _, cx| cx.notify()).detach();
+        cx.observe(&outcomes, |_, _, cx| cx.notify()).detach();
         Self {
             notes,
             outbox,
+            outcomes,
             seen: HashSet::new(),
             shelf: Shelf::new(cx),
             room: Size::default(),
@@ -248,7 +253,8 @@ impl WallWidget {
                 let adds = (at == 0).then(|| -> OnPress {
                     Rc::new(move |window, cx| this.update(cx, |this, cx| this.write(window, cx)))
                 });
-                let foot = Foot { more, adds, offer: None };
+                let came = self.outcomes.read(cx).sign(note.post.id, cx);
+                let foot = Foot { more, adds, came, ..Foot::default() };
                 let place = div().absolute().left(spot.left).top(spot.top);
                 place.child(self.one(note, spot.room, radius, foot, window, cx)).into_any_element()
             })

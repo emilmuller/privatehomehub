@@ -18,7 +18,10 @@ pub fn about(level: Autonomy) -> &'static str {
 pub fn about_shared(level: Autonomy) -> String {
     match level {
         Autonomy::OnlyWhenAsked => about(level).into(),
-        _ => format!("{}. Also reads new posts and notes right away", about(level)),
+        _ => {
+            let reads = "Also reads new posts and notes right away, and saves facts in the wiki and tasks in To-do";
+            format!("{}. {reads}", about(level))
+        }
     }
 }
 
