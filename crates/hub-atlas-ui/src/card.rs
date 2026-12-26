@@ -15,7 +15,10 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::page::{MapPage, Shown, home_spot};
+use crate::{
+    page::{MapPage, Shown, home_spot},
+    settings::Settings,
+};
 
 /// What can be done with what is selected.
 #[derive(Clone, Copy)]
@@ -151,7 +154,7 @@ impl MapPage {
     }
 
     fn lead_outside(&self, to: Spot, cx: &mut App) {
-        cx.open_url(&self.settings.directions.directions(to));
+        cx.open_url(&Settings::load(cx).directions.directions(to));
     }
 
     /// What a right click on something offers.

@@ -124,7 +124,7 @@ pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
-    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, access_rows, go_to, go_to_and, go_to_part, go_to_screen,
+    OWN_MODELS_BY_TASK, PEOPLE, Part, Section, access_rows, app_settings, go_to, go_to_and, go_to_part, go_to_screen,
     go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
 pub use share::{ToShare, access_words, hide_shared, share};

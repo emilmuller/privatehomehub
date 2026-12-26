@@ -7,7 +7,7 @@ use std::{
 
 use gpui_kit::{AnyView, App, BorrowAppContext, Context, Global, Hsla, SharedString, Task, Window};
 use hub_client::protocol::Audience;
-use hub_ui::Icon;
+use hub_ui::{Button, Icon};
 use uuid::Uuid;
 
 use crate::{Account, Go, Handles, Reference, Taker, Thing};
@@ -487,6 +487,12 @@ pub fn go_to(section: &'static str, cx: &mut App) {
 /// The same, and then does something in the window that shows it. [`keep_in`](crate::keep_in) finds the page there.
 pub fn go_to_and(section: &'static str, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut App) {
     go(Goal::Section(section), Some(Box::new(then)), cx);
+}
+
+/// The button in an app that opens its page under Settings.
+pub fn app_settings(page: Section) -> Button {
+    Button::icon_only("app-settings", Icon::Settings, format!("{} settings", page.name))
+        .on_click(move |_, _, cx| go_to(page.id, cx))
 }
 
 /// Opens one of the [`parts`](Section::parts) of a section.

@@ -408,6 +408,8 @@ So a page has two halves. Whatever it works out goes into `hub-views`, as a func
 
 A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`: an id, a name, an icon, and a function that makes the page, which is any GPUI view. `PLACES` in `hub-desktop/src/sections.rs` lists it, or `SETTINGS_FOR` if it is a page of the settings. That line is all the app itself has to know.
 
+What people set up once for an app goes on its page under Settings, in the group Apps, and `app_settings` makes the button in the app that opens it. What they turn on and off while they look, such as a calendar or a layer of the map, stays in the app. There is one place for everything that more than one app needs: `invite` asks whom somebody wants to invite, and `AI_MODELS` is the page with every model. Lead there instead of asking the same again. A `Part` tells the search of the settings what is on a page.
+
 - `Account::session(cx)` gives the page its `Session`.
 - `online(cx, call)` runs a call to the hub on tokio and returns a GPUI task with the answer. `Loaded::fetch` does the same and puts the answer in the page, and `Loaded::show` draws it, the wait for it, or what went wrong.
 - `keep(cx, make)` holds on to something for as long as the person is signed in. `keep_in(window, cx, make)` does that for one window. Pages are kept that way, because two windows can show the same section, and an input of gpui works only in the window it was made in.

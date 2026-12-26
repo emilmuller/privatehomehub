@@ -29,6 +29,7 @@ mod provided;
 mod pull;
 mod quick;
 mod reminders;
+mod settings;
 mod side;
 mod tasks;
 mod ticks;
@@ -54,6 +55,7 @@ pub use person::{
     Birthday, Everybody, Plan, With, birthdays, next_for_everybody, next_in, next_with, read_birthday, set_birthday,
 };
 pub use quick::{Quick, QuickEvent};
+pub use settings::CALENDAR_SETTINGS;
 pub use tasks::{done, tick};
 pub use tint::Tint;
 pub use widget::events_widget;

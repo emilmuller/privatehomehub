@@ -2,8 +2,10 @@
 
 use gpui_kit::component::Selectable;
 
+use hub_app::app_settings;
+
 use super::*;
-use crate::{labels, signs};
+use crate::{labels, settings::MAIL_SETTINGS, signs};
 
 const INBOX: Place = Place::Inbox(Some(Kind::ForYou));
 
@@ -127,18 +129,10 @@ impl MailPage {
             .pr(px(4.))
             .child(side_heading("Labels", cx))
             .child(new_label);
-        let is_settings = matches!(self.here, Here::Settings(_));
-        let mailbox = self.mailbox;
-        let tools = Tools::new()
-            .tool(Button::icon_only("mail-settings", Icon::Settings, "Mail settings").selected(is_settings).on_click(
-                cx.listener(move |this, _, window, cx| {
-                    this.go_to(Here::Settings(Topic::Rules), mailbox, window, cx);
-                }),
-            ))
-            .tool(
-                Button::icon_only("write", Icon::Compose, "New email")
-                    .on_click(cx.listener(|this, _, window, cx| this.write_new(window, cx))),
-            );
+        let tools = Tools::new().tool(app_settings(MAIL_SETTINGS)).tool(
+            Button::icon_only("write", Icon::Compose, "New email")
+                .on_click(cx.listener(|this, _, window, cx| this.write_new(window, cx))),
+        );
         // All parts of the inbox are one place here.
         let here = match self.here {
             Here::In(Place::Inbox(_)) => Here::In(INBOX),
