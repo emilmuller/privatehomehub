@@ -185,6 +185,7 @@ fn does(change: &Change, post: &Post) -> String {
         }
         Change::Mute(_) => "mute".into(),
         Change::Snooze(_) => "snooze".into(),
+        Change::Remind(_) => "set a reminder".into(),
         Change::Vouch(_) => "mark as safe".into(),
     }
 }

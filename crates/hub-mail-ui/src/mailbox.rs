@@ -44,6 +44,7 @@ pub struct MailboxSettings {
     access: MailAccess,
     loads_pictures: bool,
     syncs_drafts: bool,
+    follows_up: bool,
     allowed: Entity<Allowed>,
 }
 
@@ -79,6 +80,7 @@ impl MailboxSettings {
             access: MailAccess::default(),
             loads_pictures: true,
             syncs_drafts: true,
+            follows_up: true,
             allowed: cx.new(Allowed::new),
         }
     }
@@ -90,6 +92,7 @@ impl MailboxSettings {
         self.access = details.access;
         self.loads_pictures = details.loads_pictures;
         self.syncs_drafts = details.syncs_drafts;
+        self.follows_up = details.follows_up;
         self.mailbox = Loaded::Ready(mailbox);
     }
 }
@@ -103,6 +106,7 @@ impl PartSettings for MailboxSettings {
             access: self.access,
             loads_pictures: self.loads_pictures,
             syncs_drafts: self.syncs_drafts,
+            follows_up: self.follows_up,
         };
         if details == mailbox.details {
             return Task::ready(Ok(()));
@@ -140,6 +144,13 @@ impl Render for MailboxSettings {
                 cx.notify();
             });
         });
+        let this = cx.weak_entity();
+        let follow = switch("follow-up", "Remind me about missing replies", self.follows_up, cx, move |on, _, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.follows_up = on;
+                cx.notify();
+            });
+        });
         let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
         let with_why = |switch: AnyElement, why: String| {
             div().flex().flex_col().gap(px(4.)).child(switch).child(div().text_caption(&cx.style()).child(why))
@@ -150,6 +161,11 @@ impl Render for MailboxSettings {
              your hub."
         );
         let drafts = with_why(sync.into_any_element(), why);
+        let why = "If no one has replied to an email you sent by the next day, the assistant checks whether you asked \
+                   for something. If you did, the email comes back to your inbox after a few days.";
+        let follow = with_why(follow.into_any_element(), why.to_owned());
+        // It has to be allowed to look at new mail by itself.
+        let follow = (self.access >= MailAccess::Organize).then_some(follow);
         let allowed = (self.access == MailAccess::Send).then(|| self.allowed.clone());
         div()
             .flex()
@@ -160,6 +176,7 @@ impl Render for MailboxSettings {
                 this.child(LongField::new(&self.signature, "Signature")).child(pictures).child(drafts)
             })
             .child(access)
+            .children(follow)
             .children(allowed)
             .into_any_element()
     }

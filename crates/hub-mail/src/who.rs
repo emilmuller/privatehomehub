@@ -74,6 +74,11 @@ impl Who {
         }
     }
 
+    /// Whoever a mail went to, for a model that reads it.
+    pub fn in_words(&self, party: &Party) -> String {
+        self.of(&party.address).map_or_else(|| party.to_string(), |known| format!("{party} ({})", in_words(&known)))
+    }
+
     /// Finds people by what the person calls them as well, such as `from:mother`.
     pub fn look_up(&self, asked: &mut Asked, person: Option<Uuid>) {
         let Some(everybody) = &self.0 else { return };

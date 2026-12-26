@@ -2,10 +2,10 @@ use gpui_kit::{Hsla, SharedString};
 use hub_app::words::many;
 use hub_calendar_ui::day;
 use hub_client::protocol::mail::{
-    Answer, Change, Doubt, Draft, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place,
+    Answer, Change, Doubt, Draft, Fits, FolderRole, Guest, Kind, Mail, Mailbox, Party, Place, Reminder,
 };
 use hub_ui::{Colors, Icon};
-use jiff::civil::Date;
+use jiff::{civil::Date, tz::TimeZone};
 
 use crate::when;
 
@@ -176,6 +176,7 @@ pub fn place(place: Place) -> (&'static str, Icon) {
         Place::ToDo => ("To do", Icon::Check),
         Place::Flagged => ("Flagged", Icon::Named("flag-it")),
         Place::Snoozed => ("Snoozed", Icon::Clock),
+        Place::Awaiting => ("Awaiting reply", Icon::Bell),
         Place::Label(_) => ("Label", Icon::Named("tag")),
         Place::Sent => ("Sent", Icon::Send),
         Place::Archive => ("Archive", Icon::Archive),
@@ -204,6 +205,7 @@ pub fn nothing(place: Place) -> (&'static str, &'static str) {
         Place::ToDo => ("Nothing to do", "Emails that ask you to do something show up here."),
         Place::Flagged => ("No flagged emails", "Flag emails to find them here."),
         Place::Snoozed => ("No snoozed emails", "Snoozed emails come back to the inbox at the time you choose."),
+        Place::Awaiting => ("Not waiting for replies", "Emails with a reminder show up here until someone replies."),
         Place::Label(_) => ("No emails with this label", "Drag emails here, or press L to label them."),
         Place::Sent => ("No sent emails", ""),
         Place::Archive => ("The archive is empty", "Archived emails show up here."),
@@ -259,6 +261,8 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         Change::Sort(to) => Some(format!("New mail from this sender will show up in “{}”", kind(to))),
         Change::Snooze(Some(until)) => Some(format!("{} until {}", what("Snoozed"), when::until(until))),
         Change::Snooze(None) => Some(what("Unsnoozed")),
+        Change::Remind(Some(at)) => Some(format!("{} for {}", what("Reminder set"), when::until(at))),
+        Change::Remind(None) => Some(what("Reminder removed")),
         Change::Mute(true) => Some(what("Muted")),
         Change::Mute(false) => Some(what("Unmuted")),
         Change::Vouch(true) => Some(what("Marked as safe")),
@@ -269,6 +273,18 @@ pub fn done(change: Change, count: usize) -> Option<String> {
         | Change::Done(false)
         | Change::Vouch(false)
         | Change::Label { .. } => None,
+    }
+}
+
+/// When somebody has sent something, such as `Sent yesterday`.
+pub fn sent(reminder: &Reminder, today: Date) -> String {
+    let day = TimeZone::system().to_datetime(reminder.sent_at).date();
+    match (today - day).get_days() {
+        0 => "Sent today".into(),
+        1 => "Sent yesterday".into(),
+        2..=6 => day.strftime("Sent on %A").to_string(),
+        _ if day.year() == today.year() => day.strftime("Sent on %-d %B").to_string(),
+        _ => day.strftime("Sent on %-d %B %Y").to_string(),
     }
 }
 
@@ -359,12 +375,14 @@ pub fn leaves(place: Place, change: Change) -> bool {
         (Place::Trash, Change::Move(to)) => to != FolderRole::Trash,
         (Place::Inbox(_), Change::Move(to)) => to != FolderRole::Inbox,
         (Place::Snoozed, Change::Move(_) | Change::MoveTo(_) | Change::Snooze(None) | Change::Mute(true)) => true,
+        (Place::Awaiting, Change::Remind(None) | Change::Mute(true)) => true,
         (Place::Inbox(_) | Place::ToAnswer | Place::ToDo, Change::Snooze(until)) => until.is_some(),
         (Place::Inbox(_) | Place::ToAnswer | Place::ToDo, Change::Mute(on)) => on,
         (Place::Label(here), Change::Label { label, on }) => here == label && !on,
-        (Place::Flagged | Place::ToAnswer | Place::ToDo | Place::Sent | Place::Label(_), Change::Move(to)) => {
-            matches!(to, FolderRole::Spam | FolderRole::Trash)
-        }
+        (
+            Place::Flagged | Place::Awaiting | Place::ToAnswer | Place::ToDo | Place::Sent | Place::Label(_),
+            Change::Move(to),
+        ) => matches!(to, FolderRole::Spam | FolderRole::Trash),
         (Place::Folder(_), Change::Move(_)) => true,
         (Place::Folder(here), Change::MoveTo(to)) => here != to,
         (Place::Inbox(_) | Place::Archive | Place::Spam | Place::Trash, Change::MoveTo(_)) => true,
@@ -459,6 +477,7 @@ mod tests {
         assert!(leaves(Place::Label(label), Change::Label { label, on: false }));
         assert!(!leaves(Place::Label(label), Change::Label { label: Uuid::nil(), on: false }));
         assert!(leaves(Place::Snoozed, Change::Snooze(None)) && !leaves(inbox, Change::Snooze(None)));
+        assert!(leaves(Place::Awaiting, Change::Remind(None)) && !leaves(Place::Sent, Change::Remind(None)));
         assert!(leaves(Place::ToAnswer, Change::ToAnswer(false)) && !leaves(Place::Everywhere, Change::Flag(false)));
     }
 }
