@@ -1,13 +1,17 @@
 //! Small windows that open over whatever somebody does, such as the search, and are gone again with the next click
 //! elsewhere. Of each kind there is one at most.
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyWindowHandle, App, Bounds, Context, Div, Entity, Global, MouseButton, Pixels,
-    PlatformDisplay, Point, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div,
-    point, px, size,
+    PlatformDisplay, Size, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px,
+    size,
 };
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, StyledText, floating_sheet, glides, menu_layer,
@@ -17,7 +21,11 @@ use hub_ui::{
 
 /// Those that are open, by their kind.
 #[derive(Default)]
-struct Open(HashMap<&'static str, AnyWindowHandle>);
+struct Open {
+    windows: HashMap<&'static str, AnyWindowHandle>,
+    /// Those that a click elsewhere does not close.
+    stay: HashSet<&'static str>,
+}
 
 impl Global for Open {}
 
@@ -61,9 +69,9 @@ pub fn toggle_at<V: Render + 'static>(
     // The window in front may be the one that asks.
     cx.defer(move |cx| {
         let whole = size(largest.width + FLOATING_SHADOW * 2., largest.height + FLOATING_SHADOW * 2.);
-        let (origin, display, is_above) = place(stand, whole, from, cx);
+        let (bounds, display, is_above) = place(stand, whole, from, cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
             // X11 gives no keys to windows that pop up.
             kind: if cfg!(target_os = "linux") { WindowKind::Floating } else { WindowKind::PopUp },
@@ -82,7 +90,7 @@ pub fn toggle_at<V: Render + 'static>(
                 cx.observe_window_activation(window, move |_, window, cx| {
                     if window.is_window_active() {
                         was_active.set(true);
-                    } else if was_active.get() {
+                    } else if was_active.get() && !stays(kind, cx) {
                         close(kind, window, cx);
                     }
                 })
@@ -93,7 +101,7 @@ pub fn toggle_at<V: Render + 'static>(
         });
         cx.spawn(async move |cx| match opening.await {
             Ok((window, _)) => cx.update(|cx| {
-                cx.default_global::<Open>().0.insert(kind, window);
+                cx.default_global::<Open>().windows.insert(kind, window);
                 let _ = window.update(cx, |_, window, _| window.activate_window());
                 if let Stand::InPlaceOf(other) = stand {
                     close_kind(other, cx);
@@ -105,13 +113,13 @@ pub fn toggle_at<V: Render + 'static>(
     });
 }
 
-/// The upper left corner of a window, the screen that it is on, and whether what is in it grows upwards.
+/// Where a window is, never higher than its screen, which one that is, and whether what is in it grows upwards.
 fn place(
     stand: Stand,
-    whole: Size<Pixels>,
+    mut whole: Size<Pixels>,
     from: Option<AnyWindowHandle>,
     cx: &mut App,
-) -> (Point<Pixels>, Option<Rc<dyn PlatformDisplay>>, bool) {
+) -> (Bounds<Pixels>, Option<Rc<dyn PlatformDisplay>>, bool) {
     let on = |at: Bounds<Pixels>, cx: &App| {
         cx.displays().into_iter().find(|display| display.bounds().contains(&at.center())).or_else(|| screen_in_use(cx))
     };
@@ -128,7 +136,7 @@ fn place(
             (origin, display, false)
         }
         Stand::InPlaceOf(other) => {
-            let other = cx.default_global::<Open>().0.get(other).copied();
+            let other = cx.default_global::<Open>().windows.get(other).copied();
             let Some((other, display)) = bounds_of(other, cx) else { return place(Stand::Over, whole, from, cx) };
             (point(other.center().x - whole.width / 2., other.top()), display, false)
         }
@@ -136,17 +144,19 @@ fn place(
             let display = on(place, cx);
             // The shadow is part of the window, and may reach over the taskbar.
             let screen = free(&display).dilate(FLOATING_SHADOW - AWAY);
+            whole.height = whole.height.min(screen.size.height);
             let is_above = place.center().y > screen.center().y;
             let top = if is_above { screen.bottom().min(place.top()) - whole.height } else { place.bottom() };
             let left = place.center().x - whole.width / 2.;
             let origin = point(left.min(screen.right() - whole.width).max(screen.left()), top.max(screen.top()));
-            return (origin, display, is_above);
+            return (Bounds { origin, size: whole }, display, is_above);
         }
     };
     let screen = free(&display);
+    whole.height = whole.height.min(screen.size.height);
     origin.x = origin.x.min(screen.right() - whole.width).max(screen.left());
     origin.y = origin.y.min(screen.bottom() - whole.height).max(screen.top());
-    (origin, display, is_above)
+    (Bounds { origin, size: whole }, display, is_above)
 }
 
 /// Where a window is, and on which screen.
@@ -159,26 +169,48 @@ fn bounds_of(
 
 /// Whether there is one of this kind. Its window may have been closed by what is in it.
 fn is_open(kind: &'static str, cx: &mut App) -> bool {
-    let open = cx.default_global::<Open>().0.get(kind).copied();
+    let open = cx.default_global::<Open>().windows.get(kind).copied();
     open.is_some_and(|open| cx.windows().contains(&open))
+}
+
+/// Leaves the one of this kind open when somebody clicks elsewhere. It needs a button to close it then.
+pub fn stay(kind: &'static str, cx: &mut App) {
+    cx.default_global::<Open>().stay.insert(kind);
+}
+
+pub fn stays(kind: &'static str, cx: &App) -> bool {
+    cx.try_global::<Open>().is_some_and(|open| open.stay.contains(kind))
+}
+
+/// Brings the one of this kind to the front. Says whether there is one.
+pub fn show_again(kind: &'static str, cx: &mut App) -> bool {
+    let open = cx.default_global::<Open>().windows.get(kind).copied();
+    let shown = open.map(|open| open.update(cx, |_, window, _| window.activate_window()));
+    shown.is_some_and(|shown| shown.is_ok())
 }
 
 /// Closes the one of this kind, if there is one, to open it for something else.
 pub fn close_kind(kind: &'static str, cx: &mut App) {
-    if let Some(open) = cx.default_global::<Open>().0.remove(kind) {
+    if let Some(open) = forget(kind, cx) {
         cx.defer(move |cx| drop(open.update(cx, |_, window, _| window.remove_window())));
     }
 }
 
+fn forget(kind: &'static str, cx: &mut App) -> Option<AnyWindowHandle> {
+    let open = cx.default_global::<Open>();
+    open.stay.remove(kind);
+    open.windows.remove(kind)
+}
+
 /// Closes the one that this window is.
 pub fn close(kind: &'static str, window: &mut Window, cx: &mut App) {
-    cx.default_global::<Open>().0.remove(kind);
+    forget(kind, cx);
     window.remove_window();
 }
 
 /// Closes all of them, because whoever they are for has left.
 pub fn close_all(cx: &mut App) {
-    for (_, open) in std::mem::take(&mut cx.default_global::<Open>().0) {
+    for (_, open) in std::mem::take(cx.default_global::<Open>()).windows {
         cx.defer(move |cx| drop(open.update(cx, |_, window, _| window.remove_window())));
     }
 }

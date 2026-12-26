@@ -38,11 +38,16 @@ struct Kept {
     widgets: Vec<serde_json::Value>,
     #[serde(default)]
     is_off: bool,
+    #[serde(default)]
+    is_known: bool,
 }
 
 pub struct Widgets {
     all: Vec<Placed>,
     is_off: bool,
+    /// Whether somebody has done anything with them. Until then, the first ones are just there, and nobody may know that
+    /// there are more.
+    is_known: bool,
     windows: HashMap<Uuid, (OnDesktop, Entity<Face>)>,
     file: Option<PathBuf>,
     saving: Option<Task<()>>,
@@ -60,6 +65,11 @@ impl Widgets {
         this
     }
 
+    /// The same if they are on the desktop already.
+    pub fn kept(cx: &App) -> Option<Entity<Self>> {
+        kept(cx)
+    }
+
     fn new(cx: &mut Context<Self>) -> Self {
         let file = own_folder(cx).map(|folder| folder.join("widgets.json"));
         let kept = file.as_ref().and_then(|file| fs::read(file).ok());
@@ -74,7 +84,12 @@ impl Widgets {
             let made = made.read(cx);
             let is_gone = |placed: &Placed| matches!(placed.kind, Kind::Screen(id) if made.is_gone(id));
             let gone: Vec<Uuid> = this.all.iter().filter(|placed| is_gone(placed)).map(|placed| placed.id).collect();
-            gone.into_iter().for_each(|id| this.remove(id, cx));
+            if !gone.is_empty() {
+                this.all.retain(|placed| !gone.contains(&placed.id));
+                this.arrange(cx);
+                this.save(cx);
+                cx.notify();
+            }
         })
         .detach();
         let this = cx.weak_entity();
@@ -87,6 +102,7 @@ impl Widgets {
         .detach();
         cx.on_release(|this, cx| this.windows.drain().for_each(|(_, (window, _))| window.close(cx))).detach();
         let is_off = kept.as_ref().is_some_and(|kept| kept.is_off);
+        let is_known = kept.as_ref().is_some_and(|kept| kept.is_known);
         let mut this = Self {
             // What a later version of the app put there is left out.
             all: kept
@@ -95,6 +111,7 @@ impl Widgets {
                 .filter_map(|one| serde_json::from_value(one.clone()).ok())
                 .collect(),
             is_off,
+            is_known,
             windows: HashMap::new(),
             file,
             saving: None,
@@ -115,6 +132,18 @@ impl Widgets {
         !self.is_off
     }
 
+    pub fn is_known(&self) -> bool {
+        self.is_known
+    }
+
+    /// Somebody knows how to get more of them, and needs no hint any more.
+    pub fn know(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.is_known, true) {
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
     /// Takes all of them off the desktop, or puts them back where they were.
     pub fn turn(&mut self, is_on: bool, cx: &mut Context<Self>) {
         self.is_off = !is_on;
@@ -125,8 +154,16 @@ impl Widgets {
         self.all.iter().find(|placed| placed.kind == kind && placed.extent == extent).map(|placed| placed.id)
     }
 
+    /// Puts one on the desktop, or takes it away if it is there.
+    pub fn turn_over(&mut self, kind: Kind, extent: Extent, cx: &mut Context<Self>) {
+        match self.has(kind, extent) {
+            Some(id) => self.remove(id, cx),
+            None => self.add(kind, extent, cx),
+        }
+    }
+
     /// Puts one on the desktop, where there is room for it.
-    pub fn add(&mut self, kind: Kind, extent: Extent, cx: &mut Context<Self>) {
+    fn add(&mut self, kind: Kind, extent: Extent, cx: &mut Context<Self>) {
         self.is_off = false;
         self.put(kind, extent, cx);
         self.changed(cx);
@@ -176,6 +213,7 @@ impl Widgets {
         let screen = screens.iter().find(|screen| screen.id == spot.screen)?;
         let bounds = settled(spot.bounds, &self.on(screen.id, Some(id), &screens), screen);
         let spot = Spot { bounds, ..spot };
+        self.is_known = true;
         self.all.iter_mut().find(|placed| placed.id == id)?.at = At::of(spot, screen.free);
         self.save(cx);
         Some(spot)
@@ -191,7 +229,9 @@ impl Widgets {
         its.collect()
     }
 
+    /// Somebody did something with them.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.is_known = true;
         self.arrange(cx);
         self.save(cx);
         cx.notify();
@@ -240,7 +280,7 @@ impl Widgets {
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(file) = self.file.clone() else { return };
         let widgets = self.all.iter().filter_map(|placed| serde_json::to_value(placed).ok()).collect();
-        let kept = Kept { widgets, is_off: self.is_off };
+        let kept = Kept { widgets, is_off: self.is_off, is_known: self.is_known };
         let before = self.saving.take();
         self.saving = Some(cx.background_executor().spawn(async move {
             // The last one wins.

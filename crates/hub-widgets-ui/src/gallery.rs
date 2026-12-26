@@ -3,18 +3,19 @@
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, keep_in};
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind as Look, ListKey, ListKeys, Scrolls, Side, StyledText,
-    TILE_RADIUS, Toolbar, Tools, Turn, on_off, screen, side, side_title, with_list,
+    ActiveStyle, AfterClick, Edge, Icon, ListKey, ListKeys, Scrolls, Side, StyledText, Toolbar, Tools, Turn, on_off,
+    screen, side, side_title, with_list,
 };
 
 use crate::{
     face::Face,
     kinds::{Extent, Kind},
     places::GAP,
+    samples::sample,
     widgets::Widgets,
 };
 
@@ -45,6 +46,7 @@ impl Gallery {
         keep_in(window, cx, |window, cx| {
             let widgets = Widgets::of(cx);
             cx.observe(&widgets, |_, _, cx| cx.notify()).detach();
+            widgets.update(cx, Widgets::know);
             let screens = Screens::all(cx);
             cx.observe(&screens, |_, _, cx| cx.notify()).detach();
             let keys = ListKeys::new(cx);
@@ -107,59 +109,17 @@ impl Gallery {
         side(LIST, Edge::Left, WIDE, content, cx)
     }
 
-    /// One of them in this size, as it will be, with the button that puts it on the desktop.
-    fn sample(&mut self, kind: Kind, extent: Extent, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let face = self.faces.entry((kind, extent)).or_insert_with(|| cx.new(|cx| Face::new(kind, extent, cx)));
-        let face = face.clone();
-        let there = self.widgets.read(cx).has(kind, extent);
-        let widgets = self.widgets.clone();
-        let press = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            widgets.update(cx, |widgets, cx| match there {
-                Some(id) => widgets.remove(id, cx),
-                None => widgets.add(kind, extent, cx),
-            });
-        };
-        let room = extent.room();
-        let id = |part: &str| SharedString::from(format!("{part}-{}", extent.name()));
-        // It only shows how it will look, so all of it does the same as the button.
-        let cover = div()
-            .id(id("cover"))
-            .role(Role::Button)
-            .aria_label(format!("{}. {}", extent.name(), if there.is_some() { "Remove" } else { "Add" }))
-            .absolute()
-            .inset_0()
-            .occlude()
-            .rounded(TILE_RADIUS)
-            .hover(|this| this.bg(style.colors.subtle_hover))
-            .on_click(press.clone());
-        let sample = div()
-            .relative()
-            .w(room.width)
-            .h(room.height)
-            .rounded(TILE_RADIUS)
-            .bg(style.colors.card)
-            .border_1()
-            .border_color(style.colors.card_border)
-            .child(face)
-            .child(cover);
-        let button = match there {
-            Some(_) => Button::new(id("remove"), "Remove").kind(Look::Subtle),
-            None => Button::new(id("add"), "Add"),
-        };
-        let below = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pl(px(4.))
-            .child(div().text_note(&style).child(extent.name()))
-            .child(button.small().on_click(press));
-        div().flex().flex_col().flex_none().w(room.width).gap(px(8.)).child(sample).child(below).into_any_element()
-    }
-
     fn page(&mut self, kind: Kind, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let samples: Vec<_> = kind.extents().iter().map(|extent| self.sample(kind, *extent, cx)).collect();
+        let samples: Vec<_> = kind
+            .extents()
+            .iter()
+            .map(|extent| {
+                let face =
+                    self.faces.entry((kind, *extent)).or_insert_with(|| cx.new(|cx| Face::new(kind, *extent, cx)));
+                sample(face, extent.name().into(), cx)
+            })
+            .collect();
         let content = div().id("widget-samples").size_full().scrolls().px(px(28.)).pt(px(14.)).pb(px(32.)).child(
             div()
                 .flex()

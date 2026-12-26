@@ -74,7 +74,7 @@ impl Home {
     /// Who is here, and everybody else who uses this computer.
     fn profile(&self, cx: &App) -> impl IntoElement + use<> {
         let me = &cx.global::<Account>().me.person;
-        account_menu(&self.known, Profile::new("me", me.name.clone(), me.id), cx)
+        account_menu(&self.known, Profile::new("me", me.name.clone(), me.id), Anchor::TopRight, |_, _| {}, cx)
     }
 }
 

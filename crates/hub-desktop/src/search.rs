@@ -4,9 +4,9 @@
 //! find, see [`hub_app::Section::finds`]: devices, where people are, and what is written in chats, which only this
 //! computer can read.
 //!
-//! As long as nothing is typed, it shows every app with its icon, and what can be made. So it's also the way to
-//! everything for somebody who works in other programs and has no window of the hub open. What can go wrong if nobody does
-//! anything stands above the apps.
+//! As long as nothing is typed, it is where everything starts, as there is no window that is always open: every app with its
+//! icon, what can be made, and the account. What can go wrong if nobody does anything stands above the apps, and below them
+//! a few widgets for whoever has not chosen any yet, because nobody looks for something that they don't know of.
 
 mod apps;
 
@@ -15,8 +15,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Context, Div, Entity, KeyBinding, Pixels, Role, ScrollHandle, SharedString,
-    Stateful, Task, Window, actions, div, px, size,
+    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, Entity, KeyBinding, Pixels, Role, ScrollHandle,
+    SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
     Account, Hit, bring_back, gather, go_to_and, on_arrangement, on_badges, online, open_window_set, show_twice,
@@ -30,12 +30,18 @@ use hub_day_ui::{ATTENTION, Today};
 use hub_files_ui::Shelf;
 use hub_find_ui::{PICTURE_GAP, hit};
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high, shortcut, smooth};
+use hub_ui::{
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Profile, Scrolls, Style, StyledText, high, shortcut,
+    smooth,
+};
+use hub_widgets_ui::{Offer, offer_no_more, show_gallery};
 
 use crate::{
+    account::account_menu,
     anywhere, assistant_panel, desk,
     dock::Entry,
     floating, quick_add,
+    remember::{self, Person},
     sections::{all_places, creates, sections},
     single::Ask,
     window_menu,
@@ -48,7 +54,10 @@ const CONTEXT: &str = "Finder";
 /// Which one of the [`floating`] windows it is.
 const SEARCH: &str = "search";
 const WIDTH: Pixels = px(640.);
-const HEIGHT: Pixels = px(500.);
+/// As high as it gets: with widgets to add, without them, and with what was found.
+const HEIGHT: Pixels = px(720.);
+const APPS_HIGH: Pixels = px(580.);
+const RESULTS_HIGH: Pixels = px(500.);
 /// Between the last letter and the question to the hub.
 const PAUSE: Duration = Duration::from_millis(100);
 /// After this somebody has probably typed what they mean. Then the hub also looks for the meaning, which takes longer.
@@ -67,6 +76,8 @@ const APPS: usize = 6;
 /// How high the field is, and the line with the kinds under it.
 const HEAD: f32 = 54.;
 const FILTERS_HIGH: Pixels = px(35.);
+/// The line at the bottom with the account.
+const FOOT: Pixels = px(48.);
 /// Left and right of everything in the list.
 const BESIDE: f32 = 6.;
 
@@ -114,6 +125,18 @@ pub fn open(cx: &mut App) {
     floating::toggle(SEARCH, size(WIDTH, HEIGHT), Finder::new, cx);
 }
 
+/// Opens it because the app itself was opened. Whoever does not know the app yet has not asked for this window, so it
+/// stays until they choose something or close it.
+pub fn begin(cx: &mut App) {
+    if floating::show_again(SEARCH, cx) {
+        return;
+    }
+    if hub_widgets_ui::has_offers(cx) {
+        floating::stay(SEARCH, cx);
+    }
+    open(cx);
+}
+
 /// How the things of a group are drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Look {
@@ -122,6 +145,8 @@ enum Look {
     Photos,
     /// Next to each other, each with its name.
     Apps,
+    /// All in one line, each as it will be on the desktop.
+    Widgets,
 }
 
 impl Look {
@@ -130,6 +155,8 @@ impl Look {
             Self::Lines => 1,
             Self::Photos => PICTURES,
             Self::Apps => APPS,
+            // Never more than there are apps, as each is at least as wide.
+            Self::Widgets => APPS,
         }
     }
 }
@@ -197,6 +224,10 @@ struct Finder {
     filter: usize,
     /// What needs somebody, as it was when the search opened, so that the apps never move under the mouse.
     attention: Option<Hit>,
+    /// Widgets that somebody may not know of yet.
+    offers: Vec<Offer>,
+    /// Everybody who uses this computer.
+    people: Vec<Person>,
     /// All of them, or none once somebody types something.
     apps: Vec<Entry>,
     /// Where to go and what to make, as far as it fits what is typed.
@@ -230,6 +261,8 @@ impl Finder {
             from,
             filter: 0,
             attention: attention(cx),
+            offers: Offer::some(apps::fit, cx),
+            people: remember::people(),
             apps: Vec::new(),
             known: Vec::new(),
             results: Results::default(),
@@ -288,6 +321,13 @@ impl Finder {
         self.apps = apps::all(cx);
         let attention = self.attention.iter().map(|hit| Group::new("", vec![hit.clone()]));
         self.known = attention.chain(known(false, self.from, cx)).collect();
+        if !self.offers.is_empty() {
+            // Right after the apps, where somebody sees them.
+            let at = self.known.iter().position(|group| group.look == Look::Apps).map_or(0, |apps| apps + 1);
+            let hits = self.offers.iter().map(|offer| Hit::apart(Icon::Add, offer.name.clone(), "Widget", |_| {}));
+            let widgets = Group { look: Look::Widgets, ..Group::new("Add widgets to your desktop", hits.collect()) };
+            self.known.insert(at, widgets);
+        }
     }
 
     /// Something is new in an app, or somebody put the apps in another order.
@@ -424,7 +464,7 @@ impl Finder {
         let look = looks.get(self.chosen).copied();
         let is_beside = match look {
             Some(Look::Photos) => self.has_moved,
-            Some(Look::Apps) => true,
+            Some(Look::Apps | Look::Widgets) => true,
             Some(Look::Lines) | None => false,
         };
         if !is_beside {
@@ -457,11 +497,19 @@ impl Finder {
     }
 
     fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let hits = self
-            .groups(cx)
-            .into_iter()
-            .flat_map(|Group { hits, question, .. }| hits.into_iter().map(move |hit| (hit, question.clone())));
-        let Some((hit, question)) = hits.into_iter().nth(index) else { return };
+        let mut at = index;
+        let group = self.groups(cx).into_iter().find(|group| {
+            let is_in = at < group.hits.len();
+            at -= if is_in { 0 } else { group.hits.len() };
+            is_in
+        });
+        let Some(Group { mut hits, question, look, .. }) = group else { return };
+        if look == Look::Widgets {
+            // Somebody may want more than one, and move them first.
+            floating::stay(SEARCH, cx);
+            return self.offers[at].press(cx);
+        }
+        let hit = hits.swap_remove(at);
         if let Some(question) = question {
             return assistant_panel::answer(question, SEARCH, cx);
         }
@@ -500,7 +548,53 @@ impl Finder {
                 });
                 rows.collect()
             }
+            Look::Widgets => {
+                let offers = self.offers.iter().zip(first..).map(|(offer, index)| {
+                    div()
+                        .id(("offer", index))
+                        .flex()
+                        .flex_none()
+                        .justify_center()
+                        .w(apps::columns(offer.width()) as f32 * apps::column())
+                        .py(px(10.))
+                        .rounded(cx.style().metrics.control_radius)
+                        .when(index == chosen, |this| this.bg(cx.style().colors.selected))
+                        .child(offer.draw(cx))
+                });
+                let offers: Vec<_> = offers.collect();
+                vec![div().flex().flex_none().children(offers).into_any_element()]
+            }
         }
+    }
+
+    /// Who is here, and the way to everything on the desktop. A computer with Home has both there.
+    fn foot(&self, cx: &mut Context<Self>) -> Div {
+        let style = cx.style();
+        let me = cx.global::<Account>().me.person.clone();
+        let leave = |window: &mut Window, cx: &mut App| floating::close(SEARCH, window, cx);
+        let me = Profile::new("me", me.name, me.id).named();
+        let widgets = Button::new("widgets", "Edit widgets").icon(Icon::Named("large-icons")).kind(Kind::Subtle);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .h(FOOT)
+            .px(px(BESIDE))
+            .border_t_1()
+            .border_color(style.colors.divider)
+            .child(account_menu(&self.people, me, Anchor::BottomLeft, leave, cx))
+            .child(widgets.on_click(move |_, window, cx| {
+                leave(window, cx);
+                show_gallery(cx);
+            }))
+    }
+
+    /// Somebody wants no widgets, or knows where to find them.
+    fn hide_offers(&mut self, cx: &mut Context<Self>) {
+        offer_no_more(cx);
+        self.offers.clear();
+        self.change(cx, Self::offer);
     }
 
     fn photos(&self, group: &Group, first: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -693,7 +787,7 @@ fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Gr
 }
 
 impl Render for Finder {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
         let mut lines = Vec::new();
@@ -702,14 +796,24 @@ impl Render for Finder {
         let last_from_hub = groups.iter().rposition(|group| group.is_from_hub);
         for (at, group) in groups.iter().enumerate() {
             let name = (!group.name.is_empty()).then(|| {
+                let hide = (group.look == Look::Widgets).then(|| {
+                    let hide = Button::new("hide-offers", "Hide").kind(Kind::Subtle).small();
+                    let hide = hide.on_click(cx.listener(|this, _, _, cx| this.hide_offers(cx)));
+                    // Its word ends where everything else does.
+                    div().mr(px(-10.)).child(hide)
+                });
                 div()
+                    .flex()
                     .flex_none()
+                    .items_center()
+                    .justify_between()
                     .px(px(12.))
                     .pt(px(if index == 0 { 4. } else { 12. }))
                     .pb(px(4.))
                     .text_caption(&style)
                     .text_color(c.text_tertiary)
                     .child(group.name.clone())
+                    .children(hide)
                     .into_any_element()
             });
             lines.extend(name);
@@ -726,8 +830,17 @@ impl Render for Finder {
             let names: Vec<_> = names.collect();
             div().flex().flex_none().items_end().gap(px(4.)).h(FILTERS_HIGH).px(px(12.)).children(names)
         });
-        let room = HEIGHT - high(HEAD) - if has_words { FILTERS_HIGH } else { px(0.) };
-        floating::card(size(WIDTH, HEIGHT), cx)
+        let foot = (!has_words && !desk::has_home(cx)).then(|| self.foot(cx));
+        let screen = window.viewport_size().height - FLOATING_SHADOW * 2.;
+        let height = match self.offers.is_empty() {
+            _ if has_words => RESULTS_HIGH,
+            true => APPS_HIGH,
+            false => HEIGHT,
+        };
+        let height = height.min(screen);
+        let around = [foot.as_ref().map(|_| FOOT), has_words.then_some(FILTERS_HIGH)];
+        let room = height - high(HEAD) - around.into_iter().flatten().sum::<Pixels>();
+        floating::card(size(WIDTH, height), cx)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(true, cx)))
@@ -735,11 +848,14 @@ impl Render for Finder {
             .on_action(cx.listener(|this, _: &Right, _, cx| this.step_aside(1, cx)))
             .on_action(cx.listener(|this, _: &Take, window, cx| this.take(this.chosen, window, cx)))
             .on_action(cx.listener(|_, _: &Leave, window, cx| floating::close(SEARCH, window, cx)))
-            .on_action(cx.listener(|this, _: &NextFilter, _, cx| {
-                this.turn_to((this.filter + 1) % FILTERS.len(), cx);
+            // Without words there is nothing to filter, and these keys go where they always go.
+            .on_action(cx.listener(move |this, _: &NextFilter, window, cx| match has_words {
+                true => this.turn_to((this.filter + 1) % FILTERS.len(), cx),
+                false => window.focus_next(cx),
             }))
-            .on_action(cx.listener(|this, _: &LastFilter, _, cx| {
-                this.turn_to((this.filter + FILTERS.len() - 1) % FILTERS.len(), cx);
+            .on_action(cx.listener(move |this, _: &LastFilter, window, cx| match has_words {
+                true => this.turn_to((this.filter + FILTERS.len() - 1) % FILTERS.len(), cx),
+                false => window.focus_prev(cx),
             }))
             .child(
                 div()
@@ -761,7 +877,11 @@ impl Render for Finder {
                             .aria_label("Search")
                             .px(px(0.))
                             .letters(style.metrics.subtitle),
-                    ),
+                    )
+                    .children(floating::stays(SEARCH, cx).then(|| {
+                        let close = Button::icon_only("close", Icon::Close, "Close");
+                        close.on_click(|_, window, cx| floating::close(SEARCH, window, cx))
+                    })),
             )
             .child(smooth("filters").children(filters))
             // It gets higher and lower with what is found, and glides there.
@@ -779,6 +899,7 @@ impl Render for Finder {
                         .children(lines),
                 ),
             )
+            .children(foot)
     }
 }
 

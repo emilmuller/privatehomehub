@@ -22,7 +22,7 @@ use crate::{
     desktop::{self, Desktop},
     floating, handing,
     home::front::opened,
-    intro, look, menus,
+    look, menus,
     pages::CUSTOMIZE,
     quick_add,
     remember::{self, Known, Person, WayIn},
@@ -137,16 +137,12 @@ fn show_home(cx: &mut App) {
 }
 
 /// What there is without Home: the windows that somebody had, and over them the search with everything that can be opened.
-/// Whoever is here for the first time hears where to find things instead.
 fn show_front(cx: &mut App) {
     const LONGEST: Duration = Duration::from_secs(5);
 
     let has_windows = std::mem::take(&mut cx.global_mut::<Desk>().is_quiet) && reopen_windows(cx);
-    if intro::is_new(cx) {
-        return intro::open(cx);
-    }
     if !has_windows {
-        return search::open(cx);
+        return search::begin(cx);
     }
     // Each of them comes to the front, which closes a small window.
     let asked = Instant::now();
@@ -154,7 +150,7 @@ fn show_front(cx: &mut App) {
         while cx.update(|cx| is_opening(cx)) && asked.elapsed() < LONGEST {
             cx.background_executor().timer(Duration::from_millis(30)).await;
         }
-        cx.update(search::open);
+        cx.update(search::begin);
     })
     .detach();
 }

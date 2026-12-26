@@ -41,6 +41,11 @@ impl Face {
         Self { kind, extent, today, photo, screens, rows: Columns::default(), moves: None }
     }
 
+    /// What, and how large.
+    pub fn shows(&self) -> (Kind, Extent) {
+        (self.kind, self.extent)
+    }
+
     pub fn set_extent(&mut self, extent: Extent, cx: &mut Context<Self>) {
         self.extent = extent;
         cx.notify();
