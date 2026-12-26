@@ -1,0 +1,13 @@
+window: 924 8 996 728
+--- after a click on Assistant
+12576 1920x48 at 0,1032 [Shell_TrayWnd] 
+1112 416x545 at 1159,8 [GpuiFast::Window] Contact info   <- in front
+1112 996x728 at 924,8 [GpuiFast::Window] Messages
+12576 1920x1032 at 0,0 [ApplicationFrameWindow] 
+12576 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+1112 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+1112 362x172 at 1548,200 [GpuiFast::Window] Weather
+1112 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+1112 362x172 at 1548,564 [GpuiFast::Window] For you
+12576 1920x1080 at 0,0 [Progman] Program Manager
