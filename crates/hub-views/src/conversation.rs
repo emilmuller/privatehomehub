@@ -1340,8 +1340,9 @@ impl StepKind {
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
             | "browser_sites" | "visit_site" => Self::Browser,
             "search" => Self::Search,
-            "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember" | "forget"
-            | "use_people" | "use_history" => Self::Knowledge,
+            "write_page" | "leave_out" | "save_detail" | "remember" | "forget" | "use_people" | "use_history" => {
+                Self::Knowledge
+            }
             "create_schedule" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,

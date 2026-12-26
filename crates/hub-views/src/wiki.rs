@@ -419,6 +419,8 @@ pub(crate) mod tests {
             text: String::new(),
             links: vec![WikiLink { name: "Football".into(), of: Audience::Private, page: Uuid::max() }],
             linked_from: vec![],
+            files: vec![],
+            origin: None,
             values: vec![],
         }
     }

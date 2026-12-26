@@ -95,6 +95,13 @@ impl Wanted {
         }
     }
 
+    /// How well this word of a text is what somebody looks for, from 0 to 1.
+    pub fn fits_to(&self, word: &str) -> f32 {
+        let mut other = Other::default();
+        other.is_now(word);
+        self.fits(&mut other)
+    }
+
     fn fits(&self, other: &mut Other) -> f32 {
         let (wanted, word) = (self.word.as_str(), other.word);
         if word == wanted {

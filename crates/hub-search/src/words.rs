@@ -1,8 +1,6 @@
-//! Which words are in a text, for the index and for questions alike.
+//! Which words are in a text, for the shelves and for questions alike.
 
 use std::iter;
-
-use tantivy::tokenizer::{Token, TokenStream, Tokenizer};
 
 use crate::Folded;
 
@@ -39,69 +37,12 @@ pub fn groups(word: &str) -> impl Iterator<Item = Group> {
     iter::once(first).chain(others)
 }
 
-/// The way it stands in the index.
-pub fn written(group: Group) -> impl Iterator<Item = char> {
-    group.into_iter().filter(|letter| *letter != '\0')
-}
-
-/// Gives tantivy whole words or groups of letters.
-#[derive(Clone, Copy)]
-pub struct Reader {
-    pub in_groups: bool,
-}
-
-pub struct Tokens {
-    in_groups: bool,
-    text: String,
-    /// Where the next word begins.
-    at: usize,
-    /// Those of the last word that are left, in the other direction.
-    groups: Vec<Group>,
-    token: Token,
-}
-
-impl Tokenizer for Reader {
-    type TokenStream<'a> = Tokens;
-
-    fn token_stream<'a>(&'a mut self, text: &'a str) -> Tokens {
-        let text = Folded::new(text).text;
-        Tokens { in_groups: self.in_groups, text, at: 0, groups: Vec::new(), token: Token::default() }
-    }
-}
-
-impl TokenStream for Tokens {
-    fn advance(&mut self) -> bool {
-        self.token.position = self.token.position.wrapping_add(1);
-        self.token.text.clear();
-        if let Some(group) = self.groups.pop() {
-            self.token.text.extend(written(group));
-            return true;
-        }
-        let rest = self.text[self.at..].trim_start_matches(' ');
-        if rest.is_empty() {
-            return false;
-        }
-        let word = rest.split(' ').next().unwrap_or(rest);
-        self.at = self.text.len() - rest.len() + word.len();
-        let word = cut(word);
-        if self.in_groups {
-            self.groups.extend(groups(word));
-            self.groups.reverse();
-            let first = self.groups.pop().unwrap_or_default();
-            self.token.text.extend(written(first));
-        } else {
-            self.token.text.push_str(word);
-        }
-        true
-    }
-
-    fn token(&self) -> &Token {
-        &self.token
-    }
-
-    fn token_mut(&mut self) -> &mut Token {
-        &mut self.token
-    }
+/// Every run of at least so many letters in a word, but not the word itself.
+pub fn parts(word: &str, shortest: usize) -> Vec<&str> {
+    let ends: Vec<usize> = word.char_indices().map(|(at, _)| at).chain([word.len()]).collect();
+    let from = |first: usize| ends.iter().skip(first + shortest).map(move |last| (first, *last));
+    let all = (0..ends.len()).flat_map(from).map(|(first, last)| &word[ends[first]..last]);
+    all.filter(|part| part.len() < word.len()).collect()
 }
 
 #[cfg(test)]
@@ -110,7 +51,10 @@ mod tests {
 
     #[test]
     fn short_words_are_found_in_long_ones() {
-        let groups = |word| groups(word).map(|group| written(group).collect()).collect::<Vec<String>>();
+        let groups = |word| {
+            let written = |group: Group| group.into_iter().filter(|letter| *letter != '\0').collect();
+            groups(word).map(written).collect::<Vec<String>>()
+        };
         assert_eq!(groups("hus"), ["_hus", "hus_"]);
         assert!(groups("sommerhus").contains(&"hus_".into()));
         assert!(groups("huset").contains(&"_hus".into()));
@@ -120,18 +64,10 @@ mod tests {
     }
 
     #[test]
-    fn the_index_gets_the_same_words() {
-        let read = |in_groups| {
-            let mut reader = Reader { in_groups };
-            let mut stream = reader.token_stream("Et hus, på Ås");
-            let mut all = Vec::new();
-            while stream.advance() {
-                all.push(stream.token().text.clone());
-            }
-            all
-        };
-        assert_eq!(read(false), ["et", "hus", "pa", "as"]);
-        assert_eq!(read(true), ["_et_", "_hus", "hus_", "_pa_", "_as_"]);
+    fn a_word_has_parts() {
+        assert_eq!(parts("bølgen", 5), ["bølge", "ølgen"]);
+        assert_eq!(parts("hytta", 4), ["hytt", "ytta"]);
+        assert!(parts("hus", 4).is_empty() && parts("huset", 5).is_empty());
     }
 
     #[test]

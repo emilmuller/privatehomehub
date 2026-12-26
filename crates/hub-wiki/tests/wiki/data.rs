@@ -6,7 +6,8 @@ use futures::future::{BoxFuture, join_all};
 use hub_protocol::{
     Audience::{Home, Private},
     screens::{Look, Touch},
-    wiki::{SavedWikiPage, WikiValueNow},
+    tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
+    wiki::{SavedWikiPage, Topic, WikiValueNow},
     wiki_data::LiveBlock,
 };
 use hub_web::ApiError;
@@ -46,6 +47,34 @@ impl Data for Tables {
 
     fn values<'a>(&'a self, viewing: &'a Viewing, asks: Vec<&'a str>) -> BoxFuture<'a, Vec<Result<String, Wrong>>> {
         Box::pin(join_all(asks.into_iter().map(async |asks| self.read(viewing, asks))))
+    }
+
+    fn tables<'a>(&'a self, viewing: &'a Viewing) -> BoxFuture<'a, Result<Vec<TableCard>, ApiError>> {
+        let own = self.0.iter().filter(|(owner, _)| *owner == viewing.owner);
+        let cards = own.map(|(_, name)| TableCard {
+            of: viewing.of,
+            name: (*name).into(),
+            title: (*name).into(),
+            about: String::new(),
+            rows: 0,
+            is_from_hub: false,
+            page: None,
+        });
+        let cards = cards.collect();
+        Box::pin(async move { Ok(cards) })
+    }
+
+    fn table<'a>(&'a self, _: &'a Viewing, _: &'a str, _: &'a TableView) -> BoxFuture<'a, Result<TableRows, ApiError>> {
+        Box::pin(async { Err(ApiError::not_found()) })
+    }
+
+    fn change_table<'a>(
+        &'a self,
+        _: &'a Viewing,
+        _: &'a str,
+        _: &'a TableChange,
+    ) -> BoxFuture<'a, Result<TableChanged, ApiError>> {
+        Box::pin(async { Err(ApiError::not_found()) })
     }
 }
 
@@ -129,4 +158,15 @@ async fn nobody_sees_more_on_a_page_than_they_may() {
     let home = kit.wikis.home();
     assert_eq!(home.on_pages().await.unwrap()[0].page, "Presents");
     kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_knows_the_page_that_says_how_to_use_it() {
+    let kit = kit().await;
+    let wiki = kit.wikis.home();
+    let page = wiki.instruct(&anna(), &Topic::table("services").into(), "One row for each visit").await.unwrap().page;
+    let table = wiki.tables().await.unwrap().remove(0);
+    assert_eq!((table.name.as_str(), table.page), ("services", Some(page)));
+    let mine = kit.wikis.of(Private, EMIL, EMIL).await.unwrap().tables().await.unwrap();
+    assert_eq!(mine.iter().map(|table| (table.name.as_str(), table.page)).collect::<Vec<_>>(), [("presents", None)]);
 }

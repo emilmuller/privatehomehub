@@ -66,7 +66,6 @@ mod project;
 mod saved;
 mod setup;
 mod signs;
-mod skill;
 mod start;
 mod take_over;
 pub mod tasks;

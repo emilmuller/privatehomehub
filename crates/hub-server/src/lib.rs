@@ -81,7 +81,7 @@ use hub_protocol::{
     ai::{Absence, Autonomy},
     normalize_username,
     notices::{Thing, ThingKind},
-    wiki::Topic,
+    wiki::{Topic, WikiSuggestion},
 };
 use hub_screens::{Screens, Things};
 use hub_skills::Skills;
@@ -91,7 +91,7 @@ use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
 use hub_weather::{NightSky, WeatherService};
 use hub_web::Gate;
-use hub_wiki::{SharedPages, Wikis};
+use hub_wiki::{Ask, SharedPages, Wikis};
 use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -219,7 +219,9 @@ impl Hub {
         let from_others = hub_blobs::Folder { path: data.join("cache/from-other-homes") };
         let from_others = hub_blobs::PlaceConfig::Folder(from_others);
         let from_others = hub_blobs::Store::open(&from_others, data.join("uploads")).await?;
-        let index = Index::new(data.join("index"));
+        // What earlier versions kept outside of PostgreSQL to search in.
+        let _ = tokio::fs::remove_dir_all(data.join("index")).await;
+        let index = Index::new();
         let models = config.models.clone().unwrap_or_else(|| data.join("models"));
         let ties = Ties::open(databases.contacts.clone()).await?;
         let contacts = Contacts::new(databases.home.clone(), databases.private_homes.clone(), ties);
@@ -751,7 +753,6 @@ impl Hub {
             None => programs::write_shape(&data)?,
         }
         restore::is_proven(&data)?;
-        index.take_away_others(&audiences).await;
         homes.opens(between_homes, about_this_hub);
         homes.offers(vec![
             Arc::new(calendars.clone()),
@@ -981,6 +982,9 @@ struct MailHandler {
     wikis: Wikis,
 }
 
+/// Of an address that the hub puts into a sentence.
+const LONGEST_ADDRESS: usize = 100;
+
 impl MailHandler {
     async fn owner(&self, user: Uuid) -> anyhow::Result<(Uuid, Uuid)> {
         let owner = self.vault.owners().await?.into_iter().find(|(known, _)| *known == user);
@@ -1030,6 +1034,27 @@ impl hub_mail::Handler for MailHandler {
         Box::pin(async move {
             let (user, person) = self.owner(user).await?;
             self.agents.marked(user, person, &mails, is_read).await
+        })
+    }
+
+    fn wants_unread(&self, user: Uuid, mailbox: Uuid, address: String) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            // Whoever sends mail chooses the address, and a real one has no room for more than that.
+            let is_plain = |c: char| c.is_alphanumeric() || ".-_+@".contains(c);
+            if address.len() > LONGEST_ADDRESS || !address.chars().all(is_plain) {
+                return Ok(());
+            }
+            let (user, person) = self.owner(user).await?;
+            let question = format!(
+                "You marked several emails from {address} as unread again. Do you want the assistant to leave them unread?"
+            );
+            let instruction = WikiSuggestion {
+                applies_to: Topic::mail_account(mailbox).into(),
+                text: format!("Leave emails from {address} unread."),
+            };
+            let ask = Ask { question, instruction: Some(instruction), private: true, ..Ask::default() };
+            self.wikis.of(Audience::Private, user, person).await?.ask(&ask).await?;
+            Ok(())
         })
     }
 

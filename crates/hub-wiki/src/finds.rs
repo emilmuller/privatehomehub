@@ -8,9 +8,11 @@ use std::{
     sync::{Arc, Mutex, PoisonError, Weak},
 };
 
+use anyhow::Context;
 use futures::future::BoxFuture;
-use hub_index::{Audience, Index, Key, OPEN, OUTSIDE, Part, Source, Thing, version_from};
-use hub_protocol::wiki_data::LiveBlock;
+use hub_index::{Audience, Index, Key, OPEN, OUTSIDE, Part, Rooms, Source, Thing, version_from};
+use hub_protocol::{wiki::AppliesTo, wiki_data::LiveBlock};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
@@ -22,11 +24,12 @@ use crate::{
 pub const PAGES: &str = "wiki";
 pub const MEMOS: &str = "memos";
 /// Another one has all pages read again, after a change to [`Found::thing`].
-const VERSION: &str = "3";
+const VERSION: &str = "4";
 
 /// Lets everything be found that is in one of the wikis.
 pub fn add_to(index: &Index, wikis: &Wikis) {
     let library = Library(Arc::downgrade(&wikis.0));
+    index.keep_in(Arc::new(library.clone()));
     index.add(Arc::new(Pages { library: library.clone(), shown: Mutex::default() }));
     index.add(Arc::new(Memos(library)));
 }
@@ -46,6 +49,20 @@ impl Library {
     async fn wiki(&self, audience: Audience) -> anyhow::Result<Option<Wiki>> {
         let Some(inner) = self.0.upgrade() else { return Ok(None) };
         Ok(Wikis(inner).if_there(audience).await?)
+    }
+}
+
+/// What the search needs is kept next to the wiki of the same people. They share a few connections, and a database each
+/// would take eight megabytes before there is anything in it.
+impl Rooms for Library {
+    fn room(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<PgPool>> {
+        Box::pin(async move {
+            let wikis = Wikis(self.0.upgrade().context("the wikis are closed")?);
+            Ok(match audience {
+                Audience::Home => wikis.home().pool,
+                Audience::Own(whose) => wikis.own(whose).await?.pool,
+            })
+        })
     }
 }
 
@@ -108,10 +125,11 @@ impl Found {
         let sources =
             self.lines.iter().flat_map(|line| &line.cites.0).filter_map(|cite| seen.sources.get(&cite.source));
         let rests_on: BTreeSet<Uuid> = sources.filter_map(|source| source.thing).collect();
+        let is_skill = self.row.cover.applies_to() == Some(AppliesTo::WhenItFits);
         Thing {
             key: Key::new(PAGES, self.id()),
             version: self.version(),
-            kind: "wiki".into(),
+            kind: if is_skill { "skill" } else { "wiki" }.into(),
             title: self.row.cover.name.clone(),
             within: self.row.cover.folder.clone(),
             parts,
