@@ -38,6 +38,8 @@ pub struct File {
     pub mime: String,
     /// What the page calls it, if it shows it.
     pub cid: Option<String>,
+    /// Only the mail that it repeats shows it.
+    pub is_below: bool,
     pub content: Vec<u8>,
 }
 
@@ -45,21 +47,22 @@ pub struct File {
 pub fn read(raw: &[u8]) -> Option<Typed> {
     let about = content::read(raw)?;
     let mail = MessageParser::default().parse(raw)?;
-    let page = mail.html_body().any(|part| part.is_content_type("text", "html"));
-    let page = page.then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
+    let page = content::html(&mail, "\n");
     let whole = page.as_deref().and_then(from_page);
-    let (own, repeated, is_styled) = whole.unwrap_or_else(|| {
+    let Whole { own, repeated, is_styled, below } = whole.unwrap_or_else(|| {
         let (own, repeated) = from_plain(&mail.text_bodies().collect::<Vec<_>>().join("\n\n"));
-        (own, repeated, false)
+        Whole { own, repeated, ..Whole::default() }
     });
     let shown = page.as_deref().map(content::shown).unwrap_or_default();
     let files = content::attached(&mail).into_iter().enumerate();
     let files = files.filter(|(_, part)| !content::is_for_programs(part)).map(|(index, part)| {
         let mime = content::mime_of(&part);
         let cid = part.content_id().map(|id| id.trim_matches(['<', '>']).to_owned());
+        let cid = cid.filter(|cid| content::is_in_page(&mime, Some(cid), &shown));
         File {
             name: content::name_of(&part, index),
-            cid: cid.filter(|cid| content::is_in_page(&mime, Some(cid), &shown)),
+            is_below: cid.as_ref().is_some_and(|cid| below.contains(cid)),
+            cid,
             mime,
             content: part.nested().map_or_else(|| part.decoded().into_owned(), |nested| nested.raw().to_vec()),
         }
@@ -71,7 +74,7 @@ pub fn read(raw: &[u8]) -> Option<Typed> {
 /// What somebody wrote above the signature that the hub puts there. `None` if it does not end with that. Programs do not
 /// agree about empty lines, so these do not count.
 pub fn without_signature(own: &str, signature_page: &str) -> Option<String> {
-    let (signature, ..) = from_page(signature_page)?;
+    let signature = from_page(signature_page)?.own;
     let mut own: Vec<&str> = own.lines().collect();
     for wanted in signature.lines().rev().map(str::trim).filter(|line| !line.is_empty()) {
         while own.last().is_some_and(|line| line.trim().is_empty()) {
@@ -84,11 +87,14 @@ pub fn without_signature(own: &str, signature_page: &str) -> Option<String> {
 
 /// Whether something only repeats a mail, and nobody wrote between its lines or took anything out of it. Then the hub can
 /// put the mail below by itself.
-pub fn repeats(repeated: &str, body: &str, quoted: &str) -> bool {
+///
+/// `known` is all that this mail says, and what it repeats itself.
+pub fn repeats(repeated: &str, body: &str, known: &str) -> bool {
     let bare =
         |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
     let read = |line: &str| bare(&beginning(line, usize::MAX));
-    let known: String = body.lines().chain(quoted.lines()).map(read).collect();
+    let known: String =
+        body.lines().chain(known.lines()).map(|line| line.trim_start_matches(['>', ' '])).map(read).collect();
     let there: Vec<&str> = repeated.lines().map(|line| line.trim_start_matches(['>', ' '])).collect();
     let all: String = there.iter().map(|line| read(line)).collect();
     // Who wrote it, when, and to whom stands above it.
@@ -101,7 +107,7 @@ pub fn repeats(repeated: &str, body: &str, quoted: &str) -> bool {
 
 /// All of a page as text.
 pub fn whole(page: &str) -> String {
-    let (own, repeated, _) = from_page(page).unwrap_or_default();
+    let Whole { own, repeated, .. } = from_page(page).unwrap_or_default();
     [own, repeated].join("\n\n").trim().to_owned()
 }
 
@@ -114,8 +120,27 @@ fn from_plain(text: &str) -> (String, String) {
     }
 }
 
-/// What somebody wrote on a page, what it repeats below that, and whether something of how it looks gets lost.
-fn from_page(html: &str) -> Option<(String, String, bool)> {
+/// A page as text.
+#[derive(Default)]
+struct Whole {
+    /// What somebody wrote on it, and what it repeats below that.
+    own: String,
+    repeated: String,
+    /// Something of how it looks gets lost.
+    is_styled: bool,
+    /// The names of the pictures that are only in what it repeats.
+    below: Vec<String>,
+}
+
+/// The names of the pictures there, of those that came with the mail.
+fn pictures(steps: &[Step<'_>]) -> Vec<String> {
+    let places = steps.iter().filter(|step| !step.is_end).flat_map(|step| {
+        ["src", "background", "style"].map(|name| step.node.attr(name).map(|value| format!("\"{value}\"")))
+    });
+    places.flatten().flat_map(|place| content::shown(&place)).collect()
+}
+
+fn from_page(html: &str) -> Option<Whole> {
     let tree = HtmlToMarkdown::new().html_to_tree(html).ok()?;
     let steps = steps(tree.root());
     let (from, to) = repeated(&steps).unwrap_or((steps.len(), steps.len()));
@@ -124,7 +149,10 @@ fn from_page(html: &str) -> Option<(String, String, bool)> {
     let mut below = Writer::default();
     below.write(&steps, from, to.min(steps.len()));
     own.write(&steps, to, steps.len());
-    Some((own.done(), below.done(), own.is_styled))
+    let mut only_below = pictures(&steps[from.min(to)..to]);
+    let elsewhere = [pictures(&steps[..from]), pictures(&steps[to..])].concat();
+    only_below.retain(|name| !elsewhere.contains(name));
+    Some(Whole { own: own.done(), repeated: below.done(), is_styled: own.is_styled, below: only_below })
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -412,7 +440,7 @@ mod tests {
     use super::*;
 
     fn own(html: &str) -> String {
-        from_page(html).unwrap().0
+        from_page(html).unwrap().own
     }
 
     #[test]
@@ -434,14 +462,17 @@ mod tests {
         let gmail = "<div dir=\"ltr\">Hi Bo,<div><br></div><div>noon is <b>fine</b>.</div><div>I&#39;ll bring  the\n
             <i>cake </i>and juice&nbsp;<img class=\"an1\" alt=\"🍰\" src=\"https://x.example/a.png\"></div><div><br></div>\
             <div><br></div><ul><li>one</li><li>two<ul><li>half</li></ul></li></ul><div>Kim</div></div>";
-        let (own, below, is_styled) = from_page(gmail).unwrap();
+        let Whole { own, repeated: below, is_styled, .. } = from_page(gmail).unwrap();
         assert_eq!(
             own,
             "Hi Bo,\n\nnoon is **fine**.\nI'll bring the _cake_ and juice 🍰\n\n\n- one\n- two\n  - half\nKim"
         );
         assert!(below.is_empty() && !is_styled);
-        assert!(from_page("<p>Hi <span style=\"color: red\">Bo</span></p>").unwrap().2);
-        assert!(from_page("<p>Look: <img src=\"cid:a\"></p>").unwrap().2);
+        assert!(from_page("<p>Hi <span style=\"color: red\">Bo</span></p>").unwrap().is_styled);
+        assert!(from_page("<p>Look: <img src=\"cid:a\"></p>").unwrap().is_styled);
+        let twice = "<p><img src=\"cid:a\"></p><div class=\"gmail_quote\"><img src=\"cid:a\"><p style=\"background: \
+                     url('cid:b')\">Hi</p></div>";
+        assert_eq!(from_page(twice).unwrap().below, ["b"]);
     }
 
     #[test]
@@ -451,7 +482,7 @@ mod tests {
             "<div>Yes, <b>gladly</b>!</div>{signature}<div class=\"gmail_quote\"><div>2027-01-04 12:00, Kim &lt;kim@x.example&gt;:\
              </div><blockquote type=\"cite\"><p>Will you come?</p><p>We have <a href=\"https://a.example\">cake</a>.</p></blockquote></div>"
         );
-        let (own, below, _) = from_page(&html).unwrap();
+        let Whole { own, repeated: below, .. } = from_page(&html).unwrap();
         assert_eq!(without_signature(&own, signature).as_deref(), Some("Yes, **gladly**!"));
         assert_eq!(without_signature("Yes!\n-- \n\nBo Berg\nPhone 123\n", signature).as_deref(), Some("Yes!"));
         assert_eq!(without_signature("Yes!", signature), None);

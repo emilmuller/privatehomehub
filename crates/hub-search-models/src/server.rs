@@ -24,7 +24,12 @@ const FORGOTTEN: Duration = Duration::from_secs(60);
 const SHORTEST: usize = 400;
 
 pub fn endpoint(server: &ModelServer) -> Endpoint {
-    Endpoint { protocol: Protocol::OpenAiChat, base_url: Some(server.address.clone()), api_key: server.key.clone(), plan: false }
+    Endpoint {
+        protocol: Protocol::OpenAiChat,
+        base_url: Some(server.address.clone()),
+        api_key: server.key.clone(),
+        plan: false,
+    }
 }
 
 /// What went wrong, in words for the owner.

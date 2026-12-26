@@ -114,6 +114,18 @@ impl Session {
         Ok(response.bytes().await?.to_vec())
     }
 
+    /// The mail that goes out below a draft, as whoever gets it sees it.
+    pub async fn draft_original(&self, draft: Uuid) -> Result<MailPage, Error> {
+        self.get(&format!("/mail/drafts/{draft}/original")).await
+    }
+
+    /// One of the pictures in it.
+    pub async fn draft_picture(&self, draft: Uuid, number: u32) -> Result<Vec<u8>, Error> {
+        let path = format!("/mail/drafts/{draft}/original/pictures/{number}");
+        let response = self.send(Method::GET, &path, |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
     /// Has the hub get the pictures of a mail that it holds back.
     pub async fn show_mail_pictures(&self, mail: Uuid) -> Result<(), Error> {
         self.send(Method::POST, &format!("/mail/mails/{mail}/pictures"), |request| request).await.map(drop)

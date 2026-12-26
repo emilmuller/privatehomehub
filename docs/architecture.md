@@ -937,6 +937,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 - The hub keeps the pages of new mail. It has to ask the mail service for the page of an older one, so the simple text stands there if that takes longer than a moment, and stays if the service cannot be reached.
 
 - The hub cleans the page first: no scripts, no forms, nothing that reaches out into the internet. Its pictures only have numbers, and the marks that say who follows a link are gone.
+- A page that is made to keep a program busy, with thousands of elements in each other, isn't read at all (`is_trap`). The simple text stands there instead.
 - The hub gets the pictures when the mail comes in, and after the rules went through it. So whoever sent it learns that a hub took it, and not whether, when or where somebody reads it. Pictures that are only there to count readers are left out, and the app says whose they were. Spam never gets any. Each mailbox has a switch to be asked first (`loads_pictures`).
 - A conversation is ready before somebody opens it (`near` in `hub-mail-ui`): as soon as the pointer rests on it for a moment, or while the one before it is open. The sender must not learn of that. So if the hub doesn't have all the pictures of a mail yet (`reaches_out`), the app only asks for them once somebody really opens it.
 - `hub-page` draws the page in the app with [Blitz](https://github.com/DioxusLabs/blitz), an engine written in Rust, so there is no browser inside the app. Each page has a thread of its own, limits for how large and deep it may be, and no way to the hub or the internet. The app only gets pictures of its parts.
@@ -998,6 +999,10 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - What waits for its time is not there, or two programs could send it. Answers to invitations aren't there either. "Sync drafts" turns all of this off for a mailbox.
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
+
+- Below the text goes the signature, and the mail that somebody answers or passes on (`original`), with its formatting and its own pictures. Its style sheet would also change the words above it, so what it says is put into each element. The marks that count readers are gone from it.
+- The app shows all of that below the text while somebody writes, folded together, and each part can be left out (`DraftContent::signs`, `quotes`). So nobody sends a long conversation to somebody without knowing.
+- What somebody passes on is kept with the draft from the beginning (`draft_originals`), because the mail itself may be deleted before the draft goes out.
 
 - If the service cannot be reached, or says that it is only like this now, the hub tries again: after 20 seconds at first, then less and less often, for a day (`Trouble::Later`, `next_try`). Until then the mail waits among those that are scheduled and says why. What the service refuses for good is up to the person at once. If the line broke while the mail was handed over, only the service knows whether it has it, so the hub never sends it a second time by itself (`Trouble::Unclear`).
 - Whoever pressed "Send" counts on it being out. So the app says it wherever they are when it is not, and it becomes a `Notice` with a button to send it again.

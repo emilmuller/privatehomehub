@@ -145,17 +145,22 @@ struct Read {
 
 /// A mail that a draft may answer or pass on.
 #[derive(Debug, FromRow)]
-struct Original {
+struct Below {
     id: Uuid,
     body: String,
     quoted: String,
+    /// What it looks like, or what the hub has put below the draft itself.
+    page: Option<String>,
 }
 
 /// Takes apart what somebody wrote. What the hub puts below by itself is not in the text any more, unless somebody changed it.
-fn read(typed: &Typed, mailbox: &MailboxRow, original: Option<&Original>) -> Read {
+fn read(typed: &Typed, mailbox: &MailboxRow, original: Option<&Below>) -> Read {
     let about = &typed.about;
-    let repeats = |mail: &&Original| typed::repeats(&typed.repeated, &mail.body, &mail.quoted);
-    let quotes = !typed.repeated.is_empty() && original.is_some_and(|mail| repeats(&mail));
+    let repeats = |mail: &Below| {
+        let known = [mail.quoted.clone(), mail.page.as_deref().map(typed::whole).unwrap_or_default()].join("\n");
+        typed::repeats(&typed.repeated, &mail.body, &known)
+    };
+    let quotes = !typed.repeated.is_empty() && original.is_some_and(repeats);
     let bare = match typed.repeated.is_empty() || quotes {
         true if mailbox.signature.is_empty() => Some(typed.own.clone()),
         true => typed::without_signature(&typed.own, &signature_page(mailbox)),
@@ -206,7 +211,8 @@ struct Here {
 impl Here {
     fn is_like(&self, read: &Read, typed: &Typed) -> bool {
         let who = |all: &[Party]| all.iter().map(|party| party.address.to_lowercase()).collect::<Vec<_>>();
-        let files = typed.files.iter().map(|file| (file.name.as_str(), file.content.len() as u64));
+        let files = typed.files.iter().filter(|file| !file.is_below);
+        let files = files.map(|file| (file.name.as_str(), file.content.len() as u64));
         [(&self.receivers.0, &read.to), (&self.copied.0, &read.cc), (&self.hidden.0, &read.bcc)]
             .iter()
             .all(|(here, there)| who(here) == who(there))
@@ -225,6 +231,15 @@ async fn put(
     read: &Read,
     found: &Found,
 ) -> Result<(Uuid, SqlTimestamp)> {
+    // It can answer something else now.
+    sqlx::query(
+        "delete from draft_originals o using drafts d
+         where d.id = $1 and o.draft = d.id and coalesce(d.answers, d.passes_on) is distinct from $2",
+    )
+    .bind(id)
+    .bind(read.answers.or(read.passes_on))
+    .execute(&mut *tx)
+    .await?;
     let (id, version): (Uuid, SqlTimestamp) = sqlx::query_as(
         "insert into drafts (id, mailbox, receivers, copied, hidden, subject, body, answers, passes_on, page, styled, signs,
              quotes, changed_at)
@@ -253,13 +268,15 @@ async fn put(
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("delete from draft_files where draft = $1").bind(id).execute(&mut *tx).await?;
-    for file in &found.typed.files {
-        sqlx::query("insert into draft_files (draft, name, mime, content, cid) values ($1, $2, $3, $4, $5)")
+    // The hub puts the mail below by itself, with its pictures.
+    for file in found.typed.files.iter().filter(|file| !file.is_below || read.page.is_some()) {
+        sqlx::query("insert into draft_files (draft, name, mime, content, cid, below) values ($1, $2, $3, $4, $5, $6)")
             .bind(id)
             .bind(&file.name)
             .bind(&file.mime)
             .bind(&file.content)
             .bind(&file.cid)
+            .bind(file.is_below)
             .execute(&mut *tx)
             .await?;
     }
@@ -367,9 +384,9 @@ impl Store {
     /// whether anything is different here.
     async fn take_in_draft(&self, mailbox: &MailboxRow, before: Option<&Copy>, found: Found) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
-        let original: Option<Original> = sqlx::query_as(
-            "select id, body, quoted from mails where mailbox = $1 and message_id = any($2)
-             order by array_position($2, message_id) desc limit 1",
+        let original: Option<Below> = sqlx::query_as(
+            "select m.id, m.body, m.quoted, p.html as page from mails m left join pages p on p.mail = m.id
+             where m.mailbox = $1 and m.message_id = any($2) order by array_position($2, m.message_id) desc limit 1",
         )
         .bind(mailbox.id)
         .bind(&found.typed.about.refs)
@@ -391,7 +408,7 @@ impl Store {
         let here: Option<Here> = sqlx::query_as(
             "select receivers, copied, hidden, subject, body, page, changed_at, state in ('writing', 'failed') as is_open,
                  (select coalesce(jsonb_agg(jsonb_build_array(name, octet_length(content)) order by id), '[]')
-                     from draft_files where draft = d.id) as files,
+                     from draft_files where draft = d.id and not below) as files,
                  (select d.changed_at = version from draft_copies where id = $3) as is_current
              from drafts d where id = $1 and mailbox = $2 and gone_at is null for update",
         )
@@ -598,7 +615,7 @@ impl Mail {
             if draft.due > 0. || tries.is_over(draft.id, version) {
                 continue;
             }
-            match self.give_draft(visit, &mailbox, &path, draft.id).await {
+            match self.give_draft(user, visit, &mailbox, &path, draft.id).await {
                 Ok(()) => given += 1,
                 Err(Stopped::Here(MailError::NotFound)) => {}
                 Err(stopped) => {
@@ -631,6 +648,7 @@ impl Mail {
     /// Puts a draft from here into the folder at the service.
     async fn give_draft(
         &self,
+        user: Uuid,
         visit: &mut Visit,
         mailbox: &MailboxRow,
         path: &str,
@@ -639,7 +657,7 @@ impl Mail {
         let store = visit.store.clone();
         let row = store.draft_row(draft).await?;
         let id = id_of(draft, row.changed_at.to_jiff(), mailbox);
-        let raw = self.compose(&store, &row, mailbox, As::Draft(&id)).await?;
+        let raw = self.compose(user, &store, &row, mailbox, As::Draft(&id)).await?;
         let Some((uid, id)) = visit.put_draft(path, &id, &raw).await? else {
             return Err(Trouble::Later("The provider didn't save the draft".into()).into());
         };
