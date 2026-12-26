@@ -167,7 +167,9 @@ async fn nobody_chooses_a_relay_that_is_not_there() {
         assert_eq!(refusal(emil.choose_relay(wrong).await.unwrap_err()), ProblemCode::Refused);
     }
     assert_eq!(now().await.address, None);
-    assert_eq!(emil.new_relay().await.unwrap().command, None, "whoever builds the hub has nothing to download");
+    let new = emil.new_relay().await.unwrap();
+    assert!(!new.downloads, "whoever builds the hub also builds the relay");
+    assert_eq!(new.command, emil.new_relay().await.unwrap().command, "the hub knows the address of its relay already");
     hub.running.stop().await.unwrap();
 
     let hub = TestHub::start_with(|config| config.relays = vec!["http://127.0.0.1:9/".into()]).await;

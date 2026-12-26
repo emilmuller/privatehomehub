@@ -75,6 +75,10 @@ struct Arguments {
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
+    /// Let devices and other homes connect from elsewhere, through the relay that is chosen in the app. Everybody knows the
+    /// password, so choose one that nobody else knows.
+    #[arg(long)]
+    reachable: bool,
     /// Let these friends run their own version of the hub, with features that the first home does not have.
     #[arg(long, requires = "friends")]
     fork: bool,
@@ -136,7 +140,7 @@ async fn start() -> anyhow::Result<()> {
     }
     // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it. Whoever
     // starts a relay for this home wants to be somewhere else with it, such as in a browser.
-    config.homes_only_here = config.relays.is_empty();
+    config.homes_only_here = config.relays.is_empty() && !arguments.reachable;
     let data = config.data()?;
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;

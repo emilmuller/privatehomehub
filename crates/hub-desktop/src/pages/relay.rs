@@ -2,15 +2,18 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
+use gpui_kit::{App, Context, Entity, Focusable, Pixels, SharedString, Window, div, px};
 use hub_app::{Account, AskHub, Loaded, failure};
 use hub_client::protocol::{NewRelay, RelayInUse};
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Copyable, Field, Icon, Notice, Segmented, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, expect_height, open_dialog, row, smooth,
+    dialog_buttons, dialog_content_above, expect_height, open_dialog, row, smooth,
 };
 
 const WHOSE: &[&str] = &["Public", "Your own"];
+
+/// How much more than a line it takes to say what to check when a relay doesn't respond.
+const TROUBLE: Pixels = px(56.);
 
 /// What it is now, with the way to change it.
 pub fn relay(relay: &RelayInUse, cx: &App) -> impl IntoElement + use<> {
@@ -49,7 +52,7 @@ fn choose(now: &RelayInUse, window: &mut Window, cx: &mut App) {
         let focus = choosing.read(cx).address.focus_handle(cx);
         Asked::focused(choosing, focus)
     };
-    expect_height("Relay", px(620.), cx);
+    expect_height("Relay", px(720.), cx);
     open_dialog("Relay", px(560.), make, window, cx);
 }
 
@@ -103,6 +106,12 @@ impl Choosing {
     fn own(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let step = |words: &'static str| div().text_body(&style).child(words);
+        let firewall = if self.new.ready().is_some_and(|new| new.downloads) {
+            "If the provider has a firewall, it must allow TCP ports 80 and 443 and UDP port 7842. The relay gets updates \
+             automatically."
+        } else {
+            "If the provider has a firewall, it must allow TCP ports 80 and 443 and UDP port 7842."
+        };
         let ways = self.new.ready().map(|NewRelay { command, downloads }| {
             let (way, copied, then) = if *downloads {
                 (
@@ -130,10 +139,7 @@ impl Choosing {
             ))
             .children(ways.into_iter().flatten())
             .child(Field::new(&self.address, "IP address"))
-            .child(div().text_caption(&style).child(
-                "If the provider has a firewall, it must allow TCP ports 80 and 443 and UDP port 7842. The server gets \
-                 updates automatically.",
-            ))
+            .child(div().text_caption(&style).child(firewall))
     }
 }
 
@@ -165,8 +171,7 @@ impl Render for Choosing {
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(about))
             .child(div().flex().child(whose))
             .child(content)
-            .children(changes)
-            .child(smooth("trouble").in_gap(px(16.)).children(trouble));
+            .children(changes);
         let close = |words| Button::new("close", words).on_click(|_, window, cx| close_dialog(window, cx));
         // Whoever has public relays only came to read.
         let buttons = if !self.own && self.now.address.is_none() {
@@ -179,6 +184,13 @@ impl Render for Choosing {
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
             dialog_buttons(save, close("Cancel"), None, cx).into_any_element()
         };
-        div().flex().flex_col().gap(px(10.)).child(dialog_content(words, window, cx)).child(buttons)
+        let under = if trouble.is_some() { TROUBLE } else { px(0.) };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(dialog_content_above(under, words, window, cx))
+            .child(smooth("trouble").in_gap(px(10.)).children(trouble))
+            .child(buttons)
     }
 }
