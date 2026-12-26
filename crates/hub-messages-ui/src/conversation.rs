@@ -32,7 +32,9 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, PickedEmoji, StyledText, cheer, glass, high, motion::{Rise, pop}, pt, smooth as smooth_room, OnGlass,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, OnGlass, PickedEmoji, StyledText, cheer, glass, high,
+    motion::{Rise, pop},
+    pt, smooth as smooth_room,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;

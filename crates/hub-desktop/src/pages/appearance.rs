@@ -3,7 +3,10 @@ use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div
 use hub_app::{For, HomeLocation, HomeThemes, Part, Section, awaited, on_awaited};
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
-    AboutEffects, ActiveStyle, Appearance, Button, Card, Choice as Dropdown, Effects, EffectsChoice, Icon, Notice, PAGE_WIDTH, Picked, Pictured, Place, ReadingFont, Segmented, StyledText, TextSize, ThemePreview, Tick, Tone, about_effects, effects_choice, has_scene, home_place, live::Trouble, page, page_width, pt, row, smooth, switch, worn, Transparency, can_see_through_windows,
+    AboutEffects, ActiveStyle, Appearance, Button, Card, Choice as Dropdown, Effects, EffectsChoice, Icon, Notice,
+    PAGE_WIDTH, Picked, Pictured, Place, ReadingFont, Segmented, StyledText, TextSize, ThemePreview, Tick, Tone,
+    Transparency, about_effects, can_see_through_windows, effects_choice, has_scene, home_place, live::Trouble, page,
+    page_width, pt, row, smooth, switch, worn,
 };
 use jiff::ZonedDateTime;
 

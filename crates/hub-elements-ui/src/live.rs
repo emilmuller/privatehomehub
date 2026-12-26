@@ -18,7 +18,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Icon, Notice, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, motion::Rise, open_dialog, page_column, OnGlass, glass,
+    ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
+    motion::Rise, open_dialog, page_column,
 };
 use serde_json::{Map, Value};
 

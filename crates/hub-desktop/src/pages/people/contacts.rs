@@ -32,7 +32,9 @@ use hub_client::{
 use hub_day_ui::{Today, noticed_by};
 use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Order, Picked, Scrolls, StyledText, Tone, Toolbar, chosen_bar, high, list_room, list_title, menu, motion::Rise, open_menu, page_width, screen, screen_about, shortcut, side, smooth, with_bar, on_page,
+    ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Order, Picked, Scrolls,
+    StyledText, Tone, Toolbar, chosen_bar, high, list_room, list_title, menu, motion::Rise, on_page, open_menu,
+    page_width, screen, screen_about, shortcut, side, smooth, with_bar,
 };
 use uuid::Uuid;
 

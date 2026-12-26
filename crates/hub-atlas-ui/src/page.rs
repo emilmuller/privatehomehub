@@ -23,7 +23,8 @@ use hub_map::{Palette, Sight, Spot};
 use hub_map_ui::{MapEvent, MapView, Marker, Wish, on_wish, show_on_map, symbol, take_wish};
 use hub_messages_ui::{OnSharer, ShareWhere, Sharers, Somebody, find_people_on_map};
 use hub_ui::{
-    ActiveStyle, AfterClick, AskName, Icon, ListKey, ListKeys, Rows, Toolbar, close_list, screen_behind, with_list, PAGE_RADIUS, screen,
+    ActiveStyle, AfterClick, AskName, Icon, ListKey, ListKeys, PAGE_RADIUS, Rows, Toolbar, close_list, screen_behind,
+    with_list,
 };
 use jiff::{ToSpan, ZonedDateTime};
 use uuid::Uuid;

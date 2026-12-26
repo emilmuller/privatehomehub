@@ -7,7 +7,8 @@ use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, Role, Shared
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Nearby, Reachable, Scrolls, Style, StyledText, Tick, in_order, together, up_and_down, OnGlass, glass,
+    ActiveStyle, Avatar, Button, Icon, Nearby, OnGlass, Reachable, Scrolls, Style, StyledText, Tick, glass, in_order,
+    together, up_and_down,
 };
 use serde_json::{Map, Value};
 
