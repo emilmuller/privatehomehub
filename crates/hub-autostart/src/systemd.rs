@@ -102,8 +102,11 @@ mod tests {
 
     #[test]
     fn systemd_gets_every_word_as_it_is() {
-        let text =
-            text("Hub", "/home/bob/my hub/homehub-background", &["--data=/srv/100% \"ours\"".into(), "--address=$a".into()]);
+        let text = text(
+            "Hub",
+            "/home/bob/my hub/homehub-background",
+            &["--data=/srv/100% \"ours\"".into(), "--address=$a".into()],
+        );
         let line = text.lines().find(|line| line.starts_with("ExecStart=")).unwrap();
         assert_eq!(
             line,

@@ -90,6 +90,9 @@ pub fn take_away() -> io::Result<()> {
     #[cfg(windows)]
     crate::windows::take_away(&programs)?;
     #[cfg(not(windows))]
-    hub_keeper::remove(&programs)?;
+    {
+        crate::parts::remove_parts(&programs)?;
+        hub_keeper::remove(&programs)?;
+    }
     Ok(())
 }

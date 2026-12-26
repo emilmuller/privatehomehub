@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod anywhere;
+mod as_apps;
 mod code;
 mod commands;
 mod desk;
@@ -114,6 +115,7 @@ fn main() {
         desk::init(cx);
         commands::init(cx);
         menus::init(cx);
+        as_apps::init(cx);
         search::init(cx);
         quick_add::init(cx);
         pill::init(cx);
@@ -130,7 +132,6 @@ fn main() {
         only.listen(cx);
         let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);
-        desk::show_home(cx);
         desk::does(ask, cx);
     });
 }

@@ -176,7 +176,6 @@ impl Only {
                     return cx.update(commands::quit);
                 }
                 match Ask::unpack(asked, words) {
-                    Some(Ask::Home) => cx.update(desk::show_home),
                     Some(ask) => cx.update(|cx| desk::does(ask, cx)),
                     None => {}
                 }

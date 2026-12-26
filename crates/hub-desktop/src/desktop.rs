@@ -67,6 +67,9 @@ impl Desktop {
             cx.observe_in(&welcome, window, |this, welcome, window, cx| {
                 if !welcome.read(cx).may_walk_in() && matches!(this.stage, Stage::Welcome(_)) {
                     this.backdrop.update(cx, |backdrop, cx| backdrop.show_scene(window, cx));
+                    if desk::is_hidden(cx) {
+                        cx.defer(desk::show_door);
+                    }
                 }
             })
             .detach();
@@ -90,9 +93,12 @@ impl Desktop {
             Going::Inside(account) => {
                 account.clone().enter(cx);
                 drives::settle(&account.session, cx);
-                desk::come_in(cx);
-                self.backdrop.update(cx, |backdrop, cx| backdrop.come_down(cx));
+                let stays = desk::come_in(cx);
                 set_night(false, cx);
+                if !stays {
+                    return;
+                }
+                self.backdrop.update(cx, |backdrop, cx| backdrop.come_down(cx));
                 let home = Self::home(&self.backdrop, window, cx);
                 if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(home)) {
                     self.behind_us = Some(welcome);

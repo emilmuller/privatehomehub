@@ -192,7 +192,7 @@ pub use window::{
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
     see_through, set_title, take_clicks_in, window_buttons, window_options,
 };
-pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
+pub use window_icon::{IconFile, icon_png, keep_icon_file, set_window_face, set_window_icon};
 
 use gpui_kit::App;
 
