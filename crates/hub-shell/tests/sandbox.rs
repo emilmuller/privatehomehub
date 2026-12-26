@@ -52,13 +52,14 @@ impl Place {
     }
 
     async fn run_with(&self, text: &str, hosts: &[&str]) -> Said {
-        let order = Order {
-            folder: self.folder.clone(),
-            text: text.into(),
-            in_sandbox: true,
-            hosts: hosts.iter().map(|host| (*host).into()).collect(),
-            ..Order::default()
-        };
+        self.start(Order { hosts: hosts.iter().map(|host| (*host).into()).collect(), ..self.order(text) }).await
+    }
+
+    fn order(&self, text: &str) -> Order {
+        Order { folder: self.folder.clone(), text: text.into(), in_sandbox: true, ..Order::default() }
+    }
+
+    async fn start(&self, order: Order) -> Said {
         let told = Arc::new(Mutex::new(String::new()));
         let tell = told.clone();
         let tell: Tell = Arc::new(move |line: &str| *tell.lock() += &format!("{line}\n"));
@@ -112,6 +113,37 @@ async fn it_only_reaches_its_folder() {
     // Settings that name programs for every other project.
     let out = place.run("echo evil > \"$CARGO_HOME/config.toml\" && echo BAD; echo fine > \"$CARGO_HOME/x\"").await;
     assert!(!out.text.contains("BAD") && out.code == Some(0));
+}
+
+#[tokio::test]
+async fn it_reaches_other_folders_that_somebody_allowed() {
+    if !has_sandbox() {
+        return;
+    }
+    let place = Place::new();
+    let projects = place.folder.parent().unwrap();
+    let [lib, notes] = ["lib", "notes"].map(|name| projects.join(name));
+    for folder in [&lib, &notes] {
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join("a.txt"), "from there").unwrap();
+    }
+    git(&lib, &["init", "-b", "main"]);
+    let text = "cat ../lib/a.txt ../notes/a.txt; echo b > ../lib/b.txt && echo made; \
+                echo x > ../notes/b.txt && echo BAD 1; echo x > ../lib/.git/hooks/pre-commit && echo BAD 2; true";
+    let refused = place.run(text).await;
+    assert!(!refused.text.contains("from there") && !refused.text.contains("made") && !refused.text.contains("BAD"));
+    let order = Order { reads: vec![notes.clone()], writes: vec![lib.clone()], ..place.order(text) };
+    let out = place.start(order).await;
+    assert_eq!(out.text.matches("from there").count(), 2);
+    assert!(out.text.contains("made") && !out.text.contains("BAD") && lib.join("b.txt").exists());
+
+    // Whoever allows all of their home hasn't thought of their keys.
+    let home = std::env::home_dir().unwrap();
+    let order = Order { writes: vec![home.clone()], ..place.order("echo hi") };
+    let refused = place.runner.start(order, Arc::new(|_: &str| ())).await.err().unwrap();
+    assert!(refused.contains("Name a folder in it"), "{refused}");
+    let order = Order { reads: vec![home], ..place.order(&format!("cat '{}'", written(&place.secret))) };
+    assert!(!place.start(order).await.text.contains("SECRET"));
 }
 
 #[tokio::test]
