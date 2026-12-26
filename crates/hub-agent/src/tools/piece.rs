@@ -3,12 +3,14 @@
 //! A piece is a small screen inside of the conversation, see `hub-screens`. Its program stays in the conversation as the
 //! input of the call that made it, and runs again whenever somebody looks, so what it shows is always what is so now.
 
+use std::sync::Arc;
+
 use hub_protocol::{
     Audience,
     ai::ConversationKind,
     screens::{Look, Touch},
 };
-use hub_screens::{Acting, PARTS, Task, Viewer, outline};
+use hub_screens::{Acting, PARTS, Reach, Task, Viewer, outline};
 use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -19,6 +21,7 @@ use super::{AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Sp
 use crate::{
     account::Account,
     books::{Body, Entry, Talk},
+    presses::{self, Presses, Whose},
 };
 
 /// What the AI hears when there is nothing left to say. The hub does not ask it again then.
@@ -94,7 +97,9 @@ impl Job for Show {
         // Whoever had something against it has said so by now.
         let elements = acting(account, place, &input.code).await?.into_iter().map(|one| one.version).collect();
         work.show(|extras| extras.elements = elements);
-        let (reach, task) = (screen::reach_here(account, place, &home), Task::Try(vec![]));
+        let uses = Presses::here(work, &input.title);
+        let reach = Reach { uses: Some(&uses), ..screen::reach_here(account, place, &home) };
+        let task = Task::Try(vec![]);
         let mut ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
         if !ran.brings.page {
             return Err(Failure("It needs a view. Additions and rules belong into save_screen".into()));
@@ -129,21 +134,22 @@ async fn acting(account: &Account, place: Audience, code: &str) -> Result<Vec<Ac
     Ok(all)
 }
 
-/// Runs a piece for whoever looks at the conversation it is in, by its call. In a chat, `by` is the person. `allowed` are
-/// the versions of elements that may save what the piece hands them.
+/// Runs a piece for whoever looks at the conversation it is in, by its call. In a chat, `by` is the account of the person who
+/// does. `allowed` are the versions of elements that may save what the piece hands them.
 pub async fn touch(
-    account: &Account,
-    (call, input): (&str, &Value),
+    account: &Arc<Account>,
+    (talk, call, input): (Uuid, &str, &Value),
     allowed: &[Uuid],
     touch: Touch,
-    by: Option<Uuid>,
+    by: Option<Arc<Account>>,
 ) -> Result<Option<Look>, hub_screens::ScreenError> {
     let Ok(input) = ShowInput::deserialize(input) else { return Ok(None) };
     let broken = |failure: Failure| hub_screens::ScreenError::Broken(failure.0);
     let place = input.place.there(account).await.map_err(broken)?;
     let home = account.space(place).await?.home;
+    let mut viewer: Viewer = screen::viewer(by.as_ref().unwrap_or(account)).await.map_err(broken)?;
     // Everyone in a chat plays their own game.
-    let keeps = by.map_or_else(|| call.to_owned(), |by| format!("{call} {by}"));
+    let keeps = if by.is_some() { format!("{call} {}", viewer.id) } else { call.to_owned() };
     if let Some(keep) = touch.keep {
         hub_screens::is_short_enough(&keep)?;
         account.books.keep_for_program(&keeps, &keep).await?;
@@ -155,15 +161,18 @@ pub async fn touch(
     {
         account.allow(&hub_screens::permission(call, element, &words), None).await?;
     }
-    let mut viewer: Viewer = screen::viewer(account).await.map_err(broken)?;
-    if let Some(by) = by
-        && let Some(person) = account.home.home.person(by).await?
-    {
-        (viewer.id, viewer.name) = (person.id, person.name);
-    }
     if let Some(zone) = touch.time_zone.and_then(|zone| TimeZone::get(&zone).ok()) {
         viewer.zone = zone;
     }
+    let whose = if account.chat().is_some() { Whose::InAChat } else { Whose::Theirs };
+    let on =
+        presses::Place { on: call.into(), name: input.title.clone(), whose, is_preview: false, agreed: touch.agreed };
+    let uses = match whose {
+        Whose::Theirs => Presses::new(account.clone(), account.books.talk(talk).await?, on),
+        // They do it with their own account, and nobody in the chat has to hear of it.
+        _ => Presses::new(by.unwrap_or_else(|| account.clone()), None, on),
+    };
+    let reach = Reach { uses: Some(&uses), ..reach };
     let task = touch.act.map_or(Task::Look, Task::Act);
     let mut ran = hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?;
     if ran.asks

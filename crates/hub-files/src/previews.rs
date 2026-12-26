@@ -1,19 +1,20 @@
 //! Small versions of photos, videos and the first pages of PDFs for every app, made in the background.
 
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io;
 
-use futures::{StreamExt, TryStreamExt};
-use hub_blobs::{BlobId, Key};
+use futures::StreamExt;
+use hub_blobs::BlobId;
 use hub_media::{MAX_PICTURE, MediaError, Previews};
 use hub_protocol::PreviewSize;
 use hub_reader::Look;
 use sqlx::PgExecutor;
-use tokio::{runtime::Handle, sync::Semaphore};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
     items::{Item, blob_id, preview_name},
+    reader::FileReader,
 };
 
 pub(crate) const TRIES: i32 = 3;
@@ -41,6 +42,29 @@ impl From<Previews> for Made {
     fn from(previews: Previews) -> Self {
         Self { previews, page: None }
     }
+}
+
+impl Made {
+    fn draw(reader: FileReader, shows: Shows) -> Result<Self, MediaError> {
+        match shows {
+            Shows::Video => hub_media::video_previews(reader).map(Into::into),
+            Shows::Picture => picture(reader).map_err(Into::into).and_then(hub_media::previews).map(Into::into),
+            Shows::Pdf => {
+                let look = Look::open("", PDF, &picture(reader)?);
+                let page = look.as_ref().and_then(|look| look.page(0, hub_media::LARGE));
+                let (page, look) = page.zip(look).ok_or(MediaError::Damaged)?;
+                Ok(Self { previews: hub_media::previews_of(page)?, page: look.pages().first().copied() })
+            }
+        }
+    }
+}
+
+/// All of a picture or a PDF. Drawing one that is larger would take more memory than a small computer has.
+fn picture(reader: FileReader) -> io::Result<Vec<u8>> {
+    if reader.len() > MAX_PICTURE {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    reader.all()
 }
 
 impl Shows {
@@ -84,9 +108,8 @@ impl Files {
                 _ => Shows::Picture,
             };
             let source = blob_id(&blob)?;
-            let key = self.key(audience).await?;
-            let reader = BlobReader::new(self.clone(), source, key.clone(), len as u64);
-            let made = match tokio::task::spawn_blocking(move || reader.previews(shows)).await {
+            let reader = self.reader_of(&blob, audience, len).await?;
+            let made = match tokio::task::spawn_blocking(move || Made::draw(reader, shows)).await {
                 Ok(Ok(made)) => made,
                 Ok(Err(error)) => {
                     tracing::debug!("No preview for {source}: {error}");
@@ -103,7 +126,7 @@ impl Files {
                     continue;
                 }
             };
-            self.keep_previews(&key, &blob, made).await?;
+            self.keep_previews(audience, &blob, made).await?;
         }
     }
 
@@ -114,9 +137,9 @@ impl Files {
         if item.kind != "photo" || side <= hub_media::LARGE as i32 || len as u64 > MAX_PICTURE {
             return Ok(None);
         }
-        let reader = BlobReader::new(self.clone(), blob_id(blob)?, self.key(item.audience).await?, len as u64);
+        let reader = self.reader_of(blob, item.audience, len).await?;
         let _turn = DRAWING.acquire().await.expect("it is never closed");
-        let work = move || reader.all().map_err(Into::into).and_then(hub_media::sharp);
+        let work = move || picture(reader).map_err(Into::into).and_then(hub_media::sharp);
         match tokio::task::spawn_blocking(work).await? {
             Ok(jpeg) => Ok(Some(jpeg)),
             Err(error) => {
@@ -147,10 +170,10 @@ impl Files {
         if item.mime != PDF {
             return Err(FilesError::NotFound);
         }
-        let reader = BlobReader::new(self.clone(), blob_id(blob)?, self.key(item.audience).await?, len as u64);
+        let reader = self.reader_of(blob, item.audience, len).await?;
         let _turn = DRAWING.acquire().await.expect("it is never closed");
         let work = move || {
-            let content = reader.all()?;
+            let content = picture(reader)?;
             io::Result::Ok(Look::open(&item.name, PDF, &content).and_then(|look| what(&look)))
         };
         match tokio::task::spawn_blocking(work).await {
@@ -177,10 +200,9 @@ impl Files {
         if !self.0.store.contains(&id).await? {
             return Err(hub_blobs::Error::NotFound(id).into());
         }
-        let (key, shows) = (self.key(item.audience).await?, Shows::of(item));
-        let reader = BlobReader::new(self.clone(), id, key.clone(), len as u64);
-        match tokio::task::spawn_blocking(move || reader.previews(shows)).await? {
-            Ok(made) => self.keep_previews(&key, blob, made).await,
+        let (reader, shows) = (self.reader_of(blob, item.audience, len).await?, Shows::of(item));
+        match tokio::task::spawn_blocking(move || Made::draw(reader, shows)).await? {
+            Ok(made) => self.keep_previews(item.audience, blob, made).await,
             Err(error) => {
                 tracing::debug!("No preview: {error}");
                 Err(FilesError::NotFound)
@@ -200,11 +222,12 @@ impl Files {
         Ok(!blobs.is_empty())
     }
 
-    pub(crate) async fn keep_previews(&self, key: &Key, source: &[u8], made: impl Into<Made>) -> Result<()> {
+    pub(crate) async fn keep_previews(&self, audience: Uuid, source: &[u8], made: impl Into<Made>) -> Result<()> {
+        let key = self.key(audience).await?;
         let Made { previews, page } = made.into();
         let mut stored = Vec::new();
         for (size, jpeg) in previews.sizes {
-            let put = self.0.store.put(key, futures::stream::iter([Ok(jpeg.into())]).boxed()).await?;
+            let put = self.0.store.put(&key, futures::stream::iter([Ok(jpeg.into())]).boxed()).await?;
             stored.push((size, put.id));
         }
         let saved = self.save_previews(source, &stored, &previews.glimpse, page).await;
@@ -252,85 +275,5 @@ impl Files {
         self.0.new_faces.notify_one();
         self.0.new_texts.notify_one();
         Ok(saved)
-    }
-}
-
-/// Reads a sealed file here and there, for things that wait while they read. A long video never has to be opened as a
-/// whole, or lie around unsealed.
-pub(crate) struct BlobReader {
-    files: Files,
-    id: BlobId,
-    key: Key,
-    len: u64,
-    at: u64,
-    /// The last piece that was read, and where it begins.
-    piece: Vec<u8>,
-    from: u64,
-    runtime: Handle,
-}
-
-const PIECE: u64 = 1 << 20;
-
-impl BlobReader {
-    /// Must be called where Tokio runs, and used where waiting is fine.
-    pub fn new(files: Files, id: BlobId, key: Key, len: u64) -> Self {
-        Self { files, id, key, len, at: 0, piece: Vec::new(), from: 0, runtime: Handle::current() }
-    }
-
-    fn read_range(&self, from: u64, to: u64) -> io::Result<Vec<u8>> {
-        self.runtime.block_on(async {
-            let content = self.files.0.store.read(&self.id, &self.key, from..to).await.map_err(io::Error::other)?;
-            content.map_ok(|bytes| bytes.to_vec()).try_concat().await.map_err(io::Error::other)
-        })
-    }
-
-    fn previews(self, shows: Shows) -> Result<Made, MediaError> {
-        match shows {
-            Shows::Video => hub_media::video_previews(self).map(Into::into),
-            Shows::Picture => self.all().map_err(Into::into).and_then(hub_media::previews).map(Into::into),
-            Shows::Pdf => {
-                let look = Look::open("", PDF, &self.all()?);
-                let page = look.as_ref().and_then(|look| look.page(0, hub_media::LARGE));
-                let (page, look) = page.zip(look).ok_or(MediaError::Damaged)?;
-                Ok(Made { previews: hub_media::previews_of(page)?, page: look.pages().first().copied() })
-            }
-        }
-    }
-
-    pub fn all(self) -> io::Result<Vec<u8>> {
-        if self.len > MAX_PICTURE {
-            return Err(io::ErrorKind::FileTooLarge.into());
-        }
-        self.read_range(0, self.len)
-    }
-}
-
-impl Read for BlobReader {
-    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        let end = self.from + self.piece.len() as u64;
-        if !(self.from..end).contains(&self.at) {
-            if self.at >= self.len {
-                return Ok(0);
-            }
-            self.piece = self.read_range(self.at, self.len.min(self.at + PIECE))?;
-            self.from = self.at;
-        }
-        let rest = &self.piece[(self.at - self.from) as usize..];
-        let count = rest.len().min(into.len());
-        into[..count].copy_from_slice(&rest[..count]);
-        self.at += count as u64;
-        Ok(count)
-    }
-}
-
-impl Seek for BlobReader {
-    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        let at = match to {
-            SeekFrom::Start(at) => Some(at),
-            SeekFrom::End(by) => self.len.checked_add_signed(by),
-            SeekFrom::Current(by) => self.at.checked_add_signed(by),
-        };
-        self.at = at.ok_or(io::ErrorKind::InvalidInput)?;
-        Ok(self.at)
     }
 }

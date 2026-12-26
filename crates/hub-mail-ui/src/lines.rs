@@ -238,7 +238,7 @@ fn lay(
             .justify_center()
             .size(px(36.))
             .rounded_full()
-            .bg(c.accent)
+            .bg(c.accent_ground)
             .child(Icon::Check.size(px(18.)).text_color(c.on_accent))
             .into_any_element(),
         false => crate::who::avatar(&face, px(36.)).into_any_element(),

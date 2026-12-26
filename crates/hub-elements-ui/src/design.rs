@@ -36,14 +36,18 @@ use hub_client::protocol::{
 use hub_design::{Scheme, Surface, Use};
 use hub_ui::{KeyboardFocus, motion::Appears};
 use jiff::Timestamp;
-use serde_json::Map;
 
 use self::{
     look::{Back, Change, GENTLE, Look, Measure, QUICK, hsla, rgba},
     picture::Pictures,
     words::{Ruler, Words},
 };
-use crate::{draw::Draw, icon, live::Room, own};
+use crate::{
+    draw::Draw,
+    icon,
+    live::{Press, Room},
+    own,
+};
 
 /// How often something that moves all the time is drawn.
 const FRAME: u64 = 16;
@@ -583,7 +587,8 @@ impl Artist<'_, '_, '_, '_> {
         let live = self.draw.cx.weak_entity();
         move |_, window, cx| {
             cx.stop_propagation();
-            let _ = live.update(cx, |live, cx| live.press_called(None, &press, undo.as_ref(), Map::new(), window, cx));
+            let how = Press { undo: undo.as_ref(), ..Press::default() };
+            let _ = live.update(cx, |live, cx| live.press_with(&press, how, window, cx));
         }
     }
 

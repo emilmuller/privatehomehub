@@ -1,4 +1,4 @@
-//! What somebody sees behind Home and when they sign in. It never changes the colors of the app.
+//! What somebody sees behind Home, or behind the start window on a PC, and when they sign in. It never changes the colors of the app.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

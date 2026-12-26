@@ -7,9 +7,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Hsla, Pixels, RenderImage, Role, SharedString, Window, black,
     div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
-use hub_ui::{
-    ActiveStyle, Button, Icon, Style, StyledText, TitleBar, Tools, motion::mix, on_photo, window_menu_button,
-};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, TitleBar, Tools, motion::mix, window_menu_button};
 
 use crate::filling;
 
@@ -21,14 +19,6 @@ pub const NARROW: Pixels = px(760.);
 
 pub fn faint(opacity: f32) -> Hsla {
     Hsla { a: opacity, ..white() }
-}
-
-/// How things look right on a photo, where the app is dark by day too.
-pub fn on_dark(cx: &App) -> Style {
-    let mut style = Style::clone(&cx.style());
-    style.colors = style.colors.on_photo();
-    style.dark = true;
-    style
 }
 
 /// Between two places on the window.
@@ -107,10 +97,11 @@ impl Bar {
 impl RenderOnce for Bar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
+        let c = &style.colors;
         let corner = window_menu_button(window, cx);
         let groups = self.groups.into_iter().map(|tools| {
             let tools = tools.into_iter().fold(Tools::new(), Tools::tool);
-            on_photo(div().relative().flex_none().child(tools))
+            div().relative().flex_none().child(tools)
         });
         let about = div()
             .flex()
@@ -118,25 +109,25 @@ impl RenderOnce for Bar {
             .flex_1()
             .min_w_0()
             .pl(px(6.))
-            .child(div().text_strong(&style).text_color(white()).truncate().child(self.title))
+            .child(div().text_strong(&style).truncate().child(self.title))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .text_caption(&style)
-                    .text_color(faint(0.7))
+                    .text_color(c.text_secondary)
                     .child(div().min_w_0().truncate().child(self.detail))
                     .children(self.beside),
             );
-        TitleBar::new().in_the_dark().child(
+        TitleBar::new().child(
             div()
                 .flex()
                 .size_full()
                 .items_center()
                 .gap(px(8.))
                 .pr(px(8.))
-                .children(corner.map(|corner| div().relative().occlude().flex_none().child(on_photo(corner))))
+                .children(corner.map(|corner| div().relative().occlude().flex_none().child(corner)))
                 .child(about)
                 .children(groups),
         )

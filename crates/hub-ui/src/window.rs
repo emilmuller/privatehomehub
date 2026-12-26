@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
-    sync::{Arc, OnceLock},
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -12,7 +12,7 @@ use gpui_kit::{
     WindowDecorations, WindowId, WindowOptions, div, point, px, rgb, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::tab_row, style::lend};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::tab_row};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -370,18 +370,11 @@ pub fn window_options() -> WindowOptions {
 #[derive(IntoElement, Default)]
 pub struct TitleBar {
     children: Vec<AnyElement>,
-    in_the_dark: bool,
 }
 
 impl TitleBar {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// For the top of something that is always dark, such as a photo that fills the window.
-    pub fn in_the_dark(mut self) -> Self {
-        self.in_the_dark = true;
-        self
     }
 }
 
@@ -393,13 +386,8 @@ impl ParentElement for TitleBar {
 
 impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut style = Style::clone(&cx.style());
-        if self.in_the_dark {
-            style.colors = style.colors.on_photo();
-            style.dark = true;
-        }
-        let (buttons, tabs) =
-            lend(&Arc::new(style.clone()), cx, |cx| (window_buttons(window, cx), tab_row(window, cx)));
+        let style = cx.style();
+        let (buttons, tabs) = (window_buttons(window, cx), tab_row(window, cx));
         let bar = div()
             .id("title-bar")
             .relative()

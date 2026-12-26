@@ -2,7 +2,6 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, RenderImage, SharedString};
 use hub_app::{
     Account, Thing,

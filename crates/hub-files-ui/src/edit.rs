@@ -13,9 +13,7 @@ use hub_client::{
     Error, Session,
     protocol::{Crop, Edit, Edited, File, MOST_TILT, PreviewSize},
 };
-use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, for_screen, high, on_photo, page_bounds,
-};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Segmented, StyledText, TitleBar, for_screen, high, page_bounds};
 use hub_views::photos::crop::{self, SHAPES};
 use image::DynamicImage;
 use uuid::Uuid;
@@ -426,7 +424,7 @@ impl Editor {
                             .on_click(cx.listener(move |this, _, _, cx| this.save(edit, cx))),
                     ),
             );
-        on_photo(content).into_any_element()
+        content.into_any_element()
     }
 }
 
@@ -536,7 +534,7 @@ impl Render for Editor {
                     }),
             )
             // The window can still be moved and closed.
-            .child(div().absolute().top_0().left_0().right_0().child(TitleBar::new().in_the_dark()))
+            .child(div().absolute().top_0().left_0().right_0().child(TitleBar::new()))
             .child(div().absolute().left_0().right_0().bottom_0().h(px(CONTROLS)).child(self.controls(cx)))
     }
 }

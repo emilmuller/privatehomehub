@@ -22,7 +22,7 @@ use hub_words::playback_time;
 
 use crate::{
     Calls,
-    devices::{Connected, Part, system_settings, trouble_in_words},
+    devices::{Connected, Part, troubles_in_words},
     effects::open_effects,
     grid::{beside_screen, grid},
     guests::{copy_link, has_link, turn_off_link, who_wants_to_join},
@@ -859,6 +859,13 @@ fn backdrop(name: &str, radius: Pixels) -> impl IntoElement + use<> {
 
 impl Render for CallWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // It is dark behind all of it, whether the app is light or dark.
+        by_night(cx, |cx| self.view(window, cx))
+    }
+}
+
+impl CallWindow {
+    fn view(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = window.viewport_size();
         let is_group = self.call.as_ref().is_some_and(|call| call.group);
         let (screen, camera, mine) = match self.seen.as_ref().filter(|_| self.goodbye.is_none()) {
@@ -907,6 +914,7 @@ impl Render for CallWindow {
             self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none()).collect();
         let is_small = self.is_small;
         let style = cx.style();
+        let c = &style.colors;
         let row = Row::new(is_small, view.width);
         // A picture of one's own is a quarter as wide as the window, within reason.
         let tile_size = |ratio: f32| {
@@ -932,192 +940,179 @@ impl Render for CallWindow {
 
         // Once is enough.
         let beside_name = if gone.is_some() { SharedString::default() } else { words.clone() };
-        by_night(cx, |cx| {
-            let c = &style.colors;
-            let name = SharedString::from(self.other.title().to_owned());
-            let change = if is_small { "Expand" } else { "Mini window" };
-            let tools = div().relative().occlude().flex().flex_none().pr(px(6.)).when(CAN_STAY_ON_TOP, |this| {
-                let icon = Icon::Named(if is_small { "screen-large" } else { "screen-small" }).size(px(16.)).plain();
-                this.child(
+        let name = SharedString::from(self.other.title().to_owned());
+        let change = if is_small { "Expand" } else { "Mini window" };
+        let tools = div().relative().occlude().flex().flex_none().pr(px(6.)).when(CAN_STAY_ON_TOP, |this| {
+            let icon = Icon::Named(if is_small { "screen-large" } else { "screen-small" }).size(px(16.)).plain();
+            this.child(
+                div()
+                    .id("size")
+                    .role(gpui_kit::Role::Button)
+                    .aria_label(change)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(32.))
+                    .rounded(px(7.))
+                    .hover(|this| this.bg(hsla(0., 0., 1., 0.14)))
+                    .on_click(cx.listener(|this, _, window, cx| this.change_size(window, cx)))
+                    .child(icon.text_color(gpui_kit::white())),
+            )
+        });
+        let title = div()
+            .flex()
+            .size_full()
+            .items_center()
+            .gap(px(9.))
+            .pl(px(14.))
+            .child(div().flex().flex_1().min_w_0().items_baseline().gap(px(9.)).when(has_people, |this| {
+                this.child(div().truncate().text_strong(&style).text_color(c.text).child(name.clone()))
+                    .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(beside_name))
+            }))
+            .child(tools);
+        let is_alone = self.goodbye.is_none()
+            && self.call.as_ref().is_some_and(|call| {
+                call.group && call.others.is_empty() && matches!(call.stage, Stage::Talking { .. })
+            });
+        // In a low window it would cover the name. The link is behind a button of the row as well.
+        let has_room = !is_small && view.height >= px(360.);
+        let copy_link = (is_alone && has_room).then(|| {
+            let copy = Button::new("copy-link", "Copy meeting link").icon(Icon::Link).busy(self.is_copying);
+            div().occlude().mt(px(18.)).child(copy.on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))))
+        });
+        let middle = (!has_people).then(|| {
+            let wide = (view.width.min(view.height) * 0.34).clamp(px(56.), px(168.));
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .pb(px(if is_small { 34. } else { 60. }))
+                .child(if is_group { self.faces(wide, cx) } else { self.face(wide) })
+                .child(
                     div()
-                        .id("size")
-                        .role(gpui_kit::Role::Button)
-                        .aria_label(change)
+                        .mt(px(if is_small { 8. } else { 26. }))
+                        .max_w_full()
+                        .px(px(20.))
+                        .truncate()
+                        .map(|this| match is_small {
+                            true => this.letters(style.metrics.body),
+                            false => this.text_as_large_as(pt(26.)),
+                        })
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.text)
+                        .child(name),
+                )
+                .child(div().text_body(&style).text_color(c.text_secondary).child(words))
+                .children(copy_link)
+        });
+        let shade = |up: bool| {
+            let dark = linear_gradient(
+                if up { 0. } else { 180. },
+                linear_color_stop(hsla(0., 0., 0., 0.62), 0.),
+                linear_color_stop(gpui_kit::transparent_black(), 1.),
+            );
+            let shade = div().absolute().left_0().right_0().bg(dark);
+            if up { shade.bottom_0().h(px(130.)) } else { shade.top_0().h(px(84.)) }
+        };
+        let framed = |id: &'static str, picture: AnyElement, space: Size<Pixels>| {
+            div().id(id).absolute().w(space.width).h(space.height).child(picture).child(
+                div().absolute().inset_0().rounded(MIRROR_RADIUS).border_1().border_color(hsla(0., 0., 1., 0.28)),
+            )
+        };
+        let trouble = troubles_in_words(&trouble).into_iter().map(|(words, settings)| {
+            let open = |url| Link::new(url, "Open Windows settings", move |_, _, cx| cx.open_url(url));
+            (words, settings.map(open))
+        });
+        let coming = awaited(For::Calls, cx).map(|awaited| awaited.words);
+        let notes = trouble.chain(said.into_iter().chain(coming).map(|words| (words, None))).map(|(words, link)| {
+            div()
+                .pb(px(10.))
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .px(px(14.))
+                        .py(px(8.))
+                        .rounded(px(10.))
+                        .on_glass(glass(px(10.)))
+                        .text_body(&style)
+                        .text_color(c.text)
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .size(px(32.))
-                        .rounded(px(7.))
-                        .hover(|this| this.bg(hsla(0., 0., 1., 0.14)))
-                        .on_click(cx.listener(|this, _, window, cx| this.change_size(window, cx)))
-                        .child(icon.text_color(gpui_kit::white())),
+                        .gap(px(12.))
+                        .child(words)
+                        .children(link),
                 )
-            });
-            let title = div()
-                .flex()
-                .size_full()
-                .items_center()
-                .gap(px(9.))
-                .pl(px(14.))
-                .child(div().flex().flex_1().min_w_0().items_baseline().gap(px(9.)).when(has_people, |this| {
-                    this.child(div().truncate().text_strong(&style).text_color(c.text).child(name.clone()))
-                        .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(beside_name))
-                }))
-                .child(tools);
-            let is_alone = self.goodbye.is_none()
-                && self.call.as_ref().is_some_and(|call| {
-                    call.group && call.others.is_empty() && matches!(call.stage, Stage::Talking { .. })
+                .into_any_element()
+        });
+        let below = px(if is_small { 10. } else { 22. });
+        let bottom = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(below)
+            .flex()
+            .flex_col()
+            .child(smooth("notes").children(notes.filter(|_| !is_small)))
+            .child(smooth("asks").children(self.asks(cx)))
+            .children(self.bar(row, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
+                let over = cx.listener(|this, over: &bool, _, cx| {
+                    this.is_over_bar = *over;
+                    cx.notify();
                 });
-            // In a low window it would cover the name. The link is behind a button of the row as well.
-            let has_room = !is_small && view.height >= px(360.);
-            let copy_link = (is_alone && has_room).then(|| {
-                let copy = Button::new("copy-link", "Copy meeting link").icon(Icon::Link).busy(self.is_copying);
-                div().occlude().mt(px(18.)).child(copy.on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))))
-            });
-            let middle = (!has_people).then(|| {
-                let wide = (view.width.min(view.height) * 0.34).clamp(px(56.), px(168.));
+                div().flex().justify_center().child(div().id("bar").occlude().on_hover(over).child(bar))
+            }));
+        // Out of the way of the buttons while they are there.
+        let mirror = tile_size(if is_small { 0.28 } else { 0.22 });
+        let is_beside = !is_small && view.width >= row.size.width + (mirror.width + px(28.)) * 2.;
+        let above = match (shows, is_beside) {
+            (false, _) => px(14.),
+            (true, true) => px(24.),
+            (true, false) => below + row.size.height + px(6.),
+        };
+        let content = div()
+            .id("call")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(BEHIND)
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                // Windows also says so when something under a pointer that rests has changed.
+                if event.position != this.moved.1 {
+                    let was_away = this.moved.0.elapsed() >= REST;
+                    this.moved = (Instant::now(), event.position);
+                    if was_away {
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                if event.click_count() == 2 {
+                    if this.is_small { this.change_size(window, cx) } else { window.toggle_fullscreen() }
+                }
+            }))
+            .when(!has_people, |this| this.child(backdrop(self.other.title(), px(0.))))
+            .children(main)
+            .children(everybody)
+            .children(middle)
+            .children(gone)
+            .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .pb(px(if is_small { 34. } else { 60. }))
-                    .child(if is_group { self.faces(wide, cx) } else { self.face(wide) })
-                    .child(
-                        div()
-                            .mt(px(if is_small { 8. } else { 26. }))
-                            .max_w_full()
-                            .px(px(20.))
-                            .truncate()
-                            .map(|this| match is_small {
-                                true => this.letters(style.metrics.body),
-                                false => this.text_as_large_as(pt(26.)),
-                            })
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text)
-                            .child(name),
-                    )
-                    .child(div().text_body(&style).text_color(c.text_secondary).child(words))
-                    .children(copy_link)
-            });
-            let shade = |up: bool| {
-                let dark = linear_gradient(
-                    if up { 0. } else { 180. },
-                    linear_color_stop(hsla(0., 0., 0., 0.62), 0.),
-                    linear_color_stop(gpui_kit::transparent_black(), 1.),
-                );
-                let shade = div().absolute().left_0().right_0().bg(dark);
-                if up { shade.bottom_0().h(px(130.)) } else { shade.top_0().h(px(84.)) }
-            };
-            let framed = |id: &'static str, picture: AnyElement, space: Size<Pixels>| {
-                div().id(id).absolute().w(space.width).h(space.height).child(picture).child(
-                    div().absolute().inset_0().rounded(MIRROR_RADIUS).border_1().border_color(hsla(0., 0., 1., 0.28)),
-                )
-            };
-            let trouble = trouble.into_iter().map(|trouble| {
-                let link = system_settings(trouble).map(|url| {
-                    Link::new(("allow", trouble as usize), "Open Windows settings", move |_, _, cx| cx.open_url(url))
-                });
-                (SharedString::from(trouble_in_words(trouble)), link)
-            });
-            let coming = awaited(For::Calls, cx).map(|awaited| awaited.words);
-            let notes =
-                trouble.chain(said.into_iter().chain(coming).map(|words| (words, None))).map(|(words, link)| {
-                    div()
-                        .pb(px(10.))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .px(px(14.))
-                                .py(px(8.))
-                                .rounded(px(10.))
-                                .on_glass(glass(px(10.)))
-                                .text_body(&style)
-                                .text_color(c.text)
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .child(words)
-                                .children(link),
-                        )
-                        .into_any_element()
-                });
-            let below = px(if is_small { 10. } else { 22. });
-            let bottom = div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(below)
-                .flex()
-                .flex_col()
-                .child(smooth("notes").children(notes.filter(|_| !is_small)))
-                .child(smooth("asks").children(self.asks(cx)))
-                .children(self.bar(row, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
-                    let over = cx.listener(|this, over: &bool, _, cx| {
-                        this.is_over_bar = *over;
-                        cx.notify();
-                    });
-                    div().flex().justify_center().child(div().id("bar").occlude().on_hover(over).child(bar))
-                }));
-            // Out of the way of the buttons while they are there.
-            let mirror = tile_size(if is_small { 0.28 } else { 0.22 });
-            let is_beside = !is_small && view.width >= row.size.width + (mirror.width + px(28.)) * 2.;
-            let above = match (shows, is_beside) {
-                (false, _) => px(14.),
-                (true, true) => px(24.),
-                (true, false) => below + row.size.height + px(6.),
-            };
-            let content = div()
-                .id("call")
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                .bg(BEHIND)
-                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                    // Windows also says so when something under a pointer that rests has changed.
-                    if event.position != this.moved.1 {
-                        let was_away = this.moved.0.elapsed() >= REST;
-                        this.moved = (Instant::now(), event.position);
-                        if was_away {
-                            cx.notify();
-                        }
-                    }
-                }))
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    if event.click_count() == 2 {
-                        if this.is_small { this.change_size(window, cx) } else { window.toggle_fullscreen() }
-                    }
-                }))
-                .when(!has_people, |this| this.child(backdrop(self.other.title(), px(0.))))
-                .children(main)
-                .children(everybody)
-                .children(middle)
-                .children(gone)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .when(has_picture, |this| this.child(shade(false)).child(shade(true)))
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .child(TitleBar::new().in_the_dark().child(title)),
-                        )
-                        .child(bottom)
-                        .shown("tools", shows),
-                )
-                // In front of the shade, or the person themselves would get dark with it.
-                .children(mine.map(|picture| {
-                    framed("mine", picture, mirror).right(px(if is_small { 10. } else { 16. })).bottom(above)
-                }))
-                .children(self.sharing(view, cx));
-            plain_frame(content, window, cx)
-        })
+                    .when(has_picture, |this| this.child(shade(false)).child(shade(true)))
+                    .child(div().absolute().top_0().left_0().right_0().child(TitleBar::new().child(title)))
+                    .child(bottom)
+                    .shown("tools", shows),
+            )
+            // In front of the shade, or the person themselves would get dark with it.
+            .children(mine.map(|picture| {
+                framed("mine", picture, mirror).right(px(if is_small { 10. } else { 16. })).bottom(above)
+            }))
+            .children(self.sharing(view, cx));
+        plain_frame(content, window, cx)
     }
 }

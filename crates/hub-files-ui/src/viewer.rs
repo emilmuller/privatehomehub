@@ -12,10 +12,9 @@ use std::{
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Focusable, Size,
-    Anchor, AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Hsla,
-    KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Window, anchored, black, canvas,
-    deferred, div, hsla, point, px, size, white,
+    Anchor, AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Size, Window, anchored,
+    black, canvas, div, hsla, point, px, size, white,
 };
 use hub_app::{
     AccessChip, Account, AddWho, Asks, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare, WhoPicked,
@@ -32,12 +31,12 @@ use hub_client::{
 use hub_talk_ui::Conversation;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, OnGlass, Picked, Scrolls, Style, StyledText, Sure, TitleBar, details_row,
-    floats, glass, high, menu_at,
+    floats, foremost, glass, high, menu_at,
     motion::{INSPECTOR, Moving, USUAL, follow, mix},
-    on_photo, open_menu, progress_ring_on, region, smooth, tools_height,
+    on_glass, open_menu, over_photo, progress_ring_on, region, smooth, tools_height,
 };
 use hub_viewer_ui::{
-    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, on_dark, room as dark_room, strip, tool, top_shade,
+    Bar, Fills, STRIP, Screen, Zoom, arrows, between, faint, room as dark_room, strip, tool, top_shade,
 };
 use hub_views::{files::size_of, photos};
 use jiff::tz::TimeZone;
@@ -446,8 +445,9 @@ impl Viewer {
                 cx.notify();
             });
             let find = floats().p(px(14.)).occlude().on_mouse_down_out(close).child(self.find_who.clone());
+            let find = on_glass(cx, |_| find);
             let find = anchored().position(place).snap_to_window_with_margin(px(8.)).child(find);
-            return Some(deferred(find).with_priority(2).into_any_element());
+            return Some(foremost(find, 2).into_any_element());
         };
         let mut options = Vec::new();
         let mut deeds: Vec<Result<NewTag, Uuid>> = Vec::new();
@@ -679,7 +679,7 @@ impl Viewer {
 
     /// What can be done with photos that show nearly the same.
     fn alike_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = on_dark(cx);
+        let style = cx.style();
         let is_best = self.index == 0;
         let words = if is_best { "Top pick, shown in Photos" } else { "Similar photo" };
         let button = |id: &'static str, words: &'static str, does: fn(&mut Self, &mut Context<Self>)| {
@@ -702,7 +702,7 @@ impl Viewer {
             .child(button("alone", "Remove from group", Self::show_alone))
             .child(button("only", "Keep this, delete the rest", Self::keep_only_this))
             .child(button("done", "Done", Self::leave_alike).kind(Kind::Subtle));
-        on_photo(bar).into_any_element()
+        bar.into_any_element()
     }
 
     /// A photo that moves does so once when it comes into view, without a sound.
@@ -1202,7 +1202,7 @@ impl Viewer {
             (detail, count) => format!("{detail}, {} of {count}", self.index + 1),
         };
         let access = (!self.is_fixed())
-            .then(|| on_photo(AccessChip::new(("access-of", self.index), Named::file(photo.id), photo.space).plain()));
+            .then(|| AccessChip::new(("access-of", self.index), Named::file(photo.id), photo.space).plain());
         // What one looks at, what one does with it, and what one sees of it.
         let mut looks = Vec::new();
         if photo.alike > 0 && self.outside.is_none() {
@@ -1265,7 +1265,7 @@ impl Viewer {
 
     fn said(&self, style: &Style) -> impl IntoElement + use<> {
         let title = div().text_caption(style).font_weight(gpui_kit::FontWeight::MEDIUM).pb(px(4.));
-        div().child(title.child("Comments")).child(on_photo(self.conversation.clone()))
+        div().child(title.child("Comments")).child(self.conversation.clone())
     }
 
     /// What there is to know about a photo of another home, or about a picture in a document.
@@ -1333,8 +1333,7 @@ impl Viewer {
 
     /// `covered` says how much of a zoomed photo may be behind it, from 0 to 1.
     fn sheet(&self, covered: f32, cx: &mut Context<Self>) -> AnyElement {
-        // It lies in the dark room of the photo, also by day.
-        let style = on_dark(cx);
+        let style = cx.style();
         let c = &style.colors;
         let me = cx.global::<Account>().me.person.clone();
         let shown = self.details.show(cx, |details| {
@@ -1450,7 +1449,7 @@ impl Viewer {
                                 .filter(|(_, value)| !value.is_empty())
                                 .map(|(name, value)| details_row(name, value, &style)),
                         )
-                        .child(details_row("Visible to", div().flex().child(on_photo(access)), &style))
+                        .child(details_row("Visible to", div().flex().child(access), &style))
                         .child(
                             div()
                                 .ml(px(-10.))
@@ -1513,7 +1512,7 @@ impl Viewer {
     }
 
     fn tag(&self, tag: &Tag, cx: &Context<Self>) -> AnyElement {
-        let style = on_dark(cx);
+        let style = cx.style();
         let c = &style.colors;
         let id = tag.id;
         let at_home = match tag.tag.who {
@@ -1521,7 +1520,7 @@ impl Viewer {
             _ => None,
         };
         let who = Named::thing(tag.tag.who.id());
-        let seen_by = tag.seen_by.map(|audience| on_photo(AccessChip::new("tag-access", who, audience).icon_only()));
+        let seen_by = tag.seen_by.map(|audience| AccessChip::new("tag-access", who, audience).icon_only());
         div()
             .id(id)
             .group("tag")
@@ -1550,7 +1549,7 @@ impl Viewer {
                         .aria_label(format!("Yes, this is {}", tag.tag.name))
                         .rounded_full()
                         .p(px(5.))
-                        .bg(c.accent)
+                        .bg(c.accent_ground)
                         .hover(|this| this.bg(c.accent_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let right = right.clone();
@@ -1713,6 +1712,15 @@ impl Late {
 
 impl Render for Late {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.viewer {
+            Some(viewer) => div().size_full().child(viewer.clone()).into_any_element(),
+            None => over_photo(cx, |cx| self.waiting(cx)).into_any_element(),
+        }
+    }
+}
+
+impl Late {
+    fn waiting(&self, cx: &App) -> Div {
         let style = cx.style();
         let trouble = self.trouble.clone().map(|trouble| {
             div()
@@ -1721,16 +1729,10 @@ impl Render for Late {
                 .items_center()
                 .justify_center()
                 .text_body(&style)
-                .text_color(faint(0.8))
+                .text_color(style.colors.text_secondary)
                 .child(trouble)
         });
-        match &self.viewer {
-            Some(viewer) => div().size_full().child(viewer.clone()),
-            None => {
-                let bar = TitleBar::new().in_the_dark();
-                div().size_full().flex().flex_col().bg(hsla(0., 0., 0.05, 1.)).child(bar).children(trouble)
-            }
-        }
+        div().size_full().flex().flex_col().bg(hsla(0., 0., 0.05, 1.)).child(TitleBar::new()).children(trouble)
     }
 }
 
@@ -1748,6 +1750,13 @@ impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_screen(window, cx);
         self.window = Some(window.window_handle());
+        // It is dark behind all of it, whether the app is light or dark.
+        over_photo(cx, |cx| self.view(window, cx))
+    }
+}
+
+impl Viewer {
+    fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let full = self.screen.full(window, cx);
         let style = cx.style();
         let whole = window.viewport_size();
@@ -1987,11 +1996,12 @@ impl Render for Viewer {
                         .top(top + px(6.))
                         .bottom(px(12.))
                         .right(px(12. - (1. - sheet) * SHEET))
-                        .child(on_photo(self.sheet(covered, cx))),
+                        .child(self.sheet(covered, cx)),
                 )
             })
             .children(face_menu)
             .children(self.editor.clone())
+            .into_any_element()
     }
 }
 

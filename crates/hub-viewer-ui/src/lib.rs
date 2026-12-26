@@ -14,7 +14,7 @@ mod zoom;
 
 pub use look::{Content, Item, Look, Looker, Source, Work, looks_at};
 pub use picture::{filling, framed, light_of};
-pub use room::{Bar, NARROW, STRIP, arrows, between, faint, on_dark, room, strip, tool, top_shade};
+pub use room::{Bar, NARROW, STRIP, arrows, between, faint, room, strip, tool, top_shade};
 pub use screen::{Fills, Screen};
 pub use zoom::{NEAREST, Zoom};
 

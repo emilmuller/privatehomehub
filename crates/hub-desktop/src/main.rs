@@ -5,6 +5,7 @@ mod anywhere;
 mod as_apps;
 mod assistant_panel;
 mod at_taskbar;
+mod behind;
 mod code;
 mod commands;
 mod desk;

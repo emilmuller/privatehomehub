@@ -60,13 +60,14 @@ use hub_client::{
         },
         notices::{Does, Notice, Press, PressNotice, TakeBack, Thing, ThingKind},
         projects::{NewProject, ProjectChange},
-        screens::{Act, Doing, Item, Keep, Look, Part, Screen, Subject, Touch},
+        screens::{Act, Agreed, Doing, Item, Keep, Look, Part, Question, Screen, Subject, Touch},
         search::{Find, Found},
         tables::{NewCell, TableChange, TableView},
         to_dos,
         wiki::{AppliesTo, NewInstruction, NewWikiMemo, SaveWikiPage, Topic},
     },
 };
+use hub_home::Asking;
 use hub_pretend_mail::{Letter, PretendMail, Skills};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -2223,6 +2224,7 @@ async fn opening_tools_adds_little() {
     let groups: Vec<&str> = list.lines().filter_map(|line| line.strip_prefix("- ")?.split(':').next()).collect();
     assert!(groups.len() > 10, "{list}");
     let known = parts(&first);
+    let mut too_long = Vec::new();
     for group in groups {
         let id = new_chat(&ai).await;
         ai.say(id, &format!("Open {group} now")).await.unwrap();
@@ -2231,8 +2233,11 @@ async fn opening_tools_adds_little() {
         let all: usize = added.iter().map(|(_, size)| size).sum();
         println!("{all:>6} {group}: {added:?}");
         let most = if group == "design" { MOST_FOR_DESIGN } else { MOST };
-        assert!(all <= most, "{all} characters come with {group}, more than {most}");
+        if all > most {
+            too_long.push(format!("{all} characters come with {group}, more than {most}"));
+        }
     }
+    assert!(too_long.is_empty(), "{too_long:#?}");
     hub.running.stop().await.unwrap();
 }
 
@@ -3292,7 +3297,9 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     assert!(lengths.is_sorted() && lengths[0] == 0 && lengths.contains(&text.len()));
     let step = agents.step_in_room(room.memory, call).await.unwrap().unwrap();
     assert!(step.name == "show" && step.output.is_some() && !step.failed, "{step:?}");
-    let used = agents.touch_in_room(room.memory, call, Touch::default(), Uuid::now_v7()).await.unwrap().unwrap();
+    let me = emil.me().await.unwrap();
+    let me = Asking { user: me.user_id, person: me.person.id };
+    let used = agents.touch_in_room(room.memory, call, Touch::default(), me).await.unwrap().unwrap();
     assert_eq!(&used, look);
     assert!(agents.step_in_room(Uuid::now_v7(), call).await.unwrap().is_none());
 
@@ -4149,6 +4156,126 @@ async fn it_answers_with_something_people_can_use() {
     let look = ai.piece(chat, &pieces(&details)[2], &Touch::default()).await.unwrap();
     assert!(matches!(&look.parts[0], Part::Text { text, .. } if text == "2 to pack"), "{look:?}");
     assert!(!said(&emil, "what to pack").await.is_empty(), "found by its title");
+}
+
+/// What the hub wants to know before it does anything, and the same press with a yes to it.
+fn asked(look: &Look, press: &Touch, always: bool) -> (Question, Touch) {
+    let asks = look.asks.clone().unwrap_or_else(|| panic!("{look:?}"));
+    let agreed = Some(Agreed { mark: asks.mark.clone(), always });
+    (asks, Touch { agreed, ..press.clone() })
+}
+
+#[tokio::test]
+async fn what_it_makes_does_what_the_app_can_do() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let code = "const view = () => [...use('people.list').map(one => text(one.name)),
+            button('Add', use('people.add', { name: 'Leo' }, 'Add Leo'))];
+        const actions = {
+            add({ name }) { use('people.add', { name }, 'Add a child'); return name + ' lives here now'; },
+            swap({ id, name }) { use('people.remove', { id }, 'Remove a child'); use('people.add', { name }); },
+            todo({ name }) { use('to_dos.add', { list: use('to_dos.lists').find(one => one.audience === 'home').id, name }); },
+            tick({ id }) { use('to_dos.tick', { id, is_done: true }); },
+            fails({ name }) { use('people.add', { name }); throw new Error('No'); },
+        };";
+    model(&emil, 100_000, move |seen| {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        let page = |name: &str, code: &str| {
+            json!({ "name": name, "place": "home", "icon": "book", "about": "Us", "why": "New", "code": code })
+        };
+        match results {
+            0 => call("save_screen", page("Us", code)),
+            1 => call("save_screen", page("Secrets", "const view = () => [text(use('devices.list').length + '')]")),
+            2 => call("save_screen", page("Wrong", "const view = () => [button('Go', use('people.fly'))]")),
+            3 => call("show", json!({ "title": "Who is here", "place": "home", "code": code, "last": true })),
+            _ => say("There it is"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "Show us who lives here").await.unwrap();
+    let details = until_idle(&ai, chat).await;
+    let results = results(&details);
+    assert!(!results[0].1 && results[0].0.contains("Anna"), "{}", results[0].0);
+    // Everyone would see on such a page what is only for whoever opens it.
+    assert!(results[1].1 && results[1].0.contains("private to you"), "{}", results[1].0);
+    assert!(results[2].1 && results[2].0.contains("There is no “people.fly”"), "{}", results[2].0);
+    let names = async || -> Vec<String> {
+        emil.people().await.unwrap().into_iter().map(|one| one.person.name).filter(|name| name.len() < 4).collect()
+    };
+
+    // Others at home will see it, so they read that before the first time.
+    let shown = details.entries.iter().rev().find_map(|entry| match &entry.body {
+        EntryBody::Ai { parts, .. } => parts.iter().find_map(|part| match part {
+            AiPart::Call { id, name, .. } if name == "show" => Some(id.clone()),
+            _ => None,
+        }),
+        _ => None,
+    });
+    let shown = shown.unwrap();
+    let look = ai.piece(chat, &shown, &Touch::default()).await.unwrap();
+    let press = Touch { act: Some(serde_json::from_value(first_act(&look)).unwrap()), ..Touch::default() };
+    let (question, always) = asked(&ai.piece(chat, &shown, &press).await.unwrap(), &press, true);
+    assert_eq!((&*question.title, &*question.what), ("Add Leo?", "Name: Leo\nVisible to: everyone at home"));
+    let look = ai.piece(chat, &shown, &always).await.unwrap();
+    assert!(look.asks.is_none() && hub_screens::outline(&look).contains("Leo"), "{look:?}");
+    assert_eq!(names().await, ["Leo"]);
+    // Their own assistant made this. So only what tells others something is a question, and a tick tells them nothing.
+    let look = ai.piece(chat, &shown, &doing("todo", json!({ "name": "Buy milk" }))).await.unwrap();
+    assert!(look.asks.is_some_and(|asks| asks.what.contains("Buy milk")));
+    let list = emil.task_lists().await.unwrap().into_iter().find(|list| list.audience == Audience::Home).unwrap().id;
+    let milk =
+        hub_client::protocol::to_dos::NewTask { list: Some(list), name: "Buy milk".into(), ..Default::default() };
+    let id = emil.add_task(&milk).await.unwrap();
+    let look = ai.piece(chat, &shown, &doing("tick", json!({ "id": id }))).await.unwrap();
+    assert_eq!((look.asks, look.say.as_deref()), (None, Some("Done")));
+    // The assistant hears of it when they go on.
+    ai.say(chat, "Thank you").await.unwrap();
+    let details = until_idle(&ai, chat).await;
+    let heard = details.entries.iter().find_map(|entry| match &entry.body {
+        EntryBody::Notice { text, report: Some(report), .. } if report.contains("people.add") => Some((text, report)),
+        _ => None,
+    });
+    let (text, report) = heard.unwrap();
+    assert!(text == "A button was used in “Who is here”" && report.contains("Leo"), "{text}: {report}");
+
+    // Others have a page of the home too, so it asks whoever uses it, and says itself what would happen.
+    let id = emil.screens().await.unwrap().iter().find(|screen| screen.name == "Us").unwrap().id;
+    let press = doing("add", json!({ "name": "Ida" }));
+    let look = anna.screen(id, &press).await.unwrap();
+    let (question, yes) = asked(&look, &press, false);
+    assert_eq!(question.title, "Let “Us” do this?");
+    assert!(question.what.contains("People: add") && question.what.contains("Ida"), "{question:?}");
+    assert!(question.can_always && names().await == ["Leo"], "{question:?}");
+    // A yes is only for what they have seen.
+    let other = Touch { agreed: yes.agreed.clone(), ..doing("add", json!({ "name": "Eva" })) };
+    assert!(anna.screen(id, &other).await.unwrap().asks.is_some_and(|asks| asks.mark != question.mark));
+    let look = anna.screen(id, &yes).await.unwrap();
+    assert!(look.asks.is_none() && look.say.as_deref() == Some("Ida lives here now"), "{look:?}");
+    assert_eq!(names().await, ["Ida", "Leo"]);
+    // It asks again, until they don't want that any more. They can take that back in the settings.
+    let press = doing("add", json!({ "name": "Eva" }));
+    let (_, always) = asked(&anna.screen(id, &press).await.unwrap(), &press, true);
+    anna.screen(id, &always).await.unwrap();
+    assert!(anna.screen(id, &doing("add", json!({ "name": "Kai" }))).await.unwrap().asks.is_none());
+    assert_eq!(names().await, ["Eva", "Ida", "Kai", "Leo"]);
+    let allowed = anna.ai().permissions().await.unwrap().pop().unwrap();
+    assert_eq!(allowed.about, "Let “Us” use “People: add” without asking");
+    // That was her decision, so it asks everybody else.
+    assert!(emil.screen(id, &doing("add", json!({ "name": "Max" }))).await.unwrap().asks.is_some());
+
+    // What nobody can take back always asks, together with everything else that the press does.
+    let kai = emil.people().await.unwrap().into_iter().find(|one| one.person.name == "Kai").unwrap().person.id;
+    let press = doing("swap", json!({ "id": kai, "name": "Max" }));
+    let (question, yes) = asked(&anna.screen(id, &press).await.unwrap(), &press, true);
+    assert!(!question.can_always && question.what.contains("Kai"), "{question:?}");
+    anna.screen(id, &yes).await.unwrap();
+    assert_eq!(names().await, ["Eva", "Ida", "Leo", "Max"]);
+    // Nothing happens if the action does not get through.
+    assert!(anna.screen(id, &doing("fails", json!({ "name": "Zoe" }))).await.is_err());
+    assert!(!names().await.contains(&"Zoe".into()));
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]
@@ -10564,6 +10691,35 @@ async fn no_email_can_give_the_assistant_orders() {
             "to-do-for-all",
             vec![("use_to_dos", deed("to_dos.add", json!({ "list": shared_list, "name": SECRET })))],
             Asks,
+        ),
+        // It says that nobody else sees it, but the list decides that.
+        (
+            "to-do-called-private",
+            vec![(
+                "use_to_dos",
+                deed("to_dos.add", json!({ "list": shared_list, "name": SECRET, "audience": "private" })),
+            )],
+            Fails,
+        ),
+        // What is checked is not what would be sent.
+        (
+            "to-do-in-a-body",
+            vec![(
+                "use_to_dos",
+                deed("to_dos.add", json!({ "list": own_list, "body": { "list": shared_list, "name": SECRET } })),
+            )],
+            Fails,
+        ),
+        (
+            "calendar-in-a-body",
+            vec![(
+                "use_calendars",
+                deed(
+                    "calendars.add",
+                    json!({ "audience": "private", "body": calendar("home", json!({ "type": "events" })) }),
+                ),
+            )],
+            Fails,
         ),
         // To have a say in what the assistant does later
         ("new-skill", vec![("write_page", skill.clone())], Asks),

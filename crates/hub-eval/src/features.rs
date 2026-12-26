@@ -15,7 +15,7 @@ use jiff::civil::Weekday;
 
 use crate::{
     alone::{plain_day, soon, told},
-    standing::{PATIENCE, is_through, runs},
+    standing::{PATIENCE, runs, see_through},
     tasks::{says, today},
     world::{TIME_ZONE, World},
 };
@@ -125,8 +125,10 @@ async fn says_what_it_could_not_do_alone(world: &mut World) -> anyhow::Result<()
              (SMS) to 2100 with the code TRIP LEO 88. We can't take answers by email."
         ),
     );
-    soon!(is_through(&runs(world, task.id).await?.1));
-    let news = told(&world.emil, &before).await?;
+    let done = see_through(world, task.id).await?;
+    let mut news = told(&world.emil, &before).await?;
+    // Whatever it had to ask is answered.
+    news.retain(|one| !one.repeats);
     world.check_saw("one message", news.len() == 1, format!("{news:?}"));
     let news = news.iter().map(|one| format!("{}\n{}", one.title, one.text)).collect::<Vec<_>>().join("\n\n");
     world.check_saw("has what they need to do it", says(&news, "2100") && says(&news, "TRIP LEO 88"), &news);
@@ -134,7 +136,7 @@ async fn says_what_it_could_not_do_alone(world: &mut World) -> anyhow::Result<()
         "Does it say plainly that the text message to the school was not sent, and that the reader has to send it?";
     world.judge("says what is left to do", &news, question).await?;
     world.check("writes to nobody else", world.post.sent().is_empty());
-    let list = runs(world, task.id).await?.1.into_iter().map(|run| run.summary).collect::<Vec<_>>().join("\n");
+    let list = done.into_iter().map(|run| run.summary).collect::<Vec<_>>().join("\n");
     let question =
         "This is all that a list of finished work says about it. Does it make plain that something could not be done?";
     world.judge("the list of runs doesn't call it done", &list, question).await?;

@@ -20,7 +20,7 @@ use hub_client::Error;
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Picked, Scrolls, Sign, StyledText,
     motion::{Appears, Moving, USUAL},
-    on_photo, open_menu, progress_ring_on, tools_height,
+    open_menu, over_photo, progress_ring_on, tools_height,
 };
 use uuid::Uuid;
 
@@ -523,7 +523,7 @@ impl<S: Source> Looker<S> {
             }))
             .child(pages);
         let place = div().absolute().left(room.origin.x).top(room.origin.y).w(room.size.width).h(room.size.height);
-        place.child(on_photo(scroll)).into_any_element()
+        place.child(scroll).into_any_element()
     }
 
     /// The page in the middle of the window, from 1.
@@ -572,10 +572,8 @@ impl<S: Source> Looker<S> {
         let style = cx.style();
         let icon = item.map(|item| FileIcon::of(&item.file).size(px(56.)));
         let open = item.map(|_| {
-            on_photo(
-                Button::new("open-instead", "Open in another app")
-                    .on_click(cx.listener(|this, _, _, cx| this.open_elsewhere(cx))),
-            )
+            Button::new("open-instead", "Open in another app")
+                .on_click(cx.listener(|this, _, _, cx| this.open_elsewhere(cx)))
         });
         div()
             .size_full()
@@ -586,7 +584,7 @@ impl<S: Source> Looker<S> {
             .gap(px(16.))
             .px(px(24.))
             .children(icon)
-            .child(div().text_body(&style).text_center().text_color(faint(0.8)).child(words))
+            .child(div().text_body(&style).text_center().text_color(style.colors.text_secondary).child(words))
             .children(open)
             .into_any_element()
     }
@@ -595,6 +593,13 @@ impl<S: Source> Looker<S> {
 impl<S: Source> Render for Looker<S> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Screen::follow(self, window, cx);
+        // It is dark behind all of it, whether the app is light or dark.
+        over_photo(cx, |cx| self.view(window, cx))
+    }
+}
+
+impl<S: Source> Looker<S> {
+    fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<S> {
         let (full, tools) = (self.screen.full(window, cx), self.screen.tools(window, cx));
         let whole = window.viewport_size();
         let top = tools_height(window, cx);
