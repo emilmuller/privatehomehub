@@ -568,7 +568,7 @@ pub fn drop_zone(
         Some(goes) => vec![land(uploads, goes, pictures, cx)],
         None => {
             let to = |space| Goes::To(Destination { space, parent: None });
-            let organized = Organizer::is_ready(cx).then_some(Goes::Organized);
+            let organized = Organizer::of(cx).read(cx).is_there().then_some(Goes::Organized);
             let all = organized.into_iter().chain([to(Audience::Home), to(Audience::Private)]);
             all.map(|goes| land(uploads, goes, pictures, cx)).collect()
         }
@@ -628,8 +628,17 @@ pub fn takes_drops(uploads: &Entity<Uploads>, goes: Goes, pictures: bool, cx: &A
         .border_2()
         .border_color(Hsla { a: 0., ..line })
         .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(glow).border_color(line))
-        .on_drop(move |paths: &ExternalPaths, _, cx| {
-            let paths = paths.paths().to_vec();
-            uploads.update(cx, |uploads, cx| uploads.add(paths, goes, pictures, cx));
+        .on_drop(move |paths: &ExternalPaths, window, cx| {
+            let (paths, uploads) = (paths.paths().to_vec(), uploads.clone());
+            let add = Rc::new(move |goes: Goes, cx: &mut App| {
+                uploads.update(cx, |uploads, cx| uploads.add(paths.clone(), goes, pictures, cx));
+            });
+            if goes != Goes::Organized {
+                return add(goes, cx);
+            }
+            let private = Destination { space: Audience::Private, parent: None };
+            let or = add.clone();
+            let then = move |_: &mut Window, cx: &mut App| add(Goes::Organized, cx);
+            Organizer::when_allowed(then, move |_, cx| or(private.into(), cx), window, cx);
         })
 }

@@ -14,7 +14,10 @@ use gpui_kit::{App, SharedString, Task};
 use hub_app::{Account, Deed, Front, Live, LiveAbout, Says, did_not_work, end_live, failure, online, show_live};
 use hub_client::{
     Error, Session,
-    protocol::{Audience, Destination, NewFolder},
+    protocol::{
+        Audience, Destination, NewFolder,
+        ai::{AiMaySee, AiSees},
+    },
 };
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -189,6 +192,12 @@ enum Saved {
     Unsorted { files: Vec<Uuid>, folders: Vec<Uuid> },
 }
 
+/// Whether the AI may read what somebody uploads. There is no window to ask in.
+async fn may_organize(session: &Session) -> bool {
+    let may = |one: &AiMaySee| one.what == AiSees::Uploads && one.model.is_some() && one.allowed;
+    session.ai().may_see().await.is_ok_and(|all| all.iter().any(may))
+}
+
 async fn bring(
     session: &Session,
     paths: Vec<PathBuf>,
@@ -197,7 +206,7 @@ async fn bring(
     total: &AtomicU64,
 ) -> Result<Saved, Error> {
     let space = Audience::Private;
-    let is_organized = folder.is_none() && session.ai().status().await.is_ok_and(|status| status.ready);
+    let is_organized = folder.is_none() && may_organize(session).await;
     let within = match folder {
         Some(name) => Some(make(session, name.to_owned(), space, None, true).await?),
         None => None,

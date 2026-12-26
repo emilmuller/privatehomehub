@@ -4,6 +4,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
+- “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
 - Pictures for contacts, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
 
 ## 0.4.0

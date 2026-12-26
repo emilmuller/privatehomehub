@@ -308,18 +308,21 @@ impl AiUse {
 pub enum AiSees {
     /// To name albums, and for whatever the hub cannot tell by itself.
     Photos,
+    /// What somebody uploads without choosing a place, to find one for it. It is theirs alone until it has one.
+    Uploads,
     /// Something that a later hub asks for.
     #[serde(other)]
     Other,
 }
 
 impl AiSees {
-    pub const ALL: [Self; 1] = [Self::Photos];
+    pub const ALL: [Self; 2] = [Self::Photos, Self::Uploads];
 
     /// Which kind of work it is for. The model for that is the one that looks.
     pub fn is_for(self) -> AiUse {
         match self {
             Self::Photos => AiUse::Photos,
+            Self::Uploads => AiUse::Tasks,
             Self::Other => AiUse::Other,
         }
     }

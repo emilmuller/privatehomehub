@@ -10,26 +10,30 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, SharedString, Task, Window, div, px};
 use hub_app::{
-    AI_MODELS, AccessChip, Account, AskHub, Doing, Front, Live, LiveAbout, Loaded, Says, Turns, done_doing, failure,
-    go_to, is_looked_at, keep, now_doing, on_ai_news, on_change, open_thing_from_afar, show_live, words::listed,
+    AI_MODELS, AccessChip, Account, AskHub, Doing, Front, Live, LiveAbout, Loaded, Says, Turns, did_not_work,
+    done_doing, failure, go_to, is_looked_at, keep, now_doing, on_ai_news, on_change, open_thing_from_afar, show_live,
+    words::listed,
 };
 use hub_client::{
     Error,
     protocol::{
-        ChangeFile, File, FileKind,
-        ai::{AiEvent, Answer, Approval, TaskRun, Undone, handling::Handling},
+        Audience, ChangeFile, File, FileKind,
+        ai::{AiEvent, AiMaySee, AiSees, Answer, Approval, LetAiSee, TaskRun, Undone, handling::Handling},
         notices::{Thing, ThingKind},
         search::Named,
         wiki::Topic,
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Scrolls, StyledText, glass, motion::Appears,
-    smooth,
+    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Scrolls, StyledText, Sure, glass,
+    motion::Appears, smooth,
 };
-use hub_views::files::{
-    organized::{Batch, Placed, Spot, Stage, batches, names, unfinished},
-    places::{Folders, Where},
+use hub_views::{
+    ai_sees::{asked, question},
+    files::{
+        organized::{Batch, Placed, Spot, Stage, batches, names, unfinished},
+        places::{Folders, Where},
+    },
 };
 use uuid::Uuid;
 
@@ -57,8 +61,8 @@ pub struct Organizer {
     ids: Vec<Uuid>,
     handling: Loaded<Handling>,
     loads: Rc<Turns<Self>>,
-    /// There is an AI that can do it.
-    pub is_ready: bool,
+    /// Which AI does it, and whether it may. None on a hub that can't do that yet.
+    ai: Option<AiMaySee>,
     /// The question that somebody has just answered, so that it goes away at once.
     answered: Option<Uuid>,
     /// What could not be undone, by the conversation that it was done in.
@@ -74,14 +78,14 @@ impl Organizer {
         keep(cx, |cx| {
             on_ai_news(cx, |this: &mut Self, event, cx| match event {
                 AiEvent::Reload | AiEvent::ModelChosen { .. } => {
-                    this.ask_whether_ready(cx);
+                    this.ask_what_ai_may(cx);
                     this.load(cx);
                 }
                 AiEvent::HandlingChanged => this.load(cx),
                 _ => {}
             });
-            // The hub tells this when somebody chooses the models of the home.
-            on_change(cx, &["order"], Self::ask_whether_ready);
+            // The hub tells this when somebody chooses another model, or what it may look at.
+            on_change(cx, &["order"], |this: &mut Self, cx| this.ask_what_ai_may(cx));
             // People can move or rename one of them, too.
             on_change(cx, &["files"], |this: &mut Self, cx| {
                 if !this.ids.is_empty() {
@@ -96,33 +100,97 @@ impl Organizer {
                 ids: Vec::new(),
                 handling: Loaded::Loading,
                 loads: Rc::new(Turns::new(Self::fetch)),
-                is_ready: false,
+                ai: None,
                 answered: None,
                 stayed: HashMap::new(),
                 trouble: None,
             };
-            this.ask_whether_ready(cx);
+            this.ask_what_ai_may(cx);
             this.load(cx);
             this
         })
     }
 
-    /// Whether somebody can leave it to the assistant where their files go.
-    pub fn is_ready(cx: &mut App) -> bool {
-        Self::of(cx).read(cx).is_ready
+    /// Whether there is an AI that could do it.
+    pub fn is_there(&self) -> bool {
+        self.ai.as_ref().is_some_and(|ai| ai.model.is_some())
     }
 
-    fn ask_whether_ready(&mut self, cx: &mut Context<Self>) {
+    /// Whether the AI may do it.
+    pub fn is_allowed(&self) -> bool {
+        self.is_there() && self.ai.as_ref().is_some_and(|ai| ai.allowed)
+    }
+
+    /// Whether this is what happens to an upload if nobody says anything else. It is not once they have said no.
+    pub fn is_usual(&self) -> bool {
+        self.is_there() && self.ai.as_ref().is_some_and(|ai| ai.allowed || ai.asks)
+    }
+
+    fn ask_what_ai_may(&self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        cx.ask(async move { ai.status().await }, |this, status, cx| {
-            if let Ok(status) = status
-                && this.is_ready != status.ready
-            {
-                this.is_ready = status.ready;
-                cx.notify();
+        cx.ask(async move { ai.may_see().await }, |this, answer, cx| {
+            if let Ok(all) = answer {
+                this.set_ai(all, cx);
             }
         })
         .detach();
+    }
+
+    fn set_ai(&mut self, all: Vec<AiMaySee>, cx: &mut Context<Self>) {
+        let new = all.into_iter().find(|one| one.what == AiSees::Uploads);
+        if self.ai != new {
+            self.ai = new;
+            cx.notify();
+        }
+    }
+
+    /// Goes on with `then` if the AI may read what somebody uploads, and with `or` if not. Before anything goes to a model
+    /// outside of the home for the first time, people see who gets what.
+    pub fn when_allowed(
+        then: impl Fn(&mut Window, &mut App) + 'static,
+        or: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let this = Self::of(cx);
+        if this.read(cx).is_allowed() {
+            return then(window, cx);
+        }
+        let Some(ai) = this.read(cx).ai.clone() else { return or(window, cx) };
+        let Some(text) = asked(AiSees::Uploads, &[&ai]) else { return or(window, cx) };
+        let title = question(AiSees::Uploads, &[&ai]);
+        let asked_in = window.window_handle();
+        let answer = |allowed: bool, go_on: Rc<dyn Fn(&mut Window, &mut App)>| {
+            let this = this.clone();
+            move |cx: &mut App| {
+                this.update(cx, |this, cx| this.allow(allowed, cx));
+                // The question has to be gone before something else opens.
+                let go_on = go_on.clone();
+                cx.defer(move |cx| {
+                    let _ = asked_in.update(cx, |_, window, cx| go_on(window, cx));
+                });
+            }
+        };
+        let (yes, no) = (answer(true, Rc::new(then)), answer(false, Rc::new(or)));
+        Sure::either(title, text, ("Allow", yes), ("Don't allow", no), window, cx);
+    }
+
+    fn allow(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        // Seen at once. The hub says the same a moment later.
+        if let Some(ai) = &mut self.ai {
+            (ai.allowed, ai.asks) = (allowed, false);
+        }
+        let ai = Account::session(cx).ai();
+        let choice = LetAiSee { what: AiSees::Uploads, space: Audience::Private, allowed };
+        cx.ask(async move { ai.let_see(choice).await }, |this, answer, cx| match answer {
+            Ok(all) => this.set_ai(all, cx),
+            Err(error) => {
+                did_not_work("Couldn't save your choice.", &error, cx);
+                this.ask_what_ai_may(cx);
+            }
+        })
+        .detach();
+        cx.notify();
     }
 
     fn load(&self, cx: &mut Context<Self>) {
@@ -215,7 +283,7 @@ impl Organizer {
             return;
         }
         let all = self.batches();
-        let is_working = self.is_ready && all.iter().any(|batch| batch.stage() == Stage::Working);
+        let is_working = self.is_allowed() && all.iter().any(|batch| batch.stage() == Stage::Working);
         let has_ended = std::mem::replace(&mut self.was_working, is_working) && !is_working;
         if is_working {
             let open: Rc<dyn Fn(&mut App)> = Rc::new(|cx| go_to(FILES.id, cx));
@@ -456,7 +524,7 @@ impl Organizer {
         let c = &style.colors;
         let stage = batch.stage();
         // Without an AI, nothing goes on.
-        let is_stuck = stage == Stage::Working && batch.run.is_none() && !self.is_ready;
+        let is_stuck = stage == Stage::Working && batch.run.is_none() && !self.is_allowed();
         let id = batch.run.as_ref().map(|run| number(run.conversation)).unwrap_or_default();
         let sign = match stage {
             Stage::Failed => Icon::Warning.size(px(22.)).text_color(c.critical).into_any_element(),
@@ -470,6 +538,7 @@ impl Organizer {
         let summary = batch.run.as_ref().map(|run| run.summary.trim()).filter(|words| !words.is_empty());
         let stayed = batch.run.as_ref().and_then(|run| self.stayed.get(&run.conversation)).cloned();
         let words: SharedString = match stage {
+            _ if is_stuck && self.is_there() => "They're in your private files.".into(),
             _ if is_stuck => {
                 "They're in your private files. Set up an AI model to organize uploads automatically.".into()
             }
@@ -512,7 +581,7 @@ impl Organizer {
         let question = batch.run.as_ref().filter(|_| stage == Stage::Asks).and_then(|run| self.question(run, cx));
         let deeds = match &batch.run {
             Some(run) if stage != Stage::Working => Some(self.deeds(batch, run, cx)),
-            None if is_stuck && cx.global::<Account>().me.role.is_in_charge() => {
+            None if is_stuck && !self.is_there() && cx.global::<Account>().me.role.is_in_charge() => {
                 let models = Button::new("set-up-ai", "AI models").small();
                 Some(div().flex().child(models.on_click(|_, _, cx| go_to(AI_MODELS, cx))))
             }

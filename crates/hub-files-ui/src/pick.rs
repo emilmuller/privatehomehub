@@ -9,7 +9,7 @@ use hub_client::{
     Session,
     protocol::{Album, Audience, Destination, NewAlbum, Tagged},
 };
-use hub_ui::{AskName, Button, Icon, Kind, Menu, Picked, Tools, menu};
+use hub_ui::{AskName, Button, Icon, Kind, Picked, Tools, menu};
 use hub_views::people::Known;
 use uuid::Uuid;
 
@@ -21,19 +21,17 @@ use crate::{
 /// Uploads photos, and the assistant puts them where they belong. The arrow beside it is for whoever wants to choose who may
 /// see them, which everyone has to where there is no AI.
 pub fn upload_photos(uploads: Entity<Uploads>, cx: &mut App) -> AnyElement {
-    let is_ready = Organizer::is_ready(cx);
+    let is_organized = Organizer::of(cx).read(cx).is_usual();
     let button = || Button::new("upload", "Upload photos").icon(Icon::Upload).folds();
-    let trigger = if is_ready { arrow() } else { button().primary() };
+    let trigger = if is_organized { arrow() } else { button().primary() };
     let choose = {
         let uploads = uploads.clone();
         for_whom("upload-menu", trigger, cx, move |space, window, cx| photos_for(space, uploads.clone(), window, cx))
     };
-    if !is_ready {
+    if !is_organized {
         return choose.into_any_element();
     }
-    let upload = button().on_click(move |_, window, cx| {
-        ask_for(uploads.clone(), Goes::Organized, Wanted::Photos, window, cx);
-    });
+    let upload = button().on_click(move |_, window, cx| organize(uploads.clone(), PRIVATE, Wanted::Photos, window, cx));
     Tools::new().tool(upload).tool(choose).into_any_element()
 }
 
@@ -43,45 +41,64 @@ fn arrow() -> Button {
 
 /// The same for files of any kind. `here` is the folder that somebody looks at, if things can be put into that.
 pub fn upload_files(uploads: Entity<Uploads>, here: Option<Destination>, has_room: bool, cx: &mut App) -> Tools {
-    let is_ready = Organizer::is_ready(cx);
-    let private = Destination { space: Audience::Private, parent: None };
-    let usual = if is_ready { Goes::Organized } else { here.unwrap_or(private).into() };
+    let organizer = Organizer::of(cx);
+    let (is_there, is_usual) = (organizer.read(cx).is_there(), organizer.read(cx).is_usual());
+    let folder = here.unwrap_or(PRIVATE);
     let button = match has_room {
         true => Button::new("upload", "Upload").icon(Icon::Upload),
         false => Button::icon_only("upload", Icon::Upload, "Upload files"),
     };
     let upload = {
         let uploads = uploads.clone();
-        button.on_click(move |_, window, cx| ask_for(uploads.clone(), usual, Wanted::Files, window, cx))
+        button.on_click(move |_, window, cx| match is_usual {
+            true => organize(uploads.clone(), folder, Wanted::Files, window, cx),
+            false => ask_for(uploads.clone(), folder, Wanted::Files, window, cx),
+        })
     };
-    Tools::new().tool(upload).tool(where_to(uploads, here.unwrap_or(private), here.is_some(), is_ready))
-}
-
-/// Whether the assistant finds a place for them or they go into this folder.
-fn where_to(uploads: Entity<Uploads>, folder: Destination, is_here: bool, is_ready: bool) -> Menu {
     let both = |heading: &'static str| {
         let files = Picked::from("Upload files").icon(Icon::File).heading(heading);
         [files, Picked::from("Upload folder").icon(Icon::Folder)]
     };
-    let [files, folders] = both("Organize automatically");
-    let (mut options, mut ways) = (Vec::new(), Vec::new());
-    if is_ready {
-        options.extend([files, folders]);
-        ways.extend([(Goes::Organized, Wanted::Files), (Goes::Organized, Wanted::Folder)]);
-    }
-    let [files, folders] = both(if is_here { "To this folder" } else { "To your private files" });
-    options.extend([if is_ready { files.divided() } else { files }, folders]);
-    ways.extend([(folder.into(), Wanted::Files), (folder.into(), Wanted::Folder)]);
-    menu("upload-menu", arrow(), Anchor::TopRight, options, move |index, window, cx| {
-        let (goes, wanted) = ways[index];
-        ask_for(uploads.clone(), goes, wanted, window, cx);
-    })
+    let [files, folders] = both(if here.is_some() { "To this folder" } else { "To your private files" });
+    let options = match is_there {
+        true => both("Organize automatically").into_iter().chain([files.divided(), folders]).collect(),
+        false => vec![files, folders],
+    };
+    let choose = menu("upload-menu", arrow(), Anchor::TopRight, options, move |index, window, cx| {
+        let wanted = if index % 2 == 0 { Wanted::Files } else { Wanted::Folder };
+        match is_there && index < 2 {
+            true => organize(uploads.clone(), folder, wanted, window, cx),
+            false => ask_for(uploads.clone(), folder, wanted, window, cx),
+        }
+    });
+    Tools::new().tool(upload).tool(choose)
 }
 
-/// The same from the keyboard and from other places in the app.
+const PRIVATE: Destination = Destination { space: Audience::Private, parent: None };
+
+/// Asks for files that the assistant finds a place for. They go to `or` if the AI may not read them.
+fn organize(uploads: Entity<Uploads>, or: Destination, wanted: Wanted, window: &mut Window, cx: &mut App) {
+    let then = {
+        let uploads = uploads.clone();
+        move |window: &mut Window, cx: &mut App| ask_for(uploads.clone(), Goes::Organized, wanted, window, cx)
+    };
+    let or = move |window: &mut Window, cx: &mut App| ask_for(uploads.clone(), or, wanted, window, cx);
+    Organizer::when_allowed(then, or, window, cx);
+}
+
+/// Asks for files from anywhere in the app.
+pub fn ask_for_files(window: &mut Window, cx: &mut App) {
+    let uploads = Uploads::of(cx);
+    match Organizer::of(cx).read(cx).is_usual() {
+        true => organize(uploads, PRIVATE, Wanted::Files, window, cx),
+        false => ask_for(uploads, PRIVATE, Wanted::Files, window, cx),
+    }
+}
+
+/// The same for photos, which others often may see as well.
 pub fn ask_for_photos(uploads: Entity<Uploads>, window: &mut Window, cx: &mut App) {
-    if Organizer::is_ready(cx) {
-        return ask_for(uploads, Goes::Organized, Wanted::Photos, window, cx);
+    if Organizer::of(cx).read(cx).is_usual() {
+        return organize(uploads, PRIVATE, Wanted::Photos, window, cx);
     }
     // Under the button, which is beside those of the window.
     let place = point(window.viewport_size().width - px(300.), px(44.));

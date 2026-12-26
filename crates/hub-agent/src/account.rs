@@ -28,6 +28,7 @@ use crate::{
     chat::Chat,
     clock,
     computers::Computers,
+    filing,
     groups::{Group, Groups},
     handling, happenings, initiative, minutes,
     own::Own,
@@ -466,7 +467,12 @@ impl Account {
         if reader.is_some_and(|name| !self.models().iter().any(|one| one.choice.name == name)) {
             return Ok(Vec::new());
         }
-        Ok(self.hub.settings.line(what, &self.wishes_in(talk).await?))
+        let line = self.hub.settings.line(what, &self.wishes_in(talk).await?);
+        // Whoever chooses another one for a conversation lets it read what is there.
+        if talk.model.is_none() && filing::is_about_files(self, talk).await? {
+            return Ok(filing::allowed(self, line));
+        }
+        Ok(line)
     }
 
     /// Who outside of the home reads what comes up in this conversation, such as `Claude`. None if it stays at home.

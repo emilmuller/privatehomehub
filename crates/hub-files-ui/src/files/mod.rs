@@ -34,7 +34,7 @@ use hub_app::{
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience, Destination, File, FileKind, WallPhoto, Within,
+        Audience, File, FileKind, WallPhoto, Within,
         notices::{self, ThingKind},
         to_dos::Source,
     },
@@ -56,7 +56,7 @@ use uuid::Uuid;
 use crate::{
     bring::{open_by_id, save},
     organizer::Organizer,
-    pick::{self, Wanted},
+    pick::ask_for_files,
     pictures::{Pictures, open_file},
     roll::{Roll, Turned},
     uploads::{Goes, Uploads, drop_zone, only_while_dragging, takes_drops},
@@ -76,18 +76,15 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 .size(SIZE.0, SIZE.1)
 .things(thing)
 .takes(|_, cx| {
-    let is_organized = Organizer::is_ready(cx);
-    let words = if is_organized { "Organize automatically" } else { "Upload to your private files" };
+    let words =
+        if Organizer::of(cx).read(cx).is_allowed() { "Organize automatically" } else { "Upload to your private files" };
     vec![Taker::new(Icon::Folder, "Files", words, |paths, cx| save(paths, None, cx))]
 })
 .creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
 .also_creates(&[Create::of("Upload files", |window, cx| {
-    let uploads = Uploads::of(cx);
-    let private = Destination { space: Audience::Private, parent: None };
-    let goes = if Organizer::is_ready(cx) { Goes::Organized } else { private.into() };
     // The page shows what becomes of them.
     keep_in(window, cx, Explorer::new);
-    pick::ask_for(uploads, goes, Wanted::Files, window, cx);
+    ask_for_files(window, cx);
 })])
 .opens(|thing, _| {
     let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
@@ -771,7 +768,7 @@ impl Render for Explorer {
         let preview = self.preview_layer(window, cx);
         let content = self.content(window, cx);
         let target = self.folders.read(cx).target(&self.here);
-        let is_organized = self.organizer.read(cx).is_ready;
+        let is_organized = self.organizer.read(cx).is_there();
         let is_over_folder = !(self.is_over_organizer && cx.has_active_drag());
         let files = div()
             .id("files")

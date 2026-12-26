@@ -17,7 +17,7 @@ use futures::{FutureExt, StreamExt, future::BoxFuture, stream};
 use hub_files::{FilesError, Shelf, Viewer};
 use hub_protocol::{
     Audience, Destination, File, FileKind,
-    ai::handling::Handled,
+    ai::{AiSees, Conversation, ConversationKind, handling::Handled},
     notices::{Thing, ThingKind},
     wiki::{Topic, WikiTopic},
 };
@@ -36,6 +36,7 @@ use crate::{
     groups::Names,
     handling,
     secrecy::Secrecy,
+    standins::Candidate,
     tasks::{self, Brief},
     tools::consent::plain,
 };
@@ -147,9 +148,23 @@ fn is_mine(account: &Account) -> Option<(Uuid, Uuid)> {
     }
 }
 
+/// Those that may read what this person uploads.
+pub fn allowed(account: &Account, line: Vec<Candidate>) -> Vec<Candidate> {
+    is_mine(account).map_or_else(Vec::new, |(user, _)| account.hub.consents.allowed(AiSees::Uploads, Some(user), line))
+}
+
+pub async fn is_about_files(account: &Account, talk: &Conversation) -> sqlx::Result<bool> {
+    let is_work = matches!(talk.kind, ConversationKind::Task | ConversationKind::Helper);
+    Ok(is_work && !of(account, talk.id).await?.is_empty())
+}
+
 /// Takes what is new, and begins to put it away. Says when to look again, if something is still being uploaded.
 pub async fn go_on(account: &Arc<Account>) -> anyhow::Result<Option<Duration>> {
-    let Some((user, person)) = is_mine(account).filter(|_| account.hub.settings.has_models()) else { return Ok(None) };
+    let Some((user, person)) = is_mine(account) else { return Ok(None) };
+    // They wait until somebody has allowed it.
+    if allowed(account, account.line_for(AiSees::Uploads.is_for()).await?).is_empty() {
+        return Ok(None);
+    }
     let files = &account.hub.files;
     let viewer = files.viewer(user, person, false).await?;
     let unsorted = files.unsorted(&viewer).await?;

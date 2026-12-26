@@ -27,8 +27,8 @@ use jiff::ToSpan;
 use serde_json::{Value, json};
 
 use crate::{
-    access, clinic, coding, connectors, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects,
-    tasks, wiki,
+    access, clinic, coding, connectors, day, designs, filing, ideas, letters, mail, photos, posts, pretend_web,
+    projects, tasks, wiki,
 };
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
@@ -407,6 +407,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if is_told("Here you set up a task") {
         return tasks::set_up(&question, turn);
+    }
+    if is_told("uploaded files without saying where they belong") {
+        return filing::put_away(&question, turn);
     }
     if is_told("tasks here. Each time is a conversation of its own")
         && let Some(say) = tasks::work(&question, turn)

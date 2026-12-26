@@ -11,6 +11,7 @@ const OWNER: &str = "What the owner can see";
 const OTHERS: &str = "Who else can get access";
 /// It has the same title in the app for photos.
 const PHOTOS: &str = "Let AI look at photos";
+const UPLOADS: &str = "Let AI organize uploads";
 const STOPS: &str = "When you stop sharing";
 
 pub const PRIVACY: Section = Section::new("privacy", "Privacy", Icon::Lock, |_, cx| cx.new(Privacy::new).into())
@@ -21,6 +22,7 @@ pub const PRIVACY: Section = Section::new("privacy", "Privacy", Icon::Lock, |_, 
         Part::of(OWNER, Icon::Eye),
         Part::of(OTHERS, Icon::Key),
         Part::of(PHOTOS, Icon::Photos),
+        Part::of(UPLOADS, Icon::Upload),
         Part::of(STOPS, Icon::Undo),
     ]);
 
@@ -28,6 +30,7 @@ struct Privacy {
     people: Loaded<Vec<PersonSummary>>,
     /// What the AI looks at without being asked.
     photos: Entity<AiSeesRows>,
+    uploads: Entity<AiSeesRows>,
 }
 
 /// How much somebody can see.
@@ -50,9 +53,12 @@ impl Privacy {
             |this: &mut Self| &mut this.people,
             |session| async move { session.people().await },
         );
-        let photos = cx.new(|cx| AiSeesRows::new(AiSees::Photos, cx));
-        cx.observe(&photos, |_, _, cx| cx.notify()).detach();
-        Self { people: Loaded::Loading, photos }
+        let [photos, uploads] = [AiSees::Photos, AiSees::Uploads].map(|what| {
+            let rows = cx.new(|cx| AiSeesRows::new(what, cx));
+            cx.observe(&rows, |_, _, cx| cx.notify()).detach();
+            rows
+        });
+        Self { people: Loaded::Loading, photos, uploads }
     }
 
     /// Everybody who can be chosen right now, with the sign that they have everywhere in the app.
@@ -220,13 +226,15 @@ impl Render for Privacy {
             cx,
         );
         // Nothing without an AI.
-        let photos = self.photos.read(cx).about().map(|about| part(PHOTOS, about, self.photos.clone(), cx));
+        let part_of =
+            |title, rows: &Entity<AiSeesRows>| rows.read(cx).about().map(|about| part(title, about, rows.clone(), cx));
+        let ai = part_of(PHOTOS, &self.photos).into_iter().chain(part_of(UPLOADS, &self.uploads)).collect::<Vec<_>>();
         let body = div()
             .flex()
             .flex_col()
             .gap(px(28.))
             .children([signs, self.owner(cx), self.others(cx)])
-            .children(photos)
+            .children(ai)
             .child(self.stops(cx));
         page("privacy", "Privacy", "Who can see what you save.", body, cx)
     }

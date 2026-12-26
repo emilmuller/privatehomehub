@@ -10,7 +10,7 @@ use hub_client::{
     protocol::{
         Audience, ChangeFile, Destination, File,
         ai::{
-            Answer, ConversationState,
+            AiSees, Answer, ConversationState, LetAiSee,
             handling::{Handled, Handling},
         },
         wiki::Topic,
@@ -171,5 +171,49 @@ async fn uploads_without_a_place_are_put_away() {
     assert_eq!(place(&emil, manual.id).await, (Audience::Private, "Dishwasher.txt".into()));
     assert_eq!(place(&emil, bill.id).await.1, "Work/Survey/scan_0001.txt");
     assert!(anna.file(manual.id).await.is_err());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uploads_only_leave_the_home_once_somebody_allows_it() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let seen = model(&emil, |_| "Everything stayed where it was.").await;
+    // This address leads here as well, but no home would have it. So it counts as one outside.
+    let mut settings = emil.ai().settings().await.unwrap();
+    for provider in &mut settings.providers {
+        provider.address = provider.address.take().map(|address| address.replace("127.0.0.1", "0.0.0.0"));
+    }
+    emil.ai().change_settings(&settings).await.unwrap();
+    let may = async || {
+        let all = emil.ai().may_see().await.unwrap();
+        let uploads: Vec<_> = all.into_iter().filter(|one| one.what == AiSees::Uploads).collect();
+        assert_eq!(uploads.len(), 1, "what somebody uploads for others has a place: {uploads:?}");
+        assert_eq!(uploads[0].space, Audience::Private);
+        (uploads[0].allowed, uploads[0].asks)
+    };
+    let let_see = async |allowed| {
+        let choice = LetAiSee { what: AiSees::Uploads, space: Audience::Private, allowed };
+        emil.ai().let_see(choice).await.unwrap();
+    };
+    assert_eq!(may().await, (false, true));
+
+    let letter = upload(&emil, device.path(), "letter.txt", b"Between us").await;
+    // Longer than the hub waits for more of them.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(!seen.lock().iter().any(|text| text.contains("Between us")));
+    assert!(emil.file(letter.id).await.unwrap().unsorted, "it still waits");
+
+    let_see(true).await;
+    assert_eq!(may().await, (true, false));
+    until(&emil, "done", |handling| {
+        handling.handled.iter().any(|one| one.id == letter.id && state(one) == Some(ConversationState::Idle))
+    })
+    .await;
+    assert!(seen.lock().iter().any(|text| text.contains("Between us")));
+
+    let_see(false).await;
+    assert_eq!(may().await, (false, false), "nobody is asked again");
     hub.running.stop().await.unwrap();
 }

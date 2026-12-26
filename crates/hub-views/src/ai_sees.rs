@@ -22,6 +22,8 @@ struct Words {
     along: &'static str,
     /// What it is about, for everybody at home, in groups and for this person only.
     names: [&'static str; 3],
+    /// What it costs, for something that people begin themselves each time.
+    costs: Option<&'static str>,
 }
 
 fn words(what: AiSees) -> Words {
@@ -34,6 +36,18 @@ fn words(what: AiSees) -> Words {
             sends: "Small copies of some photos",
             along: "their date, place, tagged names and calendar events",
             names: ["Shared photos", "Photos in groups", "Private photos"],
+            costs: None,
+        },
+        AiSees::Uploads => Words {
+            question: "Let AI organize your uploads?",
+            own_question: "Let AI organize your uploads?",
+            groups_question: "Let AI organize your uploads?",
+            does: "You upload without choosing a folder. AI finds the right one, and gives files with names like \
+                   scan_0042.pdf a better name. You can undo it.",
+            sends: "Names and parts of the files",
+            along: "the names of your folders",
+            names: ["Shared uploads", "Uploads in groups", "Uploads without a folder"],
+            costs: Some("Each upload costs about as much as a question to the assistant."),
         },
         AiSees::Other => Words {
             question: "Let AI look at this?",
@@ -43,6 +57,7 @@ fn words(what: AiSees) -> Words {
             sends: "Some of it",
             along: "the date",
             names: ["Shared", "Groups", "Private"],
+            costs: None,
         },
     }
 }
@@ -99,6 +114,7 @@ pub fn asked(what: AiSees, asks: &[&AiMaySee]) -> Option<String> {
     let unknown = costs.iter().find(|costs| matches!(costs, Costs::Unknown(_)));
     let costs = unknown.or(costs.first()).map(|costs| match costs {
         Costs::UpTo(most) => format!("This costs up to ${most} a month."),
+        Costs::Unknown(_) if words.costs.is_some() => words.costs.unwrap_or_default().into(),
         Costs::Unknown(model) => format!("There's no spending limit, because the price of {model} isn't set."),
     });
     let sent = format!("{} are sent to {whom} with {}.", words.sends, words.along);
@@ -174,6 +190,7 @@ impl<'a> MaySee<'a> {
                         format!("{sent}, included in the ${most} a month for {}", names(what)[0].to_lowercase())
                     }
                     Some(Costs::UpTo(most)) => format!("{sent} for up to ${most} a month"),
+                    Some(Costs::Unknown(_)) if words(what).costs.is_some() => sent,
                     Some(Costs::Unknown(_)) => format!("{sent} without a spending limit, because its price isn't set"),
                     None => sent,
                 }
@@ -204,6 +221,18 @@ mod tests {
 
         let text = asked(AiSees::Photos, &[&own]).unwrap();
         assert!(text.ends_with("This costs up to $2 a month."), "{text}");
+
+        let uploads = AiMaySee { what: AiSees::Uploads, ..one(Audience::Private, "Opus", None) };
+        let text = asked(AiSees::Uploads, &[&uploads]).unwrap();
+        assert!(
+            text.contains("parts of the files are sent to Opus from Claude with the names of your folders."),
+            "{text}"
+        );
+        assert!(text.ends_with("as much as a question to the assistant."), "{text}");
+        assert_eq!(
+            MaySee::of(AiSees::Uploads, 2, &[&uploads]).unwrap().words,
+            "Off. When on, sent to Opus from Claude"
+        );
 
         let other = one(Audience::Private, "Haiku", None);
         let text = asked(AiSees::Photos, &[&shared, &other]).unwrap();

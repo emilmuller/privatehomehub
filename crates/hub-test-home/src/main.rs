@@ -20,6 +20,7 @@ mod facts;
 mod family;
 mod features;
 mod files;
+mod filing;
 mod fork;
 mod friends;
 mod groups;
@@ -257,6 +258,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
         tracing::warn!("The wiki is not complete: {error:#}");
     }
     mail::arrivals::fill(family, post, &samples).await?;
+    filing::fill(&family.bob, &data.join("papers")).await?;
     pretend_ai::move_in(&family.bob).await
 }
 
