@@ -14,8 +14,7 @@ use crate::{composer::WIDEST, hands, page::Page, terminal};
 
 impl Page {
     pub(crate) fn background(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let open = self.open()?.read(cx);
-        let running = open.talk().ready()?.in_background();
+        let running = &self.shows()?.in_background;
         if running.is_empty() {
             return None;
         }

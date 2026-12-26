@@ -638,7 +638,8 @@ impl Transcript {
         let (old, new) = (self.rows.len() - end, rows.len() - end);
         self.dates = dates;
         if start == old && start == new {
-            return;
+            // The chat can still have another name, or run something in the background.
+            return cx.notify();
         }
 
         for row in &rows[start..new] {
