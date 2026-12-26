@@ -2,8 +2,8 @@
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Pixels, Role, SharedString, Stateful, Window, div, px};
-use hub_ui::{ActiveStyle, AppIcon, Icon, RightClickMenu, StyledText, high, icon_badge};
+use gpui_kit::{App, Context, Div, Entity, Pixels, Role, SharedString, Stateful, Window, div, px};
+use hub_ui::{ActiveStyle, AppIcon, Backdrop, Icon, RightClickMenu, StyledText, high, icon_badge, shade_behind};
 
 use super::{APPS, BESIDE, Finder, WIDTH};
 use crate::{
@@ -45,10 +45,12 @@ pub(super) fn fit(widths: &[Pixels]) -> bool {
     widths.iter().map(|width| columns(*width)).sum::<usize>() <= APPS
 }
 
-/// `leave` makes room for what somebody chooses from the menu of the app.
+/// `leave` makes room for what somebody chooses from the menu of the app. The `backdrop` is the picture that it lies on, if
+/// there is one.
 pub(super) fn tile(
     entry: &Entry,
     is_chosen: bool,
+    backdrop: Option<&Entity<Backdrop>>,
     leave: fn(&mut Window, &mut App),
     cx: &mut Context<Finder>,
 ) -> Stateful<Div> {
@@ -90,6 +92,11 @@ pub(super) fn tile(
         })
         .child(div().relative().child(AppIcon::new(entry.icon, PLATE)).children(badge))
         .child(
-            div().w_full().truncate().text_center().text_caption(&style).text_color(c.text).child(entry.name.clone()),
+            div()
+                .relative()
+                .max_w_full()
+                .px(px(4.))
+                .children(backdrop.map(shade_behind))
+                .child(div().relative().truncate().text_caption(&style).text_color(c.text).child(entry.name.clone())),
         )
 }
