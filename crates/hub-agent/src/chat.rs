@@ -381,6 +381,7 @@ impl Agents {
             account.stop().await;
         }
         self.0.shared.own.forget(memory)?;
+        self.0.shared.lending.forget(memory)?;
         if let Some(workroom) = self.0.shared.workroom.clone() {
             tokio::task::spawn_blocking(move || workroom.forget(memory)).await??;
         }

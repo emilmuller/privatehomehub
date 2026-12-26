@@ -992,6 +992,10 @@ pub fn about_permission(key: &str) -> String {
     if let Some((_, name)) = key.strip_prefix("connector:").and_then(|rest| rest.split_once(":tells:")) {
         return format!("Send private information to {name}");
     }
+    if let Some((_, what)) = key.strip_prefix(computer::LENT).and_then(|rest| rest.split_once(':')) {
+        let (_, name) = what.split_once(':').unwrap_or_default();
+        return format!("Work on “{name}”, which someone shares with you");
+    }
     let folder = key.strip_prefix("computer:").and_then(|rest| rest.split_once(':')).map(|(_, rest)| rest);
     let Some(rest) = folder else { return key.into() };
     let place = |folder: &str| match folder {

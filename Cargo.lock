@@ -10277,6 +10277,7 @@ dependencies = [
  "hub-conformance",
  "hub-dates",
  "hub-homes",
+ "hub-local",
  "hub-pretend-mail",
  "hub-pretend-mcp",
  "hub-server",

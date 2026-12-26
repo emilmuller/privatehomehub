@@ -215,6 +215,13 @@ impl App {
                     Box::pin(async move { Ok(vault.devices(user, Uuid::nil()).await?) })
                 })
             },
+            owners: {
+                let vault = databases.vault.clone();
+                Box::new(move || {
+                    let vault = vault.clone();
+                    Box::pin(async move { Ok(vault.owners().await?) })
+                })
+            },
             people: {
                 let (home, vault) = (databases.home.clone(), databases.vault.clone());
                 Box::new(move || {
