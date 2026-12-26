@@ -32,3 +32,9 @@ No internet access (SystemTrayIcon)
 23:09:53.968 closes them
 23:09:57.160 closes Photos
 closed: Photos; Private Home Hub; 
+
+Lines Words Characters Property
+----- ----- ---------- --------
+   58                          
+
+
