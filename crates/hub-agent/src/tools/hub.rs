@@ -292,7 +292,7 @@ async fn exactly(
     let given = input.iter().filter(|(name, _)| !is_said(name)).map(|(name, value)| (name.clone(), value.clone()));
     let mut details = in_words(work, &Value::Object(given.collect())).await?;
     if let Some(who) = seen_by {
-        details = format!("{details}\nVisible to: {who}").trim_start().into();
+        details = format!("{details}\n{}: {who}", deed.seen_as).trim_start().into();
     }
     let input = if input.is_empty() { String::new() } else { serde_json::to_string_pretty(input)? };
     let code = format!("{}\n{}\n{input}", deed.name, deed.about).trim_end().into();

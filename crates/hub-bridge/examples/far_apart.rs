@@ -53,7 +53,7 @@ async fn main() {
     let router = Router::new()
         .route("/small", get(|| async { "hello" }))
         .route("/large", get(|| async { vec![7u8; 30_000_000] }));
-    let reach = Reach::Internet { relays: Relays::Own(vec![relay.clone()]), port: 7443 };
+    let reach = Reach::Internet { relays: Relays::Own(vec![relay.clone()]).into(), port: 7443 };
     let bridge = Bridge::open(Arc::new(identity), &secret, &reach, Arc::new(Everybody), router).await.unwrap();
     let mut place = bridge.settled_place().await;
     println!("{me}: my place is {place:?}");

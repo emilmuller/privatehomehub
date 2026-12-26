@@ -25,7 +25,7 @@ use hub_weather::WeatherService;
 use hub_wiki::Wikis;
 use jiff::SignedDuration;
 
-use crate::{app::App, circles, databases::Databases, emergency, erase, jobs::Jobs, meetings, with_ai};
+use crate::{app::App, circles, databases::Databases, emergency, erase, jobs::Jobs, meetings, relay::Relay, with_ai};
 
 /// Begins all of it. The first ones stop first, while the rest can still take what they have.
 pub async fn begin(
@@ -79,6 +79,7 @@ pub async fn begin(
     jobs.keep("Wiki", app.wikis.clone(), Wikis::work);
     jobs.keep("Sign-in and security", app.vault.clone(), emergency::count_hours);
     jobs.keep("People", app.clone(), circles::sweep);
+    jobs.keep("Remote access", app.relay.clone(), Relay::work);
     jobs.keep("Sign-in and security", app, erase::go_on);
     Ok((first_jobs, jobs))
 }
