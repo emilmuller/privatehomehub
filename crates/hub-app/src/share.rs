@@ -91,7 +91,8 @@ impl ToShare {
             FILES => self.items.iter().filter_map(|(item, _)| item.parse().ok()).collect(),
             _ => Vec::new(),
         };
-        AboutToShare { kind: kind.into(), text: self.name.clone(), files, reach, for_some: true, instead: Vec::new() }
+        let (text, instead) = (self.name.clone(), Vec::new());
+        AboutToShare { kind: kind.into(), text, files, reach, for_some: true, for_nobody: true, instead }
     }
 
     /// What people should know before they share it with another home.
