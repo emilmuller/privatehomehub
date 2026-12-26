@@ -74,7 +74,7 @@ pub fn clock_icon(is_new: bool, cx: &App) -> Option<(Vec<u8>, u32)> {
     let pixels = clock_icon_size();
     let mut picture = IconPainter::of(cx).picture(Icon::Named("homehub"), pixels)?;
     if is_new {
-        dot(&mut picture, cx.style().colors.waiting.into());
+        dot(&mut picture, cx.style().colors.alert.into());
     }
     Some((picture.into_raw(), pixels))
 }
@@ -322,7 +322,7 @@ mod on_windows {
     fn bring_number(key: isize, count: usize, window: &Window, cx: &App) {
         let pixels = (NUMBER * window.scale_factor()).round() as u32;
         let (style, painter) = (cx.style(), cx.svg_renderer());
-        let colors = [style.colors.waiting, style.colors.on_waiting];
+        let colors = [style.colors.alert, gpui_kit::white()];
         let painting = cx.background_executor().spawn(async move { number(count, pixels, colors, &painter) });
         cx.spawn(async move |_| {
             let Some(number) = painting.await.and_then(|picture| native_icon(&picture)).map(Owned) else { return };

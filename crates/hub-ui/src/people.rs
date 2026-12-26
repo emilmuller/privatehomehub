@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::LazyLock};
 
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
@@ -6,14 +6,16 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
     linear_color_stop, linear_gradient, px, rgb, size, transparent_black, white,
 };
+use hub_colors::Hue;
 use uuid::Uuid;
 
 use crate::{
     ActiveStyle, Icon, Picture, StyledText,
     button::OnClick,
+    colors::legible,
     faces::{Face, face},
     focus::KeyboardFocus,
-    motion::{Lights, Warm, blend, hovered},
+    motion::{Lights, hovered},
     progress_ring_on,
     travel::{Travels, travels},
 };
@@ -194,7 +196,8 @@ impl RenderOnce for Changeable {
             .justify_center()
             .rounded(radius)
             .child(Icon::Edit.size(size * 0.42).text_color(gpui_kit::white()))
-            .warm(&self.id, is_hovered, |this, light| this.bg(gpui_kit::black().opacity(0.5 * light)).opacity(light));
+            .bg(gpui_kit::black().opacity(0.5))
+            .when(!is_hovered, |this| this.opacity(0.));
         div()
             .id(self.id)
             .role(Role::Button)
@@ -217,21 +220,28 @@ impl RenderOnce for Changeable {
     }
 }
 
-/// Quiet colours of the same depth, so that nobody stands out by accident. White reads well on all of them.
-const PORTRAITS: [(u32, u32); 12] = [
-    (0xc26a50, 0xb35c43),
-    (0x3f8580, 0x357772),
-    (0x7b68b3, 0x6d5aa5),
-    (0x5675b8, 0x4867aa),
-    (0xb4627c, 0xa5546e),
-    (0x9c7a32, 0x8d6c27),
-    (0x658548, 0x58773c),
-    (0x3f7f9f, 0x347191),
-    (0xb05a5a, 0xa14c4d),
-    (0x8f7059, 0x80634d),
-    (0x98609a, 0x89528b),
-    (0x65738c, 0x58667e),
-];
+/// The colours of the system, light and deep, so that white reads well on all of them. Yellow is not one of them, because
+/// it would have to be brown for that.
+static PORTRAITS: LazyLock<[(Hsla, Hsla); 12]> = LazyLock::new(|| {
+    const HUES: [Hue; 12] = [
+        Hue::Red,
+        Hue::Orange,
+        Hue::Green,
+        Hue::Mint,
+        Hue::Teal,
+        Hue::Cyan,
+        Hue::Blue,
+        Hue::Indigo,
+        Hue::Purple,
+        Hue::Pink,
+        Hue::Brown,
+        Hue::Gray,
+    ];
+    HUES.map(|hue| {
+        let color = rgb(hue.fill(false)).into();
+        (legible(color, white(), 2.9), legible(color, white(), 4.2))
+    })
+});
 
 /// A home as a small sign with a house on it, in a colour of its own.
 pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
@@ -250,8 +260,7 @@ pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
 
 /// The two colours that stand for a name, light and deep. The same name always gets the same ones.
 pub fn colors_of(name: &str) -> (Hsla, Hsla) {
-    let (light, deep) = PORTRAITS[portrait(name)];
-    (rgb(light).into(), rgb(deep).into())
+    PORTRAITS[portrait(name)]
 }
 
 fn portrait(name: &str) -> usize {
@@ -428,12 +437,11 @@ impl RenderOnce for Portrait {
         };
         // A ring around the face of whoever the pointer is over.
         let glow = c.accent;
-        let halo = div()
-            .absolute()
-            .inset(px(-3.))
-            .rounded_full()
-            .border_2()
-            .warm(&self.id, lit, move |this, light| this.border_color(blend(transparent_black(), glow, light)));
+        let halo = div().absolute().inset(px(-3.)).rounded_full().border_2().border_color(if lit {
+            glow
+        } else {
+            transparent_black()
+        });
         let busy = self.busy.then(|| {
             div()
                 .absolute()

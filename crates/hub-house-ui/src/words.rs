@@ -3,6 +3,7 @@
 use gpui_kit::{Hsla, rgb};
 use hub_app::words::capital;
 use hub_client::protocol::house::{Command, Device, DeviceKind};
+use hub_colors::Hue;
 use hub_ui::{Icon, Style, region};
 
 /// What it looks like. Plugins say what it is, and anything nobody has drawn looks like its kind.
@@ -202,11 +203,11 @@ pub fn white_of(kelvin: f64) -> Hsla {
 }
 
 pub fn warm() -> Hsla {
-    rgb(0xf28a3c).into()
+    rgb(Hue::Orange.fill(false)).into()
 }
 
 pub fn cool() -> Hsla {
-    rgb(0x4aa0ee).into()
+    rgb(Hue::Blue.fill(true)).into()
 }
 
 /// What something that is on shines in. Lamps and heaters have a color of their own, and all others that of the app.

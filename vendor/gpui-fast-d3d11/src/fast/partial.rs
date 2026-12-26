@@ -1002,7 +1002,7 @@ impl Partial {
         }
         let dynamic = |id: AtlasTextureId| {
             id.kind == AtlasTextureKind::Polychrome
-                && crate::fast::dynamic_textures::view(id).is_some()
+                && (crate::fast::dynamic_textures::view(id).is_some() || crate::fast::spark::is_spark(id))
         };
         let Some(sigs) = signatures(scene, uploaded, &dynamic) else {
             self.canvas = None;

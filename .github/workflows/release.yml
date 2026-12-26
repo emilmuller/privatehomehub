@@ -142,9 +142,9 @@ jobs:
         if: matrix.part == 'hub'
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            as_administrator=sudo programs=/opt/private-home-hub/bin logs=/var/lib/private-home-hub/logs
+            as_administrator=sudo programs=/opt/private-home-hub/bin logs=/var/lib/private-home-hub/data/logs
           else
-            as_administrator= programs="/c/Program Files/Private Home Hub" logs=/c/ProgramData/PrivateHomeHub/logs
+            as_administrator= programs="/c/Program Files/Private Home Hub" logs=/c/ProgramData/PrivateHomeHub/data/logs
           fi
           how="--no-automatic-start --unlisted --homes-only-here"
           if ! $as_administrator target/release/homehub-server install $how > "$RUNNER_TEMP/output" 2>&1; then

@@ -82,6 +82,8 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-front", &["/home/page?time_zone=UTC&is_check=true"]),
     ("hub-home", &["/people", "/home/location", "/restore-points"]),
     ("hub-homes", &["/homes"]),
+    // They belong to the programs of the assistant, which ask for them by themselves.
+    ("hub-libraries", &[]),
     ("hub-mail", &["/mail/mailboxes", "/mail/counts", "/mail/drafts"]),
     ("hub-messages", &["/chats", "/chats/archive", "/chats/contacts", "/chats/calls", "/old-chats"]),
     ("hub-notice", &["/notices?time_zone=UTC"]),
@@ -91,6 +93,8 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-projects", &["/ai/projects"]),
     ("hub-screens", &["/screens", "/arrangement", "/customizations"]),
     ("hub-sources", &["/sources"]),
+    // Its tasks are on the page To-do, which belongs to the screens, and the mail shows them as well.
+    ("hub-to-dos", &[]),
     ("hub-vault", &["/me", "/devices", "/people/pictures"]),
     ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=private", "/wiki/questions"]),
 ];

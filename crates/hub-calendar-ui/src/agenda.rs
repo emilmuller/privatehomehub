@@ -112,7 +112,7 @@ fn draw_day(
                         .size(pt(32.))
                         .rounded_full()
                         .text_subtitle(&style)
-                        .when(is_today, |this| this.bg(c.accent).text_color(c.on_accent))
+                        .when(is_today, |this| this.bg(c.accent_ground).text_color(c.on_accent))
                         .child(day.day().to_string()),
                 )
                 .child(
@@ -162,7 +162,7 @@ fn row(
         .px(px(10.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
-        .child(div().flex_none().w(px(4.)).h(px(22.)).rounded_full().bg(tint.solid))
+        .child(div().flex_none().w(px(4.)).h(px(22.)).rounded_full().bg(tint.plain))
         .child(div().flex_none().w(px(116.)).text_caption(&style).child(when))
         .child(
             div()

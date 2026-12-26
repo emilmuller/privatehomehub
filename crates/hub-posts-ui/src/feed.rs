@@ -16,8 +16,8 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
-    ActiveStyle, AppIcon, Card, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, high, motion::Rise, progress_ring,
-    screen, smooth, with_bar,
+    ActiveStyle, AppIcon, Card, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, high, motion::Appears,
+    progress_ring, screen, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -344,7 +344,7 @@ impl Feed {
                     .text_color(style.colors.text_secondary)
                     .child(words),
             )
-            .rise("nothing", 0)
+            .appears("nothing")
             .into_any_element()
     }
 
@@ -368,7 +368,7 @@ impl Feed {
             .pl(px(12.))
             .pr(px(16.))
             .rounded_full()
-            .bg(c.accent)
+            .bg(c.accent_ground)
             .shadow_lg()
             .hover(|this| this.bg(c.accent_hover))
             .active(|this| this.bg(c.accent_pressed))
@@ -378,7 +378,7 @@ impl Feed {
             .child(Icon::Up.size(px(14.)).plain().text_color(c.on_accent))
             .child(words);
         let place = div().absolute().top(px(14.)).left_0().right_0().flex().justify_center();
-        Some(place.child(button.rise("news", 0)).into_any_element())
+        Some(place.child(button.appears("news")).into_any_element())
     }
 }
 

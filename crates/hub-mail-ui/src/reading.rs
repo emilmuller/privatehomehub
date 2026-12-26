@@ -21,7 +21,8 @@ use gpui_kit::{
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{
-    Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open, words::ago,
+    AccessChip, Account, HomeAssistant, Loaded, failure, go_to_screen_called, on_change, online, online_aside, open,
+    words::ago,
 };
 use hub_chat_ui::{
     days::short_time,
@@ -31,19 +32,21 @@ use hub_chat_ui::{
 use hub_client::{
     Error, Session,
     protocol::{
+        Audience,
         contacts::{CONTACTS, KNOWN},
         mail::{
-            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail,
-            MailAccess, NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
+            AnswerInvitation, Begins, Change, Draft, DraftState, Invitation, InvitationState, Mail, MailAccess,
+            NewDraft, ReplyIdea, Thread, ThreadLine, ToDo, Unsubscribe,
         },
         notices::{Thing, ThingKind},
         papers::Paper,
+        search::Named,
     },
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, Peek, Picked, Scrolls, StyledText,
-    Sure, Tick, Tone, high, menu, motion::Rise, progress_ring, pt, smooth,
+    Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -995,7 +998,7 @@ impl Reading {
                 };
                 let _ = this.update(cx, |_, cx| cx.emit(wants));
             };
-            leaving::card(&draft, act, cx).border_t_1().rise("leaving", 0).into_any_element()
+            leaving::card(&draft, act, cx).border_t_1().appears("leaving").into_any_element()
         };
         drafts.into_iter().map(show).collect()
     }
@@ -1213,7 +1216,7 @@ impl Reading {
         );
         match self.at_once.contains(&id) {
             true => mail.into_any_element(),
-            false => mail.rise(id, turn).into_any_element(),
+            false => mail.appears(id).into_any_element(),
         }
     }
 
@@ -1268,7 +1271,7 @@ impl Reading {
                 .border_1()
                 .border_color(c.card_border)
                 .child(answer.clone())
-                .rise("answer", 0)
+                .appears("answer")
                 .into_any_element();
         }
         let is_busy = self.busy == Some(Busy::Answering);
@@ -1326,6 +1329,11 @@ impl Render for Reading {
             }
         };
         let subject = words::subject(&thread.line.subject);
+        // It is the same for all of them.
+        let access = thread.mails.last().map(|mail| {
+            let chip = AccessChip::new("mail-access", Named::mail(mail.id), Audience::Private);
+            div().flex_none().pt(px(6.)).child(chip)
+        });
         let mails = self.mails(&thread, cx);
         let leaving = self.leaving(cx);
         let below = self.below(&thread, cx);
@@ -1378,7 +1386,14 @@ impl Render for Reading {
                         .px(px(SIDE))
                         .pt(px(4.))
                         .pb(px(40.))
-                        .child(div().text_title(&style).child(subject))
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap(px(14.))
+                                .child(div().flex_1().min_w_0().text_title(&style).child(subject))
+                                .children(access),
+                        )
                         .child(smooth("states").children(self.states(&thread, cx)))
                         .child(smooth("advice").children(self.advice(&thread, cx)))
                         .child(smooth("letter").in_gap(px(12.)).children(letter))

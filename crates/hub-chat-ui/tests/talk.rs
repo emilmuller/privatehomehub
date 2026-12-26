@@ -1,9 +1,10 @@
-use hub_chat_ui::talk::{Effect, Row, StepState, Talk};
+use hub_chat_ui::talk::{Effect, Row, StepState, Talk, listening};
 use hub_client::protocol::ai::{
     AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
     Entry, EntryBody, Preview, Queued, WaitsFor,
     record::{Act, Did, Record, WebPage},
 };
+use hub_ui::Mood;
 use jiff::Timestamp;
 use serde_json::json;
 use uuid::Uuid;
@@ -90,6 +91,28 @@ fn an_answer_stays_the_same_one_from_the_first_word_to_the_last() {
 }
 
 #[test]
+fn its_icon_thinks_speaks_and_rests_without_changing_its_mind_in_between() {
+    let mut talk = talk(None);
+    talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
+    assert_eq!(talk.doing(), (Mood::Thinking, 0));
+    talk.apply(writes(0, "I'll look."));
+    assert_eq!(talk.doing(), (Mood::Speaking, 10));
+    let done = AiPart::Text { text: "I'll look.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done, call("a")], interrupted: false, made: None }));
+    assert_eq!(talk.doing(), (Mood::Thinking, 0));
+    talk.apply(writes(0, "There is."));
+    let done = AiPart::Text { text: "There is.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
+    // The hub has not said yet that this was all.
+    assert_eq!(talk.doing().0, Mood::Speaking);
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    assert_eq!(talk.doing(), (Mood::Resting, 0));
+
+    assert_eq!(listening(talk.doing(), 4), (Mood::Listening, 4));
+    assert_eq!(listening((Mood::Speaking, 9), 4), (Mood::Speaking, 9));
+}
+
+#[test]
 fn nothing_is_missed_or_repeated_when_the_conversation_is_opened_in_the_middle_of_an_answer() {
     let mut talk = talk(Some(Draft { thinking: String::new(), text: "Snø på ".into() }));
     // Sent before the draft was loaded, and one that overlaps with it.
@@ -114,6 +137,7 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         paper: None,
         sent: vec![],
         deed: None,
+        saved: vec![],
         record: Record::default(),
     }));
     let states = |talk: &Talk| match &talk.rows()[..] {
@@ -131,6 +155,7 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         paper: None,
         sent: vec![],
         deed: None,
+        saved: vec![],
         record: Record::default(),
     }));
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
@@ -153,6 +178,7 @@ fn a_letter_is_shown_with_what_was_found_in_it() {
         paper: Some(paper),
         sent: vec![],
         deed: None,
+        saved: vec![],
         record: Record::default(),
     }));
     let rows = talk.rows();
@@ -304,6 +330,7 @@ fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
         paper: None,
         sent: vec![],
         deed: None,
+        saved: vec![],
         record: Record::default(),
     }));
     assert!(is_at_work(&talk));
@@ -416,6 +443,7 @@ fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from()
         paper: None,
         sent: vec![],
         deed: None,
+        saved: vec![],
         record: searched(pages),
     };
     // Another call of the same answer still runs, so the entry isn't there yet.

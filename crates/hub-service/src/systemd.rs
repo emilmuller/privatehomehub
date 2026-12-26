@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use hub_keeper::{KEEPER, SERVER};
 
-use crate::{ABOUT, State, TITLE, data_folder};
+use crate::{ABOUT, State, TITLE};
 
 pub const IS_POSSIBLE: bool = true;
 
@@ -17,7 +17,19 @@ const FILE: &str = "/etc/systemd/system/private-home-hub.service";
 /// So that nobody has to know where the programs are.
 const COMMAND: &str = "/usr/local/bin/homehub-server";
 /// Who the hub is for the system. Nobody can sign in as this user.
-const USER: &str = "homehub";
+pub(crate) const USER: &str = "homehub";
+/// Lets the hub use disks that somebody plugs in, see `disks.rs`. For those that belong to the computer, udisks asks for
+/// other rights.
+const RULE: &str = "/etc/polkit-1/rules.d/60-private-home-hub.rules";
+const RULE_TEXT: &str = r#"// Lets Private Home Hub use disks that somebody plugs in.
+polkit.addRule(function(action, subject) {
+    var may = ["filesystem-mount", "filesystem-mount-other-seat", "filesystem-unmount-others", "filesystem-take-ownership"];
+    var what = action.id.replace("org.freedesktop.udisks2.", "");
+    if (subject.user == "homehub" && may.indexOf(what) >= 0) {
+        return polkit.Result.YES;
+    }
+});
+"#;
 /// Groups that may use what is plugged into the computer, such as a stick for Zigbee or Thread, or a graphics card. Not
 /// every system has all of them.
 const GROUPS: [&str; 5] = ["dialout", "uucp", "plugdev", "video", "render"];
@@ -27,8 +39,13 @@ pub fn programs_folder() -> io::Result<PathBuf> {
     Ok("/opt/private-home-hub/bin".into())
 }
 
+/// What the hub has to itself, also for what is next to its data.
+fn own_folder() -> PathBuf {
+    "/var/lib/private-home-hub".into()
+}
+
 pub fn usual_data_folder() -> io::Result<PathBuf> {
-    Ok("/var/lib/private-home-hub".into())
+    Ok(own_folder().join("data"))
 }
 
 pub fn is_administrator() -> bool {
@@ -48,15 +65,11 @@ pub fn starts_automatically() -> Option<bool> {
 /// `automatic` it goes on starting with the computer or not. A new hub does.
 pub fn enter(arguments: Option<&[String]>, automatic: Option<bool>) -> anyhow::Result<()> {
     ensure!(Path::new("/run/systemd/system").exists(), "this system doesn't use systemd, which the hub needs");
-    let (is_new, home) = (!Path::new(FILE).exists(), data_folder()?);
-    if let Some(account) = account() {
-        if Path::new(&account.home) != home {
-            run(Command::new("usermod").arg("--home").arg(&home).arg(USER))?;
-        }
-    } else {
+    let is_new = !Path::new(FILE).exists();
+    if account().is_none() {
         let words = ["--system", "--user-group", "--no-create-home", "--shell", "/usr/sbin/nologin", "--home-dir"];
         let mut command = Command::new("useradd");
-        run(command.args(words).arg(&home).args(["--comment", TITLE, USER]))
+        run(command.args(words).arg(own_folder()).args(["--comment", TITLE, USER]))
             .context("Couldn't create a user for the hub")?;
     }
     for group in GROUPS {
@@ -77,6 +90,9 @@ pub fn enter(arguments: Option<&[String]>, automatic: Option<bool>) -> anyhow::R
     if fs::symlink_metadata(COMMAND).is_err() {
         // Only a convenience, and some systems don't have this folder.
         let _ = std::os::unix::fs::symlink(programs_folder()?.join(SERVER), COMMAND);
+    }
+    if Path::new(RULE).parent().is_some_and(Path::exists) {
+        fs::write(RULE, RULE_TEXT)?;
     }
     Ok(())
 }
@@ -123,7 +139,10 @@ pub fn give_programs(folder: &Path) -> anyhow::Result<()> {
 
 /// Nobody but the hub gets to its data.
 pub fn give_data(folder: &Path) -> anyhow::Result<()> {
-    own(folder, 0o700)
+    fs::create_dir_all(folder).with_context(|| format!("Couldn't create {}", folder.display()))?;
+    let home = own_folder();
+    own(&home, 0o700)?;
+    if folder.starts_with(&home) { Ok(()) } else { own(folder, 0o700) }
 }
 
 fn own(folder: &Path, mode: u32) -> anyhow::Result<()> {
@@ -161,6 +180,7 @@ pub fn take_away() -> anyhow::Result<()> {
         fs::remove_file(FILE)?;
         systemctl(&["daemon-reload"])?;
     }
+    let _ = fs::remove_file(RULE);
     let programs = programs_folder()?;
     if fs::read_link(COMMAND).is_ok_and(|place| place.starts_with(&programs)) {
         fs::remove_file(COMMAND)?;

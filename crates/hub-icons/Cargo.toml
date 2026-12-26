@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dev-dependencies]
+hub-colors.workspace = true
 resvg.workspace = true
 
 [lints]

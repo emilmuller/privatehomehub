@@ -13,10 +13,11 @@ use std::{
 
 use hub_client::{
     Hub, Session, SignUp,
-    protocol::{Audience, HubLink, updates::Updates},
+    protocol::{Audience, Folder, HubLink, NewBackup, PlaceConfig, updates::Updates},
 };
 use hub_keeper::{KEEPER, SERVER, file_name, files_of_hub};
 use hub_service::State;
+use jiff::Timestamp;
 
 /// The first two were built for this.
 const OLD: &str = "0.0.1";
@@ -119,6 +120,11 @@ async fn the_installed_hub_belongs_to_nobody_and_takes_care_of_itself() {
     assert!(session.restore_points().await.unwrap().iter().any(|point| point.label == "Before the trip"));
     step("made a restore point");
 
+    if cfg!(target_os = "linux") {
+        back_up_to_a_disk(&session).await;
+        step("backed up to a disk, also after somebody unplugged it");
+    }
+
     trial.installed(&["stop"]);
     assert_eq!(hub_service::state(), Some(State::Stopped));
     // On Windows, the app starts it for whoever sits there. Linux leaves that to administrators.
@@ -200,6 +206,34 @@ impl Trial {
             }
         }
         panic!("the hub did not come back:\n{}", logs());
+    }
+}
+
+/// Somebody plugs a disk called `Backup` into the computer. Nothing there makes it available to anybody.
+async fn back_up_to_a_disk(session: &Session) {
+    let disks = session.backup_disks().await.unwrap();
+    let disk = disks.into_iter().find(|disk| disk.name == "Backup").expect("the hub finds the disk");
+    let place = PlaceConfig::Folder(Folder { path: disk.folder.clone() });
+    session.add_backup(&NewBackup { name: disk.name, place }).await.unwrap();
+    let first = succeeded_after(session, None).await;
+
+    let place = disk.folder.parent().unwrap().to_str().unwrap();
+    administrator(Path::new("umount"), &[place]);
+    session.run_backups().await.unwrap();
+    succeeded_after(session, first).await;
+}
+
+/// Waits until the only backup went well again, and says when that was.
+async fn succeeded_after(session: &Session, before: Option<Timestamp>) -> Option<Timestamp> {
+    let since = Instant::now();
+    loop {
+        let overview = session.backups().await.unwrap();
+        let state = &overview.backups[0].state;
+        if !overview.running && state.problem.is_none() && state.succeeded_at > before {
+            return state.succeeded_at;
+        }
+        assert!(since.elapsed() < PATIENCE, "{overview:?}\n{}", logs());
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 

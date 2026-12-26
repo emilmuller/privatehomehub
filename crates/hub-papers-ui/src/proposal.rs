@@ -156,7 +156,7 @@ impl Suggestions {
             Suggested::Event(details) | Suggested::Reminder(details) => details.icon.clone(),
             Suggested::Chore(_) => None,
         };
-        div().flex().gap(px(14.)).child(leaf(date, color.map_or(c.text_tertiary, |tint| tint.solid), &style)).child(
+        div().flex().gap(px(14.)).child(leaf(date, color.map_or(c.text_tertiary, |tint| tint.plain), &style)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -195,7 +195,7 @@ impl Suggestions {
             let person = self.people.iter().find(|person| person.id == id)?;
             Some(Avatar::new(person.name.clone()).of(id).size(px(22.)))
         });
-        let color = color.map_or(style.colors.text_tertiary, |tint| tint.solid);
+        let color = color.map_or(style.colors.text_tertiary, |tint| tint.plain);
         div()
             .flex()
             .flex_1()

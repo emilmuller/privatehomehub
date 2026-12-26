@@ -8,6 +8,7 @@
 //!
 //! All futures need a tokio runtime.
 
+mod access;
 mod accounts;
 mod ai;
 mod apps;

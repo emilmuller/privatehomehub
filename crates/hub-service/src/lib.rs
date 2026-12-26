@@ -16,11 +16,15 @@
 #[cfg_attr(not(any(windows, target_os = "linux")), path = "nowhere.rs")]
 mod system;
 
+#[cfg_attr(not(target_os = "linux"), path = "no_disks.rs")]
+mod disks;
+
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
+pub use disks::{connect_disks, take_disk};
 #[cfg(unix)]
 pub use system::become_the_hub;
 #[cfg(windows)]
@@ -44,6 +48,15 @@ const FOR_ALL: &str = "public";
 pub enum State {
     Stopped,
     Runs,
+}
+
+/// A disk that somebody else uses on the computer. The hub can take it once they don't.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Taken {
+    pub name: String,
+    /// Where it will be for the hub, see [`take_disk`].
+    pub place: PathBuf,
+    pub bytes: u64,
 }
 
 /// Whether this program is the installed hub, or one of the programs next to it.

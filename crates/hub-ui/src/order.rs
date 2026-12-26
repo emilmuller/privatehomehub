@@ -1,16 +1,21 @@
 //! Lists whose lines glide to their new places when one comes, goes or moves, so that everybody sees what happened to
 //! them.
 
-use std::{collections::HashMap, hash::Hash, iter::Peekable, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::Hash,
+    iter::Peekable,
+    time::Instant,
+};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Display, Div, Element, ElementId, FlexDirection, GlobalElementId, InspectorElementId,
-    LayoutId, Length, Pixels, Size, Style, Window, div, point, px, relative,
+    LayoutId, Length, Pixels, Pose, Size, Style, Window, div, point, posed, px, relative,
 };
 
 use crate::{
-    motion::{FOLD, settle},
+    motion::{Glide, MOVES, Moves as _, ROOM},
     smooth::{Smooth, smooth},
     turn::came_with_page,
 };
@@ -29,7 +34,7 @@ pub fn in_order<K: Into<ElementId>, E: IntoElement>(
 ) -> Smooth {
     let id = id.into();
     let lines = lines.into_iter().map(|(key, line)| (key.into(), line.into_any_element())).collect();
-    smooth(id.clone()).child(InOrder { id, gap, lines })
+    smooth(id.clone()).as_list().child(InOrder { id, gap, lines })
 }
 
 /// One line of a tree, for [`branches`].
@@ -51,7 +56,7 @@ pub fn branches(id: impl Into<ElementId>, gap: Pixels, lines: impl IntoIterator<
         while let Some(Branch { key, line, depth, opens }) = lines.next_if(|branch| branch.depth >= depth) {
             let inside = opens.map(|is_open| {
                 let inside = below((key.clone(), "inside").into(), depth + 1, gap, lines);
-                inside.in_gap(gap).folded(!is_open)
+                inside.in_gap(gap).as_list().folded(!is_open)
             });
             all.push((key, div().flex().flex_col().gap(gap).child(line).children(inside)));
         }
@@ -72,15 +77,35 @@ struct Spot {
     key: ElementId,
     top: Pixels,
     height: Pixels,
-    /// How far away from there it was when it began to glide, and when that was.
-    from: Option<(Pixels, Instant)>,
+    from: Option<Way>,
     /// Since when it's there, if it came into a list that was there already.
     new: Option<Instant>,
 }
 
+/// How far away from its place something was when it began to glide, when that was, and how it glides.
+#[derive(Clone, Copy, Debug)]
+struct Way {
+    long: Pixels,
+    since: Instant,
+    glide: Glide,
+}
+
+impl Way {
+    fn left(self, now: Instant) -> Pixels {
+        self.long * (1. - share(self.glide, self.since, now))
+    }
+}
+
 /// How far something is that began then, from 0 to 1.
-fn share(since: Instant, now: Instant) -> f32 {
-    settle((now.saturating_duration_since(since).as_secs_f32() / FOLD.as_secs_f32()).min(1.))
+fn share(glide: Glide, since: Instant, now: Instant) -> f32 {
+    glide.share(now.saturating_duration_since(since))
+}
+
+/// Whether some that are in both lists follow each other in another order now.
+fn is_sorted_anew<K: Eq + Hash>(before: &[K], now: &[K]) -> bool {
+    let (old, new): (HashSet<_>, HashSet<_>) = (before.iter().collect(), now.iter().collect());
+    let before = before.iter().filter(|key| new.contains(key));
+    before.ne(now.iter().filter(|key| old.contains(key)))
 }
 
 /// The one that goes the longest way is what somebody looks at. When two change places, it's the one that goes up.
@@ -90,13 +115,13 @@ fn on_top(way: Pixels) -> (Pixels, Pixels) {
 
 impl Spot {
     fn away(&self, now: Instant) -> Pixels {
-        self.from.map_or(px(0.), |(from, since)| from * (1. - share(since, now)))
+        self.from.map_or(px(0.), |way| way.left(now))
     }
 
     /// How much of it lies under others that go a longer way, from 0 to 1. What passes over something is see-through, and
     /// nobody can read two lines in the same place.
     fn covered(&self, all: &[Self], now: Instant) -> f32 {
-        let way = |spot: &Self| on_top(spot.from.map_or(px(0.), |(from, _)| from));
+        let way = |spot: &Self| on_top(spot.from.map_or(px(0.), |way| way.long));
         let ends = |spot: &Self| {
             let top = spot.top + spot.away(now);
             (top, top + spot.height)
@@ -111,9 +136,8 @@ impl Spot {
 
     /// Forgets what is over.
     fn at(mut self, now: Instant) -> Self {
-        let goes_on = |since: Instant| now.saturating_duration_since(since) < FOLD;
-        self.from = self.from.filter(|(_, since)| goes_on(*since));
-        self.new = self.new.filter(|since| goes_on(*since));
+        self.from = self.from.filter(|way| share(way.glide, way.since, now) < 1.);
+        self.new = self.new.filter(|since| share(ROOM, *since, now) < 1.);
         self
     }
 }
@@ -126,13 +150,16 @@ fn next(before: Option<&[Spot]>, lines: &[(ElementId, Pixels, Pixels)], now: Ins
     let find = |key: &ElementId| old.iter().find(|spot| spot.key == *key);
     // Something else entirely is a new list. Its lines come together with it.
     let is_other = before.is_none() || (!old.is_empty() && !lines.iter().any(|(key, ..)| find(key).is_some()));
+    let keys = |spots: &[Spot]| spots.iter().map(|spot| spot.key.clone()).collect::<Vec<_>>();
+    let new: Vec<_> = lines.iter().map(|(key, ..)| key.clone()).collect();
+    let glide = if !is_same && is_sorted_anew(&keys(old), &new) { MOVES } else { ROOM };
     let spots = lines.iter().map(|(key, top, height)| {
         let (key, top, height) = (key.clone(), *top, *height);
         match find(&key) {
             Some(spot) if is_same => Spot { top, height, ..spot.clone() },
             Some(spot) => {
-                let from = spot.top + spot.away(now) - top;
-                Spot { key, top, height, from: (from != px(0.)).then_some((from, now)), new: spot.new }
+                let way = Way { long: spot.top + spot.away(now) - top, since: now, glide };
+                Spot { key, top, height, from: (way.long != px(0.)).then_some(way), new: spot.new }
             }
             None => Spot { key, top, height, from: None, new: (!is_other).then_some(now) },
         }
@@ -166,16 +193,21 @@ impl Element for InOrder {
         // What is new is only known once it's laid out. It is as good as not there yet.
         let is_new = |key: &ElementId| before.is_some() && !old.iter().any(|spot| spot.key == *key);
         let is_other = !old.is_empty() && self.lines.iter().all(|(key, _)| is_new(key));
+        if let Some(id) = id.filter(|_| is_other && !self.lines.is_empty()) {
+            window.exchange_all_in(id);
+        }
         let places = self.lines.iter_mut().map(|(key, line)| {
             let shown = match old.iter().find(|spot| spot.key == *key) {
-                Some(spot) => spot.new.map_or(1., |since| share(since, now)) * (1. - spot.covered(old, now)),
+                Some(spot) => spot.new.map_or(1., |since| share(ROOM, since, now)) * (1. - spot.covered(old, now)),
                 None if is_new(key) && !is_other => 0.,
                 None => 1.,
             };
             let inside = std::mem::replace(line, gpui_kit::Empty.into_any_element());
-            let is_there = shown == 1. || cx.reduce_motion() || came_with_page(FOLD, shown);
+            let is_there = shown == 1. || cx.reduce_motion() || came_with_page();
             let whole = div().flex().flex_col().flex_none().w_full().child(inside);
-            *line = if is_there { whole } else { whole.opacity(shown) }.into_any_element();
+            let whole = if is_there { whole } else { whole.opacity(shown) };
+            // One that is taken out fades where it was, while the others close up.
+            *line = posed((key.clone(), "line"), whole).goes_from_within(Pose::AWAY, ROOM).into_any_element();
             line.request_layout(window, cx)
         });
         let places: Vec<_> = places.collect();
@@ -251,6 +283,7 @@ pub struct Order<K> {
     columns: usize,
     look: usize,
     moves: HashMap<K, Move>,
+    glide: Glide,
     since: Instant,
 }
 
@@ -266,7 +299,7 @@ const FAR: f32 = 12.;
 
 impl<K> Default for Order<K> {
     fn default() -> Self {
-        Self { keys: Vec::new(), columns: 1, look: 0, moves: HashMap::new(), since: Instant::now() }
+        Self { keys: Vec::new(), columns: 1, look: 0, moves: HashMap::new(), glide: ROOM, since: Instant::now() }
     }
 }
 
@@ -284,7 +317,7 @@ impl<K: Clone + Eq + Hash> Order<K> {
     }
 
     fn change(&mut self, look: usize, columns: usize, keys: Vec<K>, now: Instant) {
-        let left = 1. - share(self.since, now);
+        let left = 1. - share(self.glide, self.since, now);
         if left == 0. {
             self.moves.clear();
         }
@@ -311,12 +344,13 @@ impl<K: Clone + Eq + Hash> Order<K> {
             (across != 0. || down != 0.).then(|| (key.clone(), Move::From(across, down.clamp(-FAR, FAR))))
         });
         self.moves = moves.collect();
+        self.glide = if is_sorted_anew(&self.keys, &keys) { MOVES } else { ROOM };
         (self.columns, self.keys, self.since) = (columns, keys, now);
     }
 
     /// Puts something on its way to its place. `size` is that of a cell with the gap after it.
     pub fn cell(&self, key: &K, size: Size<Pixels>, item: Div) -> Div {
-        let share = share(self.since, Instant::now());
+        let share = share(self.glide, self.since, Instant::now());
         match self.moves.get(key) {
             Some(Move::From(across, down)) if share < 1. => {
                 let left = 1. - share;
@@ -333,6 +367,8 @@ impl<K: Clone + Eq + Hash> Order<K> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn lines(all: &[(&'static str, f32)]) -> Vec<(ElementId, Pixels, Pixels)> {
@@ -350,7 +386,7 @@ mod tests {
         assert!(all.iter().all(|spot| spot.new.is_none() && spot.from.is_none()), "they came with the page");
         let less = next(Some(&all), &lines(&[("a", 0.), ("c", 40.)]), start);
         assert_eq!(away(&less, start), [0., 40.], "it begins where it was");
-        let done = next(Some(&less), &lines(&[("a", 0.), ("c", 40.)]), start + FOLD);
+        let done = next(Some(&less), &lines(&[("a", 0.), ("c", 40.)]), start + Duration::from_millis(400));
         assert!(done.iter().all(|spot| spot.from.is_none()));
     }
 
@@ -361,9 +397,9 @@ mod tests {
         let moved = next(Some(&all), &lines(&[("c", 0.), ("a", 40.), ("b", 80.)]), start);
         assert_eq!(away(&moved, start), [80., -40., -40.]);
         // Another one comes when they are halfway: nothing jumps.
-        let later = start + FOLD / 2;
-        assert!(moved[0].covered(&moved, start + FOLD / 8) == 0., "it's on top");
-        assert!(moved[2].covered(&moved, start + FOLD / 8) > 0., "the one it passes makes way");
+        let later = start + Duration::from_millis(100);
+        assert!(moved[0].covered(&moved, start + Duration::from_millis(50)) == 0., "it's on top");
+        assert!(moved[2].covered(&moved, start + Duration::from_millis(50)) > 0., "the one it passes makes way");
         let was: Vec<_> = moved.iter().map(|spot| spot.top + spot.away(later)).collect();
         let more = next(Some(&moved), &lines(&[("d", 0.), ("c", 40.), ("a", 80.), ("b", 120.)]), later);
         assert!(more[0].new.is_some());
@@ -396,13 +432,13 @@ mod tests {
         assert_eq!(order.moves["a"], Move::From(-1., 0.));
         assert_eq!(order.moves["b"], Move::From(1., -1.));
         assert_eq!(order.moves["new"], Move::New);
-        order.change(0, 2, vec!["new", "a", "b", "c"], start + FOLD / 2);
+        order.change(0, 2, vec!["new", "a", "b", "c"], start + Duration::from_millis(100));
         assert!(!order.moves.is_empty(), "drawing it again doesn't stop it");
-        order.change(0, 2, vec!["new", "a", "b", "c"], start + FOLD);
+        order.change(0, 2, vec!["new", "a", "b", "c"], start + Duration::from_millis(400));
         assert!(order.moves.is_empty());
-        order.change(1, 1, vec!["new", "a", "b", "c"], start + FOLD);
+        order.change(1, 1, vec!["new", "a", "b", "c"], start + Duration::from_millis(400));
         assert!(order.moves.is_empty(), "another look is another list");
-        order.change(1, 1, vec!["x", "y"], start + FOLD);
+        order.change(1, 1, vec!["x", "y"], start + Duration::from_millis(400));
         assert!(order.moves.is_empty(), "so is another folder");
     }
 }

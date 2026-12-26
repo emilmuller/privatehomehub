@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use crate::{pretend_ai::Say, projects::wait};
 
-/// One chat with all of them.
+/// One chat with all of them, and one with programs that run on the device.
 pub async fn fill(owner: &Session) -> anyhow::Result<()> {
-    let id = owner.ai().start(&NewConversation::default()).await?.id;
-    for question in [
+    ask_all(owner, &["Can you make a game of snake?", "I want to make a beat", "How does gravity work?"]).await?;
+    let questions = [
         "Can you show our flight to Lisbon like a boarding pass?",
         "How long does the bread need?",
         "When is the next bus?",
@@ -20,7 +20,13 @@ pub async fn fill(owner: &Session) -> anyhow::Result<()> {
         "Who sits where on Saturday?",
         "Write a postcard to Grandma",
         "Can you help Emma keep up her reading?",
-    ] {
+    ];
+    ask_all(owner, &questions).await
+}
+
+async fn ask_all(owner: &Session, questions: &[&str]) -> anyhow::Result<()> {
+    let id = owner.ai().start(&NewConversation::default()).await?.id;
+    for &question in questions {
         owner.ai().say(id, question).await?;
         wait(owner, id).await?;
         // It asks before everyone at home gets something. More than once for a table, an element and what uses it.
@@ -60,6 +66,17 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
                 include_str!("designs/table.js")
             })
         }
+        () if about("game of snake") => {
+            ("Click the board and use the arrow keys.", "Snake", include_str!("programs/snake.js"))
+        }
+        () if about("make a beat") => {
+            ("Tap the squares. It remembers your beat.", "Beat maker", include_str!("programs/beat.js"))
+        }
+        () if about("gravity work") => (
+            "Everything pulls on everything else. Launch a planet of your own to see what happens.",
+            "Planets",
+            include_str!("programs/planets.js"),
+        ),
         () if about("postcard") => ("", "A postcard", include_str!("designs/postcard.js")),
         () => return None,
     };

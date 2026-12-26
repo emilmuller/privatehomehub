@@ -1042,6 +1042,7 @@ pub struct App {
     pub(crate) pending_global_notifications: crate::fast::observers::GlobalNotices,
     pub(crate) dependencies: crate::fast::dependencies::AppDependencies,
     pub(crate) look_glides: crate::LookGlides,
+    pub(crate) tooltip_times: crate::TooltipTimes,
     pub(crate) restart_path: Option<PathBuf>,
     pub(crate) restart_arguments: Vec<OsString>,
     pub(crate) layout_id_buffer: Vec<LayoutId>, // We recycle this memory across layout requests.
@@ -1150,6 +1151,7 @@ impl App {
                 pending_global_notifications: crate::fast::observers::GlobalNotices::default(),
                 dependencies: crate::fast::dependencies::AppDependencies::default(),
                 look_glides: crate::LookGlides::default(),
+                tooltip_times: crate::TooltipTimes::default(),
                 observers: SubscriberSet::new(),
                 tracked_entities: FxHashMap::default(),
                 window_invalidators_by_entity: FxHashMap::default(),

@@ -1,6 +1,12 @@
 //! What a command has printed.
 
-use std::{borrow::Cow, fmt::Write};
+use std::{
+    borrow::Cow,
+    fmt::Write,
+    fs::{self, File},
+    io::{self, Seek, Write as _},
+    path::{Path, PathBuf},
+};
 
 use encoding_rs::WINDOWS_1252;
 use regex::Regex;
@@ -13,6 +19,8 @@ const END: usize = 2 * 1024 * 1024;
 /// How much of it the AI gets at once, in characters.
 const SHOWN_START: usize = 8000;
 const SHOWN_END: usize = 14_000;
+/// How much of it is on disk.
+const LARGEST_COPY: usize = 4 * 1024 * 1024;
 
 /// Both outputs in the order in which they came.
 #[derive(Default)]
@@ -97,6 +105,57 @@ impl Printed {
         let end = &text[cut..];
         if is_whole { end.into() } else { end[end.find('\n').map_or(0, |start| start + 1)..].into() }
     }
+}
+
+/// The end of it on disk as well, for when this program ends before the command does.
+pub struct Copy {
+    path: PathBuf,
+    file: Option<File>,
+    size: usize,
+}
+
+impl Copy {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path, file: None, size: 0 }
+    }
+
+    /// `all` is everything until now, with these bytes.
+    pub fn add(&mut self, bytes: &[u8], all: &Printed) {
+        // Nobody misses it as long as nothing goes wrong, so a full disk is no trouble here.
+        if let Err(error) = self.write(bytes, all) {
+            tracing::debug!("What a command prints cannot be kept: {error}");
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8], all: &Printed) -> io::Result<()> {
+        let file = match &mut self.file {
+            Some(file) => file,
+            None => {
+                if let Some(folder) = self.path.parent() {
+                    fs::create_dir_all(folder)?;
+                }
+                self.file.insert(File::create(&self.path)?)
+            }
+        };
+        let bytes = if self.size + bytes.len() > LARGEST_COPY {
+            file.set_len(0)?;
+            file.rewind()?;
+            self.size = 0;
+            &all.end[all.end.len().saturating_sub(SHOWN_END * 5)..]
+        } else {
+            bytes
+        };
+        file.write_all(bytes)?;
+        self.size += bytes.len();
+        Ok(())
+    }
+}
+
+/// What a [`Copy`] has kept. Nothing if there was nothing.
+pub fn end_of_file(path: &Path) -> Option<String> {
+    let mut printed = Printed::default();
+    printed.add(&fs::read(path).ok()?);
+    Some(printed.end(SHOWN_END)).filter(|end| !end.trim().is_empty())
 }
 
 /// Lines that are not in UTF-8 come from programs that still write the way Windows did for a long time.
