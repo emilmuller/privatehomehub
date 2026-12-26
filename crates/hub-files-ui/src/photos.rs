@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    ToShare, Turns, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to,
+    ToShare, Turns, Whose, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of, failure, go_to,
     go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show,
     soon, who_can_see, words,
 };
@@ -52,7 +52,7 @@ use crate::{
     files::{as_photo, source_of_photo},
     library::Library,
     on_desktop::{has_widget, show_on_desktop},
-    order::{Order, OrderEvent, OrderRow},
+    order::{Order, OrderEvent, OrderLine},
     pick,
     pictures::Pictures,
     shelf::unavailable,
@@ -72,7 +72,8 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
 .size(1180., 780.)
 .starts(|cx| {
     drop(keep(cx, Talk::new));
-    offer_access(PHOTOS.id, |cx| cx.new(OrderRow::new).into(), cx);
+    offer_access(PHOTOS.id, Whose::Mine, |cx| cx.new(|cx| OrderLine::new(true, cx)).into(), cx);
+    offer_access(PHOTOS.id, Whose::Household, |cx| cx.new(|cx| OrderLine::new(false, cx)).into(), cx);
 })
 .creates("Upload photos", |window, cx| {
     let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();

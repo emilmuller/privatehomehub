@@ -31,7 +31,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, ListKey, ListKeys, Notice, Order, PATIENCE, Picked,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, ListKey, ListKeys, Notice, Order, PAGE_EDGE, PATIENCE, Picked,
     RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Tools, Turn, apart, high, list_title,
     main_row, menu, motion::Appears, on_page, open_menu, page_bounds, page_width, progress_ring, screen, share_ring,
     side, side_heading, side_icon, side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
@@ -890,7 +890,14 @@ impl MailPage {
                 .size_full()
                 .scrolls()
                 .child(
-                    div().w_full().max_w(px(780.)).mx_auto().px(px(28.)).pt(px(4.)).pb(px(40.)).child(writing.clone()),
+                    div()
+                        .w_full()
+                        .max_w(px(780.))
+                        .mx_auto()
+                        .px(PAGE_EDGE)
+                        .pt(px(4.))
+                        .pb(px(40.))
+                        .child(writing.clone()),
                 )
                 .into_any_element(),
             Beside::Several(words) => div()
@@ -947,7 +954,7 @@ impl Render for MailPage {
         let mailboxes = match &self.post.read(cx).mailboxes {
             Loaded::Ready(mailboxes) => mailboxes.clone(),
             waiting => {
-                let waiting = div().p(px(28.)).w_full().child(waiting.show(cx, |_| div().into_any_element()));
+                let waiting = div().p(PAGE_EDGE).w_full().child(waiting.show(cx, |_| div().into_any_element()));
                 return screen(Toolbar::new(MAIL.name), waiting, cx);
             }
         };

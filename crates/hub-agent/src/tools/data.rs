@@ -568,7 +568,7 @@ async fn change(
     }
     if let Some(recording) = recording {
         let Some(recorded) = recording.end(&mut tx).await? else { return Ok(None) };
-        if !work.may_replace()
+        if !work.may_replace(Area::Plans)
             && let Some(what) = recorded.replaces(&work.recorded().await?)
         {
             return Err(Trouble::Other(format!(

@@ -9,7 +9,7 @@ use hub_client::{
     protocol::ai::{AiChoice, AiEffort},
 };
 use hub_ui::{Button, Icon, Kind, Picked, Tools, menu};
-use hub_views::models::{self, EFFORTS, effort_name, sources::OWN_COMPUTER, where_it_runs};
+use hub_views::models::{self, EFFORTS, sources::OWN_COMPUTER, where_it_runs, with_effort};
 
 use crate::{
     assistant::Assistant,
@@ -79,15 +79,8 @@ pub fn of_its_own(name: Option<&String>, effort: Option<AiEffort>, cx: &mut App)
     let status = listening.read(cx).status()?;
     let name = name.or(status.model.as_ref())?;
     let choice = status.models.iter().find(|one| one.name == *name)?;
-    let shown = in_words(choice, effort.unwrap_or(status.effort));
+    let shown = with_effort(&choice.name, effort.unwrap_or(status.effort));
     Some(Button::new("own-model", shown).icon(icon(choice)).kind(Kind::Subtle).hint(where_it_runs(choice)))
-}
-
-fn in_words(choice: &AiChoice, effort: AiEffort) -> String {
-    match effort {
-        AiEffort::Medium => choice.name.clone(),
-        effort => format!("{}, {}", choice.name, effort_name(effort)),
-    }
 }
 
 impl Render for ModelInUse {
@@ -117,7 +110,8 @@ impl Render for ModelInUse {
         }
         options.push(Picked::from("Manage models").icon(Icon::Chip).divided());
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
-        let trigger = Button::new("model", in_words(now, status.effort)).icon(icon).kind(Kind::Subtle).opens_menu();
+        let trigger =
+            Button::new("model", with_effort(&now.name, status.effort)).icon(icon).kind(Kind::Subtle).opens_menu();
         let trigger = match &self.trouble {
             Some(trouble) => trigger.hint(trouble.clone()),
             None => trigger,

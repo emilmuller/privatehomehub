@@ -13,13 +13,16 @@ use gpui_kit::{
 };
 use hub_app::{AccessChip, Fact, tint::Tint};
 use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
-use hub_day_ui::{SUGGESTION, Today, offered_about};
+use hub_day_ui::{Today, offered_about};
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
     ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high,
     page_width, progress_ring_on, region, settling, smooth, wide,
 };
-use hub_views::notes::{in_full, pack, span};
+use hub_views::{
+    notes::{in_full, pack, span},
+    today::SUGGESTION,
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 

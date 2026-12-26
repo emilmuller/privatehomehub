@@ -3,7 +3,7 @@
 
 use hub_protocol::{
     calendar::Event,
-    mail::{Changed, EventGuest, GuestList, MailAccess, Mailbox, News, TellGuests},
+    mail::{Changed, EventGuest, GuestList, Mailbox, News, TellGuests},
 };
 use hub_words::listed;
 use schemars::JsonSchema;
@@ -57,7 +57,7 @@ impl Plan {
             Some(id) => mailboxes.find(|mailbox| mailbox.id == id),
             None => {
                 let all: Vec<_> = mailboxes.collect();
-                let first = all.iter().find(|mailbox| mailbox.details.access >= MailAccess::Send).or(all.first());
+                let first = all.iter().find(|mailbox| mailbox.details.assistant).or(all.first());
                 first.cloned()
             }
         };

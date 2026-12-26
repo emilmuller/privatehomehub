@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Window, div, px};
-use hub_app::{AccessChip, Account, TasksOf, access_words, online, seen_by_whom, words};
+use hub_app::{AccessChip, Account, TasksOf, online, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, PreviewSize, homes::Access, search::Named};
 use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, region, side, side_width};
 use hub_views::files::{order, places::Where, things};
+use hub_views::sharing::access_words;
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::{ASIDE, Explorer, about, as_photo};

@@ -14,7 +14,7 @@ use hub_ui::{ActiveStyle, Icon, Style, StyledText, pt, region};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{TOPICS, details::Details, layout, page::Known, quick::faces, tint::Tint, words};
+use crate::{TOPICS, details::Details, layout, page::Known, tint::Tint, to_add::faces, words};
 
 /// How far ahead the next one of a repeating event is looked for.
 const AHEAD: i32 = 400;

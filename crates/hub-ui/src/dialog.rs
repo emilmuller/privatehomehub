@@ -5,6 +5,7 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
+    time::Duration,
 };
 
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
@@ -91,13 +92,18 @@ struct Passing(HashSet<WindowId>);
 
 impl Global for Passing {}
 
-/// Says that this window closes as soon as somebody goes to another one, such as the search. What it opens then stands
-/// by itself. On Windows, a dialog closes together with the window that it belongs to.
+/// Says that this window closes as soon as somebody goes to another one, such as the search. It stays for as long as it
+/// [`waits_for_a_dialog`]. What it opens still stands by itself, because on Windows a dialog closes together with the
+/// window that it belongs to.
 pub fn closes_by_itself(window: &Window, cx: &mut App) {
     let open: Vec<_> = cx.windows().iter().map(|window| window.window_id()).collect();
     let passing = &mut cx.default_global::<Passing>().0;
     passing.retain(|window| open.contains(window));
     passing.insert(window.window_handle().window_id());
+}
+
+fn closes_when_left(window: AnyWindowHandle, cx: &App) -> bool {
+    cx.try_global::<Passing>().is_some_and(|passing| passing.0.contains(&window.window_id()))
 }
 
 /// How many dialogs each window waits for.
@@ -106,13 +112,22 @@ struct Waiting(HashMap<WindowId, usize>);
 
 impl Global for Waiting {}
 
+/// Whether somebody has to answer a dialog of this window before they go on with it.
+pub fn waits_for_a_dialog(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Waiting>().is_some_and(|waiting| waiting.0.contains_key(&window.window_handle().window_id()))
+}
+
+/// How long it takes until the system has decided which window is in front after a dialog. On X11, each window under the
+/// pointer is that for an instant.
+const SETTLES: Duration = Duration::from_millis(200);
+
 /// Makes a window wait for this dialog until that is closed.
 fn holds_up(window: AnyWindowHandle, cx: &mut Context<DialogWindow>) {
     // The window may be the one that something is being done to.
     let draw = move |cx: &mut App| cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.draw_changed())));
     *cx.default_global::<Waiting>().0.entry(window.window_id()).or_default() += 1;
     draw(cx);
-    cx.on_release(move |_, cx| {
+    let goes_on = move |cx: &mut App| {
         let waiting = &mut cx.default_global::<Waiting>().0;
         if let Some(dialogs) = waiting.get_mut(&window.window_id()) {
             *dialogs -= 1;
@@ -121,6 +136,18 @@ fn holds_up(window: AnyWindowHandle, cx: &mut Context<DialogWindow>) {
             }
         }
         draw(cx);
+    };
+    cx.on_release(move |_, cx| {
+        if !closes_when_left(window, cx) {
+            return goes_on(cx);
+        }
+        // Otherwise the system would choose who comes next, and the window would close.
+        cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.activate_window())));
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(SETTLES).await;
+            cx.update(goes_on);
+        })
+        .detach();
     })
     .detach();
 }
@@ -129,8 +156,12 @@ fn holds_up(window: AnyWindowHandle, cx: &mut Context<DialogWindow>) {
 pub(crate) fn waiting_veil(window: &Window, cx: &App) -> Option<AnyElement> {
     /// As much as on a Mac.
     const DARK: f32 = 0.2;
-    let waits = cx.try_global::<Waiting>()?.0.contains_key(&window.window_handle().window_id());
-    let veil = waits.then(|| {
+    cx.try_global::<Waiting>()?;
+    // Most of these windows is air around what one sees.
+    if closes_when_left(window.window_handle(), cx) {
+        return None;
+    }
+    let veil = waits_for_a_dialog(window, cx).then(|| {
         let veil = div().size_full().bg(gpui_kit::black().opacity(DARK));
         posed("veil", veil).comes(Pose::AWAY, DIMS).goes(Pose::AWAY, DIMS)
     });
@@ -205,10 +236,9 @@ fn open<A: Into<Asked>>(
     cx: &mut App,
 ) {
     let width = wide(width.into());
-    let is_passing = |all: &Passing| all.0.contains(&window.window_handle().window_id());
     let kind = match look {
         Look::Beside => WindowKind::Floating,
-        _ if cx.try_global().is_some_and(is_passing) => WindowKind::Floating,
+        _ if closes_when_left(window.window_handle(), cx) => WindowKind::Floating,
         Look::Dialog | Look::Question => WindowKind::Dialog,
     };
     // The first time nobody knows how high it will be, so it leaves room to grow.
@@ -235,7 +265,7 @@ fn open<A: Into<Asked>>(
         origin.x = origin.x.min(screen.right() - width).max(screen.left());
         origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
     }
-    let behind = (kind == WindowKind::Dialog).then(|| window.window_handle());
+    let behind = (look != Look::Beside).then(|| window.window_handle());
     let (from, number) = (window.window_handle().window_id(), number_of(window));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
