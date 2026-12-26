@@ -451,7 +451,7 @@ async fn talk(account: &Account, chat: &Chat) -> anyhow::Result<Talk> {
             }
             talk
         }
-        None => books.new_talk(ConversationKind::Chat, None, "The chat", None, None, &is_private.into()).await?,
+        None => books.new_talk(ConversationKind::Chat, "The chat", None, None, &is_private.into()).await?,
     })
 }
 

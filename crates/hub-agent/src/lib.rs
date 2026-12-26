@@ -23,6 +23,7 @@ mod folder;
 mod groups;
 mod guides;
 mod happenings;
+mod helpers;
 mod hidden;
 mod ideas;
 mod initiative;

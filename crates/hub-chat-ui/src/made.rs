@@ -3,8 +3,20 @@
 use gpui_kit::SharedString;
 use hub_client::protocol::{
     activity::Sent,
-    ai::{Absence, Cost, CostOf, Instead, Made},
+    ai::{Absence, AiEffort, Cost, CostOf, Instead, Made},
 };
+
+/// How hard a model can think, and what that means for whoever chooses it.
+pub const EFFORTS: [(AiEffort, &str, &str); 4] = [
+    (AiEffort::Low, "Low", "Fastest and cheapest"),
+    (AiEffort::Medium, "Medium", "Good for most things"),
+    (AiEffort::High, "High", "Better at hard tasks, but slower"),
+    (AiEffort::Highest, "Max", "Slowest and most expensive"),
+];
+
+pub fn effort_name(effort: AiEffort) -> &'static str {
+    EFFORTS.iter().find(|(one, ..)| *one == effort).map_or("", |(_, name, _)| name)
+}
 
 /// Which model it was, how many milliseconds all of it took and what it cost, in a few words.
 pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {

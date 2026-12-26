@@ -361,7 +361,6 @@ GET /ai/conversations/{id}/kept/{kept}
 POST /ai/conversations/{id}/messages
 POST /ai/conversations/{id}/pieces/{call}
 GET /ai/conversations/{id}/requests
-POST /ai/conversations/{id}/stop
 GET /ai/events
 PUT /ai/in-view
 POST /ai/ideas/look

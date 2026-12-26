@@ -32,11 +32,11 @@ use hub_client::{
         accounts::NewAccount,
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSettings, AiStatus, AiUse, AiUseNow,
-            Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
+            Absence, AiEffort, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSettings, AiStatus, AiUse,
+            AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
             ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom,
-            HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview,
-            Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
+            Helper, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask,
+            Preview, Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
             browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
             computers::{Ask, FoldersThere, KeepFile, Step, StepsThere, Undone},
@@ -995,6 +995,105 @@ async fn it_works_on_its_own_and_with_helpers() {
     ai.say(id, "Use two helpers").await.unwrap();
     until(&ai, id, "both answers", |details| answers(details).last().is_some_and(|last| last == "Both are done."))
         .await;
+    hub.running.stop().await.unwrap();
+}
+
+/// A helper thinks like the chat that it works for, unless it is started with something else. It can be asked again, and
+/// whoever stops one of them does not stop the chat.
+#[tokio::test]
+async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = at_home_and_away(&emil, |seen| {
+        let last = seen.last();
+        match () {
+            () if last.contains("open the tools") => call("open_tools", json!({ "groups": ["helpers"] })),
+            () if last.contains("start three") => Say {
+                calls: vec![
+                    ("delegate", json!({ "title": "One", "task": "count to one" })),
+                    ("delegate", json!({ "title": "Two", "task": "count to two", "model": "home", "effort": "low" })),
+                    ("delegate", json!({ "title": "Three", "task": "count to three", "model": "Nobody" })),
+                ],
+                ..Say::default()
+            },
+            () if last.contains("go outside") => {
+                call("delegate", json!({ "title": "Four", "task": "count to four", "model": "Away" }))
+            }
+            () if last.contains("start it again") => {
+                call("delegate", json!({ "title": "one", "task": "which number was it", "model": "Home" }))
+            }
+            () if last.contains("which number") => {
+                say(if seen.all().contains("count to one") { "It was one." } else { "Nobody knows." })
+            }
+            () if last.contains("count to one") => say("ONE"),
+            () if last.contains("count to two") => say("TWO"),
+            () if last.contains("one that asks") => {
+                call("delegate", json!({ "title": "Asks", "task": "find a color" }))
+            }
+            () if last.contains("find a color") => call("ask_person", json!({ "question": "Which color?" })),
+            () if last.contains("“Asks” was stopped") => say("Then without it."),
+            () => say("OK"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let change = ConversationChange {
+        model: Some("Away".into()),
+        effort: Some(Some(AiEffort::Highest)),
+        ..ConversationChange::default()
+    };
+    assert_eq!(ai.change(id, &change).await.unwrap().effort, Some(AiEffort::Highest));
+    ai.say(id, "Please open the tools").await.unwrap();
+    until_idle(&ai, id).await;
+    let told = model.seen.lock().unwrap().last().unwrap().to_string();
+    assert!(
+        told.contains("- Home: runs at home, free") && told.contains("- Away, the one that you are: Outside"),
+        "{told}"
+    );
+
+    ai.say(id, "Please start three").await.unwrap();
+    let told = until(&ai, id, "that both are done", |details| {
+        let reports = details.entries.iter().filter(|entry| matches!(&entry.body, EntryBody::Notice { .. }));
+        reports.count() == 2 && details.conversation.state == ConversationState::Idle
+    })
+    .await;
+    let (why, failed) = results(&told).pop().unwrap();
+    assert!(failed && why.contains("There is Home, Away"), "{why}");
+    let helpers = ai.helpers(id).await.unwrap();
+    let how = |one: &Helper| (one.conversation.title.clone(), one.by.clone().unwrap().name, one.effort);
+    let all: Vec<_> = helpers.iter().map(how).collect();
+    let [one, two] = [("One", "Away", AiEffort::Highest), ("Two", "Home", AiEffort::Low)];
+    assert_eq!(all, [one, two].map(|(title, name, effort)| (title.to_owned(), name.to_owned(), effort)));
+    assert!(helpers.iter().all(|one| one.steps == 1 && one.doing.is_none()), "{helpers:?}");
+
+    // The same one goes on, with the model that it has.
+    ai.say(id, "Please start it again").await.unwrap();
+    let first = helpers[0].conversation.id;
+    let again = until(&ai, first, "the second answer", |details| answers(details).len() == 2).await;
+    assert_eq!(answers(&again), ["ONE", "It was one."]);
+    assert_eq!((again.conversation.calls.len(), again.conversation.model.as_deref()), (2, Some("Away")));
+    until_idle(&ai, id).await;
+    assert!(results(&ai.conversation(id).await.unwrap()).pop().unwrap().0.contains("It keeps its model, Away."));
+
+    // Whoever stops one of them wants the rest to go on.
+    ai.say(id, "Please start one that asks").await.unwrap();
+    let asks = async || ai.helpers(id).await.unwrap().into_iter().find(|one| one.doing.is_some());
+    let asks = loop {
+        match asks().await {
+            Some(helper) if helper.conversation.state == ConversationState::Waiting => break helper,
+            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    };
+    assert_eq!(asks.conversation.asks.as_deref(), Some("Which color?"));
+    ai.stop(asks.conversation.id).await.unwrap();
+    until(&ai, id, "that it hears about it", |details| answers(details).pop().unwrap() == "Then without it.").await;
+
+    // What is said to a model at home stays there.
+    let id = new_chat(&ai).await;
+    ai.say(id, "Please go outside").await.unwrap();
+    let (why, failed) = results(&until_idle(&ai, id).await).remove(0);
+    assert!(failed && why.contains("cannot use “Away”. There is Home"), "{why}");
     hub.running.stop().await.unwrap();
 }
 
@@ -5857,10 +5956,20 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(may(&waits.waits_for), (false, false));
     ai.answer(waits.id, &Answer::AllowOnce).await.unwrap();
     until_task(&ai, "that it is sent", has_worked(1)).await;
+    // Nor does it count for a helper of that task.
+    let helps = using("delegate", json!({ "title": "Sender", "task": answers }));
+    let now = ScheduleChange { instructions: Some(helps), when: soon(), ..ScheduleChange::default() };
+    ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
+    let run = until_task(&ai, "that it has a helper", has_worked(2)).await.runs.remove(0).conversation;
+    let helper = ai.helpers(run).await.unwrap().remove(0).conversation.id;
+    let waits = until(&ai, helper, "that it asks", is_waiting).await.calls.remove(0);
+    assert_eq!(may(&waits.waits_for), (false, false));
+    ai.answer(waits.id, &Answer::Deny { text: String::new() }).await.unwrap();
+    until_idle(&ai, helper).await;
     let turns_it_off = using("change_schedule", json!({ "id": task.id, "ask_first": false }));
     let now = ScheduleChange { instructions: Some(turns_it_off), when: soon(), ..ScheduleChange::default() };
     ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
-    let task = until_task(&ai, "that it tries", has_worked(2)).await;
+    let task = until_task(&ai, "that it tries", has_worked(3)).await;
     let tried = results(&ai.conversation(task.runs[0].conversation).await.unwrap()).remove(0);
     assert!(task.asks_first && tried.1 && tried.0.contains("Only the person"), "{tried:?}");
     let change = ScheduleChange { asks_first: Some(false), ..ScheduleChange::default() };

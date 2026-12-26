@@ -197,7 +197,7 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
         Some(id) => id,
         None => {
             let kind = ConversationKind::Task;
-            let talk = account.books.new_talk(kind, None, &new.title, None, new.project, &new.secrecy).await?;
+            let talk = account.books.new_talk(kind, &new.title, None, new.project, &new.secrecy).await?;
             account.emit(AiEvent::Conversation { conversation: talk.shown.clone() });
             talk.shown.id
         }

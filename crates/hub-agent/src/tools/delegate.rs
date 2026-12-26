@@ -1,26 +1,49 @@
-use hub_protocol::ai::{AiEvent, ConversationKind};
+use hub_protocol::ai::AiEffort;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use uuid::Uuid;
 
-use super::{CALL, Failure, Job, Output, Work, is_helper};
+use super::{Failure, Job, Output, Work, is_helper};
 use crate::{
-    books::{Books, NewLetter, Talk},
+    books::Talk,
+    helpers::{self, Order},
     timer,
 };
-
-const MOST_HELPERS: i64 = 8;
 
 /// So much is given away at once.
 const MOST_THINGS: usize = 20;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct DelegateInput {
-    /// What the helper is about, in a few words.
+    /// What the helper is about, in a few words. With the title of one that you started here before, that one gets the
+    /// task, and still knows what it did.
     title: String,
     /// Everything the helper needs to know. It cannot see this conversation, so give it the goal, what is known
     /// already and what its answer should contain.
     task: String,
+    /// The name of another model than yours. Leave it out unless there is a clear reason.
+    model: Option<String>,
+    /// How hard it thinks, if not as hard as you do.
+    effort: Option<HowHard>,
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HowHard {
+    Low,
+    Medium,
+    High,
+    Highest,
+}
+
+impl From<HowHard> for AiEffort {
+    fn from(how: HowHard) -> Self {
+        match how {
+            HowHard::Low => Self::Low,
+            HowHard::Medium => Self::Medium,
+            HowHard::High => Self::High,
+            HowHard::Highest => Self::Highest,
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -55,7 +78,7 @@ impl Job for HandOver {
 
     /// Whatever was given away once is not given away again.
     fn is_offered(talk: &Talk) -> bool {
-        talk.shown.task.is_some() && talk.shown.call.is_none()
+        talk.shown.task.is_some() && talk.shown.calls.is_empty()
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -87,7 +110,7 @@ impl Job for Delegate {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Starting the helper “{}”", input.title)
+        format!("Asking the helper “{}”", input.title)
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -95,7 +118,10 @@ impl Job for Delegate {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        start(work, &input.title, input.task, work.talk.shown.project).await
+        let DelegateInput { title, task, model, effort } = input;
+        let project = work.talk.shown.project;
+        let order = Order { title, task, project, model, effort: effort.map(Into::into) };
+        Ok(helpers::give(work, order).await?.into())
     }
 }
 
@@ -120,7 +146,7 @@ impl Job for AskHome {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Starting the helper “{}”", input.title)
+        format!("Asking the helper “{}”", input.title)
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -129,31 +155,7 @@ impl Job for AskHome {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         // Not in the project either, because that is where the folder comes from.
-        start(work, &input.title, input.task, None).await
+        let order = Order { title: input.title, task: input.task, project: None, model: None, effort: None };
+        Ok(helpers::give(work, order).await?.into())
     }
-}
-
-async fn start(work: &Work, title: &str, task: String, project: Option<Uuid>) -> Result<Output, Failure> {
-    let (account, talk) = (&work.account, &work.talk.shown);
-    let busy: i64 = sqlx::query_scalar(
-        "select count(*) from conversations where kind = 'helper' and state in ('working', 'waiting')",
-    )
-    .fetch_one(&account.books.pool)
-    .await?;
-    if busy >= MOST_HELPERS {
-        return Err(Failure(format!("{busy} helpers are working already. Wait until one of them is done")));
-    }
-    let (parent, model) = (Some(&work.talk), talk.model.as_deref());
-    let mut helper =
-        account.books.new_talk(ConversationKind::Helper, parent, title, model, project, &work.secrecy()).await?;
-    if let Ok(call) = CALL.try_with(String::clone) {
-        account.books.set_call(helper.shown.id, &call).await?;
-        helper.shown.call = Some(call);
-    }
-    let letter = NewLetter::notice(work.origin, task, work.is_own());
-    let id = helper.shown.id;
-    Books::post(&mut *account.books.pool.acquire().await?, id, &letter).await?;
-    account.emit(AiEvent::Conversation { conversation: helper.shown });
-    account.nudge(id);
-    Ok(format!("The helper “{title}” has started. Its answer will arrive here.").into())
 }
