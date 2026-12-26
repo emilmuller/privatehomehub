@@ -45,6 +45,8 @@ const LIST: &str = "chats-list";
 const LIST_WIDTH: f32 = 292.;
 /// With less over a chat, its tools say less, so that its name keeps its room.
 const ROOM_FOR_WORDS: f32 = 640.;
+/// Who can read the chat is only an icon with less.
+const ROOM_FOR_ACCESS: f32 = 780.;
 /// With more than this, there is a button for each kind of call.
 const ROOM_FOR_CALLS: f32 = 500.;
 /// With less room than this there is only the list.
@@ -600,7 +602,7 @@ impl Messages {
         }
         if !chat.gone {
             let access = who_sees_it(chat, cx);
-            let access = if has_words { access } else { access.icon_only() };
+            let access = if has_words && room >= wide(ROOM_FOR_ACCESS) { access } else { access.icon_only() };
             toolbar = toolbar.right(div().pr(px(6.)).child(access));
         }
         if let Some(ai) = ai {
@@ -1068,6 +1070,11 @@ fn who_sees_it(chat: &ChatView, cx: &mut App) -> AccessChip {
     if chat.my_home().is_some_and(|home| matches!(home.ai, HomeAi::Here(_))) {
         facts.push(Fact::new(Icon::Cloud, where_it_goes("What your home's assistant reads", cx)));
     }
+    let mut elsewhere: Vec<&str> = chat.ais().filter_map(|ai| ai.home.as_deref()).collect();
+    elsewhere.dedup();
+    facts.extend(elsewhere.into_iter().map(|home| {
+        Fact::new(Icon::Named("homes"), format!("The assistant from {home} uses models chosen by that home."))
+    }));
     AccessChip::of("chat-access", Audience::Private, and(&names).unwrap_or_default(), facts).words(words)
 }
 

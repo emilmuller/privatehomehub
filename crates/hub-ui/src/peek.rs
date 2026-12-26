@@ -12,6 +12,7 @@ use crate::{
     focus::KeyboardFocus,
     in_front::in_front,
     motion::Opens,
+    on_photo::off_photo,
 };
 
 /// How long the pointer rests on something before the card comes. Whoever only passes by should not see it.
@@ -172,15 +173,18 @@ impl RenderOnce for Peek {
                     peeking.close(cx);
                 }
             });
-            let card = floats()
-                .id("card")
-                .occlude()
-                .on_hover(over_card)
-                .on_mouse_down_out(elsewhere)
-                // What is under the card has nothing to do with clicks on it.
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child((self.card)(&close, window, cx))
-                .opens(false);
+            // It has a ground of its own, also if what opened it lies on a photo.
+            let card = off_photo(cx, |cx| {
+                floats()
+                    .id("card")
+                    .occlude()
+                    .on_hover(over_card)
+                    .on_mouse_down_out(elsewhere)
+                    // What is under the card has nothing to do with clicks on it.
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child((self.card)(&close, window, cx))
+                    .opens(false)
+            });
             let place = anchored()
                 .attach(trigger, Anchor::BottomLeft)
                 .anchor(Anchor::TopLeft)

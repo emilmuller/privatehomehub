@@ -170,16 +170,27 @@ impl ScreenPage {
         };
         let more = Button::icon_only("more", Icon::More, "Screen options");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
-        let mut toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
-        toolbar = match &self.screen.home {
+        let toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
+        let toolbar = match &self.screen.home {
             Some(home) => toolbar.detail(format!("Shared by {}", home.name)),
-            None => {
-                let audience = self.screen.all().find(|one| one.id == self.seen).map(|one| one.audience);
-                let audience = audience.unwrap_or(self.screen.audience);
-                toolbar.right(AccessChip::new("screen-access", Named::thing(self.seen), audience))
-            }
+            None => toolbar,
         };
-        self.whose(toolbar, cx).right(menu("screen-menu", more, Anchor::TopRight, options, pick))
+        let toolbar = self.whose(toolbar, cx);
+        let toolbar = self.access().into_iter().fold(toolbar, Toolbar::right);
+        toolbar.right(menu("screen-menu", more, Anchor::TopRight, options, pick))
+    }
+
+    /// Who can see what is on it. One that shows what several have says it of each thing instead.
+    fn access(&self) -> Option<AccessChip> {
+        let shows_all = self.screen.everything.as_ref().is_some_and(|everything| everything.id == self.seen);
+        if self.screen.home.is_some() || shows_all {
+            return None;
+        }
+        let audience =
+            self.screen.all().find(|one| one.id == self.seen).map_or(self.screen.audience, |one| one.audience);
+        let access = AccessChip::new("screen-access", Named::thing(self.seen), audience);
+        // Where several share this place, the names of the choices say it already.
+        Some(if self.screen.others.is_empty() { access } else { access.icon_only() })
     }
 }
 

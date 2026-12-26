@@ -6,6 +6,7 @@ use std::{
 };
 
 use gpui_kit::{AnyView, App, BorrowAppContext, Context, Global, Hsla, SharedString, Task, Window};
+use hub_client::protocol::Audience;
 use hub_ui::Icon;
 use uuid::Uuid;
 
@@ -37,6 +38,8 @@ pub struct Hit {
     pub color: Option<Hsla>,
     pub title: SharedString,
     pub note: SharedString,
+    /// Who can see it, if it is something that the hub keeps for somebody.
+    pub seen_by: Option<Audience>,
     /// The words around what was found, and where the words are that somebody typed.
     pub text: SharedString,
     pub marks: Vec<Range<usize>>,
@@ -62,6 +65,7 @@ impl Hit {
             color: None,
             title: title.into(),
             note: note.into(),
+            seen_by: None,
             text: "".into(),
             marks: Vec::new(),
             picture: None,

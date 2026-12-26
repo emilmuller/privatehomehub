@@ -20,6 +20,7 @@ use hub_client::{
         Audience,
         access::{Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenElsewhere, SharedAs, Standing},
         homes,
+        mail::MAIL,
         search::Named,
     },
 };
@@ -367,6 +368,9 @@ fn facts_of(access: &Access, cx: &App) -> Vec<(Option<Icon>, SharedString)> {
     facts.extend(access.assistant.as_ref().map(|may| (None, assistant(may))));
     facts.extend(apps(&access.apps).map(|words| (Some(Icon::Named("puzzle")), words)));
     facts.push((Some(Icon::Server), kept_at(&access.kept.place)));
+    if access.which.source == MAIL {
+        facts.push((Some(Icon::Named("mail")), "Also stored by your email provider.".into()));
+    }
     facts.push((Some(Icon::Archive), backups(&access.kept)));
     facts.extend(access.added.as_ref().map(|added| (Some(Icon::Clock), added_by(added, cx))));
     facts
