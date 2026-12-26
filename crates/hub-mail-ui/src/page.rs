@@ -491,7 +491,6 @@ impl MailPage {
             Wants::Dropped(draft) => drop(this.dropped.insert(*draft, false)),
             Wants::About(act) => this.about(vec![open.read(cx).id], act, window, cx),
             Wants::Activity => this.show_activity(Some(open.read(cx).id), window, cx),
-            Wants::ToDos => this.go_to(Here::Assistant, this.mailbox, window, cx),
         }));
         open.update(cx, |open, cx| open.come(window, cx));
         self.open = Some(open);

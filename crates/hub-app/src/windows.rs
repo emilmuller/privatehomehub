@@ -23,8 +23,8 @@ use gpui_kit::{
 use hub_ui::{
     ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Sign, Style, StyledText,
     app_window_options, forget_window, glass, glides, ground, high, keep_on_top, mark_windows, menu_layer, open_menu,
-    progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_face, set_window_icon,
-    show_window_menu, smooth, turns,
+    progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_emoji, set_window_face,
+    set_window_icon, show_window_menu, smooth, turns,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -592,6 +592,17 @@ impl InTab {
                 }
             });
         });
+    }
+
+    /// Whether it is the one that people see in the window in front of all others.
+    pub fn is_in_front(self, cx: &App) -> bool {
+        let is_active = cx.active_window().is_some_and(|active| active.window_id() == self.window);
+        // The small windows have no tabs.
+        is_active
+            && view_of(self.window, cx).is_none_or(|view| {
+                let view = view.read(cx);
+                view.tabs.get(view.active).is_some_and(|tab| tab.id == self.tab)
+            })
     }
 
     /// Closes the tab, and the window with its last one.
@@ -1222,6 +1233,7 @@ impl HubWindow {
             (Sign::Face { name, person }, _) => {
                 set_window_face(name, *person, window, cx);
             }
+            (Sign::Emoji { emoji, .. }, _) => set_window_emoji(emoji, window, cx),
         }
         taskbar::follow_style(cx);
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {

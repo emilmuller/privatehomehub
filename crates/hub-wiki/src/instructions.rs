@@ -149,6 +149,30 @@ impl Wiki {
 
     /// Adds something that this person wants from now on, in their own words. The page is made if there is none yet.
     pub async fn instruct(&self, who: &Person, applies_to: &AppliesTo, words: &str) -> Result<Instruction> {
+        self.add_instruction(who, applies_to, words, None).await
+    }
+
+    /// The same for something that they said to the AI, in the words of the AI. `memo` is where this wiki has kept what they
+    /// said. If they take that back, the instruction goes as well.
+    pub async fn instruct_as_said(&self, applies_to: &AppliesTo, words: &str, memo: Uuid) -> Result<Instruction> {
+        let said = self.memo_rows(Some(&[memo])).await?.pop().ok_or(WikiError::NotFound)?;
+        let Some(who) = said.said_by.filter(|_| self.may_instruct(&said)) else {
+            return Err(refused("Only someone whose assistant you are can tell you what to do"));
+        };
+        let who = Person { id: who, name: said.said_by_name.clone() };
+        let instruction = self.add_instruction(&who, applies_to, words, Some(&said)).await?;
+        // The page has it, so nobody has to look for another place for it.
+        self.worked_in(&[memo]).await?;
+        Ok(instruction)
+    }
+
+    async fn add_instruction(
+        &self,
+        who: &Person,
+        applies_to: &AppliesTo,
+        words: &str,
+        said: Option<&Source>,
+    ) -> Result<Instruction> {
         let text = words.split_whitespace().collect::<Vec<_>>().join(" ");
         if text.is_empty() {
             return Err(refused("Enter an instruction"));
@@ -163,16 +187,24 @@ impl Wiki {
             if let Some(same) = draft.lines.iter().find(|line| line.text == text && !line.about) {
                 return Ok(Instruction { page: draft.page.id, line: same.number as u32 });
             }
-            let hand = sources::add(&mut draft.tx, &sources::by_hand(who, false)).await?;
-            let place = draft.place_after(draft.last_place());
-            let line = NewLine {
-                text,
-                by: Some(who.clone()),
-                cites: vec![Cited { source: hand, quote: String::new(), version: None }],
-                ..NewLine::default()
+            let line = match said {
+                Some(said) => NewLine {
+                    private: said.private,
+                    cites: vec![Cited { source: said.id, quote: said.quote.clone(), version: None }],
+                    ..NewLine::default()
+                },
+                None => {
+                    let hand = sources::add(&mut draft.tx, &sources::by_hand(who, false)).await?;
+                    let cites = vec![Cited { source: hand, quote: String::new(), version: None }];
+                    NewLine { by: Some(who.clone()), cites, ..NewLine::default() }
+                }
             };
-            let (page, line) = (draft.page.id, draft.add(place, line).await? as u32);
-            draft.finish(self, Some(who), Why { says: "Added an instruction", ..Why::default() }).await?;
+            let private = line.private;
+            let place = draft.place_after(draft.last_place());
+            let (page, line) = (draft.page.id, draft.add(place, NewLine { text, ..line }).await? as u32);
+            let sources = said.map(|said| said.id);
+            let why = Why { says: "Added an instruction", private, sources: sources.as_slice() };
+            draft.finish(self, said.is_none().then_some(who), why).await?;
             return Ok(Instruction { page, line });
         }
     }

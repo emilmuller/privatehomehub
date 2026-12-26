@@ -15,7 +15,7 @@ use tempfile::TempPath;
 use tokio_util::io::ReaderStream;
 use url::Url;
 
-use crate::{Download, Error, Result, Sealed, package::Check};
+use crate::{Download, Error, Release, Result, Sealed, package::Check};
 
 /// The name of the file that says what is in a release.
 pub const RELEASE_FILE: &str = "release.json";
@@ -86,6 +86,26 @@ impl Source {
     /// The newest release, still sealed.
     pub async fn newest(&self) -> Result<Sealed> {
         self.sealed(None).await
+    }
+
+    /// The release that a hub of a version installs next. It is the newest, or the one that has to come before that, see
+    /// [`Release::from`].
+    pub async fn next(&self, hub: &Version, open: impl Fn(&Sealed) -> Result<Release>) -> Result<(Sealed, Release)> {
+        let mut sealed = self.newest().await?;
+        let mut release = open(&sealed)?;
+        while let Some(first) = release.from.clone().filter(|first| hub < first) {
+            sealed = match self.of(&first).await {
+                Err(Error::Nothing) => return Err(Error::First(first)),
+                sealed => sealed?,
+            };
+            let earlier = open(&sealed)?;
+            // A folder and a website only have the newest. It also has to come to an end.
+            if earlier.version != first || first >= release.version {
+                return Err(Error::First(first));
+            }
+            release = earlier;
+        }
+        Ok((sealed, release))
     }
 
     /// The release of a certain version. Only GitHub has more than the newest.
@@ -226,7 +246,7 @@ async fn get(url: Url) -> Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Package, Part, Release, ReleaseKey, TARGET, fingerprint, pack};
+    use crate::{Package, Part, ReleaseKey, TARGET, fingerprint, pack};
 
     #[test]
     fn places_are_told_apart() {
@@ -253,7 +273,7 @@ mod tests {
         let download = Download { file: "hub.tar.zst".into(), size, fingerprint: print };
         let package = Package { part: Part::Hub, target: TARGET.into(), download };
         let (version, made) = (Version::new(2, 0, 0), jiff::Timestamp::now());
-        let release = Release { version, made, news: vec![], packages: vec![package], extras: vec![] };
+        let release = Release { version, made, from: None, news: vec![], packages: vec![package], extras: vec![] };
         let key = ReleaseKey::new(&[3; 32]).unwrap();
         fs::write(here.join(RELEASE_FILE), serde_json::to_vec(&release.seal(&key).unwrap()).unwrap()).unwrap();
 
@@ -271,5 +291,71 @@ mod tests {
         assert!(matches!(again, Err(Error::Damaged)));
         assert!(!here.join("got/again").exists());
         assert_eq!(fs::read_dir(here.join("got")).unwrap().count(), 1, "nothing half is left");
+    }
+
+    fn sealed(version: &str, from: Option<&str>, key: &ReleaseKey) -> String {
+        let (version, made) = (version.parse().unwrap(), jiff::Timestamp::now());
+        let from = from.map(|from| from.parse().unwrap());
+        let release = Release { version, made, from, news: vec![], packages: vec![], extras: vec![] };
+        serde_json::to_string(&release.seal(key).unwrap()).unwrap()
+    }
+
+    /// A place like GitHub with these releases, each with the oldest version that it can replace. The last is the newest.
+    async fn github(releases: &[(&str, Option<&str>)], key: &ReleaseKey) -> Source {
+        let mut router = axum::Router::new();
+        for (number, (version, from)) in releases.iter().enumerate() {
+            let sealed = sealed(version, *from, key);
+            let mut serve = |place: &str| {
+                let sealed = sealed.clone();
+                let reply = axum::routing::get(async move || sealed);
+                router =
+                    std::mem::take(&mut router).route(&format!("/home/hub/releases/{place}/{RELEASE_FILE}"), reply);
+            };
+            serve(&format!("download/v{version}"));
+            if number + 1 == releases.len() {
+                serve("latest/download");
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        Source::GitHub(format!("http://{address}/home/hub/").parse().unwrap())
+    }
+
+    #[tokio::test]
+    async fn an_old_hub_takes_the_versions_in_between_that_it_needs() {
+        let key = ReleaseKey::new(&[3; 32]).unwrap();
+        let open = |sealed: &Sealed| sealed.open_from(&[key.fingerprint()]);
+        let next = async |source: &Source, hub: &str| {
+            let next = source.next(&hub.parse().unwrap(), open).await;
+            next.map(|(sealed, release)| {
+                assert_eq!(open(&sealed).unwrap().version, release.version);
+                release.version.to_string()
+            })
+        };
+        let first = |next: Result<String>| match next {
+            Err(Error::First(version)) => version.to_string(),
+            next => panic!("{next:?}"),
+        };
+        let releases =
+            [("0.4.0", None), ("0.9.0", None), ("1.5.0", Some("0.9.0")), ("2.0.0", None), ("3.0.0", Some("1.5.0"))];
+        let source = github(&releases, &key).await;
+        for (hub, takes) in [("0.4.0", "0.9.0"), ("0.9.0", "1.5.0"), ("1.4.9", "1.5.0"), ("1.5.0", "3.0.0")] {
+            assert_eq!(next(&source, hub).await.unwrap(), takes, "{hub}");
+        }
+        assert_eq!(next(&source, "3.0.0").await.unwrap(), "3.0.0");
+
+        // One that was taken away, and one that needs a later one.
+        let source = github(&[("3.0.0", Some("1.5.0"))], &key).await;
+        assert_eq!(first(next(&source, "0.4.0").await), "1.5.0");
+        let source = github(&[("4.0.0", Some("5.0.0")), ("5.0.0", Some("4.0.0"))], &key).await;
+        assert_eq!(first(next(&source, "0.4.0").await), "5.0.0");
+
+        // A folder has only one.
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join(RELEASE_FILE), sealed("3.0.0", Some("1.5.0"), &key)).unwrap();
+        let source = Source::Folder(folder.path().to_owned());
+        assert_eq!(first(next(&source, "0.4.0").await), "1.5.0");
+        assert_eq!(next(&source, "1.5.0").await.unwrap(), "3.0.0");
     }
 }

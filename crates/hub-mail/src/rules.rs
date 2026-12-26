@@ -317,7 +317,7 @@ impl Mail {
         if details.changes.iter().any(|change| matches!(change, Change::Remind(_))) {
             return invalid("A rule can't set reminders");
         }
-        if details.changes.iter().any(|change| matches!(change, Change::Done(_))) {
+        if details.changes.iter().any(|change| matches!(change, Change::Done(_) | Change::NoToDo(_))) {
             return invalid("A rule can't mark emails as done");
         }
         if details.changes.iter().any(|change| matches!(change, Change::Vouch(_))) {
