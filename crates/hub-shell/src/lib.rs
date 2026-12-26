@@ -20,6 +20,8 @@ mod shell;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+#[cfg(windows)]
+pub use self::process::NO_WINDOW;
 pub use self::{
     asked::output_within,
     git::kept_in,

@@ -89,7 +89,9 @@ async fn it_only_reaches_its_folder() {
         return;
     }
     let place = Place::new();
-    let out = place.run("pwd; echo made > new.txt; cat new.txt; echo temp > \"$TMPDIR/x\" && cat \"$TMPDIR/x\"; exit 7").await;
+    let out = place
+        .run("pwd; echo made > new.txt; cat new.txt; echo temp > \"$TMPDIR/x\" && cat \"$TMPDIR/x\"; exit 7")
+        .await;
     assert!(out.code == Some(7) && out.text.contains("made") && out.text.contains("temp"));
     assert!(!out.text.contains("warning"), "{}", out.text);
     assert_eq!(fs::read_to_string(place.folder.join("new.txt")).unwrap().trim(), "made");
@@ -187,6 +189,7 @@ async fn a_server_in_it_can_be_used_by_everybody_here() {
         assert!(out.text.contains("inside"));
     };
     let both = "node serve.cjs & sleep 2; curl -sS -m 5 \"http://localhost:$(cat port)/\"; wait";
+    let asks = async { tokio::time::timeout(Duration::from_secs(60), asks).await.expect("the server begins") };
     let (out, ()) = tokio::join!(place.run(both), asks);
     assert!(out.text.contains("inside"));
 }
@@ -236,7 +239,10 @@ async fn it_builds_with_python() {
     let text = r#"set -e; python -m venv .venv; . .venv/bin/activate 2>/dev/null || . .venv/Scripts/activate
 pip install pytest requests; echo 'def test_a(tmp_path): assert tmp_path.exists()' > test_a.py; python -m pytest -q
 python -c "import requests; print(requests.get('https://pypi.org/simple/pip/').status_code)"
-python -c "import multiprocessing as m, tempfile; tempfile.TemporaryFile(); m.freeze_support()"; echo IT WORKS"#;
+python -c "import multiprocessing as m, tempfile; tempfile.TemporaryFile(); m.freeze_support()"
+echo 'from multiprocessing import Manager
+if __name__ == "__main__":
+    with Manager() as m: print("shared", list(m.list([1, 2])))' > shared.py; python shared.py; echo IT WORKS"#;
     builds("python3", text).await;
 }
 

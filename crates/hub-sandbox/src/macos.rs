@@ -82,15 +82,24 @@ pub fn start(program: &Program) -> io::Result<Running> {
     if program.network.is_some() {
         rules.push_str(FOR_COMMANDS);
     }
+    const CHANGES: &str = "allow file-read* file-write*";
     let everything = |places: &[PathBuf], what| places.iter().map(|place| (place.clone(), what, "subpath")).collect();
     let mut places: Vec<_> = everything(&program.reads, "allow file-read*");
-    places.extend(everything(&program.writes, "allow file-read* file-write*"));
+    places.extend(everything(&program.writes, CHANGES));
     // The last rule about something counts. Nobody can take away the folder around it either, and put another one there.
     places.extend(everything(&program.keeps, "deny file-write*"));
     let around = program.keeps.iter().filter_map(|place| place.parent());
     places.extend(around.map(|folder| (folder.to_owned(), "deny file-write-unlink", "literal")));
     for (number, (place, what, how)) in places.into_iter().enumerate() {
-        rules.push_str(&format!("({what} ({how} (param \"PLACE{number}\")))\n"));
+        let here = format!("({how} (param \"PLACE{number}\"))");
+        rules.push_str(&format!("({what} {here})\n"));
+        if what == CHANGES && program.network.is_some() {
+            // How its programs talk to each other.
+            rules.push_str(&format!(
+                "(allow network-bind network-inbound (local unix-socket {here}))\n\
+                 (allow network-outbound (remote unix-socket {here}))\n"
+            ));
+        }
         // Seatbelt only knows where things really are, and much of macOS is behind links.
         let mut named = OsString::from(format!("PLACE{number}="));
         named.push(place.canonicalize()?);

@@ -172,13 +172,9 @@ fn create(program: &Program, walls: &Walls, job: &OwnedHandle, its: &[OwnedHandl
     };
     let jobs = [raw(job)];
     let mut variables = variables(&program.envs);
-    let mut line = command_line(&program.file, &program.args);
-    let file = match walls {
-        Walls::Environment(_) => {
-            line = through_cmd(&line, &mut variables)?;
-            Path::new(&root()).join(r"System32\cmd.exe")
-        }
-        Walls::Container(_) => program.file.clone(),
+    let (file, mut line) = match walls {
+        Walls::Environment(_) => (Path::new(&root()).join(r"System32\cmd.exe"), through_cmd(program, &mut variables)?),
+        Walls::Container(_) => (program.file.clone(), command_line(program)),
     };
     let (file, folder) = (HSTRING::from(file.as_os_str()), HSTRING::from(program.folder.as_os_str()));
     let variables = written(&variables);
@@ -267,13 +263,15 @@ fn job(walls: &Walls) -> Result<OwnedHandle> {
 
 /// Windows gives a program in an environment other folders for temporary files, which nobody makes. So the right ones are
 /// set again from the inside, and only then does the program begin.
-fn through_cmd(line: &[u16], variables: &mut Variables) -> io::Result<Vec<u16>> {
+fn through_cmd(program: &Program, variables: &mut Variables) -> io::Result<Vec<u16>> {
     /// cmd cuts what is longer.
     const LONGEST: usize = 8000;
-    if line.len() > LONGEST {
+    let args = joined(&program.args);
+    if args.len() + program.file.as_os_str().len() > LONGEST {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "The command line is too long"));
     }
-    // What stands between these marks is put in last, so nothing in it means anything to cmd.
+    // What stands between these marks is put in last, so nothing in it means anything to cmd. Only the quotes around the
+    // program tell it where its name ends.
     let mut all = String::from("cmd.exe /v:on /d /c ");
     for name in ["TEMP", "TMP", "LOCALAPPDATA"] {
         let Some((_, value)) = variables.get(OsStr::new(name)).cloned() else { continue };
@@ -281,9 +279,15 @@ fn through_cmd(line: &[u16], variables: &mut Variables) -> io::Result<Vec<u16>> 
         all.push_str(&format!("set {name}=!{again}!&&"));
         variables.insert(OsString::from(&again), (again.into(), value));
     }
-    all.push_str("!SANDBOX_START!");
-    let start = OsString::from_wide(line.strip_suffix(&[0]).unwrap_or(line));
-    variables.insert("SANDBOX_START".into(), ("SANDBOX_START".into(), start));
+    all.push_str("!SANDBOX_PROGRAM!");
+    let mut file = OsString::from("\"");
+    file.push(&program.file);
+    file.push("\"");
+    variables.insert("SANDBOX_PROGRAM".into(), ("SANDBOX_PROGRAM".into(), file));
+    if !args.is_empty() {
+        all.push_str(" !SANDBOX_ARGS!");
+        variables.insert("SANDBOX_ARGS".into(), ("SANDBOX_ARGS".into(), OsString::from_wide(&args)));
+    }
     Ok(all.encode_utf16().chain([0]).collect())
 }
 
@@ -329,15 +333,20 @@ fn written(variables: &Variables) -> Vec<u16> {
     block
 }
 
-fn command_line(file: &Path, args: &[OsString]) -> Vec<u16> {
+fn command_line(program: &Program) -> Vec<u16> {
+    let mut line = joined(&[&[program.file.clone().into_os_string()], &program.args[..]].concat());
+    line.push(0);
+    line
+}
+
+fn joined(parts: &[OsString]) -> Vec<u16> {
     let mut line = Vec::new();
-    for (at, part) in [file.as_os_str()].into_iter().chain(args.iter().map(OsString::as_os_str)).enumerate() {
+    for (at, part) in parts.iter().enumerate() {
         if at > 0 {
             line.push(u16::from(b' '));
         }
         quote(part, &mut line);
     }
-    line.push(0);
     line
 }
 
@@ -368,8 +377,9 @@ mod tests {
 
     #[test]
     fn arguments_arrive_as_they_are() {
-        let line = command_line(Path::new(r"C:\a b\p.exe"), &["/c".into(), r#"say "hi"\"#.into(), "".into()]);
-        let line = String::from_utf16(&line).unwrap();
+        let args = vec!["/c".into(), r#"say "hi"\"#.into(), "".into()];
+        let program = Program { file: r"C:\a b\p.exe".into(), args, ..Program::default() };
+        let line = String::from_utf16(&command_line(&program)).unwrap();
         assert_eq!(line, "\"C:\\a b\\p.exe\" /c \"say \\\"hi\\\"\\\\\" \"\"\0");
     }
 }

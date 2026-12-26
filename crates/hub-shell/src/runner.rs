@@ -126,6 +126,9 @@ fn prepared(order: &Order, line: Line, own: &Path, port: u16) -> io::Result<Prog
         reads.extend(line.file.ancestors().nth(2).map(ToOwned::to_owned));
     }
     let mut writes = vec![folder.clone(), home.place.clone(), home.downloads.clone()];
+    if !home.temp().starts_with(&home.place) {
+        writes.push(home.temp());
+    }
     writes.extend(repository.writes);
     let mut keeps = repository.keeps;
     keeps.extend(home.settings_among_downloads());

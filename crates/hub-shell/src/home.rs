@@ -73,9 +73,10 @@ impl Home {
     pub fn of(folder: &Path, own: &Path) -> io::Result<Self> {
         let name = blake3::hash(folder.as_os_str().as_encoded_bytes()).to_hex();
         let home = Self { place: own.join("homes").join(&name[..16]), downloads: own.join("downloads") };
-        for inside in ["AppData/Local", "AppData/Roaming/npm", "Temp", ".config/git", ".local/bin"] {
+        for inside in ["AppData/Local", "AppData/Roaming/npm", ".config/git", ".local/bin"] {
             fs::create_dir_all(home.place.join(inside))?;
         }
+        make_private(&home.temp())?;
         for (_, name) in DOWNLOADS {
             fs::create_dir_all(home.downloads.join(name))?;
         }
@@ -106,7 +107,11 @@ impl Home {
     }
 
     pub fn temp(&self) -> PathBuf {
-        self.place.join("Temp")
+        // Programs talk to each other through sockets in there, and macOS only allows 103 letters for the path of one.
+        match self.place.file_name().filter(|_| cfg!(target_os = "macos")) {
+            Some(name) => std::env::temp_dir().join(name),
+            None => self.place.join("Temp"),
+        }
     }
 
     /// What programs find in their environment. They get to the internet through the port.
@@ -125,6 +130,15 @@ impl Home {
         for name in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"] {
             all.0.retain(|(other, _)| other != name);
         }
+        if cfg!(target_os = "macos") {
+            // For what would otherwise lie in `/tmp`, which everybody shares.
+            all.set("XDG_RUNTIME_DIR", self.temp());
+            // Otherwise .NET writes every address like one of IPv6, and then Seatbelt doesn't recognise this computer.
+            all.set("DOTNET_SYSTEM_NET_DISABLEIPV6", "1");
+        }
+        // Nothing stays when a command is over.
+        all.set("DOTNET_CLI_USE_MSBUILD_SERVER", "0");
+        all.set("MSBUILDDISABLENODEREUSE", "1");
         for (name, folder) in DOWNLOADS {
             all.set(name, self.downloads.join(folder));
         }
@@ -149,10 +163,14 @@ impl Home {
         all.set("NO_PROXY", "localhost,127.0.0.1,::1");
         all.set("NODE_USE_ENV_PROXY", "1");
         let java = ["http", "https"].map(|kind| format!("-D{kind}.proxyHost=127.0.0.1 -D{kind}.proxyPort={port}"));
-        // Otherwise it writes every address like one of IPv6, and then Seatbelt doesn't recognise this computer.
+        // For the same reason as with .NET.
         let only_v4 = if cfg!(target_os = "macos") { " -Djava.net.preferIPv4Stack=true" } else { "" };
         let java = format!("\"-Duser.home={}\" {}{only_v4}", self.place.display(), java.join(" "));
         all.set("JAVA_TOOL_OPTIONS", java);
+        // Maven doesn't look at those unless it is told to, by one name up to version 3 and by another after that.
+        let theirs = all.get("MAVEN_OPTS");
+        let maven = ["connector.http", "transport.apache"].map(|it| format!(" -Daether.{it}.useSystemProperties=true"));
+        all.set("MAVEN_OPTS", theirs + &maven.concat());
         all.0
     }
 
@@ -173,9 +191,22 @@ impl Home {
     }
 }
 
+/// A folder that nobody else on this computer can look into.
+fn make_private(folder: &Path) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    #[cfg(unix)]
+    fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
+}
+
 struct Variables(Vec<(OsString, OsString)>);
 
 impl Variables {
+    fn get(&self, name: &str) -> String {
+        let found = self.0.iter().find(|(other, _)| other == name);
+        found.map(|(_, value)| value.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+
     fn set(&mut self, name: &str, value: impl AsRef<OsStr>) {
         self.0.retain(|(other, _)| if cfg!(windows) { !other.eq_ignore_ascii_case(name) } else { other != name });
         self.0.push((name.into(), value.as_ref().into()));
