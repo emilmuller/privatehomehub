@@ -27,7 +27,7 @@ impl Render for AtHand {
         let style = cx.style();
         let c = &style.colors;
         let has_room = window.viewport_size().width >= px(960.);
-        let at_hand = self.assistant.read(cx).at_hand().map(|conversation| {
+        let at_hand = self.assistant.read(cx).lists().at_hand().map(|conversation| {
             let is_waiting = conversation.state == ConversationState::Waiting;
             let words = if is_waiting { "The assistant has a question" } else { "The assistant is working" };
             (conversation.id, SharedString::from(words), is_waiting)

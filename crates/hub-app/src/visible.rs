@@ -27,15 +27,48 @@ pub fn visible_to(
     choice(id, ForWhom::new(now.into(), cx), on_pick)
 }
 
-/// The same for what somebody writes for others, such as a post. It can't be private.
+/// What somebody chose in a list of [`visible_to_others`].
+pub enum ForOthers {
+    AtHome(Audience),
+    /// Another home is added, or left out again. It is the one at this place in the list.
+    OtherHome(usize),
+}
+
+/// The same for what somebody writes for others, such as a post, as a menu that opens next to `trigger`. It can't be
+/// private. After the people at home come the `homes` that are connected, which can see it besides them: any number of
+/// them can be chosen.
 pub fn visible_to_others(
     id: impl Into<ElementId>,
+    trigger: Button,
     now: Audience,
+    homes: Vec<Picked>,
     cx: &App,
-    on_pick: impl Fn(Audience, &mut Window, &mut App) + 'static,
-) -> Choice {
+    on_pick: impl Fn(ForOthers, &mut Window, &mut App) + 'static,
+) -> Menu {
     let all = audiences(cx).into_iter().filter(|one| *one != Audience::Private).collect();
-    choice(id, ForWhom::among(all, Some(now), cx), on_pick)
+    let whom = ForWhom::among(all, Some(now), cx);
+    let mut options = whom.options.clone();
+    if let Some(chosen) = whom.chosen {
+        options[chosen] = options[chosen].clone().chosen(true);
+    }
+    let here = options.len();
+    options.extend(homes);
+    // With people from one place only, nobody has to be told from where they are.
+    if options.len() > here {
+        options[0] = options[0].clone().heading("At home");
+        options[here] = options[here].clone().divided().heading("Connected homes");
+    }
+    let on_pick = Rc::new(on_pick);
+    menu(id, trigger, Anchor::TopRight, options, move |index, window, cx| match index.checked_sub(here) {
+        Some(home) => on_pick(ForOthers::OtherHome(home), window, cx),
+        None => {
+            let on_pick = on_pick.clone();
+            let pick = move |audience, window: &mut Window, cx: &mut App| {
+                on_pick(ForOthers::AtHome(audience), window, cx);
+            };
+            whom.pick(index, Rc::new(pick), window, cx);
+        }
+    })
 }
 
 fn choice(

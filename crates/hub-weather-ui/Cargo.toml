@@ -13,7 +13,7 @@ hub-app.workspace = true
 hub-client.workspace = true
 hub-colors.workspace = true
 hub-dates.workspace = true
-hub-sky.workspace = true
+hub-sky = { workspace = true, features = ["draw"] }
 hub-ui.workspace = true
 hub-views.workspace = true
 jiff.workspace = true

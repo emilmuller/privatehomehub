@@ -60,6 +60,7 @@ mod sources;
 mod talk;
 mod to_dos;
 mod updates;
+mod weather_places;
 mod whereabouts;
 mod wiki;
 
@@ -89,6 +90,7 @@ pub use session::{SavedSession, Session};
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
 pub use updates::NewApp;
+pub use weather_places::{WeatherPlace, WeatherPlaceGone, is_same_place};
 pub use whereabouts::say_where;
 pub use wiki::WikiChange;
 

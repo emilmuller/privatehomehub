@@ -185,7 +185,7 @@ fn xcode() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{plain, strength};
+    use super::{plain, strength, told_apart};
 
     #[test]
     fn a_processor_goes_by_its_name() {

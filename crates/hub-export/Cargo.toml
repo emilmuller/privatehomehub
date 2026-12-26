@@ -11,6 +11,7 @@ data-encoding.workspace = true
 futures.workspace = true
 hub-client.workspace = true
 hub-sync.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true

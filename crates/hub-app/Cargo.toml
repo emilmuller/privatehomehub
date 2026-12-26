@@ -15,6 +15,7 @@ hub-colors.workspace = true
 hub-extras.workspace = true
 hub-release.workspace = true
 hub-ui.workspace = true
+hub-views.workspace = true
 hub-words.workspace = true
 jiff.workspace = true
 keepawake.workspace = true

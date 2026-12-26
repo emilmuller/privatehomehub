@@ -15,7 +15,7 @@ use hub_ui::{
 };
 use hub_views::{
     conversation::{acts::time, conversation_of},
-    models::effort_name,
+    models::with_effort,
 };
 use uuid::Uuid;
 
@@ -186,7 +186,7 @@ impl Helpers {
         let since = if chat.state == ConversationState::Working { self.at.elapsed().as_millis() as u64 } else { 0 };
         // In whole seconds, so that nothing flickers.
         let took = time((helper.milliseconds + since) / 1000 * 1000);
-        let model = helper.by.as_ref().map(|by| format!("{}, {}", by.name, effort_name(helper.effort)));
+        let model = helper.by.as_ref().map(|by| with_effort(&by.name, helper.effort));
         let place = chat.computer.as_ref().map_or("Hub".to_owned(), |computer| computer.name.clone());
         let cost = (helper.dollars > 0.).then(|| dollars(helper.dollars));
         let facts: Vec<String> = [Some(place), model, Some(took), cost].into_iter().flatten().collect();

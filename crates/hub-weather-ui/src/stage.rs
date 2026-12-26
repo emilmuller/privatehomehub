@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::weather::{Forecast, More, Warning, WeatherHour};
 use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps, tools_height};
-use hub_views::weather;
+use hub_views::weather::{self, Track, seconds, timestamp};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
@@ -19,7 +19,6 @@ use crate::{
     living::{ASIDE_GLASS, LivingSky, Look, UNFOLDS},
     notes, strip, table,
     time::Time,
-    track::{Track, seconds, timestamp},
     week, weeks, words,
 };
 
@@ -313,25 +312,11 @@ impl Stage {
 
     /// The day and the time that are shown.
     fn when(&self, at: f64, hour: &WeatherHour) -> String {
-        let (now, zone) = (Timestamp::now(), &self.zone);
-        let today = zone.to_datetime(now).date();
+        let (now, clock) = (Timestamp::now(), words::clock(&self.zone));
         if self.time.is_now() {
-            let clock = words::clock(zone).time(now);
-            let is_elsewhere = zone.to_offset(now) != TimeZone::system().to_offset(now);
-            return if is_elsewhere { format!("Now, {clock} local time") } else { format!("Now, {clock}") };
+            return weather::right_now(now, clock, &TimeZone::system());
         }
-        let day = zone.to_datetime(timestamp(at)).date();
-        let day = match today.until(day).map_or(0, |ahead| ahead.get_days()) {
-            0 => "Today".into(),
-            1 => "Tomorrow".into(),
-            -1 => "Yesterday".into(),
-            _ => day.strftime("%A %-d %B").to_string(),
-        };
-        let clock = match hour.hours {
-            1 => words::clock(zone).time(hour.from),
-            _ => format!("{} to {}", words::clock(zone).time(hour.from), words::clock(zone).time(hour.until())),
-        };
-        format!("{day}, {clock}")
+        weather::when(timestamp(at), hour, now, clock)
     }
 
     fn front(&self, width: f32, high: f32, cx: &mut Context<Self>) -> Option<AnyElement> {

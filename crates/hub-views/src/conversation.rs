@@ -4,6 +4,7 @@
 //! Texts are [`Arc<str>`], because the rows are made anew with every word that comes.
 
 pub mod acts;
+pub mod begin;
 pub mod code;
 pub mod json;
 pub mod made;
