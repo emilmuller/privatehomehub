@@ -1,14 +1,14 @@
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Task, Window, div, px};
-use hub_app::{Account, AskHub, failure};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Window, div, px};
+use hub_app::{Account, Errand, HubForm};
 use hub_client::{
     Error, PageSignIn,
     protocol::accounts::{NewAccount, OpenedAccount, Part, Places, Registration, Service, SignIn},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Field, FormGroup, Icon, Kind, LineAbove, Notice, StyledText, Tone,
-    come_back_to_front, dialog_buttons, dialog_content, motion::Appears, on_off, smooth,
+    ActiveStyle, Button, CARD_EDGE, Field, FormGroup, Icon, Kind, LineAbove, StyledText, come_back_to_front,
+    dialog_buttons, dialog_content, motion::Appears, on_off, smooth,
 };
 use uuid::Uuid;
 
@@ -57,46 +57,59 @@ pub struct SignInForm {
     /// The codes that a service gave to this hub.
     code: Entity<InputState>,
     secret: Entity<InputState>,
-    /// What is going on. Nobody wants the answer any more once this is gone.
-    busy: Option<Task<()>>,
-    trouble: Option<SharedString>,
+    errand: Errand,
 }
 
 impl EventEmitter<Signed> for SignInForm {}
 
+impl HubForm for SignInForm {
+    fn errand(&mut self) -> &mut Errand {
+        &mut self.errand
+    }
+
+    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.errand.is_busy() {
+            return;
+        }
+        match self.service().sign_in {
+            _ if self.sets_up => self.register(window, cx),
+            _ if self.asks.parts.is_empty() => {
+                self.errand.trouble = Some("Choose what to use this account for.".into());
+                cx.notify();
+            }
+            SignIn::Password { .. } => self.sign_in(window, cx),
+            SignIn::Page { .. } if !self.is_unknown() => self.open_page(window, cx),
+            _ => cx.emit(Signed::Back),
+        }
+    }
+
+    fn went_wrong(&mut self, _: &Error) {
+        // If the name does not lead there, somebody has to say where it is.
+        if self.service().id == OTHER {
+            self.asks.needs_places = self.service().parts.clone();
+        }
+    }
+}
+
 impl SignInForm {
     pub fn new(asks: Asks, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = |example: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            let state = cx.new(|cx| InputState::new(window, cx).placeholder(example));
-            cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.go_on(window, cx),
-                InputEvent::Change => {
-                    this.trouble = None;
-                    cx.notify();
-                }
-                _ => {}
-            })
-            .detach();
-            state
-        };
-        let username = field("you@example.com", window, cx);
+        let username = Self::field("you@example.com", window, cx);
         username.update(cx, |state, cx| state.set_value(asks.username.clone(), window, cx));
-        let password = field("Paste it here", window, cx);
-        let (code, secret) = (field("Client ID", window, cx), field("Client secret", window, cx));
+        let password = Self::field("Paste it here", window, cx);
+        let (code, secret) = (Self::field("Client ID", window, cx), Self::field("Client secret", window, cx));
         for hidden in [&password, &secret] {
             hidden.update(cx, |state, cx| state.set_masked(true, window, cx));
         }
-        let mut places = |example| field(example, window, cx);
+        let places = PlaceFields::new(&mut |example| Self::field(example, window, cx));
         let mut this = Self {
             sets_up: false,
             turn: 0,
             username,
             password,
-            places: PlaceFields::new(&mut places),
+            places,
             code,
             secret,
-            busy: None,
-            trouble: asks.trouble.clone(),
+            errand: Errand::after(asks.trouble.clone()),
             asks,
         };
         // Its page would not let anybody in yet.
@@ -118,8 +131,7 @@ impl SignInForm {
     fn set_up(&mut self, sets_up: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.sets_up = sets_up;
         self.turn += 1;
-        self.busy = None;
-        self.trouble = None;
+        self.errand = Errand::default();
         self.focus(window, cx);
         cx.notify();
     }
@@ -133,48 +145,6 @@ impl SignInForm {
         first.focus_handle(cx).focus(window, cx);
     }
 
-    fn run<T: Send + 'static>(
-        &mut self,
-        call: impl Future<Output = Result<T, Error>> + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.trouble = None;
-        self.busy = Some(cx.ask_in(window, call, |this, answer, window, cx| {
-            this.busy = None;
-            match answer {
-                Ok(value) => done(this, value, window, cx),
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    // If the name does not lead there, somebody has to say where it is.
-                    if this.service().id == OTHER {
-                        this.asks.needs_places = this.service().parts.clone();
-                    }
-                }
-            }
-            cx.notify();
-        }));
-        cx.notify();
-    }
-
-    /// What Enter and the main button do.
-    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
-            return;
-        }
-        match self.service().sign_in {
-            _ if self.sets_up => self.register(window, cx),
-            _ if self.asks.parts.is_empty() => {
-                self.trouble = Some("Choose what to use this account for.".into());
-                cx.notify();
-            }
-            SignIn::Password { .. } => self.sign_in(window, cx),
-            SignIn::Page { .. } if !self.is_unknown() => self.open_page(window, cx),
-            _ => cx.emit(Signed::Back),
-        }
-    }
-
     fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let account = NewAccount {
             service: self.service().id.clone(),
@@ -184,7 +154,7 @@ impl SignInForm {
             places: self.places.read(&self.places_asked(), cx),
         };
         if account.username.is_empty() || account.password.is_empty() {
-            self.trouble = Some("Enter your username and password.".into());
+            self.errand.trouble = Some("Enter your username and password.".into());
             cx.notify();
             return;
         }
@@ -216,7 +186,7 @@ impl SignInForm {
             let done = |this: &mut Self, opened: Option<_>, window: &mut Window, cx: &mut Context<Self>| {
                 match opened {
                     Some(opened) => cx.emit(Signed::In(Box::new(opened))),
-                    None => this.trouble = Some("The sign-in wasn't completed. Try again.".into()),
+                    None => this.errand.trouble = Some("The sign-in wasn't completed. Try again.".into()),
                 }
                 // They are still in the browser.
                 come_back_to_front(window);
@@ -290,7 +260,7 @@ impl SignInForm {
                 let name = &service.name;
                 let words = format!("You'll sign in to {name} in your browser. Your hub never sees your password.");
                 let steps = about.iter().cloned().collect();
-                let is_waiting = self.busy.is_some();
+                let is_waiting = self.errand.is_busy();
                 form.child(service_head(service, title, self.who_sees_it(), cx))
                     .children(self.uses(cx))
                     .child(help(words, steps, None, cx))
@@ -326,7 +296,7 @@ impl SignInForm {
                     this.asks.parts.push(part);
                     this.asks.parts.sort();
                 }
-                this.trouble = None;
+                this.errand.trouble = None;
                 cx.notify();
             });
             div()
@@ -411,7 +381,7 @@ impl SignInForm {
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let is_waiting = self.busy.is_some();
+        let is_waiting = self.errand.is_busy();
         let main = match self.service().sign_in {
             _ if self.sets_up => Some("Save".to_owned()),
             SignIn::Password { .. } => Some("Sign in".into()),
@@ -423,7 +393,7 @@ impl SignInForm {
         let back =
             if self.asks.goes_back || self.sets_up { Button::new("back", "Back") } else { Button::cancel("back") };
         let back = back.on_click(cx.listener(|this, _, window, cx| {
-            this.busy = None;
+            this.errand.ends();
             let can_sign_in = matches!(this.service().sign_in, SignIn::Password { .. } | SignIn::Page { .. });
             if this.sets_up && can_sign_in && !this.is_unknown() {
                 this.set_up(false, window, cx);
@@ -493,7 +463,7 @@ impl Render for SignInForm {
             .flex_col()
             .gap(px(12.))
             .child(dialog_content(content, window, cx))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+            .children(self.errand.notice())
             .child(self.buttons(cx))
     }
 }

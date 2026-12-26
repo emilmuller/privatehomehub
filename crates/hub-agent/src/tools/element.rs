@@ -6,7 +6,7 @@ use hub_protocol::{
     ai::{Area, ConversationKind, computer::Picture},
     screens::{Look, Part},
 };
-use hub_screens::{Change, Element, Row, Task, outline};
+use hub_screens::{Change, Element, Reach, Row, Task, outline};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Map;
@@ -22,6 +22,7 @@ use super::{
 use crate::{
     backs::Back,
     books::Talk,
+    presses::Presses,
     programs::{self, Eyes, Step},
 };
 
@@ -47,7 +48,7 @@ impl Job for PreviewDesign {
         everything in line, does anything break, crowd or get cut off, does what belongs together lie far apart, is \
         there something to leave out? Correct what \
         you find and then show it. Dashed boxes are ready-made parts, and photos are gray. What runs on_device runs for \
-        real: you hear about its mistakes, and with steps you can try it out, such as starting a game and playing it.";
+        real: you hear about its mistakes, and with steps you do in it what people will do.";
 
     fn title(_: &Self::Input) -> String {
         "Checking the design".into()
@@ -63,7 +64,8 @@ impl Job for PreviewDesign {
         work.mark(place.into()).await?;
         let home = account.space(place).await?.home;
         let viewer = screen::viewer(account).await?;
-        let reach = screen::reach_here(account, place, &home);
+        let uses = Presses::here(work, "This");
+        let reach = Reach { uses: Some(&uses), ..screen::reach_here(account, place, &home) };
         let ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), Task::Try(vec![])).await?;
         let look = ran.looks.into_iter().next().unwrap_or_default();
         if look.parts.is_empty() {
@@ -167,7 +169,7 @@ fn is_designed(part: &Part) -> bool {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SaveInput {
-    /// How programs call it: small letters with a hyphen between the words, such as "boarding-pass". An element with this
+    /// How programs call it: small letters with a hyphen between the words, such as "two-words". An element with this
     /// tag is changed.
     tag: String,
     /// Who should have it.
@@ -234,7 +236,7 @@ impl Job for SaveElement {
         let tag = input.tag.trim().trim_matches(['<', '>', '/', ' ']).to_owned();
         if !hub_screens::is_tag(&tag) {
             return Err(Failure(format!(
-                "“{tag}” cannot be a tag. Use small letters with a hyphen between the words, such as boarding-pass"
+                "“{tag}” cannot be a tag. Use small letters with a hyphen between the words, such as two-words"
             )));
         }
         let place = input.place.find(account).await?.made(account).await?;
@@ -269,11 +271,12 @@ impl Job for SaveElement {
         }
 
         let viewer = screen::viewer(account).await?;
+        let uses = Presses::trial_for(work, name.trim(), place);
         let look = async |code: &str| {
-            let reach = screen::reach(account, place, &home);
+            let reach = Reach { uses: Some(&uses), ..screen::reach(account, place, &home) };
             hub_screens::run(reach, code, &viewer, Map::new(), Task::Try(vec![])).await
         };
-        let reach = screen::reach(account, place, &home);
+        let reach = Reach { uses: Some(&uses), ..screen::reach(account, place, &home) };
         let attempts = input.trials.iter().map(Trial::attempt).collect();
         let mut ran = screen::tried(work, reach, &tag, &code, attempts).await?;
         if let Some(element) = &mut ran.brings.element {

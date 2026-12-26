@@ -25,6 +25,7 @@ use crate::{
     backs::Back,
     clock,
     deeds::HubRequest,
+    presses::Presses,
 };
 
 /// What a screen gets to that is kept in `own`, the database of this audience.
@@ -104,7 +105,9 @@ pub async fn sample(
     let code = program(work, &home, name, before.as_ref(), code, edits, go_back_to).await?;
     let reach = reach(account, place, &home);
     let guest = guest(&reach, before.as_ref()).await?;
-    let ran = tried(work, Reach { guest: guest.as_ref(), ..reach }, name, &code, vec![]).await?;
+    let uses = Presses::trial_for(work, name, place);
+    let reach = Reach { guest: guest.as_ref(), uses: Some(&uses), ..reach };
+    let ran = tried(work, reach, name, &code, vec![]).await?;
     Ok(ran.looks.into_iter().next())
 }
 
@@ -177,7 +180,8 @@ impl Job for OpenScreen {
         let tag = element::tag_of(&row);
         let reach = reach(account, place, &home);
         let guest = guest(&reach, Some(&row)).await?;
-        let reach = Reach { guest: guest.as_ref(), ..reach };
+        let uses = Presses::trial_for(work, &name, place);
+        let reach = Reach { guest: guest.as_ref(), uses: Some(&uses), ..reach };
         let look = hub_screens::run(reach, &row.code, &viewer(account).await?, Map::new(), Task::Try(vec![])).await;
         let mut look = match look {
             Ok(ran) => {
@@ -342,7 +346,8 @@ impl Job for SaveScreen {
         }
 
         let guest = guest(&reach, before.as_ref()).await?;
-        let reach = Reach { guest: guest.as_ref(), ..reach };
+        let uses = Presses::trial_for(work, name, place);
+        let reach = Reach { guest: guest.as_ref(), uses: Some(&uses), ..reach };
         let attempts = input.trials.iter().map(Trial::attempt).collect();
         let mut ran = tried(work, reach, &input.name, &code, attempts).await?;
         if place == Audience::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
