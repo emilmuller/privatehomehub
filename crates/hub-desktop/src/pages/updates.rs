@@ -5,6 +5,7 @@ use hub_client::{
     Error, Session,
     protocol::updates::{Doing, UPDATES as TOPIC, Updates as Hub},
 };
+use hub_pages_ui::pages::show_licenses;
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, region, row,
     share_ring, smooth,
@@ -12,7 +13,6 @@ use hub_ui::{
 use hub_views::updates as words;
 use jiff::ZonedDateTime;
 
-use super::licenses::show_licenses;
 use crate::updates::{self, NewVersion};
 
 pub const UPDATES: Section = Section::new("updates", "Updates", Icon::Refresh, |_, cx| cx.new(Updates::new).into())

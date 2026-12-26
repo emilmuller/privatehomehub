@@ -13,6 +13,7 @@ use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task};
 use hub_app::{Account, HubIs, QUIET, online};
 use hub_client::{Hub, NewApp};
 use hub_keeper::{Step, Update, file_name};
+use hub_pages_ui::UpdateIsHere;
 use hub_release::{VERSION, Version, version};
 use hub_ui::{on_desktop::other_windows, unused_for};
 use tokio::sync::mpsc::unbounded_channel;
@@ -112,6 +113,17 @@ fn start(asked: &[String]) -> io::Result<std::process::Child> {
 
 pub fn init(on_trial: bool, cx: &mut App) {
     cx.set_global(NewVersion::default());
+    cx.observe_global::<NewVersion>(|cx| {
+        let update = match cx.global::<NewVersion>() {
+            NewVersion::Here { news, .. } => {
+                let hint = news.first().cloned().unwrap_or_else(|| "Your open windows will be restored".into());
+                Some(hub_pages_ui::Update { hint, install: use_it })
+            }
+            NewVersion::None | NewVersion::Coming { .. } | NewVersion::Refused { .. } => None,
+        };
+        cx.set_global(UpdateIsHere(update));
+    })
+    .detach();
     if let Some(programs) = programs() {
         programs.forget_old(KEEPS_OLD);
     }

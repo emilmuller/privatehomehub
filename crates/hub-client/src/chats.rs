@@ -1,4 +1,8 @@
-use std::{path::Path, time::Duration};
+use std::{
+    io::{self, ErrorKind},
+    path::Path,
+    time::Duration,
+};
 
 use futures::StreamExt;
 use hub_messenger::{Address, Messenger, Post, PostError};
@@ -42,6 +46,10 @@ impl Session {
     ///
     /// They only move while [`Session::keep_up`] runs.
     pub async fn chats(&self, folder: &Path) -> Result<Chats, Error> {
+        // A page has no file for them, and a hub cannot read them, so there is nowhere to get them from.
+        if cfg!(target_family = "wasm") {
+            return Err(io::Error::from(ErrorKind::Unsupported).into());
+        }
         let me = self.me().await?;
         let address = Address { home: self.hub().key(), account: me.user_id };
         let file = folder.join(format!("{}.{LETTERS}", me.device_id));
@@ -66,9 +74,9 @@ impl Session {
                 // Whoever was signed in a moment ago may still be closing the file.
                 Err(Error::Protocol) if tries < 5 => {
                     tries += 1;
-                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    hub_tasks::sleep(Duration::from_millis(300)).await;
                 }
-                Err(Error::Unreachable) => tokio::time::sleep(Duration::from_secs(2)).await,
+                Err(Error::Unreachable) => hub_tasks::sleep(Duration::from_secs(2)).await,
                 other => return other,
             }
         }

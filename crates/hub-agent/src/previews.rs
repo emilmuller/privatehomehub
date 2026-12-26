@@ -36,13 +36,7 @@ impl Planned {
 
     /// The same for somebody in this time zone. `clock_24` is whether their clocks count to 24.
     pub async fn preview_at(&self, account: &Account, zone: TimeZone, clock_24: bool) -> Result<Preview, Failure> {
-        let mut homes = vec![(Audience::Home, account.home.home.clone())];
-        if !matches!(account.works_for, WorksFor::Home) {
-            homes.push((Audience::Private, account.private.home.clone()));
-        }
-        for group in account.groups.all() {
-            homes.push((Audience::Circle(group.id), account.groups.open(group.id).await?.home));
-        }
+        let homes = account.databases().await?;
         let changed = account.space(self.place).await?.home;
         let shown = hub_home::Preview::new([(&changed, self.draft.clone())]);
         let told = hub_changes::told(&homes, &self.draft, &shown, &zone).await?;

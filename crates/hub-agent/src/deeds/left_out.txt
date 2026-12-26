@@ -122,6 +122,7 @@ GET /trash
 GET /wiki
 GET /wiki/instructions
 GET /wiki/memos
+GET /wiki/memos/posts
 GET /wiki/questions
 GET /wiki/topics
 GET /wiki/{of}/pages/{id}

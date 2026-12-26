@@ -1,12 +1,14 @@
 //! One conversation, from the first word to what the AI is doing right now. It draws its rows, and a
 //! [`Timeline`](crate::timeline::Timeline) puts them in place.
 
+pub(crate) mod asks;
+
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use futures::future::BoxFuture;
@@ -14,12 +16,11 @@ use gpui_kit::base::motion::{MotionReveal, transition};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
-    Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, ObjectFit, SharedString, Subscription, Task,
+    Transformation, Window, div, img, percentage, px, svg,
 };
 use hub_app::{
-    AI_MODELS, Account, AskHub, Loaded, changed_things, failure, go_to_part, go_to_screen_called, kept, online, show,
-    words::many,
+    AI_MODELS, Account, AskHub, Loaded, failure, go_to_part, go_to_screen_called, online, show, words::many,
 };
 use hub_client::{
     Session,
@@ -27,26 +28,27 @@ use hub_client::{
         access::Saved,
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, RunsOn, SignIn, TheirPart, Viewers,
-            WaitsFor, is_signed_out_of,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor, is_signed_out_of,
         },
         connectors::Form,
         projects::Project,
         screens::{Look, Touch},
     },
 };
-use hub_connectors_ui::{Answered, Questions, sentence, sign_in_again};
+use hub_connectors_ui::{Answered, Questions};
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_files_ui::open_by_id;
 use hub_papers_ui::Suggestions;
+use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, high, in_message,
+    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, StyledText, Tone, high, in_message,
     motion::{Moves as _, ROOM},
     paper, smooth,
 };
 use hub_views::conversation::{
     Built, Changed, Doing, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn,
     acts::{self as did, Headline},
+    asks::CONFIRMS,
     awaited,
     code::{Code, Given},
     computers_of, is_browsing,
@@ -71,9 +73,8 @@ use crate::{
     saved::{self, SavedCard},
     setup::{LIMITS, OWN_MODELS},
     signs::{icon_of, picture},
-    take_over, terminal,
+    terminal,
     watch::{self, Watch},
-    who_sees::who_sees,
     workplace::{Workplace, Workplaces},
     written::Writings,
 };
@@ -111,8 +112,6 @@ struct Written {
 }
 
 const SAYS_COPIED: Duration = Duration::from_secs(2);
-/// With this, the assistant asks for a yes to one step on the web page that it has open.
-const CONFIRMS: &str = "browser_confirm";
 
 #[derive(Debug, Clone, PartialEq)]
 enum Copied {
@@ -1724,296 +1723,6 @@ impl Transcript {
             .into_any_element()
     }
 
-    /// The AI needs an answer.
-    fn wait(&mut self, index: usize, call: Call, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let id = call.id;
-        let head = |icon: Icon, question: String| {
-            div()
-                .flex()
-                .gap(px(12.))
-                .child(icon.size(px(16.)).mt(px(2.)).text_color(c.accent_text))
-                .child(div().flex_1().min_w_0().text_strong(&style).child(question))
-        };
-        let radius = style.metrics.card_radius;
-        let card =
-            div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
-        match call.waits_for {
-            Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
-            Some(WaitsFor::Approval { question, details, preview, code, can_always, always, can_repeat, look }) => {
-                let sample = look.map(|look| self.sample(id, *look, cx));
-                let page = self.watch.clone().filter(|watch| call.name == CONFIRMS && watch.read(cx).is_there());
-                let page = page.map(|watch| watch::beside_question(&watch, cx));
-                let button = |name: &'static str, label: SharedString, answer: Answer| {
-                    Button::new((name, id.as_u128() as u64), label)
-                        .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
-                };
-                // What would be different is there in words. What makes it so is for those who want to know.
-                let things = preview.map(|preview| {
-                    let indent = px(28.);
-                    changed_things(&preview.things, preview.more, preview.audience, cx).pl(indent)
-                });
-                let fold = Fold::Asked(id);
-                let is_open = self.opened.contains(&fold);
-                let exactly = (is_open && !code.is_empty()).then(|| {
-                    let code = code::draw(&Code::asked(&call.name, &code), ("exactly", id.as_u128() as u64), cx);
-                    look::exact(&style).id("exactly").max_h(px(220.)).child(code).scrolls()
-                });
-                // They should know before they say yes. The question often says it already.
-                let question = call.runs_on.as_ref().map_or(question.clone(), |on| {
-                    let now = hands::name_in_words(on, cx);
-                    question.replacen(&format!("on {}?", on.name), &format!("on {now}?"), 1)
-                });
-                let is_said = |on: &&RunsOn| question.contains(&*hands::name_in_words(on, cx));
-                let runs_on = call.runs_on.as_ref().filter(|on| !is_said(on));
-                let place =
-                    hands::where_it_ran(runs_on, cx).map(|place| div().flex().pl(px(28.)).mt(px(-8.)).child(place));
-                card.child(head(Icon::Shield, question.clone()))
-                    .children(place)
-                    .children(things)
-                    .children(sample.map(|sample| {
-                        div()
-                            .id("sample")
-                            .max_h(px(420.))
-                            .p(px(16.))
-                            .rounded(style.metrics.card_radius)
-                            .bg(c.subtle_hover)
-                            .child(sample)
-                            .scrolls()
-                    }))
-                    .when(!details.trim().is_empty(), |this| {
-                        let exactly = match call.name.as_str() {
-                            "send_mail" | "answer_invitation" => letter(&details, &style).id("details").max_h(px(320.)),
-                            CONFIRMS => {
-                                let words =
-                                    letter(&details, &style).id("details").flex_1().min_w(px(240.)).max_h(px(320.));
-                                let both = div().flex().flex_wrap().items_start().gap(px(12.));
-                                return this.child(both.child(words.scrolls()).children(page));
-                            }
-                            _ => {
-                                let code = Code::asked(&call.name, &details);
-                                if code.language.is_none() {
-                                    plain(&details, &style).id("details").max_h(px(240.))
-                                } else {
-                                    let code = code::draw(&code, ("details", id.as_u128() as u64), cx);
-                                    look::exact(&style).id("details").max_h(px(180.)).child(code)
-                                }
-                            }
-                        };
-                        this.child(exactly.scrolls())
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(button("once", "Allow".into(), Answer::AllowOnce).primary())
-                            .when(can_repeat, |this| {
-                                // Each time that a task does its work is a chat of its own.
-                                let is_task = self.conversation().is_some_and(|chat| chat.task.is_some());
-                                let words = if is_task { "Allow for this task" } else { "Allow in this chat" };
-                                this.child(button("here", words.into(), Answer::AllowInConversation))
-                            })
-                            .when(can_always, |this| {
-                                let words = always.map_or("Always allow".into(), |what| format!("Always allow {what}"));
-                                this.child(button("always", words.into(), Answer::AllowAlways))
-                            })
-                            .child(div().flex_1())
-                            .when(!code.is_empty(), |this| {
-                                let toggle = cx.listener(move |this, _, _, cx| this.toggle(fold, index, cx));
-                                let details = Button::new(("exactly", id.as_u128() as u64), "Details");
-                                this.child(details.unfolds(is_open).kind(Kind::Subtle).on_click(toggle))
-                            })
-                            .child(
-                                button("deny", "Don't allow".into(), Answer::Deny { text: String::new() })
-                                    .kind(Kind::Subtle),
-                            ),
-                    )
-                    .child(smooth("asked").in_gap(px(14.)).children(exactly))
-                    .into_any_element()
-            }
-            Some(WaitsFor::Folder { question, computer }) => {
-                let choices = self.folders_to_choose(id, computer.as_deref(), cx);
-                let none = Answer::Deny { text: String::new() };
-                let none = Button::new("no-folder", "Skip")
-                    .kind(Kind::Subtle)
-                    .on_click(cx.listener(move |this, _, _, cx| this.answer(id, none.clone(), cx)));
-                card.child(head(Icon::Folder, question))
-                    .child(div().flex().flex_col().gap(px(8.)).children(choices))
-                    .child(div().flex().justify_end().child(none))
-                    .into_any_element()
-            }
-            Some(WaitsFor::TakeOver { what, site }) => {
-                let about = format!("Your assistant can't see the page on {site} until you're done.");
-                let conversation = call.conversation;
-                let open = Button::new(("take-over", id.as_u128() as u64), "Open page")
-                    .primary()
-                    .on_click(move |_, window, cx| take_over::take_over(conversation, id, window, cx));
-                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
-                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
-                );
-                card.child(head(Icon::Globe, what))
-                    .child(div().text_note(&style).text_color(c.text_secondary).child(about))
-                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
-                    .into_any_element()
-            }
-            Some(WaitsFor::Form { form }) => card.child(self.questions(id, form, window, cx)).into_any_element(),
-            Some(WaitsFor::Connect { connector, name, reason }) => {
-                let about = match reason {
-                    Some(reason) => format!("{} Your assistant continues once you're signed in.", sentence(&reason)),
-                    None => "Your assistant continues once you're signed in.".into(),
-                };
-                let title = format!("Sign in to {name}?");
-                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in").primary();
-                let open = open.on_click(move |_, window, cx| sign_in_again(connector, name.clone(), window, cx));
-                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
-                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
-                );
-                card.child(head(Icon::Key, title))
-                    .child(div().text_note(&style).text_color(c.text_secondary).child(about))
-                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
-                    .into_any_element()
-            }
-            Some(WaitsFor::SignIn(sign_in)) => {
-                let status = Assistant::listening(cx).read(cx).status();
-                let has_home = status.is_some_and(|status| status.models.iter().any(|one| one.at_home));
-                let facts = sign_in_facts(&sign_in, has_home).into_iter().map(|(icon, words)| {
-                    div()
-                        .flex()
-                        .gap(px(10.))
-                        .child(icon.size(px(14.)).mt(px(2.)).flex_none().text_color(c.text_secondary))
-                        .child(div().flex_1().min_w_0().text_note(&style).text_color(c.text_secondary).child(words))
-                });
-                let facts = div().flex().flex_col().gap(px(8.)).children(facts.collect::<Vec<_>>());
-                let question = sign_in.question();
-                let SignIn { address, why, about, .. } = *sign_in;
-                let open = Button::new(("sign-in", id.as_u128() as u64), "Sign in").primary().on_click(
-                    move |_, window, cx| match address.is_empty() {
-                        true => take_over::ask_where(id, window, cx),
-                        false => take_over::sign_in(&address, Some(id), window, cx),
-                    },
-                );
-                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
-                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
-                );
-                let about = (!about.is_empty())
-                    .then(|| div().text_note(&style).text_color(c.text_secondary).child(SharedString::from(about)));
-                card.child(head(Icon::Globe, question))
-                    .child(
-                        div().flex().flex_col().gap(px(4.)).child(div().text_body(&style).child(why)).children(about),
-                    )
-                    .child(facts)
-                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
-                    .into_any_element()
-            }
-            Some(WaitsFor::Question { question, details, choices }) => {
-                let choices: Vec<_> = choices
-                    .into_iter()
-                    .enumerate()
-                    .map(|(place, choice)| {
-                        let words = SharedString::from(choice.clone());
-                        choice_row(("choice", place), &style)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.answer(id, Answer::Text { text: choice.clone() }, cx);
-                            }))
-                            .child(div().flex_1().text_body(&style).child(words))
-                    })
-                    .collect();
-                let hint = if choices.is_empty() { "Type your reply below" } else { "Or type a reply below" };
-                let details = (!details.is_empty()).then(|| div().text_note(&style).child(details));
-                card.child(head(Icon::Assistant, question))
-                    .children(details)
-                    .when(!choices.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(choices)))
-                    .child(div().text_caption(&style).child(hint))
-                    .into_any_element()
-            }
-            Some(WaitsFor::WhoSees { question, details, choices }) => {
-                let this = cx.weak_entity();
-                let on_pick = Rc::new(move |viewers: Viewers, _: &mut Window, cx: &mut App| {
-                    _ = this.update(cx, |this, cx| this.answer(id, Answer::SeenBy { viewers }, cx));
-                });
-                let details =
-                    (!details.is_empty()).then(|| div().text_note(&style).text_color(c.text_secondary).child(details));
-                card.child(head(Icon::Eye, question))
-                    .children(details)
-                    .child(who_sees(&choices, on_pick, cx))
-                    .child(div().text_caption(&style).child("Or type a reply below"))
-                    .into_any_element()
-            }
-            _ => div().into_any_element(),
-        }
-    }
-
-    /// The folders that the person may mean, those on the computer first that the AI has in mind.
-    fn folders_to_choose(&self, call: Uuid, wanted: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        const MOST_PROJECTS: usize = 3;
-        let style = cx.style();
-        let c = &style.colors;
-        let (ready, others) = hands::computers(cx);
-        let wanted = wanted.map(str::to_lowercase);
-        let is_wanted = |name: &str| wanted.as_ref().is_some_and(|wanted| *wanted == name.to_lowercase());
-        let names: HashMap<_, _> = ready.iter().map(|(id, _)| (*id, hands::own_name(*id, cx))).collect();
-        let rank = |id: &Uuid| !names.get(id).is_some_and(|name| is_wanted(name));
-        let row = |number: usize, icon: Icon, name: SharedString, note: SharedString| {
-            choice_row(("folder", number), &style)
-                .child(icon.size(px(16.)).flex_none().text_color(c.text_secondary))
-                .child(div().min_w_0().truncate().text_body(&style).child(name))
-                .child(div().flex_1())
-                .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(note))
-        };
-        let known = kept::<Assistant>(cx).map(|assistant| {
-            let projects = assistant.read(cx).projects().filter(|project| !project.archived);
-            let mut known: Vec<_> = projects.filter_map(|project| project.computer.clone()).collect();
-            known.retain(|computer| names.contains_key(&computer.device_id));
-            known.sort_by_key(|computer| rank(&computer.device_id));
-            known.truncate(MOST_PROJECTS);
-            known
-        });
-        let mut rows = Vec::new();
-        for computer in known.unwrap_or_default() {
-            let (name, note) = (hands::name(&computer.folder), hands::on_which(&computer, cx));
-            let folder = computer.folder.clone();
-            rows.push(row(rows.len(), Icon::Folder, name, note).on_click(cx.listener(move |this, _, _, cx| {
-                this.use_folder(call, computer.device_id, folder.clone(), cx);
-            })));
-        }
-        let mut ready = ready;
-        ready.sort_by_key(|(id, _)| rank(id));
-        for (computer, name) in ready {
-            let icon = if computer == hands::here(cx) { Icon::Search } else { Icon::Laptop };
-            rows.push(row(rows.len(), icon, "Select a folder".into(), name).on_click(cx.listener(
-                move |_, _, window, cx| {
-                    let chosen = hands::pick_folder(computer, window, cx);
-                    cx.spawn(async move |this, cx| {
-                        let Some(folder) = chosen.await else { return };
-                        let _ = this.update(cx, |this, cx| this.use_folder(call, computer, folder, cx));
-                    })
-                    .detach();
-                },
-            )));
-        }
-        for (name, why) in others.into_iter().filter(|(name, _)| is_wanted(name)) {
-            let row = row(rows.len(), Icon::Laptop, name, why.into());
-            rows.push(row.on_click(|_, _, cx| hands::show_computers(cx)));
-        }
-        rows.into_iter().map(IntoElement::into_any_element).collect()
-    }
-
-    /// Answers with a folder as soon as its computer has it ready.
-    fn use_folder(&mut self, call: Uuid, computer: Uuid, folder: String, cx: &mut Context<Self>) {
-        let chosen = hands::choose(computer, folder, cx);
-        cx.spawn(async move |this, cx| {
-            let chosen = chosen.await;
-            this.update(cx, |this, cx| match chosen {
-                Ok(computer) => this.answer(call, Answer::Folder { computer }, cx),
-                Err(why) => Assistant::listening(cx).update(cx, |assistant, cx| assistant.fails(why, cx)),
-            })
-        })
-        .detach();
-    }
-
     /// Opens the sign-in over the chat, where "Try again" is waiting afterwards.
     fn sign_in_again(&mut self, provider: String, window: &mut Window, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
@@ -2076,76 +1785,11 @@ impl Transcript {
     }
 }
 
-/// One of several answers to choose from.
-pub(crate) fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
-    let c = &style.colors;
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .px(px(14.))
-        .min_h(px(42.))
-        .rounded(px(12.))
-        .border_1()
-        .border_color(c.control_border)
-        .bg(c.control)
-        .hover(|this| this.bg(c.control_hover).border_color(c.accent_text.opacity(0.5)))
-        .active(|this| this.bg(c.control_pressed))
-}
-
 /// Of which files a card is: those of one turn on one computer.
 type CardKey = (usize, Option<Uuid>);
 
 fn card_of(turn: usize, changed: &Changed) -> CardKey {
     (turn, changed.on.as_ref().map(|on| on.device_id))
-}
-
-/// What somebody is asked about, in sentences and lists.
-fn plain(text: &str, style: &Style) -> Div {
-    let c = &style.colors;
-    div()
-        .w_full()
-        .px(px(14.))
-        .py(px(10.))
-        .rounded(px(10.))
-        .bg(c.subtle_hover)
-        .text_body(style)
-        .text_color(c.text)
-        .child(text.trim().to_owned())
-}
-
-/// Words that belong to somebody else or go out to them, the way a mail program shows an email: who and what about on top,
-/// then what it says.
-fn letter(whole: &str, style: &Style) -> Div {
-    let c = &style.colors;
-    let (head, text) = whole.split_once("\n\n").unwrap_or(("", whole));
-    let lines = head.lines().filter_map(|line| line.split_once(": ")).map(|(name, what)| {
-        div()
-            .flex()
-            .gap(px(8.))
-            .child(div().flex_none().w(px(56.)).text_color(c.text_tertiary).child(name.to_owned()))
-            .child(div().flex_1().min_w_0().text_color(c.text).child(what.to_owned()))
-    });
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded(px(10.))
-        .bg(c.subtle_hover)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .px(px(14.))
-                .py(px(10.))
-                .border_b_1()
-                .border_color(c.divider)
-                .text_caption(style)
-                .children(lines.collect::<Vec<_>>()),
-        )
-        .child(div().px(px(14.)).py(px(12.)).text_reading(style).child(text.trim_end().to_owned()))
 }
 
 /// What somebody wrote, the way it looks in every chat.
@@ -2331,54 +1975,4 @@ fn shortened(cx: &App) -> impl IntoElement + use<> {
         .child(line())
         .child("Earlier messages were summarized")
         .child(line())
-}
-
-/// What somebody should know before they sign in: what they have to do, where that is and who reads the pages.
-fn sign_in_facts(sign_in: &SignIn, has_home: bool) -> Vec<(Icon, SharedString)> {
-    let mut facts: Vec<(Icon, SharedString)> = Vec::new();
-    if sign_in.site.is_empty() {
-        let words = "You haven't used this website with your assistant before. Enter the address that you always use, and \
-                     not one from the message.";
-        facts.push((Icon::Info, words.into()));
-    } else if sign_in.is_new {
-        let words = format!(
-            "You haven't used this website with your assistant before. Check that this is the right address: {}",
-            sign_in.host()
-        );
-        facts.push((Icon::Info, words.into()));
-    }
-    facts.push(match sign_in.their_part {
-        TheirPart::All => {
-            let words =
-                "You sign in yourself. Your hub remembers the steps for next time, but not your password or codes.";
-            (Icon::Lock, words.into())
-        }
-        TheirPart::Secrets => {
-            let words =
-                "Your hub repeats the steps from last time. You do the rest, such as entering a password or code.";
-            (Icon::Lock, words.into())
-        }
-        TheirPart::Passkey => {
-            let words = "Your hub repeats the steps from last time. You confirm with your passkey.";
-            (Icon::Key, words.into())
-        }
-        TheirPart::Approval => {
-            let words = "Your hub repeats the steps from last time. You may have to approve it, such as in an app on \
-                         your phone.";
-            (Icon::Repeat, words.into())
-        }
-    });
-    if !sign_in.through.is_empty() {
-        let words = format!("The website uses {} to check who you are.", sign_in.through.join(" and "));
-        facts.push((Icon::Shield, words.into()));
-    }
-    facts.push(match &sign_in.reader {
-        Some(who) => {
-            let words = format!("{who} reads the pages that your assistant opens there.");
-            let how = "To use an AI at home instead, go to Settings > Connections.";
-            (Icon::Eye, if has_home { format!("{words} {how}").into() } else { words.into() })
-        }
-        None => (Icon::Home, "An AI at home reads the pages, so they don't leave your home.".into()),
-    });
-    facts
 }

@@ -1,0 +1,56 @@
+name: Try the page
+
+# Signs in to a test home with the page that is online, over the internet, the way somebody would do it: with a passkey, and
+# with a code that another device allows. The pictures of it are kept for a few days.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get PostgreSQL, a browser, and what is needed to build
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libfontconfig-dev libasound2-dev libgdk-pixbuf-2.0-dev
+          .github/get-postgres.sh
+          mkdir ../node && cd ../node && npm install --no-fund --no-audit playwright && npx playwright install --with-deps chromium
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo build --locked -p hub-test-home -p hub-client --bin homehub-test-home --example browser
+      - name: Sign in
+        env:
+          PAGE: https://emilmuller.github.io/privatehomehub/
+          PLAYWRIGHT: ${{ github.workspace }}/../node/node_modules/
+          NET: 1
+        run: |
+          out="$RUNNER_TEMP/pictures" && mkdir -p "$out"
+          target/debug/homehub-test-home --fresh --online --data "$RUNNER_TEMP/home" --listen 127.0.0.1:7454 \
+            --pretend-weather --no-photo-search > "$out/home.log" 2>&1 &
+          until grep -q "The test home is ready" "$out/home.log"; do sleep 0.5; kill -0 $! || { cat "$out/home.log"; exit 1; }; done
+          sleep 10
+          try() { mkdir -p "$out/$1" && STEPS="$2" timeout 300 node crates/hub-in-browser/try/try.mjs \
+            "$PAGE" 127.0.0.1:7454 "" target/debug/examples/browser "$out/$1" < /dev/null 2>&1 | cut -c1-400 | tee "$out/$1.log"; }
+          set -o pipefail
+          try passkey open,passkey,home,out,left || failed=1
+          try code alone,left || failed=1
+          tail -n 40 "$out/home.log" | cut -c1-300
+          [ -z "$failed" ]
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 3

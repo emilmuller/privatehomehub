@@ -117,6 +117,11 @@ impl Session {
         self.get(&format!("/wiki/memos?shared=true{before}")).await
     }
 
+    /// The latest that the AI kept from posts and notes that everyone at home sees.
+    pub async fn wiki_memos_from_posts(&self) -> Result<Vec<WikiMemo>, Error> {
+        self.get("/wiki/memos/posts").await
+    }
+
     /// Something that the AI should know from now on.
     pub async fn add_wiki_memo(&self, memo: &NewWikiMemo) -> Result<WikiMemo, Error> {
         self.post("/wiki/memos", memo).await

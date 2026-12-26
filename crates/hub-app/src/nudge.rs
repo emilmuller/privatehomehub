@@ -17,11 +17,12 @@ use std::{
     fs, io,
     path::PathBuf,
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::{App, Global, SharedString};
 use hub_client::protocol::notices::Thing;
+use hub_tasks::Instant;
 use hub_ui::{Icon, Sign};
 use hub_words::together;
 pub use hub_words::{About, Line, Reveals, Says, line};

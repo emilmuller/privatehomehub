@@ -129,7 +129,7 @@ pub fn beside_list(content: Side, page: impl IntoElement, window: &Window, cx: &
     }
 }
 
-fn open_under(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+pub(crate) fn open_under(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
     cx.try_global::<Open>()?.0.get(&window.window_handle().window_id()).copied()
 }
 

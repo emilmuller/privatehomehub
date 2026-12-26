@@ -240,16 +240,22 @@ impl Store {
     /// about one of its days, or about all of them.
     pub async fn from(&self, thing: &Thing) -> Result<Vec<(Uuid, Thing, bool)>> {
         let (whole, _) = thing.id_and_part();
+        let known = self.from_any(thing.kind, Some(&whole)).await?;
+        Ok(known.into_iter().filter(|(_, source, _)| source.is_same(thing)).collect())
+    }
+
+    /// The same for everything of this kind, or for all parts of one. Of many, these are the latest.
+    pub async fn from_any(&self, kind: ThingKind, whole: Option<&str>) -> Result<Vec<(Uuid, Thing, bool)>> {
         let known: Vec<(Uuid, String, bool)> = sqlx::query_as(
-            "select id, source, name is not null from to_do_sources where kind = $1 and (source = $2 or starts_with(source, $2 || '@'))
+            "select id, source, name is not null from to_do_sources
+             where kind = $1 and ($2::text is null or source = $2 or starts_with(source, $2 || '@'))
              order by found_at desc limit 500",
         )
-        .bind(word(thing.kind))
+        .bind(word(kind))
         .bind(whole)
         .fetch_all(&mut *self.connection().await?)
         .await?;
-        let known = known.into_iter().map(|(id, source, is_found)| (id, Thing::new(thing.kind, source), is_found));
-        Ok(known.filter(|(_, source, _)| source.is_same(thing)).collect())
+        Ok(known.into_iter().map(|(id, source, is_found)| (id, Thing::new(kind, source), is_found)).collect())
     }
 
     pub async fn source(&self, id: Uuid) -> Result<Option<Source>> {

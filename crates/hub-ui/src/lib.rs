@@ -114,12 +114,12 @@ pub use arranged::{Arranged, set_arranged};
 pub use assistant_icon::{AssistantIcon, AssistantLight};
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
-pub use cancel::cancel;
+pub use cancel::{cancel, go_back, leads_back};
 pub use chat::{floats_below, height_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
-    Choice, DateField, Menu, MenuRows, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, menu,
-    menu_at, menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, MenuRows, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats,
+    is_menu_open, menu, menu_at, menu_layer, on_off, open_menu, options, switch,
 };
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
@@ -187,8 +187,8 @@ pub use on_photo::{OnPhoto, by_night, in_danger, in_message, main_row, on_glass,
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene, shade_behind};
 pub use page::{
-    CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, intro, note_width, offer, page,
-    page_column, row, row_within, section, section_with, short_row,
+    CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, heading_with, intro, note_width,
+    offer, page, page_column, row, row_within, section, section_with, short_row, signed_section,
 };
 pub use painting::Painting;
 pub use parts::{

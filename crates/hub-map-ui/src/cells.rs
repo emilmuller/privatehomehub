@@ -4,11 +4,12 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::{Context, RenderImage};
 use hub_map::{Frame, Lettering, Map, Palette, Picture, Room, Sight, Tile, World, draw, labels};
+use hub_tasks::Instant;
 use hub_ui::{ActiveStyle, for_screen};
 
 use crate::camera::Look;

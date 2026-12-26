@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, HomePeople, Loaded, failure, online, seen_by, seen_by_means, visible_to};
+use hub_app::{Account, HomePeople, Loaded, failure, online, seen_by, seen_by_means, visible_to, words::sentence};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::{
     blanks::{Blanks, Typed},
-    look::{RIGHTS, address, by_kind, common_right, rights, sentence, site, state},
+    look::{RIGHTS, address, by_kind, common_right, rights, site, state},
     sign_in::{head, sign_in_again},
 };
 

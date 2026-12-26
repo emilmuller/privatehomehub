@@ -1,7 +1,7 @@
 //! The helpers of a chat in one list: what each of them does right now, where, with which model, and what that took. It
 //! stands above the field where people write for as long as one of them works.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
@@ -10,6 +10,7 @@ use hub_app::{
     words::{dollars, many},
 };
 use hub_client::protocol::ai::{AiEvent, Conversation, ConversationKind, ConversationState, Helper};
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Icon, Scrolls, StyledText, dialog_content, high, open_one_beside, smooth,
 };

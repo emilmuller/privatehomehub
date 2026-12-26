@@ -617,7 +617,7 @@ impl Mail {
         let mut party = Party::new(name, address);
         store.logos().await?.show(&mut party, true);
         if let Some(logo) = party.picture {
-            about.logo_from = store.source_of_logo(logo).await?;
+            about.logo_from = store.site_of_logo(logo).await?;
         }
         Ok(about)
     }

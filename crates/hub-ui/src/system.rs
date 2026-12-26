@@ -1,7 +1,9 @@
 //! What the app takes over from the system it runs on, so that it looks at home there: the accent colour that somebody
 //! chose, whether one may see through things, and whether they move.
 
-use gpui_kit::{App, BorrowAppContext, Global, Hsla};
+#[cfg(not(target_family = "wasm"))]
+use gpui_kit::BorrowAppContext;
+use gpui_kit::{App, Global, Hsla};
 use serde::{Deserialize, Serialize};
 
 use crate::{

@@ -4,6 +4,7 @@ use hub_app::{
     Account, HomeBackground, HomeLocation, HubIs, StaysOn, follow_window, keep_screen_on, online, remember_window,
 };
 use hub_client::protocol::background::Background;
+use hub_pages_ui::{behind::framed, home::Home, look};
 use hub_ui::{
     Backdrop, Style,
     motion::{Appears, USUAL},
@@ -12,10 +13,7 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    behind::framed,
     desk, drives,
-    home::Home,
-    look,
     remember::{self, WayIn},
     sign_in_photo,
     welcome::{Arrival, Welcome},

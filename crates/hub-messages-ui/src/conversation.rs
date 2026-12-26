@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::base::motion::transition;
@@ -38,6 +38,7 @@ use hub_client::{
     },
 };
 use hub_map_ui::MapView;
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, MenuRows, Mood, OnGlass, Picked, PickedEmoji, Picture,
     StyledText, cheer, emoji_row, floats_below, foremost, glass, high, in_message, messages,

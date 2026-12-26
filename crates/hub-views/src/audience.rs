@@ -87,12 +87,21 @@ impl<'a> Everyone<'a> {
 
     /// The whole sentence about what is in one place: “Only you and Kari can see files here.”
     pub fn who_can_see(&self, audience: Audience, what: &str) -> String {
+        self.who_can("see", audience, what)
+    }
+
+    /// The same for what those who see it can change as well: “Everyone at home can see and change files here.”
+    pub fn who_can_see_and_change(&self, audience: Audience, what: &str) -> String {
+        self.who_can("see and change", audience, what)
+    }
+
+    fn who_can(&self, deed: &str, audience: Audience, what: &str) -> String {
         let people = self.seen_by_members(audience).unwrap_or_else(|| self.seen_by(audience));
         let words = match audience {
-            Audience::Home => format!("Everyone at home can see {what}."),
-            Audience::Private => format!("Only you can see {what}. Not even administrators can."),
-            Audience::Circle(_) if says_who_does_not(&people) => format!("{people} can see {what}."),
-            Audience::Circle(_) => format!("Only {} can see {what}.", inside(&people)),
+            Audience::Home => format!("Everyone at home can {deed} {what}."),
+            Audience::Private => format!("Only you can {deed} {what}. Not even administrators can."),
+            Audience::Circle(_) if says_who_does_not(&people) => format!("{people} can {deed} {what}."),
+            Audience::Circle(_) => format!("Only {} can {deed} {what}.", inside(&people)),
         };
         self.and_growth(audience, words)
     }
@@ -208,6 +217,11 @@ mod tests {
         );
         assert_eq!((all.seen_by(chosen), all.seen_by_members(chosen)), ("You and Kari".into(), None));
         assert_eq!(all.who_can_see(chosen, "files here"), "Only you and Kari can see files here.");
+        assert_eq!(all.who_can_see_and_change(Audience::Home, "these"), "Everyone at home can see and change these.");
+        assert_eq!(
+            all.who_can_see_and_change(Audience::Private, "these"),
+            "Only you can see and change these. Not even administrators can."
+        );
         assert_eq!(all.things_for(parents, "Files"), "Files for Parents");
         assert_eq!(all.things_for(chosen, "Files"), "Files for you and Kari");
         assert_eq!(all.means(parents), "You and Kari. Hidden from everyone else.");

@@ -35,6 +35,13 @@ use hub_client::protocol::{
 use hub_day_ui::{ATTENTION, Today};
 use hub_files_ui::Shelf;
 use hub_find_ui::{PICTURE_GAP, hit};
+use hub_pages_ui::{
+    Leaves, account_menu,
+    behind::Behind,
+    dock::Entry,
+    leads,
+    sections::{all_places, creates, on_places, sections},
+};
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Profile, Scrolls, Style, StyledText, TILE_RADIUS,
@@ -44,14 +51,9 @@ use hub_views::search::{FILTERS, fits, is_said_to_somebody, names_photos};
 use hub_widgets_ui::{Offer, offer_no_more, show_gallery};
 
 use crate::{
-    account::account_menu,
-    assistant_panel,
-    behind::Behind,
-    desk,
-    dock::Entry,
+    assistant_panel, desk,
     floating::{self, Stand},
-    remember::{self, Person},
-    sections::{all_places, creates, on_places, sections},
+    leaves,
     single::Ask,
     window_menu,
 };
@@ -213,7 +215,7 @@ struct Finder {
     /// Widgets that somebody may not know of yet. Only the start window has them.
     offers: Vec<Offer>,
     /// Everybody who uses this computer.
-    people: Vec<Person>,
+    leaves: Leaves,
     /// All of them, or none once somebody types something.
     apps: Vec<Entry>,
     /// Where to go and what to make, as far as it fits what is typed.
@@ -286,7 +288,7 @@ impl Finder {
             // The small one is only there for a moment, and stays as it opened.
             is_under_pointer: !stays,
             offers: if stays { Offer::some(apps::fit, cx) } else { Vec::new() },
-            people: remember::people(),
+            leaves: leaves::all(),
             apps: Vec::new(),
             known: Vec::new(),
             results: Results::default(),
@@ -699,7 +701,7 @@ impl Finder {
                 true => this.m(px(BESIDE)).mt_0().child(clear_glass(TILE_RADIUS)),
                 false => this.border_t_1().border_color(style.colors.divider),
             })
-            .child(account_menu(&self.people, me, Anchor::BottomLeft, leave, cx))
+            .child(account_menu(&self.leaves, me, Anchor::BottomLeft, leave, cx))
             .child(widgets.on_click(move |_, window, cx| {
                 leave(window, cx);
                 show_gallery(cx);
@@ -812,7 +814,7 @@ fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Gr
         // The first ones have a number. The others say what they are for.
         let note = if index < 9 { shortcut(&format!("Ctrl+{}", index + 1)).into() } else { entry.about };
         let key = entry.key;
-        Hit::apart(entry.icon, entry.name, note, move |cx| desk::open(&key, cx)).place()
+        Hit::apart(entry.icon, entry.name, note, move |cx| leads::open(&key, cx)).place()
     });
     let apps = Group { look: Look::Apps, ..Group::new("Apps", hits.collect()) };
 
@@ -878,7 +880,7 @@ fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Gr
     }
     for place in all_places(cx).into_iter().filter(|place| place.is_hidden) {
         let key = place.key;
-        parts.push(Hit::apart(place.icon, place.name, "Hidden", move |cx| desk::open(&key, cx)).place());
+        parts.push(Hit::apart(place.icon, place.name, "Hidden", move |cx| leads::open(&key, cx)).place());
     }
     groups.push(Group::new("Settings", parts));
     groups

@@ -14,17 +14,14 @@ use hub_home::Asking;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
-    ai::{AiEvent, AiUse, Answer, ChatAnswer, ChatStep, Content, Conversation, ConversationKind},
+    ai::{AiEffort, AiEvent, AiInChat, AiUse, Answer, ChatAnswer, ChatStep, Content, Conversation, ConversationKind},
     screens::{Look, Touch},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use parking_lot::RwLock;
 use sqlx::FromRow;
-use tokio::sync::{
-    Notify,
-    broadcast::{self, error::RecvError},
-};
+use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
 use crate::{
@@ -35,6 +32,7 @@ use crate::{
     clock, context,
     journal::Occasion,
     secrecy::Secrecy,
+    settings::Wishes,
     spending::what_for,
     standins::Candidate,
     tools,
@@ -57,6 +55,24 @@ pub struct Room {
     pub is_whole_home: bool,
     /// The group at home whose chat it is. The AI gets to what the group has, as long as nobody else is in the chat.
     pub group: Option<Uuid>,
+    pub wish: RoomWish,
+}
+
+/// Which model the people in a chat want the AI to use there. It does not change when somebody joins.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoomWish {
+    /// One of those that the home has set up. None for the one that it uses in chats.
+    pub model: Option<String>,
+    /// Whether that one ran at home when somebody chose it. Nothing that is said there goes anywhere else then, also when
+    /// the home does not have the model any more.
+    pub at_home: bool,
+    pub effort: Option<AiEffort>,
+}
+
+impl From<RoomWish> for Wishes {
+    fn from(RoomWish { model, at_home, effort }: RoomWish) -> Self {
+        Self { model, effort, stays: at_home, ..Self::default() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,8 +151,6 @@ pub struct Chat {
     spoken: broadcast::Sender<Spoken>,
     /// Only one answer at a time.
     turn: tokio::sync::Mutex<()>,
-    /// Somebody has said something.
-    news: Notify,
 }
 
 /// How the AI says that it says nothing.
@@ -191,7 +205,7 @@ nobody answered the question.";
 impl Chat {
     fn new(room: Room, spoken: broadcast::Sender<Spoken>) -> Arc<Self> {
         let has_guests = room.has_guests();
-        Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default(), news: Notify::new() })
+        Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default() })
     }
 
     pub fn room(&self) -> Room {
@@ -256,11 +270,6 @@ impl Chat {
             .replace("{members}", &members.collect::<Vec<_>>().join(", "))
     }
 
-    /// Waits until there is something new to look at.
-    pub async fn somebody_spoke(&self) {
-        self.news.notified().await;
-    }
-
     /// Says something when nobody waits for an answer.
     pub fn say(&self, answer: ChatAnswer) {
         let _ = self.spoken.send(Spoken { memory: self.room().memory, answer });
@@ -285,7 +294,7 @@ impl Agents {
         for said in &said {
             write_down(&account, said).await?;
         }
-        chat.news.notify_one();
+        account.somebody_spoke.notify_one();
         let words: Vec<&Said> = said.iter().filter(|said| said.kind == Kind::Words).collect();
         if words.is_empty() {
             return Ok(None);
@@ -333,6 +342,19 @@ impl Agents {
     /// What the AI says in chats when nobody has just written something, such as reminders.
     pub fn spoken(&self) -> broadcast::Receiver<Spoken> {
         self.0.spoken.subscribe()
+    }
+
+    /// Which models work in a chat where people wish for this, and what there is to choose from.
+    pub fn models_in_room(&self, wish: &RoomWish) -> AiInChat {
+        self.0.shared.settings.in_chat(&wish.clone().into())
+    }
+
+    /// The people in this chat have chosen another model, which the AI there uses from its next step on.
+    pub async fn wish_changed(&self, room: Room) -> anyhow::Result<()> {
+        if self.0.books.is_there(room.memory).await? {
+            self.chat_account(room).await?.go_on().await?;
+        }
+        Ok(())
     }
 
     /// Goes on with what the AI has planned in these chats. For when the hub starts.

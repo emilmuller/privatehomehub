@@ -5,7 +5,6 @@ use hub_app::{
     thing, words::listed,
 };
 use hub_astronomy_ui::SkyPicture;
-use hub_calls_ui::MeetingLink;
 use hub_client::{
     Session,
     protocol::{calendar::*, mail::TellGuests, search::Named},
@@ -25,6 +24,7 @@ use crate::{
     editor::Editor,
     guests,
     inviting::{self, Inviting},
+    meetings::MeetingLink,
     page::{self, Known, show_day},
     tasks,
     tint::Tint,

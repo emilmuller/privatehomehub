@@ -11,6 +11,7 @@
 //! - `still` gets a picture of a program from the hub where none can run.
 //! - `large` shows a program in a window of its own.
 
+#[cfg_attr(target_family = "wasm", path = "engine_in_browser.rs")]
 mod engine;
 mod large;
 mod pointer;

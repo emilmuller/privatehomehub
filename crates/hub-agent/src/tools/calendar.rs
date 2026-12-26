@@ -100,11 +100,8 @@ pub async fn in_reach(account: &Account, database: Audience) -> Result<Vec<(Audi
         Audience::Home => vec![],
         Audience::Circle(_) => vec![(database, account.space(database).await?.home)],
         Audience::Private => {
-            let mut all = vec![(Audience::Private, account.private.home.clone())];
-            for group in account.groups.all() {
-                all.push((Audience::Circle(group.id), account.groups.open(group.id).await?.home));
-            }
-            all
+            let all = account.databases().await?.into_iter();
+            all.filter(|(audience, _)| *audience != Audience::Home).collect()
         }
     })
 }

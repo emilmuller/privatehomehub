@@ -4,10 +4,11 @@
 
 use std::rc::Rc;
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Hsla, Pixels, Role, Size, Window, black, div, linear_color_stop, linear_gradient,
-    px, size, white,
+    AnyElement, App, ClickEvent, Div, Hsla, Pixels, Role, SharedString, Size, Window, black, div, linear_color_stop,
+    linear_gradient, px, size, white,
 };
 use hub_app::tint::Tint;
 use hub_client::protocol::Post;
@@ -82,6 +83,8 @@ pub struct Foot {
     pub adds: Option<OnPress>,
     /// What the assistant offers to do about it, or did. There is no room for much else then.
     pub offer: Option<AnyElement>,
+    /// What the hub made of it by itself, as a sign, and in words for whoever points at it.
+    pub came: Option<(Icon, SharedString)>,
 }
 
 /// Where a note is, which it fills.
@@ -185,7 +188,7 @@ pub fn paper_with(
 }
 
 /// From whom it is, when it is over, and that people said something about it.
-fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot, cx: &App) -> AnyElement {
+fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer, came }: Foot, cx: &App) -> AnyElement {
     let style = cx.style();
     let is_free = offer.is_none();
     // With little room, the name says enough.
@@ -202,6 +205,10 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
                 .child(count.to_string())
         })
     };
+    let came = came.filter(|_| is_free).map(|(icon, words)| {
+        let sign = div().id("came").flex_none().child(icon.size(px(12.)).plain().text_color(ink));
+        sign.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+    });
     let has_signs = more.is_some() || adds.is_some() || !note.talk.hearts.is_empty() || !note.talk.comments.is_empty();
     let words = match has_face || !has_signs {
         true => format!("{} · {}", note.author.first_name(), notes::when(note, &ZonedDateTime::now(), region())),
@@ -221,6 +228,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer }: Foot,
             None => div().flex_1().min_w_0().truncate().child(words),
             Some(offer) => div().flex().flex_1().min_w_0().justify_end().child(offer),
         })
+        .children(came)
         .children(sign(Icon::Loved, note.talk.hearts.len()))
         .children(sign(Icon::Comment, note.talk.comments.len()))
         .when_some(more, |this, (more, show)| {

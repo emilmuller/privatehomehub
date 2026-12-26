@@ -1,8 +1,8 @@
 //! What a page shows, worked out without drawing it, so that every app shows the same.
 //!
 //! Everything here is a function of what the hub says. No I/O, no clock of its own, no colors and no fonts: an app asks
-//! where things go and draws them in its own way. A browser runs this too, so there is no `Instant`, no thread, no file
-//! and no tokio in it.
+//! where things go and draws them in its own way. A browser runs this too, so there is no `Instant` of `std`, no thread, no
+//! file and no tokio in it.
 //!
 //! - [`pages`] lists everything there is to open, and [`home`] what stands on Home. [`screens`] knows where people find
 //!   what programs do.

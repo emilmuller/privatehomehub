@@ -42,7 +42,7 @@ impl Notes {
         free_paper(self.all().iter().filter_map(|note| Some(note.note.as_ref()?.color.as_str()))).into()
     }
 
-    /// Whether there is an assistant to say how long a note stays.
+    /// Whether there is an assistant that reads notes, and can say how long one stays.
     pub fn has_assistant(&self) -> bool {
         self.wall.ready().is_some_and(|wall| wall.has_assistant)
     }

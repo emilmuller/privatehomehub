@@ -19,6 +19,7 @@ use crate::{
     ActiveStyle, Field, Icon, OnGlass, Reachable, Sign, Style, StyledText,
     arranged::{self, WithBeside, called_here, is_its_name, width_beside},
     button::{Button, OnClick},
+    cancel::{Out, leads_out},
     choose::{Menu, Segmented, asked_about},
     drawer::{self, WhereButton, hide_list, list_folds, list_shown, toggle_button},
     glass::capsule,
@@ -526,10 +527,11 @@ struct Above {
 }
 
 impl RenderOnce for Above {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
         let on_click = self.on_click;
+        leads_out(Out::Back, &"above".into(), Some(on_click.clone()), window, cx);
         let name = div()
             .id("above")
             .role(Role::Link)

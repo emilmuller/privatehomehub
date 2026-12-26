@@ -11,6 +11,7 @@ futures.workspace = true
 gpui-kit.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
+hub-tasks.workspace = true
 hub-ui.workspace = true
 image.workspace = true
 uuid.workspace = true

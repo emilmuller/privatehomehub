@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Me, Result, Subject, TalkError, Thing,
+    Me, Remark, Result, Subject, TalkError, Thing,
     between::{self, Act, Word},
     homes_of, talk,
 };
@@ -49,7 +49,10 @@ pub async fn unsay<S: Subject>(subject: &S, me: &Me, thing: Uuid, comment: Uuid)
     }
     tx.commit().await?;
     match place {
-        Thing::Here { .. } => subject.books().tell_homes(&homes_of(subject, thing).await?),
+        Thing::Here { .. } => {
+            subject.hears(thing, Remark::TakenBack { id: comment }).await;
+            subject.books().tell_homes(&homes_of(subject, thing).await?);
+        }
         Thing::There { home, theirs } => {
             let word =
                 Word { person: me.person, name: subject.name(me.person).await?, act: Act::Unsay { id: comment } };
@@ -74,7 +77,10 @@ pub async fn say_again<S: Subject>(subject: &S, me: &Me, deleted: &Thrown) -> Re
         Err(error) => return Err(error.into()),
     }
     match place {
-        Thing::Here { .. } => subject.books().tell_homes(&homes_of(subject, thing).await?),
+        Thing::Here { .. } => {
+            subject.hears(thing, Remark::Said { by: me, id: deleted.id, text: &text, at, is_back: true }).await;
+            subject.books().tell_homes(&homes_of(subject, thing).await?);
+        }
         Thing::There { home, theirs } => {
             let act = Act::Say { id: deleted.id, text, at };
             let word = Word { person: me.person, name: subject.name(me.person).await?, act };

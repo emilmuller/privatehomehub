@@ -11,8 +11,8 @@ use hub_sound::Frame;
 use hub_soundtrack::Sound;
 
 use crate::{
-    begin,
     lines::{Lines, Reader},
+    player::begin,
     stage::{SoundState, Stage},
 };
 

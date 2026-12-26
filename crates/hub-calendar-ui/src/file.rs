@@ -57,7 +57,7 @@ fn look_into(path: PathBuf, cx: &mut App) {
     let session = Account::session(cx);
     let looked = online(cx, async move {
         // Old programs do not always write UTF-8.
-        let text = String::from_utf8_lossy(&tokio::fs::read(&path).await?).into_owned();
+        let text = String::from_utf8_lossy(&hub_disk::read(&path).await?).into_owned();
         let file = session.look_into_events(&text).await?;
         Ok((text, file, session.calendars().await?))
     });

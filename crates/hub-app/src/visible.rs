@@ -108,6 +108,25 @@ pub fn for_whom(
     })
 }
 
+/// The same as a button that says who it is `now`, for beside a field, where a label has no room.
+pub fn seen_by_button(
+    id: &'static str,
+    now: Audience,
+    cx: &App,
+    on_pick: impl Fn(Audience, &mut Window, &mut App) + 'static,
+) -> Menu {
+    let (whom, on_pick) = (ForWhom::new(Some(now), cx), Rc::new(on_pick));
+    let mut options = whom.with_title();
+    if let Some(chosen) = whom.chosen {
+        options[chosen] = options[chosen].clone().chosen(true);
+    }
+    let name = seen_by(now, cx);
+    let trigger = Button::new((id, 0_usize), name).icon(seen_by_icon(now)).opens_menu();
+    menu(id, trigger, Anchor::TopRight, options, move |index, window, cx| {
+        whom.pick(index, on_pick.clone(), window, cx);
+    })
+}
+
 /// The same as a list that is in view all the time, for where it is the first thing to decide. `homes` are others that see
 /// it as well, whoever does here.
 pub(crate) fn whom_list(

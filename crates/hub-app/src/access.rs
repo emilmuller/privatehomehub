@@ -14,7 +14,7 @@ use std::{
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, SharedString, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, Role, SharedString, Stateful, Window, div, px};
 use hub_client::{
     Session,
     protocol::{
@@ -212,8 +212,9 @@ pub fn seen_sign(id: impl Into<ElementId>, audience: Audience, cx: &App) -> Stat
     let sign = seen_by_icon(audience).size(px(13.)).text_color(cx.style().colors.text_tertiary);
     div()
         .id(id)
-        .flex_none()
+        .role(Role::Image)
         .aria_label(words.clone())
+        .flex_none()
         .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
         .child(sign)
 }

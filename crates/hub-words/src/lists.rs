@@ -39,6 +39,13 @@ pub fn capital(text: &str) -> String {
     letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }
 
+/// What a server or the hub said, as a sentence of its own.
+pub fn sentence(words: &str) -> String {
+    let words = words.trim();
+    let end = if words.ends_with(['.', '!', '?', '…']) { "" } else { "." };
+    format!("{}{end}", capital(words))
+}
+
 /// The beginning of a text on one line, such as `The dentist is on…`. It ends with a whole word unless that is a very long
 /// one. A text that has no more letters than `most` stays as it is.
 pub fn shortened(text: &str, most: usize) -> String {
@@ -77,6 +84,12 @@ mod tests {
     #[test]
     fn a_text_begins_with_a_capital() {
         assert_eq!(["", "æble", "Yes", "3 photos"].map(capital).join("|"), "|Æble|Yes|3 photos");
+    }
+
+    #[test]
+    fn what_a_server_said_is_a_sentence() {
+        assert_eq!(sentence("the server can't be reached"), "The server can't be reached.");
+        assert_eq!(sentence("Your sign-in expired."), "Your sign-in expired.");
     }
 
     #[test]

@@ -8,9 +8,10 @@
 mod browser;
 
 #[cfg(target_family = "wasm")]
-pub use browser::{JoinHandle, here, sleep, spawn, spawn_blocking, timeout};
+pub use browser::{Handle, JoinHandle, here, sleep, spawn, spawn_blocking, timeout};
 #[cfg(not(target_family = "wasm"))]
 pub use tokio::{
+    runtime::Handle,
     spawn,
     task::{JoinHandle, spawn_blocking},
     time::{sleep, timeout},

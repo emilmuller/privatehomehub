@@ -1,8 +1,8 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Window, div, px,
-    relative,
+    AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Window, div,
+    px, relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
 use hub_ui::{ActiveStyle, Settling, StyledText, high, pt, region, wide};
@@ -440,6 +440,7 @@ pub fn event(
     let icon = occurrence.icon.clone().or_else(|| page.calendar(occurrence.calendar)?.details.icon.clone());
     div()
         .id(id)
+        .role(Role::Button)
         .aria_label(title.clone())
         .when(occurrence.status == EventStatus::Cancelled, |this| this.line_through())
         .on_click(cx.listener(move |this, _, window, cx| {

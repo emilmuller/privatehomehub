@@ -233,7 +233,10 @@ impl MailPage {
             .on_action(cx.listener(|this, _: &Seek, window, cx| {
                 this.search.update(cx, |search, cx| search.focus(window, cx));
             }))
-            .on_action(cx.listener(|this, _: &LetGo, _, cx| this.close(cx)))
+            .on_action(cx.listener(|this, _: &LetGo, _, cx| match this.is_at_rest() {
+                true => cx.propagate(),
+                false => this.close(cx),
+            }))
             .child(content)
             .into_any_element()
     }

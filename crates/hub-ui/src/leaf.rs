@@ -1,10 +1,11 @@
 //! Several things in one place that is too small for more than one of them, such as a widget. Turning the mouse wheel over
 //! it goes on to the next one, and dots at the edge say how many there are.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ScrollEvent, SharedString, div, px};
+use web_time::Instant;
 
 use crate::ActiveStyle;
 

@@ -3,15 +3,15 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use gpui_kit::{
     App, DispatchPhase, Global, IntoElement, MouseDownEvent, MouseMoveEvent, ScrollEvent, Styled, Window, canvas,
 };
-use keepawake::KeepAwake;
+use hub_tasks::SystemTime;
 
-use crate::is_screen_locked;
+use crate::{awake::KeepAwake, is_screen_locked};
 
 /// Times are those of the clock on the wall, because the others stand still on some systems while the computer sleeps.
 struct Use {
@@ -49,14 +49,7 @@ impl Use {
         let going = self.going.borrow();
         let screen = going.iter().any(|one| one.screen);
         let Some(Going { why, .. }) = going.iter().rfind(|one| one.screen == screen) else { return };
-        let built = keepawake::Builder::default()
-            .display(screen)
-            .idle(true)
-            .reason(*why)
-            .app_name("Home Hub")
-            .app_reverse_domain("com.privatehomehub.desktop")
-            .create();
-        *awake = built.inspect_err(|error| tracing::warn!(%error, "the computer may go to sleep meanwhile")).ok();
+        *awake = KeepAwake::new(why, screen);
     }
 }
 

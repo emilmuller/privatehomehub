@@ -8,17 +8,20 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
 };
 use hub_app::{
-    Account, AskHub, Loaded, Standing, StandingKind, StandingState, ThereFor, can_restore, failure, go_to_part,
-    half_written, keep_half_written, online, words::ago,
+    Account, AskHub, Loaded, ModelPicker, Standing, StandingKind, StandingState, ThereFor, can_restore, failure,
+    go_to_part, half_written, keep_half_written, online, words::ago,
 };
 use hub_client::{
     Error,
-    protocol::ai::{AiEvent, ConversationState, NewTask, SCHEDULES, Schedule, ScheduleChange, TaskRun, Undone},
+    protocol::ai::{AiEvent, AiUse, ConversationState, NewTask, SCHEDULES, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, StyledText, badge, edges, go_on_with, region, row, smooth, switch,
 };
-use hub_views::tasks as words;
+use hub_views::{
+    models::picker::{Own, Place},
+    tasks as words,
+};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
@@ -75,6 +78,8 @@ pub struct Tasks {
     all: Loaded<Vec<Schedule>>,
     /// The one that shows its details.
     opened: Option<Uuid>,
+    /// Which model does that one.
+    model: Option<Entity<ModelPicker>>,
     /// Whether all it did is shown, instead of only the latest.
     shows_all: bool,
     /// The one with other words for it.
@@ -97,6 +102,7 @@ impl Tasks {
             is_adding: false,
             all: Loaded::Loading,
             opened: None,
+            model: None,
             shows_all: false,
             editing: None,
             stayed: HashMap::new(),
@@ -468,6 +474,14 @@ impl Tasks {
         Some(line.into_any_element())
     }
 
+    /// The picker turns to the one that is open.
+    fn show_model(&mut self, cx: &mut Context<Self>) {
+        let opened = self.all.ready().and_then(|all| all.iter().find(|task| self.opened == Some(task.id)));
+        let Some((place, model)) = opened.map(|task| (Place::Task(task.id), task.model.clone())) else { return };
+        let picker = self.model.get_or_insert_with(|| cx.new(|cx| ModelPicker::new(place, cx).first_in_line()));
+        picker.update(cx, |picker, _| picker.turn_to(place, AiUse::Tasks, Own { model, effort: None }));
+    }
+
     fn details(&self, task: &Schedule, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
@@ -559,6 +573,10 @@ impl Tasks {
                     .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx))),
             ],
         };
+        // The words of the button begin where the others do.
+        let model = self.model.clone().map(|model| {
+            div().flex().flex_col().gap(px(2.)).child(heading("Model")).child(div().flex().ml(px(-11.)).child(model))
+        });
         let costs = div().flex_1().text_right().text_caption(&style).text_color(c.text_tertiary);
         div()
             .flex()
@@ -572,6 +590,7 @@ impl Tasks {
             .children(instruction)
             .children(notes)
             .children(asks)
+            .children(model)
             .children(activity)
             .child(
                 div()
@@ -673,6 +692,7 @@ fn in_order(all: &mut [Schedule]) {
 
 impl Render for Tasks {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.show_model(cx);
         let new = self.new_one(window, cx);
         let examples = self.ideas(cx);
         let rows = self.all.show(cx, |all| {

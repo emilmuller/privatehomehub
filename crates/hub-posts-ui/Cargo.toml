@@ -15,6 +15,7 @@ hub-day-ui.workspace = true
 hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
 hub-talk-ui.workspace = true
+hub-tasks.workspace = true
 hub-ui.workspace = true
 hub-views.workspace = true
 jiff.workspace = true
