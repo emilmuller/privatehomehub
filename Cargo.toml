@@ -55,6 +55,7 @@ hub-pretend-storage = { path = "crates/hub-pretend-storage" }
 hub-words = { path = "crates/hub-words" }
 hub-weather = { path = "crates/hub-weather" }
 hub-weather-ui = { path = "crates/hub-weather-ui" }
+hub-views = { path = "crates/hub-views" }
 hub-vault = { path = "crates/hub-vault" }
 hub-icons = { path = "crates/hub-icons" }
 hub-emoji = { path = "crates/hub-emoji" }
@@ -120,6 +121,8 @@ hub-snapshot = { path = "crates/hub-snapshot" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-meaning = { path = "crates/hub-meaning" }
 hub-sky = { path = "crates/hub-sky" }
+hub-scenes = { path = "crates/hub-scenes" }
+hub-wallpaper = { path = "crates/hub-wallpaper" }
 hub-search = { path = "crates/hub-search" }
 hub-search-models = { path = "crates/hub-search-models" }
 hub-sealed = { path = "crates/hub-sealed" }
@@ -131,6 +134,7 @@ hub-sites = { path = "crates/hub-sites" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
+hub-service = { path = "crates/hub-service" }
 hub-client = { path = "crates/hub-client" }
 hub-player = { path = "crates/hub-player" }
 hub-soundtrack = { path = "crates/hub-soundtrack" }
@@ -294,7 +298,7 @@ seccompiler = "0.5.0"
 self-replace = "1.5.1"
 semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 sonora = "0.3.0"
 # Only while building, to collect the licenses of everything that others made.
@@ -344,6 +348,7 @@ windows-core = "0.62.2"
 # Points and sizes, as `windows` has them.
 windows-numerics = "0.3.1"
 windows-registry = "0.101.0"
+windows-service = "0.8.1"
 # The version that gpui brings along.
 x11rb = { version = "0.13.2", default-features = false, features = ["shape"] }
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }

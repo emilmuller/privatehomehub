@@ -5,7 +5,7 @@
 //! opened twice, and all of them can be remembered.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::PathBuf,
     rc::Rc,
@@ -231,6 +231,8 @@ pub struct Places {
     windows: BTreeMap<String, Place>,
     /// By person, because others may use the same computer.
     open: HashMap<Uuid, Vec<Saved>>,
+    /// Who had the start window open as well.
+    with_start: HashSet<Uuid>,
     /// What the page of a section showed last, by its id. For those that open there again.
     left: HashMap<Uuid, BTreeMap<String, String>>,
     sets: HashMap<Uuid, Vec<Set>>,
@@ -281,6 +283,10 @@ struct Open {
     closed: Vec<Saved>,
     /// All windows that something can be dropped on, the one that was used last at the end.
     used: Vec<AnyWindowHandle>,
+    /// Where somebody did something last. Unlike the others, it can also be a widget.
+    here: Option<WindowId>,
+    /// The one with all apps, where there is no Home.
+    start: Option<WindowId>,
     /// The tab that somebody is dragging.
     dragged: Option<(WindowId, usize)>,
     /// Where it is, if that is not the window it comes from.
@@ -307,7 +313,12 @@ pub(crate) fn init(cx: &mut App) {
         open.used.retain(|window| window.window_id() != id);
         let was_last = had_windows && open.used.is_empty();
         open.shows.remove(&id);
+        open.here.take_if(|here| *here == id);
+        let was_start = open.start.take_if(|start| *start == id).is_some();
         cx.set_global(Shown);
+        if was_start {
+            save_soon(cx);
+        }
         if was_last {
             cx.set_global(NoneLeft);
         }
@@ -331,6 +342,7 @@ pub fn follow_window<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Su
     cx.set_global(Shown);
     cx.observe_window_activation(window, move |_, window, cx| {
         if window.is_window_active() {
+            note_use(window, cx);
             let used = &mut cx.global_mut::<Open>().used;
             // One that does not count any more stays out, see `count_window`.
             if let Some(at) = used.iter().position(|other| *other == handle) {
@@ -339,6 +351,18 @@ pub fn follow_window<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Su
             }
         }
     })
+}
+
+/// The same for the start window. It has the numbers of all apps, as Home does, and nothing else of that.
+pub fn follow_start_window<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Subscription {
+    cx.global_mut::<Open>().start = Some(window.window_handle().window_id());
+    save_soon(cx);
+    follow_window(window, cx)
+}
+
+/// Whether this person had the start window open when they closed the app.
+pub fn had_start_window(cx: &App) -> bool {
+    cx.global::<Places>().with_start.contains(&cx.global::<Account>().me.user_id)
 }
 
 fn was_closed(saved: Saved, cx: &mut App) {
@@ -365,7 +389,8 @@ pub fn usual_place(name: &str, usual: Size<Pixels>, cx: &App) -> WindowBounds {
     })
 }
 
-fn known_place(name: &str, cx: &App) -> Option<WindowBounds> {
+/// Where a window with this name was last, if that is still on a screen.
+pub fn known_place(name: &str, cx: &App) -> Option<WindowBounds> {
     cx.global::<Places>().windows.get(name).copied()?.bounds(cx)
 }
 
@@ -889,9 +914,18 @@ pub fn own_section(key: &str, cx: &App) -> bool {
     shows.into_iter().any(|shown| shown == key || (!key.contains(':') && section_of(shown) == key))
 }
 
-/// The window that somebody used last, without the small ones that come and go.
+/// Notes that somebody does something in this window.
+pub(crate) fn note_use(window: &Window, cx: &mut App) {
+    let here = Some(window.window_handle().window_id());
+    if cx.global::<Open>().here != here {
+        cx.global_mut::<Open>().here = here;
+    }
+}
+
+/// Where somebody did something last, without the small windows that come and go.
 pub(crate) fn last_window(cx: &App) -> Option<WindowId> {
-    cx.global::<Open>().used.last().map(|window| window.window_id())
+    let open = cx.global::<Open>();
+    open.here.or_else(|| open.used.last().map(|window| window.window_id()))
 }
 
 /// Calls `then` when windows open or close, or show something else.
@@ -917,7 +951,7 @@ pub fn window_used_last(cx: &App) -> Option<AnyWindowHandle> {
     cx.global::<Open>().used.last().copied()
 }
 
-/// Whether this is Home, the only window that stays and has no tabs.
+/// Whether this is Home or the start window, the only ones that stay and have no tabs.
 pub fn is_home(window: WindowId, cx: &App) -> bool {
     let open = cx.global::<Open>();
     open.used.iter().any(|used| used.window_id() == window) && !open.shows.contains_key(&window)
@@ -931,7 +965,8 @@ pub fn is_looked_at(section: &str, cx: &App) -> bool {
 
 /// Whether Home is open. On most computers it never is, because there the same things are on the desktop.
 pub(crate) fn has_home_window(cx: &App) -> bool {
-    cx.global::<Open>().used.iter().any(|window| is_home(window.window_id(), cx))
+    let open = cx.global::<Open>();
+    open.used.iter().map(|window| window.window_id()).any(|window| is_home(window, cx) && open.start != Some(window))
 }
 
 /// The same for something that is not a view.
@@ -1018,14 +1053,14 @@ pub fn save_window_set(name: &str, cx: &mut App) {
         None => sets.push(set),
     }
     save(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 pub fn forget_window_set(name: &str, cx: &mut App) {
     let me = cx.global::<Account>().me.user_id;
     cx.global_mut::<Places>().sets.entry(me).or_default().retain(|set| set.name != name);
     save(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 /// Opens the windows of a set where they were. Others stay as they are, and those with the same in them give way.
@@ -1084,11 +1119,17 @@ fn save(cx: &mut App) {
     }
     let me = cx.global::<Account>().me.user_id;
     let open = saved_windows(cx);
+    let has_start = cx.global::<Open>().start.is_some();
     let sides = hub_ui::side_widths(cx);
     let places = cx.global_mut::<Places>();
     // As long as nothing is open, what they had before counts.
     if places.waiting.is_none() || !open.is_empty() {
         places.open.insert(me, open);
+    }
+    if has_start {
+        places.with_start.insert(me);
+    } else {
+        places.with_start.remove(&me);
     }
     places.sides.extend(sides);
     write(places);
@@ -1114,6 +1155,7 @@ pub fn save_windows(cx: &mut App) {
 pub(crate) fn forget_account(account: Uuid, cx: &mut App) {
     let places = cx.global_mut::<Places>();
     places.open.remove(&account);
+    places.with_start.remove(&account);
     places.left.remove(&account);
     places.sets.remove(&account);
     write(places);
@@ -1711,7 +1753,7 @@ fn drags_go_on() -> impl IntoElement {
                 cx.defer(|cx| {
                     let open = cx.global_mut::<Open>();
                     (open.dragged, open.over) = (None, None);
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 });
                 if !is_outside(event.position, window) {
                     return;
@@ -1807,6 +1849,8 @@ pub fn frame_on(ground: impl IntoElement, content: impl IntoElement, window: &Wi
         .size_full()
         .font_family(style.text_font.clone())
         .text_body(&style)
+        .capture_any_mouse_down(|_, window, cx| note_use(window, cx))
+        .capture_key_down(|_, window, cx| note_use(window, cx))
         .child(ground)
         .child(div().relative().flex_1().min_h_0().w_full().child(content))
         .children(undo::line(window, cx))
@@ -1814,6 +1858,17 @@ pub fn frame_on(ground: impl IntoElement, content: impl IntoElement, window: &Wi
         .child(drags_go_on())
         .child(notice_use())
         .child(glides())
+}
+
+/// What a window on the desktop has around what it shows: menus, and a few words about what somebody did in it.
+pub fn desktop_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
+    div()
+        .relative()
+        .size_full()
+        .capture_any_mouse_down(|_, window, cx| note_use(window, cx))
+        .child(content)
+        .children(undo::short_line(window, cx))
+        .children(menu_layer(window, cx))
 }
 
 #[cfg(test)]

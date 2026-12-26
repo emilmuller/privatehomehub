@@ -221,9 +221,12 @@ pub fn tile_icon(icon: Icon, size: Pixels, cx: &App) -> SizedIcon {
     if style.on_photo { icon.size(size).plain() } else { icon.size(size).painted() }
 }
 
+/// How large the room for a picture is, see [`tile_picture`].
+pub const TILE_PICTURE: Pixels = px(28.);
+
 /// Room for a picture, so that everything beside pictures of any shape begins at the same place.
 pub fn tile_picture(picture: impl IntoElement) -> Div {
-    div().flex().flex_none().size(px(28.)).items_center().justify_center().child(picture)
+    div().flex().flex_none().size(TILE_PICTURE).items_center().justify_center().child(picture)
 }
 
 #[cfg(test)]

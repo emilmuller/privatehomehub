@@ -252,7 +252,7 @@ pub async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Resu
     if done.rows_affected() == 0 && is_on {
         let title = format!("New {}s", noun(topic));
         let kind = ConversationKind::Task;
-        let talk = account.books.new_talk(kind, None, &title, None, None, &Secrecy::Open).await?;
+        let talk = account.books.new_talk(kind, &title, None, None, &Secrecy::Open).await?;
         sqlx::query(
             "insert into schedules (conversation_id, title, instructions, about, rule, time_zone, own, source)
              values ($1, $2, '', $3, $4, $5, true, $6) on conflict (source) where source is not null do nothing",

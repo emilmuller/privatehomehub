@@ -9,8 +9,7 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, EventEmitter, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, Go, Loaded, Reference, did_not_work, icon_of_kind, kind_in_words, online, places_in_words,
-    seen_by, stands, turn_back,
+    AccessChip, Account, Go, Loaded, Reference, did_not_work, icon_of_kind, online, seen_by, stands, turn_back,
 };
 use hub_client::protocol::{
     Audience,
@@ -18,6 +17,7 @@ use hub_client::protocol::{
     changes::{CHANGES, Change, How},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, high, paper};
+use hub_views::kinds::{kind_in_words, places_in_words};
 use uuid::Uuid;
 
 /// More than these are behind a button.

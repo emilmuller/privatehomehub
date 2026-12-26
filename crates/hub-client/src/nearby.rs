@@ -8,17 +8,17 @@ use std::{collections::HashSet, sync::Mutex, time::Duration};
 use futures::{Stream, StreamExt};
 use hub_protocol::HubKey;
 
-use crate::Hub;
+use crate::{Hub, phone::Phone};
 
 /// Somebody who says that they are a hub.
-pub(crate) struct Sighting {
+pub struct Sighting {
     pub key: HubKey,
     pub addresses: Vec<String>,
 }
 
 impl Sighting {
-    /// `key` is what they publish next to their addresses.
-    fn new(key: &str, addresses: impl IntoIterator<Item = String>, port: u16) -> Option<Self> {
+    /// `key` is what they publish next to their addresses, under the name [`NEARBY_KEY`](hub_protocol::NEARBY_KEY).
+    pub fn new(key: &str, addresses: impl IntoIterator<Item = String>, port: u16) -> Option<Self> {
         let addresses: Vec<_> = addresses.into_iter().map(|address| format!("{address}:{port}")).collect();
         (!addresses.is_empty()).then_some(Self { key: key.parse().ok()?, addresses })
     }
@@ -43,13 +43,24 @@ pub(crate) async fn whereabouts(key: HubKey, patience: Duration) -> Option<Vec<S
 }
 
 fn sightings() -> impl Stream<Item = Sighting> + Send {
-    system::sightings().unwrap_or_else(|error| {
+    let found = Phone::this().map_or_else(system::sightings, |phone| Ok((phone.looks_around)()));
+    found.unwrap_or_else(|error| {
         tracing::warn!(%error, "hubs on this network cannot be found");
         futures::stream::empty().boxed()
     })
 }
 
-#[cfg(not(windows))]
+/// A phone does not let a program look around on its own, so the app says what its system has found, see [`Phone`].
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod system {
+    use futures::stream::BoxStream;
+
+    pub fn sightings() -> Result<BoxStream<'static, super::Sighting>, &'static str> {
+        Err("the app has not said how to look around")
+    }
+}
+
+#[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
 mod system {
     use futures::{StreamExt, stream::BoxStream};
     use hub_protocol::{NEARBY, NEARBY_KEY};

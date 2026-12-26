@@ -15,6 +15,7 @@ use hub_app::{Account, online};
 use hub_client::protocol::ai::computers::{Ask, FileThere};
 use hub_local::{CodeEditor, code_editor};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, StyledText, open_beside};
+use hub_views::conversation::Step;
 use uuid::Uuid;
 
 use crate::{
@@ -23,7 +24,6 @@ use crate::{
     code::{Code, Given},
     hands, json,
     model_input::Of,
-    talk::Step,
     workplace::Workplace,
 };
 

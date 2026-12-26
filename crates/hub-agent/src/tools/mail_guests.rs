@@ -150,7 +150,7 @@ impl Job for InviteGuests {
         // Nothing in a title or a name can look like another line.
         let lines: Vec<_> = lines.iter().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
         let details = format!("{}\n\n{}", lines.join("\n"), input.note.trim());
-        Ok(Some(Request { question, details, keys: vec![], can_always: false, always: None }))
+        Ok(Some(Request { question, details, ..Request::default() }))
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {

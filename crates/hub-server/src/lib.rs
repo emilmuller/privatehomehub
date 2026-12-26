@@ -10,6 +10,7 @@ mod away;
 mod circles;
 mod config;
 mod control;
+mod data;
 mod databases;
 mod diary;
 mod emergency;
@@ -33,6 +34,7 @@ mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
+mod wiki_data;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -46,7 +48,7 @@ use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_calendar::{Calendars, Viewer};
-use hub_changes::History;
+use hub_changes::{Deleted, History};
 use hub_chat_ai::ChatAi;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
@@ -58,6 +60,7 @@ use hub_home::{Asking, Entry, Journal, PrivateHome, PrivateHomes};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_mail::Mail;
 use hub_messages::Messages;
@@ -86,7 +89,9 @@ use uuid::Uuid;
 
 pub use config::Config;
 pub use control::stop;
-pub use install::{Installed, install, stop_kept};
+#[cfg(windows)]
+pub use install::wake;
+pub use install::{Installed, Wishes, ensure_administrator, install, stop_kept, uninstall};
 pub use program::{LOG, program};
 pub use restore::restore_here;
 pub use run::{End, run};
@@ -185,7 +190,9 @@ impl Hub {
             setup_link_file: data.join(SETUP_LINK_FILE),
         });
         let setup_link = prepare_setup(&databases, &about).await?;
-        tokio::fs::write(data.join(KEY_FILE), about.key.to_string()).await?;
+        let key = about.key.to_string();
+        tokio::fs::write(data.join(KEY_FILE), &key).await?;
+        hub_service::tell_all(KEY_FILE, &key)?;
 
         let era = hub_backup::era(&data)?;
         let store = hub_backup::open_store(&data).await?;
@@ -254,12 +261,14 @@ impl Hub {
             !config.allow_local_web,
         )
         .await?;
+        let libraries = Libraries::open(databases.libraries.clone(), data.join("libraries")).await?;
         let screens = Screens::new(
             databases.home.clone(),
             databases.private_homes.clone(),
             plugins.clone(),
             homes.clone(),
             live.clone(),
+            libraries.clone(),
         );
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
@@ -283,6 +292,7 @@ impl Hub {
         hub_wiki::add_to(&index, &wikis);
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
+        let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
@@ -320,8 +330,10 @@ impl Hub {
             plugins: plugins.clone(),
             homes: homes.clone(),
             screens: screens.clone(),
+            libraries,
             index: index.clone(),
             wikis: wikis.clone(),
+            to_dos: to_dos.clone(),
             notices: notices.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
@@ -388,10 +400,10 @@ impl Hub {
             databases.private_homes.clone(),
             files.clone(),
             calendars.clone(),
+            to_dos.clone(),
             letter_reader(agents.clone()),
         );
         let facts = Facts::new(databases.home.clone(), databases.private_homes.clone());
-        let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         let mail = Mail::new(hub_mail::Setup {
             era,
             databases: databases.accounts.clone(),
@@ -418,6 +430,7 @@ impl Hub {
             pretend: config.mail_service.clone(),
         })?;
         wikis.add_topics(Arc::new(mail.clone()));
+        wikis.show_data(Arc::new(wiki_data::OnPages(screens.clone())));
         let posts = Posts::open(hub_posts::Setup {
             pool: databases.posts.clone(),
             home: databases.home.clone(),
@@ -493,6 +506,7 @@ impl Hub {
         notices.add(papers.clone());
         notices.add(mail.clone());
         notices.add(contacts.clone());
+        notices.add(wikis.clone());
         notices.add(plugins.clone());
         notices.add(weather.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
@@ -562,7 +576,6 @@ impl Hub {
         fronts.add(screens.clone());
         fronts.add(files.clone());
         fronts.add(posts.clone());
-        fronts.add(for_home::Earth);
         fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
@@ -602,13 +615,19 @@ impl Hub {
             history: History::new(
                 databases.home.clone(),
                 databases.private_homes.clone(),
-                vec![Arc::new(agents.clone())],
+                vec![
+                    Arc::new(agents.clone()),
+                    Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
+                    Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
+                ],
             ),
             screens: screens.clone(),
             agents: agents.clone(),
             messages: messages.clone(),
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
+            to_dos: to_dos.clone(),
             mail: mail.clone(),
             posts: posts.clone(),
             notices,

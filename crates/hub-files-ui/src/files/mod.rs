@@ -9,7 +9,6 @@ mod grid;
 pub mod habits;
 mod items;
 mod keys;
-mod order;
 mod pages;
 mod places;
 mod preview;
@@ -29,17 +28,22 @@ use gpui_kit::{
     Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, InTab, Loaded, Section, Taker, Thing, failure, keep_in, on_change, online, open, open_tab,
-    open_window, show, show_and, soon, words,
+    Account, DraggedFiles, InTab, Loaded, Section, Taker, TasksOf, Thing, failure, keep_in, on_change, online, open,
+    open_tab, open_window, show, show_and, soon, words,
 };
 use hub_client::{
     Error, Session,
-    protocol::{Audience, File, FileKind, WallPhoto, Within},
+    protocol::{
+        Audience, File, FileKind, WallPhoto, Within,
+        notices::{self, ThingKind},
+        to_dos::Source,
+    },
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Tone, is_text, list_room,
     on_page, page_width, side_width, smooth, wide, with_list,
 };
+use hub_views::file_order::{self, Column};
 use uuid::Uuid;
 
 use crate::{
@@ -142,7 +146,7 @@ pub struct Explorer {
     /// How many are next to each other, for the arrow keys.
     columns: usize,
     /// What the list says about each file, after its name.
-    with_columns: Option<Vec<order::Column>>,
+    with_columns: Option<Vec<Column>>,
     chosen: Chosen,
     /// Things to choose as soon as they are here.
     expected: Vec<Uuid>,
@@ -161,6 +165,8 @@ pub struct Explorer {
     /// What is in the document that is shown at the side, and whether all of it is shown.
     enclosed: Option<(Uuid, Arc<Vec<File>>)>,
     all_enclosed: bool,
+    /// What people have to do because of the file that is shown at the side.
+    tasks: Option<Entity<TasksOf>>,
     viewer: Option<Entity<Viewer>>,
     /// The file that is shown large above the others.
     preview: Option<Preview>,
@@ -232,6 +238,7 @@ impl Explorer {
             lines: None,
             enclosed: None,
             all_enclosed: false,
+            tasks: None,
             viewer: None,
             preview: None,
             search,
@@ -316,7 +323,7 @@ impl Explorer {
     fn show(&mut self, mut files: Vec<File>, cx: &mut Context<Self>) {
         let look = self.habits.read(cx).look(&self.here);
         if let Some(by) = look.by {
-            order::sort(&mut files, by, look.down);
+            file_order::sort(&mut files, by, look.down);
         }
         self.chosen.keep(files.iter().map(|file| file.id));
         let expected = |id: &Uuid| files.iter().any(|file| file.id == *id);
@@ -602,6 +609,22 @@ fn open_by_id(file: Uuid, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// A file as a task knows it that is about it.
+pub fn source_of(file: Uuid, title: impl Into<String>, audience: Audience) -> Source {
+    Source { thing: about(file), title: title.into(), audience }
+}
+
+/// The same for one of the photos, which have no names that people know.
+pub fn source_of_photo(photo: &WallPhoto) -> Source {
+    let what = if photo.video { "Video" } else { "Photo" };
+    let day = photo.taken_at.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%-d %B %Y");
+    source_of(photo.id, format!("{what} from {day}"), photo.space)
+}
+
+pub fn about(file: Uuid) -> notices::Thing {
+    notices::Thing::new(ThingKind::File, file)
 }
 
 /// Opens a file from anywhere in the app.
