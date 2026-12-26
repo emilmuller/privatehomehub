@@ -13,8 +13,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Button, Kind, Scrolls, Style, StyledText, cancel, choose::menu_layer, frame::drag_area, glide::glides,
-    ground::ground, smooth::take_to_come, style::Follows, style::wide, window::close_button, window_glass::window_line,
-    window_options,
+    ground::ground, smooth::take_to_come, style::Follows, style::wide, window::close_button, window_options,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -313,7 +312,6 @@ impl Render for DialogWindow {
             .child(whole)
             .children(menu_layer(window, cx))
             .child(glides())
-            .child(window_line())
     }
 }
 
