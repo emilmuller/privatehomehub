@@ -6,10 +6,11 @@
 //!   where people write.
 //! - `page` is what a window shows: a chat, the page of a project (`project`, with `details` beside it), or the one where
 //!   something new begins (`start`). `list` stands beside it.
-//! - `jobs` is the page of what the AI does by itself. [`tasks`] is what people have asked for there, and also stands in
-//!   other sections. [`handling`] is what it does by itself when something comes in there. [`levels`] is how much it does
-//!   by itself anywhere, and `autonomy` the page where people see all of that together. `news` is what it says without
-//!   being asked, and `mind` what it knows and may do.
+//! - `jobs` is the page of the scheduled tasks. [`tasks`] are the tasks themselves, which also stand in other sections.
+//!   [`handling`] is what the AI does by itself when something comes in there. [`levels`] is how much it does by itself
+//!   anywhere, and `autonomy` the page where people see all of that together. What it suggests is a notice like all
+//!   others, and what it did is in the activity. `news` is what it says without being asked, and `mind` what it knows
+//!   and may do.
 //! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
 //!   as a whole took.
 //! - `watch` is the assistant's browser on the hub while it is used.
@@ -45,7 +46,6 @@ pub mod handling;
 mod hands;
 mod helpers;
 mod how;
-mod ideas;
 mod jobs;
 mod json;
 pub mod levels;

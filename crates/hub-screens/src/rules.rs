@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use hub_home::{Entry, Home, Journal};
+use hub_home::{Entry, Home};
 use hub_live::{Changed, Live};
 use hub_protocol::Audience;
 use hub_vault::Vault;
@@ -211,8 +211,7 @@ impl Screens {
             let name = &rule.row.name;
             let title = ran.said.unwrap_or_else(|| format!("{name} changed its data"));
             let entry = Entry::hub(format!("rule:{}", rule.row.screen), title).because(rule.reason());
-            let journal = Journal::new(self.family.clone(), self.private.clone());
-            journal.write(rule.owner.map(|(owner, _)| owner), entry).await;
+            self.journal.write(rule.owner.map(|(owner, _)| owner), entry).await;
         }
         Ok(ran.has_changed)
     }

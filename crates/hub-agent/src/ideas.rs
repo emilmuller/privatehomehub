@@ -46,6 +46,10 @@ const IS_AT_IT: &str = "The assistant is working on it";
 /// So many of the latest suggestions have to be wanted before it offers to do such things without asking.
 const EARNED: (usize, usize) = (5, 6);
 
+/// What the notice about that is called, for somebody's own things and for what everyone shares.
+const MORE_FOR_THEM: &str = "more";
+const MORE_FOR_ALL: &str = "more-shared";
+
 const THEY_WANT_IT: &str = "They want it.";
 
 const GO_ON: &str = "\
@@ -444,7 +448,11 @@ fn has_earned_more(account: &Account, latest: &[Row]) -> bool {
     let (wanted, of) = EARNED;
     let answered = latest.iter().filter(|row| !row.title.is_empty()).filter_map(Row::outcome);
     let is_welcome = |outcome: IdeaOutcome| outcome == IdeaOutcome::Wanted;
-    account.chosen_autonomy().level == Autonomy::Suggests
+    // The owner's limit is for what people have for themselves.
+    let is_allowed =
+        matches!(account.works_for, WorksFor::Home) || account.hub.settings.household().most >= Autonomy::HelpsOut;
+    is_allowed
+        && account.chosen_autonomy().level == Autonomy::Suggests
         && answered.take(of).filter(|one| is_welcome(*one)).count() >= wanted
 }
 
@@ -564,6 +572,32 @@ impl Latest {
             None => Ok(self.keeper().await),
         }
     }
+
+    /// Whether they decide for everyone at home.
+    async fn is_in_charge(&self, asked: &Asked) -> Result<bool, String> {
+        let Some(inner) = self.0.upgrade() else { return Ok(false) };
+        let everybody = (inner.shared.people)().await.map_err(|error| error.to_string())?;
+        let role = everybody.iter().find(|one| one.person.id == asked.person).and_then(|one| one.account.as_ref());
+        Ok(role.is_some_and(|account| account.role.is_in_charge()))
+    }
+
+    /// Chooses how much it does without being asked, as the settings do. Returns what it was.
+    async fn set_level(&self, asked: &Asked, is_shared: bool, level: Autonomy) -> Result<Autonomy, String> {
+        let account = account_of(&self.0, asked).await?.ok_or("This is no longer available")?;
+        if !is_shared {
+            let settings = account.chosen_autonomy();
+            let chosen = AutonomySettings { level, ..settings.clone() };
+            choose(&account, &chosen).await.map_err(|error| error.to_string())?;
+            return Ok(settings.level);
+        }
+        if !self.is_in_charge(asked).await? {
+            return Err("Only an administrator can change this".into());
+        }
+        let mut household = account.hub.settings.household();
+        let before = std::mem::replace(&mut household.shared.level, level);
+        choose_for_the_household(&account.hub, household)?;
+        Ok(before)
+    }
 }
 
 /// The first sentence, and the rest.
@@ -572,6 +606,26 @@ fn headline(words: &str) -> (String, String) {
     let (first, rest) = words.split_at(end);
     let first = shortened(first.trim().trim_end_matches('.'), 100);
     (first, rest.trim().to_owned())
+}
+
+/// Offers to do such things without asking.
+fn offer(is_shared: bool) -> Notice {
+    let whose = if is_shared { "Shared" } else { "Personal" };
+    let text = format!("You accepted most of the latest suggestions. “Allow” sets “{whose}” under Autonomy to ");
+    Notice {
+        id: if is_shared { MORE_FOR_ALL } else { MORE_FOR_THEM }.into(),
+        kind: "autonomy".into(),
+        icon: "✨".into(),
+        title: "Make changes like these without asking?".into(),
+        text: format!("{text}“{}”.", Autonomy::HelpsOut.name()),
+        weight: Weight::Note,
+        at: None,
+        people: vec![],
+        private: false,
+        about: None,
+        opens: None,
+        presses: vec![Press { label: "Allow".into(), does: Does::Touch(json!({ "level": Autonomy::HelpsOut })) }],
+    }
 }
 
 fn notice(row: Row, is_shared: bool, now: Timestamp) -> Option<Notice> {
@@ -624,23 +678,36 @@ impl Lookout for Latest {
 
     fn look<'a>(&'a self, asked: &'a Asked) -> Noticed<'a, Vec<Notice>> {
         Box::pin(async {
-            let mut rows = Vec::new();
+            let (mut rows, mut offers) = (Vec::new(), Vec::new());
             if let Some(account) = account_of(&self.0, asked).await? {
                 let own = list(&account.books).await.map_err(|error| error.to_string())?;
+                if has_earned_more(&account, &own) {
+                    offers.push(offer(false));
+                }
                 rows.extend(own.into_iter().map(|row| (row, false)));
             }
             if let Some(keeper) = self.keeper().await {
                 let shared = list(&keeper.books).await.map_err(|error| error.to_string())?;
+                if has_earned_more(&keeper, &shared) && self.is_in_charge(asked).await? {
+                    offers.push(offer(true));
+                }
                 let is_for_them = |row: &Row| row.who.is_empty() || row.who.contains(&asked.person);
                 rows.extend(shared.into_iter().filter(is_for_them).map(|row| (row, true)));
             }
-            Ok(rows.into_iter().filter_map(|(row, is_shared)| notice(row, is_shared, asked.now)).collect())
+            let all = rows.into_iter().filter_map(|(row, is_shared)| notice(row, is_shared, asked.now));
+            Ok(all.chain(offers).collect())
         })
     }
 
     fn press<'a>(&'a self, asked: &'a Asked, notice: &'a Notice, with: &'a Value) -> Noticed<'a, Pressed> {
         Box::pin(async move {
             let gone = || "This is no longer available".to_owned();
+            if [MORE_FOR_THEM, MORE_FOR_ALL].contains(&notice.id.as_str()) {
+                let before = self.set_level(asked, notice.id == MORE_FOR_ALL, Autonomy::HelpsOut).await?;
+                let said = format!("Autonomy is now “{}”", Autonomy::HelpsOut.name());
+                let back = json!({ "of": notice.id, "level": before });
+                return Ok(Pressed { said: Some(said), back: Some(back) });
+            }
             let id: Uuid = notice.id.parse().map_err(|_| gone())?;
             let account = self.whose(asked, id).await?.ok_or_else(gone)?;
             if with["undo"].is_string() {
@@ -656,8 +723,20 @@ impl Lookout for Latest {
         })
     }
 
+    fn take_back<'a>(&'a self, asked: &'a Asked, with: &'a Value) -> Noticed<'a, ()> {
+        Box::pin(async move {
+            let Ok(level) = serde_json::from_value(with["level"].clone()) else {
+                return Err("This can't be undone".to_owned());
+            };
+            self.set_level(asked, with["of"] == MORE_FOR_ALL, level).await.map(|_| ())
+        })
+    }
+
     fn reacted<'a>(&'a self, asked: &'a Asked, notice: &'a Notice, reaction: Reaction) -> Noticed<'a, ()> {
         Box::pin(async move {
+            if [MORE_FOR_THEM, MORE_FOR_ALL].contains(&notice.id.as_str()) {
+                return Ok(());
+            }
             // The question stays open for a day, in case they change their mind.
             let outcome = match reaction {
                 Reaction::WavedOff => Some(word(IdeaOutcome::NotWanted)),
