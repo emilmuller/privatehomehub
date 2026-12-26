@@ -4,19 +4,22 @@ mod common;
 
 use std::{collections::BTreeSet, path::Path, sync::Mutex};
 
-use common::{TestHub, family, people::Person};
+use common::{TestHub, database, family, owner, people::Person, refusal};
 use hub_client::{
+    Topic,
     messenger::{Attachment, ChatKind, Content, Text},
     protocol::{
-        Audience, NewFolder,
+        Audience, NewAlbum, NewFolder, NewPost, ProblemCode,
+        ai::{Content as Said, EntryBody},
         calendar::{EventDetails, EventStatus, When},
         contacts::{Contact, Way, Ways},
         wiki::SaveWikiPage,
     },
 };
 use hub_export::{Outcome, Part, Wanted, export};
-use hub_import::{Hints, look};
+use hub_import::{Choices, Hints, Import, look};
 use jiff::civil::date;
+use uuid::Uuid;
 
 /// Every file in a folder, by the way to it.
 fn files(folder: &Path) -> BTreeSet<String> {
@@ -32,6 +35,27 @@ fn files(folder: &Path) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
     add(folder, folder, &mut all);
     all
+}
+
+fn dentist(calendar: Uuid) -> EventDetails {
+    let day = date(2027, 5, 3);
+    EventDetails {
+        calendar,
+        title: "Dentist".into(),
+        when: When::Days { first: day, last: day },
+        repeat: None,
+        location: String::new(),
+        notes: String::new(),
+        color: None,
+        icon: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: vec![],
+        guests: None,
+        about: vec![],
+        meeting: None,
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -61,24 +85,7 @@ async fn people_take_their_things_along() {
     }
     anna.upload(&on_disk("secret.txt", "for nobody"), Audience::Private, None, |_| {}).await.unwrap();
     let personal = emil.calendars().await.unwrap().into_iter().find(|it| it.audience == Audience::Private).unwrap();
-    let day = date(2027, 5, 3);
-    let dentist = EventDetails {
-        calendar: personal.id,
-        title: "Dentist".into(),
-        when: When::Days { first: day, last: day },
-        repeat: None,
-        location: String::new(),
-        notes: String::new(),
-        color: None,
-        icon: None,
-        busy: true,
-        status: EventStatus::Confirmed,
-        reminders: vec![],
-        people: vec![],
-        guests: None,
-        about: vec![],
-        meeting: None,
-    };
+    let dentist = dentist(personal.id);
     emil.add_event(&dentist).await.unwrap();
     let plumber = Contact {
         name: "Plumber".into(),
@@ -142,8 +149,12 @@ async fn people_take_their_things_along() {
         "Wiki/Private/Money/Tax  2026.md",
         "Wiki/index.md",
     ];
-    assert_eq!(all, wanted.map(str::to_owned).into());
-    assert_eq!(outcome, Outcome { files: wanted.len(), left_out: vec![] });
+    let is_for_a_hub = |name: &&String| name.starts_with("Data/") || name.starts_with("For another hub/");
+    let (tables, rest): (BTreeSet<String>, BTreeSet<String>) = all.iter().cloned().partition(|name| is_for_a_hub(&name));
+    assert_eq!(rest, wanted.map(str::to_owned).into());
+    let exact = ["Data/Private.json", "Files.json", "Wiki.json"].map(|name| format!("For another hub/{name}"));
+    assert_eq!(tables, exact.into());
+    assert_eq!(outcome, Outcome { files: all.len(), left_out: vec![] });
     let heard = heard.into_inner().unwrap();
     let last = heard.last().unwrap();
     assert_eq!((last.part, last.done), (Part::Files, last.all));
@@ -170,12 +181,13 @@ async fn people_take_their_things_along() {
     assert_eq!(read("Messages/Anna/cat.jpg"), "a cat");
     assert!(read("Contacts/Private.vcf").contains("FN:Plumber\r\n"));
 
-    // Another hub understands the calendar and the chat, with who said what.
+    // Another hub understands the event, the contact and the chat, with who said what.
     let hints =
         Hints { names: vec!["Emil Müller".into()], today: jiff::ZonedDateTime::now().date(), month_first: false };
     let found = look(vec![mine.folder.clone()], &hints).things;
     assert_eq!(found.unreadable, []);
-    assert_eq!(found.calendars.iter().map(|it| (it.name.as_str(), it.events)).collect::<Vec<_>>(), [("Personal", 1)]);
+    let kinds = &found.data[0].kinds;
+    assert_eq!((found.data[0].name.as_str(), kinds["event"], kinds["contact"]), ("Private", 1, 1));
     let chat = &found.chats[0];
     assert_eq!((chat.title.as_str(), chat.is_group), ("Anna", false));
     let said: Vec<_> = chat
@@ -196,4 +208,188 @@ async fn people_take_their_things_along() {
     assert!(page.contains("\n[Trips](../../Everyone%20at%20home/Money/Trips.md) to Oslo, "), "{page}");
     drop((emil, anna));
     hub.running.stop().await.unwrap();
+}
+
+fn photo() -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 7]));
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    jpeg.into_inner()
+}
+
+async fn one<T>(database: &mut sqlx::PgConnection, query: &str) -> T
+where
+    T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin,
+{
+    let rows = sqlx::query_scalar(sqlx::AssertSqlSafe(query.to_owned())).fetch_all(database).await;
+    let mut rows: Vec<T> = rows.unwrap_or_else(|error| panic!("{query}: {error}"));
+    assert_eq!(rows.len(), 1, "{query}");
+    rows.pop().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn everything_comes_along_to_another_hub() {
+    let (old, new) = tokio::join!(TestHub::start(), TestHub::start());
+    let (emil, anna) = family(&old).await;
+    let folder = tempfile::tempdir().unwrap();
+    let on_disk = |name: &str, content: &[u8]| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    };
+    let (me, her) = (emil.me().await.unwrap(), anna.me().await.unwrap());
+
+    // Files, and a photo with everything that people say about one.
+    let new_folder =
+        NewFolder { space: Audience::Private, parent: None, name: "Taxes".into(), keep_out_of_photos: false };
+    let taxes = emil.create_folder(&new_folder).await.unwrap();
+    emil.upload(&on_disk("letter.txt", b"Dear Emil"), Audience::Private, Some(taxes.id), |_| {}).await.unwrap();
+    let lake = emil.upload(&on_disk("lake.jpg", &photo()), Audience::Private, None, |_| {}).await.unwrap();
+    let album = NewAlbum { space: Audience::Private, name: "Summer".into() };
+    emil.add_to_album(emil.create_album(&album).await.unwrap().id, lake.id).await.unwrap();
+    emil.add_comment(Topic::File(lake.id), "The first swim").await.unwrap();
+    emil.set_heart(Topic::File(lake.id), true).await.unwrap();
+
+    // What is in tables: some that every hub has, and one that the assistant made.
+    let personal = emil.calendars().await.unwrap().into_iter().find(|it| it.audience == Audience::Private).unwrap();
+    let mut dentist = dentist(personal.id);
+    dentist.notes = "Bring the card".into();
+    emil.add_event(&dentist).await.unwrap();
+    let phones = vec![Way { label: "Work".into(), value: "+47 00 00 05 60".into() }];
+    let plumber = Contact { name: "Plumber".into(), ways: Ways { phones, ..Ways::default() }, ..Contact::new() };
+    emil.save_contact(&plumber).await.unwrap();
+    let mut private = database(&old, "private", me.user_id).await;
+    let shoes = Uuid::now_v7();
+    let made = format!(
+        "insert into to_dos (list, name, who)
+             select id, 'Call the bank', '{me}' from entities where kind = 'list' and name = 'Tasks';
+         insert into entities (id, kind, name) values ('{her}', 'person', 'Anna'), ('{shoes}', 'fact', 'Shoe size');
+         insert into people (id) values ('{her}');
+         insert into facts (id, about, value) values ('{shoes}', '{her}', '39');
+         create table plants (id int generated always as identity primary key, name text not null, photo uuid);
+         comment on table plants is 'What grows in the garden';
+         insert into plants (name, photo) values ('Rose', '{lake}');",
+        me = me.person.id,
+        her = her.person.id,
+        lake = lake.id,
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(made)).execute(&mut private).await.unwrap();
+    let milk = "insert into to_dos (list, name) select id, 'Milk' from entities where kind = 'list' and name = 'Shopping'";
+    sqlx::query(milk).execute(&mut old.home().await).await.unwrap();
+
+    // A chat with the assistant, written down the way the hub does it.
+    let (chat, asked) = (Uuid::now_v7(), Uuid::now_v7());
+    let made = format!(
+        "insert into conversations (id, title, head_id, project_id) values ('{chat}', 'My photos', '{asked}', null);
+         insert into entries (id, conversation_id, kind, body)
+             values ('{asked}', '{chat}', 'person', json_build_object('kind', 'person', 'note', '', 'content',
+                 json_build_array(json_build_object('type', 'text', 'text', 'Where was this?'),
+                                  json_build_object('type', 'file', 'id', '{lake}', 'name', 'lake.jpg'))))",
+        lake = lake.id,
+    );
+    let mut books = common::books(&old, me.user_id).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(made)).execute(&mut books).await.unwrap();
+
+    let page = SaveWikiPage {
+        of: Audience::Private,
+        id: None,
+        folder: "House".into(),
+        name: "Boiler".into(),
+        about: "How it works".into(),
+        always: false,
+        applies_to: None,
+        private: true,
+        text: "Turn the left valve first".into(),
+        version: 0,
+        shown: vec![],
+        sources: vec![],
+    };
+    emil.save_wiki_page(&page).await.unwrap();
+    let swim = NewPost { text: "What a day".into(), photos: vec![lake.id], ..NewPost::default() };
+    let swim = emil.write_post(&swim).await.unwrap();
+    anna.add_comment(Topic::Post(swim.id), "Lovely").await.unwrap();
+
+    let wanted = Wanted { folder: folder.path().join("out"), shared: true };
+    let outcome = export(&emil, &[], &wanted, |_| {}).await.unwrap();
+    assert_eq!(outcome.left_out, Vec::<String>::new());
+    let all = files(&wanted.folder);
+    let read = |name: &str| std::fs::read_to_string(wanted.folder.join(name)).unwrap_or_else(|_| panic!("{name}: {all:?}"));
+    let to_dos = read("Data/Private/To dos.csv");
+    assert!(to_dos.contains("Tasks,Call the bank,Emil Müller,"), "{to_dos}");
+    let facts = read("Data/Private/Facts.csv");
+    assert!(facts.ends_with("Name,About,Value,Category\r\nShoe size,Anna,39,\r\n"), "{facts}");
+    assert_eq!(read("Data/Private/Plants.csv"), "\u{feff}Name,Photo\r\nRose,lake.jpg\r\n");
+    let photos = read("Data/Photos.csv");
+    assert!(photos.contains(",Summer,,Emil Müller,Emil Müller: The first swim\r\n"), "{photos}");
+    let post = all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("What a day.md")).unwrap();
+    let post = read(post);
+    assert!(post.contains("\nWhat a day\n") && post.contains("lake.jpg)") && post.contains("\nLovely\n"), "{post}");
+
+    // Somebody else set up the other hub, and in it Emil goes by the same name.
+    let there = owner(&new).await;
+    let hints =
+        Hints { names: vec!["Emil Müller".into()], today: jiff::ZonedDateTime::now().date(), month_first: false };
+    let bring = async |choices: &Choices| {
+        let found = look(vec![wanted.folder.clone()], &hints);
+        assert_eq!((found.things.unreadable.len(), found.things.left_out.len()), (0, 0));
+        assert!(found.things.calendars.is_empty(), "they are in the tables");
+        let import = Import::new(there.clone(), found, choices.clone(), &folder.path().join("import")).unwrap();
+        import.run().await.unwrap()
+    };
+    let choices = Choices { with_posts: true, ..Choices::default() };
+    let outcome = bring(&choices).await;
+    assert_eq!(outcome.failed, []);
+    assert_eq!((outcome.photos, outcome.files, outcome.pages, outcome.posts, outcome.assistant), (1, 1, 1, 1, 1));
+    assert!(outcome.entries > 0);
+
+    let me = there.me().await.unwrap();
+    let mut private = database(&new, "private", me.user_id).await;
+    let lists = "select string_agg(e.name || ': ' || t.name, ', ' order by e.name) from to_dos t join entities e on e.id = t.list";
+    assert_eq!(one::<String>(&mut private, lists).await, "Shopping: Milk, Tasks: Call the bank");
+    let tasks = "select count(*) from entities where kind = 'list' and name = 'Tasks'";
+    assert_eq!(one::<i64>(&mut private, tasks).await, 1, "there was one with this name already");
+    let who = "select who from to_dos where name = 'Call the bank'";
+    assert_eq!(one::<Uuid>(&mut private, who).await, me.person.id);
+    let about = "select e.kind || ' ' || e.name || ' ' || f.value from facts f join entities e on e.id = f.about";
+    assert_eq!(one::<String>(&mut private, about).await, "contact Anna 39");
+    let event = "select c.name || ': ' || e.name || ', ' || v.notes from events v join entities e on e.id = v.id
+        join entities c on c.id = v.calendar_id";
+    assert_eq!(one::<String>(&mut private, event).await, "Personal: Dentist, Bring the card");
+    let contacts = there.contacts().await.unwrap().contacts;
+    let mut names: Vec<_> = contacts.iter().map(|contact| contact.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Anna", "Plumber"]);
+
+    let tree = there.tree(None).await.unwrap().items;
+    let letter = tree.iter().find(|item| item.name == "letter.txt").unwrap();
+    assert_eq!(tree.iter().find(|item| Some(item.id) == letter.parent).unwrap().name, "Taxes");
+    let lake = tree.iter().find(|item| item.name == "lake.jpg").unwrap();
+    assert_eq!(one::<Uuid>(&mut private, "select photo from plants where name = 'Rose'").await, lake.id);
+    let details = there.details(lake.id).await.unwrap();
+    assert_eq!((details.albums.len(), details.talk.hearts.len()), (1, 1));
+    assert_eq!(details.talk.comments[0].text, "The first swim");
+    let pages = there.wiki().await.unwrap();
+    assert!(pages.iter().any(|page| page.folder == "House" && page.name == "Boiler" && page.of == Audience::Private));
+    let posts = there.all_posts().await.unwrap();
+    assert_eq!((posts.len(), posts[0].text.as_str(), posts[0].at), (1, "What a day", swim.at));
+    assert_eq!(posts[0].photos[0].id, lake.id);
+
+    let asked = there.ai().conversation(chat).await.unwrap().entries.remove(0).body;
+    let EntryBody::Person { content } = asked else { panic!("{asked:?}") };
+    assert!(matches!(&content[1], Said::File { id, .. } if *id == lake.id), "{content:?}");
+
+    // Once more, and there is nothing new. Whoever wants it can share what others saw in the other home.
+    let again = bring(&choices).await;
+    assert_eq!((again.entries, again.pages, again.assistant, again.failed.len()), (0, 0, 0, 0), "{again:?}");
+    assert_eq!(there.all_posts().await.unwrap().len(), 1);
+    let shared = Choices { shared_data: ["Everyone at home".to_owned()].into(), ..Choices::default() };
+    bring(&shared).await;
+    let milk = "select e.name from to_dos t join entities e on e.id = t.list where t.name = 'Milk'";
+    assert_eq!(one::<String>(&mut new.home().await, milk).await, "Shopping");
+
+    // Nobody gets at what belongs to others.
+    let circle = Audience::Circle(Uuid::now_v7());
+    assert_eq!(refusal(there.take_data(circle).await.unwrap_err()), ProblemCode::NotFound);
+    let (old, new) = tokio::join!(old.running.stop(), new.running.stop());
+    old.and(new).unwrap();
 }

@@ -75,6 +75,8 @@ pub struct Things {
     /// With those around them first.
     pub folders: Vec<Folder>,
     pub wiki: Vec<Several>,
+    /// Chats with the assistant, one in each file.
+    pub assistant: Vec<Id>,
     /// Those that the person wrote.
     pub posts: Vec<Several>,
     /// Photos that were in the trash there. They stay behind.
@@ -96,6 +98,7 @@ impl Things {
             && self.data.is_empty()
             && self.files.is_empty()
             && self.wiki.is_empty()
+            && self.assistant.is_empty()
             && self.posts.is_empty()
     }
 

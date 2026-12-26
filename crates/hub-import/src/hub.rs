@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use hub_client::protocol::{
     Audience, Post,
-    data::{DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, POSTS, WIKI},
+    data::{ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, POSTS, WIKI},
     wiki::WikiPage,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -113,6 +113,10 @@ fn read(bundle: &Bundle, (container, top): &(String, String), taken: &mut Taken,
         let name = path[data.len()..].trim_end_matches(".json").to_owned();
         things.data.push(Data { name, audience: copy.audience, kinds: kinds(&copy), file: *id });
     }
+    let chats = format!("{FOR_ANOTHER_HUB}/{ASSISTANT}/");
+    let mut chats: Vec<_> = ids.iter().filter(|(path, _)| path.starts_with(&chats)).collect();
+    chats.sort();
+    things.assistant.extend(chats.into_iter().map(|(_, id)| *id));
     if let Some(id) = exact(WIKI)
         && let Some(pages) = parsed::<Vec<WikiPage>>(bundle, id, things)
     {

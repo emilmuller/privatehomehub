@@ -124,7 +124,7 @@ pub struct Extras {
 
 impl Body {
     /// What search looks at.
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         match self {
             Self::Person { content, .. } => text_of(content),
             Self::Ai { reply, .. } => said(reply),
@@ -535,6 +535,24 @@ impl Books {
         Ok(rows.into_iter().map(Talk::from).collect())
     }
 
+    /// All that somebody may want to keep, the oldest first: not what the assistant does for itself, and not each time
+    /// that a task did its work.
+    pub async fn all_talks(&self) -> Result<Vec<Talk>> {
+        let query = format!(
+            "{TALKS} where c.parent_id is null and c.kind in ('chat', 'task', 'idea') and c.head_id is not null
+             order by c.created_at, c.id"
+        );
+        let rows: Vec<TalkRow> = sqlx::query_as(AssertSqlSafe(query)).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(Talk::from).collect())
+    }
+
+    /// The helpers that were asked in a conversation, the oldest first.
+    pub async fn helpers_of(&self, id: Uuid) -> Result<Vec<Talk>> {
+        let query = format!("{TALKS} where c.parent_id = $1 and c.kind = 'helper' order by c.created_at, c.id");
+        let rows: Vec<TalkRow> = sqlx::query_as(AssertSqlSafe(query)).bind(id).fetch_all(&self.pool).await?;
+        Ok(rows.into_iter().map(Talk::from).collect())
+    }
+
     pub async fn talk(&self, id: Uuid) -> Result<Option<Talk>> {
         talk(&self.pool, id).await
     }
@@ -643,23 +661,9 @@ impl Books {
     ) -> Result<Vec<Entry>> {
         let mut entries = Vec::new();
         for body in bodies {
-            let kind = serde_json::to_value(&body).ok().and_then(|value| Some(value["kind"].as_str()?.to_owned()));
-            // PostgreSQL cannot store this character, and binary files and broken web pages contain it.
-            let text = body.text().replace('\0', "");
-            let json = serde_json::to_string(&body).map_err(|e| sqlx::Error::Encode(e.into()))?.replace("\\u0000", "");
-            let (id, at): (Uuid, SqlTimestamp) = sqlx::query_as(
-                "insert into entries (conversation_id, parent_id, kind, body, text) values ($1, $2, $3, $4::json, $5)
-                 returning id, created_at",
-            )
-            .bind(talk)
-            .bind(parent)
-            .bind(kind.unwrap_or_default())
-            .bind(json)
-            .bind(text)
-            .fetch_one(&mut *connection)
-            .await?;
+            let (id, at) = Self::write_down(connection, talk, parent, &body, None).await?;
             parent = Some(id);
-            entries.push(Entry { id, created_at: at.to_jiff(), body });
+            entries.push(Entry { id, created_at: at, body });
         }
         sqlx::query("update conversations set head_id = $2, updated_at = now() where id = $1")
             .bind(talk)
@@ -667,6 +671,34 @@ impl Books {
             .execute(connection)
             .await?;
         Ok(entries)
+    }
+
+    /// Adds one entry after `parent`. `known` is its id and its time, if it is older than this hub.
+    pub async fn write_down(
+        connection: &mut PgConnection,
+        talk: Uuid,
+        parent: Option<Uuid>,
+        body: &Body,
+        known: Option<(Uuid, Timestamp)>,
+    ) -> Result<(Uuid, Timestamp)> {
+        let kind = serde_json::to_value(body).ok().and_then(|value| Some(value["kind"].as_str()?.to_owned()));
+        // PostgreSQL cannot store this character, and binary files and broken web pages contain it.
+        let text = body.text().replace('\0', "");
+        let json = serde_json::to_string(body).map_err(|e| sqlx::Error::Encode(e.into()))?.replace("\\u0000", "");
+        let (id, at): (Uuid, SqlTimestamp) = sqlx::query_as(
+            "insert into entries (conversation_id, parent_id, kind, body, text, id, created_at)
+             values ($1, $2, $3, $4::json, $5, coalesce($6, uuidv7()), coalesce($7, now())) returning id, created_at",
+        )
+        .bind(talk)
+        .bind(parent)
+        .bind(kind.unwrap_or_default())
+        .bind(json)
+        .bind(text)
+        .bind(known.map(|(id, _)| id))
+        .bind(known.map(|(_, at)| at.to_sqlx()))
+        .fetch_one(connection)
+        .await?;
+        Ok((id, at.to_jiff()))
     }
 
     /// The input of a call that is part of a conversation, and what came with its result.

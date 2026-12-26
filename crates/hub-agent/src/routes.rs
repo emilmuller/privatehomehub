@@ -26,6 +26,7 @@ use hub_protocol::{
         computer::{ComputerNews, RunningCommand},
         computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
     },
+    data::{ChatCopy, DATA_FORMAT},
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens,
 };
@@ -45,7 +46,7 @@ use crate::{
     computers::NotDone,
     context,
     finds::CONVERSATIONS,
-    hidden, ideas, mcp,
+    hidden, ideas, mcp, moving,
     own::Own,
     projects::ProjectError,
     secrecy::Secrecy,
@@ -59,6 +60,9 @@ type Sent<T> = Result<Json<T>, JsonRejection>;
 
 /// Photos in messages make requests large.
 const LARGEST_MESSAGE: usize = 24 * 1024 * 1024;
+
+/// A chat from another hub comes with all the pictures in it.
+const LARGEST_CHAT: usize = 512 * 1024 * 1024;
 
 /// What the routes work with.
 #[derive(Clone, FromRef)]
@@ -83,6 +87,8 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
+        .route("/conversations/all", get(all_conversations))
+        .route("/conversations/{id}/copy", get(copy_conversation))
         .route("/conversations/{id}/requests", get(model_requests))
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
@@ -140,7 +146,10 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/computer/calls/{id}", post(computer_result))
         .route("/computer/asked/{id}", post(computer_told))
         .layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
-    Router::new().nest("/ai", routes.merge(messages)).with_state(RouterState { gate, agents })
+    let chats = Router::new()
+        .route("/conversations/bring", post(bring_conversation))
+        .layer(DefaultBodyLimit::max(LARGEST_CHAT));
+    Router::new().nest("/ai", routes.merge(messages).merge(chats)).with_state(RouterState { gate, agents })
 }
 
 /// For AI apps from elsewhere.
@@ -398,6 +407,37 @@ fn tell_all<T: Serialize>(gate: &Gate, mine: &Mine, events: impl futures::Stream
 
 async fn conversations(mine: Mine) -> Reply<Vec<Conversation>> {
     Ok(Json(mine.account.books.talks().await?.into_iter().map(|talk| talk.shown).collect()))
+}
+
+/// For whoever wants to have a copy of them.
+async fn all_conversations(mine: Mine) -> Reply<Vec<Conversation>> {
+    Ok(Json(mine.account.books.all_talks().await?.into_iter().map(|talk| talk.shown).collect()))
+}
+
+async fn copy_conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ChatCopy> {
+    Ok(Json(moving::take(&mine.account.books, id).await?.ok_or_else(ApiError::not_found)?))
+}
+
+/// A chat from another hub. Says whether it is new here.
+async fn bring_conversation(mine: Mine, copy: Sent<ChatCopy>) -> Reply<bool> {
+    let copy = copy?.0;
+    if copy.format > DATA_FORMAT {
+        return Err(ApiError::bad_request("This export is from a newer version. Update this hub and try again"));
+    }
+    let account = &mine.account;
+    let project = match copy.project {
+        Some(id) => account.project(id).await.ok().map(|project| project.id),
+        None => None,
+    };
+    let is_new = moving::bring(&account.books, &copy, project).await.map_err(|error| {
+        tracing::warn!("A chat from another hub cannot be read: {error:#}");
+        ApiError::bad_request("This chat is damaged or from a newer version")
+    })?;
+    if is_new {
+        account.changed(CONVERSATIONS, copy.id);
+        account.show(mine.talk(copy.id).await?.shown);
+    }
+    Ok(Json(is_new))
 }
 
 async fn start(mine: Mine, new: Sent<NewConversation>) -> Reply<Conversation> {

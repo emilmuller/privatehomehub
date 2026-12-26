@@ -27,7 +27,7 @@ use std::{path::PathBuf, sync::Arc};
 use hub_client::{
     Error, Session,
     messenger::ChatView,
-    protocol::data::{FILES, FOR_ANOTHER_HUB, WIKI},
+    protocol::data::{ASSISTANT, FILES, FOR_ANOTHER_HUB, WIKI},
 };
 
 use names::Names;
@@ -92,10 +92,11 @@ pub async fn export(
     let wiki = wanted.folder.join(tops.folder("Wiki"));
     let notes = export.memos(&wiki).await?;
     let pages = export.wiki(&wiki, &notes).await?;
-    export.assistant(&wanted.folder.join(tops.folder("Assistant"))).await?;
+    let assistant = tops.folder(ASSISTANT);
     export.messages(chats, &wanted.folder.join(tops.folder("Messages"))).await?;
     let (data, posts) = (tops.folder("Data"), tops.folder("Posts"));
     let exact = wanted.folder.join(tops.folder(FOR_ANOTHER_HUB));
+    export.assistant(&wanted.folder.join(assistant), &exact.join(ASSISTANT)).await?;
     if !pages.is_empty() {
         export.write(exact.join(WIKI), json(&pages)?).await?;
     }

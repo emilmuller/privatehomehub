@@ -68,8 +68,9 @@ impl Page {
             .child(Card::new().flush().children(rows))
             .child(Card::new().flush().child(everyone))
             .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(
-                "Email stays with your email provider. The files aren't encrypted, so save them somewhere safe. You \
-                 can import the photos, calendars, contacts and messages into another hub.",
+                "You can import the export into another hub. Not included yet: scheduled tasks, skills, connected \
+                 accounts and settings. Email stays with your email provider. The files aren't encrypted, so save \
+                 them somewhere safe.",
             ))
             .child(div().flex().child(save))
             .into_any_element()

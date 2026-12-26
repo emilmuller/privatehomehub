@@ -1494,6 +1494,51 @@ async fn a_first_message_is_small() {
     hub.running.stop().await.unwrap();
 }
 
+/// A chat that somebody takes to another hub is the same there, and goes on.
+#[tokio::test]
+async fn a_chat_goes_on_in_another_hub() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match () {
+        () if seen.last_is_result() => say("It is 1"),
+        () if seen.last().contains("How much is it?") => call("query", json!({ "database": "home", "sql": "select 1 as one" })),
+        () => say("Still 1"),
+    });
+    let model = model.await;
+    let ai = emil.ai();
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "How much is it?").await.unwrap();
+    let before = until_idle(&ai, chat).await;
+    let copy = ai.copy_conversation(chat).await.unwrap();
+    assert_eq!(ai.all_conversations().await.unwrap().len(), 1);
+    assert!(!ai.bring_conversation(&copy).await.unwrap(), "it is here");
+
+    // Nobody else gets one, and in the books of somebody else it is a chat like any other.
+    assert_eq!(refusal(anna.ai().copy_conversation(chat).await.unwrap_err()), ProblemCode::NotFound);
+    let hers = anna.ai();
+    assert!(hers.bring_conversation(&copy).await.unwrap());
+    assert!(!hers.bring_conversation(&copy).await.unwrap(), "once is enough");
+    let there = hers.conversation(chat).await.unwrap();
+    assert_eq!(there.conversation.title, before.conversation.title);
+    assert_eq!(there.conversation.updated_at, before.conversation.updated_at);
+    let ids = |details: &ConversationDetails| {
+        details.entries.iter().map(|entry| (entry.id, entry.created_at)).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&there), ids(&before));
+    assert_eq!((answers(&there), results(&there)), (answers(&before), results(&before)));
+    let mut books = common::books(&hub, anna.me().await.unwrap().user_id).await;
+    assert!(is_private(&mut books, chat).await, "the hub does not know what is in it");
+
+    hers.say(chat, "And now?").await.unwrap();
+    let after = until_idle(&hers, chat).await;
+    assert_eq!(answers(&after).last().unwrap(), "Still 1");
+    let seen = Seen(model.seen.lock().unwrap().iter().rfind(|seen| !Seen((*seen).clone()).is_title()).unwrap().clone());
+    let all = seen.all();
+    assert!(all.contains("How much is it?") && all.contains("It is 1") && all.contains("And now?"), "{all}");
+    assert_eq!(said(&anna, "How much is it?").await.len(), 1);
+    hub.running.stop().await.unwrap();
+}
+
 /// Everybody writes what they want into the wiki, and nobody finds a word of what somebody else wants for themselves.
 #[tokio::test]
 async fn it_does_what_people_write_into_the_wiki() {

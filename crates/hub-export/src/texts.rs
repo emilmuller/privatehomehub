@@ -47,16 +47,16 @@ impl Export<'_> {
         Ok(spaces.filter(|(of, _)| *of != Audience::Home || self.wanted.shared).collect())
     }
 
-    /// What was said, without the steps in between.
-    pub async fn assistant(&mut self, to: &Path) -> Result<(), Error> {
-        let mut conversations = self.session.ai().conversations().await?;
-        // A helper reports to the conversation it works for.
-        conversations.retain(|conversation| conversation.parent.is_none());
+    /// What was said, without the steps in between. Another hub gets those, too, in the folder `exact`.
+    pub async fn assistant(&mut self, to: &Path, exact: &Path) -> Result<(), Error> {
+        let conversations = self.session.ai().all_conversations().await?;
         let name = self.session.assistant().await?.name;
         let mut names = Names::default();
         for (done, conversation) in conversations.iter().enumerate() {
             self.tell(Part::Assistant, done, conversations.len());
             self.conversation(to, conversation, &name, &mut names).await?;
+            let copy = self.session.ai().copy_conversation(conversation.id).await?;
+            self.write(exact.join(format!("{}.json", conversation.id)), crate::json(&copy)?).await?;
         }
         Ok(())
     }

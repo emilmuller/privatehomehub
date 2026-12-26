@@ -10,6 +10,7 @@ use hub_protocol::{
         SkillName, SkillVersion, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
     },
+    data::ChatCopy,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
 };
@@ -118,6 +119,21 @@ impl Ai {
     /// Newest first, with tasks and helpers.
     pub async fn conversations(&self) -> Result<Vec<Conversation>, Error> {
         self.get("/conversations").await
+    }
+
+    /// All that somebody may want to keep, the oldest first, without helpers.
+    pub async fn all_conversations(&self) -> Result<Vec<Conversation>, Error> {
+        self.get("/conversations/all").await
+    }
+
+    /// Everything in a chat, for another hub.
+    pub async fn copy_conversation(&self, id: Uuid) -> Result<ChatCopy, Error> {
+        self.get(&format!("/conversations/{id}/copy")).await
+    }
+
+    /// Whether the chat was new here.
+    pub async fn bring_conversation(&self, copy: &ChatCopy) -> Result<bool, Error> {
+        self.post("/conversations/bring", copy).await
     }
 
     pub async fn conversation(&self, id: Uuid) -> Result<ConversationDetails, Error> {

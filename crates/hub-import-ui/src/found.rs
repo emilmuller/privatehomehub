@@ -110,6 +110,7 @@ fn is_nothing(found: &Found, choices: &Choices) -> bool {
         && !things.data.iter().any(|data| !choices.without_data.contains(&data.name))
         && (choices.without_files || things.files.is_empty())
         && (choices.without_wiki || things.wiki.is_empty())
+        && (choices.without_assistant || things.assistant.is_empty())
         && (!choices.with_posts || things.posts.is_empty())
 }
 
@@ -214,6 +215,15 @@ fn from_a_hub(found: &Found, choices: &Choices, rows: &mut Rows) {
             words::many(pages, "page", "pages"),
             None,
             Some((!choices.without_wiki, Box::new(|choices, on| choices.without_wiki = !on))),
+        );
+    }
+    if !things.assistant.is_empty() {
+        rows.add(
+            Icon::Assistant,
+            words::many(things.assistant.len(), "chat with the assistant", "chats with the assistant"),
+            "You can continue them here",
+            None,
+            Some((!choices.without_assistant, Box::new(|choices, on| choices.without_assistant = !on))),
         );
     }
     let posts: usize = things.posts.iter().map(|posts| posts.count).sum();

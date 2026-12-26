@@ -30,6 +30,7 @@ mod journal;
 mod knowledge;
 mod mcp;
 mod minutes;
+mod moving;
 mod own;
 mod parcels;
 mod people;

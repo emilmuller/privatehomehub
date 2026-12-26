@@ -16,7 +16,7 @@ use hub_client::{
     messenger::Attachment,
     protocol::{
         Audience, Bytes, FileKind, History, NewFolder, NewPost, NewUpload, Post, TreeItem, UploadState,
-        data::DataCopy,
+        data::{ChatCopy, DataCopy},
         wiki::{SaveWikiPage, WikiPage},
     },
 };
@@ -65,6 +65,8 @@ pub struct Choices {
     pub shared_data: BTreeSet<String>,
     pub without_files: bool,
     pub without_wiki: bool,
+    /// Chats with the assistant.
+    pub without_assistant: bool,
     /// Everyone at home sees a post, so they only come along if somebody wants that.
     pub with_posts: bool,
 }
@@ -113,6 +115,8 @@ pub struct Outcome {
     pub entries: usize,
     /// Pages of the wiki that are new here.
     pub pages: usize,
+    /// Chats with the assistant that are new here.
+    pub assistant: usize,
     pub posts: usize,
     /// What did not work, and why. Everything else is here.
     pub failed: Vec<(String, String)>,
@@ -244,6 +248,12 @@ impl Import {
             for wiki in &self.found.things.wiki {
                 let brought = self.wiki(wiki).await;
                 self.note("Wiki", brought)?;
+            }
+        }
+        if !self.choices.without_assistant {
+            for chat in &self.found.things.assistant {
+                let brought = self.assistant(*chat).await;
+                self.note("Chat with the assistant", brought)?;
             }
         }
         if self.choices.with_posts {
@@ -608,6 +618,15 @@ impl Import {
                 self.tell(|progress| progress.outcome.pages += 1);
             }
         }
+        Ok(())
+    }
+
+    /// A chat with the assistant, which can go on here.
+    async fn assistant(&self, chat: Id) -> Result<(), Error> {
+        let copy: ChatCopy = serde_json::from_str(&self.of_a_hub(chat).await?).map_err(|_| Error::Protocol)?;
+        self.tell(|progress| progress.now.clone_from(&copy.title));
+        let is_new = patiently!(self, self.session.ai().bring_conversation(&copy).await)?;
+        self.tell(|progress| progress.outcome.assistant += usize::from(is_new));
         Ok(())
     }
 

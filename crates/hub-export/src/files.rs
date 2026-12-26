@@ -164,7 +164,7 @@ struct Names(HashMap<Uuid, String>);
 
 impl Names {
     async fn load(session: &Session) -> Result<Self, Error> {
-        let home = session.people().await?.into_iter().map(|person| (person.id, person.name));
+        let home = session.people().await?.into_iter().map(|one| (one.person.id, one.person.name));
         let contacts = session.contacts().await?.contacts.into_iter().map(|contact| (contact.id, contact.name));
         Ok(Self(contacts.chain(home).collect()))
     }

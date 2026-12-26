@@ -6,11 +6,12 @@
 //! An export has everything twice: in files that people and other programs can open, and once more in the folder
 //! [`FOR_ANOTHER_HUB`], where nothing gets lost. `hub-export` writes both, and `hub-import` reads the second.
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use uuid::Uuid;
 
-use crate::{Audience, History};
+use crate::{Audience, Bytes, History};
 
 /// Grows when a hub that only knows the ones before could not read a copy any more.
 pub const DATA_FORMAT: u32 = 1;
@@ -18,10 +19,11 @@ pub const DATA_FORMAT: u32 = 1;
 /// The folder in an export that only another hub reads.
 pub const FOR_ANOTHER_HUB: &str = "For another hub";
 
-/// What is in that folder: a [`DataCopy`] for each group of people in the folder [`DATA`], [`FilesCopy`], a list of
-/// [`WikiPage`](crate::wiki::WikiPage)s, and a list of
-/// [`Post`](crate::Post)s.
+/// What is in that folder: a [`DataCopy`] for each group of people in the folder [`DATA`], a [`ChatCopy`] for each chat
+/// with the assistant in the folder [`ASSISTANT`], [`FilesCopy`], a list of [`WikiPage`](crate::wiki::WikiPage)s, and a
+/// list of [`Post`](crate::Post)s.
 pub const DATA: &str = "Data";
+pub const ASSISTANT: &str = "Assistant";
 pub const FILES: &str = "Files.json";
 pub const WIKI: &str = "Wiki.json";
 pub const POSTS: &str = "Posts.json";
@@ -92,7 +94,48 @@ pub struct ColumnCopy {
     pub made: String,
 }
 
-/// What came of bringing a copy.
+/// A chat with the assistant as it is now. Earlier versions of it stay behind, and so do the instructions, which are
+/// those of the hub that it is in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatCopy {
+    pub format: u32,
+    /// Stays the same in another hub, which knows by it what it has already.
+    pub id: Uuid,
+    pub title: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Uuid>,
+    /// For a helper, the call that started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
+    /// The oldest first.
+    pub entries: Vec<EntryCopy>,
+    /// What was too large for the entries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<KeptCopy>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub helpers: Vec<ChatCopy>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntryCopy {
+    pub id: Uuid,
+    pub at: Timestamp,
+    /// The way the hub stores it.
+    pub body: Box<RawValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptCopy {
+    pub id: Uuid,
+    pub media_type: String,
+    pub content: Bytes,
+}
+
+/// What came of bringing a [`DataCopy`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BroughtData {
     /// Rows that are new here.

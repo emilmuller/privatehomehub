@@ -283,6 +283,7 @@ pub fn summary(outcome: &Outcome) -> String {
         (outcome.files, "other file", "other files"),
         (outcome.entries, "new entry in lists and other data", "new entries in lists and other data"),
         (outcome.pages, "new wiki page", "new wiki pages"),
+        (outcome.assistant, "chat with the assistant", "chats with the assistant"),
         (outcome.posts, "post", "posts"),
     ];
     let parts: Vec<_> = counts
