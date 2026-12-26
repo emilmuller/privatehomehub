@@ -2,13 +2,15 @@
 //! something is not shared any more. Only what is true belongs here, and `hub-server/tests/privacy.rs` tries it.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Part, Section, audiences, seen_by, seen_by_means, seen_by_picture};
-use hub_client::protocol::{Audience, PersonSummary, Role};
+use gpui_kit::{App, Context, Div, Entity, SharedString, Window, div, px};
+use hub_app::{Account, AiSeesRows, Loaded, Part, Section, audiences, seen_by, seen_by_means, seen_by_picture};
+use hub_client::protocol::{Audience, PersonSummary, Role, ai::AiSees};
 use hub_ui::{ActiveStyle, Card, Icon, StyledText, heading, page, row};
 
 const OWNER: &str = "What the owner can see";
 const OTHERS: &str = "Who else can get access";
+/// It has the same title in the app for photos.
+const PHOTOS: &str = "Let AI look at photos";
 const STOPS: &str = "When you stop sharing";
 
 pub const PRIVACY: Section = Section::new("privacy", "Privacy", Icon::Lock, |_, cx| cx.new(Privacy::new).into())
@@ -18,11 +20,14 @@ pub const PRIVACY: Section = Section::new("privacy", "Privacy", Icon::Lock, |_, 
         Part::of("Visible to", Icon::Lock),
         Part::of(OWNER, Icon::Eye),
         Part::of(OTHERS, Icon::Key),
+        Part::of(PHOTOS, Icon::Photos),
         Part::of(STOPS, Icon::Undo),
     ]);
 
 struct Privacy {
     people: Loaded<Vec<PersonSummary>>,
+    /// What the AI looks at without being asked.
+    photos: Entity<AiSeesRows>,
 }
 
 /// How much somebody can see.
@@ -45,7 +50,9 @@ impl Privacy {
             |this: &mut Self| &mut this.people,
             |session| async move { session.people().await },
         );
-        Self { people: Loaded::Loading }
+        let photos = cx.new(|cx| AiSeesRows::new(AiSees::Photos, cx));
+        cx.observe(&photos, |_, _, cx| cx.notify()).detach();
+        Self { people: Loaded::Loading, photos }
     }
 
     /// Everybody who can be chosen right now, with the sign that they have everywhere in the app.
@@ -211,8 +218,15 @@ impl Render for Privacy {
             self.signs(cx),
             cx,
         );
-        let body =
-            div().flex().flex_col().gap(px(28.)).children([signs, self.owner(cx), self.others(cx), self.stops(cx)]);
+        // Nothing without an AI.
+        let photos = self.photos.read(cx).about().map(|about| part(PHOTOS, about, self.photos.clone(), cx));
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(28.))
+            .children([signs, self.owner(cx), self.others(cx)])
+            .children(photos)
+            .child(self.stops(cx));
         page("privacy", "Privacy", "Who can see what you save.", body, cx)
     }
 }

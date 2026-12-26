@@ -227,7 +227,7 @@ impl Talks {
         let emil = Person::open(&emil.session, folder).await;
         let anna = Person::open(&anna.session, folder).await;
         let leo = Person::open(&leo.session, folder).await;
-        emil.knows(2).await;
+        emil.can_reach(&[anna.address, leo.address]).await;
         emil.sees("the assistant", |view| {
             view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
         })
@@ -286,9 +286,11 @@ struct Seen {
 
 /// What people ask for without changing anything, although it looks as if they did.
 fn questions(who: &Somebody) -> Vec<(&'static str, Value)> {
+    let today = Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap()).date();
+    let (from, to) = (today - 1.month(), today + 1.year());
     let mut all = vec![
         ("/mail/threads/find", json!({})),
-        ("/calendar/agenda", json!({ "from": "2020-01-01", "to": "2040-01-01", "time_zone": ZONE })),
+        ("/calendar/agenda", json!({ "from": from, "to": to, "time_zone": ZONE })),
         ("/calendar/find", json!({ "text": "Calendar" })),
         ("/search", json!({ "text": "", "most": 100 })),
         ("/ai/skills/history", json!({ "name": "any", "shared": true })),
@@ -893,10 +895,8 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         // The others do not even hear that there is something new.
         let others = people.iter().filter(|other| other.name != who.name);
         let heard: Vec<_> = others.map(|other| (other.name, listens(&other.session))).collect();
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        for (_, (topics, _)) in &heard {
-            topics.lock().unwrap().clear();
-        }
+        // The hub still goes on with what they have saved themselves.
+        until_quiet(heard.iter().map(|(_, (topics, _))| topics)).await;
         keeps(who, "private", who.words[0], &child).await;
         keeps_for_themselves(who, who.words[0], &mail).await;
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -1021,6 +1021,18 @@ async fn nobody_gets_at_what_is_private_to_somebody_else() {
         }
     }
     hub.running.stop().await.unwrap();
+}
+
+/// Waits until nobody has heard of anything for a while.
+async fn until_quiet<'a>(all: impl Iterator<Item = &'a Arc<Mutex<BTreeSet<String>>>> + Clone) {
+    for _ in 0..30 {
+        all.clone().for_each(|topics| topics.lock().unwrap().clear());
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        if all.clone().all(|topics| topics.lock().unwrap().is_empty()) {
+            return;
+        }
+    }
+    panic!("it never gets quiet");
 }
 
 /// The names of everything that somebody's app hears about from now on.
@@ -1186,7 +1198,7 @@ async fn another_home_sees_nothing_but_what_is_shared_with_it() {
     let shared = keeps(&anna, "home", lent, &person).await;
     let devices = tempfile::tempdir().unwrap();
     let (emil, hers) = (Person::open(&emil, devices.path()).await, Person::open(&anna.session, devices.path()).await);
-    emil.knows(1).await;
+    emil.can_reach(&[hers.address]).await;
     let chat = emil.chats.start(ChatKind::Direct, "", "", &[hers.address], false).unwrap();
     emil.chats.say(chat, format!("About {private}").as_str()).unwrap();
     hers.reads(chat, &format!("About {private}")).await;

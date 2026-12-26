@@ -10,17 +10,17 @@ use axum::{
     response::sse::{Event, Sse},
     routing::post,
 };
-use common::{TestHub, family, family_with_leo, friends::upload, owner, refusal};
+use common::{TestHub, family, family_with_leo, friends::upload, owner, people::photo, refusal};
 use hub_client::{
     Ai, Session,
     protocol::{
         Audience, NewAlbum, NewFolder, NewPlace, NewPost, ProblemCode, SavePlace,
         about::Fact,
-        access::{AboutToShare, AfterDoubt, Better, KeptIn, Reach, Saved},
+        access::{AboutToShare, AfterDoubt, Better, KeptIn, Reach, Saved, Unasked},
         accounts::NewAccount,
         ai::{
-            AiModel, AiProtocol, AiProvider, AiSettings, Answer, ConversationDetails, ConversationState, EntryBody,
-            NewConversation, NewTask, Viewers, WaitsFor,
+            AiModel, AiProtocol, AiProvider, AiSees, AiSettings, Answer, ConversationDetails, ConversationState,
+            EntryBody, LetAiSee, NewConversation, NewTask, Viewers, WaitsFor,
         },
         calendar::*,
         changes::How,
@@ -252,6 +252,7 @@ async fn everything_says_who_can_see_it() {
     let folder = emil.create_folder(&folder).await.unwrap().id;
     let file = upload(&emil, private, "diary.txt", b"nobody knows").await.id;
     let album = emil.create_album(&NewAlbum { space: home, name: "Summer".into() }).await.unwrap().id;
+    let photo = Named::file(upload(&emil, private, "me.jpg", &photo([200, 90, 40])).await.id);
     all.extend([
         ("folder", Named::file(folder), home),
         ("file", Named::file(file), private),
@@ -329,6 +330,14 @@ async fn everything_says_who_can_see_it() {
     }
     let names: Vec<_> = all.iter().map(|(_, which, _)| which.clone()).collect();
     assert_eq!(emil.standing(&names).await.unwrap().len(), all.len());
+
+    // Only photos are looked at without anybody asking, and only once their owner allows it.
+    let unasked = async |which| emil.access(which).await.unwrap().assistant.unwrap().unasked;
+    assert_eq!(unasked(&Named::file(file)).await, None);
+    assert_eq!(unasked(&photo).await, Some(Unasked::Off));
+    ai.let_see(LetAiSee { what: AiSees::Photos, space: private, allowed: true }).await.unwrap();
+    let Some(Unasked::On(model)) = unasked(&photo).await else { panic!("nobody looks at it") };
+    assert_eq!((model.provider.as_str(), model.at_home), ("Outside", false));
     hub.running.stop().await.unwrap();
 }
 

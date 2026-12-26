@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Audience, Person, changes::How, homes::SharedWith, search::Named};
+use crate::{Audience, Person, ai::AiChoice, changes::How, homes::SharedWith, search::Named};
 
 /// Something that the assistant has saved, changed or deleted, wherever in the hub it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +130,18 @@ pub struct AssistantMay {
     /// Who runs the models that it can use, such as `Anthropic`. What it reads goes there. Those at home are left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent_to: Vec<String>,
+    /// Whether it also looks at this without being asked. `None` if it never does with things of this kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unasked: Option<Unasked>,
+}
+
+/// What people have allowed for all things of one kind that the same people can see, see [`crate::ai::AiMaySee`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unasked {
+    Off,
+    /// By this model.
+    On(AiChoice),
 }
 
 /// An app that somebody has connected to the hub.
