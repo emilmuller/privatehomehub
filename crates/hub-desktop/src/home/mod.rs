@@ -25,7 +25,7 @@ use gpui_kit::{
     AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Pose, ScrollHandle, Size, Window,
     black, div, posed, px, size,
 };
-use hub_app::{Account, Badges, HomeBackground, keep_clear, on_arrangement, on_doing, on_windows_change};
+use hub_app::{Account, Badges, HomeBackground, keep_clear, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
 use hub_client::protocol::{
     background::Background,
@@ -43,6 +43,7 @@ use hub_ui::{
 use crate::{
     look,
     remember::{self, Person},
+    sections::on_places,
     updates,
 };
 use dock::{Dock, Stands};
@@ -109,7 +110,7 @@ impl Home {
         cx.observe_global::<Badges>(|_, cx| cx.notify()).detach();
         on_windows_change(cx, |_, cx| cx.notify()).detach();
         hub_house_ui::follow_house(cx);
-        on_arrangement(cx, |_, cx| cx.notify());
+        on_places(cx, |_, cx| cx.notify());
         let front = Front::of(cx);
         cx.observe_in(&front, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
         let behind = cx.new(PhotoOfTheDay::background);

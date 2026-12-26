@@ -88,6 +88,20 @@ pub fn not_noted(is_run: bool, was_told: bool) -> String {
     )
 }
 
+/// Whether the hub tells the AI something about its last answer there.
+pub fn is_remark(text: &str) -> bool {
+    [NOTHING_CHANGED, NOT_NOTED].iter().any(|remark| text.starts_with(remark))
+}
+
+/// Goes before the task of a helper. It would not know otherwise that nothing else of its work is seen.
+const HELPS: &str = "[You do this as the helper of another assistant. It only gets your last answer and nothing else that you \
+write, so put everything that it asks for into that one answer.]\n\n";
+
+/// How a helper hears what it should do.
+pub fn helps(task: &str) -> String {
+    format!("{HELPS}{task}")
+}
+
 /// How the AI hears that it has something to do now. `about` is everything that it needs to know.
 pub fn due(title: &str, about: &str) -> String {
     format!("{TASK}{title}{IS_DUE}{about}")
@@ -121,6 +135,7 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     {
         return EntryBody::Person { content: vec![Content::Text { text: words.into() }] };
     }
+    let text = text.strip_prefix(HELPS).unwrap_or(text);
     let folded = |headline: String, rest: &str| EntryBody::Notice {
         text: headline,
         report: Some(hidden::text(rest)),
