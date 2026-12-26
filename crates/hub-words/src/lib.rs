@@ -6,13 +6,15 @@
 //! thread, no file and no tokio in it.
 
 mod amounts;
+mod file_kinds;
 mod lists;
 mod region;
 mod says;
 mod search;
 mod times;
 
-pub use amounts::{count, dollars, length, many, playback_time, size};
+pub use amounts::{count, dollars, length, many, money, playback_time, size};
+pub use file_kinds::{ending, is_markdown, is_text};
 pub use lists::{and, capital, listed, shortened};
 pub use region::{Region, clock};
 pub use says::{About, Line, Reveals, Says, line, together};

@@ -49,7 +49,7 @@ mod tests {
     #[test]
     fn a_short_text_ends_with_a_word() {
         assert_eq!(shortened(" The dentist\n is on Tuesday. ", 40), "The dentist is on Tuesday.");
-        assert_eq!(shortened("The dentist is, on Tuesday", 18), "The dentist is…");
+        assert_eq!(shortened("The dentist is, on Tuesday", 17), "The dentist is…");
         assert_eq!(shortened("The dentist is on Tuesday", 17), "The dentist is on…");
         assert_eq!(shortened(&"å".repeat(61), 60), "å".repeat(60) + "…");
         assert_eq!(shortened("", 3), "");

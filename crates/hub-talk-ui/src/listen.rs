@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, Context, Entity, Global, SharedString, WeakEntity};
-use hub_app::{About, Account, Nudge, Says, line, nudge_all, nudges, on_change, online, own_folder, take_back};
+use gpui_kit::{App, Context, Entity, Global, SharedString, Task, WeakEntity};
+use hub_app::{About, Account, Nudge, Says, Turns, line, nudge_all, nudges, on_change, online, own_folder, take_back};
 use hub_client::{
     Topic, Topics,
     protocol::{Said, SaidSince, TALK},
@@ -33,9 +33,8 @@ pub struct Listener {
     open: fn(Uuid, &mut App),
     /// This person knows what was said until then. It is the time of the hub.
     until: Option<Timestamp>,
-    is_asking: bool,
-    /// Something was said while the hub was still answering.
-    asks_again: bool,
+    /// Asks what was said since.
+    asks: Turns<Self>,
 }
 
 impl Listener {
@@ -46,10 +45,10 @@ impl Listener {
         open: fn(Uuid, &mut App),
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self { about, section, name, open, until: None, is_asking: false, asks_again: false };
+        let mut this = Self { about, section, name, open, until: None, asks: Turns::new(Self::ask) };
         this.until = this.file(cx).and_then(|file| fs::read_to_string(file).ok()?.trim().parse().ok());
-        this.ask(cx);
-        on_change(cx, &[TALK], |this, cx| this.ask(cx));
+        this.asks.take(cx);
+        on_change(cx, &[TALK], |this, cx| this.asks.take(cx));
         this
     }
 
@@ -58,32 +57,20 @@ impl Listener {
         Some(own_folder(cx)?.join("heard").join(self.section))
     }
 
-    fn ask(&mut self, cx: &mut Context<Self>) {
-        if self.is_asking {
-            self.asks_again = true;
-            return;
-        }
-        self.is_asking = true;
+    fn ask(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let (session, about, until) = (Account::session(cx), self.about, self.until);
         let answer = online(cx, async move { session.said_since(about, until).await });
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.is_asking = false;
-                // The next time something happens, it asks again.
-                if let Ok(SaidSince { said, now }) = answer {
-                    this.until = Some(now);
-                    this.tell(said, cx);
-                    if let Err(error) = this.remember(now, cx) {
-                        tracing::warn!(%error, "what somebody has heard could not be saved");
-                    }
+            // The next time something happens, it asks again.
+            let Ok(SaidSince { said, now }) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.until = Some(now);
+                this.tell(said, cx);
+                if let Err(error) = this.remember(now, cx) {
+                    tracing::warn!(%error, "what somebody has heard could not be saved");
                 }
-                if std::mem::take(&mut this.asks_again) {
-                    this.ask(cx);
-                }
-            })
+            });
         })
-        .detach();
     }
 
     fn remember(&self, now: Timestamp, cx: &App) -> io::Result<()> {

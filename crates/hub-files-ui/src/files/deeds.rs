@@ -14,16 +14,16 @@ use hub_app::{
 };
 use hub_client::{
     Error, Session,
-    protocol::{ChangeFile, Destination, File, FileKind, NewFolder, homes::FILES},
+    protocol::{ChangeFile, Destination, File, FileKind, NewFolder, free_name, homes::FILES},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, is_text, open_dialog};
+use hub_views::files::{named, places::Where, things};
 use uuid::Uuid;
 
-use super::{Explorer, Renaming, keys::keys, open_document, places::Where, source_of, things};
+use super::{Explorer, Renaming, keys::keys, open_document, source_of};
 use crate::{
     on_desktop::{has_widget, show_on_desktop},
     pictures::open_elsewhere,
-    uploads::Target,
 };
 
 /// What can be done with something that is chosen.
@@ -184,18 +184,6 @@ impl Global for Held {}
 /// Whether it was cut and waits to be put somewhere.
 pub fn is_cut(id: Uuid, cx: &App) -> bool {
     cx.try_global::<Held>().is_some_and(|held| held.cut && held.files.iter().any(|file| file.id == id))
-}
-
-pub fn destination(target: Target) -> Destination {
-    Destination { space: target.space, parent: target.folder }
-}
-
-/// The start of a sentence about some files.
-fn named(files: &[File]) -> String {
-    match files {
-        [file] => format!("“{}”", file.name),
-        files => things(files.len()),
-    }
 }
 
 /// Does it with every one, and says with which it worked. If it does not work for some, it is still done for the others.
@@ -359,7 +347,7 @@ impl Explorer {
                 self.habits.update(cx, |habits, cx| habits.pin(id, deed == Deed::Pin, cx));
             }
             (Deed::Paste, [file, ..]) => {
-                self.paste(Target { space: file.space, folder: Some(file.id) }, cx);
+                self.paste(Destination { space: file.space, parent: Some(file.id) }, cx);
             }
             (Deed::About, _) => self.set_aside(true, cx),
             (Deed::Save, _) => self.save(files.to_vec(), window, cx),
@@ -436,18 +424,18 @@ impl Explorer {
     }
 
     /// Moves or copies files to a folder.
-    pub fn put(&mut self, files: &[File], to: Target, copy: bool, cx: &mut Context<Self>) {
-        let there = |file: &File| !copy && (file.space, file.parent) == (to.space, to.folder);
+    pub fn put(&mut self, files: &[File], to: Destination, copy: bool, cx: &mut Context<Self>) {
+        let there = |file: &File| !copy && (file.space, file.parent) == (to.space, to.parent);
         // A folder that is dropped on itself was only dragged by accident.
-        let itself = |file: &File| Some(file.id) == to.folder;
+        let itself = |file: &File| Some(file.id) == to.parent;
         let files: Vec<File> = files.iter().filter(|file| !there(file) && !itself(file)).cloned().collect();
         if files.is_empty() {
             return;
         }
-        let is_here = to.folder.map_or(Where::Top(to.space), Where::Folder) == self.here;
+        let is_here = to.parent.map_or(Where::Top(to.space), Where::Folder) == self.here;
         // Nothing moves from one home to another. It is there twice then, and each home has its own.
         let folders = self.folders.read(cx);
-        let there = folders.share_of(to.folder);
+        let there = folders.share_of(to.parent);
         let crosses = files.iter().any(|file| {
             let share = file.home.as_ref().and_then(|_| folders.share_of(file.parent).or(Some(file.id)));
             share != there
@@ -455,7 +443,6 @@ impl Explorer {
         let copy = copy || crosses || files.iter().any(|file| file.within.is_some());
         let session = Account::session(cx);
         self.run(cx, async move {
-            let to = destination(to);
             let (done, error) = every(&files, |id| {
                 let session = session.clone();
                 async move {
@@ -483,7 +470,7 @@ impl Explorer {
     }
 
     /// Something was dropped on a folder. As everywhere, a key makes it a copy.
-    pub fn drop_on(&mut self, dragged: &DraggedFiles, to: Target, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn drop_on(&mut self, dragged: &DraggedFiles, to: Destination, window: &mut Window, cx: &mut Context<Self>) {
         let keys = window.modifiers();
         let copy = if cfg!(target_os = "macos") { keys.alt } else { keys.control };
         self.with_dropped(dragged, window, cx, move |this, files, _, cx| this.put(&files, to, copy, cx));
@@ -534,7 +521,7 @@ impl Explorer {
     }
 
     /// Brings files from the computer.
-    pub fn bring(&mut self, paths: Vec<PathBuf>, to: Target, cx: &mut Context<Self>) {
+    pub fn bring(&mut self, paths: Vec<PathBuf>, to: Destination, cx: &mut Context<Self>) {
         self.uploads.update(cx, |uploads, cx| uploads.add(paths, to, false, cx));
     }
 
@@ -677,7 +664,7 @@ impl Explorer {
     }
 
     /// Puts what was cut or copied into a folder, here or in another program: files, and also a picture.
-    pub fn paste(&mut self, to: Target, cx: &mut Context<Self>) {
+    pub fn paste(&mut self, to: Destination, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         for entry in item.into_entries() {
             match entry {
@@ -709,7 +696,7 @@ impl Explorer {
         }
     }
 
-    fn keep_picture(&mut self, bytes: Vec<u8>, ending: &'static str, to: Target, cx: &mut Context<Self>) {
+    fn keep_picture(&mut self, bytes: Vec<u8>, ending: &'static str, to: Destination, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         self.run(cx, async move {
             let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H.%M.%S").to_string();
@@ -722,7 +709,7 @@ impl Explorer {
                 private.mode(0o700);
                 private.create(&folder).await?;
                 tokio::fs::write(&path, bytes).await?;
-                session.upload(&path, to.space, to.folder, |_| {}).await
+                session.upload(&path, to.space, to.parent, |_| {}).await
             };
             let kept = kept.await;
             let _ = tokio::fs::remove_dir_all(&folder).await;
@@ -736,10 +723,10 @@ impl Explorer {
     /// Makes a folder and asks for its name where it stands.
     pub fn make_folder(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.folders.read(cx).target(&self.here) else { return };
-        let name = self.free_name("New folder", "");
+        let name = self.free_name("New folder", true);
         let session = Account::session(cx);
         self.run(cx, async move {
-            let folder = NewFolder { space: target.space, parent: target.folder, name, keep_out_of_photos: false };
+            let folder = NewFolder { space: target.space, parent: target.parent, name, keep_out_of_photos: false };
             match session.create_folder(&folder).await {
                 Ok(new) => Done::made(new.id),
                 Err(error) => Done { error: Some(error), ..Default::default() },
@@ -750,10 +737,10 @@ impl Explorer {
     /// An empty text to write in. It is Markdown, which any program can open.
     pub fn make_note(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.folders.read(cx).target(&self.here) else { return };
-        let name = self.free_name("New note", ".md");
+        let name = self.free_name("New note.md", false);
         let session = Account::session(cx);
         self.run(cx, async move {
-            match session.add_content(target.space, target.folder, name, Vec::new()).await {
+            match session.add_content(target.space, target.parent, name, Vec::new()).await {
                 Ok(new) => Done::made(new.id),
                 Err(error) => Done { error: Some(error), ..Default::default() },
             }
@@ -761,10 +748,8 @@ impl Explorer {
     }
 
     /// A name that nothing here has yet.
-    fn free_name(&self, name: &str, ending: &str) -> String {
-        let is_taken = |name: &String| self.files().iter().any(|file| file.name.eq_ignore_ascii_case(name));
-        let names = (1..).map(|n| if n == 1 { format!("{name}{ending}") } else { format!("{name} ({n}){ending}") });
-        names.into_iter().find(|name| !is_taken(name)).expect("there is always another number")
+    fn free_name(&self, name: &str, is_folder: bool) -> String {
+        free_name(name, is_folder, |name| self.files().iter().any(|file| file.name.eq_ignore_ascii_case(name)))
     }
 
     /// Something new was made and is here now, so it gets its name.
@@ -833,7 +818,7 @@ async fn save_all(session: &Session, files: Vec<File>, into: PathBuf) -> Result<
     let mut all = Ok(());
     let mut waiting: Vec<(File, PathBuf)> = files.into_iter().map(|file| (file, into.clone())).collect();
     while let Some((file, into)) = waiting.pop() {
-        let path = free_path(&into, &open::safe_name(&file.name));
+        let path = open::free_path(&into, &file.name);
         if file.kind != FileKind::Folder {
             all = all.and(session.download(file.id, &path).await);
             continue;
@@ -850,16 +835,6 @@ async fn save_all(session: &Session, files: Vec<File>, into: PathBuf) -> Result<
         }
     }
     all
-}
-
-fn free_path(folder: &std::path::Path, name: &str) -> PathBuf {
-    let (stem, ending) = match name.rfind('.') {
-        Some(dot) if dot > 0 => name.split_at(dot),
-        _ => (name, ""),
-    };
-    let numbered = (2..).map(|n| format!("{stem} ({n}){ending}"));
-    let mut paths = std::iter::once(name.to_owned()).chain(numbered).map(|name| folder.join(name));
-    paths.find(|path| !path.exists()).expect("there is always another number")
 }
 
 /// Asks before something is gone for good.

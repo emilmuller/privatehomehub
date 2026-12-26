@@ -14,12 +14,10 @@ use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, page_column,
     row, screen, smooth,
 };
+use hub_views::wiki::subjects::Subject;
 use uuid::Uuid;
 
-use crate::{
-    reading::Leads,
-    subject::{Pages, Subject},
-};
+use crate::{pages::Pages, reading::Leads};
 
 pub struct Overview {
     pages: Entity<Pages>,

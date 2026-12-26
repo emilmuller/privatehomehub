@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Task};
-use hub_client::Error;
+use hub_client::{Error, protocol::free_name};
 use hub_ui::is_text;
 use uuid::Uuid;
 
@@ -124,6 +124,24 @@ pub fn safe_name(name: &str) -> String {
     if name.is_empty() { "File".into() } else { name }
 }
 
+/// A place in a folder for each of these, without writing over anything.
+pub fn free_paths<'a>(folder: &Path, names: impl IntoIterator<Item = &'a str>) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for name in names {
+        let is_taken = |name: &str| {
+            let path = folder.join(name);
+            path.exists() || paths.contains(&path)
+        };
+        let name = free_name(&safe_name(name), false, is_taken);
+        paths.push(folder.join(name));
+    }
+    paths
+}
+
+pub fn free_path(folder: &Path, name: &str) -> PathBuf {
+    folder.join(free_name(&safe_name(name), false, |name| folder.join(name).exists()))
+}
+
 fn folder(cx: &mut App) -> PathBuf {
     let user = cx.global::<Account>().me.user_id;
     if let Some(opened) = cx.try_global::<Opened>() {
@@ -191,6 +209,17 @@ mod tests {
         assert!(!is_program("invoice.exe.pdf"));
         assert!(!is_program("exe"));
         assert!(can_open("invoice.pdf") && can_open("backup.sh") && !can_open("game.exe") && !can_open("a.sh.lnk"));
+    }
+
+    #[test]
+    fn files_with_the_same_name_do_not_replace_each_other() {
+        let folder = std::env::temp_dir().join(format!("hub-free-paths-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("photo.jpg"), "there already").unwrap();
+        let paths = free_paths(&folder, ["photo.jpg", "photo.jpg", "README"]);
+        assert_eq!(paths, ["photo (2).jpg", "photo (3).jpg", "README"].map(|name| folder.join(name)));
+        assert_eq!(free_path(&folder, "photo.jpg"), paths[0]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

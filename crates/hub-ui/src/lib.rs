@@ -141,7 +141,6 @@ pub use face_tabs::{FaceTab, FaceTabs};
 pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
-pub use file_kind::{is_markdown, is_text};
 pub use flyout::{Flyout, flyout};
 pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
@@ -163,7 +162,7 @@ pub use home_tile::{
 };
 pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
-pub use hub_words::search_key;
+pub use hub_words::{is_markdown, is_text, search_key};
 pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_front::{in_front, over_window};

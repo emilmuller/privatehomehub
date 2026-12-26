@@ -5,14 +5,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, Entity, EventEmitter, ScrollAnchor, ScrollHandle, Subscription, Window, div, px};
 use hub_client::protocol::Audience;
 use hub_ui::{ActiveStyle, Beside, Button, Icon, Kind, Scrolls, Toolbar, menu, screen};
+use hub_views::wiki::{subjects::Subject, tree::in_words};
 use uuid::Uuid;
 
 use crate::{
     LIST,
     deeds::deeds,
+    pages::Pages,
     reading::{Leads, Reading, ShowHistory},
-    subject::{Pages, Subject},
-    words::path,
 };
 
 const HISTORY_WIDTH: f32 = 300.;
@@ -149,7 +149,7 @@ impl Whole {
             .icon(Icon::Edit)
             .folds()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::Edit(page.clone()))));
-        let toolbar = if folder.is_empty() { toolbar } else { toolbar.detail(path(&folder)) };
+        let toolbar = if folder.is_empty() { toolbar } else { toolbar.detail(in_words(&folder)) };
         let toolbar = if is_current { toolbar.right(share).right(edit) } else { toolbar };
         toolbar.right(history).right(more)
     }

@@ -80,6 +80,7 @@ pub use session::{SavedSession, Session};
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
 pub use updates::NewApp;
+pub use wiki::WikiChange;
 
 use hub_protocol::{HubKey, HubLink};
 

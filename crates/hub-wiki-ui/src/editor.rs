@@ -20,14 +20,16 @@ use hub_ui::{
     ActiveStyle, AskName, Button, Choice, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, StyledText, Tone,
     Toolbar, page_column, screen, smooth, switch,
 };
-use hub_views::wiki_sources::{again, title};
+use hub_views::{
+    wiki::{
+        tree::in_words,
+        writing::{cited, without_definitions},
+    },
+    wiki_sources::{again, title},
+};
 use uuid::Uuid;
 
-use crate::{
-    change::{unchanged, undo},
-    source,
-    words::path,
-};
+use crate::{deeds::can_undo_change, source};
 
 /// What a page is called that has no name yet.
 pub const NEW_PAGE: &str = "New page";
@@ -65,7 +67,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Self {
         let sources = page.sources.clone();
-        Self::new(unchanged(page), sources, folders, window, cx)
+        Self::new(page.unchanged(), sources, folders, window, cx)
     }
 
     /// A new page.
@@ -179,9 +181,9 @@ impl Editor {
                 match answer {
                     Ok(saved) => {
                         let (of, id) = (saved.page.card.of, saved.page.card.id);
-                        let after = unchanged(&saved.page);
+                        let after = saved.page.unchanged();
                         match before.id {
-                            Some(_) => can_undo(move |session| undo(session, before, after), cx),
+                            Some(_) => can_undo_change(before, after, cx),
                             None => {
                                 let back = async move |session: Session| session.remove_wiki_page(of, id).await;
                                 can_undo(back, cx);
@@ -202,11 +204,9 @@ impl Editor {
     fn insert(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| {
             let value = text.value();
-            let place = behind_line(&value, text.cursor());
-            let before = &value[..place];
-            let space = if before.is_empty() || before.ends_with(']') { "" } else { " " };
+            let (place, note) = cited(&value, text.cursor(), at + 1);
             text.set_selected_range(place..place, cx);
-            text.insert(format!("{space}[^{}]", at + 1), window, cx);
+            text.insert(note, window, cx);
             text.focus(window, cx);
         });
     }
@@ -288,7 +288,7 @@ impl Editor {
             folders.push(self.folder.clone());
         }
         let mut options = vec![Picked::from("No folder")];
-        options.extend(folders.iter().map(|folder| Picked::from(path(folder)).icon(Icon::Folder)));
+        options.extend(folders.iter().map(|folder| Picked::from(in_words(folder)).icon(Icon::Folder)));
         options.push(Picked::from("New folder").icon(Icon::Named("folder-add")).divided());
         let chosen = folders.iter().position(|folder| *folder == self.folder).map_or(0, |at| at + 1);
         let this = cx.weak_entity();
@@ -376,32 +376,6 @@ impl Editor {
     }
 }
 
-/// Where the number of a source goes, which is behind the words of a line. `cursor` is where somebody writes.
-fn behind_line(text: &str, cursor: usize) -> usize {
-    // Nobody has been in the text yet.
-    let cursor = if cursor == 0 { text.len() } else { cursor };
-    let mut before = &text[..text[cursor..].find('\n').map_or(text.len(), |end| cursor + end)];
-    loop {
-        before = before.trim_end();
-        let begins = before.rfind('\n').map_or(0, |end| end + 1);
-        let line = before[begins..].trim_start();
-        let Some(row) = line.strip_prefix('|').and_then(|row| row.strip_suffix('|')) else { return before.len() };
-        if row.contains(|letter| !matches!(letter, '|' | '-' | ':' | ' ')) {
-            // The last bar of a table stays the last.
-            return before[..before.len() - 1].trim_end().len();
-        }
-        // This only separates the header from the rows.
-        before = &before[..begins];
-    }
-}
-
-/// The text without the lines at its end that say what the sources are.
-fn without_definitions(text: &str) -> String {
-    let is_definition = |line: &&str| line.strip_prefix("[^").is_some_and(|rest| rest.contains("]:"));
-    let lines: Vec<&str> = text.lines().filter(|line| !is_definition(line)).collect();
-    lines.join("\n").trim_end().to_owned()
-}
-
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -466,31 +440,5 @@ impl Render for Editor {
                 .child(sources),
         );
         screen(toolbar, content, cx)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_the_sources_are_is_not_part_of_the_text() {
-        let text = "Size 38 [^1]\n\n## Shoes\nRed\n\n[^1]: “38 now”, Anna\n[^2]: Bill\n";
-        assert_eq!(without_definitions(text), "Size 38 [^1]\n\n## Shoes\nRed");
-    }
-    #[test]
-    fn the_number_of_a_source_stands_behind_the_words() {
-        let text = "Leaks since May\n\n| Code | Means |\n|---|---|\n| E04 | Too little water |\n";
-        let behind = |words: &str| {
-            let place = behind_line(text, text.find(words).unwrap() + 1);
-            text[..place].lines().last().unwrap().to_owned()
-        };
-        assert_eq!(behind("since"), "Leaks since May");
-        assert_eq!(behind("Code"), "| Code | Means");
-        assert_eq!(behind("---|---"), "| Code | Means");
-        assert_eq!(behind("little"), "| E04 | Too little water");
-        assert_eq!(behind_line(text, 16), 15, "a new line that is still empty");
-        assert_eq!(behind_line(text, 0), text.len() - 3, "nobody has been in the text");
-        assert_eq!(behind_line("", 0), 0);
     }
 }

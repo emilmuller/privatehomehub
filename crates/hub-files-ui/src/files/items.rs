@@ -12,30 +12,33 @@ use hub_app::{
     DraggedFiles, Loaded, OtherHomes, could_not_load, faces, group_face, is_anything_done, named_group, open_group,
     things_for, undo, who_can_see, words,
 };
-use hub_client::protocol::{File, FileKind, homes::FILES};
+use hub_client::protocol::{Destination, File, FileKind, homes::FILES};
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText as _, begin_lasso,
     behind_lines, choose_button, high, home_sign, lasso, main_row, open_menu, progress_ring, pull_edge, pulled,
     with_bar,
 };
-use hub_views::file_order::{self, Column};
+use hub_views::files::{
+    date_of,
+    order::{self, Column},
+    places::Where,
+    things,
+};
 use uuid::Uuid;
 
 use super::{
-    Explorer, as_photo, date_of,
+    Explorer, as_photo,
     deeds::{Deed, is_cut},
     grid::Grid,
     habits::{Look, View},
     icon_of,
     keys::keys,
     picture_of,
-    places::Where,
-    things,
+    places::icon,
 };
 use crate::{
     cover::photo,
     pick::{self, Wanted},
-    uploads::Target,
 };
 
 const EDGE: &str = "edge-of-column";
@@ -186,7 +189,7 @@ impl Explorer {
         let (id, space) = (file.id, file.space);
         let trash = self.here == Where::Trash;
         let takes = file.kind == FileKind::Folder && !trash;
-        let into = Target { space, folder: Some(id) };
+        let into = Destination { space, parent: Some(id) };
         let (for_press, for_click, for_menu) = (file.clone(), file.clone(), file.clone());
         let (line, glow) = (c.accent, c.selected);
         div()
@@ -490,10 +493,10 @@ impl Explorer {
                 Column::Name => "".into(),
                 Column::Folder => match &file.within {
                     Some(within) => within.written().into(),
-                    None => self.folders.read(cx).name(&Where::around(file)),
+                    None => self.folders.read(cx).name(&Where::around(file)).into(),
                 },
                 Column::Added => words::ago(file.trashed_at.unwrap_or(file.added_at)).into(),
-                Column::Kind => file_order::kind(file).into(),
+                Column::Kind => order::kind(file).into(),
                 Column::Size if file.kind == FileKind::Folder => {
                     things(file.inside.unwrap_or_default() as usize).into()
                 }
@@ -631,7 +634,7 @@ impl Explorer {
         let (group, picture) = group.unzip();
         let sign = picture
             .or(faces)
-            .unwrap_or_else(|| self.here.icon().size(px(40.)).text_color(c.text_tertiary).into_any_element());
+            .unwrap_or_else(|| icon(&self.here).size(px(40.)).text_color(c.text_tertiary).into_any_element());
         let upload = self.folders.read(cx).target(&self.here).map(|target| {
             let uploads = self.uploads.clone();
             Button::new("upload-first", "Upload files").icon(Icon::Upload).on_click(move |_, window, cx| {

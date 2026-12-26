@@ -12,7 +12,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        wiki::{AppliesTo, NewInstruction, SaveWikiPage, WikiCard, WikiLine, WikiPage, WikiTopic, with_notes},
+        wiki::{AppliesTo, NewInstruction, WikiCard, WikiLine, WikiPage, WikiTopic},
     },
 };
 use hub_elements_ui::links::safe_links;
@@ -20,15 +20,13 @@ use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, StyledText, Tone, Toolbar, in_order,
     page_column, row, screen, smooth,
 };
-use hub_views::wiki::{Change, heading, mark, rewritten};
+use hub_views::wiki::{
+    heading, mark,
+    writing::{is_last, said_anew},
+};
 use uuid::Uuid;
 
-use crate::{
-    change::{unchanged, undo},
-    reading::Leads,
-    sign::sign,
-    subject::Pages,
-};
+use crate::{deeds::can_undo_change, pages::Pages, reading::Leads, sign::sign};
 
 /// The instructions for one thing, to read, to add to and to change. Goes into any page.
 pub struct Instructions {
@@ -158,18 +156,16 @@ impl Instructions {
     fn write_done(&mut self, cx: &mut Context<Self>) {
         let Some(writing) = &self.writing else { return };
         let (page, line) = (writing.page, writing.line);
-        let words = writing.text.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
-        self.change(page, line, Some(words).filter(|words| !words.is_empty()), cx);
+        let words = writing.text.read(cx).value();
+        self.change(page, line, Some(&words), cx);
     }
 
     /// Says something else in a line, or takes it away.
-    fn change(&mut self, page: Uuid, number: u32, words: Option<String>, cx: &mut Context<Self>) {
+    fn change(&mut self, page: Uuid, number: u32, words: Option<&str>, cx: &mut Context<Self>) {
         let pages = self.pages.ready().map_or(&[][..], |pages| pages);
         let Some(page) = pages.iter().find(|other| other.card.id == page) else { return };
-        let Some(line) = page.lines.iter().find(|line| line.number == number) else { return };
-        let before = unchanged(page);
-        let is_last = page.lines.iter().all(|line| line.number == number || heading(&line.text).is_some());
-        if words.is_none() && is_last {
+        let words = words.map(str::trim).filter(|words| !words.is_empty());
+        if words.is_none() && is_last(page, number) {
             let (of, id, version) = (page.card.of, page.card.id, page.version);
             let call = async move |session: Session| session.remove_wiki_page(of, id).await;
             let then = move |(), cx: &mut App| {
@@ -177,12 +173,10 @@ impl Instructions {
             };
             return self.ask(call, then, cx);
         }
-        let with = words.map(|words| {
-            with_notes(&format!("{}{words}", mark(&line.text).0), line.sources.iter().map(|cite| cite.source))
-        });
-        let save = SaveWikiPage { text: rewritten(page, &Change::Replace { line: number, with }), ..before.clone() };
+        let Some(save) = said_anew(page, number, words) else { return };
+        let before = page.unchanged();
         let call = async move |session: Session| session.save_wiki_page(&save).await;
-        self.ask(call, |saved, cx| can_undo(move |session| undo(session, before, unchanged(&saved.page)), cx), cx);
+        self.ask(call, |saved, cx| can_undo_change(before, saved.page.unchanged(), cx), cx);
     }
 
     fn line(&self, page: &WikiPage, line: &WikiLine, cx: &mut Context<Self>) -> AnyElement {

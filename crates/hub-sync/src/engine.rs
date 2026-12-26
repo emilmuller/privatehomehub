@@ -15,6 +15,7 @@ use hub_client::{
     Error, Session, fingerprint,
     protocol::{
         ChangeFile, Destination, File, FileKind, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Tree, TreeItem,
+        split_name,
     },
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -24,7 +25,7 @@ use uuid::Uuid;
 use crate::{
     books::{Books, BooksError},
     disk::{Disk, Entry, Facts, Version, join, moved, name, parent},
-    place::{Node, Print, Spot, Tag, is_clutter, split},
+    place::{Node, Print, Spot, Tag, is_clutter},
     plan::{Local, Meanwhile, Placed, Step, Who, Work, plan},
 };
 
@@ -955,7 +956,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
 
     /// Gives a file here another name, which says whose version it is.
     fn keep_both(&self, path: &str, key: u64) -> io::Result<String> {
-        let (stem, ending) = split(name(path), false);
+        let (stem, ending) = split_name(name(path), false);
         let now = ZonedDateTime::now();
         for n in 1..100 {
             let number = if n == 1 { String::new() } else { format!(" {n}") };

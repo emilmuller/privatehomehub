@@ -8,15 +8,15 @@ use gpui_kit::{
 use hub_app::{
     Circles, DraggedFiles, ToShare, add_group, edit_group, faces, go_to, group_face, named_group, open_group, share,
 };
-use hub_client::protocol::{Audience, Circle, homes::FILES};
+use hub_client::protocol::{Audience, Circle, Destination, homes::FILES};
 use hub_ui::{
     ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, Tools, branches, fold_arrow,
     home_sign, in_order, open_menu, shortcut, side, side_heading, side_item, side_title,
 };
+use hub_views::files::places::Where;
 use uuid::Uuid;
 
-use super::{Explorer, TREE, deeds::Deed, places::Where};
-use crate::uploads::Target;
+use super::{Explorer, TREE, deeds::Deed, places::icon};
 
 const DEEPER: f32 = 14.;
 
@@ -56,7 +56,7 @@ impl Explorer {
         let pinned: Vec<Uuid> = pinned.filter(|id| folders.get(**id).is_some()).copied().collect();
 
         let named = |row: Row| {
-            let name = folders.name(&row.place());
+            let name = SharedString::from(folders.name(&row.place()));
             (row, name)
         };
         let mut all = vec![(Row::To(Where::Recent), "Recent".into())];
@@ -257,9 +257,9 @@ impl Explorer {
             }
             Where::Top(space) => {
                 let faces = faces(space, 16., c.window, cx);
-                self.tree_keys.item(id, place.icon(), name, is_here, cx).children(faces)
+                self.tree_keys.item(id, icon(&place), name, is_here, cx).children(faces)
             }
-            _ => self.tree_keys.item(id, place.icon(), name, is_here, cx),
+            _ => self.tree_keys.item(id, icon(&place), name, is_here, cx),
         };
         let item = item.pl(px(DEEPER * depth as f32 + 22.)).child(arrow);
         self.place(item, Row::To(place), cx).into_any_element()
@@ -308,7 +308,7 @@ impl Explorer {
             Tab,
             Window,
             NewFolder,
-            Paste(Target),
+            Paste(Destination),
             Pin(Uuid, bool),
             Share(ToShare),
             Rename,

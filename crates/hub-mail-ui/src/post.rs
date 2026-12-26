@@ -6,8 +6,8 @@ use std::{
 
 use gpui_kit::{App, ClipboardItem, Context, Entity, Task};
 use hub_app::{
-    About, Account, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, did_not_work, end_live, gone, keep, line, nudge,
-    on_change, online, online_aside, set_badge, show_live, shows_live, went_wrong, words::many,
+    About, Account, Deed, Front, Live, LiveAbout, Loaded, Nudge, Says, Turns, did_not_work, end_live, gone, keep, line,
+    nudge, on_change, online, online_aside, set_badge, show_live, shows_live, went_wrong, words::many,
 };
 use hub_client::protocol::{
     contacts::{CONTACTS, KNOWN},
@@ -39,9 +39,8 @@ pub struct Post {
     late: BTreeSet<Uuid>,
     /// The newest mail that was there the last time, so that only what comes after it is news.
     newest: Option<Uuid>,
-    /// Somebody asks what is new at this moment, or has to ask again right after that.
-    asks: bool,
-    asks_again: bool,
+    /// Asks what is new.
+    news: Turns<Self>,
 }
 
 const TOPICS: &[&str] = &[hub_client::protocol::mail::MAIL];
@@ -58,7 +57,7 @@ impl Post {
             this.load_labels(cx);
             this.load_templates(cx);
             this.count(cx);
-            this.ask_for_news(cx);
+            this.news.take(cx);
         });
         on_change(cx, &[DRAFTS, CONTACTS, KNOWN], |this, cx| this.load_drafts(cx));
         let mut this = Self {
@@ -72,14 +71,13 @@ impl Post {
             answered: 0,
             late: BTreeSet::new(),
             newest: None,
-            asks: false,
-            asks_again: false,
+            news: Turns::new(Self::ask_for_news),
         };
         this.load_labels(cx);
         this.load_templates(cx);
         this.count(cx);
         this.load_drafts(cx);
-        this.ask_for_news(cx);
+        this.news.take(cx);
         this
     }
 
@@ -265,35 +263,23 @@ impl Post {
         .detach();
     }
 
-    fn ask_for_news(&mut self, cx: &mut Context<Self>) {
-        self.asks_again = self.asks;
-        if self.asks {
-            return;
-        }
-        self.asks = true;
+    fn ask_for_news(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let (session, find) = (Account::session(cx), FindNews { after: self.newest });
         let answer = self.ask(cx, async move { session.mail_news(&find).await });
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
+            let Ok(news) = answer.await else { return };
             let _ = this.update(cx, |this, cx| {
-                this.asks = false;
-                if let Ok(news) = answer {
-                    this.newest = Some(news.newest);
-                    for mail in news.mails.into_iter().filter(|mail| mail.unread) {
-                        match &mail.code {
-                            Some(code) if shows_live(LiveAbout::Codes, cx) => show_code(code, &mail, cx),
-                            // The assistant decides whether they hear of it.
-                            _ if mail.kind == Kind::ForYou && !mail.is_handled => tell(mail, cx),
-                            _ => {}
-                        }
+                this.newest = Some(news.newest);
+                for mail in news.mails.into_iter().filter(|mail| mail.unread) {
+                    match &mail.code {
+                        Some(code) if shows_live(LiveAbout::Codes, cx) => show_code(code, &mail, cx),
+                        // The assistant decides whether they hear of it.
+                        _ if mail.kind == Kind::ForYou && !mail.is_handled => tell(mail, cx),
+                        _ => {}
                     }
-                }
-                if this.asks_again {
-                    this.ask_for_news(cx);
                 }
             });
         })
-        .detach();
     }
 
     /// All addresses that mail comes to.

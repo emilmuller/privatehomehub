@@ -7,8 +7,9 @@ use std::{
 
 use gpui_kit::{Action, App, Context, KeyBinding, KeyBindingContextPredicate, KeyDownEvent, Window, actions};
 use hub_ui::give_up_lasso;
+use hub_views::files::places::Where;
 
-use super::{Explorer, deeds::Deed, places::Where};
+use super::{Explorer, deeds::Deed};
 
 pub const CONTEXT: &str = "Files";
 

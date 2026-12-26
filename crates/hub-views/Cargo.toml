@@ -9,12 +9,14 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 emojis.workspace = true
+encoding_rs.workspace = true
 hub-dates.workspace = true
 hub-messenger.workspace = true
 hub-protocol.workspace = true
 hub-words.workspace = true
 hub-written.workspace = true
 imagesize = "0.15.0"
+imara-diff.workspace = true
 jiff.workspace = true
 nucleo-matcher.workspace = true
 percent-encoding.workspace = true

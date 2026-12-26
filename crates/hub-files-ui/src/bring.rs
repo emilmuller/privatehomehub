@@ -14,15 +14,12 @@ use gpui_kit::{App, SharedString, Task};
 use hub_app::{Account, Deed, Front, Live, LiveAbout, Says, failure, online, show_live};
 use hub_client::{
     Error, Session,
-    protocol::{Audience, NewFolder},
+    protocol::{Audience, Destination, NewFolder},
 };
 use hub_ui::Icon;
 use uuid::Uuid;
 
-use crate::{
-    files,
-    uploads::{Target, all_in},
-};
+use crate::{files, uploads::all_in};
 
 /// Uploads files and folders into the folder that lies there, such as `["Projects", "Garden"]`, and makes it if there is
 /// none. The answer has what lies in it now, without what is in the folders. Folders with nothing in them are left out.
@@ -38,7 +35,7 @@ pub fn upload_into(
         for name in folder {
             within = Some(make(&session, name, space, within, false).await?);
         }
-        let target = Target { space, folder: within };
+        let target = Destination { space, parent: within };
         let mut arrived = Vec::new();
         for path in paths {
             if !path.is_dir() {
@@ -52,7 +49,7 @@ pub fn upload_into(
                 continue;
             }
             for (path, target) in found {
-                session.upload(&path, target.space, target.folder, |_| {}).await?;
+                session.upload(&path, target.space, target.parent, |_| {}).await?;
             }
             // The hub answers with the one that is there.
             arrived.push(make(&session, name, space, within, false).await?);
@@ -184,7 +181,7 @@ async fn bring(
     };
     let mut found = Vec::new();
     for path in paths {
-        let target = Target { space, folder: within };
+        let target = Destination { space, parent: within };
         if path.is_dir() { all_in(session, path, target, &mut found).await? } else { found.push((path, target)) }
     }
     for (path, _) in &found {
@@ -193,7 +190,7 @@ async fn bring(
     let (mut before, mut saved) = (0, Vec::new());
     for (path, target) in found {
         let progress = |progress: hub_client::Progress| sent.store(before + progress.sent, Ordering::Relaxed);
-        saved.push(session.upload(&path, target.space, target.folder, progress).await?.id);
+        saved.push(session.upload(&path, target.space, target.parent, progress).await?.id);
         before += tokio::fs::metadata(&path).await.map_or(0, |about| about.len());
     }
     Ok(if saved.len() == 1 { saved.pop() } else { within })
