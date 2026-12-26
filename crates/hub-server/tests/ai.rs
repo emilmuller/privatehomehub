@@ -1045,6 +1045,83 @@ async fn it_works_on_its_own_and_with_helpers() {
     hub.running.stop().await.unwrap();
 }
 
+/// What a helper does belongs to the answer that is based on its report: people see there what it saved, and undo it there.
+/// The same goes for one that helps with a task.
+#[tokio::test]
+async fn what_helpers_change_is_undone_with_the_rest() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        let write = |name: &str| {
+            let insert = format!("insert into entities (kind, name) values ('note', '{name}')");
+            let input = json!({ "database": "home", "summary": format!("Write about {name}"), "statements": [insert] });
+            call("change_data", input)
+        };
+        let trains = json!({
+            "title": "Trains", "instructions": "Look after the trains", "time": { "every_minutes": 5 },
+            "only_when_changed": { "new": ["event"] },
+        });
+        match () {
+            () if last.contains("get help with boats") => {
+                call("delegate", json!({ "title": "Boats", "task": "write about boats" }))
+            }
+            () if last.contains("help whenever something is new") => call("create_schedule", trains),
+            () if last.contains("is due") => {
+                call("delegate", json!({ "title": "Trains", "task": "write about trains" }))
+            }
+            () if last.contains("has started") => say("A helper is on it."),
+            () if last.contains("Helper “") => say("It is written."),
+            () if seen.last_is_result() => say("DONE"),
+            () if last.contains("write about boats") => write("boats"),
+            () if last.contains("write about trains") => write("trains"),
+            () => say("OK"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let mut home = hub.home().await;
+    let mut notes = async || -> Vec<String> {
+        let notes = sqlx::query_scalar("select name from entities where kind = 'note' order by name");
+        notes.fetch_all(&mut home).await.unwrap()
+    };
+
+    let id = new_chat(&ai).await;
+    ai.say(id, "Please get help with boats").await.unwrap();
+    let is_written =
+        |details: &ConversationDetails| answers(details).last().is_some_and(|last| last == "It is written.");
+    let details = until(&ai, id, "the report", is_written).await;
+    assert_eq!(notes().await, ["boats"]);
+    let effects = details.entries.iter().find_map(|entry| match &entry.body {
+        EntryBody::Notice { effects, .. } => Some(effects.clone()),
+        _ => None,
+    });
+    let effects = effects.unwrap();
+    let saved: Vec<_> = effects.saved.iter().map(|one| (one.name.as_str(), one.how, one.audience)).collect();
+    assert_eq!(saved, [("boats", How::Added, Audience::Home)]);
+    let undone = emil.undo_change(effects.deed.unwrap()).await.unwrap();
+    assert_eq!(undone.stayed, 0);
+    assert!(notes().await.is_empty());
+    // Whoever goes on there knows that it is gone.
+    ai.say(id, "Is it still there?").await.unwrap();
+    until_idle(&ai, id).await;
+    let last = model.seen.lock().unwrap().last().unwrap().to_string();
+    assert!(last.contains("Someone has undone what you changed here."), "{last}");
+
+    ai.say(id, "Please get help whenever something is new").await.unwrap();
+    until_idle(&ai, id).await;
+    emil.add_event(&whole_day(&emil, Audience::Home, "Ride").await).await.unwrap();
+    let is_done =
+        |task: &Schedule| task.runs.first().is_some_and(|run| run.can_undo && run.summary == "It is written.");
+    let run = until_task(&ai, "the helper of the task", is_done).await.runs.remove(0);
+    assert_eq!(notes().await, ["trains"]);
+    assert_eq!((run.did.as_slice(), run.saved.len()), (&["Write about trains".to_owned()][..], 1));
+    assert_eq!(run.saved[0].name, "trains");
+    assert_eq!(ai.undo_run(run.conversation).await.unwrap().stayed, 0);
+    assert!(notes().await.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
 /// A helper thinks like the chat that it works for, unless it is started with something else. It can be asked again, and
 /// whoever stops one of them does not stop the chat.
 #[tokio::test]
@@ -1808,7 +1885,7 @@ async fn it_does_what_people_write_into_the_wiki() {
     let line = emil.instruct(&own).await.unwrap();
     anna.instruct(&wants(Audience::Home, AppliesTo::Everything, "Dinner is at six")).await.unwrap();
     // Nobody has a mail account, so there is nothing to say about mail.
-    assert!(emil.wiki_topics().await.unwrap().is_empty());
+    assert!(emil.wiki_topics().await.unwrap().iter().all(|one| one.applies_to != Topic::mail().into()));
     let mail = wants(Audience::Private, Topic::mail().into(), "Bills go to the calendar");
     assert!(emil.instruct(&mail).await.unwrap_err().is_not_found());
 
@@ -2002,6 +2079,8 @@ async fn a_page_shows_a_table_live() {
 async fn opening_tools_adds_little() {
     /// In characters.
     const MOST: usize = 14_000;
+    /// With how to design something and how to write a program, which nothing else needs.
+    const MOST_FOR_DESIGN: usize = 19_000;
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
@@ -2045,7 +2124,8 @@ async fn opening_tools_adds_little() {
         let added: Vec<_> = parts(&last()).into_iter().filter(|part| !known.contains(part)).collect();
         let all: usize = added.iter().map(|(_, size)| size).sum();
         println!("{all:>6} {group}: {added:?}");
-        assert!(all <= MOST, "{all} characters come with {group}, more than {MOST}");
+        let most = if group == "design" { MOST_FOR_DESIGN } else { MOST };
+        assert!(all <= most, "{all} characters come with {group}, more than {most}");
     }
     hub.running.stop().await.unwrap();
 }
@@ -4606,7 +4686,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     let details = until(&ai, id, "the end of the command", |details| answers(details).len() == 2).await;
     assert_eq!(answers(&details), ["All tidy.", "That went wrong."]);
     let news = details.entries.iter().find_map(|entry| match &entry.body {
-        EntryBody::Notice { text, report } => Some((text.clone(), report.clone())),
+        EntryBody::Notice { text, report, .. } => Some((text.clone(), report.clone())),
         _ => None,
     });
     let (headline, report) = news.unwrap();
@@ -7061,16 +7141,15 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(may(&waits.waits_for), (false, false));
     ai.answer(waits.id, &Answer::AllowOnce).await.unwrap();
     until_task(&ai, "that it is sent", has_worked(1)).await;
-    // Nor does it count for a helper of that task.
+    // What a helper of that task writes, only the one who sent for it can send.
+    let sent = service.sent().len();
     let helps = using("delegate", json!({ "title": "Sender", "task": answers }));
     let now = ScheduleChange { instructions: Some(helps), when: soon(), ..ScheduleChange::default() };
     ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
     let run = until_task(&ai, "that it has a helper", has_worked(2)).await.runs.remove(0).conversation;
     let helper = ai.helpers(run).await.unwrap().remove(0).conversation.id;
-    let waits = until(&ai, helper, "that it asks", is_waiting).await.calls.remove(0);
-    assert_eq!(may(&waits.waits_for), (false, false));
-    ai.answer(waits.id, &Answer::Deny { text: String::new() }).await.unwrap();
-    until_idle(&ai, helper).await;
+    let tried = results(&until_idle(&ai, helper).await).remove(0);
+    assert!(tried.1 && service.sent().len() == sent, "{tried:?}");
     let turns_it_off = using("change_schedule", json!({ "id": task.id, "ask_first": false }));
     let now = ScheduleChange { instructions: Some(turns_it_off), when: soon(), ..ScheduleChange::default() };
     ai.change_schedule(task.id, &ScheduleChange { enabled: Some(true), ..now }).await.unwrap();
@@ -9124,7 +9203,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
     for (area, item) in [(CALENDARS, cabin), (SCREENS, page)] {
         emil.share_with_home(area, &item.to_string(), *kari_home, homes::Access::Read).await.unwrap();
     }
-    let there = Some("Change something that Kari's place can see?".to_owned());
+    let there = Some("Change something that Kari's place can see? Write it down".to_owned());
     assert_eq!(asks(true, event(cabin)).await, there);
     assert_eq!(asks(true, chore()).await, there);
     assert_eq!(asks(true, "update entities set name = 'Lunch' where kind = 'event'".into()).await, there);
@@ -9144,7 +9223,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
         calendars.into_iter().find(|calendar| calendar.details.name == "Kari's cabin")
     })
     .await;
-    assert_eq!(asks(false, event(theirs.id)).await, Some("Send this to Kari's place?".to_owned()));
+    assert_eq!(asks(false, event(theirs.id)).await, Some("Send this to Kari's place? Write it down".to_owned()));
     assert_eq!(asks(false, event(ours)).await, None);
 
     // Another app has nobody to ask, so it hears who can.

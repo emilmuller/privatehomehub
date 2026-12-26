@@ -309,13 +309,8 @@ pub fn find(rows: &[Row], message: Uuid) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use hub_messenger::{Emblem, MemberRole, MemberView, Reach};
-
     use super::*;
-
-    fn address(number: u128) -> Address {
-        Address { home: hub_protocol::HubKey([7; 32]), account: Uuid::from_u128(number) }
-    }
+    use crate::chat::tests::{address, chat};
 
     fn message(number: i64, from: u128, at: &str, body: Body) -> Message {
         Message {
@@ -345,43 +340,6 @@ mod tests {
             heard: vec![],
             unknown: vec![],
             delivery: Delivery::Read,
-        }
-    }
-
-    fn chat(messages: Vec<Message>) -> ChatView {
-        let member = |number| MemberView {
-            address: address(number),
-            person: None,
-            name: String::new(),
-            role: MemberRole::Admin,
-            home: None,
-            reach: Reach::Here,
-            is_me: number == 0,
-            read: 0,
-            identity: hub_protocol::chats::PublicIdentity { signing: vec![].into(), sealing: vec![].into() },
-        };
-        ChatView {
-            id: Uuid::nil(),
-            kind: ChatKind::Group,
-            title: String::new(),
-            group: None,
-            guest_of: None,
-            emblem: Emblem::Members,
-            members: vec![member(1), member(0)],
-            homes: vec![],
-            link: None,
-            messages: messages.into(),
-            forgotten: vec![],
-            growing: vec![],
-            unread: 0,
-            read: 0,
-            options: Default::default(),
-            gone: false,
-            is_new: false,
-            has_other_rules: false,
-            keeper: address(0).home,
-            waits_for: None,
-            at: Timestamp::UNIX_EPOCH,
         }
     }
 

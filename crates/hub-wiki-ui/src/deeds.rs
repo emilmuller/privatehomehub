@@ -1,23 +1,24 @@
 //! What can be done with a page, from the list and from the page itself.
 
 use gpui_kit::{App, SharedString, Window};
-use hub_app::{Account, ToShare, can_undo, did_not_work, gone, online, open_tab, open_window, share, words::many};
+use hub_app::{
+    Account, ToShare, ask_hub, can_undo, did_not_work, gone, online, open_tab, open_window, share, words::many,
+};
 use hub_client::{
-    Error, Session,
+    Error, Session, WikiChange,
     protocol::{
         Audience, homes,
         wiki::{SaveWikiPage, WikiCard},
     },
 };
 use hub_ui::{AskName, Icon, Picked, shortcut};
+use hub_views::wiki::{
+    subjects::Subject,
+    tree::{last, with_name},
+};
 use uuid::Uuid;
 
-use crate::{
-    change::{unchanged, undo},
-    page::Here,
-    subject::Subject,
-    thing_at,
-};
+use crate::{page::Here, thing_at};
 
 /// For the three dots over a page, and for a right click on it in the list. What it is called and whether it is there is
 /// about all of its parts, and the rest about the first one.
@@ -100,33 +101,17 @@ pub fn folder_deeds<New: Fn(&mut Window, &mut App)>(
     (options, run)
 }
 
-fn last(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or_default()
-}
-
 pub fn thing(card: &WikiCard) -> hub_app::Thing {
     thing_at(Here::Page(card.of, card.id), SharedString::from(card.name.clone()))
 }
 
-/// Changes the page as it is on the hub now, which may be another than the one in the list.
-async fn save(
-    session: Session,
-    card: WikiCard,
-    change: impl FnOnce(&mut SaveWikiPage),
-) -> Result<(SaveWikiPage, SaveWikiPage), Error> {
-    let before = unchanged(&session.wiki_page(card.of, card.id).await?);
-    let mut wanted = before.clone();
-    change(&mut wanted);
-    let after = session.save_wiki_page(&wanted).await?;
-    Ok((before, unchanged(&after.page)))
-}
-
-fn change(card: &WikiCard, change: impl FnOnce(&mut SaveWikiPage) + Send + 'static, cx: &mut App) {
-    let answer = online(cx, save(Account::session(cx), card.clone(), change));
+fn change(card: &WikiCard, change: impl Fn(&mut SaveWikiPage) + Send + Sync + 'static, cx: &mut App) {
+    let (session, card) = (Account::session(cx), card.clone());
+    let answer = online(cx, async move { session.change_wiki_pages(&[card], change).await });
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok((before, after)) => can_undo(move |session| undo(session, before, after), cx),
+            Ok(changed) => can_undo_all(changed, cx),
             Err(error) => did_not_work("The page wasn't changed.", &error, cx),
         });
     })
@@ -137,9 +122,15 @@ pub fn rename(subject: &Subject, window: &mut Window, cx: &mut App) {
     let parts: Vec<WikiCard> = subject.parts().cloned().collect();
     let save = move |name: String, cx: &mut App| {
         let parts = parts.clone();
-        hub_app::ask_hub(move |session| save_all(session, parts, move |page| page.name.clone_from(&name)), cx)
+        let change = move |page: &mut SaveWikiPage| page.name.clone_from(&name);
+        ask_hub(async move |session: Session| session.change_wiki_pages(&parts, change).await, cx)
     };
-    AskName::new("Rename page", "Name", "Rename").now(subject.main().name.clone()).ask(save, can_undo_all, window, cx);
+    AskName::new("Rename page", "Name", "Rename").now(subject.main().name.clone()).ask(
+        save,
+        |changed, _, cx| can_undo_all(changed, cx),
+        window,
+        cx,
+    );
 }
 
 /// Moves all pages that are `inside` to where the folder is with its new name.
@@ -148,94 +139,43 @@ pub fn rename_folder(path: &str, inside: Vec<WikiCard>, window: &mut Window, cx:
     let save = move |name: String, cx: &mut App| {
         let (known, inside) = (known.clone(), inside.clone());
         let change = move |page: &mut SaveWikiPage| page.folder = with_name(&page.folder, &known, &name);
-        hub_app::ask_hub(move |session| save_all(session, inside, change), cx)
+        ask_hub(async move |session: Session| session.change_wiki_pages(&inside, change).await, cx)
     };
-    AskName::new("Rename folder", "Name", "Rename").now(last(path).to_owned()).ask(save, can_undo_all, window, cx);
+    AskName::new("Rename folder", "Name", "Rename").now(last(path).to_owned()).ask(
+        save,
+        |changed, _, cx| can_undo_all(changed, cx),
+        window,
+        cx,
+    );
 }
 
 /// Puts all parts of a page into another folder.
-pub async fn move_to(subject: Subject, folder: String, session: Session) -> Result<Changed, Error> {
-    save_all(session, subject.parts().cloned().collect(), |page| page.folder.clone_from(&folder)).await
+pub async fn move_to(subject: Subject, folder: String, session: Session) -> Result<Vec<WikiChange>, Error> {
+    let parts: Vec<WikiCard> = subject.parts().cloned().collect();
+    session.change_wiki_pages(&parts, |page| page.folder.clone_from(&folder)).await
 }
 
-/// Pages before and after a change.
-pub type Changed = Vec<(SaveWikiPage, SaveWikiPage)>;
-
-fn can_undo_all(changed: Changed, _: &mut Window, cx: &mut App) {
-    can_undo(move |session| undo_all(session, changed), cx);
+/// Offers to undo a change of one page.
+pub fn can_undo_change(before: SaveWikiPage, after: SaveWikiPage, cx: &mut App) {
+    can_undo_all(vec![WikiChange { before, after }], cx);
 }
 
-/// All of them are changed, or none.
-async fn save_all(
-    session: Session,
-    cards: Vec<WikiCard>,
-    change: impl Fn(&mut SaveWikiPage),
-) -> Result<Changed, Error> {
-    let mut changed = Vec::with_capacity(cards.len());
-    for card in cards {
-        match save(session.clone(), card, &change).await {
-            Ok(both) => changed.push(both),
-            Err(error) => {
-                undo_all(session, changed).await?;
-                return Err(error);
-            }
-        }
-    }
-    Ok(changed)
-}
-
-pub async fn undo_all(session: Session, changed: Changed) -> Result<(), Error> {
-    for (before, after) in changed {
-        undo(session.clone(), before, after).await?;
-    }
-    Ok(())
-}
-
-/// Where something in `path` is once the folder that it is in, or one above that, has another name.
-fn with_name(path: &str, folder: &str, name: &str) -> String {
-    let at = folder.split('/').count() - 1;
-    let parts = path.split('/').enumerate().map(|(depth, part)| if depth == at { name } else { part });
-    parts.collect::<Vec<_>>().join("/")
+pub fn can_undo_all(changed: Vec<WikiChange>, cx: &mut App) {
+    can_undo(async move |session: Session| session.undo_in_wiki(changed).await, cx);
 }
 
 pub fn remove(subject: &Subject, cx: &mut App) {
     let session = Account::session(cx);
     let parts: Vec<(Audience, Uuid)> = subject.parts().map(|card| (card.of, card.id)).collect();
-    let answer = online(cx, async move {
-        let mut gone = Vec::with_capacity(parts.len());
-        for (of, id) in parts {
-            let version = session.wiki_page(of, id).await?.version;
-            session.remove_wiki_page(of, id).await?;
-            gone.push((of, id, version));
-        }
-        Ok(gone)
-    });
+    let answer = online(cx, async move { session.remove_wiki_pages(parts).await });
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
             Ok(all) => {
-                let back = async move |session: Session| {
-                    for (of, id, version) in all {
-                        session.go_back_in_wiki(of, id, version).await?;
-                    }
-                    Ok(())
-                };
-                gone("Page deleted", back, cx);
+                gone("Page deleted", async move |session: Session| session.bring_back_wiki_pages(all).await, cx);
             }
             Err(error) => did_not_work("The page wasn't deleted.", &error, cx),
         });
     })
     .detach();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::with_name;
-
-    #[test]
-    fn a_folder_with_another_name_keeps_what_is_around_it() {
-        assert_eq!(with_name("House", "House", "Home"), "Home");
-        assert_eq!(with_name("House/Garden/Trees", "House/Garden", "Outside"), "House/Outside/Trees");
-        assert_eq!(with_name("house/Garden", "House", "Home"), "Home/Garden");
-    }
 }

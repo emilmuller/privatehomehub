@@ -33,15 +33,14 @@ use hub_client::{
     protocol::{Circle, DeletedCircle, Person, PersonSummary, clean_name},
 };
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
-use hub_messages_ui::{
-    Friend, InShort, NewMeeting, Steady, can_write_to, friends, message_group, where_people_are, write_to,
-};
+use hub_messages_ui::{InShort, NewMeeting, Steady, can_write_to, friends, message_group, where_people_are, write_to};
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, FormGroup, Icon, Link, ListKey, ListKeys, Notice,
     PAGE_EDGE, Picked, RightClickMenu, Scrolls, Side, StyledText, Tile, Tone, Toolbar, Tools, Turn, flyout, heading,
     high, home_sign, list_room, motion::Appears, open_menu, options, page_width, screen, side, side_heading, side_icon,
     side_title, smooth, switch, with_list,
 };
+use hub_views::chat::Friend;
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 

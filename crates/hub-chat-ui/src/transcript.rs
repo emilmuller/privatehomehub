@@ -826,7 +826,8 @@ impl Transcript {
             // The place of the last line, so that nothing moves when the answer is there.
             all.push(div().h(high(26.)).into_any_element());
         }
-        div().w_full().flex().flex_col().children(all).into_any_element()
+        // Other answers in the same chat count from the start as well.
+        div().id(("answer", cx.entity_id())).w_full().flex().flex_col().children(all).into_any_element()
     }
 
     /// The row that is opening or closing right now, which has another height with every frame.
@@ -863,7 +864,7 @@ impl Transcript {
             Row::Answer { number, text, is_writing } => self.answer_text(number, text.into(), is_writing, shape, cx),
             Row::Work { number, steps } => self.work(index, number, &steps, window, cx),
             Row::Changed { number, changed } => self.changed(number, &changed, cx),
-            Row::Saved { number, saved, deeds } => self.saved(number, &saved, &deeds, cx),
+            Row::Saved { number, saved } => self.saved(number, &saved, cx),
             Row::Piece(shown) => match self.piece(&shown, cx) {
                 Some(piece) => {
                     let next = self.rows[index..].iter().find_map(|row| match row {
@@ -1053,17 +1054,11 @@ impl Transcript {
     }
 
     /// What the AI saved in the hub, and who can see it.
-    fn saved(
-        &mut self,
-        number: usize,
-        saved: &Arc<[Saved]>,
-        deeds: &Arc<[Uuid]>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn saved(&mut self, number: usize, saved: &Arc<[Saved]>, cx: &mut Context<Self>) -> AnyElement {
         let before = self.saved.get(&number).cloned();
-        let card = before.clone().filter(|card| card.read(cx).shows(saved, deeds)).unwrap_or_else(|| {
+        let card = before.clone().filter(|card| card.read(cx).shows(saved)).unwrap_or_else(|| {
             let is_open = before.is_some_and(|before| before.read(cx).is_open);
-            let card = cx.new(|cx| SavedCard::new(saved.clone(), deeds.clone(), is_open, cx));
+            let card = cx.new(|_| SavedCard::new(saved.clone(), is_open));
             let row_of = move |this: &Self| {
                 this.rows.iter().position(|row| matches!(row, Row::Saved { number: other, .. } if *other == number))
             };
@@ -1246,6 +1241,8 @@ impl Transcript {
         let said = how.as_ref().and_then(|how| how.read(cx).said());
         let sources = acts::draw_sources(&format!("turn-{}-{number}", cx.entity_id()), &turn.sources, cx);
         div()
+            // Each has a button to undo it, and a click is only for one of them.
+            .id(("foot", number))
             .w_full()
             .flex()
             .flex_col()
@@ -1263,9 +1260,11 @@ impl Transcript {
         }
         let (of, turn) = (self.of(), turn.clone());
         let how = cx.new(|cx| How::new(turn, of, cx));
-        // It gets higher when the hub answers.
-        cx.observe(&how, |_, _, cx| {
-            cx.emit(Moved::Hold);
+        // What is open of it gets higher when the hub answers.
+        cx.observe(&how, move |this, _, cx| {
+            if this.opened.contains(&Fold::Turn(number)) {
+                cx.emit(Moved::Hold);
+            }
             cx.notify();
         })
         .detach();
