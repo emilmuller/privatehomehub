@@ -1,0 +1,57 @@
+name: Try the browser
+on:
+  push:
+    branches: [claude/project-thread-nn0f3v]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 64
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Windows, on: windows-2025, folder: "C:/try" }
+          - { system: Linux, on: ubuntu-24.04, folder: /srv/try }
+    name: browser on ${{ matrix.system }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOMEHUB_TRY_SERVICE: ${{ matrix.folder }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo install -d -o "$USER" "$HOMEHUB_TRY_SERVICE"
+            sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin --home-dir /var/lib/private-home-hub homehub
+          fi
+          mkdir -p "$HOMEHUB_TRY_SERVICE"
+          if [ "$RUNNER_OS" = Linux ]; then sudo install -d -o homehub -g homehub -m 700 /var/lib/private-home-hub; fi
+      # Nobody is signed in there, and it has no screen.
+      - name: Use web pages from such an account
+        run: |
+          test="$(cargo --color never test --release --locked -p hub-browser --test browser --no-run 2>&1 |
+            tee /dev/stderr | sed -n 's/.*Executable .*(\(.*\))/\1/p')"
+          cp "$test" "$HOMEHUB_TRY_SERVICE/browser.exe"
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo systemd-run --uid=homehub --pipe --wait -p PrivateTmp=yes "$HOMEHUB_TRY_SERVICE/browser.exe" --nocapture
+          else
+            # Windows ends the service, because it does not know what to answer. What it has started goes on.
+            printf 'browser.exe --nocapture > browser.log 2>&1\r\necho Ended with %%errorlevel%% >> browser.log\r\n' > C:/try/browser.cmd
+            export MSYS_NO_PATHCONV=1
+            sc.exe create HomeHubTry binPath= 'cmd.exe /c cd /d C:\try && start /b cmd /c browser.cmd' obj= 'NT SERVICE\HomeHubTry'
+            icacls.exe 'C:\try' /grant 'NT SERVICE\HomeHubTry:(OI)(CI)M'
+            sc.exe start HomeHubTry || true
+            for second in $(seq 300); do ! grep -q "Ended with" C:/try/browser.log || break; sleep 1; done
+            cat C:/try/browser.log
+            grep -q "Ended with 0" C:/try/browser.log
+          fi
+
