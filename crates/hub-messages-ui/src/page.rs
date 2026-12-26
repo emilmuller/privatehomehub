@@ -544,7 +544,7 @@ impl Messages {
             let rim = c.window;
             // Those behind look out from under the ones before them.
             let faces = ais.iter().take(3).enumerate().map(|(index, ai)| {
-                let face = ai_face(2_000 + index as u64, ai.home.as_deref(), px(16.), false, cx);
+                let face = ai_face(2_000 + index as u64, ai.home.as_deref(), px(16.), Default::default(), cx);
                 div().when(index > 0, |this| this.ml(px(-7.)).p(px(1.5)).rounded_full().bg(rim)).child(face)
             });
             div()
@@ -615,7 +615,7 @@ impl Messages {
                 false if going.is_here => "Call in progress".to_owned(),
                 false => "Join".to_owned(),
             };
-            let green = hub_calls_ui::GREEN;
+            let green = hub_calls_ui::green();
             toolbar = toolbar.right(
                 div()
                     .id("join")

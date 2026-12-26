@@ -23,7 +23,7 @@ use crate::{
     colors::Colors,
     outside::{Place, Sky, Weather},
     scroll::bars,
-    system::{self, Accent, System},
+    system::{self, Accent, AccentColor, System},
     window_glass::{self, Transparency, wants_through},
 };
 
@@ -244,7 +244,7 @@ pub struct Metrics {
 }
 
 /// Keeps a window in the style of the app, see [`Style::follow_system`].
-pub type Follows = [Subscription; 10];
+pub type Follows = [Subscription; 11];
 
 /// How large letters are, and how high a line of them is. The two belong together: neither changes alone.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -395,6 +395,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.set_global(Outside::default());
     cx.set_global(Night::default());
     cx.set_global(Transparency::default());
+    cx.set_global(AccentColor::default());
     cx.set_global(IconStyle::default());
     system::init(Platform::current(), cx);
     apply(cx.window_appearance(), cx);
@@ -444,6 +445,7 @@ impl Style {
             cx.observe_global_in::<Outside>(window, again),
             cx.observe_global_in::<System>(window, again),
             cx.observe_global_in::<Transparency>(window, again),
+            cx.observe_global_in::<AccentColor>(window, again),
             cx.observe_global_in::<IconStyle>(window, again),
             // Its glass depends on the screen that it is on.
             cx.observe_window_bounds(window, |_, window, cx| window_glass::fit(window, cx)),
@@ -557,7 +559,7 @@ impl Style {
     }
 
     fn when(&self, dark: bool, cx: &App) -> Self {
-        let colors = Colors::new(self.platform, dark, cx.global::<System>().accent, self.through);
+        let colors = Colors::new(self.platform, dark, AccentColor::now(cx), self.through);
         Self { dark, colors, ..self.clone() }
     }
 }
@@ -602,7 +604,7 @@ fn wants_dark(system: WindowAppearance, cx: &App) -> bool {
 fn apply(system: WindowAppearance, cx: &mut App) {
     cx.set_reduce_motion(!system::wants_motion());
     let dark = cx.global::<Night>().0 || wants_dark(system, cx);
-    let accent = cx.global::<System>().accent;
+    let accent = AccentColor::now(cx);
     let scale = cx.global::<TextSize>().scale(cx);
     TEXT_SCALE.store(scale.to_bits(), Relaxed);
     let fonts = cx.text_system().all_font_names();
@@ -641,7 +643,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.accent_foreground = colors.text;
         theme.colors.switch = colors.text_disabled;
         theme.colors.overlay = Hsla { a: if style.dark { 0.55 } else { 0.3 }, ..gpui_kit::black() };
-        theme.colors.primary = colors.accent;
+        theme.colors.primary = colors.accent_ground;
         theme.colors.primary_foreground = colors.on_accent;
         // The colors of changed lines.
         theme.colors.success = colors.added_line;

@@ -9,18 +9,18 @@ const SPEAKS = 0.35;
 
 /** The colors that stand for people, light and deep. They are the same as in the app, see `colors_of` in `hub-ui`. */
 const PORTRAITS = [
-  ["#c26a50", "#b35c43"],
-  ["#3f8580", "#357772"],
-  ["#7b68b3", "#6d5aa5"],
-  ["#5675b8", "#4867aa"],
-  ["#b4627c", "#a5546e"],
-  ["#9c7a32", "#8d6c27"],
-  ["#658548", "#58773c"],
-  ["#3f7f9f", "#347191"],
-  ["#b05a5a", "#a14c4d"],
-  ["#8f7059", "#80634d"],
-  ["#98609a", "#89528b"],
-  ["#65738c", "#58667e"],
+  ["#ff383c", "#f50005"],
+  ["#ef7000", "#c65d00"],
+  ["#2dab4c", "#248a3e"],
+  ["#00a998", "#008b7c"],
+  ["#00a6b1", "#00858e"],
+  ["#00a2c4", "#0085a1"],
+  ["#0088ff", "#007ae5"],
+  ["#6155f5", "#6155f5"],
+  ["#cb30e0", "#ca2cdf"],
+  ["#ff2d55", "#f4002e"],
+  ["#ac7f5e", "#9b7050"],
+  ["#8e8e93", "#79797f"],
 ];
 
 /** Two letters and a color that stand for somebody without a picture. `around` gets the color as well. */

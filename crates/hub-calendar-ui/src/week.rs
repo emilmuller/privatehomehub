@@ -293,7 +293,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         .rounded_full()
         .text_subtitle(&style)
         .text_as_large_as(pt(18.))
-        .when(is_today, |this| this.bg(c.accent).text_color(c.on_accent))
+        .when(is_today, |this| this.bg(c.accent_ground).text_color(c.on_accent))
         .child(day.day().to_string());
     let moon = light.moon.draw(px(13.), lit, unlit);
     let heading = div()
@@ -590,9 +590,9 @@ fn draw_block(
         .rounded(radius)
         .bg(tint.soft)
         .hover(|this| this.bg(tint.soft_hover))
-        .when(tentative, |this| this.border_1().border_dashed().border_color(tint.solid))
+        .when(tentative, |this| this.border_1().border_dashed().border_color(tint.plain))
         .text_color(tint.text)
-        .child(div().absolute().left_0().top_0().bottom_0().w(px(4.)).bg(tint.solid))
+        .child(div().absolute().left_0().top_0().bottom_0().w(px(4.)).bg(tint.plain))
         .child(
             div()
                 .flex()

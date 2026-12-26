@@ -276,7 +276,7 @@ impl Elsewhere {
                 .items_center()
                 .gap(px(12.))
                 .h(high(34.))
-                .child(div().w(px(3.)).h(px(20.)).rounded_full().bg(tint.solid))
+                .child(div().w(px(3.)).h(px(20.)).rounded_full().bg(tint.plain))
                 .child(div().flex_1().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
                 .child(div().flex_none().text_caption(&style).child(words::when(&occurrence.when, self.known.today)))
                 .rise(("next", index), index + 1)

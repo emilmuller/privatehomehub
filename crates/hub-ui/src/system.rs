@@ -2,16 +2,21 @@
 //! chose, whether one may see through things, and whether they move.
 
 use gpui_kit::{App, BorrowAppContext, Global, Hsla};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     colors::{legible, rgb},
     style::Platform,
 };
 
-/// The two shades of an accent that an app needs.
+/// The shades of an accent that an app needs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Shades {
+    /// As it was chosen.
+    pub plain: Hsla,
+    /// Behind words.
     pub fill: Hsla,
+    /// For words.
     pub text: Hsla,
 }
 
@@ -30,7 +35,10 @@ impl Accent {
         let fill = if color.l - deep.l < 0.2 { deep } else { color };
         // The same at night, as in macOS, unless it would be lost on a dark page.
         let by_night = legible(fill, night, 3.);
-        Self { light: Shades { fill, text: deep }, dark: Shades { fill: by_night, text: legible(color, night, 7.) } }
+        Self {
+            light: Shades { plain: legible(color, white, 1.5), fill, text: deep },
+            dark: Shades { plain: legible(color, night, 3.), fill: by_night, text: legible(color, night, 7.) },
+        }
     }
 }
 
@@ -46,13 +54,46 @@ pub(crate) struct System {
 
 impl Global for System {}
 
-/// The blue of macOS.
-const BLUE: u32 = 0x0070f5;
+/// Which accent color somebody wants for what one can press and what is selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccentColor {
+    /// Like everything else on this computer.
+    System,
+    Of(hub_colors::Accent),
+}
+
+impl Default for AccentColor {
+    /// The colors of the app go with this blue. A Mac and Linux bring one of their own that goes with them as well.
+    fn default() -> Self {
+        if cfg!(target_os = "windows") { Self::Of(hub_colors::Accent::Blue) } else { Self::System }
+    }
+}
+
+impl Global for AccentColor {}
+
+impl AccentColor {
+    /// The accent of the app now.
+    pub(crate) fn now(cx: &App) -> Accent {
+        match cx.try_global::<Self>().copied().unwrap_or_default() {
+            Self::System => cx.global::<System>().accent,
+            Self::Of(accent) => Accent::from_one(rgb(accent.color())),
+        }
+    }
+
+    /// How a choice looks, for somebody who picks one.
+    pub fn sample(self, cx: &App) -> Hsla {
+        match self {
+            Self::System => cx.global::<System>().accent.light.plain,
+            Self::Of(accent) => rgb(accent.color()),
+        }
+    }
+}
 
 impl System {
     fn usual(platform: Platform) -> Self {
         let accent = match platform {
-            Platform::Windows | Platform::MacOs => BLUE,
+            Platform::Windows | Platform::MacOs => hub_colors::Accent::Blue.color(),
             Platform::Gnome => 0x3584e4,
         };
         Self { accent: Accent::from_one(rgb(accent)), transparency: true, text: 1. }
@@ -107,7 +148,7 @@ mod windows_11 {
         UI::ViewManagement::{UIColorType, UISettings},
     };
 
-    use super::{Accent, BLUE, System, learn};
+    use super::{Accent, System, learn};
     use crate::colors::rgb;
 
     /// Windows stops telling once this is gone.
@@ -155,11 +196,7 @@ mod windows_11 {
     fn ask() -> windows::core::Result<System> {
         let settings = UISettings::new()?;
         let color = settings.GetColorValue(UIColorType::Accent)?;
-        // Whoever never chose one gets our blue and not that of Windows.
-        let accent = match (color.R, color.G, color.B) {
-            (0x00, 0x78, 0xd4 | 0xd7) => rgb(BLUE),
-            (r, g, b) => rgb(u32::from_be_bytes([0, r, g, b])),
-        };
+        let accent = rgb(u32::from_be_bytes([0, color.R, color.G, color.B]));
         let transparency = settings.AdvancedEffectsEnabled()?;
         let text = settings.TextScaleFactor()? as f32;
         Ok(System { accent: Accent::from_one(accent), transparency, text })

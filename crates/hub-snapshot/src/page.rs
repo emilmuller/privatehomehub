@@ -11,7 +11,7 @@ use hub_protocol::{
 };
 use jiff::Timestamp;
 
-use crate::{FACES, SCALE, drawn, ready_made};
+use crate::{FACES, SCALE, Shot, Shots, Side, drawn, ready_made};
 
 /// The longest emoji are families, with this many signs.
 const LONGEST_EMOJI: usize = 12;
@@ -83,10 +83,19 @@ struct Writer<'s> {
     /// How wide all of it is, in points.
     width: f32,
     now: Timestamp,
-    /// What a ready-made part shows, in words. None if it is only about the words in the designs, and nobody looks at it.
-    outline: Option<&'s dyn Fn(&Part) -> String>,
+    /// None if it is only about the words in the designs, and nobody looks at it.
+    ready: Option<Ready<'s>>,
     html: String,
     pictures: Vec<Vec<u8>>,
+}
+
+/// What is known about the parts that nobody has designed.
+#[derive(Clone, Copy)]
+pub struct Ready<'s> {
+    /// What one shows, in words.
+    pub outline: &'s dyn Fn(&Part) -> String,
+    pub shots: &'s Shots,
+    pub side: Side,
 }
 
 pub fn write(
@@ -94,9 +103,9 @@ pub fn write(
     scheme: &Scheme,
     (width, edge): (f32, f32),
     now: Timestamp,
-    outline: Option<&dyn Fn(&Part) -> String>,
+    ready: Option<Ready<'_>>,
 ) -> Page {
-    let mut writer = Writer { scheme, width, now, outline, html: String::with_capacity(4096), pictures: vec![] };
+    let mut writer = Writer { scheme, width, now, ready, html: String::with_capacity(4096), pictures: vec![] };
     let _ = write!(
         writer.html,
         "<!doctype html><html><head><style>* {{ box-sizing: border-box; }} html, body {{ margin: 0; }}
@@ -122,13 +131,13 @@ impl Writer<'_> {
     fn part(&mut self, part: &Part, around: &Around) {
         match part {
             Part::Design(node) => self.node(node, around),
-            Part::Row { parts } | Part::Card { parts, .. } if parts.iter().any(has_design) => {
+            Part::Row { parts } | Part::Card { parts, .. } if parts.iter().any(|part| has(part, &is_drawn)) => {
                 let row = if matches!(part, Part::Row { .. }) { "flex-direction:row" } else { "flex-direction:column" };
                 let _ = write!(self.html, "<div style=\"display:flex;{row};gap:12px\">");
                 parts.iter().for_each(|part| self.part(part, around));
                 self.html.push_str("</div>");
             }
-            Part::Grid { parts, width } if parts.iter().any(has_design) => {
+            Part::Grid { parts, width } if parts.iter().any(|part| has(part, &is_drawn)) => {
                 let least = width.unwrap_or(210.).clamp(120., 600.);
                 self.html.push_str("<div style=\"display:flex;flex-wrap:wrap;gap:16px\">");
                 for part in parts {
@@ -137,6 +146,11 @@ impl Writer<'_> {
                     self.html.push_str("</div>");
                 }
                 self.html.push_str("</div>");
+            }
+            Part::OnDevice(program)
+                if let Some(shot) = self.ready.and_then(|ready| ready.shots.get(&(program.id.clone(), ready.side))) =>
+            {
+                self.shot(shot, around);
             }
             // The app decides how those look, and what they do when there is little room.
             _ if let Some(node) = ready_made::drawn(part, self.scheme.dark, around.on_card) => {
@@ -152,7 +166,7 @@ impl Writer<'_> {
                     self.html,
                     "<div data-apart style=\"border:1px dashed {line};border-radius:8px;padding:8px 12px;color:{quiet};\
                      font-size:12px;white-space:pre-wrap\">{}</div>",
-                    self.outline.map(|outline| escaped(outline(part).trim())).unwrap_or_default()
+                    self.ready.map(|ready| escaped((ready.outline)(part).trim())).unwrap_or_default()
                 );
             }
         }
@@ -442,7 +456,7 @@ impl Writer<'_> {
     }
 
     fn drawing(&mut self, drawing: &Drawing, node: &Node, around: &Around) {
-        if self.outline.is_none() {
+        if self.ready.is_none() {
             return;
         }
         let same = self.scheme.paint(around.ink, Use::Shape, &around.on);
@@ -457,8 +471,20 @@ impl Writer<'_> {
         );
     }
 
+    fn shot(&mut self, shot: &Shot, around: &Around) {
+        let line = self.scheme.paint(Ink::role(Role::Line), Use::Line, &around.on);
+        let _ = write!(
+            self.html,
+            "<div data-apart style=\"width:100%;height:{}px;border:1px solid {line};border-radius:12px;overflow:hidden\">\
+             <img src=\"picture:{}\" style=\"width:100%;height:100%;object-fit:contain\"></div>",
+            shot.height,
+            self.pictures.len()
+        );
+        self.pictures.push(shot.png.clone());
+    }
+
     fn image(&mut self, draw: impl FnOnce() -> Option<Vec<u8>>, look: &str) {
-        if self.outline.is_none() {
+        if self.ready.is_none() {
             let _ = write!(self.html, "<span style=\"display:inline-block;{look}\"></span>");
         } else if let Some(png) = draw() {
             let _ = write!(self.html, "<img src=\"picture:{}\" style=\"{look}\">", self.pictures.len());
@@ -467,12 +493,43 @@ impl Writer<'_> {
     }
 }
 
-pub fn has_design(part: &Part) -> bool {
+/// Whether it is one of those, or has one of them in it.
+pub fn has(part: &Part, which: &dyn Fn(&Part) -> bool) -> bool {
     match part {
-        Part::Design(_) => true,
-        Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => parts.iter().any(has_design),
+        part if which(part) => true,
+        Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => {
+            parts.iter().any(|part| has(part, which))
+        }
         _ => false,
     }
+}
+
+/// What is drawn as it looks, and not only as a box.
+fn is_drawn(part: &Part) -> bool {
+    matches!(part, Part::Design(_) | Part::OnDevice(_))
+}
+
+/// How wide a story is, in points.
+pub const STORY: f32 = 960.;
+
+/// Pictures in rows of two, with a line above each.
+pub fn story(shots: &[(String, Shot)], scheme: &Scheme, edge: f32) -> Page {
+    let mut html = format!(
+        "<!doctype html><html><head><style>* {{ box-sizing: border-box; }} html, body {{ margin: 0; }}
+         body {{ background: {}; color: {}; font: 400 13px/1.5 Inter; padding: {edge}px; }}
+         img {{ width: 100%; display: block; border: 1px solid {}; border-radius: 12px; }}</style></head><body>
+         <div style=\"display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px\">",
+        scheme.page,
+        scheme.text.over(scheme.page),
+        scheme.line.over(scheme.page),
+    );
+    let mut pictures = Vec::with_capacity(shots.len());
+    for (number, (words, shot)) in shots.iter().enumerate() {
+        let _ = write!(html, "<div><div>{}. {}</div><img src=\"picture:{number}\"></div>", number + 1, escaped(words));
+        pictures.push(shot.png.clone());
+    }
+    html.push_str("</div></body></html>");
+    Page { html, pictures }
 }
 
 fn inked(around: Ink, given: Option<Ink>) -> Ink {
