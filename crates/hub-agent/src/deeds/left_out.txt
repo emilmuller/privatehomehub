@@ -1,0 +1,446 @@
+What the hub answers without a deed for it. A test compares this with everything the hub answers, so whoever adds a
+feature decides here how the AI can use it: with a deed, with a tool, or not at all because of one of the reasons below.
+
+# With the tool agenda
+POST /calendar/agenda
+GET /calendar/events/{id}
+POST /calendar/preview
+GET /calendar/search
+GET /day
+
+# With the tool answer_invitation
+POST,DELETE /mail/mails/{id}/invitation
+
+# With the tool arrange_photos
+POST /albums
+PATCH,DELETE /albums/{id}
+PUT /albums/{id}/cover/{file}
+PUT,DELETE /albums/{id}/files/{file}
+PUT,DELETE /files/{id}/alike
+PUT /files/{id}/sort
+POST /files/{id}/tags
+DELETE /files/{id}/tags/{tag}
+PUT /photos/facts
+PUT,DELETE /photos/order/{id}
+
+# With the tool bring_files
+POST /ai/computers/{id}/keep
+
+# With the tool browser_use
+GET,POST /ai/conversations/{id}/browser
+
+# With the tool change_data
+POST /calendars/{id}/touch
+
+# With the tool change_files
+DELETE /files/{id}
+POST /files/{id}/copy
+POST /folders
+POST /trash/{id}/restore
+
+# With the tool change_mail
+POST /mail/labels
+POST /mail/threads/change
+
+# With the tool change_schedule
+PATCH,DELETE /ai/schedules/{id}
+
+# With the tool create_schedule
+POST /ai/schedules
+
+# With the tool delegate
+POST /ai/conversations
+
+# With the tool delete_event
+POST /calendar/events/{id}/delete
+
+# With the tool delete_mail_permanently
+POST /mail/threads/erase
+
+# With the tool find_places
+GET /map/at
+POST /map/find
+GET /map/search
+
+# With the tool invite_guests
+GET,POST,DELETE /mail/invites/{event}
+
+# With the tool keep_file
+POST /mail/mails/{id}/files/{index}/keep
+
+# With the tool look_at_mail_settings
+GET /mail/rules
+GET /mail/subscriptions
+
+# With the tool open
+GET /ai/conversations
+GET /ai/conversations/{id}
+GET /ai/projects
+GET /ai/projects/{id}/things
+GET /ai/schedules
+GET /ai/skills
+GET /albums
+GET /albums/{id}
+GET /chats
+GET /chats/{id}/files/{file}
+GET /files
+GET /files/recent
+GET /files/said
+GET /files/tree
+GET /files/{id}
+GET /files/{id}/content
+GET /files/{id}/pages
+GET /files/{id}/pages/{page}
+GET /files/{id}/tags
+GET /files/{id}/talk
+GET /folders
+GET /mail/about-address
+GET /mail/activity
+GET /mail/drafts/{id}
+GET /mail/mails/{id}/files
+GET /mail/mails/{id}/files/{index}
+GET /mail/mails/{id}/files/{index}/look
+GET /mail/mails/{id}/files/{index}/look/{page}/{size}
+GET /mail/overview
+GET /mail/people
+POST /mail/threads/find
+GET /mail/threads/{id}
+GET /mail/threads/{id}/history
+POST /mail/threads/{id}/summarize
+GET /people/{id}/photos
+GET /photos
+GET /photos/apart
+GET /photos/apart/{sort}
+GET /photos/contacts
+GET /photos/home
+GET /photos/map
+GET /photos/map/all
+GET /photos/order
+GET /photos/towns
+GET /photos/wall
+GET /screens
+GET /trash
+GET /wiki
+GET /wiki/history
+GET /wiki/instructions
+GET /wiki/memos
+GET /wiki/questions
+GET /wiki/topics
+GET /wiki/{of}/pages/{id}
+GET /wiki/{of}/pages/{id}/history
+
+# With the tool read_letter
+POST /papers
+GET /papers/at
+GET /papers/{id}
+POST /papers/{id}/accept
+GET /papers/{id}/pages
+
+# With the tool remove_skill
+POST /ai/skills/remove
+
+# With the tool run_command
+GET /ai/computers
+
+# With the tool save_event
+POST /calendar/bring
+POST /calendar/events
+PUT /calendar/events/{id}
+POST /calendar/look
+POST /calendar/read
+POST /calendars/{id}/import
+
+# With the tool save_mail_rule
+POST /mail/rules
+POST /mail/rules/try
+PUT,DELETE /mail/rules/{id}
+
+# With the tool save_plugin
+GET,POST /plugins
+POST /plugins/build
+
+# With the tool save_project
+POST /ai/projects
+PATCH /ai/projects/{id}
+POST /ai/projects/{id}/things
+DELETE /ai/projects/{id}/things/{thing}
+
+# With the tool save_screen
+POST,DELETE /screens/{id}
+
+# With the tool save_skill
+POST /ai/skills/go-back
+POST /ai/skills/history
+
+# With the tool search
+GET,POST /search
+POST /search/entry
+POST /search/models/offers
+
+# With the tool send_mail
+POST /mail/drafts/{id}/send
+
+# With the tool send_message
+GET /chats/contacts
+GET /chats/people
+
+# With the tool set_automatic_reply
+PUT /mail/mailboxes/{id}/away
+
+# With the tool unsubscribe
+POST /mail/subscriptions/stop
+POST /mail/threads/{id}/unsubscribe
+
+# With the tool use_calendars
+GET /calendar/events/{id}/guests/{contact}
+
+# With the tool use_devices
+GET /house
+POST /house/{id}/do
+
+# With the tool use_history
+GET /activity/requests/{id}
+GET /activity/{id}/requests
+POST /ai/conversations/{id}/undo
+POST /ai/ideas/{id}/undo
+POST /calendar/undo/{id}
+
+# With the tool use_hub
+GET /accounts/{id}
+
+# With the tool use_people
+GET /contacts
+POST /contacts/look
+GET /contacts/{id}
+GET /facts/{id}
+
+# With the tool use_places
+GET /home/weather
+
+# With the tool use_posts
+GET /posts/{id}
+
+# With the tool use_sharing
+POST /calendars/{id}/share
+DELETE /shares/{area}/{item}/homes/{home}
+
+# With the tool whereabouts
+GET /chats/positions
+
+# With the tool write_mail
+POST /mail/drafts
+PUT,DELETE /mail/drafts/{id}
+POST /mail/drafts/{id}/files
+POST /mail/drafts/{id}/files/hub/{file}
+DELETE /mail/drafts/{id}/files/{index}
+POST /mail/drafts/{id}/write
+
+# With the tool write_page
+POST /wiki/instructions
+POST /wiki/memos
+POST /wiki/pages
+POST /wiki/settle
+DELETE /wiki/{of}/memos/{id}
+DELETE /wiki/{of}/pages/{id}
+DELETE /wiki/{of}/pages/{id}/instructions/{line}
+POST /wiki/{of}/pages/{id}/versions/{version}
+DELETE /wiki/{of}/questions/{id}
+POST /wiki/{of}/sources
+
+# Only people: who gets in, passwords and keys, accounts that somebody signs in to, what costs extra, and answers to the questions of the AI itself
+POST /accounts
+POST /accounts/begin
+POST /accounts/find
+POST /accounts/finish
+GET /accounts/services
+PUT,DELETE /accounts/services/{id}
+POST /accounts/{id}/parts/{part}
+POST /ai/calls/{id}/answer
+GET /ai/calls/{id}/preview
+POST /ai/ideas/{id}/answer
+POST /ai/models
+POST /ai/own/models
+GET,PUT /ai/own/settings
+GET /ai/own/troubles
+GET,DELETE /ai/troubles
+POST /ai/websites
+POST /ai/websites/{id}/cancel
+POST /ai/websites/{id}/done
+POST /apps
+POST /apps/request
+POST /apps/request/answer
+DELETE /auth/code
+POST /auth/code/finish
+POST /auth/code/start
+POST /auth/lock
+POST /auth/login/code
+POST /auth/login/finish
+POST /auth/login/start
+POST /auth/passkey/finish
+POST /auth/passkey/start
+POST /auth/register/finish
+POST /auth/register/start
+POST /auth/sign-out
+POST /backups
+GET /backups/disks
+PUT,DELETE /backups/home
+GET /backups/offers
+GET /backups/recovery-key
+POST /backups/{id}/bring-back
+POST /computers/arrive
+POST /computers/arrive/{id}
+POST /computers/arrive/{id}/number
+GET /computers/arriving
+DELETE /computers/arriving/{id}
+POST /computers/arriving/{id}/allow
+POST /computers/arriving/{id}/choose
+GET /emergency-access
+PUT,DELETE /emergency-access/contacts/{person}
+POST /emergency-access/contacts/{person}/deny
+POST,DELETE /emergency-access/to/{person}
+GET,POST /passkeys
+POST /passkeys/finish
+PATCH,DELETE /passkeys/{id}
+DELETE /people/{id}/account
+DELETE /people/{id}/account/permanently
+POST /people/{id}/account/restore
+PUT,DELETE /people/{id}/carers
+GET /people/{id}/devices
+DELETE /people/{id}/devices/{device}
+POST /people/{id}/password-link
+GET,PUT,DELETE /people/{id}/picture
+PUT /people/{id}/role
+POST /photos/order/waiting/{space}
+PUT /search/models
+POST /setup/backups
+POST /setup/restore
+POST /sources
+
+# Only the apps: the chats are end-to-end encrypted, and the keys are on the devices of the people
+POST /chats
+GET,POST /chats/archive
+GET /chats/calls
+GET /chats/guests
+PUT /chats/identity
+GET /chats/signals
+POST,DELETE /chats/{id}/call
+POST /chats/{id}/call/left
+GET /chats/{id}/door
+PUT,DELETE /chats/{id}/files/{file}
+POST /chats/{id}/files/{file}/taken-back
+POST /chats/{id}/guests
+GET,POST /chats/{id}/guests/door
+POST /chats/{id}/guests/links
+DELETE /chats/{id}/guests/links/{link}
+PUT /chats/{id}/guests/{guest}
+PUT /chats/{id}/guests/{guest}/room
+GET,POST /chats/{id}/letters
+POST /chats/{id}/now
+PUT,DELETE /chats/{id}/positions/{share}
+POST /chats/{id}/read
+POST /chats/{id}/signals
+POST /chats/{id}/visit
+POST /chats/{id}/writing
+GET /old-chats
+POST,PUT,DELETE /old-chats/{id}
+GET,PUT /old-chats/{id}/pages/{page}
+
+# Nothing to do there: how the apps show things, keep up to date and move files
+GET /ai/at-home
+POST /ai/computer/asked/{id}
+POST /ai/computer/calls/{id}
+POST /ai/computer/commands
+GET /ai/computer/events
+POST /ai/computer/news/{conversation}
+GET,PUT /ai/computer/parcels/{id}
+POST /ai/computer/ready
+POST /ai/computers/{id}/ask
+GET /ai/conversations/{id}/answers/{answer}/request
+POST /ai/conversations/{id}/continue
+GET /ai/conversations/{id}/kept/{kept}
+POST /ai/conversations/{id}/messages
+POST /ai/conversations/{id}/pieces/{call}
+GET /ai/conversations/{id}/requests
+POST /ai/conversations/{id}/stop
+GET /ai/events
+PUT /ai/in-view
+POST /ai/ideas/look
+POST /ai/messages
+GET /ai/notifications
+POST /ai/notifications/read
+DELETE /ai/queued/{id}
+GET /ai/status
+POST /ai/tidy
+GET /app/extra/{fingerprint}
+GET /app/package/{target}
+GET /app/release
+GET /arrangement
+GET /assistant
+GET /calendar/countries
+GET /calendar/providers
+GET /calendars/{id}/export
+GET /chats/{id}/ai/answers/{answer}/request
+GET /chats/{id}/ai/kept/{kept}
+POST /chats/{id}/ai/pieces/{call}
+GET /chats/{id}/ai/steps/{call}
+GET /contacts/export/{audience}
+GET /files/{id}/faces
+GET /files/{id}/motion
+GET /files/{id}/preview/{size}
+GET /helper/package/{target}
+POST /home/page/opened
+GET /homes/people/{id}/picture
+GET /hub
+GET /hub/start-by-itself
+PUT /hub/way
+POST /links/inspect
+GET /live
+GET /mail/counts
+GET /mail/drafts/{id}/original
+GET /mail/drafts/{id}/original/pictures/{number}
+GET /mail/mails/{id}/page
+GET /mail/mails/{id}/pictures/{number}
+POST /mail/news
+GET /map/towns/{x}/{y}
+GET /map/{level}/{x}/{y}
+GET /me
+POST /papers/place
+GET /people/pictures
+GET /plugins/{id}/program
+PUT /posts/looked
+GET /posts/said
+GET /screens/glances
+GET /screens/showing/{thing}
+POST /uploads
+GET,PATCH,DELETE /uploads/{id}
+POST /uploads/{id}/finish
+
+# Other homes and other programs ask for these
+ANY /.well-known/caldav
+GET /.well-known/oauth-authorization-server
+GET /.well-known/oauth-protected-resource
+GET /.well-known/oauth-protected-resource/{*path}
+ANY /calendars/{*path}
+POST /card
+POST /changed
+ANY /files
+ANY /files/
+ANY /files/{*path}
+POST /goodbye
+GET /lent/{thing}
+POST /lent/{thing}/files
+GET,PATCH,DELETE /lent/{thing}/files/{file}
+GET /lent/{thing}/files/{file}/content
+GET /lent/{thing}/files/{file}/inside
+GET /lent/{thing}/files/{file}/motion
+GET /lent/{thing}/files/{file}/preview/{size}
+POST /lent/{thing}/folders
+POST /meet
+GET /oauth/authorize
+POST /oauth/revoke
+POST /oauth/token
+GET /oauth/waiting/{page}
+POST /ready
+GET /shared
+GET,POST /talk/{area}
+POST /talk/{area}/{id}

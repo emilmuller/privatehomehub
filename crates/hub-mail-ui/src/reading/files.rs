@@ -1,6 +1,6 @@
 //! What came with a mail: photos and letters as small pictures that open in the app, and everything else as a card.
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, ObjectFit, PathPromptOptions, Role, SharedString, Window, div, img, px};
@@ -12,7 +12,7 @@ use hub_client::{
         mail::{Mail, MailFile},
     },
 };
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, Tone, menu, motion::Rise};
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, Tone, menu, motion::Appears};
 use uuid::Uuid;
 
 use super::{Busy, Reading};
@@ -216,7 +216,7 @@ impl Reading {
             None => stage.items_center().child(FileIcon::of(&file.name).size(px(34.))).into_any_element(),
             Some(photo) if file.is_photo() => {
                 let photo = img(photo).size_full().object_fit(ObjectFit::Cover).rounded_t(radius - px(1.));
-                stage.child(photo).rise_for(APPEARS, 0., format!("{id}-look"), 0).into_any_element()
+                stage.child(photo).appears(SharedString::from(format!("{id}-look"))).into_any_element()
             }
             Some(page) => {
                 let shape = page.size(0);
@@ -230,7 +230,7 @@ impl Reading {
                     .bg(gpui_kit::white())
                     .shadow_sm()
                     .child(img(page).size_full());
-                stage.child(paper).rise_for(APPEARS, 0., format!("{id}-look"), 0).into_any_element()
+                stage.child(paper).appears(SharedString::from(format!("{id}-look"))).into_any_element()
             }
         };
         let (shown, this_file) = (mail.clone(), file.clone());
@@ -318,8 +318,6 @@ impl Reading {
             .into_any_element()
     }
 }
-
-const APPEARS: Duration = Duration::from_millis(160);
 
 fn said_of(names: &[String]) -> String {
     match names {

@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, Size,
-    SpringAnimation, Task, Window, black, div, px, size,
+    AnyElement, App, BoxShadow, Context, Entity, FocusHandle, KeyDownEvent, Pixels, Pose, ScrollHandle, Size, Task,
+    Window, black, div, posed, px, size,
 };
 use hub_app::{Account, Badges, HomeBackground, keep_clear, on_arrangement, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
@@ -35,7 +35,7 @@ use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, Backdrop, RightClickMenu, Scrolls, TILE_RADIUS, clear_glass, high, mark,
-    motion::{ARRIVE, GLIDE, Rise},
+    motion::{Appears, SIDEBAR},
     over_photo, paper, raised, shelf, stand,
 };
 
@@ -68,8 +68,6 @@ const OVER: Pixels = px(16.);
 /// How wide the notifications are.
 const NOTICES: Pixels = px(420.);
 
-/// Longer than the notifications take to go away.
-const GLIDES: Duration = Duration::from_millis(260);
 /// So long the first things wait for each other once it is known which ones there are, so that they come together and
 /// nothing is pushed aside.
 const TOGETHER: Duration = Duration::from_millis(2500);
@@ -97,8 +95,6 @@ pub struct Home {
     is_there: bool,
     /// Whether everything that needs somebody is over the page.
     has_notices: bool,
-    /// While that goes away.
-    glides: Option<Task<()>>,
     /// What needs somebody, on the page.
     rows: Columns,
     /// While something among that comes or goes.
@@ -164,7 +160,6 @@ impl Home {
             patient_until: None,
             is_there: false,
             has_notices: false,
-            glides: None,
             rows: Columns::default(),
             moves: None,
             focus: cx.focus_handle(),
@@ -225,18 +220,10 @@ impl Home {
             return;
         }
         self.has_notices = is_open;
-        self.glides = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(GLIDES).await;
-            let _ = this.update(cx, |this, cx| {
-                this.glides = None;
-                if !this.has_notices {
-                    this.whole.update(cx, |whole, cx| whole.show_private(false, cx));
-                }
-                cx.notify();
-            });
-        }));
         if is_open {
             window.focus(&self.focus, cx);
+        } else {
+            self.whole.update(cx, |whole, cx| whole.show_private(false, cx));
         }
         cx.notify();
     }
@@ -267,7 +254,7 @@ impl Home {
         let danger = there.iter().find_map(|placed| Some((placed, self.danger(placed, cx)?)));
         let danger = danger.map(|(placed, content)| {
             let content = self.by_hand(placed, content).h_auto();
-            div().pb(GAP).child(content).rise_for(ARRIVE, 14., "danger", 0)
+            div().pb(GAP).child(content).appears("danger")
         });
         let panes = Pane::of(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
         let wide: Vec<_> = panes.iter().map(|pane| pane.wide(self.is_list(pane, cx))).collect();
@@ -286,7 +273,7 @@ impl Home {
             let content = self.headline(placed.size, window.viewport_size().width, cx);
             let content = self.by_hand(placed, content).size_auto();
             let content = div().relative().min_w_0().children(self.is_on_picture.then(dusk)).child(content);
-            div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
+            div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).appears("headline")
         });
         Some(div().flex().flex_col().children(headline).children(danger).child(row).into_any_element())
     }
@@ -303,7 +290,7 @@ impl Home {
 
     /// Everything that needs somebody, at the upper right, where the bell is.
     fn notices(&self, room: Size<Pixels>, edge: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.has_notices && self.glides.is_none() {
+        if !self.has_notices {
             return None;
         }
         const INSIDE: Pixels = px(16.);
@@ -311,10 +298,9 @@ impl Home {
         self.whole.update(cx, |all, _| all.set_width(width - INSIDE * 2.));
         // A click beside them closes them, and does nothing else.
         let close = cx.listener(|this, _, window, cx| this.show_notices(false, window, cx));
-        let beside = self.has_notices.then(|| div().id("beside").absolute().inset_0().occlude().on_click(close));
+        let beside = div().id("beside").absolute().inset_0().occlude().on_click(close);
         let all = div().id("all-notices").relative().max_h(room.height).rounded(TILE_RADIUS).p(INSIDE);
         let all = all.scrolls().child(self.whole.clone());
-        let is_open = if self.has_notices { 1. } else { 0. };
         let panel = div()
             .absolute()
             .top(high(BAR))
@@ -323,11 +309,11 @@ impl Home {
             .occlude()
             .rounded(TILE_RADIUS)
             .child(ground(TILE_RADIUS, true, cx))
-            .child(all)
-            .with_spring("notices", SpringAnimation::new(GLIDE).to(is_open).from(0.), |this, t| {
-                this.opacity(t.clamp(0., 1.)).mt(px(-14. * (1. - t)))
-            });
-        Some(div().absolute().inset_0().children(beside).child(panel).into_any_element())
+            .child(all);
+        // They come in from the side, and go back there.
+        let away = Pose::AWAY.moved(width + edge, px(0.));
+        let panel = posed("notices", panel).comes(away, SIDEBAR).goes(away, SIDEBAR);
+        Some(div().absolute().inset_0().child(beside).child(panel).into_any_element())
     }
 
     fn draw(&mut self, edge: Pixels, dock: Pixels, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

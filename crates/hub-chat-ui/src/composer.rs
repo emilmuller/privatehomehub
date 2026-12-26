@@ -26,7 +26,7 @@ use hub_client::protocol::{
 use hub_ui::{
     ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Mood, Picked, SendButton, Sends, StyledText, go_on_with, halo,
     high, menu,
-    motion::{mix, settle},
+    motion::{Moves as _, USUAL, ease, mix},
     progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
 
@@ -36,7 +36,6 @@ use crate::{
     attached::{self, Attached, AttachedFile, Found},
     hands::{self, Where, name},
     mention::{self, Mention},
-    motion::{quick, smooth as smooth_motion},
     talk::listening,
     transcript::WIDTH,
     workplace::Workplace,
@@ -754,17 +753,17 @@ impl Composer {
         const RISES: f32 = 0.3;
         const STAYS: f32 = 0.55;
         let is_new = if self.place.is.is_none() { 1.0_f32 } else { 0. };
-        let light = transition("light", is_new, smooth_motion(), window, cx);
+        let light = transition("light", is_new, USUAL.transition(), window, cx);
         let is_still = cx.reduce_motion();
         (light > 0.).then(|| {
             let whole = div().absolute().inset_0();
             whole.with_animation("goes-around", Animation::new(GOES_AROUND), move |this, t| {
                 let t = if is_still { 1. } else { t };
                 let bright = match t < RISES {
-                    true => settle(t / RISES),
+                    true => ease(t / RISES),
                     false => mix(1., STAYS, (t - RISES) / (1. - RISES)),
                 };
-                this.child(halo(RADIUS, light * bright, settle(t) * 0.7))
+                this.child(halo(RADIUS, light * bright, ease(t) * 0.7))
             })
         })
     }
@@ -782,7 +781,7 @@ impl Render for Composer {
         let style = cx.style();
         let c = &style.colors;
         let is_empty = self.is_empty(cx);
-        let bare = transition("bare", if self.is_bare { 1.0_f32 } else { 0. }, quick(), window, cx);
+        let bare = transition("bare", if self.is_bare { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
         let hint: SharedString = match (self.is_answering, self.is_working) {
             (true, _) => "Your answer".into(),
             (_, true) => "Send a follow-up".into(),

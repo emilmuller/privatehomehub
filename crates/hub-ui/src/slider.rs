@@ -5,13 +5,23 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, Context, DragMoveEvent, ElementId, Empty, Hsla, KeyDownEvent, MouseButton, Pixels, Role, SharedString,
-    Window, black, canvas, div, linear_color_stop, linear_gradient, px, relative, white,
+    Window, canvas, div, linear_color_stop, linear_gradient, px, relative, size,
 };
 
-use crate::{ActiveStyle, Style, StyledText, focus::KeyboardFocus};
+use crate::{
+    ActiveStyle, Style, StyledText,
+    focus::KeyboardFocus,
+    knob::{Holds as _, held, knob},
+};
 
-const HIGH: f32 = 30.;
-const KNOB: f32 = 22.;
+/// Where somebody can click.
+const HIGH: f32 = 24.;
+/// The line that shows how much it is, and the one with colors to choose from.
+const LINE: f32 = 5.;
+const COLORS: f32 = 10.;
+const KNOB: (f32, f32) = (24., 18.);
+/// How much larger the glass is that the knob turns to.
+const GROWS: f32 = 1.25;
 
 type OnSlide = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
@@ -22,7 +32,7 @@ enum Look {
     Between(Vec<Hsla>),
 }
 
-/// A thick line to drag along, or to click anywhere in. The arrow keys move it too. `share` goes from 0 to 1.
+/// A line to drag along, or to click anywhere in. The arrow keys move it too. `share` goes from 0 to 1.
 ///
 /// It calls `on_slide` for every place on the way, so that whatever it is about follows at once.
 #[derive(IntoElement)]
@@ -83,8 +93,8 @@ impl Render for Slides {
 
 /// Where in the line the pointer is. The middle of the knob gets as far as the ends of the line let it.
 fn share_at(x: Pixels, bounds: Bounds<Pixels>) -> f32 {
-    let room = (bounds.size.width.as_f32() - HIGH).max(1.);
-    (((x - bounds.left()).as_f32() - HIGH / 2.) / room).clamp(0., 1.)
+    let room = (bounds.size.width.as_f32() - KNOB.0).max(1.);
+    (((x - bounds.left()).as_f32() - KNOB.0 / 2.) / room).clamp(0., 1.)
 }
 
 impl RenderOnce for Slider {
@@ -97,7 +107,7 @@ impl RenderOnce for Slider {
         let place = window.use_keyed_state(place, cx, |_, _| Rc::new(Cell::new(Bounds::default()))).read(cx).clone();
         let (measured, clicked) = (place.clone(), place);
         let (by_click, by_key, by_drag) = (on_slide.clone(), on_slide.clone(), on_slide);
-        let dragged = id.clone();
+        let (dragged, held) = (id.clone(), held(&id, window, cx));
         let line = div()
             .id(id.clone())
             .role(Role::Slider)
@@ -107,6 +117,7 @@ impl RenderOnce for Slider {
             .h(px(HIGH))
             .rounded_full()
             .track_focus(&focus.handle)
+            .holds(&held)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 by_click(share_at(event.position.x, clicked.get()), window, cx);
             })
@@ -126,7 +137,7 @@ impl RenderOnce for Slider {
                 by_key((share + step).clamp(0., 1.), window, cx);
             })
             .child(canvas(move |bounds, _, _| measured.set(bounds), |_, (), _, _| {}).absolute().size_full())
-            .child(track(&look, share, &style))
+            .child(track(&look, share, *held.read(cx), &style))
             .children(focus.ring(px(HIGH / 2.), &style));
         let heading = div()
             .flex()
@@ -139,61 +150,48 @@ impl RenderOnce for Slider {
     }
 }
 
-fn track(look: &Look, share: f32, style: &Style) -> impl IntoElement + use<> {
+fn track(look: &Look, share: f32, is_held: bool, style: &Style) -> impl IntoElement + use<> {
     let c = &style.colors;
-    let line = div().relative().size_full().rounded_full().overflow_hidden();
-    // The knob stays inside of the line, so its middle has less room than the line has.
-    let inside = div().absolute().top_0().bottom_0().left(px(HIGH / 2.)).right(px(HIGH / 2.));
-    let knob = |size: f32| {
-        div()
-            .absolute()
-            .left(relative(share))
-            .ml(px(-size / 2.))
-            .top(px((HIGH - size) / 2.))
-            .size(px(size))
-            .rounded_full()
-            .bg(white())
-            .shadow_sm()
+    let line = |high: f32| {
+        div().absolute().left_0().right_0().top(px((HIGH - high) / 2.)).h(px(high)).rounded_full().overflow_hidden()
     };
-    match look {
-        Look::Filled(color) => {
-            let color = color.unwrap_or(c.accent);
-            let end =
-                div().absolute().inset_0().child(
-                    // From the edge of the line to the far side of the knob.
-                    inside.child(
-                        div().absolute().top_0().bottom_0().left(px(-HIGH / 2.)).w(relative(share)).pr(px(0.)).child(
-                            div().absolute().top_0().bottom_0().left_0().right(px(-HIGH)).rounded_full().bg(color),
-                        ),
-                    ),
-                );
-            line.bg(c.subtle_hover)
-                .child(end)
-                .child(div().absolute().top_0().bottom_0().left(px(HIGH / 2.)).right(px(HIGH / 2.)).child(knob(KNOB)))
-        }
-        Look::Between(colors) => {
-            let parts = colors.windows(2).map(|pair| {
-                let (from, to) = (linear_color_stop(pair[0], 0.), linear_color_stop(pair[1], 1.));
-                div().flex_1().h_full().bg(linear_gradient(90., from, to))
-            });
-            line.child(div().absolute().inset_0().flex().rounded_full().overflow_hidden().children(parts))
-                .child(inside.child(knob(KNOB + 2.).border_1().border_color(black().opacity(0.12))))
-        }
-    }
+    let line = match look {
+        // It ends in the middle of the knob.
+        Look::Filled(color) => line(LINE).bg(c.control_pressed).child(
+            div().absolute().top_0().bottom_0().left_0().right(px(KNOB.0 / 2.)).child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .pl(px(KNOB.0 / 2.))
+                    .w(relative(share))
+                    .bg(color.unwrap_or(c.accent)),
+            ),
+        ),
+        Look::Between(colors) => line(COLORS).flex().children(colors.windows(2).map(|pair| {
+            let (from, to) = (linear_color_stop(pair[0], 0.), linear_color_stop(pair[1], 1.));
+            div().flex_1().h_full().bg(linear_gradient(90., from, to))
+        })),
+    };
+    let knob = knob(size(px(KNOB.0), px(KNOB.1)), GROWS, is_held, px(0.), px(0.));
+    // The knob stays inside of the line, so its middle has less room than the line has.
+    let inside = div().absolute().top(px((HIGH - KNOB.1) / 2.)).left_0().right(px(KNOB.0));
+    div().relative().size_full().child(line).child(inside.child(knob.absolute().top_0().left(relative(share))))
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{point, size};
+    use gpui_kit::point;
 
     use super::*;
 
     #[test]
     fn the_ends_can_be_reached() {
-        let bounds = Bounds { origin: point(px(100.), px(0.)), size: size(px(230.), px(HIGH)) };
+        let bounds = Bounds { origin: point(px(100.), px(0.)), size: size(px(200. + KNOB.0), px(HIGH)) };
         assert_eq!(share_at(px(100.), bounds), 0.);
-        assert_eq!(share_at(px(215.), bounds), 0.5);
-        assert_eq!(share_at(px(329.), bounds), 1.);
+        assert_eq!(share_at(px(212.), bounds), 0.5);
+        assert_eq!(share_at(px(323.), bounds), 1.);
         // Before it was drawn, nothing is known.
         assert!(share_at(px(50.), Bounds::default()).is_finite());
     }

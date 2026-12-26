@@ -13,7 +13,8 @@ use hub_client::protocol::{
     activity::Sent,
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Computer, Content, Conversation,
-        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
+        ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, SAID_NO,
+        STOPPED, WaitsFor,
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
         record::{Did, Record, WebPage},
     },
@@ -331,6 +332,21 @@ pub enum StepState {
     #[default]
     Done,
     Failed,
+    /// Somebody did not allow it.
+    Declined,
+    Stopped,
+}
+
+impl StepState {
+    /// How it went, if it did not do what it was for.
+    pub fn problem(self) -> Option<&'static str> {
+        match self {
+            Self::Running | Self::Done => None,
+            Self::Failed => Some("Failed"),
+            Self::Declined => Some("Not allowed"),
+            Self::Stopped => Some("Stopped"),
+        }
+    }
 }
 
 impl Step {
@@ -346,8 +362,9 @@ impl Step {
 
     pub fn words(&self) -> SharedString {
         match self.state {
-            StepState::Running => self.title.clone(),
-            StepState::Done | StepState::Failed => in_the_past(&self.title).map_or(self.title.clone(), Into::into),
+            StepState::Done => in_the_past(&self.title).map_or(self.title.clone(), Into::into),
+            // It did not do it.
+            _ => self.title.clone(),
         }
     }
 }
@@ -518,6 +535,17 @@ struct Came {
     sent: Arc<[Sent]>,
     deed: Option<Uuid>,
     record: Arc<Record>,
+}
+
+impl Came {
+    fn state(&self) -> StepState {
+        match &*self.output {
+            _ if !self.has_failed => StepState::Done,
+            output if output.starts_with(SAID_NO) => StepState::Declined,
+            STOPPED => StepState::Stopped,
+            _ => StepState::Failed,
+        }
+    }
 }
 
 /// What an event did to a conversation.
@@ -832,7 +860,7 @@ impl Talk {
                 Piece::Text(text) => rows.answer(text.clone(), false),
                 Piece::Call { id, kind, title, input, given, built, shown } => {
                     let (came, state) = match self.results.get(id) {
-                        Some(came) => (came.clone(), if came.has_failed { StepState::Failed } else { StepState::Done }),
+                        Some(came) => (came.clone(), came.state()),
                         // The question itself is shown instead.
                         None if self.waiting().any(|call| call.call == *id) => continue,
                         // An interrupted call has no result.

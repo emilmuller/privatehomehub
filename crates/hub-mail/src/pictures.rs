@@ -233,14 +233,11 @@ impl Mail {
         content.ok_or(MailError::NotFound)
     }
 
-    /// Somebody wants to see the pictures of a mail whose mailbox does not load them.
+    /// Somebody wants to see the pictures of a mail whose mailbox does not load them. Whoever sent it can learn that
+    /// somebody is here, so the assistant asks the person each time.
     pub async fn show_pictures(&self, reader: Reader, mail: Uuid) -> Result<()> {
         let store = self.open(reader).await?;
         let thread = store.mail(mail).await?.thread;
-        // Whoever sent it would learn that somebody is here, so this is up to the person.
-        if reader.is_assistant {
-            return Err(MailError::NotFound);
-        }
         sqlx::query("update pages set shows_pictures = true where mail = $1").bind(mail).execute(&store.pool).await?;
         store.note(&[thread], &By::from(reader).did(vec![Did::ShowedPictures])).await
     }

@@ -21,6 +21,11 @@ impl Session {
         Ok(found.changes)
     }
 
+    /// One of them, with everything that it changed.
+    pub async fn change(&self, id: Uuid) -> Result<Change, Error> {
+        self.get(&here(&format!("/changes/{id}"))).await
+    }
+
     /// Everything that happened lately, the newest first, or what was before `before`.
     pub async fn activity(&self, before: Option<Timestamp>, show: Filter) -> Result<Activity, Error> {
         let before = before.map(|before| format!("&before={before}")).unwrap_or_default();

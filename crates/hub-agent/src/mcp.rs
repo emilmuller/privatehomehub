@@ -181,7 +181,11 @@ impl Server {
         if name == USE_DEVICES && tool.permission(&work, &input).await?.is_some() {
             return Err(Failure("This needs the person's approval, which only works in the hub's own app".into()));
         }
-        let output = tools::CALL.scope(String::new(), work.doer.does(tool.run(&work, &input))).await?;
+        let output = tools::CALL.scope(String::new(), work.doer.does(tool.run(&work, &input))).await;
+        if tool.changes() {
+            self.account.show_changes();
+        }
+        let output = output?;
         if !output.secrecy.is_open() && !self.user.private {
             return Err(Failure("This app has no access to private things.".into()));
         }

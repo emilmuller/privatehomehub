@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, App, Context, Entity, Subscription, Task, Window, div};
+use gpui_kit::{App, Context, Entity, Pose, Subscription, Task, Window, div, posed};
 use hub_app::{
     Account, HomeBackground, HomeLocation, HubIs, StaysOn, connection_line, follow_window, frame_on, keep_screen_on,
     online, remember_window,
@@ -7,7 +7,7 @@ use hub_app::{
 use hub_client::protocol::background::Background;
 use hub_ui::{
     Backdrop, Style, ground_for,
-    motion::{ARRIVE, PAGE, Rise, settle},
+    motion::{Appears, USUAL},
     over_photo, set_night, set_title, show_window_menu,
 };
 
@@ -26,8 +26,6 @@ use crate::{
 pub struct Desktop {
     backdrop: Entity<Backdrop>,
     stage: Stage,
-    /// The way in, for as long as it takes to fade away.
-    behind_us: Option<Entity<Welcome>>,
     /// While Home fills the screen, because somebody has it hanging in the kitchen.
     stays_on: Option<StaysOn>,
     /// Reads the photo for the sign-in, once for everybody who has to sign in.
@@ -75,7 +73,7 @@ impl Desktop {
             set_night(true, cx);
             Stage::Welcome(welcome)
         };
-        Self { backdrop, stage, behind_us: None, stays_on: None, at_the_door: None, _subscriptions: subscriptions }
+        Self { backdrop, stage, stays_on: None, at_the_door: None, _subscriptions: subscriptions }
     }
 
     fn home(backdrop: &Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Entity<Home> {
@@ -96,17 +94,7 @@ impl Desktop {
         }
         self.backdrop.update(cx, |backdrop, cx| backdrop.come_down(cx));
         let home = Self::home(&self.backdrop, window, cx);
-        if let Stage::Welcome(welcome) = std::mem::replace(&mut self.stage, Stage::Inside(home)) {
-            self.behind_us = Some(welcome);
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(PAGE).await;
-                this.update(cx, |this, cx| {
-                    this.behind_us = None;
-                    cx.notify();
-                })
-            })
-            .detach();
-        }
+        self.stage = Stage::Inside(home);
         cx.notify();
     }
 
@@ -179,24 +167,15 @@ impl Render for Desktop {
         if is_on_show != self.stays_on.is_some() {
             self.stays_on = is_on_show.then(|| keep_screen_on("Home in full screen", cx));
         }
-        let fading = self.behind_us.clone().map(|welcome| {
-            div().absolute().inset_0().child(welcome).with_animation(
-                "behind-us",
-                Animation::new(PAGE).with_easing(settle),
-                |this, t| this.opacity(1. - t),
-            )
-        });
-        let content = div()
-            .relative()
-            .size_full()
-            .child(self.backdrop.clone())
-            .child(div().absolute().inset_0().map(|this| match &self.stage {
-                Stage::Welcome(welcome) => this.child(welcome.clone()),
-                Stage::Inside(home) => {
-                    this.child(div().size_full().child(home.clone()).rise_for(ARRIVE, 0., "inside", 0))
+        let content =
+            div().relative().size_full().child(self.backdrop.clone()).child(div().absolute().inset_0().map(|this| {
+                match &self.stage {
+                    Stage::Welcome(welcome) => {
+                        this.child(posed("door", div().size_full().child(welcome.clone())).goes(Pose::AWAY, USUAL))
+                    }
+                    Stage::Inside(home) => this.child(div().size_full().child(home.clone()).appears("inside")),
                 }
-            }))
-            .children(fading);
+            }));
         // The picture goes on below what is on it.
         let is_on_picture = matches!(&self.stage, Stage::Inside(home) if home.read(cx).is_on_picture());
         let connection = match is_on_picture {

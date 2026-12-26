@@ -85,7 +85,7 @@ impl BackgroundPage {
     fn photo(&self, photos: &Loaded<HomePhotos>, window: &mut Window, cx: &mut App) -> AnyElement {
         if let Some(first) = photos.ready().and_then(|all| all.photos.first()) {
             let first = first.photo.clone();
-            return photo_filling(&first, true, px(0.), 1., &self.pictures, window, cx);
+            return photo_filling(&first, true, px(0.), &self.pictures, window, cx);
         }
         let c = &cx.style().colors;
         let icon = Icon::Photos.size(px(32.)).text_color(c.text_tertiary);

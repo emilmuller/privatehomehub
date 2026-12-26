@@ -158,7 +158,7 @@ impl Choose {
             .when(place.is_some(), |this| this.bg(c.selected_border))
             .hover(|this| this.opacity(0.9))
             .on_click(cx.listener(move |this, _, window, cx| this.turn(&photo_of, window, cx)))
-            .child(div().absolute().inset(inset).child(photo(it, false, px(6.), 1., &self.pictures, window, cx)))
+            .child(div().absolute().inset(inset).child(photo(it, false, px(6.), &self.pictures, window, cx)))
             .when(it.video, |this| {
                 let icon = Icon::Play.size(px(16.)).plain().text_color(white());
                 this.child(div().absolute().left(px(9.)).bottom(px(9.)).child(icon))

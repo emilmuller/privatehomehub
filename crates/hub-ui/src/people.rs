@@ -15,7 +15,7 @@ use crate::{
     colors::legible,
     faces::{Face, face},
     focus::KeyboardFocus,
-    motion::{Lights, Warm, blend, hovered},
+    motion::{Lights, hovered},
     progress_ring_on,
     travel::{Travels, travels},
 };
@@ -196,7 +196,8 @@ impl RenderOnce for Changeable {
             .justify_center()
             .rounded(radius)
             .child(Icon::Edit.size(size * 0.42).text_color(gpui_kit::white()))
-            .warm(&self.id, is_hovered, |this, light| this.bg(gpui_kit::black().opacity(0.5 * light)).opacity(light));
+            .bg(gpui_kit::black().opacity(0.5))
+            .when(!is_hovered, |this| this.opacity(0.));
         div()
             .id(self.id)
             .role(Role::Button)
@@ -436,12 +437,11 @@ impl RenderOnce for Portrait {
         };
         // A ring around the face of whoever the pointer is over.
         let glow = c.accent;
-        let halo = div()
-            .absolute()
-            .inset(px(-3.))
-            .rounded_full()
-            .border_2()
-            .warm(&self.id, lit, move |this, light| this.border_color(blend(transparent_black(), glow, light)));
+        let halo = div().absolute().inset(px(-3.)).rounded_full().border_2().border_color(if lit {
+            glow
+        } else {
+            transparent_black()
+        });
         let busy = self.busy.then(|| {
             div()
                 .absolute()
