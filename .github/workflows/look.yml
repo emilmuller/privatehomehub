@@ -18,7 +18,7 @@ env:
 jobs:
   look:
     runs-on: windows-2025
-    timeout-minutes: 100
+    timeout-minutes: 300
     defaults:
       run:
         shell: bash
@@ -28,4 +28,4 @@ jobs:
         with:
           save-if: false
       - run: .github/get-postgres.sh
-      - run: bash look/run.sh
+      - run: bash look/run2.sh

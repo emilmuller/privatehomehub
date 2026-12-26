@@ -1,4 +1,5 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$out = if ($env:LOOK_OUT) { $env:LOOK_OUT } else { "out" }
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading;
 public static class Win {
@@ -43,6 +44,6 @@ function Shot($name, $quality = 82) {
   $e = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | ? { $_.MimeType -eq 'image/jpeg' }
   $p = New-Object System.Drawing.Imaging.EncoderParameters 1
   $p.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]$quality)
-  $b.Save("$PWD\look\out\$name.jpg", $e, $p); $g.Dispose(); $b.Dispose()
+  $b.Save("$PWD\look\$out\$name.jpg", $e, $p); $g.Dispose(); $b.Dispose()
 }
 function Wait($s) { Start-Sleep -Milliseconds ([int]($s * 1000)) }
