@@ -29,3 +29,13 @@ nothing is called Close
 6520 1336x848 at 584,8 [GpuiFast::Window] Mail
 6520 1196x788 at 0,244 [GpuiFast::Window] Photos
 nothing is called Cancel
+--- it stays
+6520 996x728 at 924,304 [GpuiFast::Window] Messages   <- in front
+6520 1336x848 at 584,8 [GpuiFast::Window] Mail
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+nothing is called Close
+nothing is called Don't save
+--- only the photo is closed
+6520 996x728 at 924,304 [GpuiFast::Window] Messages   <- in front
+6520 1336x848 at 584,8 [GpuiFast::Window] Mail
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
