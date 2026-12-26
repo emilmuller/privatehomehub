@@ -129,10 +129,7 @@ impl Tools {
                 })],
                 compilation_options: Default::default(),
             }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
             depth_stencil: target.depth.map(|format| wgpu::DepthStencilState {
                 format,
                 depth_write_enabled: Some(false),

@@ -34,8 +34,8 @@ use hub_client::{
 use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone,
-    dialog_content, high, open_beside, paper, smooth,
+    ActiveStyle, Button, DetailRows, Icon, Kind, Mood, Notice, Scrolls, Style, StyledText, Tone, dialog_content, high,
+    open_beside, paper, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -404,6 +404,11 @@ impl Transcript {
 
     pub fn is_working(&self) -> bool {
         self.talk.ready().is_some_and(Talk::is_working)
+    }
+
+    /// What the assistant does here right now, and how many letters of its answer there are, for its icon.
+    pub fn doing(&self) -> (Mood, usize) {
+        self.talk.ready().map(Talk::doing).unwrap_or_default()
     }
 
     /// The question that the next words of the person answer.
@@ -854,7 +859,7 @@ impl Transcript {
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
-            Row::Beginning => status("Thinking", cx).into_any_element(),
+            Row::Beginning => begins(cx).into_any_element(),
             Row::Notice(text) => aside(Icon::Clock, text, cx).into_any_element(),
             Row::Interrupted => aside(Icon::Info, "Stopped".into(), cx).into_any_element(),
             Row::Shortened => shortened(cx).into_any_element(),
@@ -1238,12 +1243,10 @@ impl Transcript {
             window,
             cx,
         );
-        let front = if running.is_some() {
-            AssistantIcon::new(("work-light", number), px(16.)).working(true).into_any_element()
-        } else if did().next_back().is_some_and(Step::has_failed) {
-            Icon::Warning.size(px(16.)).text_color(c.waiting_text).into_any_element()
-        } else {
-            did().next_back().map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)).into_any_element()
+        let front = match (running, did().next_back()) {
+            (Some(step), _) => step.kind.icon().size(px(16.)).text_color(c.text),
+            (None, Some(last)) if last.has_failed() => Icon::Warning.size(px(16.)).text_color(c.waiting_text),
+            (None, last) => last.map_or(StepKind::Thinking, |step| step.kind).icon().size(px(16.)),
         };
         // What went wrong on the way matters less once it goes on.
         let failed = match (did().filter(|step| step.has_failed()).count(), did().count()) {
@@ -1287,7 +1290,7 @@ impl Transcript {
             .child(
                 div()
                     .text_body(&style)
-                    .text_color(c.text_secondary)
+                    .text_color(if running.is_some() { c.text } else { c.text_secondary })
                     .min_w_0()
                     // Open, it is there with all of its words.
                     .when(!is_open, |this| this.truncate())
@@ -1567,9 +1570,9 @@ impl Transcript {
         };
         let facts = facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts));
         let icon = match step.state {
-            StepState::Running => AssistantIcon::new(("step-light", place), px(14.)).working(true).into_any_element(),
-            StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element(),
-            StepState::Done => step.kind.icon().size(px(14.)).text_color(c.text_tertiary).into_any_element(),
+            StepState::Running => step.kind.icon().size(px(14.)).text_color(c.text),
+            StepState::Failed => Icon::Warning.size(px(14.)).text_color(c.waiting_text),
+            StepState::Done => step.kind.icon().size(px(14.)).text_color(c.text_tertiary),
         };
         let title = div()
             .id(("step", place))
@@ -1577,7 +1580,7 @@ impl Transcript {
             .items_center()
             .gap(px(6.))
             .text_body(&style)
-            .text_color(c.text_secondary)
+            .text_color(if step.state == StepState::Running { c.text } else { c.text_secondary })
             .child(div().min_w_0().child(step.words()))
             .children(facts)
             .children(changes::counts(added, removed, cx))
@@ -2072,17 +2075,12 @@ pub fn message(content: Vec<Content>) -> NewMessage {
     NewMessage { content, time_zone, ..Default::default() }
 }
 
-/// The icon of the assistant, and what it is doing.
-pub fn status(words: &'static str, cx: &App) -> impl IntoElement + use<> {
+/// Where there is nothing to show yet. The icon of the assistant moves next to it, and a shimmer over the words would draw
+/// the whole chat again for every picture of it.
+pub fn begins(cx: &App) -> Div {
     let style = cx.style();
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .h(high(34.))
-        .child(AssistantIcon::new("beginning", px(16.)).working(true))
-        // Only the icon moves. A shimmer over the words would draw the whole chat again for every picture of it.
-        .child(div().min_w_0().text_body(&style).text_color(style.colors.text_secondary).child(words))
+    let words = div().min_w_0().text_body(&style).text_color(style.colors.text_secondary).child("Thinking");
+    div().flex().items_center().h(high(34.)).child(words)
 }
 
 /// Behind a step. Quiet if the AI went on and it worked in the end.

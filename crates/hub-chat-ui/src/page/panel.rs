@@ -203,7 +203,6 @@ impl Page {
             .pr(px(10.))
             .border_b_1()
             .border_color(style.colors.divider)
-            .child(Icon::Assistant.size(px(18.)).flex_none().text_color(style.colors.accent_text))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(again)
             .children(elsewhere)

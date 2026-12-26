@@ -23,7 +23,8 @@ impl Render for Page {
         self.drawn += 1;
         let style = cx.style();
         let row = |name: &'static str, mood: Mood, letters: usize| {
-            let icons = SIZES.map(|size| AssistantIcon::new((name, size as usize), px(size)).mood(mood).letters(letters));
+            let icons =
+                SIZES.map(|size| AssistantIcon::new((name, size as usize), px(size)).mood(mood).letters(letters));
             let label = div().w(px(90.)).child(name);
             div().flex().items_center().gap(px(20.)).text_body(&style).child(label).children(icons)
         };

@@ -19,6 +19,7 @@ use hub_client::protocol::{
     },
     screens::Look,
 };
+use hub_ui::Mood;
 use jiff::Timestamp;
 use serde_json::Value;
 use uuid::Uuid;
@@ -682,6 +683,23 @@ impl Talk {
         self.conversation.state == ConversationState::Working || !self.sending.is_empty()
     }
 
+    /// What it does right now, and how many letters of its answer there are.
+    pub fn doing(&self) -> (Mood, usize) {
+        let letters = self.draft.text.len();
+        // After its last word, the hub says in a moment that it is done.
+        let has_spoken = self.draft == Draft::default()
+            && self.sending.is_empty()
+            && matches!(self.pieces.iter().rfind(|piece| !matches!(piece, Piece::Made(..))), Some(Piece::Text(_)));
+        let mood = match self.is_working() {
+            true if has_spoken || !self.draft.text.trim().is_empty() => Mood::Speaking,
+            true => Mood::Thinking,
+            // It has asked something.
+            false if self.conversation.state == ConversationState::Waiting => Mood::Listening,
+            false => Mood::Resting,
+        };
+        (mood, letters)
+    }
+
     /// Shows what somebody wrote before the hub knows about it.
     pub fn sending(&mut self, content: &[Content]) {
         self.sending.push(Said { is_sending: true, ..said(content, None) });
@@ -983,6 +1001,14 @@ impl Talk {
     }
 }
 
+/// What the icon of the assistant shows while somebody has written so many letters to it. An answer goes first.
+pub fn listening((mood, letters): (Mood, usize), written: usize) -> (Mood, usize) {
+    match mood {
+        Mood::Resting | Mood::Listening if written > 0 => (Mood::Listening, written),
+        _ => (mood, letters),
+    }
+}
+
 /// Adds a part of the draft that comes after the first `at` bytes.
 fn write(draft: &mut String, at: usize, text: &str) -> Effect {
     if at > draft.len() {
@@ -1191,14 +1217,16 @@ impl StepKind {
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
             | "browser_sites" => Self::Browser,
             "search" => Self::Search,
-            "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember"
-            | "forget" | "use_people" | "use_history" => Self::Knowledge,
+            "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "remember" | "forget"
+            | "use_people" | "use_history" => Self::Knowledge,
             "create_schedule" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,
             "delegate" | "ask_home" | "ask_person" => Self::Helper,
             "send_message" => Self::Chats,
-            "change_files" | "arrange_photos" | "keep_file" | "read_letter" | "use_letters" | "use_photos" => Self::Files,
+            "change_files" | "arrange_photos" | "keep_file" | "read_letter" | "use_letters" | "use_photos" => {
+                Self::Files
+            }
             "find_places" | "whereabouts" | "use_places" => Self::Places,
             "use_devices" | "use_house" => Self::Devices,
             "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,

@@ -1,6 +1,6 @@
 # What is different here
 
-This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with nine changes. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
+This is [gpui-fast](https://crates.io/crates/gpui-fast) 0.1.24, which lays out and paints the windows of the app on every system, with ten changes. Most of them are about drawing less, one tells why something was drawn, one tells where the shapes of an SVG are, and with one, Escape doesn't make focus rings appear. All but a few lines of each are in files of their own, or in `src/fast/`.
 
 ## While something is dragged, only what changed is drawn again
 
@@ -41,6 +41,14 @@ It goes softly from one look to the next. `App::set_look_glides` says how for th
 ## A picture that is written again doesn't build anything
 
 `Window::update_dynamic_texture` had every view of the window built again for each picture of a video or a moving background. It only puts the last frame together again now, as `refresh_dynamic_texture` does. That is in `src/fast/dynamic_textures.rs`.
+
+## A texture can be alive
+
+`DynamicTexture::new_live` makes one that the renderer draws anew for each picture of the window, such as the icon of the assistant (`hub_glass::spark`). It gets a function that says how long the texture can wait for its next frame, or `None` while it rests. The window shows its last frame again in that time, as it does for an SVG with a `TimedTransformation`, and builds no view for it. If all of them rest, the window draws nothing.
+
+- `src/fast/dynamic_textures.rs` has `new_live`, `moving` and `frame_interval`.
+- `src/scene.rs` keeps the live textures of a frame in `moving_textures`, and counts them in `animation_frame_interval`.
+- `src/window.rs` asks for the interval again each time in `advance_scene_animations`, because a texture can want more or fewer frames than before.
 
 ## Escape doesn't make focus rings appear
 

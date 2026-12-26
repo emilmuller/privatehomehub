@@ -81,14 +81,7 @@ impl Pose {
     }
 
     fn resting() -> Self {
-        let lights = AT_REST.map(|(place, size)| Light {
-            place,
-            size,
-            pointed: 1.,
-            turn: 0.,
-            stretch: 0.,
-            shine: 0.,
-        });
+        let lights = AT_REST.map(|(place, size)| Light { place, size, pointed: 1., turn: 0., stretch: 0., shine: 0. });
         Self { lights, melts: 0.02, flow: 0., way: 0., ripple: 0., halo: 0.16, picture: 0. }
     }
 
@@ -303,7 +296,8 @@ mod tests {
     #[test]
     fn a_spring_goes_on_from_where_the_lights_are_and_comes_to_an_end() {
         let moment = 0.004;
-        let (before, now) = (Pose::of(Mood::Thinking, 1.2, 0., false), Pose::of(Mood::Thinking, 1.2 + moment, 0., false));
+        let (before, now) =
+            (Pose::of(Mood::Thinking, 1.2, 0., false), Pose::of(Mood::Thinking, 1.2 + moment, 0., false));
         let home = Pose::of(Mood::Resting, 0., 0., false);
         let rest = Rest::new(now, before, moment, home, Mood::Resting);
         for (i, (number, was)) in rest.on(home, 0.).numbers().into_iter().zip(now.numbers()).enumerate() {

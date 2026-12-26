@@ -103,8 +103,7 @@ pub use ambience::screen_about;
 pub use apart::{Alone, Apart, Does, alone, apart};
 pub use app_icon::{AppIcon, IconStyle};
 pub use arranged::{Arranged, set_arranged};
-pub use assistant_icon::AssistantIcon;
-pub use hub_glass::spark::Mood;
+pub use assistant_icon::{AssistantIcon, AssistantLight};
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use cancel::cancel;
@@ -152,6 +151,7 @@ pub use home_tile::{
     HomeTile, TILE_RADIUS, TILE_ROW, large_number, tile_figure, tile_icon, tile_more, tile_name, tile_number,
     tile_picture, tile_row, tile_words,
 };
+pub use hub_glass::spark::Mood;
 pub use hub_icons::Look as IconLook;
 pub use icon::{Assets, Icon, SizedIcon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
