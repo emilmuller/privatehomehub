@@ -16,16 +16,17 @@ use hub_client::protocol::{
     mail::{AboutAddress, Doubt, MAIL, Mail, Party},
 };
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, Close, Field, FormGroup, FormOption, Icon, Kind, Notice, Peek, Picked,
+    ActiveStyle, Asked, Avatar, Button, Close, Faces, Field, FormGroup, FormOption, Icon, Kind, Notice, Peek, Picked,
     StyledText, Tone, close_dialog, dialog_buttons, menu, open_dialog, region, smooth,
 };
 use hub_views::{mail, people::your};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
-/// The picture of whoever has an address. The name alone never brings the picture of somebody at home.
+/// The picture of whoever has an address, or the logo of the company it belongs to. The name alone never brings either.
 pub fn avatar(party: &Party, size: Pixels) -> Avatar {
-    Avatar::new(party.called().to_owned()).of(party.known.as_ref().map(|known| known.id)).size(size)
+    let known = party.known.as_ref().map(|known| known.id);
+    Avatar::new(party.called().to_owned()).of(known).logo(party.picture).size(size)
 }
 
 /// The same for whoever looks at it.
@@ -236,6 +237,10 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
         .then(|| line(Icon::People, format!("Calls themselves “{}”", party.name).into()));
     let history =
         about.as_ref().map(|about| line(Icon::Named("mail"), mail::between(about, &ZonedDateTime::now()).into()));
+    // Only for the logo that is above. Somebody may have chosen another picture for a contact.
+    let has_logo = party.picture.is_some() && !known.as_ref().is_some_and(|known| Faces::knows(known.id, cx));
+    let logo = about.as_ref().and_then(|about| about.logo_from.clone()).filter(|_| has_logo && !is_grave);
+    let logo = logo.map(|site| line(Icon::Globe, format!("Logo from {site}").into()));
     let blocked = about.as_ref().and_then(|about| about.blocked_by).map(|rule| {
         let unblock = Button::new("unblock", "Unblock").small().on_click(move |_, _, cx| {
             let session = Account::session(cx);
@@ -308,6 +313,7 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
                 .min_h(style.metrics.caption.line)
                 .children(history)
                 .children(calls_themselves)
+                .children(logo)
                 .children(blocked),
         )
         .child(deeds)

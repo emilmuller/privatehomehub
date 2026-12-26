@@ -81,7 +81,7 @@ mod workplace;
 use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::App;
-use hub_app::{Create, Section, Seen, Taker, kept};
+use hub_app::{Create, Section, Seen, Taker, kept, offer_standing};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
@@ -117,6 +117,7 @@ pub const ASSISTANT: Section =
             hands::start(cx);
             // It hears of news for as long as somebody is signed in, whatever windows are open.
             Assistant::listening(cx);
+            offer_standing(tasks::STANDING, cx);
         })
         .things(page::thing)
         .takes(|_, _| vec![Taker::new(ASSISTANT.icon, "Assistant", "In a new chat", ask_about)])

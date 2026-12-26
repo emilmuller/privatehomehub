@@ -64,7 +64,7 @@ use hub_client::{
         search::{Find, Found},
         tables::{NewCell, TableChange, TableView},
         to_dos,
-        wiki::{AppliesTo, NewInstruction, NewWikiMemo, SaveWikiPage, Topic},
+        wiki::{AppliesTo, InstructionIn, NewInstruction, NewWikiMemo, SaveWikiPage, Topic},
     },
 };
 use hub_home::Asking;
@@ -145,6 +145,18 @@ impl Seen {
     /// Whether the hub wants to know if somebody has asked for the same feature before.
     fn is_about_a_request(&self) -> bool {
         self.last().ends_with("Which one is the same?")
+    }
+
+    /// Whether the hub wants to know which instructions have to happen by themselves.
+    fn is_about_instructions(&self) -> bool {
+        self.last().ends_with("Which of them need a task?")
+    }
+
+    /// Those that name a day of the week do.
+    fn those_with_a_day(&self) -> String {
+        let last = self.last();
+        let lines = last.lines().filter_map(|line| line.split_once(": Every ")).map(|(number, _)| number);
+        lines.map(|number| format!("{number}: all")).collect::<Vec<_>>().join("\n")
     }
 
     /// Whether the hub wants to know if somebody has to say yes to a step on a website.
@@ -235,6 +247,7 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
             last if last.contains("The hub can't do that") || last.contains("still yours to send") => "lacks",
             _ => "none",
         }),
+        () if seen.is_about_instructions() => say(&seen.those_with_a_day()),
         () if seen.is_about_a_request() => say(if seen.last().contains("Clean the floor") { "1" } else { "none" }),
         () if seen.is_about_a_step() => match seen.last() {
             step if step.contains("<name>Delete") => say("yes"),
@@ -243,8 +256,8 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         },
         () => (model.script)(&seen),
     };
-    // It comes after most answers, and what the tests count is something else.
-    if !seen.is_about_a_claim() {
+    // They come after most answers and instructions, and what the tests count is something else.
+    if !seen.is_about_a_claim() && !seen.is_about_instructions() {
         model.seen.lock().push(seen.0);
     }
     if let Some((status, message)) = say.error {
@@ -1932,6 +1945,124 @@ async fn it_does_what_people_write_into_the_wiki() {
     emil.withdraw_instruction(Audience::Private, line).await.unwrap();
     assert!(emil.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().is_none());
     assert!(!hello(&emil).await.contains("Captain"));
+    hub.running.stop().await.unwrap();
+}
+
+/// What has to happen by itself gets a task. From then on, the line and the task are one thing: a change of one is a change of
+/// the other, both are deleted together, and both come back together.
+#[tokio::test]
+async fn an_instruction_and_its_task_are_one_thing() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        let day = ["Sunday", "Monday", "Friday"].into_iter().rfind(|day| last.contains(&format!("“Every {day}")));
+        match day {
+            _ if seen.last_is_result() => say("I will."),
+            Some(day) if last.contains("This is your task") => call(
+                "change_schedule",
+                json!({
+                    "id": task_in(&last), "title": day, "instructions": "Notify them.",
+                    "time": { "cron": format!("0 18 * * {}", &day[..3].to_uppercase()) },
+                }),
+            ),
+            _ => say("Hello"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let wants =
+        |text: &str| NewInstruction { of: Audience::Private, applies_to: AppliesTo::Everything, text: text.into() };
+    emil.instruct(&wants("Call me Captain")).await.unwrap();
+    let line = emil.instruct(&wants("Every Sunday, remind me to plan the week")).await.unwrap();
+    let is_set_up = |title: &'static str| {
+        move |task: &Schedule| {
+            let has_said_so = task.runs.first().is_some_and(|run| !run.summary.is_empty());
+            task.is_ready && task.enabled && task.title == title && has_said_so
+        }
+    };
+    let task = until_task(&ai, "the task", is_set_up("Sunday")).await;
+    assert_eq!(task.words, "Every Sunday, remind me to plan the week");
+    assert_eq!((task.when.clone(), task.runs[0].summary.as_str()), (When::Cron("0 18 * * SUN".into()), "I will."));
+    assert_eq!(task.instruction, Some(InstructionIn { of: Audience::Private, at: line }));
+    assert!(anna.ai().schedules().await.unwrap().is_empty());
+
+    // Nobody has to keep in mind what happens by itself.
+    let id = new_chat(&ai).await;
+    ai.say(id, "Hello").await.unwrap();
+    until_idle(&ai, id).await;
+    let seen = model.seen.lock().unwrap().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap();
+    let mind = Seen::text(&seen.messages()[0]);
+    assert!(mind.contains("Call me Captain") && !mind.contains("plan the week"), "{mind}");
+
+    // Whoever changes the page changes the task.
+    let page = async || emil.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().unwrap();
+    let texts = async || page().await.lines.into_iter().map(|line| line.text).collect::<Vec<_>>();
+    let change = async |from: &str, to: &str| {
+        let page = page().await;
+        let change = SaveWikiPage {
+            of: page.card.of,
+            id: Some(page.card.id),
+            folder: page.card.folder.clone(),
+            name: page.card.name.clone(),
+            about: page.card.about.clone(),
+            always: false,
+            applies_to: page.card.applies_to.clone(),
+            private: false,
+            text: page.text.replace(from, to),
+            version: page.version,
+            shown: page.lines.iter().map(|line| line.number).collect(),
+            sources: page.sources.iter().map(|source| source.id).collect(),
+        };
+        emil.save_wiki_page(&change).await.unwrap();
+    };
+    change("Sunday", "Monday").await;
+    let monday = until_task(&ai, "the change", is_set_up("Monday")).await;
+    assert_eq!((monday.id, &*monday.words), (task.id, "Every Monday, remind me to plan the week"));
+    assert_ne!(monday.instruction, task.instruction, "it is another line now");
+
+    // And the other way round.
+    let words = ScheduleChange { words: Some("Every Friday, tell me what is on".into()), ..ScheduleChange::default() };
+    ai.change_schedule(task.id, &words).await.unwrap();
+    until_task(&ai, "the change of the task", is_set_up("Friday")).await;
+    assert_eq!(texts().await, ["Call me Captain", "Every Friday, tell me what is on"]);
+
+    let is_gone = async || {
+        for _ in 0..200 {
+            if ai.schedules().await.unwrap().is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the task is still there");
+    };
+    let friday = ai.schedules().await.unwrap()[0].instruction.unwrap().at;
+    emil.withdraw_instruction(Audience::Private, friday).await.unwrap();
+    is_gone().await;
+    let last = async || emil.recent_changes(None).await.unwrap().changes.remove(0);
+    let deleted = last().await;
+    let kinds: Vec<&str> = deleted.things.iter().map(|thing| &*thing.kind).collect();
+    assert!(kinds.len() == 2 && kinds.contains(&"scheduled_task"), "{deleted:#?}");
+    assert_eq!(emil.undo_change(deleted.id).await.unwrap().stayed, 0);
+    let back = until_task(&ai, "that it is back", is_set_up("Friday")).await;
+    assert_eq!((back.id, back.runs.len()), (task.id, 1));
+    assert_eq!(texts().await, ["Call me Captain", "Every Friday, tell me what is on"]);
+
+    let gone = ai.remove_schedule(task.id).await.unwrap().change;
+    assert_eq!(texts().await, ["Call me Captain"]);
+    assert_eq!(emil.undo_change(gone).await.unwrap().stayed, 0);
+    until_task(&ai, "that it is back again", |task| is_set_up("Friday")(task) && task.instruction.is_some()).await;
+    assert_eq!(texts().await, ["Call me Captain", "Every Friday, tell me what is on"]);
+    assert_eq!(emil.redo_change(gone).await.unwrap().stayed, 0);
+    assert!(ai.schedules().await.unwrap().is_empty());
+    assert_eq!(texts().await, ["Call me Captain"]);
+    emil.undo_change(gone).await.unwrap();
+
+    // Nothing is left to do by itself.
+    until_task(&ai, "that it is there once more", |task| task.instruction.is_some()).await;
+    change("Every Friday, tell me what is on", "Use the metric system").await;
+    is_gone().await;
+    assert_eq!(texts().await, ["Call me Captain", "Use the metric system"]);
     hub.running.stop().await.unwrap();
 }
 
@@ -4452,6 +4583,8 @@ struct Clinic {
     requests: Arc<AtomicUsize>,
     /// How often an appointment was booked.
     booked: Arc<AtomicUsize>,
+    /// The website where they prove who they are still knows them, so it asks for nothing.
+    knows_them: Arc<AtomicBool>,
 }
 
 const SECOND: (f32, f32) = (60., 85.);
@@ -4476,6 +4609,9 @@ impl Clinic {
         let start = async move |State(its): State<Self>, headers: HeaderMap| {
             let is_id = headers[header::HOST].to_str().unwrap().starts_with("id.");
             Html(match () {
+                () if is_id && its.knows_them.load(Ordering::SeqCst) => {
+                    format!("<script>location.href = 'http://clinic.localhost:{port}/in'</script>")
+                }
                 () if is_id => format!(
                     r#"{STYLE}<title>Identity</title><div id="all"><label class="a">Number <input id="who"></label>
                     <button class="b">Next</button></div><script>document.querySelector('button').onclick = async () => {{
@@ -4559,7 +4695,7 @@ impl Clinic {
     /// Kari signs in for the first time, with her own hands.
     async fn sign_in(&self, ai: &Ai, call: Option<Uuid>) -> Website {
         let times = self.requests.load(Ordering::SeqCst) + 1;
-        let website = ai.begin_sign_in(&self.address, call).await.unwrap();
+        let website = ai.begin_sign_in(&self.address, call, false).await.unwrap();
         let does = async |hands: &[Hand]| {
             ai.use_page(website.id, hands).await.unwrap();
             tokio::time::sleep(Duration::from_millis(900)).await;
@@ -4679,7 +4815,7 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
     assert_eq!((is_new, their_part), (true, TheirPart::All));
 
     // They sign in with their own hands. Nobody else can, not even with the right number.
-    let website = ai.begin_sign_in(&page, Some(call)).await.unwrap();
+    let website = ai.begin_sign_in(&page, Some(call), false).await.unwrap();
     assert!(website.signed_in_at.is_none() && ai.websites().await.unwrap().is_empty());
     let hands = shop_hands();
     for id in [website.id, chat] {
@@ -4755,11 +4891,21 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
         let told = ai.notifications().await.unwrap();
         told.into_iter().filter(|told| told.title == "Sign in to clinic.localhost?").collect::<Vec<_>>()
     };
+    // They hear of it right after the conversation has begun to wait.
+    let hears_of = async |many: usize| {
+        for _ in 0..100 {
+            if questions().await.len() >= many {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
 
     // Two jobs need the same sign-in. They hear of it once, and nothing begins before they say so.
     let (letter, (call, asked)) = begins("Read the letter at the clinic").await;
     let (hello, _) = begins("Say hello at the clinic").await;
     assert_eq!((asked.is_new, asked.their_part, asked.through.len()), (true, TheirPart::All, 0));
+    hears_of(1).await;
     let told = questions().await;
     assert_eq!(told.len(), 1, "{told:?}");
     assert!(told[0].text.contains("Read the letter at the clinic") && told[0].urgent, "{told:?}");
@@ -4785,8 +4931,9 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
     let (chat, (call, asked)) = begins("Read the letter at the clinic").await;
     assert_eq!((asked.is_new, asked.their_part), (false, TheirPart::Approval));
     assert_eq!(asked.through, ["id.localhost"]);
+    hears_of(2).await;
     assert_eq!((questions().await.len(), clinic.requests.load(Ordering::SeqCst)), (2, 1));
-    let page = ai.begin_sign_in(&asked.address, Some(call)).await.unwrap().id;
+    let page = ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap().id;
     let live = ai.browser(page).await.unwrap();
     clinic.asks_on_the_phone(2).await;
     clinic.is_approved();
@@ -4815,7 +4962,7 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
 
     // Booking asks each time, until they allow it for this website.
     let (chat, (call, asked)) = begins("Book a time at the clinic").await;
-    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
     clinic.asks_on_the_phone(3).await;
     clinic.is_approved();
     let asked = until(&ai, chat, "a question", asks).await;
@@ -4841,6 +4988,109 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
 
     // Nobody but them and the clinic knows the number that they enter.
     assert!(!model.seen.lock().iter().any(|seen| seen.to_string().contains("01017012345")));
+    hub.running.stop().await.unwrap();
+}
+
+/// The clinic goes through another website that mostly still knows who somebody is.
+#[tokio::test]
+async fn nobody_is_asked_where_a_website_needs_nothing_from_them() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let clinic = Clinic::open().await;
+    let hub = TestHub::start().await;
+    let kari = owner(&hub).await;
+    model(&kari, 100_000, at_the_clinic(&clinic.address)).await;
+    let ai = kari.ai();
+    clinic.sign_in(&ai, None).await;
+    let hello = async || {
+        let chat = new_chat(&ai).await;
+        ai.say(chat, "Say hello at the clinic").await.unwrap();
+        let is_there = |details: &ConversationDetails| {
+            let is_done = details.conversation.state == ConversationState::Idle && details.queued.is_empty();
+            sign_in(details).is_some() || is_done && !answers(details).is_empty()
+        };
+        (chat, until(&ai, chat, "an answer or a sign-in", is_there).await)
+    };
+
+    // Nobody knows that yet, so they are asked once more, and then the hub gets in without them.
+    clinic.signs_everyone_out();
+    clinic.knows_them.store(true, Ordering::SeqCst);
+    let (chat, asked) = hello().await;
+    let (call, asked) = sign_in(&asked).unwrap();
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
+    assert!(answers(&until_idle(&ai, chat).await).last().unwrap().contains("Hello Kari"));
+    for _ in 0..2 {
+        clinic.signs_everyone_out();
+        assert!(answers(&hello().await.1).last().unwrap().contains("Hello Kari"));
+    }
+
+    // Now it wants to know again. The hub could go on and send a request to their phone, but it asks them first.
+    clinic.signs_everyone_out();
+    clinic.knows_them.store(false, Ordering::SeqCst);
+    let (chat, asked) = hello().await;
+    let (call, asked) = sign_in(&asked).unwrap();
+    assert_eq!((clinic.requests.load(Ordering::SeqCst), asked.their_part), (1, TheirPart::Approval));
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
+    clinic.asks_on_the_phone(2).await;
+    clinic.is_approved();
+    assert!(answers(&until_idle(&ai, chat).await).last().unwrap().contains("Hello Kari"));
+    hub.running.stop().await.unwrap();
+}
+
+/// What it notes about a website is how that works, and never what somebody has there.
+#[tokio::test]
+async fn it_learns_how_a_website_works_and_notes_nothing_private() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let clinic = Clinic::open().await;
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let to_do: Arc<Mutex<Vec<(&'static str, Value)>>> = Arc::default();
+    let calls = to_do.clone();
+    let model = model(&emil, 100_000, move |seen| match seen.last().contains("<note>") {
+        true => say(if seen.last().contains("knee") { "Private." } else { "fine" }),
+        false => Say { text: "Fine.".into(), calls: std::mem::take(&mut *calls.lock()), ..Say::default() },
+    })
+    .await;
+    let ai = emil.ai();
+    clinic.sign_in(&ai, None).await;
+    let tell = async |id: Uuid, name: &'static str, input: Value| {
+        *to_do.lock() = vec![(name, input)];
+        ai.say(id, "Take care of it").await.unwrap();
+        results(&until_idle(&ai, id).await).pop().unwrap()
+    };
+    let visit = || json!({ "site": clinic.address, "why": "Read the letters" });
+    let note = |how_to: &str| json!({ "name": "The clinic", "when_using": "site/clinic.localhost", "how_to": how_to, "why": "Found out" });
+
+    // Where it has never noted anything, it hears that it can.
+    let id = new_chat(&ai).await;
+    let (text, failed) = tell(id, "visit_site", visit()).await;
+    assert!(!failed && text.contains("Hello Kari") && text.contains("“site/clinic.localhost”"), "{text}");
+    for (private, why) in [
+        ("The number to sign in is 01017012345", "“01017012345” could be a number"),
+        ("Emil is at the top of each page", "it mentions Emil"),
+        ("The newest letter is about the knee", "it says something about a person"),
+    ] {
+        let (text, failed) = tell(id, "write_page", note(private)).await;
+        assert!(failed && text.contains("This wasn't noted") && text.contains(why), "{private}: {text}");
+    }
+    let (text, failed) = tell(id, "write_page", note("Letters are under “New letter” on the first page.")).await;
+    assert!(!failed, "{text}");
+
+    // The next time it knows where to look from the beginning.
+    let id = new_chat(&ai).await;
+    let (text, _) = tell(id, "visit_site", visit()).await;
+    assert!(text.contains("Your own notes") && text.contains("under “New letter”"), "{text}");
+    assert!(!text.contains("You have no notes"), "{text}");
+
+    // Another website never gets to see them.
+    let shop = shop().await.0;
+    let id = new_chat(&ai).await;
+    let (text, _) = tell(id, "browser_open", json!({ "url": shop })).await;
+    assert!(text.contains("Sign in") && !text.contains("New letter"), "{text}");
+    assert!(model.seen.lock().iter().any(|seen| seen.to_string().contains("<note>")));
     hub.running.stop().await.unwrap();
 }
 
@@ -4889,7 +5139,7 @@ async fn what_an_email_wants_from_a_website_asks_for_itself() {
     clinic.signs_everyone_out();
     let (first, (call, asked)) = begins("Say hello at the clinic", true).await;
     let (second, _) = begins("Read the letter at the clinic", true).await;
-    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
     clinic.asks_on_the_phone(2).await;
     clinic.is_approved();
     assert!(answers(&until_idle(&ai, first).await).last().unwrap().contains("Hello Kari"));
@@ -4934,7 +5184,7 @@ async fn only_the_ai_that_was_chosen_for_a_website_reads_it() {
     let asked = until(&ai, chat, "a sign-in", |details| sign_in(details).is_some()).await;
     let (call, asked) = sign_in(&asked).unwrap();
     assert_eq!(asked.reader, None);
-    ai.begin_sign_in(&asked.address, Some(call)).await.unwrap();
+    ai.begin_sign_in(&asked.address, Some(call), false).await.unwrap();
     clinic.asks_on_the_phone(2).await;
     clinic.is_approved();
     until_idle(&ai, chat).await;
@@ -5714,7 +5964,9 @@ async fn it_runs_python_on_the_hub_itself() {
         last if last.contains("Save it") => call("save_to_hub", json!({ "paths": ["warmest.txt"] })),
         last if last.contains("Look again") => call("list_files", json!({})),
         last if last.contains("Build it") => call("run_command", json!({ "command": "echo two > two.txt" })),
-        last if last.contains("calculate") => call("run_python", json!({ "purpose": "Adding", "code": "print(20 + 22)" })),
+        last if last.contains("calculate") => {
+            call("run_python", json!({ "purpose": "Adding", "code": "print(20 + 22)" }))
+        }
         _ if seen.last_is_result() => say(&format!("Result: {}", seen.last())),
         _ => say("Here it is."),
     })

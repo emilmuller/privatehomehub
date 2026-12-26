@@ -142,7 +142,7 @@ pub use effects::{
 };
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, emoji_row, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
-pub use faces::{Face, Faces};
+pub use faces::{Face, Faces, Wanted};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use flyout::{Flyout, flyout};

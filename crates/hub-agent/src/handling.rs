@@ -297,6 +297,7 @@ async fn turn(account: &Account, topic: &Topic, is_on: bool) -> anyhow::Result<(
         .await?;
     }
     account.something_arrived.notify_one();
+    account.instructions_changed.notify_one();
     account.emit(AiEvent::HandlingChanged);
     Ok(())
 }
@@ -578,7 +579,11 @@ fn suspicious(row: &Row) -> Decision {
 /// In one line and without anything that somebody could open.
 fn without_links(title: &str) -> String {
     let is_a_place = |word: &str| {
-        let ending = word.trim_end_matches(|c: char| !c.is_alphanumeric()).split('/').next().and_then(|host| host.rsplit_once('.'));
+        let ending = word
+            .trim_end_matches(|c: char| !c.is_alphanumeric())
+            .split('/')
+            .next()
+            .and_then(|host| host.rsplit_once('.'));
         word.contains("://") || ending.is_some_and(|(_, last)| last.len() > 1 && last.chars().all(char::is_alphabetic))
     };
     title.split_whitespace().filter(|word| !is_a_place(word)).collect::<Vec<_>>().join(" ")

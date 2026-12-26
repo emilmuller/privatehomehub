@@ -4,15 +4,17 @@
 use std::sync::Arc;
 
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, passkey::export_key};
-use hub_passkey::{Ask, Authenticator, Error as Trouble, KeptBy, New};
+use hub_passkey::{Ask, Authenticator, Error as Trouble, KeptBy, New, Verifies};
 use hub_protocol::{
     Bytes, HubKey, SignedIn,
+    ai::browser::{self, PasskeyAsk},
     passkeys::{
         NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyAnswer, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID,
         RP_NAME, RenamePasskey, SECRET_FOR, Whose, origin,
     },
 };
 use reqwest::Method;
+use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -52,7 +54,8 @@ impl Session {
                         client_data: &signed,
                         only: &only,
                         is_elsewhere: false,
-                        secret_for: SECRET_FOR,
+                        secret_for: Some(SECRET_FOR),
+                        verifies: Verifies::Required,
                     };
                     keeper.ask(&ask)?.secret.ok_or(Trouble::NoSecret)?
                 }
@@ -113,8 +116,14 @@ impl Hub {
         let client_data = client_data("webauthn.get", &started.challenge, &self.key());
         let signed = client_data.clone();
         let answer = with_person(move || {
-            let ask =
-                Ask { rp_id: RP_ID, client_data: &signed, only: &used, is_elsewhere: false, secret_for: SECRET_FOR };
+            let ask = Ask {
+                rp_id: RP_ID,
+                client_data: &signed,
+                only: &used,
+                is_elsewhere: false,
+                secret_for: Some(SECRET_FOR),
+                verifies: Verifies::Required,
+            };
             let kept = who.filter(|_| used.is_empty()).and_then(|who| Some((who, keeper.kept(RP_ID)?)));
             let Some((who, kept)) = kept else { return keeper.ask(&ask).map(Some) };
             let is_elsewhere = !kept.is_empty();
@@ -155,6 +164,57 @@ impl Hub {
     }
 }
 
+/// Asks the person for their passkey of a website that is open in the browser of their hub.
+pub async fn passkey_for_website(
+    keeper: Arc<dyn Authenticator>,
+    ask: PasskeyAsk,
+) -> Result<browser::PasskeyAnswer, Error> {
+    if !is_of_its_website(&ask) {
+        return Err(Trouble::Failed("this isn't a passkey of the website that is open".into()).into());
+    }
+    let answer = with_person(move || {
+        let only: Vec<Vec<u8>> = ask.only.into_iter().map(|id| id.0).collect();
+        keeper.ask(&Ask {
+            rp_id: &ask.rp_id,
+            client_data: ask.client_data.as_bytes(),
+            only: &only,
+            is_elsewhere: false,
+            secret_for: None,
+            verifies: match ask.verifies {
+                browser::Verifies::Required => Verifies::Required,
+                browser::Verifies::Preferred => Verifies::Preferred,
+                browser::Verifies::Discouraged => Verifies::Discouraged,
+            },
+        })
+    })
+    .await?;
+    Ok(browser::PasskeyAnswer {
+        credential_id: answer.credential_id.into(),
+        user: answer.user.map(Into::into),
+        authenticator_data: answer.authenticator_data.into(),
+        signature: answer.signature.into(),
+    })
+}
+
+/// Whether the website that wants to know who they are is the one that the passkey is for, and only wants to know that.
+/// The passkeys that open the hub itself never go to a website.
+fn is_of_its_website(ask: &PasskeyAsk) -> bool {
+    #[derive(Deserialize)]
+    struct Signed<'a> {
+        r#type: &'a str,
+        origin: &'a str,
+    }
+    let Ok(Signed { r#type, origin }) = serde_json::from_str(&ask.client_data) else { return false };
+    let Some((scheme, host)) = origin.split_once("://") else { return false };
+    let host = host.split(':').next().unwrap_or_default();
+    let is_here = host == "localhost" || host.ends_with(".localhost");
+    r#type == "webauthn.get"
+        && (scheme == "https" || is_here)
+        && host.strip_suffix(ask.rp_id.as_str()).is_some_and(|before| before.is_empty() || before.ends_with('.'))
+        && !ask.rp_id.is_empty()
+        && ask.rp_id != RP_ID
+}
+
 /// What a browser would write for the website that asks.
 fn client_data(kind: &str, challenge: &Bytes, hub: &HubKey) -> Vec<u8> {
     let data = json!({ "type": kind, "challenge": challenge, "origin": origin(hub), "crossOrigin": false });
@@ -173,5 +233,32 @@ fn name(kept_by: KeptBy) -> String {
         KeptBy::ThisComputer => device_name(),
         KeptBy::Phone => "Phone".into(),
         KeptBy::SecurityKey => "Security key".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_website_never_gets_a_passkey_of_another_one_or_of_the_hub() {
+        let is_fine = |kind: &str, rp_id: &str, origin: &str| {
+            let client_data = json!({ "type": kind, "challenge": "abc", "origin": origin, "crossOrigin": false });
+            is_of_its_website(&PasskeyAsk {
+                id: 1,
+                rp_id: rp_id.into(),
+                client_data: client_data.to_string(),
+                only: vec![],
+                verifies: browser::Verifies::default(),
+            })
+        };
+        let get = "webauthn.get";
+        assert!(is_fine(get, "example.com", "https://login.example.com"));
+        assert!(is_fine(get, "example.com", "https://example.com:8443"));
+        assert!(!is_fine(get, "example.com", "https://notexample.com"));
+        assert!(!is_fine(get, "example.com", "http://example.com"));
+        assert!(!is_fine(get, "", "https://example.com"));
+        assert!(!is_fine(get, RP_ID, &format!("https://{RP_ID}")));
+        assert!(!is_fine("webauthn.create", "example.com", "https://example.com"));
     }
 }

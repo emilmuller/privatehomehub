@@ -1,25 +1,13 @@
-//! What the AI knows and what it may do, in the settings. People can see all of it and change it.
+//! What the AI is called and what it may do, in the settings. What it knows is in the wiki.
 
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, px};
-use hub_app::{
-    ASSISTANT_MAY, Account, AskHub, Loaded, Part, Section, Seen, failure, go_to, go_to_part, keep_in, on_change,
-    words::{ago, capital},
-};
+use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
+use hub_app::{ASSISTANT_MAY, Account, AskHub, Loaded, Part, Section, Seen, failure, go_to_part, keep_in, words::ago};
 use hub_client::{
     Error,
-    protocol::{
-        Audience,
-        ai::{AiEvent, Permission},
-        wiki::{NewWikiMemo, WikiMemo},
-    },
+    protocol::ai::{AiEvent, Permission},
 };
-use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Field, Icon, LineAbove, Notice, Segmented, StyledText, Tone, heading, page,
-    row, section,
-};
-use uuid::Uuid;
+use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, page, row, section};
 
 use crate::{assistant::Assistant, autonomy::HowMuch, naming::Naming};
 
@@ -27,84 +15,41 @@ pub const MIND: Section =
     Section::new(ASSISTANT_MAY, "Assistant", Icon::Assistant, |window, cx| Mind::of(window, cx).into())
         .seen(Seen::Each)
         .setting()
-        .parts(&[
-            Part::of("Autonomy", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
-            Part::of("Permissions", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
-            Part::of("Memories", Icon::Notes).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
-        ]);
+        .parts(&[Part::of("Autonomy", Icon::Shield), Part::of("Permissions", Icon::Shield).titled("Always allowed")]);
 
 pub struct Mind {
-    part: usize,
-    memos: Loaded<Vec<WikiMemo>>,
     how_much: Entity<HowMuch>,
     permissions: Loaded<Vec<Permission>>,
-    new_memo: Entity<InputState>,
     trouble: Option<gpui_kit::SharedString>,
     naming: Entity<Naming>,
-    _typing: Subscription,
 }
-
-const PARTS: [&str; 2] = ["Permissions", "Memory"];
-const PERMISSIONS: usize = 0;
-const MEMORY: usize = 1;
 
 impl Mind {
     fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
         keep_in(window, cx, Self::new)
     }
 
-    fn enter(part: usize, window: &mut Window, cx: &mut App) {
-        Self::of(window, cx).update(cx, |this, cx| this.show(part, cx));
-    }
-
-    fn show(&mut self, part: usize, cx: &mut Context<Self>) {
-        (self.part, self.trouble) = (part, None);
-        cx.notify();
-    }
-
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let new_memo = cx.new(|cx| InputState::new(window, cx).placeholder("Add a memory"));
-        let typing = cx.subscribe_in(&new_memo, window, |this, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.remember(window, cx);
-            }
-        });
         let mut this = Self {
-            part: PERMISSIONS,
-            memos: Loaded::Loading,
             how_much: cx.new(|cx| HowMuch::new(cx)),
             permissions: Loaded::Loading,
-            new_memo,
             trouble: None,
             naming: cx.new(|cx| Naming::new(window, cx)),
-            _typing: typing,
         };
         this.load(cx);
         let listening = Assistant::listening(cx);
-        cx.subscribe(&listening, |this, _, event, cx| match event {
-            AiEvent::Reload => this.load(cx),
-            AiEvent::PermissionsChanged => this.load_permissions(cx),
-            _ => {}
+        cx.subscribe(&listening, |this, _, event, cx| {
+            if matches!(event, AiEvent::Reload | AiEvent::PermissionsChanged) {
+                this.load(cx);
+            }
         })
         .detach();
-        on_change(cx, &["wiki"], |this, cx| this.load_memos(cx));
         this
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        self.load_memos(cx);
-        self.load_permissions(cx);
-    }
-
-    fn load_permissions(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         Loaded::fetch(cx, |this: &mut Self| &mut this.permissions, async move { ai.permissions().await });
-    }
-
-    fn load_memos(&mut self, cx: &mut Context<Self>) {
-        let session = Account::session(cx);
-        let memos = async move { session.wiki_memos(Audience::Private, None).await };
-        Loaded::fetch(cx, |this: &mut Self| &mut this.memos, memos);
     }
 
     /// Does something on the hub. What changes comes back as news from there.
@@ -122,25 +67,6 @@ impl Mind {
         cx.notify();
     }
 
-    fn remember(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.new_memo.read(cx).value().trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-        self.new_memo.update(cx, |state, cx| state.set_value("", window, cx));
-        let session = Account::session(cx);
-        let memo = NewWikiMemo { of: Audience::Private, text };
-        self.ask(async move { session.add_wiki_memo(&memo).await.map(drop) }, cx);
-    }
-
-    fn forget(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        if let Loaded::Ready(all) = &mut self.memos {
-            all.retain(|memo| memo.id != id);
-        }
-        let session = Account::session(cx);
-        self.ask(async move { session.forget_wiki_memo(Audience::Private, id).await }, cx);
-    }
-
     fn take(&mut self, key: String, cx: &mut Context<Self>) {
         if let Loaded::Ready(all) = &mut self.permissions {
             all.retain(|permission| permission.key != key);
@@ -154,76 +80,17 @@ impl Mind {
         Some(Notice::new(Tone::Caution, "Something went wrong").text(words).into_any_element())
     }
 
-    fn knowledge(&self, cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let memos = self.memos.show(cx, |all| {
-            let rows = all.iter().enumerate().map(|(index, memo)| {
-                let id = memo.id;
-                let when = capital(&ago(memo.at));
-                let when =
-                    if memo.pages.is_empty() { when } else { format!("{when} · Also in {}", memo.pages.join(", ")) };
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .min_h(px(44.))
-                    .pl(CARD_EDGE)
-                    .pr(px(6.))
-                    .py(px(6.))
-                    .when(index > 0, |this| this.line_above(&style))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_body(&style).child(memo.text.clone()))
-                            .child(div().text_caption(&style).child(when)),
-                    )
-                    .child(
-                        Button::icon_only(("forget", id.as_u64_pair().1), Icon::Close, "Delete memory")
-                            .on_click(cx.listener(move |this, _, _, cx| this.forget(id, cx))),
-                    )
-            });
-            let field = Field::new(&self.new_memo, "Add a memory").bare();
-            let rows: Vec<_> = rows.collect();
-            let field =
-                div().px(CARD_EDGE).py(px(10.)).when(!rows.is_empty(), |this| this.line_above(&style)).child(field);
-            Card::new().flush().children(rows).child(field).into_any_element()
-        });
-        div()
+    /// What it goes by. All of it is in the wiki.
+    fn knows(&self, cx: &Context<Self>) -> AnyElement {
+        let about = "They're in the wiki, where you can edit or delete them.";
+        let open = |id, name, part| Button::new(id, name).on_click(move |_, _, cx| go_to_part("wiki", part, cx));
+        let buttons = div()
             .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(12.))
-                    .child(
-                        heading(
-                            "Private memories",
-                            "Only you and your assistant can see these. Shared memories are in the wiki, under Memories.",
-                            cx,
-                        )
-                        .flex_1()
-                        .min_w_0(),
-                    )
-                    .child(Button::new("open-wiki", "Open wiki").on_click(|_, _, cx| go_to("wiki", cx))),
-            )
-            .child(memos)
-            .child(
-                section(
-                    "Instructions and skills",
-                    "What you want your assistant to do, and how it does things. They are pages in the wiki.",
-                    cx,
-                )
-                .child(
-                    div().child(
-                        Button::new("open-instructions", "Open instructions")
-                            .on_click(|_, _, cx| go_to_part("wiki", "Instructions", cx)),
-                    ),
-                ),
-            )
-            .into_any_element()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(open("open-instructions", "Open instructions", "Instructions"))
+            .child(open("open-memories", "Open memories", "Memories"));
+        section("Instructions and memories", about, cx).child(buttons).into_any_element()
     }
 
     /// Everything it may do.
@@ -267,22 +134,14 @@ impl Mind {
 
 impl Render for Mind {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.weak_entity();
-        let parts = Segmented::new("parts", &PARTS, self.part, move |part, _, cx| {
-            let _ = this.update(cx, |this, cx| this.show(part, cx));
-        });
-        let shown = match self.part {
-            PERMISSIONS => self.may(cx),
-            _ => self.knowledge(cx),
-        };
         let body = div()
             .flex()
             .flex_col()
             .gap(px(16.))
             .child(self.naming.clone())
-            .child(div().flex().child(parts))
             .children(self.trouble())
-            .child(shown);
-        page("mind", "Assistant", "Name, permissions and memory.", body, cx)
+            .child(self.may(cx))
+            .child(self.knows(cx));
+        page("mind", "Assistant", "Name and permissions.", body, cx)
     }
 }

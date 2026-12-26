@@ -402,6 +402,9 @@ fn decide(messages: &[Value]) -> Say {
     if messages.iter().any(|message| text(message).contains("They want it. You can do everything")) {
         return ideas::wanted(turn, about("oat milk"));
     }
+    if is_told("Someone has written down what they want from their assistant from now on") {
+        return Say { made: tasks::which_need_one(&question), ..Say::default() };
+    }
     if is_told("Here you set up a task") {
         return tasks::set_up(&question, turn);
     }
