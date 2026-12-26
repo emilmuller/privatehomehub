@@ -33,6 +33,7 @@ jobs:
       # Pebble is what Let's Encrypt gives to those who test with it. It asks on port 80, as the real one does.
       - name: Start somebody who makes certificates
         run: |
+          curl() { command curl --retry 6 --retry-all-errors "$@"; }
           mkdir pebble && cd pebble
           curl -fsSL https://github.com/letsencrypt/pebble/releases/latest/download/pebble-linux-amd64.tar.gz | tar xz --strip-components 3
           curl -fsSL https://raw.githubusercontent.com/letsencrypt/pebble/main/test/certs/pebble.minica.pem |
