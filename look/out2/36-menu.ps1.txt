@@ -1,0 +1,63 @@
+--- alice
+5444 684x756 at 618,264 [GpuiFast::Window]    <- in front
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+5444 996x708 at 462,166 [GpuiFast::Window] Test copy: Settings
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+5444 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+5444 362x172 at 1548,200 [GpuiFast::Window] Weather
+5444 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5444 362x172 at 1048,764 [GpuiFast::Window] For you
+4712 1920x1080 at 0,0 [Progman] Program Manager
+front 618 264 684 756
+--- locked
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+5444 1256x828 at 332,106 [GpuiFast::Window] Test copy: Private Home Hub
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+5444 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+5444 362x172 at 1548,200 [GpuiFast::Window] Weather
+5444 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5444 362x172 at 1048,764 [GpuiFast::Window] For you
+4712 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+--- menu
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+5444 180x152 at 1740,58 [GpuiFast::PopupInput] 
+5444 180x152 at 1740,58 [GpuiFast::Popup] 
+5444 1256x828 at 332,106 [GpuiFast::Window] Test copy: Private Home Hub
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+5444 362x172 at 1548,200 [GpuiFast::Window] Weather
+5444 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5444 362x172 at 1048,764 [GpuiFast::Window] For you
+5444 362x172 at 1548,18 [GpuiFast::Window] Upcoming events   <- in front
+4712 1920x1080 at 0,0 [Progman] Program Manager
+--- unlock
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+5444 1256x828 at 332,106 [GpuiFast::Window] Test copy: Private Home Hub   <- in front
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+5444 362x172 at 1548,200 [GpuiFast::Window] Weather
+5444 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5444 362x172 at 1048,764 [GpuiFast::Window] For you
+5444 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+4712 1920x1080 at 0,0 [Progman] Program Manager
+--- back
+4712 1920x48 at 0,1032 [Shell_TrayWnd] 
+5444 996x708 at 462,166 [GpuiFast::Window] Test copy: Settings   <- in front
+4712 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] Default
+4264 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe
+5444 362x172 at 1548,200 [GpuiFast::Window] Weather
+5444 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+5444 362x172 at 1048,764 [GpuiFast::Window] For you
+5444 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+4712 1920x1080 at 0,0 [Progman] Program Manager
+[2m2026-12-26T15:47:09.094286Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-26T15:47:14.785019Z[0m [31mERROR[0m [2mgpui::fast::misc::reentrant_window[0m[2m:[0m dispatching input for window WindowId(6v1): window not found
+[2m2026-12-26T15:47:14.794917Z[0m [31mERROR[0m [2m[0m[2m:[0m handling hover status change for window WindowId(1v3): window not found
+[2m2026-12-26T15:47:14.795262Z[0m [31mERROR[0m [2mgpui::fast::misc::reentrant_window[0m[2m:[0m dispatching input for window WindowId(1v3): window not found
