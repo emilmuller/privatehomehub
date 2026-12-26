@@ -639,6 +639,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.colors.background = colors.window;
         theme.colors.caret = colors.accent_text;
         theme.colors.selection = colors.selected_text;
+        (theme.colors.link, theme.colors.link_hover) = (colors.accent_text, colors.accent_text);
         theme.colors.border = colors.flyout_border;
         theme.colors.popover = colors.flyout;
         theme.colors.popover_foreground = colors.text;

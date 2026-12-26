@@ -2,7 +2,7 @@
 
 use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, FontWeight, HighlightStyle, Overflow, StyleRefinement, div, px, rems};
+use gpui_kit::{App, Div, FontWeight, HighlightStyle, Hsla, Overflow, Pixels, StyleRefinement, base, div, px, rems};
 use hub_ui::{Style, StyledText, code_colors};
 
 /// For what has to be read letter by letter.
@@ -57,14 +57,7 @@ pub fn markdown(style: &Style, _: &App) -> TextViewStyle {
     TextViewStyle { highlight_theme: code_colors(style.dark), is_dark: style.dark, ..TextViewStyle::default() }
         // Clearly more than between two lines, so that each paragraph is seen as one.
         .paragraph_gap(rems(1.))
-        // Large enough to find the way around by them. There is more room above a heading than below it, so that it
-        // belongs to what follows.
-        .heading_font_size(move |level, _| match level {
-            1 => reading * 1.5,
-            2 => reading * 1.25,
-            3 => reading * 1.1,
-            _ => reading,
-        })
+        .heading_font_size(move |level, _| heading(level, reading))
         .code_block(code)
         .table(table)
         .table_head(
@@ -75,6 +68,32 @@ pub fn markdown(style: &Style, _: &App) -> TextViewStyle {
         )
         .table_cell(StyleRefinement::default().px(px(14.)).py(px(9.)))
         .inline_code(HighlightStyle { background_color: Some(c.subtle_hover), ..Default::default() })
+}
+
+/// The same on a ground in the color of the app, where `ink` is the color of words.
+pub(crate) fn on_color(style: &Style, ink: Hsla) -> base::TextViewStyle {
+    let reading = style.metrics.reading.size;
+    base::TextViewStyle::default()
+        .with_foreground(ink)
+        .with_muted_foreground(ink.opacity(0.75))
+        .with_link(ink)
+        .with_selection(ink.opacity(0.3))
+        .with_code_background(ink.opacity(0.14))
+        .with_border(ink.opacity(0.35))
+        .with_inline_code(HighlightStyle { background_color: Some(ink.opacity(0.14)), ..Default::default() })
+        .with_paragraph_gap(rems(1.))
+        .with_heading(move |level| StyleRefinement::default().text_size(heading(level, reading)))
+}
+
+/// Large enough to find the way around by them. There is more room above a heading than below it, so that it belongs to
+/// what follows.
+fn heading(level: u8, reading: Pixels) -> Pixels {
+    match level {
+        1 => reading * 1.5,
+        2 => reading * 1.25,
+        3 => reading * 1.1,
+        _ => reading,
+    }
 }
 
 /// The button that leads to the newest message. It lies over words, so it needs a surface of its own.
