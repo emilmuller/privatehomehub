@@ -139,7 +139,8 @@ fn read<'a>(answer: &str, folders: &'a Folders) -> Vec<(&'a Unfiled, String)> {
     let all = chosen.clone();
     // A folder that is called like the page is only good for it if others are in it.
     chosen.retain(|(page, folder)| {
-        let has_others = folders.all.contains_key(folder) || all.iter().any(|(other, to)| other != page && to == folder);
+        let has_others =
+            folders.all.contains_key(folder) || all.iter().any(|(other, to)| other != page && to == folder);
         has_others || !repeats(folder, &page.name)
     });
     chosen
@@ -153,7 +154,8 @@ mod tests {
 
     #[test]
     fn an_answer_puts_pages_into_folders() {
-        let page = |name: &str| Unfiled { page: Uuid::now_v7(), version: 1, name: name.into(), lines: vec!["A line".into()] };
+        let page =
+            |name: &str| Unfiled { page: Uuid::now_v7(), version: 1, name: name.into(), lines: vec!["A line".into()] };
         let all = BTreeMap::from([("People".to_owned(), vec!["Leo".to_owned()])]);
         let folders = Folders { all, unfiled: ["Boiler", "Mia", "Presents", "Trips"].map(page).into() };
         assert_eq!(

@@ -37,7 +37,7 @@ use hub_client::{
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use hub_server::Hub;
-use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use parking_lot::Mutex;
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
@@ -353,9 +353,15 @@ impl Talks {
     }
 }
 
+/// One day for the whole run: what is asked is compared with what was asked before, also when it is midnight in between.
+fn today() -> Date {
+    static TODAY: OnceLock<Date> = OnceLock::new();
+    *TODAY.get_or_init(|| Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap()).date())
+}
+
 /// What a request asks for besides the path. One address takes what it knows of these and ignores the rest.
 fn queries(who: &Somebody, child: &str) -> Vec<String> {
-    let today = Timestamp::now().strftime("%Y-%m-%d");
+    let today = today();
     let all = |space: &str, word: &str| {
         format!(
             "space={space}&of={space}&time_zone={ZONE}&today={today}&person={child}&text={word}&q={word}&words={word}\
@@ -380,10 +386,7 @@ struct Seen {
 
 /// What people ask for without changing anything, although it looks as if they did.
 fn questions(who: &Somebody) -> Vec<(&'static str, Value)> {
-    // One day for the whole run: what is asked is compared with what was asked before, also when it is midnight in between.
-    static TODAY: OnceLock<jiff::civil::Date> = OnceLock::new();
-    let today = *TODAY.get_or_init(|| Timestamp::now().to_zoned_datetime(TimeZone::get(ZONE).unwrap()).date());
-    let (from, to) = (today - 1.month(), today + 1.year());
+    let (from, to) = (today() - 1.month(), today() + 1.year());
     let mut all = vec![
         ("/mail/threads/find", json!({})),
         ("/calendar/agenda", json!({ "from": from, "to": to, "time_zone": ZONE })),
