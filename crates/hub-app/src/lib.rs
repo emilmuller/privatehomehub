@@ -69,6 +69,7 @@ mod online;
 pub mod open;
 mod own;
 pub mod passkeys;
+mod people_and_groups;
 mod place_search;
 mod reference;
 mod relation;
@@ -88,13 +89,13 @@ mod who;
 mod windows;
 pub mod words;
 
-pub use access::{AccessChip, Fact, stands, you_and};
+pub use access::{AccessChip, Fact, stands};
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
 pub use audience::{
-    Circles, audiences, faces, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_picture,
-    seen_by_whom, things_for, who_can_see,
+    Circles, audiences, faces, name_of_chosen, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members,
+    seen_by_picture, seen_by_whom, things_for, who_can_see,
 };
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
@@ -136,6 +137,7 @@ pub use online::{
     AskHub, Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
 };
 pub use own::{copies_of, folder_of, forget_account, own_folder};
+pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation};
@@ -155,7 +157,7 @@ pub use to_dos::{
 };
 pub use told::Told;
 pub use undo::{can_restore, can_undo, did_not_work, gone, is_anything_done, keep_clear, say_here, undo, went_wrong};
-pub use visible::{ForOthers, ask_for_whom, choose_people, for_whom, seen_by_option, visible_to, visible_to_others};
+pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
