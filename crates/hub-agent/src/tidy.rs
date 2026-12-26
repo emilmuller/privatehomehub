@@ -513,7 +513,8 @@ impl New {
         let (mut corrections, mut habits) = (String::new(), String::new());
         if is_first {
             let since = last_time(account, Some(is_private)).await?;
-            corrections = lessons::corrections(account, is_private, told_until(account, is_private).await?, &zone).await?;
+            corrections =
+                lessons::corrections(account, is_private, told_until(account, is_private).await?, &zone).await?;
             habits = lessons::habits(account, is_private, since, &zone).await?;
             new.has_lessons |= !corrections.is_empty() || !habits.is_empty();
             overtaken = wiki.overtaken(since, shelf.sight).await?;
@@ -646,7 +647,8 @@ impl New {
         }
         let mut ways = lessons::detours(account, &began).await?;
         self.has_lessons |= !ways.is_empty();
-        let with_way = |(talk, said): (Uuid, String)| said + &ways.remove(&talk).map(|way| way.text).unwrap_or_default();
+        let with_way =
+            |(talk, said): (Uuid, String)| said + &ways.remove(&talk).map(|way| way.text).unwrap_or_default();
         Ok(said.into_iter().map(with_way).collect())
     }
 
