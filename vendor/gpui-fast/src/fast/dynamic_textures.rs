@@ -423,7 +423,7 @@ pub(crate) fn paint(
     };
     window.next_frame.scene.insert_primitive(PolychromeSprite {
         order: 0,
-        pad: painted_version(texture.id),
+        pad: painted_version(texture.id) & 0xffff,
         grayscale: false.into(),
         bounds: window.snap_bounds(bounds),
         content_mask: window.snapped_content_mask(),
