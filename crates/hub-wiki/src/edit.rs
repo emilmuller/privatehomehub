@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     PAGES, Person, Result, Wiki, WikiError,
     finds::private_part,
-    page::{Cited, LINE, Line, PAGE, PageRow, known_as},
+    page::{Cited, Cover, LINE, Line, PAGE, PageRow, known_as},
     place::between,
     refused,
 };
@@ -112,7 +112,7 @@ impl Draft {
         let back = "update pages set gone_at = null where id = $1 and gone_at is not null and moved_to is null";
         let back = sqlx::query(back);
         if let Err(error) = back.bind(page).execute(&mut *tx).await {
-            return Err(if is_twice(&error) { refused("Another page already has this name") } else { error.into() });
+            return Err(refuse_twice(error, "Another page already has this name"));
         }
         Self::in_a(tx, page).await
     }
@@ -121,28 +121,27 @@ impl Draft {
     pub async fn arriving(pool: &PgPool, page: &PageRow) -> Result<Self> {
         let mut tx = pool.begin().await?;
         let arrived = sqlx::query(
-            "insert into pages (id, folder, name, known_as, former, always, added_by) values ($1, $2, $3, $4, $5, $6, $7)
+            "insert into pages (id, folder, name, known_as, former, always, added_by, applies_to)
+             values ($1, $2, $3, $4, $5, $6, $7, $8)
              on conflict (id) do update set gone_at = null, moved_to = null, folder = excluded.folder,
                  name = excluded.name, known_as = excluded.known_as, former = excluded.former,
-                 always = excluded.always, added_by = excluded.added_by",
+                 always = excluded.always, added_by = excluded.added_by, applies_to = excluded.applies_to",
         )
         .bind(page.id)
-        .bind(&page.folder)
-        .bind(&page.name)
+        .bind(&page.cover.folder)
+        .bind(&page.cover.name)
         .bind(&page.known_as)
         .bind(&page.former)
-        .bind(page.always)
+        .bind(page.cover.always)
         .bind(page.added_by)
+        .bind(page.cover.applies_to().map(|applies_to| applies_to.to_string()))
         .execute(&mut *tx)
         .await;
         if let Err(error) = arrived {
-            return Err(match is_twice(&error) {
-                true => refused(format!(
-                    "The people you chose already have a page called “{}”. Rename one of the two pages first",
-                    page.name
-                )),
-                false => error.into(),
-            });
+            let name = &page.cover.name;
+            let twice =
+                format!("The people you chose already have a page called “{name}”. Rename one of the two first");
+            return Err(refuse_twice(error, &twice));
         }
         Self::in_a(tx, page.id).await
     }
@@ -163,24 +162,26 @@ impl Draft {
     }
 
     /// `added_by` is the account of whoever adds it, also with the help of the AI.
-    pub async fn new(pool: &PgPool, folder: &str, name: &str, always: bool, added_by: Option<Uuid>) -> Result<Self> {
-        let (folder, name) = (folder_of(folder)?, name_of(name)?);
+    pub async fn new(pool: &PgPool, cover: &Cover, added_by: Option<Uuid>) -> Result<Self> {
+        let (folder, name) = (folder_of(&cover.folder)?, name_of(&cover.name)?);
         let mut tx = pool.begin().await?;
         // If somebody makes one with the same name right now, this waits for them.
         let query = format!(
-            "insert into pages (id, folder, name, known_as, always, added_by) values ($1, $2, $3, $4, $5, $6)
+            "insert into pages (id, folder, name, known_as, always, added_by, applies_to)
+             values ($1, $2, $3, $4, $5, $6, $7)
              on conflict (known_as) where gone_at is null do nothing returning {PAGE}"
         );
-        let page: Option<PageRow> = sqlx::query_as(sqlx::AssertSqlSafe(query))
+        let page: sqlx::Result<Option<PageRow>> = sqlx::query_as(sqlx::AssertSqlSafe(query))
             .bind(Uuid::now_v7())
             .bind(folder)
             .bind(&name)
             .bind(known_as(&name))
-            .bind(always)
+            .bind(cover.always)
             .bind(added_by)
+            .bind(cover.applies_to().map(|applies_to| applies_to.to_string()))
             .fetch_optional(&mut *tx)
-            .await?;
-        let page = page.ok_or_else(|| is_taken(&name))?;
+            .await;
+        let page = page.map_err(|error| refuse_twice(error, &exists(&name)))?.ok_or_else(|| refused(exists(&name)))?;
         Ok(Self { tx, page, lines: Vec::new(), version: 1, next: 1, is_changed: false })
     }
 
@@ -300,34 +301,33 @@ impl Draft {
         Ok(())
     }
 
-    /// Only what is not `None`. A link to the earlier name still leads here.
-    pub async fn move_to(&mut self, folder: Option<&str>, name: Option<&str>, always: Option<bool>) -> Result<()> {
-        let folder = folder.map_or_else(|| Ok(self.page.folder.clone()), folder_of)?;
-        let name = name.map_or_else(|| Ok(self.page.name.clone()), name_of)?;
-        let always = always.unwrap_or(self.page.always);
-        if folder == self.page.folder && name == self.page.name && always == self.page.always {
+    /// A link to the earlier name still leads here.
+    pub async fn cover_with(&mut self, mut cover: Cover) -> Result<()> {
+        (cover.folder, cover.name) = (folder_of(&cover.folder)?, name_of(&cover.name)?);
+        if cover == self.page.cover {
             return Ok(());
         }
-        let known_as = known_as(&name);
+        let known_as = known_as(&cover.name);
         let mut former = self.page.former.clone();
         if known_as != self.page.known_as {
             former.retain(|former| *former != known_as);
             former.push(self.page.known_as.clone());
         }
         let query = format!(
-            "update pages set folder = $1, name = $2, known_as = $3, former = $4, always = $5 where id = $6
-             returning {PAGE}"
+            "update pages set folder = $1, name = $2, known_as = $3, former = $4, always = $5, applies_to = $6
+             where id = $7 returning {PAGE}"
         );
-        let moved = sqlx::query_as(sqlx::AssertSqlSafe(query))
-            .bind(folder)
-            .bind(&name)
+        let covered = sqlx::query_as(sqlx::AssertSqlSafe(query))
+            .bind(&cover.folder)
+            .bind(&cover.name)
             .bind(known_as)
             .bind(former)
-            .bind(always)
+            .bind(cover.always)
+            .bind(cover.applies_to().map(|applies_to| applies_to.to_string()))
             .bind(self.page.id)
             .fetch_one(&mut *self.tx)
             .await;
-        self.page = moved.map_err(|error| if is_twice(&error) { is_taken(&name) } else { error.into() })?;
+        self.page = covered.map_err(|error| refuse_twice(error, &exists(&cover.name)))?;
         self.is_changed = true;
         Ok(())
     }
@@ -396,18 +396,19 @@ impl Draft {
             .execute(&mut *self.tx)
             .await?;
         sqlx::query(
-            "insert into edits (page, version, folder, name, always, by_person, by_name, why, private)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "insert into edits (page, version, folder, name, always, by_person, by_name, why, private, applies_to)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(self.page.id)
         .bind(self.version)
-        .bind(&self.page.folder)
-        .bind(&self.page.name)
-        .bind(self.page.always)
+        .bind(&self.page.cover.folder)
+        .bind(&self.page.cover.name)
+        .bind(self.page.cover.always)
         .bind(by.map(|by| by.id))
         .bind(by.map_or("", |by| &by.name))
         .bind(why.says.trim())
         .bind(why.private && !wiki.is_shared)
+        .bind(self.page.cover.applies_to().map(|applies_to| applies_to.to_string()))
         .execute(&mut *self.tx)
         .await?;
         sqlx::query(
@@ -424,10 +425,20 @@ impl Draft {
     }
 }
 
-fn is_twice(error: &sqlx::Error) -> bool {
-    error.as_database_error().is_some_and(|error| error.is_unique_violation())
+/// Two pages cannot have the same name, or say what the AI should do about the same.
+fn refuse_twice(error: sqlx::Error, has_this_name: &str) -> WikiError {
+    match error.as_database_error() {
+        Some(twice) if twice.constraint() == Some(TOPIC) => {
+            refused("Another page already has the instructions for this")
+        }
+        Some(twice) if twice.is_unique_violation() => refused(has_this_name),
+        _ => error.into(),
+    }
 }
 
-fn is_taken(name: &str) -> WikiError {
-    refused(format!("A page “{name}” already exists"))
+/// What the database calls the rule that every topic has one page.
+const TOPIC: &str = "pages_topic";
+
+fn exists(name: &str) -> String {
+    format!("A page “{name}” already exists")
 }

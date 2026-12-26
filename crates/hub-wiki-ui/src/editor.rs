@@ -82,6 +82,7 @@ impl Editor {
             name: name.into(),
             about: String::new(),
             always: false,
+            applies_to: None,
             private: false,
             text: String::new(),
             version: 0,

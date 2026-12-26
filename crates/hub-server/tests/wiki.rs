@@ -25,6 +25,7 @@ fn new_page(of: Audience, name: &str, text: &str) -> SaveWikiPage {
         name: name.into(),
         about: "What we know about it".into(),
         always: false,
+        applies_to: None,
         private: of == Audience::Private,
         text: text.into(),
         version: 0,
