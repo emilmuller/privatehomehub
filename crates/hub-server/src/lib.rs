@@ -939,6 +939,13 @@ impl hub_mail::Handler for MailHandler {
         })
     }
 
+    fn marked(&self, user: Uuid, mails: Vec<Uuid>, is_read: bool) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let (user, person) = self.owner(user).await?;
+            self.agents.marked(user, person, &mails, is_read).await
+        })
+    }
+
     fn forget(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
             let (user, person) = self.owner(user).await?;

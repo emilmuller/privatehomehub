@@ -28,6 +28,9 @@ pub trait Handler: Send + Sync {
     /// It gets a mail at most once, also if it is handed over again.
     fn take(&self, user: Uuid, mailbox: Uuid, mails: Vec<Handed>) -> BoxFuture<'_, anyhow::Result<()>>;
 
+    /// The assistant has marked these mails as read, or somebody wants to have them unread after all.
+    fn marked(&self, user: Uuid, mails: Vec<Uuid>, is_read: bool) -> BoxFuture<'_, anyhow::Result<()>>;
+
     /// The mailbox is gone.
     fn forget(&self, user: Uuid, mailbox: Uuid) -> BoxFuture<'_, anyhow::Result<()>>;
 }
@@ -171,12 +174,36 @@ impl Mail {
         Ok(handled)
     }
 
+    pub(crate) async fn has_read_for_them(&self, user: Uuid, mails: Vec<Uuid>) {
+        if !mails.is_empty()
+            && let Err(error) = self.0.setup.handler.marked(user, mails, true).await
+        {
+            tracing::warn!("The assistant does not know what it has marked as read: {error:#}");
+        }
+    }
+
+    /// Lets the assistant know what somebody would rather have seen themselves, so that it leaves such mail unread next time.
+    pub(crate) async fn unread_again(&self, user: Uuid, store: &Store) {
+        let tell = async {
+            let mails = store.unread_again().await?;
+            if !mails.is_empty() {
+                self.0.setup.handler.marked(user, mails.clone(), false).await?;
+                store.is_unread_again(&mails).await?;
+            }
+            anyhow::Ok(())
+        };
+        if let Err(error) = tell.await {
+            tracing::warn!("The assistant does not know yet what is unread again: {error:#}");
+        }
+    }
+
     /// Everything that is new goes to the assistant, or is left alone where it does not handle it.
     pub(crate) async fn hand_over(&self, user: Uuid) -> anyhow::Result<()> {
         if !self.is_used_by(user) {
             return Ok(());
         }
         let store = self.store(user).await?;
+        self.unread_again(user, &store).await;
         loop {
             let new = store.to_hand_over().await?;
             if new.is_empty() {
