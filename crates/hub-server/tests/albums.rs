@@ -158,7 +158,7 @@ async fn an_album_for_friends() {
     sees(&kari, "it again", |albums| albums.len() == 1).await;
     emil.end_home(kari_home).await.unwrap();
     sees(&kari, "nothing at all", <[Album]>::is_empty).await;
-    tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
+    tokio::join!(async { hub.running.stop().await.unwrap() }, other.stop());
 }
 
 /// Small copies of what somebody has looked at stay for a while, and go with the sharing.
@@ -177,7 +177,7 @@ async fn photos_of_a_home_that_is_offline() {
     })
     .await;
     let kept = || {
-        let folder = other.folder.path().join("cache/from-other-homes/blobs");
+        let folder = other.folder().join("cache/from-other-homes/blobs");
         let folders = std::fs::read_dir(folder).into_iter().flatten().flatten();
         folders.flat_map(|folder| std::fs::read_dir(folder.path()).into_iter().flatten()).count()
     };
@@ -194,5 +194,5 @@ async fn photos_of_a_home_that_is_offline() {
     sees(&kari, "nothing at all", <[Album]>::is_empty).await;
     assert_eq!(refusal(kari.preview(beach.id, PreviewSize::Small).await.unwrap_err()), ProblemCode::NotFound);
     until("no copies", || async { (kept() == 0).then_some(()) }).await;
-    other.running.stop().await.unwrap();
+    other.stop().await;
 }
