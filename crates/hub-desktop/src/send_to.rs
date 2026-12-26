@@ -219,7 +219,7 @@ impl Render for SendTo {
             .aria_label("Search people and chats")
             .px(px(0.))
             .letters(style.metrics.body);
-        let card = floating::card(size(WIDTH, HEIGHT), cx)
+        floating::card(size(WIDTH, HEIGHT), cx)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
@@ -251,7 +251,6 @@ impl Render for SendTo {
                     .scrolls()
                     .track_scroll(&self.scroll)
                     .children(lines),
-            );
-        floating::around(KIND, card, cx)
+            )
     }
 }

@@ -12,6 +12,7 @@ use crate::{
     glass::glass,
     in_front::{MARGIN, leaves},
     motion::{GLIDE, Leaving, Opens, blend},
+    on_desktop::is_on_desktop,
     on_photo::off_photo,
     region,
     style::{high, wide},
@@ -672,7 +673,8 @@ fn list_at(
             anchored().attach(target, corner).anchor(anchor).offset(point(px(0.), px(4. * down)))
         }
     };
-    leaves(at.snap_to_window_with_margin(MARGIN).child(list), !has_room).into_any_element()
+    let has_to_leave = !has_room || is_on_desktop(window, cx);
+    leaves(at.snap_to_window_with_margin(MARGIN).child(list), has_to_leave).into_any_element()
 }
 
 /// What somebody looks for in a long list. All keys go to an open menu, so this only shows what they typed.

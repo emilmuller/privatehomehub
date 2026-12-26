@@ -137,6 +137,7 @@ const PICTURES: &[(&str, &str, &[u8])] = &[
 ];
 
 const KARI: (&str, &str) = ("Kari Holm", "kari@holm.example");
+const NILS: (&str, &str) = ("Nils Holm", "nils@holm.example");
 const TOVE: (&str, &str) = ("Tove Nygård", "tove@skogveien.example");
 const ERIK: (&str, &str) = ("Erik Lund", "erik.lund@havna.example");
 const SCHOOL: (&str, &str) = ("Nordvang School", "office@nordvang-school.example");
@@ -310,6 +311,16 @@ const LETTERS: &[Letter] = &[
     Letter {
         talk: "window", from: ("Glassmester Vik", "vik@glass.example"), to: &[BOB], subject: "The window in the hall", at: (31, 13, 0),
         folder: "House", text: "The glass is here. I can come on a Tuesday.\n\nOla Vik", ..EMPTY
+    },
+    Letter {
+        talk: "window", from: BOB, to: &[("Glassmester Vik", "vik@glass.example")], subject: "Re: The window in the hall", at: (1, 10, 5),
+        folder: "Sent", text: "Hi Ola,\n\nTuesday 12 January suits us. Could you come before noon?\n\nBob", ..EMPTY
+    },
+    Letter {
+        talk: "trailer", from: BOB, to: &[NILS], subject: "Can we borrow your trailer?", at: (3, 20, 10), folder: "Sent",
+        text: "Hi Nils,\n\nCould we borrow your trailer on Saturday 9 January? We have an old sofa that has to go to the \
+               recycling centre.\n\nBob",
+        ..EMPTY
     },
 ];
 
@@ -515,7 +526,9 @@ async fn wait_for_sorting(person: &Session) -> anyhow::Result<()> {
         let is_here = person.mailboxes().await?.iter().all(|mailbox| mailbox.state == MailboxState::Current);
         let find = FindThreads { place: Place::Inbox(None), ..Default::default() };
         let found = person.mail_threads(&find).await?.threads;
-        if is_here && found.len() > 12 && found.iter().all(|line| line.gist.is_some()) {
+        // What nobody has answered is there as well, but it is not new mail that the AI sorts.
+        let is_sorted = |line: &ThreadLine| line.gist.is_some() || line.reminder.is_some();
+        if is_here && found.len() > 12 && found.iter().all(is_sorted) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -647,6 +660,21 @@ pub fn sorted(question: &str) -> Value {
     json!({ "mails": mails.collect::<Vec<_>>() })
 }
 
+/// Which of the sent mails in a question wait for an answer. One of them has waited long enough.
+pub fn checked(question: &str) -> Value {
+    let waits = [
+        ("subject: can we borrow your trailer?", "You asked to borrow the trailer on 9 January", "2020-01-01"),
+        ("subject: re: the window in the hall", "You asked whether Tuesday morning works", ""),
+    ];
+    let mails = question.split("<mail number=\"").skip(1).map(|part| {
+        let number: usize = part.split('"').next().and_then(|number| number.parse().ok()).unwrap_or_default();
+        let found = waits.iter().find(|(subject, ..)| part.contains(subject));
+        let (what, day) = found.map_or(("", ""), |(_, what, day)| (*what, *day));
+        json!({ "number": number, "waits": found.is_some(), "what": what, "remind_on": day })
+    });
+    json!({ "mails": mails.collect::<Vec<_>>() })
+}
+
 /// What the pretend AI notes about one conversation that it has read as a whole.
 pub fn noted(question: &str) -> Value {
     let today = question.split_once("now: ").and_then(|(_, rest)| rest.split([' ', ',']).nth(2)?.parse::<Date>().ok());
@@ -764,6 +792,9 @@ pub fn written(question: &str) -> Value {
     let body = match () {
         () if is("suggest one or two other times") => {
             "Sadly I'm not free at that time. Would the same day at 19:00 suit you, or Sunday at 11:00?"
+        }
+        () if is("follow-up") => {
+            "Did you see my last email? It would be good to know what you think, so that we can plan."
         }
         () if is("no, sorry") => "Thank you for asking. Sadly it does not work out this time, but please ask me again.",
         () if is("come back to this") => {

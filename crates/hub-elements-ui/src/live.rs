@@ -7,7 +7,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Task, Window, div, px};
 use hub_app::{
-    Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, share,
+    Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, open_address,
+    share,
 };
 use hub_client::{
     Error, Session,
@@ -378,7 +379,7 @@ impl Live {
             Act::Screen(name) => go_to_screen_called(name.clone().into(), cx),
             Act::Link(address) => {
                 if is_safe(address) {
-                    cx.open_url(address);
+                    open_address(address, cx);
                 }
             }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),

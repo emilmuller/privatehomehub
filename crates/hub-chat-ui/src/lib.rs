@@ -11,7 +11,8 @@
 //! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
 //!   as a whole took.
 //! - `watch` is the assistant's browser on the hub while it is used.
-//! - `glance` is what Home says about it.
+//! - `glance` is what Home says about it, and `page/panel.rs` is the small window that opens over whatever
+//!   somebody does.
 //! - `folder` is the work in a folder, and `background` the commands that go on meanwhile. `changes` shows what is different
 //!   there afterwards, and `terminal` the commands.
 //! - `hands` is how the AI works on this computer, and how everything here asks for something on it or on another one that
@@ -84,7 +85,7 @@ pub use hub_elements_ui::{links, look, written};
 pub use mind::MIND;
 pub use model::ModelInUse;
 pub use naming::Naming;
-pub use page::{Page, begin, show};
+pub use page::{AtField, PANEL, PANEL_RADIUS, Page, at_field, begin, panel, show, when_at_field};
 pub use setup::MODELS;
 pub use transcript::{InChat, Moved, Shape, Transcript};
 

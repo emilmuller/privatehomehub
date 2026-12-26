@@ -120,10 +120,8 @@ where
 
 /// Names come from other people, so they must not lead anywhere or mean something to the system.
 pub fn safe_name(name: &str) -> String {
-    let name: String =
-        name.chars().map(|c| if r#"/\:*?"<>|"#.contains(c) || c.is_control() { '_' } else { c }).collect();
-    let name = name.trim_matches(['.', ' ']);
-    if name.is_empty() { "File".into() } else { name.into() }
+    let name = hub_client::protocol::file_name(name);
+    if name.is_empty() { "File".into() } else { name }
 }
 
 fn folder(cx: &mut App) -> PathBuf {

@@ -28,6 +28,7 @@ pub struct HomeTile {
     id: ElementId,
     name: SharedString,
     children: Vec<AnyElement>,
+    is_justified: bool,
     on_click: OnClick,
 }
 
@@ -38,7 +39,24 @@ impl HomeTile {
         name: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), name: name.into(), children: Vec::new(), on_click: Rc::new(on_click) }
+        Self {
+            id: id.into(),
+            name: name.into(),
+            children: Vec::new(),
+            is_justified: false,
+            on_click: Rc::new(on_click),
+        }
+    }
+
+    /// From the upper to the lower edge, with the room that is left between its parts.
+    pub fn justified(mut self) -> Self {
+        self.is_justified = true;
+        self
+    }
+
+    /// How much of a pane stays empty along its edges, both sides together.
+    pub fn around() -> Size<Pixels> {
+        size(ASIDE * 2., ABOVE * 2.)
     }
 
     /// How much of a pane is for what it shows below its name.
@@ -49,6 +67,16 @@ impl HomeTile {
     /// How many rows fit below its name, see [`TILE_ROW`].
     pub fn rows(room: Size<Pixels>) -> usize {
         ((Self::inside(room).height + px(1.)) / high(TILE_ROW)).floor().max(1.) as usize
+    }
+
+    /// How far these rows are apart below its name. Where one more doesn't fit, the others share what is left.
+    pub fn between(rows: usize, room: Size<Pixels>) -> Pixels {
+        const MOST: Pixels = px(10.);
+        if rows < Self::rows(room) || rows > 3 {
+            return px(0.);
+        }
+        let left = Self::inside(room).height - high(TILE_ROW) * rows as f32;
+        (left / rows as f32).clamp(px(0.), MOST).floor()
     }
 }
 
@@ -73,6 +101,7 @@ impl RenderOnce for HomeTile {
             .flex_col()
             .px(ASIDE)
             .py(ABOVE)
+            .when(self.is_justified, |this| this.justify_between())
             .rounded(TILE_RADIUS)
             .active(|this| this.bg(style.colors.subtle_pressed))
             .track_focus(&focus.handle)
@@ -128,6 +157,12 @@ pub fn tile_figure(
     let words = (!words.is_empty()).then(|| line(words.to_string()));
     let picture = div().flex().flex_1().min_h_0().child(picture);
     div().flex().flex_col().flex_1().min_h_0().child(picture).child(large).children(rest).children(words)
+}
+
+/// A large number with a small line above it that says what it is, such as the day of the month below the weekday.
+pub fn tile_number(words: impl Into<SharedString>, figure: impl Into<SharedString>, cx: &App) -> Div {
+    let words = div().truncate().text_caption(&cx.style()).font_weight(FontWeight::SEMIBOLD).child(words.into());
+    div().flex().flex_col().flex_none().child(words).child(large_number(figure, px(38.), cx))
 }
 
 /// Takes the number from the beginning of a few words. What is short already stays as it is, such as `12 July`.

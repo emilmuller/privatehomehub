@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod anywhere;
+mod as_apps;
+mod assistant_panel;
+mod at_taskbar;
 mod code;
 mod commands;
 mod desk;
@@ -77,6 +80,7 @@ fn main() {
         [menus::NEW, section, ..] => Some(Ask::New(section.into())),
         [menus::SEARCH, ..] => Some(Ask::Search),
         [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
+        [menus::ASSISTANT, ..] => Some(Ask::Assistant),
         [hub_setup::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
         [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Home, Ask::Open)),
         // Only to be there, without a window.
@@ -114,6 +118,7 @@ fn main() {
         desk::init(cx);
         commands::init(cx);
         menus::init(cx);
+        as_apps::init(cx);
         search::init(cx);
         quick_add::init(cx);
         pill::init(cx);
@@ -121,6 +126,7 @@ fn main() {
         anywhere::init(cx);
         window_menu::init(cx);
         tray::init(cx);
+        at_taskbar::init(cx);
         drives::init(cx);
         lock::init(cx);
         updates::init(on_trial, cx);
@@ -130,7 +136,6 @@ fn main() {
         only.listen(cx);
         let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);
-        desk::show_home(cx);
         desk::does(ask, cx);
     });
 }

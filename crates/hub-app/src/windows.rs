@@ -155,6 +155,15 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
     make(key, cx)
 }
 
+/// Whether a window is one of those that others open beside. The door is not, once it is about to close.
+pub fn count_window(window: AnyWindowHandle, counts: bool, cx: &mut App) {
+    let used = &mut cx.global_mut::<Open>().used;
+    used.retain(|other| *other != window);
+    if counts {
+        used.push(window);
+    }
+}
+
 /// Where a window is on the screen.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Place {
@@ -228,9 +237,9 @@ pub struct Places {
     sides: HashMap<String, f32>,
     #[serde(skip)]
     saving: Option<Task<()>>,
-    /// Whether what somebody had open is still to come back.
+    /// What somebody had open, if that is still to come back.
     #[serde(skip)]
-    wait: bool,
+    waiting: Option<Vec<Saved>>,
 }
 
 impl Global for Places {}
@@ -319,8 +328,11 @@ pub fn follow_window<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Su
     cx.observe_window_activation(window, move |_, window, cx| {
         if window.is_window_active() {
             let used = &mut cx.global_mut::<Open>().used;
-            used.retain(|other| *other != handle);
-            used.push(handle);
+            // One that does not count any more stays out, see `count_window`.
+            if let Some(at) = used.iter().position(|other| *other == handle) {
+                used.remove(at);
+                used.push(handle);
+            }
         }
     })
 }
@@ -782,6 +794,11 @@ pub fn own_window(key: &str, cx: &App) -> Option<AnyWindowHandle> {
     open.windows.iter().map(|(window, _)| *window).find(shows)
 }
 
+/// Whether something is opening right now. It has been asked for, but nobody can see it yet.
+pub fn is_opening(cx: &App) -> bool {
+    !cx.global::<Open>().opening.is_empty()
+}
+
 /// Whether a window shows this, or anything of a section if it is one.
 pub fn own_section(key: &str, cx: &App) -> bool {
     let shows = cx.global::<Open>().shows.values().flat_map(|shows| &shows.keys);
@@ -854,6 +871,7 @@ pub fn window_count(cx: &App) -> usize {
 /// Closes all of them, because whoever they are for has left. They come back when that person does.
 pub fn close_own_windows(cx: &mut App) {
     save(cx);
+    cx.global_mut::<Places>().waiting = None;
     let open = cx.global_mut::<Open>();
     open.closed.clear();
     let windows: Vec<_> = open.windows.drain(..).map(|(window, _)| window).collect();
@@ -862,16 +880,20 @@ pub fn close_own_windows(cx: &mut App) {
     }
 }
 
-/// Somebody is in, but has not opened the app yet. What they had open comes back when they do.
+/// Somebody is in, but has opened nothing yet, or only one page. What they had open comes back when they open Home.
 pub fn keep_windows_for_later(cx: &mut App) {
-    cx.global_mut::<Places>().wait = true;
+    let me = cx.global::<Account>().me.user_id;
+    let places = cx.global_mut::<Places>();
+    places.waiting = Some(places.open.get(&me).cloned().unwrap_or_default());
 }
 
 /// Opens what this person had open when they left or closed the app. False if that was nothing.
 pub fn reopen_windows(cx: &mut App) -> bool {
-    cx.global_mut::<Places>().wait = false;
     let me = cx.global::<Account>().me.user_id;
-    let windows = cx.global_mut::<Places>().open.remove(&me).unwrap_or_default();
+    let places = cx.global_mut::<Places>();
+    let known = places.waiting.take().or_else(|| places.open.remove(&me));
+    let is_there = |saved: &Saved| saved.tabs.iter().all(|key| own_window(key, cx).is_some());
+    let windows: Vec<_> = known.unwrap_or_default().into_iter().filter(|saved| !is_there(saved)).collect();
     for saved in &windows {
         open_saved(saved, cx);
     }
@@ -966,7 +988,8 @@ fn save(cx: &mut App) {
     let open = saved_windows(cx);
     let sides = hub_ui::side_widths(cx);
     let places = cx.global_mut::<Places>();
-    if !places.wait {
+    // As long as nothing is open, what they had before counts.
+    if places.waiting.is_none() || !open.is_empty() {
         places.open.insert(me, open);
     }
     places.sides.extend(sides);

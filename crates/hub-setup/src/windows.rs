@@ -2,7 +2,6 @@
 
 use std::{fs, io, path::Path};
 
-use hub_keeper::is_tryout;
 use windows::{
     Win32::{
         Storage::EnhancedStorage::PKEY_AppUserModel_ID,
@@ -17,7 +16,7 @@ use windows::{
 };
 use windows_registry::{CURRENT_USER, Key};
 
-use crate::{Answer, Opens, opens};
+use crate::{Answer, Opens, key, name, opens, parts::remove_parts};
 
 const ENTRIES: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 /// How Windows starts programs when somebody signs in.
@@ -31,23 +30,13 @@ pub const ABOUT: &str = "The private hub for your home";
 /// Says that the app has been in the menu "Send to", so that it does not come back once somebody has taken it out.
 const WAS_IN_SEND_TO: &str = "WasInSendTo";
 
-/// What people see in the Start menu and in the settings.
-pub fn name() -> &'static str {
-    if is_tryout() { "Private Home Hub (test)" } else { "Private Home Hub" }
-}
-
-/// What Windows calls the hub when it starts it, and where it keeps what it knows about the programs.
-pub fn key() -> &'static str {
-    if is_tryout() { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
-}
-
 fn entry() -> String {
     format!(r"{ENTRIES}\{}", key())
 }
 
 /// Puts the app into the Start menu and into the list of installed apps. `id` is how the system knows it.
 pub fn enter(programs: &Path, app: &Path, id: &str, opens: &[Opens]) -> io::Result<()> {
-    shortcut(&start_menu()?.join(format!("{}.lnk", name())), app, None, id)?;
+    enter_start_menu(app, id)?;
     let entry = CURRENT_USER.create(entry())?;
     let command = |rest: &str| format!("\"{}\" {rest}", app.display());
     for (name, value) in [
@@ -65,6 +54,17 @@ pub fn enter(programs: &Path, app: &Path, id: &str, opens: &[Opens]) -> io::Resu
     }
     entry.set_string("DisplayVersion", hub_release::VERSION)?;
     offer(&entry, app, id, opens)
+}
+
+/// Puts the shortcut to the app into its folder in the Start menu, where those to its parts are too.
+fn enter_start_menu(app: &Path, id: &str) -> io::Result<()> {
+    let folder = start_folder()?;
+    fs::create_dir_all(&folder)?;
+    let link = format!("{}.lnk", name());
+    Shortcut { program: app, arguments: "", about: ABOUT, id, icon: None }.save(&folder.join(&link))?;
+    // Earlier versions had it beside the folder.
+    let _ = fs::remove_file(start_menu()?.join(link));
+    Ok(())
 }
 
 /// Says what the app can open. That is different in every version.
@@ -91,6 +91,11 @@ pub fn keep_entry(id: &str, opens: &[Opens]) -> io::Result<()> {
     if this.parent() == Some(Path::new(&place))
         && entry.get_string("DisplayVersion").ok().as_deref() != Some(hub_release::VERSION)
     {
+        // Whoever has taken it out of the Start menu does not want it back.
+        let link = format!("{}.lnk", name());
+        if start_menu()?.join(&link).exists() || start_folder()?.join(link).exists() {
+            enter_start_menu(&this, id)?;
+        }
         offer(&entry, &this, id, opens)?;
         entry.set_string("DisplayVersion", hub_release::VERSION)?;
     }
@@ -99,9 +104,11 @@ pub fn keep_entry(id: &str, opens: &[Opens]) -> io::Result<()> {
 
 /// Takes the programs away, and everything that leads to them.
 pub fn take_away(programs: &Path) -> io::Result<()> {
-    for link in [format!("{}.lnk", name()), format!("{} - Start the hub.lnk", name())] {
-        let _ = fs::remove_file(start_menu()?.join(link));
+    let link = format!("{}.lnk", name());
+    for link in [start_folder()?.join(&link), start_menu()?.join(link)] {
+        let _ = fs::remove_file(link);
     }
+    remove_parts(programs)?;
     opens::withdraw()?;
     for (place, names) in STARTS.iter().flat_map(|place| [name(), key()].map(|name| (place, name))) {
         if let Ok(place) = CURRENT_USER.options().read().write().open(place) {
@@ -152,26 +159,46 @@ fn start_menu() -> io::Result<std::path::PathBuf> {
     Ok(folder.join(r"Microsoft\Windows\Start Menu\Programs"))
 }
 
-/// `with` is what the program starts with.
-pub fn shortcut(link: &Path, program: &Path, with: Option<&str>, id: &str) -> io::Result<()> {
-    // SAFETY: these calls get text that lives longer than they take, and objects that Windows itself has just made.
-    #[allow(unsafe_code)]
-    unsafe {
-        // It may be there already, for a program with windows.
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        shortcut.SetPath(&HSTRING::from(program))?;
-        if let Some(folder) = program.parent() {
-            shortcut.SetWorkingDirectory(&HSTRING::from(folder))?;
+/// The folder in it with everything of ours.
+pub fn start_folder() -> io::Result<std::path::PathBuf> {
+    Ok(start_menu()?.join(name()))
+}
+
+/// What a shortcut leads to.
+pub struct Shortcut<'a> {
+    pub program: &'a Path,
+    /// What the program starts with.
+    pub arguments: &'a str,
+    /// What Windows says about it to whoever points at it.
+    pub about: &'a str,
+    /// How Windows knows the windows that belong to it.
+    pub id: &'a str,
+    /// The one of the program itself if there is no other.
+    pub icon: Option<&'a Path>,
+}
+
+impl Shortcut<'_> {
+    pub fn save(&self, link: &Path) -> io::Result<()> {
+        // SAFETY: these calls get text that lives longer than they take, and objects that Windows itself has just made.
+        #[allow(unsafe_code)]
+        unsafe {
+            // It may be there already, for a program with windows.
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            shortcut.SetPath(&HSTRING::from(self.program))?;
+            if let Some(folder) = self.program.parent() {
+                shortcut.SetWorkingDirectory(&HSTRING::from(folder))?;
+            }
+            shortcut.SetArguments(&HSTRING::from(self.arguments))?;
+            shortcut.SetDescription(&HSTRING::from(self.about))?;
+            if let Some(icon) = self.icon {
+                shortcut.SetIconLocation(&HSTRING::from(icon), 0)?;
+            }
+            let about: IPropertyStore = shortcut.cast()?;
+            about.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(self.id))?;
+            about.Commit()?;
+            shortcut.cast::<IPersistFile>()?.Save(&HSTRING::from(link), true)?;
         }
-        if let Some(with) = with {
-            shortcut.SetArguments(&HSTRING::from(with))?;
-        }
-        shortcut.SetDescription(&HSTRING::from(ABOUT))?;
-        let about: IPropertyStore = shortcut.cast()?;
-        about.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(id))?;
-        about.Commit()?;
-        shortcut.cast::<IPersistFile>()?.Save(&HSTRING::from(link), true)?;
+        Ok(())
     }
-    Ok(())
 }

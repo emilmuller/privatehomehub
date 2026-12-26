@@ -495,9 +495,7 @@ fn named_after(name: &str) -> Option<Timestamp> {
 
 /// A name every system can store. The ending stays, because it says what kind of file it is.
 fn safe_name(name: &str) -> String {
-    let name: String =
-        name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
-    let name = short_name(name.trim_end_matches(['.', ' ']));
+    let name = short_name(&hub_client::protocol::file_name(name));
     if name.is_empty() { "file".into() } else { name }
 }
 

@@ -43,7 +43,7 @@ use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Notice, Peek, Picked, Scrolls, StyledText, Sure,
     Tick, Tone, high, menu, motion::Rise, progress_ring, pt, smooth,
 };
-use jiff::ZonedDateTime;
+use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
@@ -146,6 +146,13 @@ impl EventEmitter<Wants> for Reading {}
 fn last_of(thread: &Thread) -> Option<Uuid> {
     let mails = &thread.mails;
     mails.iter().rfind(|mail| !mail.is_mine).or(mails.last()).map(|mail| mail.id)
+}
+
+/// The same for an answer that the hub suggests. If nobody has answered the person, that goes to all of those again.
+fn begins_of(thread: &Thread) -> Option<Begins> {
+    let is_due = thread.line.reminder.as_ref().is_some_and(|reminder| reminder.is_due);
+    let own = thread.mails.iter().rfind(|mail| mail.is_mine && is_due);
+    own.map(|mail| Begins::AnswerAll(mail.id)).or_else(|| last_of(thread).map(Begins::Answer))
 }
 
 /// Tells the pages of the mails how much room they will have in a place of this width.
@@ -328,14 +335,13 @@ impl Reading {
             answer.update(cx, |answer, cx| answer.take(&idea, window, cx));
             return self.show_end(window, cx);
         }
-        let (id, known) = (self.id, self.last(cx));
+        let (id, known) = (self.id, self.thread.ready().and_then(begins_of));
         let begin = async move |session: Session| {
-            let last = match known {
-                Some(last) => Some(last),
+            let begins = match known {
+                Some(begins) => Some(begins),
                 // Somebody chose it before the conversation was here.
-                None => last_of(&session.mail_thread(id).await?),
+                None => begins_of(&session.mail_thread(id).await?),
             };
-            let begins = last.map(Begins::Answer);
             session.begin_mail(&NewDraft { mailbox: None, begins }).await
         };
         let done = move |this: &mut Self, draft, window: &mut Window, cx: &mut Context<Self>| {
@@ -685,6 +691,25 @@ impl Reading {
                 .on_click(cx.listener(|this, _, window, cx| this.summarize(window, cx)));
             deeds.push(summarize.into_any_element());
         }
+        let overdue = line.reminder.as_ref().filter(|reminder| reminder.is_due);
+        if overdue.is_some() && self.answer.is_none() {
+            let now = when::now();
+            let moments = when::to_hear_back(now);
+            let later = Button::new("remind-later", "Remind me later").icon(Icon::Bell);
+            let this = cx.weak_entity();
+            let options = when::options("Remind me if no one replies", &moments, now);
+            let later = menu("remind-later-menu", later, Anchor::TopLeft, options, move |index, window, cx| {
+                let this = this.clone();
+                let then = move |at: Timestamp, _: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |_, cx| cx.emit(Wants::Change(Change::Remind(Some(at)))));
+                };
+                when::picked(&moments, index, "Remind me if no one replies", "Set reminder", then, window, cx);
+            });
+            let done = Button::new("no-reminder", "No reply needed")
+                .kind(Kind::Subtle)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Change(Change::Remind(None)))));
+            deeds.extend([later.into_any_element(), done.into_any_element()]);
+        }
         let to_do = line.to_do.as_ref().map(|to_do| self.to_do(to_do, cx));
         if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && deeds.is_empty() {
             return None;
@@ -700,7 +725,13 @@ impl Reading {
                 .child(large().flex_1().min_w_0().child(point.clone()))
         });
         let points = (!thread.points.is_empty()).then(|| div().flex().flex_col().gap(px(4.)).children(points));
-        let gist = line.gist.clone().filter(|_| points.is_none()).map(|gist| large().child(gist));
+        // Nobody has said anything since then, so what they had asked is the news.
+        let awaits = overdue.map(|reminder| {
+            let sent = words::sent(reminder, ZonedDateTime::now().date());
+            let why = reminder.why.as_ref().map(|why| format!("{}. ", why.trim_end_matches('.'))).unwrap_or_default();
+            format!("{why}No one has replied. {sent}.")
+        });
+        let gist = awaits.or_else(|| line.gist.clone().filter(|_| points.is_none())).map(|gist| large().child(gist));
         let has_words = gist.is_some() || points.is_some();
         let light = has_words.then(|| AssistantIcon::new("advice", px(22.)).working(self.busy.is_some()));
         let words = has_words.then(|| {
@@ -708,7 +739,12 @@ impl Reading {
             div().flex().items_start().gap(px(14.)).children(light).child(words)
         });
         let below = || div().when(has_words, |this| this.pl(px(36.)));
-        let deeds = (!deeds.is_empty()).then(|| below().flex().flex_wrap().gap(px(8.)).children(deeds));
+        let row = || below().flex().flex_wrap().gap(px(8.));
+        // Asking again is one of the few things to do then, so it stands with the others.
+        let (ideas, deeds) = match ideas {
+            Some(ideas) if overdue.is_some() => (Some(row().child(ideas).children(deeds)), None),
+            ideas => (ideas.map(|ideas| below().child(ideas)), (!deeds.is_empty()).then(|| row().children(deeds))),
+        };
         let read_by = thread.read_by.as_ref().and_then(|deed| deed.model.as_ref()).map(|model| {
             div()
                 .id("read-by")
@@ -731,7 +767,7 @@ impl Reading {
                 .bg(c.subtle_hover)
                 .children(words)
                 .children(to_do.map(|to_do| below().child(to_do)))
-                .child(smooth("ideas").in_gap(px(12.)).children(ideas.map(|ideas| below().child(ideas))))
+                .child(smooth("ideas").in_gap(px(12.)).children(ideas))
                 .children(deeds)
                 .children(read_by.map(|read_by| below().child(read_by)))
                 .into_any_element(),
@@ -821,17 +857,23 @@ impl Reading {
             div()
                 .flex()
                 .items_center()
+                .max_w_full()
                 .gap(px(6.))
                 .text_body(&style)
                 .text_color(c.text_secondary)
                 .child(icon.size(px(16.)))
-                .child(words)
-                .children(undo)
+                .child(div().min_w_0().child(words))
+                .children(undo.map(|undo| div().flex_none().child(undo)))
                 .into_any_element()
         };
         if let Some(until) = line.snoozed_until {
             let words = format!("Snoozed until {}", when::until(until));
             chips.push(state(Icon::Clock, words, Some(("Unsnooze", Change::Snooze(None)))));
+        }
+        if let Some(reminder) = line.reminder.as_ref().filter(|reminder| !reminder.is_due) {
+            let why = reminder.why.as_ref().map(|why| format!("{}. ", why.trim_end_matches('.'))).unwrap_or_default();
+            let words = format!("{why}Reminder {} if no one replies", when::until(reminder.at));
+            chips.push(state(Icon::Bell, words, Some(("Remove reminder", Change::Remind(None)))));
         }
         if line.muted {
             let words = "New emails here skip the inbox".to_owned();

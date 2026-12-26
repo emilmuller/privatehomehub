@@ -37,6 +37,8 @@ pub enum Ask {
     Search,
     /// The small window that adds something.
     QuickAdd,
+    /// The one of the assistant.
+    Assistant,
     /// Files of this computer, which somebody wants to send somewhere.
     SendTo(Vec<PathBuf>),
     /// Something that another program has for the app.
@@ -52,6 +54,7 @@ impl Ask {
             Self::New(section) => (b'n', section.into()),
             Self::Search => (b's', "".into()),
             Self::QuickAdd => (b'a', "".into()),
+            Self::Assistant => (b'w', "".into()),
             Self::SendTo(files) => {
                 // The two do not have to be in the same folder.
                 let whole = |file: &PathBuf| path::absolute(file).unwrap_or_else(|_| file.clone());
@@ -71,6 +74,7 @@ impl Ask {
             b'n' => Self::New(words),
             b's' => Self::Search,
             b'a' => Self::QuickAdd,
+            b'w' => Self::Assistant,
             b'f' => Self::SendTo(words.split(BETWEEN).filter(|file| !file.is_empty()).map(Into::into).collect()),
             b'l' => Self::Open(Handed::Link(words)),
             b'i' => Self::Open(Handed::File(words.into())),
@@ -176,7 +180,6 @@ impl Only {
                     return cx.update(commands::quit);
                 }
                 match Ask::unpack(asked, words) {
-                    Some(Ask::Home) => cx.update(desk::show_home),
                     Some(ask) => cx.update(|cx| desk::does(ask, cx)),
                     None => {}
                 }

@@ -1,10 +1,12 @@
-//! Everything that needs somebody. Home shows it over the page.
+//! Everything that needs somebody. Home shows it over the page, and it has a window of its own.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, Task, Window, div, px};
-use hub_app::{Account, Loaded, can_undo, online};
+use hub_app::{Account, Loaded, Section, can_undo, keep_in, online};
 use hub_client::protocol::notices::{NOTICES, NoticeKind, WantNotices};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, head, menu, smooth};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Kind, Picked, Scrolls, StyledText, Toolbar, head, menu, page_width, screen, smooth,
+};
 
 use crate::{
     Today,
@@ -13,6 +15,7 @@ use crate::{
 
 /// So much room for each column of notices, or more.
 const COLUMN: Pixels = px(390.);
+const TITLE: &str = "Needs attention";
 
 pub struct Whole {
     today: Entity<Today>,
@@ -25,6 +28,8 @@ pub struct Whole {
     /// Whether it says what the private ones are. Nobody else at home sees those in their app, but somebody can look at
     /// this screen.
     is_open: bool,
+    /// Whether something around it says what it is.
+    is_inside: bool,
 }
 
 /// Somebody has seen enough.
@@ -38,7 +43,15 @@ impl Whole {
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
         const KINDS: &[&str] = &[NOTICES, "notice_kinds"];
         Loaded::follow(cx, KINDS, |this: &mut Self| &mut this.kinds, async |session| session.notice_kinds().await);
-        Self { today, kinds: Loaded::Loading, columns: Columns::default(), moves: None, width: px(0.), is_open: false }
+        Self {
+            today,
+            kinds: Loaded::Loading,
+            columns: Columns::default(),
+            moves: None,
+            width: px(0.),
+            is_open: false,
+            is_inside: false,
+        }
     }
 
     /// How much room there is from left to right.
@@ -52,22 +65,20 @@ impl Whole {
         cx.notify();
     }
 
-    fn head(&self, private: usize, cx: &mut Context<Self>) -> Div {
-        let tools = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            // While they are covered, the words below the others show them.
-            .when(private > 0 && self.is_open, |this| {
-                this.child(
-                    Button::icon_only("private", Icon::Named("eye-off"), "Hide private items")
-                        .on_click(cx.listener(|this, _, _, cx| this.show_private(false, cx))),
-                )
-            })
-            .child(
-                Button::icon_only("close", Icon::Close, "Close").on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
-            );
-        head("Needs attention", String::new(), tools, cx)
+    /// Covers the private ones again. While they are covered, the words below the others show them.
+    fn cover(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let is_seen = self.is_open && self.today.read(cx).private() > 0;
+        is_seen.then(|| {
+            Button::icon_only("private", Icon::Named("eye-off"), "Hide private items")
+                .on_click(cx.listener(|this, _, _, cx| this.show_private(false, cx)))
+        })
+    }
+
+    fn head(&self, cx: &mut Context<Self>) -> Div {
+        let tools = div().flex().flex_none().items_center().children(self.cover(cx)).child(
+            Button::icon_only("close", Icon::Close, "Close").on_click(cx.listener(|_, _, _, cx| cx.emit(Closed))),
+        );
+        head(TITLE, String::new(), tools, cx)
     }
 
     /// Says how many private ones there are while they are covered.
@@ -132,17 +143,47 @@ impl Render for Whole {
             .flex()
             .flex_col()
             .w(self.width)
-            .child(self.head(private, cx))
+            .children((!self.is_inside).then(|| self.head(cx)))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .pt(px(10.))
+                    .when(!self.is_inside, |this| this.pt(px(10.)))
                     .children(list)
                     .children(covered.map(|covered| div().flex().ml(px(-10.)).child(covered)))
                     .children(nothing),
             )
             .child(smooth("quiet").children(self.quiet(cx).map(|quiet| div().pt(px(8.)).child(quiet))))
+    }
+}
+
+/// The same as a page.
+pub const ATTENTION: Section = Section::new("attention", TITLE, Icon::Named("bell"), |window, cx| {
+    keep_in(window, cx, |_, cx| {
+        let whole = cx.new(|cx| Whole { is_inside: true, ..Whole::new(cx) });
+        cx.observe(&whole, |_, _, cx| cx.notify()).detach();
+        AttentionPage(whole)
+    })
+    .into()
+})
+.about("Everything that needs someone")
+.unlisted()
+.size(460., 620.);
+
+struct AttentionPage(Entity<Whole>);
+
+impl Render for AttentionPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        const EDGE: Pixels = px(16.);
+        let width = page_width(window, cx) - EDGE * 2.;
+        let cover = self.0.update(cx, |whole, cx| {
+            whole.set_width(width);
+            whole.cover(cx)
+        });
+        let content = div().id("attention").size_full().scrolls().px(EDGE).pt(px(6.)).pb(px(20.)).child(self.0.clone());
+        let toolbar = Toolbar::new(TITLE);
+        let toolbar = if let Some(cover) = cover { toolbar.right(cover) } else { toolbar };
+        screen(toolbar, content, cx)
     }
 }

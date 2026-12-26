@@ -7674,6 +7674,7 @@ dependencies = [
  "hub-themes",
  "hub-ui",
  "hub-weather-ui",
+ "hub-widgets-ui",
  "hub-wiki-ui",
  "image",
  "interprocess",
@@ -9254,6 +9255,7 @@ dependencies = [
  "hub-release",
  "russh",
  "self-replace",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -9512,6 +9514,7 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "windows 0.62.2",
+ "windows-registry 0.101.0",
  "x11rb",
 ]
 
@@ -9639,6 +9642,28 @@ dependencies = [
  "hub-vault",
  "serde",
  "sqlx",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-widgets-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "hub-app",
+ "hub-calendar-ui",
+ "hub-client",
+ "hub-day-ui",
+ "hub-files-ui",
+ "hub-house-ui",
+ "hub-screens-ui",
+ "hub-ui",
+ "hub-weather-ui",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
  "tracing",
  "uuid",
 ]

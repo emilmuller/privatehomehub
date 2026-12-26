@@ -6107,6 +6107,96 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
     hub.running.stop().await.unwrap();
 }
 
+/// Nobody has to remember themselves who still owes them an answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_notices_what_nobody_has_answered() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("nobody has replied") => call("write_mail", json!({ "text": "Did you see my question?" })),
+        last if last.contains("<mail number=\"1\"") && last.contains("Sent on ") => {
+            let mails = last.split("<mail number=").skip(1).enumerate().map(|(index, mail)| {
+                // One that it does not mention is not asked for again.
+                let waits = mail.contains("?");
+                let day = if mail.contains("Friday") { "2020-01-01" } else { "in a while" };
+                json!({ "number": index + 1, "waits": waits, "what": "You asked whether Friday works", "remind_on": day })
+            });
+            call("check_sent", json!({ "mails": mails.collect::<Vec<_>>() }))
+        }
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let sent = |id: &str, days: i64, text: &str| {
+        let from = "From: Emil <emil@post.example>\nTo: Kari Berg <kari@friends.example>\nCc: Bo <bo@friends.example>";
+        let day = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * days);
+        let day = day.strftime("%a, %d %b %Y %H:%M:%S +0000");
+        format!("{from}\nSubject: {id}\nMessage-ID: <{id}@post.example>\nDate: {day}\n\n{text}\n")
+    };
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    let put = |id: &str, days: i64, text: &str| {
+        service.put("emil@post.example", "Sent", &sent(id, days, text), &["\\Seen"], jiff::Timestamp::now());
+    };
+    put("dinner", 2, "Does Friday work?");
+    put("thanks", 2, "Thank you for the cake.");
+    put("later", 2, "Could you send me the photos?");
+    // One that is only just out, and one that had its time.
+    put("today", 0, "Does Sunday work?");
+    put("old", 30, "Does Monday work?");
+    let answers = "From: Kari Berg <kari@friends.example>\nTo: emil@post.example\nSubject: Re: answered\n\
+                   Message-ID: <re@friends.example>\nReferences: <answered@post.example>";
+    put("answered", 2, "Does Tuesday work?");
+    let day = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
+    service.deliver("emil@post.example", &format!("{answers}\nDate: {day}\n\nIt does.\n"));
+    inbox(&emil, 1).await;
+    let find = FindThreads { place: Place::Sent, ..FindThreads::default() };
+    while emil.mail_threads(&find).await.unwrap().threads.len() < 6 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let seen = || model.seen.lock().unwrap().iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    assert!(!seen().contains("Does Friday work?"), "nobody has allowed it to look by itself");
+    let details = MailboxDetails { access: MailAccess::Organize, follows_up: false, ..own.details.clone() };
+    emil.change_mailbox(own.id, &details).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!seen().contains("Does Friday work?"), "somebody has turned it off");
+    emil.change_mailbox(own.id, &MailboxDetails { follows_up: true, ..details }).await.unwrap();
+
+    let back = inbox(&emil, 2).await;
+    let dinner = back.iter().find(|line| line.subject == "dinner").unwrap();
+    let reminder = dinner.reminder.as_ref().unwrap();
+    assert!(reminder.is_due && reminder.why.as_deref() == Some("You asked whether Friday works"), "{reminder:?}");
+    let read = seen();
+    assert!(read.contains("Thank you for the cake") && read.contains("Kari Berg <kari@friends.example>"), "{read}");
+    assert!(["Sunday", "Monday", "Tuesday"].iter().all(|day| !read.contains(&format!("Does {day} work"))), "{read}");
+    // Three days after it was sent, if the AI does not say when.
+    let find = FindThreads { place: Place::Awaiting, ..FindThreads::default() };
+    let waiting = emil.mail_threads(&find).await.unwrap().threads;
+    assert_eq!(waiting.iter().map(|line| line.subject.as_str()).collect::<Vec<_>>(), ["dinner", "later"]);
+    let later = waiting[1].reminder.as_ref().unwrap();
+    let hours = later.at.duration_since(later.sent_at).as_hours();
+    assert!(!later.is_due && (48..=96).contains(&hours), "{later:?}");
+    let history = emil.mail_history(dinner.id).await.unwrap();
+    let by_ai = history.iter().find(|deed| matches!(deed.did[..], [MailDid::Reminds(Some(_))])).unwrap();
+    assert!(by_ai.by == Author::Sorter && by_ai.why == reminder.why && by_ai.request.is_some(), "{by_ai:?}");
+    let asked = || seen().matches("You look at emails that one person has sent").count();
+    let before = asked();
+
+    // One click asks again, and everybody who got it gets that too.
+    let overview = emil.mail_overview().await.unwrap();
+    let idea = overview.to_do.iter().find(|one| one.line.id == dinner.id).unwrap().replies[0].clone();
+    assert_eq!(idea.label, "Write a follow-up");
+    let mail = emil.mail_thread(dinner.id).await.unwrap().mails[0].id;
+    let new = NewDraft { mailbox: None, begins: Some(Begins::AnswerAll(mail)) };
+    let draft = emil.begin_mail(&new).await.unwrap();
+    let written = emil.write_mail(draft.id, &Wish { words: idea.says }).await.unwrap();
+    assert!(written.content.to[0].name == "Kari Berg" && written.content.cc[0].name == "Bo", "{written:?}");
+    emil.send_mail(draft.id, &SendDraft::default()).await.unwrap();
+    // Whoever has asked again waits anew, and what brought it back is over.
+    inbox(&emil, 1).await;
+    assert!(emil.mail_thread(dinner.id).await.unwrap().line.reminder.is_none());
+    assert_eq!(asked(), before, "it looks at each of them only once");
+    hub.running.stop().await.unwrap();
+}
+
 /// The part of a home assistant that people pay others for: it reads what is asked, looks into the calendar, and leaves one
 /// click to the person. What it agrees to for them is theirs alone.
 #[tokio::test(flavor = "multi_thread")]
