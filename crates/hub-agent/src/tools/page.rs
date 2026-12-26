@@ -103,11 +103,19 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
     Ok(Some(Opened::new(text, secrecy).titled(doing, name)))
 }
 
-/// Long pages come in parts, which are cut between two lines.
+/// Long pages come in parts.
 fn part(text: &str, asked: &Asked<'_>) -> Result<String, Failure> {
+    let parts = parts(text, asked.room());
+    let (number, count) = (asked.page.unwrap_or(1).max(1) as usize, parts.len());
+    let part = parts.get(number - 1).ok_or_else(|| Failure(format!("There are only {count} pages")))?;
+    Ok(if count > 1 { format!("[Page {number} of {count}]\n{part}") } else { part.clone() })
+}
+
+/// Cut between two lines.
+fn parts(text: &str, room: usize) -> Vec<String> {
     let mut parts = vec![String::new()];
     for line in text.lines() {
-        if parts.last().is_some_and(|part| !part.is_empty() && part.len() + line.len() > asked.room()) {
+        if parts.last().is_some_and(|part| !part.is_empty() && part.len() + line.len() > room) {
             parts.push(String::new());
         }
         if let Some(part) = parts.last_mut() {
@@ -115,9 +123,7 @@ fn part(text: &str, asked: &Asked<'_>) -> Result<String, Failure> {
             part.push('\n');
         }
     }
-    let (number, count) = (asked.page.unwrap_or(1).max(1) as usize, parts.len());
-    let part = parts.get(number - 1).ok_or_else(|| Failure(format!("There are only {count} pages")))?;
-    Ok(if count > 1 { format!("[Page {number} of {count}]\n{part}") } else { part.clone() })
+    parts
 }
 
 /// A page with the numbers of its lines, and everything that is worth knowing about them.
@@ -625,9 +631,9 @@ mod tests {
     #[test]
     fn long_pages_come_in_parts() {
         let text = (0..900).map(|n| format!("{n}: {}\n", "word ".repeat(8))).collect::<String>();
-        let all = parts(&text);
-        assert!(all.len() > 1 && all.iter().all(|part| part.len() <= AT_ONCE + 1));
+        let all = parts(&text, 4_000);
+        assert!(all.len() > 1 && all.iter().all(|part| part.len() <= 4_001));
         assert_eq!(all.concat(), text);
-        assert_eq!(parts("one\ntwo"), ["one\ntwo\n"]);
+        assert_eq!(parts("one\ntwo", 4_000), ["one\ntwo\n"]);
     }
 }
