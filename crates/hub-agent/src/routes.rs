@@ -30,6 +30,7 @@ use hub_protocol::{
     screens,
 };
 use hub_web::{Administrator, ApiError, Gate, SignedIn};
+use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as Stored;
@@ -82,6 +83,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
+        .route("/conversations/{id}/requests", get(model_requests))
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
         .route("/conversations/{id}/pieces/{call}", post(touch_piece))
         .route("/conversations/{id}/kept/{kept}", get(kept))
@@ -447,6 +449,20 @@ async fn browser(mine: Mine, Path(id): Path<Uuid>) -> Result<impl IntoResponse, 
 /// Exactly what a model got to read before it wrote this, and what it wrote.
 async fn model_request(mine: Mine, Path((id, answer)): Path<(Uuid, Uuid)>) -> Reply<ModelRequest> {
     Ok(Json(answer::request(&mine.account, id, answer).await?.ok_or_else(ApiError::not_found)?))
+}
+
+#[derive(Deserialize)]
+struct Period {
+    since: Timestamp,
+    #[serde(default)]
+    until: Option<Timestamp>,
+}
+
+/// The same for all that it wrote in this time, the newest first.
+async fn model_requests(mine: Mine, Path(id): Path<Uuid>, Query(period): Query<Period>) -> Reply<Vec<ModelRequest>> {
+    mine.talk(id).await?;
+    let until = period.until.unwrap_or(Timestamp::MAX);
+    Ok(Json(answer::requests(&mine.account, id, period.since..=until).await?))
 }
 
 async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChange>) -> Reply<Conversation> {

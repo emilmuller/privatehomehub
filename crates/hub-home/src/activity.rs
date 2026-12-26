@@ -262,6 +262,8 @@ fn joined<T: Clone + Eq + std::hash::Hash>(earlier: Vec<T>, new: Vec<T>, most: u
 #[derive(Debug, Clone)]
 pub struct Kept {
     pub id: Uuid,
+    /// The first time that day.
+    pub began: Timestamp,
     /// The last time.
     pub at: Timestamp,
     pub times: u32,
@@ -279,6 +281,7 @@ fn request((at, made, input, output): RequestRow) -> ModelRequest {
 #[derive(FromRow)]
 struct KeptRow {
     id: Uuid,
+    began: SqlTimestamp,
     at: SqlTimestamp,
     times: i32,
     by_assistant: bool,
@@ -291,6 +294,7 @@ impl From<KeptRow> for Kept {
     fn from(row: KeptRow) -> Self {
         Self {
             id: row.id,
+            began: row.began.to_jiff(),
             at: row.at.to_jiff(),
             times: row.times.unsigned_abs(),
             entry: Entry { by_assistant: row.by_assistant, deeds: row.deeds, ..row.entry.0 },
@@ -406,7 +410,7 @@ impl Home {
             .execute(&mut *tx)
             .await?;
         let known: Option<KeptRow> = sqlx::query_as(
-            "select id, at, times, by_assistant, deeds, entry, 0::bigint as requests from hub.activity
+            "select id, began, at, times, by_assistant, deeds, entry, 0::bigint as requests from hub.activity
              where key = $1 and at >= $2 order by at desc limit 1",
         )
         .bind(&entry.key)
@@ -509,7 +513,7 @@ impl Home {
             Filter::Everything | Filter::Outside => None,
         };
         let rows: Vec<KeptRow> = sqlx::query_as(
-            "select a.id, a.at, a.times, a.by_assistant, a.deeds, a.entry,
+            "select a.id, a.began, a.at, a.times, a.by_assistant, a.deeds, a.entry,
                  (select count(*) from hub.activity_requests r where r.activity = a.id) as requests
              from hub.activity a
              where ($1::timestamptz is null or a.at < $1) and ($2::text is null or $2 = case
