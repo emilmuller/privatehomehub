@@ -11,3 +11,35 @@ Photos is at 0 244 1196 788
 6520 1196x788 at 0,244 [GpuiFast::Window] Photos
 press Square at 602 993
 press Close at 1301 197
+--- it asks
+6520 296x230 at 536,273 [GpuiFast::Window] Save your changes?   <- in front
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+nothing is called Cancel
+--- it stays
+6520 296x230 at 536,273 [GpuiFast::Window] Save your changes?   <- in front
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+press Close at 1301 197
+nothing is called Don't save
+--- only the photo is closed
+6520 296x230 at 536,273 [GpuiFast::Window] Save your changes?   <- in front
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+press Slideshow at 916 197
+--- a slideshow
+6520 296x230 at 536,273 [GpuiFast::Window] Save your changes?   <- in front
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- it is over
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- a photo opens at its usual size
+6520 1296x861 at 36,171 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- moved
+6520 1296x861 at 576,43 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
+--- the next one opens where that was
+6520 1296x861 at 576,43 [GpuiFast::Window] Photo, 24 December 2026 - Photos   <- in front
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos
