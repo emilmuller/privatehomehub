@@ -28,8 +28,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Card, DetailRows, Details, Icon, Kind, StyledText, go_on_with, on_off,
-    progress_ring, row, smooth,
+    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, DetailRows, Details, Icon, Kind, LineAbove, StyledText,
+    go_on_with, on_off, progress_ring, row, section, smooth,
 };
 use hub_views::{conversation::made::name_of, tasks::changes};
 use uuid::Uuid;
@@ -427,8 +427,8 @@ impl Arrivals {
             .flex()
             .items_start()
             .gap(px(14.))
-            .px(px(16.))
-            .py(px(10.))
+            .px(CARD_EDGE)
+            .py(px(9.))
             .map(|this| edges(this, is_first, is_last && !is_open, &style))
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -439,7 +439,7 @@ impl Arrivals {
             .child(div().flex_1().min_w_0().child(head).child(self.words(one, words, is_quiet, cx)))
             .children(self.deed(one, cx).map(|deed| div().flex_none().self_center().child(deed)));
         div()
-            .when(!is_first, |this| this.border_t_1().border_color(c.divider))
+            .when(!is_first, |this| this.line_above(&style))
             .child(line)
             .child(smooth(("arrival-details", number)).children(is_open.then(|| self.details(one, cx))))
             .into_any_element()
@@ -543,12 +543,12 @@ impl Arrivals {
             .flex_col()
             .gap(px(12.))
             .pt(px(8.))
-            .pl(px(50.))
-            .pr(px(16.))
-            .pb(px(16.))
+            .pl(CARD_EDGE + px(34.))
+            .pr(CARD_EDGE)
+            .pb(px(14.))
             .child(rows)
             .child(buttons)
-            .child(smooth(("instruction", number)).children(instruction))
+            .child(smooth(("instruction", number)).in_gap(px(12.)).children(instruction))
             .into_any_element()
     }
 
@@ -621,7 +621,7 @@ impl Arrivals {
         let c = &style.colors;
         // Each part of it is a card with its name above, so that nobody has to look for where one ends.
         let part = |name: &'static str, card: AnyElement| {
-            div().pt(px(20.)).child(div().pb(px(8.)).text_strong(&style).child(name)).child(card).into_any_element()
+            div().pt(px(8.)).child(section(name, "", cx).child(card)).into_any_element()
         };
         let instructions = self
             .instructions
@@ -629,7 +629,7 @@ impl Arrivals {
             .filter(|_| all.is_on)
             .map(|instructions| part("Instructions", instructions.into_any_element()));
         let trouble = self.trouble.clone().map(|words| {
-            div().px(px(16.)).pb(px(12.)).text_caption(&style).text_color(c.critical).child(words).into_any_element()
+            div().px(CARD_EDGE).pb(px(10.)).text_caption(&style).text_color(c.critical).child(words).into_any_element()
         });
         let shown = if self.shows_all { all.handled.len() } else { AT_FIRST };
         let has_more = all.handled.len() > shown;
@@ -641,11 +641,11 @@ impl Arrivals {
                 this.shows_all = true;
                 cx.notify();
             }));
-            div().flex().px(px(16.)).py(px(12.)).border_t_1().border_color(c.divider).child(more)
+            div().flex().px(CARD_EDGE).py(px(10.)).line_above(&style).child(more)
         });
         let nothing = (all.is_on && all.handled.is_empty()).then(|| {
             let words = format!("New {}s and what the assistant did with them appear here.", self.noun);
-            div().px(px(16.)).py(px(16.)).text_note(&style).child(words)
+            div().px(CARD_EDGE).py(px(12.)).text_note(&style).child(words)
         });
         let activity = (all.is_on || !all.handled.is_empty()).then(|| {
             let card = Card::new().flush().children(nothing).child(smooth("arrivals").children(rows)).children(more);

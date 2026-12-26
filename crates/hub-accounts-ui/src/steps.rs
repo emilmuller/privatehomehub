@@ -13,8 +13,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Appears, open_dialog, progress_ring,
+    ActiveStyle, Asked, Button, Field, FormGroup, FormOption, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
+    dialog_buttons, dialog_content, motion::Appears, open_dialog, progress_ring,
 };
 use uuid::Uuid;
 
@@ -81,8 +81,6 @@ pub struct Steps {
     accounts: Loaded<Vec<ConnectedAccount>>,
     name: Entity<InputState>,
     places: PlaceFields,
-    /// Somebody wants to turn off what they look at, until they are sure.
-    is_leaving: bool,
     busy: bool,
     trouble: Option<SharedString>,
     _listens: Vec<Subscription>,
@@ -168,7 +166,6 @@ impl Steps {
             accounts: Loaded::Loading,
             name: field("you@example.com", window, cx),
             places: PlaceFields::new(&mut |example| field(example, window, cx)),
-            is_leaving: false,
             busy: false,
             trouble: None,
             _listens: vec![],
@@ -223,7 +220,6 @@ impl Steps {
         self.turn += 1;
         self.busy = false;
         self.trouble = None;
-        self.is_leaving = false;
         self.step = step;
         cx.notify();
     }
@@ -520,6 +516,15 @@ impl Steps {
         cx.notify();
     }
 
+    fn ask_to_leave(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Step::Choose { account, parts, .. } = &self.step else { return };
+        let Some((part, _)) = parts.first() else { return };
+        let about = about(*part);
+        let title = format!("Turn off {} for {}?", about.name, account.username);
+        let then = Sure::then(|this: &mut Self, window, cx| this.leave(window, cx), window, cx);
+        Sure::lose(title, about.leaving, "Turn off", then, window, cx);
+    }
+
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Step::Choose { account, parts, .. } = &self.step else { return };
         let Some((part, _)) = parts.first() else { return };
@@ -559,8 +564,8 @@ impl Steps {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
-                    .child(div().text_caption(&style).child("Or choose your provider"))
+                    .gap(px(7.))
+                    .child(div().text_strong(&style).child("Or choose your provider"))
                     .child(tiles),
             )
             .into_any_element()
@@ -581,15 +586,7 @@ impl Steps {
         });
         let rows: Vec<_> = rows.collect();
         let heading = "Use an account you're signed in to";
-        (!rows.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(div().text_caption(&cx.style()).child(heading))
-                .children(rows)
-                .into_any_element()
-        })
+        (!rows.is_empty()).then(|| FormGroup::new().title(heading).children(rows).into_any_element())
     }
 
     fn waiting(&self, account: Option<&ConnectedAccount>, cx: &App) -> AnyElement {
@@ -609,7 +606,7 @@ impl Steps {
             .gap(px(16.))
             .child(service_head(&account.service, account.username.clone(), title, cx))
             .child(div().text_body(&cx.style()).child(why))
-            .child(self.places.show(&[part], None, cx))
+            .child(self.places.show(&[part], None))
             .into_any_element()
     }
 
@@ -685,23 +682,11 @@ impl Steps {
                 dialog_buttons(main("Try again", cx), back, None, cx).into_any_element()
             }
             Step::Wait { .. } => div().flex().justify_end().child(back).into_any_element(),
-            Step::Choose { .. } if self.is_leaving => {
-                let yes = Button::new("leave", "Disconnect")
-                    .kind(Kind::Danger)
-                    .busy(self.busy)
-                    .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
-                let no = Button::cancel("stay").on_click(cx.listener(|this, _, _, cx| {
-                    this.is_leaving = false;
-                    cx.notify();
-                }));
-                dialog_buttons(yes, no, None, cx).into_any_element()
-            }
             Step::Choose { is_new: true, .. } => div().flex().justify_end().child(main("Done", cx)).into_any_element(),
             Step::Choose { .. } => {
-                let leave = Button::new("disconnect", "Disconnect").on_click(cx.listener(|this, _, _, cx| {
-                    this.is_leaving = true;
-                    cx.notify();
-                }));
+                let leave = Button::new("disconnect", "Turn off")
+                    .kind(Kind::Danger)
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_to_leave(window, cx)));
                 dialog_buttons(main("Save", cx), back, Some(leave.into_any_element()), cx).into_any_element()
             }
         }
@@ -713,30 +698,10 @@ fn is_locked_out(used: &hub_client::protocol::accounts::PartInUse) -> bool {
 }
 
 /// An account to click, with a line about it.
-pub fn account_row(
-    account: &ConnectedAccount,
-    caption: impl Into<SharedString>,
-    cx: &App,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let style = cx.style();
-    div()
-        .id(SharedString::from(account.id.to_string()))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .px(px(10.))
-        .py(px(8.))
-        .rounded(style.metrics.control_radius)
-        .hover(|this| this.bg(style.colors.subtle_hover))
-        .child(service_tile(&account.service, px(30.), cx))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_body(&style).truncate().child(account.username.clone()))
-                .child(div().text_caption(&style).child(caption.into())),
-        )
-        .child(Icon::ChevronRight.size(px(14.)).text_color(style.colors.text_tertiary))
+pub fn account_row(account: &ConnectedAccount, caption: impl Into<SharedString>, cx: &App) -> FormOption {
+    FormOption::new(SharedString::from(account.id.to_string()), account.username.clone())
+        .text(caption)
+        .picture(service_tile(&account.service, px(30.), cx))
 }
 
 impl Render for Steps {
@@ -752,16 +717,11 @@ impl Render for Steps {
             }
         };
         let content = div().child(content).appears(("step", self.turn));
-        let leaving = match &self.step {
-            Step::Choose { parts, .. } if self.is_leaving => parts.first().map(|(part, _)| about(*part).leaving),
-            _ => None,
-        };
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(dialog_content(content, window, cx))
-            .children(leaving.map(|words| Notice::new(Tone::Caution, words)))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(self.buttons(cx))
     }

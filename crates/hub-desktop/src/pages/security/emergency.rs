@@ -14,7 +14,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Choice, Icon, Notice, Picked, StyledText, Sure, Tone, close_dialog,
+    ActiveStyle, Avatar, Button, Card, Choice, FormGroup, Icon, Notice, Picked, StyledText, Sure, Tone, close_dialog,
     dialog_buttons, heading, open_dialog, row, smooth,
 };
 use uuid::Uuid;
@@ -96,7 +96,7 @@ impl Emergency {
                 .update(cx, |this, cx| this.tell(async move { session.remove_emergency_contact(person).await }, cx));
         };
         let title = format!("Remove {name} as an emergency contact?");
-        Sure::ask(title, "They won't be able to request access anymore.", "Remove", "Cancel", act, window, cx);
+        Sure::lose(title, "They won't be able to request access anymore.", "Remove", act, window, cx);
     }
 
     fn request(&self, contact: &EmergencyContact, name: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -242,6 +242,7 @@ impl Render for Emergency {
             .flex()
             .flex_col()
             .gap(px(10.))
+            .pt(px(12.))
             .child(
                 div()
                     .flex()
@@ -326,21 +327,21 @@ impl Render for Add {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(Choice::new("person", people, Some(self.person)).label("Contact").on_pick(pick(|this, index| {
-                this.person = index;
-            })))
             .child(
-                Choice::new("days", waits, Some(self.days))
-                    .label("Waiting time")
-                    .on_pick(pick(|this, index| this.days = index)),
+                FormGroup::new()
+                    .child(
+                        Choice::new("person", people, Some(self.person))
+                            .label("Contact")
+                            .on_pick(pick(|this, index| this.person = index)),
+                    )
+                    .child(
+                        Choice::new("days", waits, Some(self.days))
+                            .label("Waiting time")
+                            .on_pick(pick(|this, index| this.days = index)),
+                    )
+                    .note("The waiting time only counts while the hub is on."),
             )
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
-            .child(
-                div()
-                    .text_caption(&style)
-                    .text_color(style.colors.text_secondary)
-                    .child("The waiting time only counts while the hub is on."),
-            )
+            .child(div().text_note(&style).child(words))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(dialog_buttons(add, cancel, None, cx))
     }

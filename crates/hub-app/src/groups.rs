@@ -100,7 +100,7 @@ pub fn leave_group(group: &Circle, window: &mut Window, cx: &mut App) {
     let title = format!("Leave “{}”?", group.name.as_deref().unwrap_or_default());
     let words = "You won't see its chat, files, photos and events any more. Someone in the group can add you again.";
     let leave = take_out(group, me, "Couldn't leave the group.");
-    Sure::ask(title, words, "Leave", "Cancel", leave, window, cx);
+    Sure::lose(title, words, "Leave", leave, window, cx);
 }
 
 /// The same for somebody else.
@@ -110,7 +110,7 @@ pub fn remove_from_group(group: &Circle, person: Uuid, window: &mut Window, cx: 
     let words = "They won't see its files, photos and events any more. They keep the messages they've already \
                  received, but won't get new ones.";
     let remove = take_out(group, person, "Couldn't remove them from the group.");
-    Sure::ask(title, words, "Remove", "Cancel", remove, window, cx);
+    Sure::lose(title, words, "Remove", remove, window, cx);
 }
 
 fn take_out(group: &Circle, person: Uuid, trouble: &'static str) -> impl Fn(&mut App) + 'static {
@@ -155,7 +155,7 @@ pub fn delete_group(group: &Circle, window: &mut Window, cx: &mut App) {
         })
         .detach();
     };
-    Sure::ask(title, words, "Delete", "Cancel", delete, window, cx);
+    Sure::lose(title, words, "Delete", delete, window, cx);
 }
 
 #[derive(Clone, Copy)]

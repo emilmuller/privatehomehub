@@ -1,14 +1,13 @@
 //! Turns the color of a calendar or a label into the shades that go with the app's look.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, black, div, px, rgb, white};
+use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, black, div, rgb, white};
 use hub_colors::{Greys, Hue};
-use hub_ui::{ActiveStyle, Style, StyledText, Swatch, Swatches, contrast, legible};
+use hub_ui::{ActiveStyle, Labeled, Style, Swatch, Swatches, contrast, legible};
 
 /// Lets people pick a colour. One that came from another service stays among them.
 pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
-    let label = div().text_label(&cx.style()).child("Color");
-    div().flex().flex_col().gap(px(6.)).child(label).child(swatches(current, on_pick, cx)).into_any_element()
+    Labeled::new("Color", swatches(current, on_pick, cx)).into_any_element()
 }
 
 /// The same without a label, for a place where everybody sees what gets the color.

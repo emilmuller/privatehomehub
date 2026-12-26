@@ -324,7 +324,11 @@ impl Render for Effects {
             .flex_col()
             .gap(px(16.))
             .child(self.mirror.clone())
-            .child(smooth("awaited").children(awaited(For::Calls, cx).map(|it| it.notice().into_any_element())))
+            .child(
+                smooth("awaited")
+                    .in_gap(px(16.))
+                    .children(awaited(For::Calls, cx).map(|it| it.notice().into_any_element())),
+            )
             .child(
                 div()
                     .flex()
@@ -332,7 +336,7 @@ impl Render for Effects {
                     .gap(px(8.))
                     .child(div().flex().items_center().justify_between().child(heading("Background")).child(add))
                     .child(div().grid().grid_cols(IN_A_ROW).gap_x(px(8.)).gap_y(px(10.)).children(tiles))
-                    .child(smooth("failed").children(failed)),
+                    .child(smooth("failed").in_gap(px(8.)).children(failed)),
             )
             .child(div().flex().flex_col().gap(px(10.)).child(heading("Effects")).child(light))
     }
