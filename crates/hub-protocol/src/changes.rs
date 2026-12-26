@@ -73,6 +73,19 @@ impl ChangedThing {
         Self { id: Some(id), kind: kind.into(), name: name.into(), how, fields: Vec::new() }
     }
 
+    /// The part of the hub that keeps it. Together with the id it says which thing it is. Everything that the hub has no
+    /// other place for is in the databases of the home.
+    pub fn source(&self) -> &'static str {
+        match self.kind.as_str() {
+            "file" | "folder" | "photo" | "video" | "album" => "files",
+            "mail" => "mail",
+            "wiki" => "wiki",
+            "post" => "posts",
+            "conversation" => "conversations",
+            _ => "home",
+        }
+    }
+
     /// What is different about it, unless nothing is.
     pub fn with(mut self, name: &str, was: impl Into<Option<Said>>, became: impl Into<Option<Said>>) -> Self {
         let field = Field { name: name.into(), was: was.into(), became: became.into() };

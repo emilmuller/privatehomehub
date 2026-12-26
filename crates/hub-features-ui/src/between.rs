@@ -11,6 +11,7 @@ use hub_client::{
         Audience,
         add_ons::{ADD_ONS, HomeRequest, HomeRequests, SendHomeRequest},
         features::{EditFeature, FeatureRequest, private_in},
+        homes::Feature,
     },
 };
 use hub_elements_ui::Pressed;
@@ -193,15 +194,13 @@ pub fn open_by_id(id: Uuid, window: &mut Window, cx: &mut App) {
         .detach();
 }
 
-/// Has the assistant build it here. The words are not those of the person, because another home wrote what is in them.
+/// Has the assistant build it here. It reads the request as information. The words are not those of the person, because the
+/// title in them comes from the other home.
 pub(crate) fn build(request: &HomeRequest, cx: &mut App) {
-    let about = [&request.title, &request.missing, &request.idea].map(String::as_str);
-    let about: Vec<&str> = about.into_iter().filter(|text| !text.is_empty()).collect();
     let words = format!(
-        "Look whether we have a page that does what this feature request of another home is about. If not, build one that is \
-         useful for us, too. I can send them a copy when it works.\n\n<request from=\"{}\">\n{}\n</request>",
-        request.from,
-        about.join("\n\n")
+        "Look whether we have a page that does what the feature request “{}” of another home is about. If not, build one \
+         that is useful for us, too, so that I can send them a copy. Read the request first, among those from other homes.",
+        request.title
     );
     let on = format!("Feature request “{}” from {}, with the button “Build it”", request.title, request.from);
     hub_chat_ui::press(Pressed { words, on }, cx);
@@ -210,8 +209,22 @@ pub(crate) fn build(request: &HomeRequest, cx: &mut App) {
 /// For those who want the same. They look over the text before it is one of theirs.
 pub(crate) fn adopt(request: &HomeRequest, window: &mut Window, cx: &mut App) {
     let HomeRequest { id, title, missing, idea, .. } = request.clone();
-    let text = EditFeature { title, missing, idea, audience: Audience::Private };
+    let text = EditFeature { title, missing, idea, audience: Audience::OF_NEW };
     form::add_with(format!("adopt-feature:{id}").into(), text, window, cx);
+}
+
+/// For something that the hub of another home can do and this one can't. Whoever wants it here, too, gets a request that
+/// says where it comes from, down to its code.
+pub fn want(feature: &Feature, home: &str, window: &mut Window, cx: &mut App) {
+    let code = feature.source.iter().map(|source| format!("Code: {source}"));
+    let idea = std::iter::once(format!("Available at another home: {home}")).chain(code).collect::<Vec<_>>().join("\n");
+    let text = EditFeature {
+        title: feature.title().to_owned(),
+        missing: feature.about.clone().unwrap_or_default(),
+        idea,
+        audience: Audience::OF_NEW,
+    };
+    form::add_with(format!("want-feature:{}", feature.name).into(), text, window, cx);
 }
 
 pub(crate) fn dismiss(request: &HomeRequest, cx: &mut App) {
@@ -260,6 +273,7 @@ impl Render for View {
         });
         let adopt = Button::new("adopt", "Add to your requests").on_click(move |_, window, cx| {
             adopt(&adopted, window, cx);
+            close_dialog(window, cx);
         });
         let build = Button::new("build", "Build it").icon(Icon::Assistant).primary().on_click(move |_, window, cx| {
             build(&built, cx);

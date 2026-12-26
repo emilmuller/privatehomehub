@@ -5,7 +5,7 @@ use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online, seen_by, seen_by_icon, show, visible_to, words::ago};
 use hub_client::protocol::{
     Audience,
-    add_ons::{ADD_ONS, Arrived, Review},
+    add_ons::{ADD_ONS, Arrived, Review, is_for_everyone},
 };
 use hub_ui::{
     ActiveStyle, AppIcon, Button, Icon, Notice, Style, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
@@ -35,7 +35,7 @@ struct View {
     id: Uuid,
     review: Loaded<Review>,
     /// Who gets it, once somebody has said so.
-    audience: Audience,
+    audience: Option<Audience>,
     busy: Option<Busy>,
     trouble: Option<SharedString>,
 }
@@ -48,12 +48,20 @@ impl View {
             |this: &mut Self| &mut this.review,
             move |session| async move { session.review_add_on(id).await },
         );
-        Self { id, review: Loaded::Loading, audience: Audience::Home, busy: None, trouble: None }
+        Self { id, review: Loaded::Loading, audience: None, busy: None, trouble: None }
     }
 
-    /// An update is for those who have it.
+    /// An update is for those who have it, and some pages only work for everyone.
+    fn given(&self, arrived: &Arrived) -> Option<Audience> {
+        let is_for_everyone = || self.review.ready().is_some_and(|review| is_for_everyone(&review.contents.needs));
+        match &arrived.updates {
+            Some(updates) => Some(updates.audience),
+            None => is_for_everyone().then_some(Audience::Home),
+        }
+    }
+
     fn audience(&self, arrived: &Arrived) -> Audience {
-        arrived.updates.as_ref().map_or(self.audience, |updates| updates.audience)
+        self.given(arrived).or(self.audience).unwrap_or(Audience::OF_NEW)
     }
 
     fn try_out(&mut self, arrived: Arrived, window: &mut Window, cx: &mut Context<Self>) {
@@ -155,14 +163,14 @@ impl View {
     }
 
     fn who(&self, arrived: &Arrived, style: &Style, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(updates) = &arrived.updates {
-            let seen = line(seen_by_icon(updates.audience), seen_by(updates.audience, cx), style);
-            return part("Visible to", seen, style);
+        let audience = self.audience(arrived);
+        if self.given(arrived).is_some() {
+            return part("Visible to", line(seen_by_icon(audience), seen_by(audience, cx), style), style);
         }
         let this = cx.weak_entity();
-        visible_to("audience", self.audience, cx, move |audience, _, cx| {
+        visible_to("audience", audience, cx, move |audience, _, cx| {
             _ = this.update(cx, |this, cx| {
-                this.audience = audience;
+                this.audience = Some(audience);
                 cx.notify();
             });
         })

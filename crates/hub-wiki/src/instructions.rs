@@ -203,7 +203,7 @@ impl Wiki {
             let place = draft.place_after(draft.last_place());
             let (page, line) = (draft.page.id, draft.add(place, NewLine { text, ..line }).await? as u32);
             let sources = said.map(|said| said.id);
-            let why = Why { says: "Added an instruction", private, sources: sources.as_slice() };
+            let why = Why { says: "Added an instruction", private, sources: sources.as_slice(), ..Why::default() };
             draft.finish(self, said.is_none().then_some(who), why).await?;
             return Ok(Instruction { page, line });
         }

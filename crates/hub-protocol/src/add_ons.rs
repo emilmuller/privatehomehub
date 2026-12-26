@@ -169,6 +169,12 @@ pub struct Need {
     pub changes: bool,
 }
 
+/// Whether a page that needs this only works for everyone at home, because the people at home are not in what somebody has
+/// for themselves.
+pub fn is_for_everyone(needs: &[Need]) -> bool {
+    needs.iter().any(|need| matches!(need.area, Area::People | Area::Birthdays))
+}
+
 /// What it is, for the middle of a sentence.
 impl fmt::Display for Area {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

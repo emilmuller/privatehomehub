@@ -176,6 +176,19 @@ async fn a_page_goes_to_another_home() {
     assert!(kari.add_ons().await.unwrap().arrived.is_empty());
     kari.remove_screen(added.screen).await.unwrap();
     assert!(kari.add_ons().await.unwrap().added.is_empty());
+
+    // The people at home are not in what Kari has alone.
+    send(&friends, page, "For you").await;
+    let own = arrived(&friends, "For you").await;
+    let error = kari.add_add_on(own.id, Audience::Private).await.unwrap_err();
+    assert!(error.to_string().contains("for everyone at home"), "{error}");
+    let alone = PAGE.replace("where kind = 'person'", "where kind = 'plant'");
+    save_page(&mut home, page, me, &alone).await;
+    send(&friends, page, "Without people").await;
+    let own = arrived(&friends, "Without people").await;
+    let own = kari.add_add_on(own.id, Audience::Private).await.unwrap();
+    let seen = act(kari, own.screen, "add", json!({ "name": "Fern" })).await.unwrap();
+    assert_eq!(titles(&seen, 0), ["Fern"]);
 }
 
 /// Whoever writes a package can write anything into it.
@@ -256,8 +269,10 @@ async fn an_add_on_gets_no_further_than_somebody_allowed() {
 
     // One that needs what it did not say does not work, and nothing of it stays.
     let table = json!([{ "name": "helps", "columns": [{ "name": "id", "holds": "integer", "required": true }], "key": ["id"] }]);
-    let hidden =
-        post(json!({ "program": "const view = () => [list(sql`select * from salaries`)];", "tables": table })).await;
+    let hidden = post(
+        json!({ "program": "const view = () => [list(sql`select * from salaries`)];", "tables": table, "needs": [] }),
+    )
+    .await;
     for tries in [true, false] {
         let error = if tries {
             kari.try_add_on(hidden.id, Audience::Home).await.unwrap_err()
@@ -316,6 +331,8 @@ async fn a_home_asks_another_one_for_a_feature() {
         (one.title.as_str(), one.from.as_str(), one.missing.as_str()),
         ("Print the week", "The Müllers", "On paper, for the fridge")
     );
+    let private = kari.home_requests().await.unwrap().private;
+    assert!(private.iter().any(|one| one.to_string() == "The Müllers, the name of another home"), "{private:?}");
     // The assistant there does not take it for something that Kari wants.
     assert!(kari.features().await.unwrap().requests.is_empty());
 

@@ -130,6 +130,13 @@ pub struct Touch {
     pub keep: Option<Keep>,
 }
 
+impl Touch {
+    /// Whether nothing changes by it, so that an answer from earlier will do if the hub can't be reached.
+    pub fn only_looks(&self) -> bool {
+        self.act.is_none() && self.keep.is_none()
+    }
+}
+
 /// Something that a program on the device wants to find again the next time, see [`OnDevice::kept`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Keep {

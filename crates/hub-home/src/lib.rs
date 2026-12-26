@@ -24,6 +24,7 @@ pub mod undo;
 
 pub use activity::{Entry, Journal};
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
+pub use changes::PartOf;
 pub use circles::Circles;
 pub use doer::Doer;
 pub use guests::{Lent, LentTable, Limits};

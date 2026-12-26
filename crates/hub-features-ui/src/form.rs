@@ -18,7 +18,7 @@ use hub_ui::{
 
 /// Asks for a new one.
 pub fn add(window: &mut Window, cx: &mut App) {
-    add_with("new-feature".into(), EditFeature { audience: Audience::Private, ..EditFeature::default() }, window, cx);
+    add_with("new-feature".into(), EditFeature { audience: Audience::OF_NEW, ..EditFeature::default() }, window, cx);
 }
 
 /// The same with a text to begin with.

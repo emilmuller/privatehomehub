@@ -498,6 +498,9 @@ fn decide(messages: &[Value]) -> Say {
     if about("plants alive") {
         return plants().turn(turn);
     }
+    if about("lend out") {
+        return loans().turn(turn);
+    }
     if about("personal number") {
         // The hub may add a note after the result.
         let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
@@ -717,6 +720,28 @@ fn plants() -> Build {
             "code": include_str!("screens/plants.js"),
         }),
         last: "The page Plants is ready. It shows which plants need water today.",
+    }
+}
+
+/// What the friends would like to have.
+fn loans() -> Build {
+    Build {
+        thinking: "No page here does that. I create a table for what is lent out, and a page that says who has it.",
+        first: "There's nothing like it yet, so I'll create a page.",
+        tables: &[
+            "create table if not exists loans (id uuid primary key references entities on delete cascade, \
+             borrower text not null, since date not null default current_date, back date)",
+            "comment on table loans is 'What we have lent out, to whom, and when it came back.'",
+            "with new as (insert into entities (kind, name) values ('loan', 'Drill'), ('loan', 'Tent') returning id, name) \
+             insert into loans (id, borrower, since) select id, case name when 'Tent' then 'Kari' else 'Erik' end, \
+             current_date - case name when 'Tent' then 41 else 5 end from new",
+        ],
+        screen: json!({
+            "name": "Lent out", "place": "home", "icon": "handshake", "why": "Know who has our things",
+            "about": "What you lent out, to whom and since when",
+            "code": include_str!("screens/loans.js"),
+        }),
+        last: "The page Lent out is ready. To send it to the other home, open it and select **Send a copy** in its menu.",
     }
 }
 

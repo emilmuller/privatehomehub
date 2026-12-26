@@ -155,6 +155,8 @@ pub struct PrivateWord {
 pub enum PrivateKind {
     /// The name of someone at home.
     Name,
+    /// The name of another home that this one is connected with.
+    Home,
     /// A part of the address of the home.
     Address,
     Email,
@@ -166,6 +168,7 @@ impl fmt::Display for PrivateWord {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let what = match self.is {
             PrivateKind::Name => "the name of someone at home",
+            PrivateKind::Home => "the name of another home",
             PrivateKind::Address => "a part of your address",
             PrivateKind::Email => "an email address",
             PrivateKind::Phone => "a phone number",

@@ -9,7 +9,7 @@ use hub_home::{Asking, Home, Limits};
 use hub_libraries::Libraries;
 use hub_protocol::{
     Audience,
-    add_ons::{Area, FORMAT, Package},
+    add_ons::{Area, FORMAT, Package, is_for_everyone},
 };
 use hub_screens::{
     Brought, Element, FromElsewhere, Maker, ScreenError, Viewer, bring, is_element, is_icon, is_tag, welcome,
@@ -107,6 +107,11 @@ pub async fn install(
     viewer: &Viewer,
     me: Asking,
 ) -> Result<Installed> {
+    if site.audience != Audience::Home && is_for_everyone(&package.needs) {
+        return Err(AddOnsError::Refused(
+            "This page shows the people at home, so it can only be added for everyone at home".into(),
+        ));
+    }
     for list in &package.libraries {
         site.libraries.get_sent(list).await?;
     }

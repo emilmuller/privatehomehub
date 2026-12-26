@@ -21,12 +21,16 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
     open_beside, open_dialog, region, smooth,
 };
+use hub_views::calendar::{
+    ahead::{done, screen_of},
+    guests as told,
+    reminders::reminder,
+};
 
 use crate::{
-    editor::{Editor, reminder},
+    editor::Editor,
     guests,
     inviting::{self, Inviting},
-    open::find_first,
     page::{self, CalendarPage, Known, show_day},
     tasks,
     tint::Tint,
@@ -97,7 +101,7 @@ impl Details {
                     move |session: Session| async move {
                         let day = session.event(id).await?.details.when.start().date();
                         // The clocks of the event can be on another day.
-                        find_first(&session, id, words::days_after(day, -1), 3).await
+                        session.first_of(id, words::days_after(day, -1), 3).await
                     },
                 );
                 on_change(cx, &["events"], move |_, cx| find(cx));
@@ -198,7 +202,7 @@ impl Details {
         let guests = self.who_comes();
         let list = self.inviting.as_ref().and_then(|inviting| inviting.read(cx).list());
         let event = self.shown().event.filter(|_| self.editable);
-        let outdated = list.and_then(|list| inviting::outdated(std::slice::from_ref(list)));
+        let outdated = list.and_then(|list| told::outdated(std::slice::from_ref(list)));
         if guests.is_empty() && outdated.is_none() {
             return None;
         }
@@ -213,7 +217,7 @@ impl Details {
             let is_one = names.len() == 1;
             let miss = match is_cancelled {
                 true => format!("{} know they're no longer invited", if is_one { "doesn't" } else { "don't" }),
-                false => inviting::not_known(list.map(std::slice::from_ref).unwrap_or_default(), is_one),
+                false => told::not_known(list.map(std::slice::from_ref).unwrap_or_default(), is_one),
             };
             let day = self.shown().when.start().date();
             let tell = move |quietly: bool| {
@@ -404,8 +408,7 @@ impl Render for Details {
             dialog_buttons(edit, close, Some(delete.into_any_element()), cx).into_any_element()
         } else {
             let close = Button::new("close", "Close").on_click(|_, window, cx| close_dialog(window, cx));
-            let screen =
-                calendar.and_then(|calendar| Some((calendar.details.name.clone(), tasks::screen_of(calendar)?)));
+            let screen = calendar.and_then(|calendar| Some((calendar.details.name.clone(), screen_of(calendar)?)));
             let screen = screen.map(|(name, screen)| {
                 let open = Button::new("screen", format!("Open {name}"));
                 let open = open.on_click(move |_, window, cx| {
@@ -414,7 +417,7 @@ impl Render for Details {
                 });
                 open.into_any_element()
             });
-            match tasks::done(self.shown()).filter(|_| self.shown().check.is_some()) {
+            match done(self.shown()).filter(|_| self.shown().check.is_some()) {
                 Some(done) => {
                     let words = if done { "Mark as not done" } else { "Mark as done" };
                     let tick = Button::new("tick", words)
@@ -460,7 +463,7 @@ impl Render for Details {
 /// The event, or one of its days, for a task that is about it. `None` for what isn't an event of this home, such as the
 /// moon, or what is something to do already.
 pub fn source_of(occurrence: &Occurrence, known: &Known) -> Option<Source> {
-    if tasks::done(occurrence).is_some() {
+    if done(occurrence).is_some() {
         return None;
     }
     let event = occurrence.event?;

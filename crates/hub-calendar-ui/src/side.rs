@@ -4,7 +4,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
 use hub_app::{
-    OtherHomes, ToShare, audiences, faces, group_deeds, hide_shared, named_group, seen_by, seen_by_picture, share,
+    OtherHomes, ToShare, app_settings, audiences, faces, group_deeds, hide_shared, named_group, seen_by,
+    seen_by_picture, share,
 };
 use hub_client::protocol::{
     Circle,
@@ -22,6 +23,7 @@ use crate::{
     layout,
     manage::CalendarEditor,
     page::{CalendarPage, View},
+    settings::CALENDAR_SETTINGS,
     tint::Tint,
     words,
 };
@@ -106,7 +108,7 @@ fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>)
         .size_full()
         .flex()
         .flex_col()
-        .child(side_title("Calendar", Tools::new(), window, cx))
+        .child(side_title("Calendar", Tools::new().tool(app_settings(CALENDAR_SETTINGS)), window, cx))
         .child(div().flex_none().px(px(10.)).pb(px(10.)).child(page.quick.clone()))
         .child(
             div()

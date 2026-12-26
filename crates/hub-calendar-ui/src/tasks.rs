@@ -6,40 +6,13 @@ use gpui_kit::{AnyElement, App, Context, Window, px};
 use hub_app::{Account, can_undo, failure, online};
 use hub_client::{
     Session,
-    protocol::calendar::{Calendar, CalendarContent, Look, Occurrence, TouchProvided, When},
+    protocol::calendar::{Look, Occurrence, TouchProvided, When},
 };
 use hub_ui::{ActiveStyle, Avatar, Tick};
+use hub_views::calendar::{ahead::done, changes::place};
 use uuid::Uuid;
 
-use crate::{
-    page::{CalendarPage, place},
-    tint::Tint,
-};
-
-/// Whether it is something to do, and done.
-pub fn done(occurrence: &Occurrence) -> Option<bool> {
-    match occurrence.look {
-        Look::Task { done } => Some(done),
-        _ => None,
-    }
-}
-
-/// The screen that fills this calendar, if one does.
-pub fn screen_of(calendar: &Calendar) -> Option<Uuid> {
-    match &calendar.details.content {
-        CalendarContent::Provided { by, .. } => by.strip_prefix("screen:")?.parse().ok(),
-        _ => None,
-    }
-}
-
-/// Whether one of them is filled by something that the AI made. That can show anything the hub knows, so nobody can say
-/// which changes matter to it.
-pub fn shows_what_ai_made(calendars: &[Calendar]) -> bool {
-    calendars.iter().any(|calendar| match &calendar.details.content {
-        CalendarContent::Live { view } => view != "calendar_birthdays",
-        _ => screen_of(calendar).is_some(),
-    })
-}
+use crate::{page::CalendarPage, tint::Tint};
 
 /// Ticks it off, or takes the tick away again.
 pub fn tick(session: &Session, task: &Occurrence) -> impl Future<Output = Result<(), hub_client::Error>> + use<> {

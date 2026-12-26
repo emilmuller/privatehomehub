@@ -22,7 +22,7 @@ use serde_json::Value;
 use sqlx::{Connection, FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
-use crate::{Doer, Home, Preview, PrivateHomes, Result};
+use crate::{Doer, Home, PartOf, Preview, PrivateHomes, Result};
 
 /// What says more than that is not read by anybody.
 const MOST: usize = 40;
@@ -530,7 +530,13 @@ impl Home {
     }
 
     /// The newest of what the assistant and the hub did, or what was before `before`.
-    pub async fn activity(&self, before: Option<Timestamp>, most: usize, filter: Filter) -> Result<Vec<Kept>> {
+    pub async fn activity(
+        &self,
+        before: Option<Timestamp>,
+        most: usize,
+        filter: Filter,
+        part: Option<&PartOf>,
+    ) -> Result<Vec<Kept>> {
         let by = match filter {
             Filter::People => Some("person"),
             Filter::Assistant => Some("assistant"),
@@ -544,12 +550,14 @@ impl Home {
              where ($1::timestamptz is null or a.at < $1) and ($2::text is null or $2 = case
                      when a.by_assistant then 'assistant' when a.entry ? 'person' then 'person' else 'hub' end)
                and (a.is_outside or not $3)
+               and ($5::text[] is null or exists (select from unnest($5) part where starts_with(a.key, part)))
              order by a.at desc, a.id desc limit $4",
         )
         .bind(before.map(|at| at.to_sqlx()))
         .bind(by)
         .bind(filter == Filter::Outside)
         .bind(most as i64)
+        .bind(part.map(|part| part.keys))
         .fetch_all(&mut *self.connection().await?)
         .await?;
         Ok(rows.into_iter().map(Kept::from).collect())

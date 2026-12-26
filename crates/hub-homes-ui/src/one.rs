@@ -271,13 +271,20 @@ fn differences(home: &OtherHome, cx: &App) -> Option<Card> {
     if here.is_empty() && there.is_empty() {
         return None;
     }
-    let list = |title: &'static str, all: &[Feature]| {
-        let lines = all.iter().map(|one| {
+    let list = |title: &'static str, all: &[Feature], from: Option<&str>| {
+        let lines = all.iter().enumerate().map(|(index, one)| {
             let about = one.about.iter().map(|about| {
                 let about = about.split_whitespace().collect::<Vec<_>>().join(" ");
                 div().text_caption(&style).text_color(c.text_secondary).line_clamp(3).child(about)
             });
-            div().py(px(4.)).child(div().text_body(&style).child(feature(one))).children(about.collect::<Vec<_>>())
+            let words = div().flex_1().min_w_0().child(div().text_body(&style).child(feature(one)));
+            let want = from.map(|home| {
+                let (one, home) = (one.clone(), home.to_owned());
+                let button = Button::new(("want", index), "Request").small();
+                button.on_click(move |_, window, cx| hub_features_ui::want(&one, &home, window, cx))
+            });
+            let line = div().flex().items_center().gap(px(12.)).py(px(4.));
+            line.child(words.children(about.collect::<Vec<_>>())).children(want)
         });
         let lines: Vec<_> = lines.collect();
         let title = div().text_caption(&style).text_color(c.text_secondary).child(title);
@@ -287,8 +294,8 @@ fn differences(home: &OtherHome, cx: &App) -> Option<Card> {
         .flex()
         .flex_col()
         .gap(px(12.))
-        .children(list("Only on their hub", there))
-        .children(list("Only on your hub", here));
+        .children(list("Only on their hub", there, Some(&home.name)))
+        .children(list("Only on your hub", here, None));
     let words = "Your hub and theirs have different versions. You can use everything together that both support.";
     Some(Card::new().child(heading("Different features", words, cx)).child(content))
 }

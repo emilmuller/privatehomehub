@@ -4,7 +4,6 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, ask_relation, did_not_work, failure, online, visible_to, your};
-use hub_calendar_ui::read_birthday;
 use hub_client::{
     Error, Session,
     protocol::{
@@ -402,7 +401,7 @@ impl Form {
 
 /// Whether the birthday is one. Nothing is saved otherwise.
 async fn save(session: Session, mut contact: Contact, born: String) -> Result<bool, Error> {
-    contact.birthday = if born.is_empty() { None } else { read_birthday(&session, born.clone()).await? };
+    contact.birthday = if born.is_empty() { None } else { session.read_birthday(born.clone()).await? };
     if contact.birthday.is_none() && !born.is_empty() {
         return Ok(false);
     }

@@ -18,7 +18,7 @@ use hub_client::{
 use hub_ui::{Icon, Notice, Style, StyledText, Tone};
 use uuid::Uuid;
 
-pub use between::open_by_id as open_from_home;
+pub use between::{open_by_id as open_from_home, want};
 pub use form::add;
 pub use list::Requests;
 pub use request::{open, open_by_id};

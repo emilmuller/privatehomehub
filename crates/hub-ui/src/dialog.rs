@@ -16,9 +16,17 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Scrolls, Style, StyledText, Tick, cancel, choose::menu_layer, frame::drag_area,
-    glide::glides, ground::ground, motion::DIMS, smooth::take_to_come, style::Follows, style::wide,
-    window::close_button, window_options,
+    ActiveStyle, Button, Kind, Scrolls, Style, StyledText, Tick, cancel,
+    choose::menu_layer,
+    frame::drag_area,
+    glide::glides,
+    ground::ground,
+    motion::DIMS,
+    smooth::{limit_to_come, take_to_come},
+    style::Follows,
+    style::wide,
+    window::close_button,
+    window_options,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -397,8 +405,11 @@ pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
 /// What a dialog asks. Scrolls if the screen is too small for it, so that the buttons under it always stay in view.
 pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
     let most = dialog_room(window, cx).height;
+    // What still opens in there makes the window no higher than this.
+    let limit = canvas(move |bounds, _, _| limit_to_come(most - bounds.size.height), |_, (), _, _| ());
     // Rings around whatever has the focus need a little room at the sides.
-    div().id("dialog-content").max_h(most).mx(px(-6.)).px(px(6.)).scrolls().child(content)
+    let content = div().id("dialog-content").max_h(most).px(px(6.)).scrolls().child(content);
+    div().relative().mx(px(-6.)).child(content).child(limit.absolute().inset_0())
 }
 
 /// The buttons at the end of a dialog: `main` does it and is the last one, `other` leaves it. `aside` stands on the

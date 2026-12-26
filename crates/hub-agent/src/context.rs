@@ -188,8 +188,16 @@ do something like that.
 const SUMMARISE: &str = "\
 You keep notes for an AI assistant whose conversation has become too long. Read the conversation and write notes that \
 let it go on as if it remembered everything that matters. Do not continue the conversation and do not answer questions \
-in it. If it starts with earlier notes, keep what is still true and work the new parts into them.
+in it. If it starts with earlier notes, keep what is still true and work the new parts into them.";
 
+/// Whoever did the work knows best what matters, and still sees what it has read.
+const SUMMARISE_YOURSELF: &str = "\
+[This conversation has become too long. Everything before the last few steps is going to be replaced by notes that you \
+write now, and then you go on. Write them so that you can go on as if you remembered everything that matters. Do not call a \
+tool and do not write to the person, because they do not see this. If the conversation starts with earlier notes, keep what is \
+still true and work the new parts into them.]";
+
+const NOTES: &str = "\
 Use these headings and leave out empty ones:
 ## Goal
 What the person wants, in their words where the wording matters.
@@ -200,14 +208,21 @@ What is finished, with exact names, ids, tables, files, addresses and numbers.
 ## In progress
 What is being worked on and what is known about it. Of files, which ones matter, what was changed in them and what \
 still has to be. Of commands, which ones are needed again and which ones still run.
+## Found
+What came out of everything that was read or tried for this, so that none of it has to be read again: for each thing its \
+name or id and what it says about the goal, with the exact words and numbers that decide it. Things that say nothing about \
+it need only their names, in one line together. Say what has been read completely, and where to go on in what has not.
 ## Decisions
 What was decided and why.
 ## Next
 What to do next, in order.
 ## Good to know
-Anything else needed to go on, such as results that were expensive to find.
+Anything else needed to go on.
 
-Be brief but exact. Write in the language of the conversation.";
+Be brief but exact, and complete under Found. Write in the language of the conversation.";
+
+/// How long notes can get, in tokens. What the model thinks about them counts as well.
+const LONGEST_NOTES: u32 = 16_000;
 
 /// A rough count that rather says too much. Exact counts come with every answer of the model.
 pub fn tokens(text: &str) -> usize {
@@ -238,11 +253,11 @@ impl Scene {
         Ok(Self { project: project?, around })
     }
 
-    /// Whether the AI hears something private here before anybody says anything. Files on somebody's own computer are as
-    /// private as it gets, unless the AI has made all of them here.
-    pub fn is_private(&self) -> bool {
-        self.around.as_ref().is_some_and(|around| !around.is_all_own)
-            || self.project.as_ref().is_some_and(|project| project.is_private)
+    /// Who may know what the AI hears here before anybody says anything. Files on somebody's own computer are as private as
+    /// it gets, unless the AI has made all of them here.
+    pub fn secrecy(&self) -> Secrecy {
+        let of_the_project = self.project.as_ref().map(|project| project.secrecy.clone()).unwrap_or_default();
+        of_the_project.and(self.around.as_ref().is_some_and(|around| !around.is_all_own).into())
     }
 }
 
@@ -379,7 +394,7 @@ pub async fn news(
         topics.push(("How helpers work".into(), helpers::guide(account, talk).await?));
     }
     if let Some(project) = &scene.project {
-        topics.extend(project.topics(account, talk, private).await?);
+        topics.extend(project.topics(account, talk, secrecy).await?);
     }
     topics.extend(knowledge::topics(account, secrecy, talk.is_in_a_folder).await?);
     if let Some(all) = instructions::differs_in_private(account, secrecy).await? {
@@ -981,8 +996,23 @@ pub fn most(model: &Model, after_a_pause: bool) -> usize {
     if after_a_pause { room(model).min(LONG_AFTER_A_PAUSE) } else { room(model) }
 }
 
+/// How the notes about a long conversation are written.
+pub enum Notes<'a> {
+    /// By the model itself, as the next message of the conversation with this id. It still sees everything, and the
+    /// provider has only just read all of it, so that this costs little.
+    Itself { conversation: &'a str, in_chat: bool },
+    /// By somebody who is told what happened. After a pause no provider remembers the conversation any more, and then its
+    /// long results matter less than what was made of them.
+    Told { in_short: bool },
+}
+
 /// Replaces the older part of a conversation by notes. None when there is nothing to leave out.
-pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
+pub async fn summarise(
+    hub: &Shared,
+    who: &Candidate,
+    path: &[Entry],
+    how: Notes<'_>,
+) -> hub_ai::Result<Option<(Body, Reply)>> {
     let model = &who.model;
     const KEEP: usize = 20_000;
     let keep = KEEP.min(room(model) / 4);
@@ -1014,15 +1044,40 @@ pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai:
         return Ok(None);
     }
 
+    let keeps_from = steps.get(kept).map(|entry| entry.id);
+    let mut spent = Reply { parts: vec![], stop: hub_ai::Stop::Done, usage: Default::default(), original: None };
+    let in_short = match how {
+        Notes::Told { in_short } => in_short,
+        Notes::Itself { conversation, in_chat } => {
+            let mut seen = Seen::of(path);
+            seen.messages.push(Message::user(format!("{SUMMARISE_YOURSELF}\n\n{NOTES}")));
+            if seen.size() + LONGEST_NOTES.min(model.max_output) as usize <= model.context_window as usize {
+                let request =
+                    Request { max_output: Some(LONGEST_NOTES), ..seen.request("notes", conversation, in_chat) };
+                match hub.reply(who, &request, |_| {}).await {
+                    Ok(reply) if !reply.text().trim().is_empty() => {
+                        return Ok(Some((Body::Summary { text: reply.text(), keeps_from }, reply)));
+                    }
+                    Ok(reply) => {
+                        spent.usage += reply.usage;
+                        tracing::warn!("The model wrote no notes about its own conversation");
+                    }
+                    Err(error) => tracing::warn!("The model wrote no notes about its own conversation: {error}"),
+                }
+            }
+            false
+        }
+    };
+
     let mut notes = match start.map(|at| &path[at].body) {
         Some(Body::Summary { text, .. }) => text.clone(),
         _ => String::new(),
     };
-    let mut spent = Reply { parts: vec![], stop: hub_ai::Stop::Done, usage: Default::default(), original: None };
-    let transcript = old.iter().filter_map(|entry| told(&entry.body)).collect::<Vec<_>>().join("\n\n");
+    let transcript = old.iter().filter_map(|entry| told(&entry.body, in_short)).collect::<Vec<_>>().join("\n\n");
     // Everything at once if it fits, otherwise in several rounds.
     let at_once = (room(model) * 2).saturating_sub(notes.len()).max(8000);
     let mut rest = transcript.as_str();
+    let system = format!("{SUMMARISE}\n\n{NOTES}");
     while !rest.is_empty() {
         let end = rest.char_indices().map(|(at, c)| at + c.len_utf8()).take_while(|end| *end <= at_once).last();
         let (part, later) = rest.split_at(end.unwrap_or(rest.len()));
@@ -1031,11 +1086,11 @@ pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai:
         let messages =
             [Message::user(format!("{earlier}<conversation>\n{part}\n</conversation>\n\nWrite the notes now."))];
         let request = Request {
-            system: SUMMARISE,
+            system: &system,
             tools: &[],
             messages: &messages,
             job: "notes",
-            max_output: Some(8000),
+            max_output: Some(LONGEST_NOTES),
             ..Request::default()
         };
         let reply = hub.reply(who, &request, |_| {}).await?;
@@ -1045,12 +1100,11 @@ pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai:
         }
         notes = reply.text();
     }
-    let keeps_from = steps.get(kept).map(|entry| entry.id);
     Ok(Some((Body::Summary { text: notes, keeps_from }, spent)))
 }
 
-/// A step as text for whoever writes the notes. Long results matter less than what was made of them.
-fn told(body: &Body) -> Option<String> {
+/// A step as text for whoever writes the notes.
+fn told(body: &Body, in_short: bool) -> Option<String> {
     Some(match body {
         Body::Person { content, note, .. } => format!("{note} Person: {}", text_of(content)),
         Body::Notice { text, note } => format!("{note} Hub: {}", tools::cut(text, 4000)),
@@ -1062,7 +1116,8 @@ fn told(body: &Body) -> Option<String> {
         }
         Body::Result { name, output, failed, .. } => {
             let failed = if *failed { ", failed" } else { "" };
-            format!("[result of {name}{failed}] {}", tools::cut(output, 2000))
+            let output = if in_short { tools::cut(output, 2000) } else { output.into() };
+            format!("[result of {name}{failed}] {output}")
         }
         Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } | Body::Pause { .. } => return None,
     })

@@ -109,6 +109,17 @@ pub struct Deed {
     pub undone: Option<Undone>,
 }
 
+/// What belongs to one part of the hub.
+#[derive(Debug, Clone, Copy)]
+pub struct PartOf {
+    /// In `entities`.
+    pub kinds: &'static [&'static str],
+    /// Others that have rows of it.
+    pub tables: &'static [&'static str],
+    /// How the keys of its [entries](crate::Entry) begin.
+    pub keys: &'static [&'static str],
+}
+
 /// Who has added something, or for whom the assistant did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Added {
@@ -147,6 +158,8 @@ const DEEDS: &str = "select c.*, u.person as undone_by, u.at as undone_at from (
             max(home) as home, count(*) as how_many
         from hub.changes where undoes is null and ($3::uuid[] is null or deed = any($3))
         group by deed having ($1::timestamptz is null or max(at) < $1) and ($4::boolean is null or bool_or(by_assistant) = $4)
+            and ($5::text[] is null
+                or bool_or(tab = any($5) or tab = 'entities' and coalesce(became, was) ->> 'kind' = any($6)))
     ) c left join hub.undone u using (deed) order by c.at desc, c.deed desc limit $2";
 
 const ROWS: &str = "select deed, tab, was::text, became::text from (
@@ -155,20 +168,21 @@ const ROWS: &str = "select deed, tab, was::text, became::text from (
 
 impl Home {
     /// The newest things that people did, or those before `before`, each with up to `rows` rows. Only those of people or of
-    /// the assistant if `by_assistant` says so.
+    /// the assistant if `by_assistant` says so, and only those that changed something of a part of the hub.
     pub async fn deeds(
         &self,
         before: Option<Timestamp>,
         by_assistant: Option<bool>,
+        part: Option<&PartOf>,
         most: usize,
         rows: usize,
     ) -> Result<Vec<Deed>> {
-        self.find_deeds(before, by_assistant, most, None, rows).await
+        self.find_deeds(before, by_assistant, part, most, None, rows).await
     }
 
     /// Those of these that happened in this database.
     pub async fn deeds_among(&self, ids: &[Uuid], rows: usize) -> Result<Vec<Deed>> {
-        self.find_deeds(None, None, ids.len(), Some(ids), rows).await
+        self.find_deeds(None, None, None, ids.len(), Some(ids), rows).await
     }
 
     /// One of them, with all of its rows.
@@ -180,6 +194,7 @@ impl Home {
         &self,
         before: Option<Timestamp>,
         by_assistant: Option<bool>,
+        part: Option<&PartOf>,
         most: usize,
         only: Option<&[Uuid]>,
         rows: usize,
@@ -191,6 +206,8 @@ impl Home {
             .bind(most as i64)
             .bind(only)
             .bind(by_assistant)
+            .bind(part.map(|part| part.tables))
+            .bind(part.map(|part| part.kinds))
             .fetch_all(&mut *connection)
             .await?;
         let ids: Vec<Uuid> = deeds.iter().map(|deed| deed.deed).collect();
