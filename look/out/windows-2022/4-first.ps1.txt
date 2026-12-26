@@ -1,0 +1,244 @@
+remote: False
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+
+there after 5
+40048 [HomeHubWallpaper] 0x0 at 0,0 style 84000000 ex 80 hidden
+60058 [WorkerW] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+8005a [WorkerW] 1920x1080 at 0,0 style 9e000000 ex 80000a0
+  800d8 [HomeHubWallpaper] 1920x1080 at 0,0 style 44000000 ex 80800a4 hidden
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+
+load: 0.0 % of one processor, 280 MB
+> moon
+Error: ﻿moon is no scene and no photo
+
+Caused by:
+    The system cannot find the file specified. (os error 2)
+60058 [WorkerW] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+8005a [WorkerW] 1920x1080 at 0,0 style 9e000000 ex 80000a0
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+
+> behind look\out/windows-2022
+exit 1
+[2m2026-12-26T14:52:47.188111Z[0m [34mDEBUG[0m No D3D12 Agility SDK configuration provided; using system D3D12 runtime
+[2m2026-12-26T14:52:47.369028Z[0m [34mDEBUG[0m Using FXC for shader compilation
+[2m2026-12-26T14:52:47.369067Z[0m [34mDEBUG[0m Instance::new: created Dx12 backend
+[2m2026-12-26T14:52:47.601170Z[0m [34mDEBUG[0m Found 1 compatible adapters. Sorted by preference:
+[2m2026-12-26T14:52:47.601202Z[0m [34mDEBUG[0m * AdapterInfo { name: "Microsoft Basic Render Driver", vendor: 5140, device: 140, device_type: Cpu, device_pci_bus_id: "", driver: "10.0.20348.5756", driver_info: "", backend: Dx12, subgroup_min_size: 4, subgroup_max_size: 4, transient_saves_memory: Some(false), limit_bucket: None }
+[2m2026-12-26T14:52:47.676000Z[0m [34mDEBUG[0m Resolving [0] = Literal(AbstractInt(6)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.676154Z[0m [34mDEBUG[0m Resolving [1] = Literal(I32(6)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.676164Z[0m [34mDEBUG[0m Resolving [2] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.676170Z[0m [34mDEBUG[0m Resolving [3] = Literal(I32(0)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.676173Z[0m [34mDEBUG[0m Resolving [4] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.676319Z[0m [34mDEBUG[0m Resolving [5] = Literal(I32(0)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.676351Z[0m [34mDEBUG[0m Resolving [6] = Literal(AbstractInt(1)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.676365Z[0m [34mDEBUG[0m Resolving [7] = Literal(I32(1)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.676369Z[0m [34mDEBUG[0m Resolving [8] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.676452Z[0m [34mDEBUG[0m Resolving [0] = GlobalVariable([1]) : Value(Pointer { base: [2], space: Storage { access: StorageAccess(LOAD) } })
+[2m2026-12-26T14:52:47.676477Z[0m [34mDEBUG[0m Resolving [1] = GlobalVariable([2]) : Value(Pointer { base: [3], space: Immediate })
+[2m2026-12-26T14:52:47.676542Z[0m [34mDEBUG[0m Resolving [2] = AccessIndex { base: [1], index: 0 } : Value(Pointer { base: [0], space: Immediate })
+[2m2026-12-26T14:52:47.676566Z[0m [34mDEBUG[0m Resolving [3] = Load { pointer: [2] } : Handle([0])
+[2m2026-12-26T14:52:47.676576Z[0m [34mDEBUG[0m Resolving [4] = Access { base: [0], index: [3] } : Value(Pointer { base: [0], space: Storage { access: StorageAccess(LOAD) } })
+[2m2026-12-26T14:52:47.676592Z[0m [34mDEBUG[0m Resolving [5] = Load { pointer: [4] } : Handle([0])
+[2m2026-12-26T14:52:47.676597Z[0m [34mDEBUG[0m Resolving [6] = GlobalVariable([1]) : Value(Pointer { base: [2], space: Storage { access: StorageAccess(LOAD) } })
+[2m2026-12-26T14:52:47.676607Z[0m [34mDEBUG[0m Resolving [7] = GlobalVariable([2]) : Value(Pointer { base: [3], space: Immediate })
+[2m2026-12-26T14:52:47.676613Z[0m [34mDEBUG[0m Resolving [8] = AccessIndex { base: [7], index: 0 } : Value(Pointer { base: [0], space: Immediate })
+[2m2026-12-26T14:52:47.676632Z[0m [34mDEBUG[0m Resolving [9] = Load { pointer: [8] } : Handle([0])
+[2m2026-12-26T14:52:47.676637Z[0m [34mDEBUG[0m Resolving [10] = Literal(AbstractInt(1)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.676757Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, {AbstractInt}
+[2m2026-12-26T14:52:47.676783Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.676794Z[0m [34mDEBUG[0m Resolving [11] = Literal(U32(1)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.676804Z[0m [34mDEBUG[0m Resolving [12] = Binary { op: Add, left: [9], right: [11] } : Handle([0])
+[2m2026-12-26T14:52:47.676809Z[0m [34mDEBUG[0m Resolving [13] = Access { base: [6], index: [12] } : Value(Pointer { base: [0], space: Storage { access: StorageAccess(LOAD) } })
+[2m2026-12-26T14:52:47.676822Z[0m [34mDEBUG[0m Resolving [14] = Load { pointer: [13] } : Handle([0])
+[2m2026-12-26T14:52:47.676827Z[0m [34mDEBUG[0m Resolving [15] = GlobalVariable([1]) : Value(Pointer { base: [2], space: Storage { access: StorageAccess(LOAD) } })
+[2m2026-12-26T14:52:47.676833Z[0m [34mDEBUG[0m Resolving [16] = GlobalVariable([2]) : Value(Pointer { base: [3], space: Immediate })
+[2m2026-12-26T14:52:47.676838Z[0m [34mDEBUG[0m Resolving [17] = AccessIndex { base: [16], index: 0 } : Value(Pointer { base: [0], space: Immediate })
+[2m2026-12-26T14:52:47.676844Z[0m [34mDEBUG[0m Resolving [18] = Load { pointer: [17] } : Handle([0])
+[2m2026-12-26T14:52:47.676848Z[0m [34mDEBUG[0m Resolving [19] = Literal(AbstractInt(2)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.676854Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, {AbstractInt}
+[2m2026-12-26T14:52:47.676858Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.676862Z[0m [34mDEBUG[0m Resolving [20] = Literal(U32(2)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.676867Z[0m [34mDEBUG[0m Resolving [21] = Binary { op: Add, left: [18], right: [20] } : Handle([0])
+[2m2026-12-26T14:52:47.676872Z[0m [34mDEBUG[0m Resolving [22] = Access { base: [15], index: [21] } : Value(Pointer { base: [0], space: Storage { access: StorageAccess(LOAD) } })
+[2m2026-12-26T14:52:47.676879Z[0m [34mDEBUG[0m Resolving [23] = Load { pointer: [22] } : Handle([0])
+[2m2026-12-26T14:52:47.676892Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, u32, u32
+[2m2026-12-26T14:52:47.676909Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.676915Z[0m [34mDEBUG[0m Resolving [24] = Compose { ty: [4], components: [[5], [14], [23]] } : Handle([4])
+[2m2026-12-26T14:52:47.677012Z[0m [34mDEBUG[0m Resolving [25] = Literal(U32(65535)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677039Z[0m [34mDEBUG[0m Resolving [26] = AccessIndex { base: [24], index: 0 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677046Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, u32
+[2m2026-12-26T14:52:47.677051Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.677054Z[0m [34mDEBUG[0m Resolving [27] = Binary { op: Greater, left: [26], right: [25] } : Value(Scalar(Scalar { kind: Bool, width: 1 }))
+[2m2026-12-26T14:52:47.677061Z[0m [34mDEBUG[0m Resolving [28] = Unary { op: LogicalNot, expr: [27] } : Value(Scalar(Scalar { kind: Bool, width: 1 }))
+[2m2026-12-26T14:52:47.677064Z[0m [34mDEBUG[0m Resolving [29] = Literal(Bool(true)) : Value(Scalar(Scalar { kind: Bool, width: 1 }))
+[2m2026-12-26T14:52:47.677068Z[0m [34mDEBUG[0m Resolving [30] = LocalVariable([0]) : Value(Pointer { base: [5], space: Function })
+[2m2026-12-26T14:52:47.677075Z[0m [34mDEBUG[0m Resolving [31] = AccessIndex { base: [24], index: 1 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677084Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, u32
+[2m2026-12-26T14:52:47.677087Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.677096Z[0m [34mDEBUG[0m Resolving [32] = Binary { op: Greater, left: [31], right: [25] } : Value(Scalar(Scalar { kind: Bool, width: 1 }))
+[2m2026-12-26T14:52:47.677109Z[0m [34mDEBUG[0m Resolving [33] = LocalVariable([0]) : Value(Pointer { base: [5], space: Function })
+[2m2026-12-26T14:52:47.677115Z[0m [34mDEBUG[0m Resolving [34] = Load { pointer: [33] } : Handle([5])
+[2m2026-12-26T14:52:47.677120Z[0m [34mDEBUG[0m Resolving [35] = Unary { op: LogicalNot, expr: [34] } : Handle([5])
+[2m2026-12-26T14:52:47.677125Z[0m [34mDEBUG[0m Resolving [36] = Literal(Bool(true)) : Value(Scalar(Scalar { kind: Bool, width: 1 }))
+[2m2026-12-26T14:52:47.677129Z[0m [34mDEBUG[0m Resolving [37] = LocalVariable([1]) : Value(Pointer { base: [5], space: Function })
+[2m2026-12-26T14:52:47.677133Z[0m [34mDEBUG[0m Resolving [38] = AccessIndex { base: [24], index: 2 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677171Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, u32
+[2m2026-12-26T14:52:47.677183Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.677189Z[0m [34mDEBUG[0m Resolving [39] = Binary { op: Greater, left: [38], right: [25] } : Value(Scalar(Scalar { kind: Bool, width: 1 }))
+[2m2026-12-26T14:52:47.677204Z[0m [34mDEBUG[0m Resolving [40] = LocalVariable([1]) : Value(Pointer { base: [5], space: Function })
+[2m2026-12-26T14:52:47.677210Z[0m [34mDEBUG[0m Resolving [41] = Load { pointer: [40] } : Handle([5])
+[2m2026-12-26T14:52:47.677216Z[0m [34mDEBUG[0m Resolving [42] = GlobalVariable([0]) : Value(Pointer { base: [1], space: Storage { access: StorageAccess(LOAD | STORE) } })
+[2m2026-12-26T14:52:47.677227Z[0m [34mDEBUG[0m Resolving [43] = Literal(U32(0)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677231Z[0m [34mDEBUG[0m Resolving [44] = Literal(U32(0)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677236Z[0m [34mDEBUG[0m Resolving [45] = Literal(U32(0)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677240Z[0m [34mDEBUG[0m Resolving [46] = Literal(U32(0)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677244Z[0m [34mDEBUG[0m Resolving [47] = Literal(U32(0)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677249Z[0m [34mDEBUG[0m Resolving [48] = Literal(U32(0)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677258Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, u32, u32, u32, u32, u32
+[2m2026-12-26T14:52:47.677263Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.677293Z[0m [34mDEBUG[0m Resolving [49] = Compose { ty: [1], components: [[43], [44], [45], [46], [47], [48]] } : Handle([1])
+[2m2026-12-26T14:52:47.677311Z[0m [34mDEBUG[0m Resolving [50] = GlobalVariable([0]) : Value(Pointer { base: [1], space: Storage { access: StorageAccess(LOAD | STORE) } })
+[2m2026-12-26T14:52:47.677323Z[0m [34mDEBUG[0m Resolving [51] = AccessIndex { base: [24], index: 0 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677328Z[0m [34mDEBUG[0m Resolving [52] = AccessIndex { base: [24], index: 1 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677333Z[0m [34mDEBUG[0m Resolving [53] = AccessIndex { base: [24], index: 2 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677338Z[0m [34mDEBUG[0m Resolving [54] = AccessIndex { base: [24], index: 0 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677344Z[0m [34mDEBUG[0m Resolving [55] = AccessIndex { base: [24], index: 1 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677348Z[0m [34mDEBUG[0m Resolving [56] = AccessIndex { base: [24], index: 2 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.677354Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, u32, u32, u32, u32, u32
+[2m2026-12-26T14:52:47.677359Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.677365Z[0m [34mDEBUG[0m Resolving [57] = Compose { ty: [1], components: [[51], [52], [53], [54], [55], [56]] } : Handle([1])
+[2m2026-12-26T14:52:47.677375Z[0m [34mDEBUG[0m Resolving [9] = Literal(I32(0)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.677379Z[0m [34mDEBUG[0m Resolving [10] = Literal(AbstractInt(1)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.677728Z[0m [34mDEBUG[0m var GlobalVariable { name: Some("dst"), space: Storage { access: StorageAccess(LOAD | STORE) }, binding: Some(ResourceBinding { group: 0, binding: 0 }), ty: [1], init: None, memory_decorations: MemoryDecorations(0x0) }
+[2m2026-12-26T14:52:47.677758Z[0m [34mDEBUG[0m var GlobalVariable { name: Some("src"), space: Storage { access: StorageAccess(LOAD) }, binding: Some(ResourceBinding { group: 1, binding: 0 }), ty: [2], init: None, memory_decorations: MemoryDecorations(0x0) }
+[2m2026-12-26T14:52:47.677764Z[0m [34mDEBUG[0m var GlobalVariable { name: Some("offset"), space: Immediate, binding: None, ty: [3], init: None, memory_decorations: MemoryDecorations(0x0) }
+[2m2026-12-26T14:52:47.677895Z[0m [34mDEBUG[0m var LocalVariable { name: None, ty: [5], init: None }
+[2m2026-12-26T14:52:47.677921Z[0m [34mDEBUG[0m var LocalVariable { name: None, ty: [5], init: None }
+[2m2026-12-26T14:52:47.678905Z[0m [34mDEBUG[0m Naga generated shader for "main" at Compute:
+struct __dynamic_buffer_offsetsTy1 {
+    uint _0;
+};
+ConstantBuffer<__dynamic_buffer_offsetsTy1> __dynamic_buffer_offsets1: register(b1, space1);
+
+struct OffsetPc {
+    uint inner;
+};
+
+RWByteAddressBuffer dst_ : register(u0);
+ByteAddressBuffer src : register(t0);
+cbuffer offset_block : register(b0) { uint4 offset_raw[1]; };
+static OffsetPc offset;
+OffsetPc ConstructOffsetPc(uint arg0) {
+    OffsetPc ret = (OffsetPc)0;
+    ret.inner = arg0;
+    return ret;
+}
+
+
+typedef uint ret_Constructarray6_uint_[6];
+ret_Constructarray6_uint_ Constructarray6_uint_(uint arg0, uint arg1, uint arg2, uint arg3, uint arg4, uint arg5) {
+    uint ret[6] = { arg0, arg1, arg2, arg3, arg4, arg5 };
+    return ret;
+}
+
+[numthreads(1, 1, 1)]
+void main()
+{
+    offset = ConstructOffsetPc(asuint(offset_raw[0].x));
+    bool local = (bool)0;
+    bool local_1 = (bool)0;
+
+    uint _e3 = offset.inner;
+    uint _e5 = asuint(src.Load(_e3*4+__dynamic_buffer_offsets1._0));
+    uint _e9 = offset.inner;
+    uint _e13 = asuint(src.Load((_e9 + 1u)*4+__dynamic_buffer_offsets1._0));
+    uint _e17 = offset.inner;
+    uint _e21 = asuint(src.Load((_e17 + 2u)*4+__dynamic_buffer_offsets1._0));
+    uint3 src_1 = uint3(_e5, _e13, _e21);
+    if (!((src_1.x > 65535u))) {
+        local = (src_1.y > 65535u);
+    } else {
+        local = true;
+    }
+    bool _e32 = local;
+    if (!(_e32)) {
+        local_1 = (src_1.z > 65535u);
+    } else {
+        local_1 = true;
+    }
+    bool _e39 = local_1;
+    if (_e39) {
+        {
+            uint _value3[6] = Constructarray6_uint_(0u, 0u, 0u, 0u, 0u, 0u);
+            dst_.Store(0, asuint(_value3[0]));
+            dst_.Store(4, asuint(_value3[1]));
+            dst_.Store(8, asuint(_value3[2]));
+            dst_.Store(12, asuint(_value3[3]));
+            dst_.Store(16, asuint(_value3[4]));
+            dst_.Store(20, asuint(_value3[5]));
+        }
+        return;
+    } else {
+        {
+            uint _value3[6] = Constructarray6_uint_(src_1.x, src_1.y, src_1.z, src_1.x, src_1.y, src_1.z);
+            dst_.Store(0, asuint(_value3[0]));
+            dst_.Store(4, asuint(_value3[1]));
+            dst_.Store(8, asuint(_value3[2]));
+            dst_.Store(12, asuint(_value3[3]));
+            dst_.Store(16, asuint(_value3[4]));
+            dst_.Store(20, asuint(_value3[5]));
+        }
+        return;
+    }
+}
+
+[2m2026-12-26T14:52:47.818409Z[0m [34mDEBUG[0m Resolving [0] = Literal(AbstractInt(1073741823)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.818474Z[0m [34mDEBUG[0m Resolving [1] = Literal(U32(1073741823)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.818480Z[0m [34mDEBUG[0m Resolving [2] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.818487Z[0m [34mDEBUG[0m Resolving [3] = Literal(I32(0)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.818490Z[0m [34mDEBUG[0m Resolving [4] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.818496Z[0m [34mDEBUG[0m Resolving [5] = Literal(I32(0)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.818500Z[0m [34mDEBUG[0m Resolving [6] = Literal(AbstractInt(1)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.818504Z[0m [34mDEBUG[0m Resolving [7] = Literal(I32(1)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.818507Z[0m [34mDEBUG[0m Resolving [8] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.818513Z[0m [34mDEBUG[0m Resolving [9] = Literal(I32(0)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.818516Z[0m [34mDEBUG[0m Resolving [10] = Literal(AbstractInt(2)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.818519Z[0m [34mDEBUG[0m Resolving [11] = Literal(I32(2)) : Value(Scalar(Scalar { kind: Sint, width: 4 }))
+[2m2026-12-26T14:52:47.818523Z[0m [34mDEBUG[0m Resolving [12] = Literal(AbstractInt(0)) : Value(Scalar(Scalar { kind: AbstractInt, width: 8 }))
+[2m2026-12-26T14:52:47.818533Z[0m [34mDEBUG[0m Resolving [0] = FunctionArgument(0) : Handle([1])
+[2m2026-12-26T14:52:47.818537Z[0m [34mDEBUG[0m Resolving [1] = FunctionArgument(1) : Handle([1])
+[2m2026-12-26T14:52:47.818541Z[0m [34mDEBUG[0m Resolving [2] = Binary { op: ShiftRight, left: [0], right: [1] } : Handle([1])
+[2m2026-12-26T14:52:47.818546Z[0m [34mDEBUG[0m Resolving [3] = Literal(U32(1)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.818552Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, u32
+[2m2026-12-26T14:52:47.818556Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.818560Z[0m [34mDEBUG[0m Resolving [4] = Binary { op: And, left: [2], right: [3] } : Handle([1])
+[2m2026-12-26T14:52:47.818564Z[0m [34mDEBUG[0m Resolving [5] = Literal(U32(1)) : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.818567Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, u32
+[2m2026-12-26T14:52:47.818570Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.818573Z[0m [34mDEBUG[0m Resolving [6] = Binary { op: Equal, left: [4], right: [5] } : Value(Scalar(Scalar { kind: Bool, width: 1 }))
+[2m2026-12-26T14:52:47.818583Z[0m [34mDEBUG[0m Resolving [0] = FunctionArgument(0) : Handle([6])
+[2m2026-12-26T14:52:47.818590Z[0m [34mDEBUG[0m Resolving [1] = AccessIndex { base: [0], index: 0 } : Value(Scalar(Scalar { kind: Uint, width: 4 }))
+[2m2026-12-26T14:52:47.818594Z[0m [34mDEBUG[0m Resolving [2] = GlobalVariable([0]) : Value(Pointer { base: [3], space: Immediate })
+[2m2026-12-26T14:52:47.818604Z[0m [34mDEBUG[0m Resolving [3] = AccessIndex { base: [2], index: 1 } : Value(Pointer { base: [1], space: Immediate })
+[2m2026-12-26T14:52:47.818609Z[0m [34mDEBUG[0m Resolving [4] = Load { pointer: [3] } : Handle([1])
+[2m2026-12-26T14:52:47.818650Z[0m [34mDEBUG[0m wgsl automatic_conversion_consensus: u32, u32
+[2m2026-12-26T14:52:47.818675Z[0m [34mDEBUG[0m     consensus: u32
+[2m2026-12-26T14:52:47.818685Z[0m [34mDEBUG[0m Resolving [5] = Binary { op: GreaterEqual, left: [1], right: [4] } : Value(Scalar(Scalar { kind: Bool, width: 1 }))
+[2m2026-12-26T14:52:47.818715Z[0m [34mDEBUG[0m Resolving [6] = GlobalVariable([1]) : Value(Pointer { base: [4], space: Storage { access: StorageAccess(LOAD) } })
+[2m2026-12-26T14:52:47.818724Z[0m [34mDEBUG[0m Resolving [7] = GlobalVariable([0]) : Value(Pointer { base: [3], space: Immediate })
+[2m2026-12-26T14:52:47.818733Z[0m [34mDEBUG[0m Resolving [8] = AccessIndex { base: [7], index: 0 } : Value(Pointer { base: [1], space: Immediate })
+[2m2026-12-26T14:52:47.818741Z[0m [34mDEBUG[0m Resolving [9] = Load { pointer: [8] } : Handle([1])
+[2m2026-12-26T14:52:47.818746Z[0m [34mDEBUG[0m Resolving [10] = AccessIndex { base: [0], index: 0 } : Value(Scalar(Scalar { kind: U
+60058 [WorkerW] 1920x1080 at 0,0 style 96000000 ex 80
+  200fa [SHELLDLL_DefView] 1920x1080 at 0,0 style 56010000 ex 0
+    200fe [SysListView32] 1920x1080 at 0,0 style 56003a40 ex 0
+8005a [WorkerW] 1920x1080 at 0,0 style 9e000000 ex 80000a0
+100f4 [Progman] 1920x1080 at 0,0 style 96000000 ex 80
+
